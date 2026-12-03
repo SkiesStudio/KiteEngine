@@ -10,7 +10,7 @@ if(NOT _kite_embed_font_rc EQUAL 0)
     message(FATAL_ERROR "Failed to generate EmbeddedRobotoFont.hpp")
 endif()
 
-add_library(KitePlatform STATIC
+add_library(KitePlatform OBJECT
     src/Application.cpp
     src/LayerStack.cpp
     src/Window.cpp
@@ -39,4 +39,8 @@ target_link_libraries(KitePlatform
 
 if (WIN32)
     target_link_libraries(KitePlatform PRIVATE comdlg32 gdi32)
+endif()
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KitePlatform PRIVATE KITE_BUILDING_ENGINE_DLL)
 endif()

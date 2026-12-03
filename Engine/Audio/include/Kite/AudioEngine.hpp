@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/AudioClip.hpp>
 #include <Kite/AudioSource.hpp>
@@ -24,23 +25,23 @@ namespace Kite {
 
     class AudioEngine {
     public:
-        static bool Init(const AudioEngineSpecification& spec = AudioEngineSpecification{});
-        static void Shutdown();
-        static bool IsInitialized();
-        static bool IsHeadless();
+        KITE_API static bool Init(const AudioEngineSpecification& spec = AudioEngineSpecification{});
+        KITE_API static void Shutdown();
+        KITE_API static bool IsInitialized();
+        KITE_API static bool IsHeadless();
 
-        static void SetMasterVolume(f32 volume);
-        static f32 GetMasterVolume();
+        KITE_API static void SetMasterVolume(f32 volume);
+        KITE_API static f32 GetMasterVolume();
 
-        static void Update();
-        static bool ReadPCMFrames(float* outFrames, uint64_t frameCount, uint64_t* outFramesRead = nullptr);
+        KITE_API static void Update();
+        KITE_API static bool ReadPCMFrames(float* outFrames, uint64_t frameCount, uint64_t* outFramesRead = nullptr);
 
         // One-shot audio playback helpers
-        static void PlayOneShot(const std::string& filepath, f32 volume = 1.0f, f32 pitch = 1.0f);
-        static void PlayOneShot3D(const std::string& filepath, const glm::vec3& position, f32 volume = 1.0f, f32 pitch = 1.0f);
+        KITE_API static void PlayOneShot(const std::string& filepath, f32 volume = 1.0f, f32 pitch = 1.0f);
+        KITE_API static void PlayOneShot3D(const std::string& filepath, const glm::vec3& position, f32 volume = 1.0f, f32 pitch = 1.0f);
 
         // Native miniaudio engine handle access
-        static ma_engine* GetNativeEngine();
+        KITE_API static ma_engine* GetNativeEngine();
 
     private:
         static bool s_Initialized;

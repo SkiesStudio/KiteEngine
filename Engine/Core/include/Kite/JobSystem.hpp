@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <TaskScheduler.h>
@@ -138,28 +139,28 @@ namespace Kite {
     // Lightweight handle referencing an asynchronous task dispatched to JobSystem
     class JobHandle {
     public:
-        JobHandle();
-        ~JobHandle();
-        JobHandle(const JobHandle&);
-        JobHandle& operator=(const JobHandle&);
-        JobHandle(JobHandle&&) noexcept;
-        JobHandle& operator=(JobHandle&&) noexcept;
+        KITE_API JobHandle();
+        KITE_API ~JobHandle();
+        KITE_API JobHandle(const JobHandle&);
+        KITE_API JobHandle& operator=(const JobHandle&);
+        KITE_API JobHandle(JobHandle&&) noexcept;
+        KITE_API JobHandle& operator=(JobHandle&&) noexcept;
 
-        explicit JobHandle(std::shared_ptr<enki::ICompletable> task);
-        JobHandle(std::shared_ptr<enki::ICompletable> task,
+        KITE_API explicit JobHandle(std::shared_ptr<enki::ICompletable> task);
+        KITE_API JobHandle(std::shared_ptr<enki::ICompletable> task,
                   std::shared_ptr<JobSystemData> data,
                   u32 epoch,
                   std::shared_ptr<std::atomic<bool>> cancelled = nullptr);
 
-        bool IsValid() const;
-        bool IsComplete() const;
-        bool IsCancelled() const;
-        bool Cancel();
-        void Detach();
-        void Wait();
+        KITE_API bool IsValid() const;
+        KITE_API bool IsComplete() const;
+        KITE_API bool IsCancelled() const;
+        KITE_API bool Cancel();
+        KITE_API void Detach();
+        KITE_API void Wait();
 
-        enki::ICompletable* GetTask() const;
-        u32 GetEpoch() const;
+        KITE_API enki::ICompletable* GetTask() const;
+        KITE_API u32 GetEpoch() const;
 
     private:
         std::shared_ptr<enki::ICompletable> m_Task;
@@ -171,100 +172,100 @@ namespace Kite {
     class JobSystem {
         friend class JobSystemEnkiTS;
         // The highest enki lane is reserved for isolated physics wrappers.
-        static bool SubmitTaskSet(enki::ITaskSet* taskSet, bool physics);
+        KITE_API static bool SubmitTaskSet(enki::ITaskSet* taskSet, bool physics);
         static bool TryAdmitPhysicsTaskSet(enki::ITaskSet* taskSet) { return SubmitTaskSet(taskSet, true); }
-        static void WaitPhysicsTask(const enki::ICompletable* task);
+        KITE_API static void WaitPhysicsTask(const enki::ICompletable* task);
     public:
         // Initialize persistent worker threads matching CPU hardware concurrency.
         // Must be called from the Engine's OS owner thread.
         // numThreads: Total threads in scheduler (including main thread = 0).
         // If 0, automatically uses CPU hardware concurrency.
-        static void Init(u32 numThreads = 0);
+        KITE_API static void Init(u32 numThreads = 0);
 
         // Terminate worker threads and shut down the scheduler.
         // Must be called from the Engine's OS owner thread.
-        static void Shutdown();
+        KITE_API static void Shutdown();
 
         // Returns true if the JobSystem is initialized and actively running.
-        static bool IsInitialized();
+        KITE_API static bool IsInitialized();
 
         // Current lifecycle state of the JobSystem scheduler.
-        static JobSystemState GetState();
+        KITE_API static JobSystemState GetState();
 
         // Current initialization epoch counter (increments on each successful Init).
-        static u32 GetEpoch();
+        KITE_API static u32 GetEpoch();
 
         // Total threads participating in scheduling (including main thread = 0). Returns 0 when stopped.
-        static u32 GetTotalThreadCount();
+        KITE_API static u32 GetTotalThreadCount();
 
         // Dedicated background worker threads created by scheduler (excluding main thread). Returns 0 when stopped.
-        static u32 GetDedicatedWorkerThreadCount();
+        KITE_API static u32 GetDedicatedWorkerThreadCount();
 
         // Total worker/task threads in scheduler (including main thread = 0). Preserved for existing callers.
-        static u32 GetWorkerThreadCount();
+        KITE_API static u32 GetWorkerThreadCount();
 
         // Calling thread's scheduler index (0 = main thread, < TotalThreadCount, or enki::NO_THREAD_NUM).
         // External unregistered threads receive enki::NO_THREAD_NUM (never mapped to 0).
-        static u32 GetCurrentThreadIndex();
+        KITE_API static u32 GetCurrentThreadIndex();
 
         // Returns true if caller is executing on the Engine's OS owner thread.
         // Verifies actual OS thread identity; preserves false for external threads across stopped/reinitialized states.
-        static bool IsMainThread();
+        KITE_API static bool IsMainThread();
 
         // Returns true if caller is executing in a valid scheduler context (OS owner thread or registered worker).
-        static bool IsValidSchedulerContext();
+        KITE_API static bool IsValidSchedulerContext();
 
         // Direct access to the underlying enki::TaskScheduler.
         // Returns nullptr and reports an invalid-context diagnostic if called outside a valid scheduler context
         // (Engine's OS owner thread or registered worker thread) or if the scheduler is stopped.
         // Advanced callers must leave the highest priority lane to physics wrappers.
-        static enki::TaskScheduler* GetScheduler();
+        KITE_API static enki::TaskScheduler* GetScheduler();
 
         // Run pinned tasks scheduled for the calling thread (e.g. main thread frame loop).
         // Must be called from the OS owner thread.
-        static void RunPinnedTasks();
+        KITE_API static void RunPinnedTasks();
 
         // Dispatch a lambda task asynchronously. Returns a JobHandle to query or wait on.
         // Rejects new application work after quiescing; preserves progress of already-admitted task graphs.
-        static JobHandle Dispatch(std::function<void()> func);
+        KITE_API static JobHandle Dispatch(std::function<void()> func);
 
         // Dispatch an enki::ITaskSet to the scheduler without blocking.
-        static void Dispatch(enki::ITaskSet* taskSet);
+        KITE_API static void Dispatch(enki::ITaskSet* taskSet);
 
         // Block until the specified task or completable is finished.
         // Rejects execution from unsupported external thread contexts with an active diagnostic.
-        static void Wait(const enki::ICompletable* completable);
+        KITE_API static void Wait(const enki::ICompletable* completable);
 
         // Block until all currently queued tasks are finished.
-        static void WaitForAll();
+        KITE_API static void WaitForAll();
 
         // Post an always-deferred operation completion to be executed on the Engine's OS owner thread.
         // Never executes inline; caller can specify an OwnerToken for automatic cancellation.
-        static PostResult PostToMainThread(const OwnerToken& owner, std::function<void()> completion);
-        static PostResult PostToMainThread(std::function<void()> completion);
+        KITE_API static PostResult PostToMainThread(const OwnerToken& owner, std::function<void()> completion);
+        KITE_API static PostResult PostToMainThread(std::function<void()> completion);
 
         // Execute a bounded FIFO batch of queued main-thread completions at a safe frame boundary.
         // Returns the number of completions actually executed during this pump.
         // Discards entries whose owner token is invalid or whose epoch does not match.
         // maxItems: Maximum number of completions to pump in one call (0 = drain all currently queued).
-        static u32 PumpMainThreadCompletions(u32 maxItems = 1024);
+        KITE_API static u32 PumpMainThreadCompletions(u32 maxItems = 1024);
 
         // Post a function to be executed specifically on the main thread (thread 0).
         // Accepts external completion producer threads safely.
         // Unified compatibility wrapper that routes through PostToMainThread (always deferred).
-        static void DispatchToMainThread(std::function<void()> func);
+        KITE_API static void DispatchToMainThread(std::function<void()> func);
 
         // Diagnostic query for active admitted task depth on current thread.
-        static u32 GetActiveTaskDepth();
+        KITE_API static u32 GetActiveTaskDepth();
 
         // Internal admission helper: synchronizes admission check and enqueue under admission lock.
-        static bool TryAdmitTaskSet(enki::ITaskSet* taskSet);
+        KITE_API static bool TryAdmitTaskSet(enki::ITaskSet* taskSet);
 
         // Diagnostic reporter for unsupported external context violations in both Debug and Release.
-        static void ReportInvalidContext(const char* operation);
+        KITE_API static void ReportInvalidContext(const char* operation);
 
         // Optional reset helper for isolated test harnesses.
-        static void ResetOwnerForTesting();
+        KITE_API static void ResetOwnerForTesting();
 
         // Execute a parallel loop dividing [0, count) across worker threads.
         // Supports func(u32 index) or func(u32 index, u32 threadNum).

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Plugin.hpp>
 
@@ -20,7 +21,7 @@ struct ApplyReport {
 // and never written back as explicit selections.
 class SelectionModel {
 public:
-    SelectionModel(Catalog catalog, ProductKind product, std::vector<std::string> desired = {});
+    KITE_API SelectionModel(Catalog catalog, ProductKind product, std::vector<std::string> desired = {});
 
     const Catalog& GetCatalog() const { return m_Catalog; }
     ProductKind GetProduct() const { return m_Product; }
@@ -29,29 +30,29 @@ public:
     const Resolution& DraftResolution() const { return m_DraftResolution; }
     const std::string& LastError() const { return m_LastError; }
 
-    bool IsDesired(std::string_view id) const;
-    bool IsDraft(std::string_view id) const;
+    KITE_API bool IsDesired(std::string_view id) const;
+    KITE_API bool IsDraft(std::string_view id) const;
     bool HasDraftChanges() const { return m_Draft != m_Desired; }
 
     // A dependent explicit selection prevents removing its required plugin.
     // This keeps a checkbox transaction valid and lets the UI show the reason.
-    bool SetDraftSelected(std::string_view id, bool selected);
-    ApplyReport Apply();
-    void Revert();
-    void RefreshCatalog(Catalog catalog);
-    std::vector<std::string> DependentSelections(std::string_view id) const;
-    bool RemoveDraftWithDependents(std::string_view id);
+    KITE_API bool SetDraftSelected(std::string_view id, bool selected);
+    KITE_API ApplyReport Apply();
+    KITE_API void Revert();
+    KITE_API void RefreshCatalog(Catalog catalog);
+    KITE_API std::vector<std::string> DependentSelections(std::string_view id) const;
+    KITE_API bool RemoveDraftWithDependents(std::string_view id);
 
     // Returns a stable explanation suitable for a row in the Plugins window.
     // Empty means the plugin is neither selected nor a known dependency.
-    std::string DependencyReason(std::string_view id) const;
+    KITE_API std::string DependencyReason(std::string_view id) const;
 
 private:
-    bool Contains(const std::vector<std::string>& ids, std::string_view id) const;
-    const Manifest* Find(std::string_view id) const;
-    bool Requires(std::string_view root, std::string_view dependency,
+    KITE_API bool Contains(const std::vector<std::string>& ids, std::string_view id) const;
+    KITE_API const Manifest* Find(std::string_view id) const;
+    KITE_API bool Requires(std::string_view root, std::string_view dependency,
                   std::vector<std::string>& visiting) const;
-    void RecomputeDraftResolution();
+    KITE_API void RecomputeDraftResolution();
 
     Catalog m_Catalog;
     ProductKind m_Product = ProductKind::Editor;

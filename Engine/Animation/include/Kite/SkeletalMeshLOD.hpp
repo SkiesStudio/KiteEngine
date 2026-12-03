@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
@@ -110,58 +111,58 @@ namespace Kite {
 
     class SkeletalMeshLODBuilder {
     public:
-        static uint32_t GetMeshOptimizerVersion();
-        static const char* GetMeshOptimizerPinTag();
+        KITE_API static uint32_t GetMeshOptimizerVersion();
+        KITE_API static const char* GetMeshOptimizerPinTag();
 
-        static std::array<uint32_t, kSkeletalMeshMaxLODLevels> ComputeDefaultActiveBoneTargets(size_t skeletonBoneCount);
+        KITE_API static std::array<uint32_t, kSkeletalMeshMaxLODLevels> ComputeDefaultActiveBoneTargets(size_t skeletonBoneCount);
 
-        static void ComputeBounds(std::span<const SkeletalVertex> vertices,
+        KITE_API static void ComputeBounds(std::span<const SkeletalVertex> vertices,
                                   glm::vec3& outMin,
                                   glm::vec3& outMax,
                                   glm::vec3& outSphereCenter,
                                   float& outSphereRadius);
 
-        static uint32_t ComputeMaxReferencedJoint(std::span<const SkeletalVertex> vertices);
+        KITE_API static uint32_t ComputeMaxReferencedJoint(std::span<const SkeletalVertex> vertices);
 
-        static bool IsContiguousPrefixPlan(const BoneLODPlan& plan);
+        KITE_API static bool IsContiguousPrefixPlan(const BoneLODPlan& plan);
 
-        static bool RemapVerticesToPrefixBoneLODPlan(const Skeleton& skeleton,
+        KITE_API static bool RemapVerticesToPrefixBoneLODPlan(const Skeleton& skeleton,
                                                       const BoneLODPlan& plan,
                                                       std::span<const SkeletalVertex> srcVertices,
                                                       std::vector<SkeletalVertex>& outVertices,
                                                       std::string* outDiagnostic = nullptr);
 
-        static bool ValidateLevel(const SkeletalMeshLODLevel& level,
+        KITE_API static bool ValidateLevel(const SkeletalMeshLODLevel& level,
                                   const Skeleton* skeleton,
                                   size_t materialSlotCount,
                                   std::string* outError = nullptr);
 
-        static bool ValidateChain(const SkeletalMeshLODChain& chain,
+        KITE_API static bool ValidateChain(const SkeletalMeshLODChain& chain,
                                   const Skeleton* skeleton,
                                   size_t materialSlotCount,
                                   std::string* outError = nullptr);
 
-        static bool ValidateChainAgainstBase(const SkeletalMeshData& base,
+        KITE_API static bool ValidateChainAgainstBase(const SkeletalMeshData& base,
                                              const SkeletalMeshLODChain& chain,
                                              std::string* outError = nullptr);
 
-        static SkeletalMeshLODBuildResult Build(const SkeletalMeshData& source,
+        KITE_API static SkeletalMeshLODBuildResult Build(const SkeletalMeshData& source,
                                                 const SkeletalMeshLODProfile& profile = {},
                                                 const std::vector<uint8_t>& lockedVertexMask = {});
 
-        static SkeletalMeshLODChain BuildLOD0FallbackChain(const SkeletalMeshData& source);
+        KITE_API static SkeletalMeshLODChain BuildLOD0FallbackChain(const SkeletalMeshData& source);
 
-        static SHA256Digest ComputeProfileHash(const SkeletalMeshLODProfile& profile);
+        KITE_API static SHA256Digest ComputeProfileHash(const SkeletalMeshLODProfile& profile);
 
-        static bool SerializeLODSection(const SkeletalMeshLODChain& chain,
+        KITE_API static bool SerializeLODSection(const SkeletalMeshLODChain& chain,
                                         std::vector<uint8_t>& outBytes,
                                         std::string* outError = nullptr);
 
-        static bool DeserializeLODSection(std::span<const uint8_t> bytes,
+        KITE_API static bool DeserializeLODSection(std::span<const uint8_t> bytes,
                                           SkeletalMeshLODChain& outChain,
                                           std::string* outError = nullptr);
 
-        static bool MakeLODSectionInput(const SkeletalMeshLODChain& chain,
+        KITE_API static bool MakeLODSectionInput(const SkeletalMeshLODChain& chain,
                                         SectionedBinaryWriter::SectionInput& outSection,
                                         std::string* outError = nullptr);
     };

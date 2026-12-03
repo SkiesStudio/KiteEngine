@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/VFXHlslGenerator.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -82,23 +83,23 @@ namespace Kite {
         VFXCompileQueue(const VFXCompileQueue&) = delete;
         VFXCompileQueue& operator=(const VFXCompileQueue&) = delete;
 
-        uint64_t Enqueue(VFXCompileRequest request);
-        void CancelSession(uint64_t sessionId);
-        void ReopenSession(uint64_t sessionId);
-        bool IsSessionCancelled(uint64_t sessionId) const;
-        void CancelAll();
-        void Shutdown();
+        KITE_API uint64_t Enqueue(VFXCompileRequest request);
+        KITE_API void CancelSession(uint64_t sessionId);
+        KITE_API void ReopenSession(uint64_t sessionId);
+        KITE_API bool IsSessionCancelled(uint64_t sessionId) const;
+        KITE_API void CancelAll();
+        KITE_API void Shutdown();
 
-        bool PollCompleted(std::vector<VFXCompileResult>& outResults);
-        void WaitForIdle();
-        bool HasPendingWork() const;
+        KITE_API bool PollCompleted(std::vector<VFXCompileResult>& outResults);
+        KITE_API void WaitForIdle();
+        KITE_API bool HasPendingWork() const;
 
         uint64_t LatestJobID() const noexcept { return m_LatestJobID.load(std::memory_order_acquire); }
         uint64_t DiscardedStaleCount() const noexcept { return m_DiscardedStaleCount.load(std::memory_order_acquire); }
         uint64_t ShaderCompileCount() const noexcept { return m_ShaderCompileCount.load(std::memory_order_acquire); }
         uint64_t ShaderCacheHitCount() const noexcept { return m_ShaderCacheHitCount.load(std::memory_order_acquire); }
 
-        static bool FinalizeGeneration(const VFXCompileResult& result,
+        KITE_API static bool FinalizeGeneration(const VFXCompileResult& result,
                                        uint64_t activeDeviceEpoch,
                                        const RHI::RHIPipelineLayout* computeLayout,
                                        std::shared_ptr<const VFXReadyGeneration>& outGeneration,
@@ -137,9 +138,9 @@ namespace Kite {
             VFXCompileRequest Request;
         };
 
-        void WorkerLoop();
-        bool IsJobStaleLocked(const PendingJob& job) const;
-        VFXCompileResult ExecuteJob(const PendingJob& job, bool& outDiscarded);
+        KITE_API void WorkerLoop();
+        KITE_API bool IsJobStaleLocked(const PendingJob& job) const;
+        KITE_API VFXCompileResult ExecuteJob(const PendingJob& job, bool& outDiscarded);
 
         mutable std::mutex m_Mutex;
         std::condition_variable m_WorkCV;
@@ -165,18 +166,18 @@ namespace Kite {
     // and rejects stale SemanticRevision or DeviceEpoch arrivals cleanly.
     class VFXGenerationStore {
     public:
-        bool AcceptResult(const VFXCompileResult& result,
+        KITE_API bool AcceptResult(const VFXCompileResult& result,
                           uint64_t activeDeviceEpoch,
                           const RHI::RHIPipelineLayout* computeLayout,
                           const VFXCompileQueue* queue = nullptr);
 
-        void OnDeviceEpochChanged(uint64_t newEpoch);
-        void RemoveEmitter(uint64_t assetUUID, const std::string& emitterId);
-        void Clear();
+        KITE_API void OnDeviceEpochChanged(uint64_t newEpoch);
+        KITE_API void RemoveEmitter(uint64_t assetUUID, const std::string& emitterId);
+        KITE_API void Clear();
 
-        std::shared_ptr<const VFXReadyGeneration> GetActiveGeneration(uint64_t assetUUID,
+        KITE_API std::shared_ptr<const VFXReadyGeneration> GetActiveGeneration(uint64_t assetUUID,
                                                                       const std::string& emitterId) const;
-        const std::vector<VFXGraphDiagnostic>& GetLatestDiagnostics(uint64_t assetUUID,
+        KITE_API const std::vector<VFXGraphDiagnostic>& GetLatestDiagnostics(uint64_t assetUUID,
                                                                     const std::string& emitterId) const;
         uint64_t OutOfOrderDiscardCount() const noexcept { return m_OutOfOrderDiscards; }
         uint64_t StaleEpochDiscardCount() const noexcept { return m_StaleEpochDiscards; }

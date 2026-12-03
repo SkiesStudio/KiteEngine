@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <glm/glm.hpp>
 
@@ -37,23 +38,23 @@ namespace Kite {
         float LogicalToPhysicalScale = 0.0f;
         float EffectiveScale = 0.0f;
 
-        static UICanvasMapping Build(const UICanvasMappingDesc& desc);
+        KITE_API static UICanvasMapping Build(const UICanvasMappingDesc& desc);
 
         UIRect LogicalBounds() const noexcept { return { 0.0f, 0.0f, LogicalSize.x, LogicalSize.y }; }
 
-        glm::vec2 LogicalToViewport(const glm::vec2& logicalPoint) const noexcept;
-        glm::vec2 ViewportToLogical(const glm::vec2& viewportPoint) const noexcept;
-        glm::vec2 LogicalToPhysical(const glm::vec2& logicalPoint) const noexcept;
-        glm::vec2 PhysicalToLogical(const glm::vec2& physicalPoint) const noexcept;
-        glm::vec2 ViewportToPhysical(const glm::vec2& viewportPoint) const noexcept;
-        glm::vec2 PhysicalToViewport(const glm::vec2& physicalPoint) const noexcept;
+        KITE_API glm::vec2 LogicalToViewport(const glm::vec2& logicalPoint) const noexcept;
+        KITE_API glm::vec2 ViewportToLogical(const glm::vec2& viewportPoint) const noexcept;
+        KITE_API glm::vec2 LogicalToPhysical(const glm::vec2& logicalPoint) const noexcept;
+        KITE_API glm::vec2 PhysicalToLogical(const glm::vec2& physicalPoint) const noexcept;
+        KITE_API glm::vec2 ViewportToPhysical(const glm::vec2& viewportPoint) const noexcept;
+        KITE_API glm::vec2 PhysicalToViewport(const glm::vec2& physicalPoint) const noexcept;
 
-        UIRect LogicalRectToViewport(const UIRect& rect) const noexcept;
-        UIRect LogicalRectToPhysical(const UIRect& rect) const noexcept;
-        UIRect ClampPhysicalScissor(const UIRect& physicalRect) const noexcept;
+        KITE_API UIRect LogicalRectToViewport(const UIRect& rect) const noexcept;
+        KITE_API UIRect LogicalRectToPhysical(const UIRect& rect) const noexcept;
+        KITE_API UIRect ClampPhysicalScissor(const UIRect& physicalRect) const noexcept;
 
-        bool ContainsViewportPoint(const glm::vec2& viewportPoint) const noexcept;
-        bool ContainsPhysicalPoint(const glm::vec2& physicalPoint) const noexcept;
+        KITE_API bool ContainsViewportPoint(const glm::vec2& viewportPoint) const noexcept;
+        KITE_API bool ContainsPhysicalPoint(const glm::vec2& physicalPoint) const noexcept;
     };
 
 } // namespace Kite

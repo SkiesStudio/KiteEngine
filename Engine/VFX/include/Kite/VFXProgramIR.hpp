@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/ParticleEffectSerializer.hpp>
@@ -111,18 +112,18 @@ namespace Kite {
 
     class VFXEffectCompiler {
     public:
-        static bool CompileEmitter(const ParticleEffectDefinition& effect,
+        KITE_API static bool CompileEmitter(const ParticleEffectDefinition& effect,
                                    const EmitterDefinition& emitter,
                                    uint64_t semanticRevision,
                                    VFXCompiledEmitterIR& outIR,
                                    std::vector<VFXGraphDiagnostic>& outDiagnostics);
 
-        static uint64_t ComputeStructuralHash(const ParticleEffectDefinition& effect,
+        KITE_API static uint64_t ComputeStructuralHash(const ParticleEffectDefinition& effect,
                                               const EmitterDefinition& emitter);
 
-        static VFXIrInitOutputs EvaluateInitializeCpu(const VFXCompiledEmitterIR& ir,
+        KITE_API static VFXIrInitOutputs EvaluateInitializeCpu(const VFXCompiledEmitterIR& ir,
                                                       const VFXIrEvalContext& ctx);
-        static VFXIrUpdateOutputs EvaluateUpdateCpu(const VFXCompiledEmitterIR& ir,
+        KITE_API static VFXIrUpdateOutputs EvaluateUpdateCpu(const VFXCompiledEmitterIR& ir,
                                                     const VFXIrEvalContext& ctx);
     };
 

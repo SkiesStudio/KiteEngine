@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AnimationClip.hpp>
 #include <Kite/AnimationDefinition.hpp>
@@ -292,13 +293,13 @@ namespace Kite {
         size_t MaxClipChannels = 0;
         size_t MaxClipCurves = 0;
 
-        int32_t FindParameterIndex(const std::string& nameOrId) const;
-        int32_t FindStateIndex(const std::string& nameOrId) const;
-        int32_t FindActionIndex(const std::string& nameOrId) const;
-        int32_t FindCurveIndex(const std::string& name) const;
+        KITE_API int32_t FindParameterIndex(const std::string& nameOrId) const;
+        KITE_API int32_t FindStateIndex(const std::string& nameOrId) const;
+        KITE_API int32_t FindActionIndex(const std::string& nameOrId) const;
+        KITE_API int32_t FindCurveIndex(const std::string& name) const;
 
         /// Compile an immutable program from validated controller definition and resolved clips.
-        static std::shared_ptr<const CompiledControllerProgram> Compile(
+        KITE_API static std::shared_ptr<const CompiledControllerProgram> Compile(
             const AnimatorControllerDefinition& definition,
             std::shared_ptr<const Skeleton> rig,
             const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>& resolvedClips,
@@ -313,73 +314,73 @@ namespace Kite {
     public:
         static constexpr size_t MaxQueuedEventsPerTick = 64;
 
-        void Initialize(std::shared_ptr<const CompiledControllerProgram> program);
-        void Reset(bool bumpGeneration = false);
+        KITE_API void Initialize(std::shared_ptr<const CompiledControllerProgram> program);
+        KITE_API void Reset(bool bumpGeneration = false);
 
         /// Clone lightweight instance state while sharing the immutable compiled program (clears transient triggers/queues).
-        AnimatorInstanceState CloneLightweight() const;
+        KITE_API AnimatorInstanceState CloneLightweight() const;
 
         const std::shared_ptr<const CompiledControllerProgram>& GetProgram() const { return m_Program; }
         bool IsInitialized() const { return m_Program != nullptr; }
         uint32_t GetGeneration() const { return m_Generation; }
 
         // Typed Parameter Access
-        void SetFloat(const std::string& nameOrId, float value);
-        float GetFloat(const std::string& nameOrId, float defaultVal = 0.0f) const;
-        float GetSmoothedFloat(int32_t paramIndex, float defaultVal = 0.0f) const;
-        void SetInt(const std::string& nameOrId, int32_t value);
-        int32_t GetInt(const std::string& nameOrId, int32_t defaultVal = 0) const;
-        void SetBool(const std::string& nameOrId, bool value);
-        bool GetBool(const std::string& nameOrId, bool defaultVal = false) const;
-        void SetTrigger(const std::string& nameOrId);
-        bool PeekTrigger(const std::string& nameOrId) const;
-        bool CheckAndConsumeTrigger(const std::string& nameOrId);
+        KITE_API void SetFloat(const std::string& nameOrId, float value);
+        KITE_API float GetFloat(const std::string& nameOrId, float defaultVal = 0.0f) const;
+        KITE_API float GetSmoothedFloat(int32_t paramIndex, float defaultVal = 0.0f) const;
+        KITE_API void SetInt(const std::string& nameOrId, int32_t value);
+        KITE_API int32_t GetInt(const std::string& nameOrId, int32_t defaultVal = 0) const;
+        KITE_API void SetBool(const std::string& nameOrId, bool value);
+        KITE_API bool GetBool(const std::string& nameOrId, bool defaultVal = false) const;
+        KITE_API void SetTrigger(const std::string& nameOrId);
+        KITE_API bool PeekTrigger(const std::string& nameOrId) const;
+        KITE_API bool CheckAndConsumeTrigger(const std::string& nameOrId);
 
         // State Queries / Manual Controls
-        const std::string& GetCurrentStateName() const;
+        KITE_API const std::string& GetCurrentStateName() const;
         float GetCurrentStateTime() const { return static_cast<float>(m_CurrentTime); }
         double GetCurrentNormalizedPhase() const { return m_CurrentPhase; }
         bool IsTransitioning() const { return m_IsTransitioning; }
-        float GetTransitionProgress() const;
-        bool SetCurrentState(const std::string& stateName, float transitionDuration = 0.0f);
+        KITE_API float GetTransitionProgress() const;
+        KITE_API bool SetCurrentState(const std::string& stateName, float transitionDuration = 0.0f);
 
         // One-shot Action Command Boundary (M17-05.5)
-        ActionCommandResult TriggerAction(const std::string& nameOrId);
-        ActionCommandResult CancelAction(uint64_t handle);
-        bool IsActionActive(uint64_t handle = 0) const;
+        KITE_API ActionCommandResult TriggerAction(const std::string& nameOrId);
+        KITE_API ActionCommandResult CancelAction(uint64_t handle);
+        KITE_API bool IsActionActive(uint64_t handle = 0) const;
 
         /// Pure side-effect-free pose evaluation at the current cursors (does NOT step time or emit events).
-        void EvaluateCurrentPose();
+        KITE_API void EvaluateCurrentPose();
 
         /// 2-Pass Bytecode VM execution for worker-thread evaluation using caller-owned scratch.
-        void UpdateAndPrune(float fixedDt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
-        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
+        KITE_API void UpdateAndPrune(float fixedDt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
+        KITE_API void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
                               const BoneLODPlan* lodPlan = nullptr);
         /// Evaluate active curve channels without sampling bone keyframes or running FK (for URO-skipped ticks).
-        void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
+        KITE_API void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
 
         /// Pure time-scrub sample for a specified state & time (does NOT mutate clocks, triggers or event queues).
-        bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
+        KITE_API bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
 
         /// Advance simulation by fixedDt, evaluate transitions/events/layers/actions, and commit pose/matrices.
-        void StepFixed(float fixedDt);
+        KITE_API void StepFixed(float fixedDt);
 
         /// Applies a bounded post-evaluation local-pose modifier (e.g. Two-Bone Foot IK) and recomputes global + skinning matrices.
-        bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
+        KITE_API bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
 
         const AnimationPose& GetCurrentPose() const { return m_FinalLocalPose; }
         const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }
         const std::vector<glm::mat4>& GetSkinningMatrices() const { return m_SkinningMatrices; }
-        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
+        KITE_API float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
         const std::vector<float>& GetCurveValues() const { return m_FinalCurves; }
-        void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
-        bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
-        AnimatorStateSnapshot CaptureDebugSnapshot() const;
+        KITE_API void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
+        KITE_API bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
+        KITE_API AnimatorStateSnapshot CaptureDebugSnapshot() const;
         const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const { return m_CommittedEvents; }
         void ClearCommittedEvents() { m_CommittedEvents.clear(); m_EventsOverflowed = false; }
         bool DidEventsOverflow() const { return m_EventsOverflowed; }
         const RootMotionDelta& GetLastRootMotionDelta() const { return m_RootMotionDelta; }
-        RootMotionDelta ConsumeRootMotionDelta();
+        KITE_API RootMotionDelta ConsumeRootMotionDelta();
         bool HadAdditiveScaleClampWarning() const { return m_AdditiveScaleClampWarning; }
         uint32_t GetLastActiveOpCount() const noexcept { return m_LastActiveOpCount; }
         uint32_t GetLastPrunedOpCount() const noexcept { return m_LastPrunedOpCount; }
@@ -448,37 +449,37 @@ namespace Kite {
             std::array<std::vector<CurveKeyCursor>, BlendSpace2D::MaxActiveSamples> CurveCursors;
         };
 
-        float GetStateEffectiveDuration(int32_t stateIndex, bool useSmoothed = true) const;
-        int32_t GetStateDominantClipIndex(int32_t stateIndex, bool useSmoothed = true) const;
-        bool EvaluateCondition(const CompiledCondition& cond) const;
-        bool EvaluateTransition(int32_t transitionIndex, int32_t& outWinningGroup) const;
-        bool CheckAndStartTransition(bool allowInterruption, PoseEvalScratch& scratch);
-        float FindNextExitGateDt(float maxDt) const;
+        KITE_API float GetStateEffectiveDuration(int32_t stateIndex, bool useSmoothed = true) const;
+        KITE_API int32_t GetStateDominantClipIndex(int32_t stateIndex, bool useSmoothed = true) const;
+        KITE_API bool EvaluateCondition(const CompiledCondition& cond) const;
+        KITE_API bool EvaluateTransition(int32_t transitionIndex, int32_t& outWinningGroup) const;
+        KITE_API bool CheckAndStartTransition(bool allowInterruption, PoseEvalScratch& scratch);
+        KITE_API float FindNextExitGateDt(float maxDt) const;
 
-        void SampleStatePoseAndCurves(int32_t stateIndex, double normalizedPhase, double elapsedTime,
+        KITE_API void SampleStatePoseAndCurves(int32_t stateIndex, double normalizedPhase, double elapsedTime,
                                       StateCursorBank* cursors, PoseEvalScratch& scratch,
                                       AnimationPose* outPose, float* outCurves,
                                       const BoneLODPlan* lodPlan = nullptr) const;
-        void SampleClipAndCurves(int32_t clipIndex, float timeSeconds, bool loop,
+        KITE_API void SampleClipAndCurves(int32_t clipIndex, float timeSeconds, bool loop,
                                  ChannelKeyCursor* channelCursors, CurveKeyCursor* curveCursors,
                                  AnimationPose* outPose, float* outCurves,
                                  const BoneLODPlan* lodPlan = nullptr) const;
-        void BuildActiveOpMask(PoseEvalScratch& scratch, uint8_t currentLOD) const;
-        void ComputeLayerSlotWeights(size_t slotIdx, uint8_t currentLOD,
+        KITE_API void BuildActiveOpMask(PoseEvalScratch& scratch, uint8_t currentLOD) const;
+        KITE_API void ComputeLayerSlotWeights(size_t slotIdx, uint8_t currentLOD,
                                      float& outContWeight, float& outActionWeight,
                                      int32_t& outMaskIndex) const;
-        void ApplyInertializerToRegister(PoseRegister& reg, bool curvesOnly = false,
+        KITE_API void ApplyInertializerToRegister(PoseRegister& reg, bool curvesOnly = false,
                                          const BoneLODPlan* lodPlan = nullptr) const;
-        void ExecuteActiveOpsInternal(PoseEvalScratch& scratch, uint32_t activeBoneCount,
+        KITE_API void ExecuteActiveOpsInternal(PoseEvalScratch& scratch, uint32_t activeBoneCount,
                                       bool curvesOnly, const BoneLODPlan* lodPlan = nullptr);
-        void CaptureInertializationOnTransition(const AnimationPose& srcPose, const float* srcCurves,
+        KITE_API void CaptureInertializationOnTransition(const AnimationPose& srcPose, const float* srcCurves,
                                                 const AnimationPose& prevSrcPose, const float* prevSrcCurves,
                                                 float srcDt, int32_t targetStateIndex, float blendDuration,
                                                 PoseEvalScratch& scratch);
-        void EmitClipEventsForSpan(int32_t clipIndex, double startTime, double advanceTime, bool loop,
+        KITE_API void EmitClipEventsForSpan(int32_t clipIndex, double startTime, double advanceTime, bool loop,
                                    bool includeZeroBoundary, uint64_t playbackId, uint32_t layerIndex,
                                    float traversalOffset, bool fromAction);
-        void AccumulateRootMotion(int32_t clipIndex, double startTime, double advanceTime, bool loop, float weight);
+        KITE_API void AccumulateRootMotion(int32_t clipIndex, double startTime, double advanceTime, bool loop, float weight);
 
         std::shared_ptr<const CompiledControllerProgram> m_Program;
         uint32_t m_Generation = 1;

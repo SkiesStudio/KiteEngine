@@ -679,24 +679,6 @@ namespace Kite {
                     KITE_INFO("RUNTIME_FRAME_CAPTURED path={0} size={1}x{2} ok={3}",
                               PathToUtf8(m_CaptureFramePath), w, h, m_CaptureCompleted);
                 });
-            } else if (m_WindowWidth > 0 && m_WindowHeight > 0) {
-                m_CaptureRequested = true;
-                using GlReadPixelsFn = void (APIENTRY *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*);
-                auto* readPixels = reinterpret_cast<GlReadPixelsFn>(glfwGetProcAddress("glReadPixels"));
-                if (readPixels) {
-                    std::vector<uint8_t> raw(size_t(m_WindowWidth) * m_WindowHeight * 4u);
-                    readPixels(0, 0, static_cast<GLsizei>(m_WindowWidth), static_cast<GLsizei>(m_WindowHeight),
-                               GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
-                    std::vector<uint8_t> flipped(raw.size());
-                    const size_t stride = size_t(m_WindowWidth) * 4u;
-                    for (uint32_t y = 0; y < m_WindowHeight; ++y) {
-                        std::memcpy(flipped.data() + size_t(y) * stride,
-                                    raw.data() + size_t(m_WindowHeight - 1u - y) * stride, stride);
-                    }
-                    m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, m_WindowWidth, m_WindowHeight, flipped);
-                }
-                KITE_INFO("RUNTIME_FRAME_CAPTURED_GL path={0} size={1}x{2} ok={3}",
-                          PathToUtf8(m_CaptureFramePath), m_WindowWidth, m_WindowHeight, m_CaptureCompleted);
             }
         }
     }

@@ -1,4 +1,4 @@
-add_library(KiteAnimation STATIC
+add_library(KiteAnimation OBJECT
     src/Skeleton.cpp
     src/AnimationClip.cpp
     src/AnimationPose.cpp
@@ -45,3 +45,7 @@ target_link_libraries(KiteAnimation
 )
 
 kite_target_pch(KiteAnimation CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteAnimation PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

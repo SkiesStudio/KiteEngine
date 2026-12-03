@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/AnimationClip.hpp>
 #include <Kite/BlendSpace1D.hpp>
 #include <Kite/BlendSpace2D.hpp>
@@ -81,14 +82,14 @@ namespace Kite {
         const AnimationId& GetDefinitionId() const { return m_SourceDefinition ? m_SourceDefinition->Id : m_DefinitionId; }
         const std::shared_ptr<const AnimatorControllerDefinition>& GetSourceDefinition() const { return m_SourceDefinition; }
         void SetSourceDefinition(AnimatorControllerDefinition definition) { m_SourceDefinition = std::make_shared<const AnimatorControllerDefinition>(std::move(definition)); }
-        void AddState(const AnimationState& state);
-        void AddTransition(const AnimationTransition& transition);
+        KITE_API void AddState(const AnimationState& state);
+        KITE_API void AddTransition(const AnimationTransition& transition);
 
-        const AnimationState* FindState(const std::string& name) const;
+        KITE_API const AnimationState* FindState(const std::string& name) const;
 
-        bool SetEntryState(const std::string& stateName);
+        KITE_API bool SetEntryState(const std::string& stateName);
         float GetCurrentStateTime() const { return m_Program ? m_InstanceState.GetCurrentStateTime() : m_CurrentStateTime; }
-        void SetCurrentState(const std::string& stateName, float transitionDuration = 0.0f);
+        KITE_API void SetCurrentState(const std::string& stateName, float transitionDuration = 0.0f);
         const std::string& GetCurrentStateName() const { return m_Program ? m_InstanceState.GetCurrentStateName() : m_CurrentStateName; }
         const std::string& GetInitialStateName() const { return m_InitialStateName; }
 
@@ -100,72 +101,72 @@ namespace Kite {
         const std::unordered_map<std::string, bool>& GetBoolParameters() const { return m_BoolParams; }
 
         bool IsTransitioning() const { return m_Program ? m_InstanceState.IsTransitioning() : m_IsTransitioning; }
-        float GetTransitionProgress() const;
+        KITE_API float GetTransitionProgress() const;
 
         // Parameters
-        void SetFloat(const std::string& name, float value);
-        float GetFloat(const std::string& name, float defaultVal = 0.0f) const;
+        KITE_API void SetFloat(const std::string& name, float value);
+        KITE_API float GetFloat(const std::string& name, float defaultVal = 0.0f) const;
 
-        void SetInt(const std::string& name, int32_t value);
-        int32_t GetInt(const std::string& name, int32_t defaultVal = 0) const;
+        KITE_API void SetInt(const std::string& name, int32_t value);
+        KITE_API int32_t GetInt(const std::string& name, int32_t defaultVal = 0) const;
 
-        void SetBool(const std::string& name, bool value);
-        bool GetBool(const std::string& name, bool defaultVal = false) const;
+        KITE_API void SetBool(const std::string& name, bool value);
+        KITE_API bool GetBool(const std::string& name, bool defaultVal = false) const;
 
-        void SetTrigger(const std::string& name);
-        bool PeekTrigger(const std::string& name) const;
-        bool CheckAndConsumeTrigger(const std::string& name);
+        KITE_API void SetTrigger(const std::string& name);
+        KITE_API bool PeekTrigger(const std::string& name) const;
+        KITE_API bool CheckAndConsumeTrigger(const std::string& name);
 
         // Parameter declaration, stable ID lookup and renaming
-        void DeclareParameter(const ParameterDefinition& param);
-        const ParameterDefinition* GetParameterDeclaration(const std::string& nameOrId) const;
-        bool RenameParameter(const std::string& oldName, const std::string& newName);
-        bool ValidateParameterType(const std::string& nameOrId, AnimatorParameterType expectedType) const;
+        KITE_API void DeclareParameter(const ParameterDefinition& param);
+        KITE_API const ParameterDefinition* GetParameterDeclaration(const std::string& nameOrId) const;
+        KITE_API bool RenameParameter(const std::string& oldName, const std::string& newName);
+        KITE_API bool ValidateParameterType(const std::string& nameOrId, AnimatorParameterType expectedType) const;
 
-        static bool EvaluateCondition(const ConditionDefinition& cond, const AnimationStateMachine& sm);
+        KITE_API static bool EvaluateCondition(const ConditionDefinition& cond, const AnimationStateMachine& sm);
 
         // Reset state machine to initial state and clear transient triggers
-        void Reset();
+        KITE_API void Reset();
 
         // Deep-clone definition with independent instance state (flyweight share when compiled program bound)
-        std::shared_ptr<AnimationStateMachine> Clone(std::string* diagnostic = nullptr) const;
+        KITE_API std::shared_ptr<AnimationStateMachine> Clone(std::string* diagnostic = nullptr) const;
 
         // Attach shared immutable compiled program (eliminates per-instance Skeleton/Clip deep cloning).
-        void BindCompiledProgram(std::shared_ptr<const CompiledControllerProgram> program);
+        KITE_API void BindCompiledProgram(std::shared_ptr<const CompiledControllerProgram> program);
         bool HasCompiledProgram() const { return m_Program != nullptr; }
         const std::shared_ptr<const CompiledControllerProgram>& GetCompiledProgram() const { return m_Program; }
         const AnimatorInstanceState& GetInstanceState() const { return m_InstanceState; }
 
-        ActionCommandResult TriggerAction(const std::string& nameOrId);
-        ActionCommandResult CancelAction(uint64_t handle);
-        bool IsActionActive(uint64_t handle = 0) const;
-        bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
-        const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const;
-        void ClearCommittedEvents();
-        bool DidEventsOverflow() const;
-        RootMotionDelta ConsumeRootMotionDelta();
-        const RootMotionDelta& GetLastRootMotionDelta() const;
-        bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
+        KITE_API ActionCommandResult TriggerAction(const std::string& nameOrId);
+        KITE_API ActionCommandResult CancelAction(uint64_t handle);
+        KITE_API bool IsActionActive(uint64_t handle = 0) const;
+        KITE_API bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
+        KITE_API const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const;
+        KITE_API void ClearCommittedEvents();
+        KITE_API bool DidEventsOverflow() const;
+        KITE_API RootMotionDelta ConsumeRootMotionDelta();
+        KITE_API const RootMotionDelta& GetLastRootMotionDelta() const;
+        KITE_API bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
 
         // Update animation clock, evaluate transitions and blend poses
-        void Update(float dt, const Skeleton& skeleton);
-        void UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
-        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
+        KITE_API void Update(float dt, const Skeleton& skeleton);
+        KITE_API void UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
+        KITE_API void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
                               const BoneLODPlan* lodPlan = nullptr);
-        void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
+        KITE_API void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
 
-        const AnimationPose& GetCurrentPose() const;
-        const std::vector<glm::mat4>& GetGlobalMatrices() const;
-        const std::vector<glm::mat4>& GetSkinningMatrices() const;
-        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
-        const std::vector<float>& GetCurveValues() const;
-        void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
-        bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
-        AnimatorStateSnapshot CaptureDebugSnapshot() const;
+        KITE_API const AnimationPose& GetCurrentPose() const;
+        KITE_API const std::vector<glm::mat4>& GetGlobalMatrices() const;
+        KITE_API const std::vector<glm::mat4>& GetSkinningMatrices() const;
+        KITE_API float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
+        KITE_API const std::vector<float>& GetCurveValues() const;
+        KITE_API void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
+        KITE_API bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
+        KITE_API AnimatorStateSnapshot CaptureDebugSnapshot() const;
 
     private:
-        bool CheckTransitions();
-        std::string ResolveParamId(const std::string& nameOrId) const;
+        KITE_API bool CheckTransitions();
+        KITE_API std::string ResolveParamId(const std::string& nameOrId) const;
 
     private:
         std::shared_ptr<const Skeleton> m_ResourceRig;

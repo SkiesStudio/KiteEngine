@@ -1,4 +1,4 @@
-add_library(KiteAsset STATIC
+add_library(KiteAsset OBJECT
     src/AssetSerializer.cpp
     src/AssetMetadataSerializer.cpp
     src/AssetManager.cpp
@@ -35,3 +35,7 @@ target_link_libraries(KiteAsset
 
 set_source_files_properties(${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 kite_target_pch(KiteAsset CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteAsset PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

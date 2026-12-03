@@ -22,25 +22,12 @@ target_include_directories(KiteEditor PRIVATE
 )
 
 target_link_libraries(KiteEditor PRIVATE
-    Kite::Core
-    Kite::Platform
-    Kite::RHI
-    Kite::Renderer
-    Kite::Audio
-    Kite::Asset
+    Kite::Engine
     Kite::Cooker
     Kite::UI
-    Kite::Physics
-    Kite::Scene
-    Kite::SceneRendering
-    Kite::Project
-    Kite::Plugin
-    Kite::PluginRuntime
     Kite::PluginServices
     Kite::EditorHost
     Kite::ScriptTooling
-    Kite::Animation
-    Kite::VFX
 )
 
 if(MSVC)
@@ -93,12 +80,7 @@ target_compile_definitions(KiteScripts PRIVATE
 )
 
 target_link_libraries(KiteScripts PRIVATE
-    Kite::Core
-    Kite::Platform
-    Kite::Renderer
-    Kite::Scene
-    Kite::Physics
-    Kite::UI2D
+    Kite::Engine
 )
 
 # Synchronize engine resources only; project assets are never bundled into Editor
@@ -131,8 +113,16 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/RuntimeBui
     CONTENT "#pragma once\n#define KITE_RUNTIME_CMAKE R\"kite(${CMAKE_COMMAND})kite\"\n#define KITE_RUNTIME_BUILD_DIRECTORY R\"kite(${CMAKE_BINARY_DIR})kite\"\n#define KITE_RUNTIME_EXECUTABLE_DIRECTORY R\"kite()kite\"\n#define KITE_RUNTIME_SOURCE_DIRECTORY R\"kite(${CMAKE_SOURCE_DIR})kite\"\n#define KITE_RUNTIME_GENERATOR R\"kite(${CMAKE_GENERATOR})kite\"\n#define KITE_RUNTIME_TOOLSET R\"kite(${CMAKE_GENERATOR_TOOLSET})kite\"\n#define KITE_RUNTIME_INSTANCE R\"kite(${CMAKE_GENERATOR_INSTANCE})kite\"\n#define KITE_RUNTIME_COMPILER R\"kite(${CMAKE_CXX_COMPILER})kite\"\n#define KITE_RUNTIME_COMPILER_VERSION \"${CMAKE_CXX_COMPILER_VERSION}\"\n#define KITE_RUNTIME_WINDOWS_SDK \"${KITE_RUNTIME_WINDOWS_SDK_VALUE}\"\n#define KITE_RUNTIME_PLATFORM_TOOLSET \"${CMAKE_VS_PLATFORM_TOOLSET}\"\n#define KITE_RUNTIME_CONFIGURATION \"$<CONFIG>\"\n")
 target_include_directories(KiteEditor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
 
+set(KITE_SCRIPTS_SDK_EXTRA_DEFS "")
+if(KITE_BUILD_SHARED_ENGINE)
+    string(APPEND KITE_SCRIPTS_SDK_EXTRA_DEFS "\n    \"KITE_USE_ENGINE_DLL\"")
+endif()
+if(KITE_ENABLE_PROFILER)
+    string(APPEND KITE_SCRIPTS_SDK_EXTRA_DEFS "\n    \"KITE_ENABLE_PROFILER=1\"")
+endif()
+
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/ScriptSDK/$<CONFIG>/ScriptSDKConfig.cmake"
-    CONTENT "# Generated ImGui-free Script SDK configuration for per-project KiteScripts builds\nset(KITE_SCRIPTS_MODULE_SOURCE \"${CMAKE_SOURCE_DIR}/Editor/src/Scripts/ScriptsModule.cpp\")\nset(KITE_SCRIPTS_SDK_INCLUDE_DIRS\n    \"${CMAKE_SOURCE_DIR}/Editor/src\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Core/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Platform/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/RHI/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Renderer/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Audio/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Asset/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Physics/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/MaterialGraphCompiler/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Animation/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/VFX/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/UI/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/SceneData/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Scene/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/glm\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/spdlog/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/enkiTS/src\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/glfw/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/stb\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/entt/src\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/NRI/Include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/dxc/inc\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/cgltf\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/ufbx\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/JoltPhysics\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/miniaudio\"\n)\nset(KITE_SCRIPTS_SDK_COMPILE_DEFS\n    \"KITE_SCRIPTS_DLL\"\n    \"KITE_SCRIPT_BUILD_DLL\"\n    \"SPDLOG_COMPILED_LIB\"\n    \"ENKITS_TASK_PRIORITIES_NUM=3\"\n    \"NRI_ENABLE_AGILITY_SDK_SUPPORT=1\"\n    $<TARGET_PROPERTY:Jolt,INTERFACE_COMPILE_DEFINITIONS>\n)\nset(KITE_SCRIPTS_SDK_LIBRARIES\n    \"$<TARGET_FILE:KiteScene>\"\n    \"$<TARGET_FILE:KiteSceneData>\"\n    \"$<TARGET_FILE:KiteUI2D>\"\n    \"$<TARGET_FILE:KiteVFX>\"\n    \"$<TARGET_FILE:KiteAnimation>\"\n    \"$<TARGET_FILE:KiteMaterialGraphCompiler>\"\n    \"$<TARGET_FILE:KitePhysics>\"\n    \"$<TARGET_FILE:Jolt>\"\n    \"$<TARGET_FILE:KiteAudio>\"\n    \"$<TARGET_FILE:KiteAsset>\"\n    \"$<TARGET_FILE:KiteRenderer>\"\n    \"$<TARGET_FILE:KiteRHI>\"\n    \"$<TARGET_FILE:KitePlatform>\"\n    \"$<TARGET_FILE:KiteCore>\"\n    \"$<TARGET_FILE:NRI>\"\n    \"$<TARGET_FILE:NRI_NONE>\"\n    \"$<TARGET_FILE:NRI_D3D12>\"\n    \"$<TARGET_FILE:NRI_VK>\"\n    \"$<TARGET_FILE:NRI_Validation>\"\n    \"$<TARGET_FILE:NRI_Shared>\"\n    \"$<TARGET_LINKER_FILE:glfw>\"\n    \"$<TARGET_FILE:spdlog::spdlog>\"\n    \"$<TARGET_FILE:enkiTS>\"\n    \"d3d12\"\n    \"dxgi\"\n    \"dxguid\"\n    \"comdlg32\"\n    \"gdi32\"\n    \"winspool\"\n    \"shell32\"\n    \"ole32\"\n    \"oleaut32\"\n    \"uuid\"\n    \"advapi32\"\n    \"user32\"\n    \"kernel32\"\n)\n")
+    CONTENT "# Generated ImGui-free Script SDK configuration for per-project KiteScripts builds\nset(KITE_SCRIPTS_MODULE_SOURCE \"${CMAKE_SOURCE_DIR}/Editor/src/Scripts/ScriptsModule.cpp\")\nset(KITE_SCRIPTS_SDK_INCLUDE_DIRS\n    \"${CMAKE_SOURCE_DIR}/Editor/src\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Core/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Platform/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/RHI/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Renderer/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Audio/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Asset/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Physics/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/MaterialGraphCompiler/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Animation/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/VFX/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/UI/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/SceneData/include\"\n    \"${CMAKE_SOURCE_DIR}/Engine/Scene/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/glm\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/spdlog/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/enkiTS/src\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/glfw/include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/stb\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/entt/src\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/NRI/Include\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/dxc/inc\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/cgltf\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/ufbx\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/JoltPhysics\"\n    \"${CMAKE_SOURCE_DIR}/ThirdParty/miniaudio\"\n)\nset(KITE_SCRIPTS_SDK_COMPILE_DEFS\n    \"KITE_SCRIPTS_DLL\"\n    \"KITE_SCRIPT_BUILD_DLL\"${KITE_SCRIPTS_SDK_EXTRA_DEFS}\n    \"ENKITS_TASK_PRIORITIES_NUM=3\"\n    \"NRI_ENABLE_AGILITY_SDK_SUPPORT=1\"\n    $<TARGET_PROPERTY:Jolt,INTERFACE_COMPILE_DEFINITIONS>\n)\nset(KITE_SCRIPTS_SDK_LIBRARIES\n    \"$<TARGET_LINKER_FILE:KiteEngine>\"\n)\n")
 
 # Development convenience only. Clear this cache entry for a distributed Editor.
 # Follow the renamed built-in sample for existing build trees. Explicit custom

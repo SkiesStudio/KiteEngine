@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/DecalComponents.hpp>
 #include <Kite/Entity.hpp>
@@ -47,7 +48,7 @@ namespace Kite {
      */
     class DecalProjectionHelper {
     public:
-        static DecalSurfaceOrientation OrientToSurfaceHit(
+        KITE_API static DecalSurfaceOrientation OrientToSurfaceHit(
             const glm::vec3& hitPos,
             const glm::vec3& hitNormal,
             const glm::vec3& halfExtents = glm::vec3(0.5f),
@@ -55,19 +56,19 @@ namespace Kite {
             const glm::vec3& referenceUp = glm::vec3(0.0f, 1.0f, 0.0f),
             float tangentRollRadians = 0.0f);
 
-        static DecalSurfaceOrientation OrientFromParticleEvent(
+        KITE_API static DecalSurfaceOrientation OrientFromParticleEvent(
             const ParticleEvent& event,
             const glm::vec3& halfExtents = glm::vec3(0.5f),
             float surfaceOffset = 0.0f,
             float tangentRollRadians = 0.0f);
 
-        static DecalSurfaceOrientation OrientFromPhysicsContact(
+        KITE_API static DecalSurfaceOrientation OrientFromPhysicsContact(
             const PhysicsContactEvent& contact,
             const glm::vec3& halfExtents = glm::vec3(0.5f),
             float surfaceOffset = 0.0f,
             float tangentRollRadians = 0.0f);
 
-        static bool ApplyToEntity(
+        KITE_API static bool ApplyToEntity(
             Entity entity,
             const glm::vec3& hitPos,
             const glm::vec3& hitNormal,
@@ -76,14 +77,14 @@ namespace Kite {
             const glm::vec3& referenceUp = glm::vec3(0.0f, 1.0f, 0.0f),
             float tangentRollRadians = 0.0f);
 
-        static bool ApplyParticleCollisionEvent(
+        KITE_API static bool ApplyParticleCollisionEvent(
             Entity entity,
             const ParticleEvent& event,
             const glm::vec3& halfExtents = glm::vec3(0.5f),
             float surfaceOffset = 0.0f,
             float tangentRollRadians = 0.0f);
 
-        static DecalWireframeGeometry BuildWireframeOBBAndArrow(
+        KITE_API static DecalWireframeGeometry BuildWireframeOBBAndArrow(
             const glm::mat4& entityWorldTransform,
             const glm::vec3& boxExtents);
     };

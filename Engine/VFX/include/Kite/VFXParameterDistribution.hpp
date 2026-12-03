@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/VFXCommon.hpp>
 #include <glm/glm.hpp>
@@ -27,13 +28,13 @@ namespace Kite {
     struct VFXScalarCurve {
         std::vector<VFXCurveKey> Keys;
 
-        float Evaluate(float t) const;
-        bool Validate(std::vector<std::string>& outErrors, const std::string& label = "Curve") const;
+        KITE_API float Evaluate(float t) const;
+        KITE_API bool Validate(std::vector<std::string>& outErrors, const std::string& label = "Curve") const;
         bool operator==(const VFXScalarCurve&) const = default;
 
-        static VFXScalarCurve FromConstant(float value);
-        static VFXScalarCurve FromLinear(float startValue, float endValue);
-        static VFXScalarCurve FromFloatCurve(const FloatCurve& legacy, uint32_t sampleCount = 16);
+        KITE_API static VFXScalarCurve FromConstant(float value);
+        KITE_API static VFXScalarCurve FromLinear(float startValue, float endValue);
+        KITE_API static VFXScalarCurve FromFloatCurve(const FloatCurve& legacy, uint32_t sampleCount = 16);
     };
 
     enum class VFXDistributionMode : uint8_t {
@@ -51,14 +52,14 @@ namespace Kite {
         VFXScalarCurve MinCurve = VFXScalarCurve::FromConstant(1.0f);
         VFXScalarCurve MaxCurve = VFXScalarCurve::FromConstant(1.0f);
 
-        float Evaluate(float normalizedLifetime, float birthFraction) const;
-        bool Validate(std::vector<std::string>& outErrors, const std::string& label = "Distribution") const;
+        KITE_API float Evaluate(float normalizedLifetime, float birthFraction) const;
+        KITE_API bool Validate(std::vector<std::string>& outErrors, const std::string& label = "Distribution") const;
         bool operator==(const VFXFloatDistribution&) const = default;
 
-        static VFXFloatDistribution MakeConstant(float v);
-        static VFXFloatDistribution MakeUniformRange(float minV, float maxV);
-        static VFXFloatDistribution MakeCurve(const VFXScalarCurve& curve);
-        static VFXFloatDistribution MakeRandomBetweenTwoCurves(const VFXScalarCurve& minC, const VFXScalarCurve& maxC);
+        KITE_API static VFXFloatDistribution MakeConstant(float v);
+        KITE_API static VFXFloatDistribution MakeUniformRange(float minV, float maxV);
+        KITE_API static VFXFloatDistribution MakeCurve(const VFXScalarCurve& curve);
+        KITE_API static VFXFloatDistribution MakeRandomBetweenTwoCurves(const VFXScalarCurve& minC, const VFXScalarCurve& maxC);
     };
 
     // Scene-linear RGB helpers (IEC 61966-2-1)
@@ -85,12 +86,12 @@ namespace Kite {
         std::vector<VFXColorStop> ColorStops;
         std::vector<VFXAlphaStop> AlphaStops;
 
-        VFXColorAlphaGradient();
-        glm::vec4 EvaluateLinear(float t) const;
-        bool Validate(std::vector<std::string>& outErrors, const std::string& label = "ColorAlphaGradient") const;
+        KITE_API VFXColorAlphaGradient();
+        KITE_API glm::vec4 EvaluateLinear(float t) const;
+        KITE_API bool Validate(std::vector<std::string>& outErrors, const std::string& label = "ColorAlphaGradient") const;
         bool operator==(const VFXColorAlphaGradient&) const = default;
 
-        static VFXColorAlphaGradient FromColorGradient(const ColorGradient& grad, bool inputIsSrgb = true);
+        KITE_API static VFXColorAlphaGradient FromColorGradient(const ColorGradient& grad, bool inputIsSrgb = true);
     };
 
     // IEEE-754 binary16 conversion & 1D RGBA16F LUT packer

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
@@ -90,39 +91,39 @@ namespace Kite {
         static constexpr size_t DefaultMaxTransactions = 128;
         static constexpr size_t DefaultMaxRetainedBytes = 64ull * 1024ull * 1024ull;
 
-        void SetLimits(size_t maxTransactions, size_t maxRetainedBytes);
+        KITE_API void SetLimits(size_t maxTransactions, size_t maxRetainedBytes);
         size_t GetMaxTransactions() const { return m_MaxTransactions; }
         size_t GetMaxRetainedBytes() const { return m_MaxRetainedBytes; }
 
-        bool BeginTransaction(Scene& scene,
+        KITE_API bool BeginTransaction(Scene& scene,
                               std::string label,
                               std::string coalesceKey = {},
                               PhysicsScene* physicsScene = nullptr,
                               const SceneSerializerContext* context = nullptr);
 
-        bool BeginEntityTransaction(Scene& scene,
+        KITE_API bool BeginEntityTransaction(Scene& scene,
                                     Entity targetEntity,
                                     std::string label,
                                     std::string coalesceKey = {},
                                     PhysicsScene* physicsScene = nullptr,
                                     const SceneSerializerContext* context = nullptr);
 
-        bool CommitTransaction(Scene& scene,
+        KITE_API bool CommitTransaction(Scene& scene,
                                PhysicsScene* physicsScene = nullptr,
                                const SceneSerializerContext* context = nullptr,
                                bool allowCoalesce = false);
 
-        void CancelTransaction();
+        KITE_API void CancelTransaction();
         bool IsTransactionOpen() const { return m_TransactionOpen; }
 
-        bool Undo(Scene& scene, PhysicsScene* physicsScene = nullptr, const SceneSerializerContext* context = nullptr);
-        bool Redo(Scene& scene, PhysicsScene* physicsScene = nullptr, const SceneSerializerContext* context = nullptr);
+        KITE_API bool Undo(Scene& scene, PhysicsScene* physicsScene = nullptr, const SceneSerializerContext* context = nullptr);
+        KITE_API bool Redo(Scene& scene, PhysicsScene* physicsScene = nullptr, const SceneSerializerContext* context = nullptr);
 
         bool CanUndo() const { return !m_UndoStack.empty(); }
         bool CanRedo() const { return !m_RedoStack.empty(); }
         size_t GetUndoCount() const { return m_UndoStack.size(); }
         size_t GetRedoCount() const { return m_RedoStack.size(); }
-        size_t GetRetainedBytes() const;
+        KITE_API size_t GetRetainedBytes() const;
 
         std::string_view GetUndoLabel() const {
             return m_UndoStack.empty() ? std::string_view{} : std::string_view(m_UndoStack.back().Label);
@@ -131,13 +132,13 @@ namespace Kite {
             return m_RedoStack.empty() ? std::string_view{} : std::string_view(m_RedoStack.back().Label);
         }
 
-        void Clear();
+        KITE_API void Clear();
         void MarkSaved() { m_SavedRevision = m_WorkingRevision; }
         bool IsDirty() const { return m_WorkingRevision != m_SavedRevision; }
         u64 GetWorkingRevision() const { return m_WorkingRevision; }
         u64 GetSavedRevision() const { return m_SavedRevision; }
 
-        void SetRecordingSuspended(bool suspended);
+        KITE_API void SetRecordingSuspended(bool suspended);
         bool IsRecordingSuspended() const { return m_RecordingSuspended; }
 
     private:
@@ -149,8 +150,8 @@ namespace Kite {
             std::unordered_map<u64, SceneEntityUndoRecord> BeforeRecords;
         };
 
-        void EnforceBudget();
-        bool ApplyEntry(Scene& scene,
+        KITE_API void EnforceBudget();
+        KITE_API bool ApplyEntry(Scene& scene,
                         PhysicsScene* physicsScene,
                         const SceneTransactionEntry& entry,
                         bool isUndo,

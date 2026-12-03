@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Components.hpp>
 #include <Kite/CameraComponents.hpp>
@@ -69,21 +70,21 @@ namespace Kite {
      */
     class CameraDirector {
     public:
-        void Reset();
+        KITE_API void Reset();
 
         void SetDefaultViewportAspect(float aspect) {
             if (std::isfinite(aspect) && aspect > 0.01f) m_DefaultViewportAspect = aspect;
         }
         float GetDefaultViewportAspect() const { return m_DefaultViewportAspect; }
 
-        void Evaluate(Scene& scene, float dt, float defaultViewportAspect = -1.0f);
+        KITE_API void Evaluate(Scene& scene, float dt, float defaultViewportAspect = -1.0f);
 
         bool HasActiveCamera() const { return m_HasActiveCamera && m_ActivePose.Valid; }
         UUID GetActiveCameraUUID() const { return m_ActiveCameraUUID; }
         const CameraPose& GetActivePose() const { return m_ActivePose; }
         const PerspectiveCamera& GetBlendedCamera() const { return m_BlendedCamera; }
         bool IsBlending() const { return m_Blending; }
-        bool ConsumeCameraCut();
+        KITE_API bool ConsumeCameraCut();
         bool PeekCameraCut() const { return m_PendingCameraCut; }
         bool HasMainPostProcessOverride() const { return m_HasMainPostProcess; }
         const CameraPostProcessOverrides& GetMainPostProcessOverrides() const { return m_MainPostProcess; }

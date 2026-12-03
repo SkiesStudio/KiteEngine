@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/Timestep.hpp>
@@ -69,72 +70,72 @@ namespace Kite {
 
     class Scene : public SceneData {
     public:
-        Scene();
-        virtual ~Scene() override;
+        KITE_API Scene();
+        KITE_API virtual ~Scene() override;
 
         // Prefab instantiation (with physics body creation)
-        Entity InstantiatePrefab(const std::filesystem::path& filepath,
+        KITE_API Entity InstantiatePrefab(const std::filesystem::path& filepath,
                                  PhysicsScene* physicsScene,
                                  const glm::vec3& spawnPosition = glm::vec3(0.0f),
                                  const struct SceneSerializerContext* context = nullptr);
-        Entity InstantiatePrefab(const std::filesystem::path& filepath,
+        KITE_API Entity InstantiatePrefab(const std::filesystem::path& filepath,
                                  const glm::vec3& spawnPosition = glm::vec3(0.0f)) override;
         void SetSerializerContext(const struct SceneSerializerContext* context) { m_SerializerContext = context; }
 
         // Entity destruction with optional PhysicsScene cleanup
-        void DestroyEntity(Entity entity, PhysicsScene* physicsScene);
-        void DestroyEntity(Entity entity) override;
+        KITE_API void DestroyEntity(Entity entity, PhysicsScene* physicsScene);
+        KITE_API void DestroyEntity(Entity entity) override;
         void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene) override { DestroyEntity(entity, physicsScene); }
         Scene* GetRuntimeScene() override { return this; }
         const Scene* GetRuntimeScene() const override { return this; }
         std::shared_ptr<void>* GetPresentationPoseCacheSlot() const override { return &m_PresentationPoseCache; }
         bool IsRuntimeSimulationActive() const override { return m_RuntimeActive; }
-        void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
-        void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
-        void OnCommandsApplied() override;
-        void OnEntityEffectiveStateChanged(Entity entity) override;
-        void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
-        void OnEntityHierarchyChanged(entt::entity entity) override;
-        void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) override;
+        KITE_API void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
+        KITE_API void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
+        KITE_API void OnCommandsApplied() override;
+        KITE_API void OnEntityEffectiveStateChanged(Entity entity) override;
+        KITE_API void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
+        KITE_API void OnEntityHierarchyChanged(entt::entity entity) override;
+        KITE_API void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) override;
 
         // Entity duplication with optional PhysicsScene creation
-        Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
-        Entity DuplicateEntity(Entity entity) override;
+        KITE_API Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
+        KITE_API Entity DuplicateEntity(Entity entity) override;
 
-        virtual void Clear() override;
+        KITE_API virtual void Clear() override;
 
         // Physics body query and restoration (Physics Bridge)
-        Entity FindEntityByBodyID(PhysicsBodyHandle handle);
-        Entity FindEntityByBodyID(BodyID bodyID);
-        void RestorePhysicsBodies(PhysicsScene* physicsScene);
-        void SynchronizePhysicsTransforms(PhysicsScene* physicsScene);
+        KITE_API Entity FindEntityByBodyID(PhysicsBodyHandle handle);
+        KITE_API Entity FindEntityByBodyID(BodyID bodyID);
+        KITE_API void RestorePhysicsBodies(PhysicsScene* physicsScene);
+        KITE_API void SynchronizePhysicsTransforms(PhysicsScene* physicsScene);
 
         // Deep copy entire scene (Phase 18.2)
-        static std::shared_ptr<Scene> Copy(std::shared_ptr<Scene> other);
+        KITE_API static std::shared_ptr<Scene> Copy(std::shared_ptr<Scene> other);
 
         // Primary lighting / skybox / camera queries
-        bool GetPrimaryDirectionalLight(DirectionalLightComponent& outLight) const;
-        bool GetPrimarySkybox(SkyboxComponent& outSkybox) const;
-        Entity GetPrimaryCameraEntity();
+        KITE_API bool GetPrimaryDirectionalLight(DirectionalLightComponent& outLight) const;
+        KITE_API bool GetPrimarySkybox(SkyboxComponent& outSkybox) const;
+        KITE_API Entity GetPrimaryCameraEntity();
 
         // Simulation runtime lifecycle
-        void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);
-        void OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene = nullptr);
-        void OnRuntimeStop(PhysicsScene* physicsScene = nullptr);
+        KITE_API void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);
+        KITE_API void OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene = nullptr);
+        KITE_API void OnRuntimeStop(PhysicsScene* physicsScene = nullptr);
 
         // Discrete Simulation Phase Execution (EJ-11)
-        void ExecuteFrameScriptPhase(Timestep dt);
-        void ExecuteFixedControlsPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
-        void ExecutePhysicsPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
-        void ExecutePostStepSyncPhase(PhysicsScene* physicsScene = nullptr);
-        void ExecuteAnimationVFXPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
-        void ExecuteLatePresentationPhase(Timestep dt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecuteFrameScriptPhase(Timestep dt);
+        KITE_API void ExecuteFixedControlsPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecutePhysicsPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecutePostStepSyncPhase(PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecuteAnimationVFXPhase(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecuteLatePresentationPhase(Timestep dt, PhysicsScene* physicsScene = nullptr);
 
         // Entire Fixed Tick (Controls -> Physics -> PostStepSync -> AnimationVFX)
-        void ExecuteFixedTick(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void ExecuteFixedTick(Timestep fixedDt, PhysicsScene* physicsScene = nullptr);
 
         // Full Simulation Step (FrameScripts -> FixedTick -> LatePresentation)
-        void StepSimulation(Timestep dt, PhysicsScene* physicsScene = nullptr);
+        KITE_API void StepSimulation(Timestep dt, PhysicsScene* physicsScene = nullptr);
 
         // Simulation Phase Tracing & Telemetry
         void EnablePhaseTracing(bool enable) { m_PhaseTracingEnabled = enable; }
@@ -157,8 +158,8 @@ namespace Kite {
         void StopAfterExtensionFailure() { OnRuntimeStop(m_RuntimePhysicsScene); m_SimulationFaulted = true; }
 
         // Script reload hooks (Script Bridge)
-        void OnPreScriptReload();
-        void OnPostScriptReload(bool isRuntimeActive = false);
+        KITE_API void OnPreScriptReload();
+        KITE_API void OnPostScriptReload(bool isRuntimeActive = false);
 
         UIDataContext& GetUIDataContext() { return m_UIDataContext; }
         const UIDataContext& GetUIDataContext() const { return m_UIDataContext; }
@@ -173,10 +174,10 @@ namespace Kite {
         const CameraDirector& GetCameraDirector() const { return m_CameraDirector; }
 
         // Possession & Controller Routing (PlayerControllerComponent -> PawnControlInputComponent)
-        void PossessPawn(Entity controller, Entity pawn);
-        void UnpossessPawn(Entity controller);
-        Entity GetPossessedPawn(Entity controller) const;
-        void UpdatePlayerControllers();
+        KITE_API void PossessPawn(Entity controller, Entity pawn);
+        KITE_API void UnpossessPawn(Entity controller);
+        KITE_API Entity GetPossessedPawn(Entity controller) const;
+        KITE_API void UpdatePlayerControllers();
 
         void SetRuntimeControl(SceneRuntimeControl control) { m_RuntimeControl = std::move(control); }
         void ClearRuntimeControl() { m_RuntimeControl = {}; }
@@ -219,19 +220,19 @@ namespace Kite {
         void SetEntityLocalBoundsProvider(EntityLocalBoundsProvider provider) {
             m_LocalBoundsProvider = std::move(provider);
         }
-        SpatialBounds ComputeEntityWorldBounds(entt::entity entity) const;
-        bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
-        SimulationDecision GetSimulationDecision(entt::entity entity) const;
-        SimulationSignificanceStats GetSimulationSignificanceStats() const;
-        void RequestSimulationWake(entt::entity entity);
-        bool IsSimulationDormant(entt::entity entity) const;
-        bool QueuePhysicsLinearImpulse(entt::entity entity, const glm::vec3& impulse, bool wakeDormant = true);
-        PhysicsSyncStats GetPhysicsSyncStats() const;
-        void NotifyTransformDiscontinuity(entt::entity entity);
-        bool SamplePresentationWorldTransform(entt::entity entity, float alpha,
+        KITE_API SpatialBounds ComputeEntityWorldBounds(entt::entity entity) const;
+        KITE_API bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
+        KITE_API SimulationDecision GetSimulationDecision(entt::entity entity) const;
+        KITE_API SimulationSignificanceStats GetSimulationSignificanceStats() const;
+        KITE_API void RequestSimulationWake(entt::entity entity);
+        KITE_API bool IsSimulationDormant(entt::entity entity) const;
+        KITE_API bool QueuePhysicsLinearImpulse(entt::entity entity, const glm::vec3& impulse, bool wakeDormant = true);
+        KITE_API PhysicsSyncStats GetPhysicsSyncStats() const;
+        KITE_API void NotifyTransformDiscontinuity(entt::entity entity);
+        KITE_API bool SamplePresentationWorldTransform(entt::entity entity, float alpha,
                                               glm::mat4& outWorld, glm::mat4* outPrevWorld = nullptr,
                                               bool* outHasPair = nullptr) const;
-        size_t GetTransformHistoryCount() const;
+        KITE_API size_t GetTransformHistoryCount() const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
@@ -250,18 +251,18 @@ namespace Kite {
         }
 
     private:
-        void ApplySimulationDecision(entt::entity entity, const SimulationDecision& decision, uint64_t tick);
-        void RefreshSpatialGrid();
-        void QueueSpatialEntity(entt::registry& registry, entt::entity entity);
-        void RemoveSpatialEntity(entt::registry& registry, entt::entity entity);
+        KITE_API void ApplySimulationDecision(entt::entity entity, const SimulationDecision& decision, uint64_t tick);
+        KITE_API void RefreshSpatialGrid();
+        KITE_API void QueueSpatialEntity(entt::registry& registry, entt::entity entity);
+        KITE_API void RemoveSpatialEntity(entt::registry& registry, entt::entity entity);
         SimulationPhaseTiming* GetPhaseTiming(SimulationPhase phase) {
             return m_PhaseTimingsEnabled ? &m_PhaseTimings[static_cast<size_t>(phase)] : nullptr;
         }
-        void ResetFixedTickSession();
-        void InvalidateFixedTickContinuity();
-        void ObserveSimulationClock(const SimulationClock& clock);
-        void ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics);
-        bool RunExtensionPhase(ExtensionPhase phase, float dt);
+        KITE_API void ResetFixedTickSession();
+        KITE_API void InvalidateFixedTickContinuity();
+        KITE_API void ObserveSimulationClock(const SimulationClock& clock);
+        KITE_API void ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics);
+        KITE_API bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
         const struct SceneSerializerContext* m_SerializerContext = nullptr;
         UIDataContext m_UIDataContext;

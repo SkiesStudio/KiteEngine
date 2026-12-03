@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/AudioClip.hpp>
 #include <glm/glm.hpp>
@@ -24,80 +25,80 @@ namespace Kite {
 
     class AudioSource {
     public:
-        AudioSource();
-        explicit AudioSource(const std::shared_ptr<AudioClip>& clip);
-        explicit AudioSource(const std::string& filepath, bool streamFromDisk = false);
-        ~AudioSource();
+        KITE_API AudioSource();
+        KITE_API explicit AudioSource(const std::shared_ptr<AudioClip>& clip);
+        KITE_API explicit AudioSource(const std::string& filepath, bool streamFromDisk = false);
+        KITE_API ~AudioSource();
 
         AudioSource(const AudioSource&) = delete;
         AudioSource& operator=(const AudioSource&) = delete;
 
-        AudioSource(AudioSource&& other) noexcept;
-        AudioSource& operator=(AudioSource&& other) noexcept;
+        KITE_API AudioSource(AudioSource&& other) noexcept;
+        KITE_API AudioSource& operator=(AudioSource&& other) noexcept;
 
-        bool Load(const std::shared_ptr<AudioClip>& clip);
-        bool Load(const std::string& filepath, bool streamFromDisk = false);
-        void Unload();
+        KITE_API bool Load(const std::shared_ptr<AudioClip>& clip);
+        KITE_API bool Load(const std::string& filepath, bool streamFromDisk = false);
+        KITE_API void Unload();
 
-        void Play();
-        void Pause();
-        void Stop();
-        void Rewind();
+        KITE_API void Play();
+        KITE_API void Pause();
+        KITE_API void Stop();
+        KITE_API void Rewind();
 
-        bool IsPlaying() const;
-        bool IsPaused() const;
-        bool IsStopped() const;
-        SoundPlayState GetPlayState() const;
+        KITE_API bool IsPlaying() const;
+        KITE_API bool IsPaused() const;
+        KITE_API bool IsStopped() const;
+        KITE_API SoundPlayState GetPlayState() const;
 
-        void SetLooping(bool loop);
+        KITE_API void SetLooping(bool loop);
         bool IsLooping() const { return m_Looping; }
 
-        void SetVolume(f32 volume);
+        KITE_API void SetVolume(f32 volume);
         f32 GetVolume() const { return m_Volume; }
 
-        void SetPitch(f32 pitch);
+        KITE_API void SetPitch(f32 pitch);
         f32 GetPitch() const { return m_Pitch; }
 
         // 3D Spatial Audio properties
-        void SetSpatial(bool spatial);
+        KITE_API void SetSpatial(bool spatial);
         bool IsSpatial() const { return m_Spatial; }
 
-        void SetPosition(const glm::vec3& position);
+        KITE_API void SetPosition(const glm::vec3& position);
         glm::vec3 GetPosition() const { return m_Position; }
 
-        void SetVelocity(const glm::vec3& velocity);
+        KITE_API void SetVelocity(const glm::vec3& velocity);
         glm::vec3 GetVelocity() const { return m_Velocity; }
 
-        void SetDirection(const glm::vec3& direction);
+        KITE_API void SetDirection(const glm::vec3& direction);
         glm::vec3 GetDirection() const { return m_Direction; }
 
-        void SetAttenuationModel(AttenuationModel model);
+        KITE_API void SetAttenuationModel(AttenuationModel model);
         AttenuationModel GetAttenuationModel() const { return m_AttenuationModel; }
 
-        void SetMinDistance(f32 minDistance);
+        KITE_API void SetMinDistance(f32 minDistance);
         f32 GetMinDistance() const { return m_MinDistance; }
 
-        void SetMaxDistance(f32 maxDistance);
+        KITE_API void SetMaxDistance(f32 maxDistance);
         f32 GetMaxDistance() const { return m_MaxDistance; }
 
-        void SetRollOff(f32 rollOff);
+        KITE_API void SetRollOff(f32 rollOff);
         f32 GetRollOff() const { return m_RollOff; }
 
-        void SetDopplerFactor(f32 factor);
+        KITE_API void SetDopplerFactor(f32 factor);
         f32 GetDopplerFactor() const { return m_DopplerFactor; }
 
-        void SetCone(f32 innerAngleRadians, f32 outerAngleRadians, f32 outerGain);
+        KITE_API void SetCone(f32 innerAngleRadians, f32 outerAngleRadians, f32 outerGain);
         f32 GetConeInnerAngle() const { return m_ConeInnerAngle; }
         f32 GetConeOuterAngle() const { return m_ConeOuterAngle; }
         f32 GetConeOuterGain() const { return m_ConeOuterGain; }
 
-        f32 GetCursorSeconds() const;
-        void SetCursorSeconds(f32 seconds);
+        KITE_API f32 GetCursorSeconds() const;
+        KITE_API void SetCursorSeconds(f32 seconds);
 
         std::shared_ptr<AudioClip> GetClip() const { return m_Clip; }
 
-        static std::shared_ptr<AudioSource> Create(const std::shared_ptr<AudioClip>& clip);
-        static std::shared_ptr<AudioSource> Create(const std::string& filepath, bool streamFromDisk = false);
+        KITE_API static std::shared_ptr<AudioSource> Create(const std::shared_ptr<AudioClip>& clip);
+        KITE_API static std::shared_ptr<AudioSource> Create(const std::string& filepath, bool streamFromDisk = false);
 
     private:
         std::shared_ptr<AudioClip> m_Clip;

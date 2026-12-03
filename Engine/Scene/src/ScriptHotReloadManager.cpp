@@ -369,19 +369,6 @@ namespace Kite {
         } else if (!m_WindowContext) {
             m_WindowContext = (void*)Input::GetContext();
         }
-
-#ifdef _WIN32
-        if (!m_ModuleHandle) return;
-        const auto* inputCtx = Input::GetInputContext();
-        void* ctxToSend = (inputCtx && inputCtx->IsKeyPressedFn) ? (void*)inputCtx : m_WindowContext;
-        if (!ctxToSend) return;
-
-        using SetInputFn = void(*)(void*);
-        auto fnSetInput = (SetInputFn)GetProcAddress((HMODULE)m_ModuleHandle, "Kite_SetInputContext");
-        if (fnSetInput) {
-            fnSetInput(ctxToSend);
-        }
-#endif
     }
 
     void ScriptHotReloadManager::CleanupOldShadowCopies() {

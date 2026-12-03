@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/Layer.hpp>
@@ -41,31 +42,31 @@ namespace Kite {
 
     class Application {
     public:
-        Application(const ApplicationSpecification& spec = ApplicationSpecification());
-        virtual ~Application();
+        KITE_API Application(const ApplicationSpecification& spec = ApplicationSpecification());
+        KITE_API virtual ~Application();
 
         // Run the main game loop
-        bool Run(uint32_t frameLimit = 0);
+        KITE_API bool Run(uint32_t frameLimit = 0);
         uint64_t GetCompletedFrameCount() const { return m_CompletedFrames; }
 
         // Request graceful shutdown
-        void Close();
+        KITE_API void Close();
 
-        void PushLayer(std::shared_ptr<Layer> layer);
-        void PopLayer(std::shared_ptr<Layer> layer);
+        KITE_API void PushLayer(std::shared_ptr<Layer> layer);
+        KITE_API void PopLayer(std::shared_ptr<Layer> layer);
 
-        void SetUIContext(std::unique_ptr<ApplicationUIContext> uiContext);
+        KITE_API void SetUIContext(std::unique_ptr<ApplicationUIContext> uiContext);
         ApplicationUIContext* GetUIContext() { return m_UIContext.get(); }
-        void SetRenderContext(std::unique_ptr<ApplicationRenderContext> context);
+        KITE_API void SetRenderContext(std::unique_ptr<ApplicationRenderContext> context);
         ApplicationRenderContext* GetRenderContext() { return m_RenderContext.get(); }
 
         Window& GetWindow() { return *m_Window; }
         const Window& GetWindow() const { return *m_Window; }
 
         // Explicit service ownership
-        void RegisterService(std::shared_ptr<IApplicationService> service);
-        void UnregisterService(std::string_view name);
-        std::shared_ptr<IApplicationService> GetService(std::string_view name) const;
+        KITE_API void RegisterService(std::shared_ptr<IApplicationService> service);
+        KITE_API void UnregisterService(std::string_view name);
+        KITE_API std::shared_ptr<IApplicationService> GetService(std::string_view name) const;
 
         template<typename T>
         std::shared_ptr<T> GetService() const {
@@ -79,7 +80,7 @@ namespace Kite {
 
         const std::vector<std::shared_ptr<IApplicationService>>& GetServices() const { return m_Services; }
 
-        static Application& Get() { return *s_Instance; }
+        KITE_API static Application& Get();
 
     private:
         ApplicationSpecification m_Specification;

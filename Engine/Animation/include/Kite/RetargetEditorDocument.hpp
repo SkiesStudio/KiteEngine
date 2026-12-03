@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AnimationDocumentCommon.hpp>
 #include <Kite/AnimationRetargeter.hpp>
@@ -20,7 +21,7 @@ namespace Kite {
 
     class RetargetEditorDocument {
     public:
-        RetargetEditorDocument();
+        KITE_API RetargetEditorDocument();
         ~RetargetEditorDocument() = default;
 
         RetargetEditorDocument(const RetargetEditorDocument&) = delete;
@@ -29,17 +30,17 @@ namespace Kite {
         RetargetEditorDocument& operator=(RetargetEditorDocument&&) noexcept = default;
 
         // Lifecycle & File IO
-        LifecycleResult NewProfile(const std::string& name = "NewRetargetProfile");
-        LifecycleResult OpenProfile(const std::string& filePath, std::string* outError = nullptr);
-        LifecycleResult Close();
-        LifecycleResult Reload(std::string* outError = nullptr);
+        KITE_API LifecycleResult NewProfile(const std::string& name = "NewRetargetProfile");
+        KITE_API LifecycleResult OpenProfile(const std::string& filePath, std::string* outError = nullptr);
+        KITE_API LifecycleResult Close();
+        KITE_API LifecycleResult Reload(std::string* outError = nullptr);
 
-        LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
-        LifecycleResult SaveAndProceed(std::string* outError = nullptr);
-        LifecycleResult CancelPendingAction();
+        KITE_API LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult SaveAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult CancelPendingAction();
 
-        bool Save(std::string* outError = nullptr);
-        bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
+        KITE_API bool Save(std::string* outError = nullptr);
+        KITE_API bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
 
         // Document Queries
         const AnimationRetargetProfileDefinition& GetDefinition() const { return m_Definition; }
@@ -48,28 +49,28 @@ namespace Kite {
         uint64_t GetCurrentRevision() const { return m_CurrentRevision; }
         uint64_t GetSavedRevision() const { return m_SavedRevision; }
         DocumentPendingAction GetPendingAction() const { return m_PendingAction; }
-        AnimationDocumentStats GetStats() const;
+        KITE_API AnimationDocumentStats GetStats() const;
 
         // Transactional History API
-        bool Modify(const std::string& label,
+        KITE_API bool Modify(const std::string& label,
                     const std::function<bool(AnimationRetargetProfileDefinition&)>& mutator,
                     std::string* outError = nullptr);
-        bool Undo();
-        bool Redo();
+        KITE_API bool Undo();
+        KITE_API bool Redo();
         bool CanUndo() const { return !m_UndoStack.empty(); }
         bool CanRedo() const { return !m_RedoStack.empty(); }
 
         // Retarget Mapping Helpers
-        bool AddMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
-        bool RemoveMapping(const AnimationId& mappingId, std::string* outError = nullptr);
-        bool UpdateMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
+        KITE_API bool AddMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
+        KITE_API bool RemoveMapping(const AnimationId& mappingId, std::string* outError = nullptr);
+        KITE_API bool UpdateMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
 
         // Preview & Publish with last-ready retention on invalid/failed operations
-        bool EvaluatePreviewBake(const AnimationClipDefinition& sourceClip,
+        KITE_API bool EvaluatePreviewBake(const AnimationClipDefinition& sourceClip,
                                  const SkeletonDefinition& sourceRig,
                                  const SkeletonDefinition& targetRig,
                                  const RetargetBakeOptions& options = {});
-        RetargetBakeResult BakeAndPublish(const std::string& outputClipPath,
+        KITE_API RetargetBakeResult BakeAndPublish(const std::string& outputClipPath,
                                           const AnimationClipDefinition& sourceClip,
                                           const SkeletonDefinition& sourceRig,
                                           const SkeletonDefinition& targetRig,
@@ -82,12 +83,12 @@ namespace Kite {
         const std::vector<std::string>& GetLastBakeDiagnostics() const { return m_LastBakeDiagnostics; }
 
     private:
-        static AnimationRetargetProfileDefinition CreateDefaultProfile(const std::string& name);
-        static AnimationRetargetProfileDefinition RelocateDefinition(const AnimationRetargetProfileDefinition& def,
+        KITE_API static AnimationRetargetProfileDefinition CreateDefaultProfile(const std::string& name);
+        KITE_API static AnimationRetargetProfileDefinition RelocateDefinition(const AnimationRetargetProfileDefinition& def,
                                                                      const std::string& oldPath,
                                                                      const std::string& newPath);
-        void EnforceHistoryLimits();
-        LifecycleResult ExecutePendingAction(std::string* outError);
+        KITE_API void EnforceHistoryLimits();
+        KITE_API LifecycleResult ExecutePendingAction(std::string* outError);
 
     private:
         AnimationRetargetProfileDefinition m_Definition;

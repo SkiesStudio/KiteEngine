@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/PhysicsScene.hpp>
@@ -21,19 +22,19 @@ namespace Kite {
 
     class SceneSerializer {
     public:
-        SceneSerializer(Scene* scene, PhysicsScene* physicsScene = nullptr);
-        SceneSerializer(SceneData* scene, PhysicsScene* physicsScene = nullptr);
+        KITE_API SceneSerializer(Scene* scene, PhysicsScene* physicsScene = nullptr);
+        KITE_API SceneSerializer(SceneData* scene, PhysicsScene* physicsScene = nullptr);
         ~SceneSerializer() = default;
 
         void SetContext(const SceneSerializerContext& context) { m_Context = context; }
 
-        bool Serialize(const std::filesystem::path& filepath);
-        bool SaveCanvasDocuments(std::string& error);
-        static std::filesystem::path CanvasDocumentPath(Entity entity);
-        bool Deserialize(const std::filesystem::path& filepath);
+        KITE_API bool Serialize(const std::filesystem::path& filepath);
+        KITE_API bool SaveCanvasDocuments(std::string& error);
+        KITE_API static std::filesystem::path CanvasDocumentPath(Entity entity);
+        KITE_API bool Deserialize(const std::filesystem::path& filepath);
 
-        std::string SerializeToString();
-        bool DeserializeFromString(const std::string& data);
+        KITE_API std::string SerializeToString();
+        KITE_API bool DeserializeFromString(const std::string& data);
 
     private:
         SceneData* m_Scene = nullptr;

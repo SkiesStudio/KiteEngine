@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/VFXProgramIR.hpp>
 #include <cstdint>
@@ -26,9 +27,9 @@ namespace Kite {
 
     class VFXHlslGenerator {
     public:
-        static VFXHlslGenerateResult GenerateComputeShader(const VFXCompiledEmitterIR& ir);
+        KITE_API static VFXHlslGenerateResult GenerateComputeShader(const VFXCompiledEmitterIR& ir);
 
-        static std::vector<VFXShaderPrewarmDescriptor> ExportPrewarmDescriptors(
+        KITE_API static std::vector<VFXShaderPrewarmDescriptor> ExportPrewarmDescriptors(
             const ParticleEffectDefinition& effect,
             std::vector<VFXGraphDiagnostic>* outDiagnostics = nullptr);
     };

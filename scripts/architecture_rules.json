@@ -46,7 +46,8 @@
     "Cooker": "Engine/Cooker",
     "KiteCooker": "Tools/KiteCooker",
     "MaterialGraphCompiler": "Engine/MaterialGraphCompiler",
-    "SceneRendering": "Engine/SceneRendering"
+    "SceneRendering": "Engine/SceneRendering",
+    "EngineBundle": "Engine/EngineBundle"
   },
   "layers": {
     "Level0_Foundation": [
@@ -78,7 +79,6 @@
     "Level4_Plugins": [
       "Spline",
       "Terrain",
-      "PluginServices",
       "Vehicle"
     ],
     "Level5_Applications": [
@@ -88,10 +88,14 @@
       "Scripts",
       "Runtime",
       "Cooker",
-      "KiteCooker"
+      "KiteCooker",
+      "PluginServices"
     ],
     "Level4_Scene_Rendering": [
       "SceneRendering"
+    ],
+    "Level4_Engine_Bundle": [
+      "EngineBundle"
     ]
   },
   "allowed_target_links": {
@@ -161,25 +165,11 @@
       "Kite::MaterialGraphCompiler"
     ],
     "Spline": [
-      "Kite::Core",
-      "Kite::Renderer",
-      "Kite::Physics",
-      "Kite::Scene",
       "KiteSDK::Runtime",
       "KiteSDK::Editor",
       "SplineRuntime"
     ],
     "Terrain": [
-      "Kite::Core",
-      "Kite::Renderer",
-      "Kite::Physics",
-      "Kite::Scene",
-      "Kite::Spline",
-      "Kite::SplineRuntime",
-      "KiteSplineRuntime",
-      "KiteSplineEditor",
-      "KiteTerrainRuntime",
-      "Kite::TerrainRuntime",
       "KiteSDK::Runtime",
       "KiteSDK::Editor",
       "SplineRuntime",
@@ -187,65 +177,28 @@
       "TerrainRuntime"
     ],
     "UI": [
-      "Kite::UI2D",
-      "Kite::Core",
-      "Kite::Platform",
-      "Kite::Renderer",
-      "Kite::Asset",
-      "Kite::Animation",
-      "Kite::Physics",
-      "Kite::Scene",
-      "Kite::Audio",
-      "Kite::VFX",
-      "Kite::RHI",
+      "Kite::Engine",
       "glfw",
       "d3d12",
       "dxgi",
       "d3dcompiler",
-      "Vulkan::Vulkan",
-      "Kite::SceneRendering"
+      "Vulkan::Vulkan"
     ],
     "Runtime": [
-      "Kite::Core",
-      "Kite::Platform",
-      "Kite::Renderer",
-      "Kite::Audio",
-      "Kite::Asset",
-      "Kite::Physics",
-      "Kite::Scene",
-      "Kite::Project",
-      "Kite::UI2D",
-      "Kite::Animation",
-      "Kite::VFX",
-      "Kite::RHI",
+      "Kite::Engine",
       "Kite::RuntimePlayer",
-      "Kite::SceneData",
-      "Kite::PluginServices",
-      "Kite::SceneRendering"
+      "Kite::PluginServices"
     ],
     "Editor": [
-      "Kite::Core",
-      "Kite::Platform",
-      "Kite::RHI",
-      "Kite::Renderer",
-      "Kite::Audio",
-      "Kite::Asset",
+      "Kite::Engine",
+      "Kite::Cooker",
       "Kite::UI",
-      "Kite::Physics",
-      "Kite::Scene",
-      "Kite::Project",
-      "Kite::Animation",
-      "Kite::VFX",
-      "Kite::Plugin",
-      "Kite::PluginRuntime",
       "Kite::PluginServices",
       "Kite::EditorHost",
-      "Kite::ScriptTooling",
-      "Kite::Cooker",
-      "Kite::SceneRendering"
+      "Kite::ScriptTooling"
     ],
     "ScriptTooling": [
-      "Kite::Core"
+      "Kite::Engine"
     ],
     "SceneData": [
       "Kite::Core"
@@ -263,10 +216,8 @@
       "Kite::RuntimeHost"
     ],
     "PluginServices": [
-      "Kite::PluginRuntime",
-      "Kite::RuntimeHost",
-      "Kite::Scene",
-      "Kite::Project"
+      "Kite::Engine",
+      "Kite::RuntimeHost"
     ],
     "Vehicle": [
       "KiteSDK::Runtime",
@@ -279,40 +230,15 @@
       "Kite::RHI"
     ],
     "Scripts": [
-      "Kite::Core",
-      "Kite::Platform",
-      "Kite::Renderer",
-      "Kite::Scene",
-      "Kite::SceneData",
-      "Kite::Physics",
-      "Kite::Audio",
-      "Kite::UI2D",
-      "Kite::Asset"
+      "Kite::Engine"
     ],
     "Cooker": [
-      "Kite::Core",
-      "Kite::Platform",
-      "Kite::RHI",
-      "Kite::Renderer",
-      "Kite::Asset",
-      "Kite::Project",
-      "Kite::SceneData",
-      "Kite::Animation",
-      "Kite::VFX",
-      "Kite::UI2D",
-      "Kite::Plugin",
-      "Kite::PluginRuntime",
-      "Kite::PluginServices",
-      "KiteBCnEncode",
-      "Kite::MaterialGraphCompiler",
-      "KiteMeshOptimizer",
-      "Kite::Physics"
+      "Kite::Engine",
+      "KiteBCnEncode"
     ],
     "KiteCooker": [
       "Kite::Cooker",
-      "Kite::Core",
-      "Kite::Project",
-      "Kite::Asset"
+      "Kite::Engine"
     ],
     "MaterialGraphCompiler": [
       "Kite::Core",
@@ -334,6 +260,26 @@
       "Kite::Audio",
       "Kite::VFX",
       "Kite::UI2D"
+    ],
+    "EngineBundle": [
+      "Kite::Core",
+      "Kite::SceneData",
+      "Kite::Platform",
+      "Kite::RHI",
+      "Kite::Audio",
+      "Kite::Physics",
+      "Kite::Asset",
+      "Kite::Renderer",
+      "Kite::Animation",
+      "Kite::VFX",
+      "Kite::Project",
+      "Kite::UI2D",
+      "Kite::MaterialGraphCompiler",
+      "Kite::Plugin",
+      "Kite::PluginRuntime",
+      "Kite::Scene",
+      "Kite::PhysicsDebug",
+      "Kite::SceneRendering"
     ]
   },
   "forbidden_include_rules": [
@@ -366,7 +312,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Foundation Core must not have upward dependencies on platform, rendering, physics, scene, UI or applications."
     },
@@ -389,7 +336,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Asset subsystem must not depend on GPU rendering, scene, or UI."
     },
@@ -413,7 +361,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Physics subsystem must not depend directly on rendering, GPU resources, asset DSL, scene, or UI."
     },
@@ -438,7 +387,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Animation subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
@@ -463,7 +413,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "VFX subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
@@ -478,7 +429,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "PhysicsDebug"
+        "PhysicsDebug",
+        "EngineBundle"
       ],
       "description": "Scene data and simulation must not depend on Editor tooling UI or application hosts."
     },
@@ -548,7 +500,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Generic scene data may depend only on Core; concrete system integration belongs in Scene bridges."
     },
@@ -580,7 +533,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Plugin infrastructure does not import optional modules, scene or product implementation."
     },
@@ -610,7 +564,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Plugin infrastructure does not import optional modules, scene or product implementation."
     },
@@ -643,7 +598,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Shared plugin gateways expose opaque SDK services and contain no private Engine/vendor/application implementation."
     },
@@ -683,7 +639,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Physics debug consumes vendor primitives and graphics services without scene/domain/product ownership."
     },
@@ -705,7 +662,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -728,7 +686,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -746,7 +705,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -767,7 +727,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -814,7 +775,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "ImGui-free UI2D runtime slice must never depend on Editor UI, Scene, Scripts, or host applications."
     },
@@ -835,7 +797,8 @@
         "Cooker",
         "KiteCooker",
         "SceneRendering",
-        "MaterialGraphCompiler"
+        "MaterialGraphCompiler",
+        "EngineBundle"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -898,7 +861,8 @@
         "Terrain",
         "Vehicle",
         "Cooker",
-        "KiteCooker"
+        "KiteCooker",
+        "EngineBundle"
       ],
       "description": "MaterialGraphCompiler must remain pure-CPU/DXC lowering/reflection without Scene, SceneRendering, Physics, or host applications."
     },
@@ -915,7 +879,8 @@
         "Terrain",
         "Vehicle",
         "Cooker",
-        "KiteCooker"
+        "KiteCooker",
+        "EngineBundle"
       ],
       "description": "SceneRendering sits below UI and application hosts and never imports domain plugins or Cooker."
     },
@@ -933,6 +898,23 @@
         "KiteCooker"
       ],
       "description": "PluginServices depends on Scene simulation without SceneRendering or PhysicsDebug."
+    },
+    {
+      "from": "EngineBundle",
+      "forbidden_to": [
+        "UI",
+        "Editor",
+        "Runtime",
+        "Scripts",
+        "ScriptTooling",
+        "PluginServices",
+        "Spline",
+        "Terrain",
+        "Vehicle",
+        "Cooker",
+        "KiteCooker"
+      ],
+      "description": "EngineBundle facade must not depend upward on Level-5 applications or tooling."
     }
   ],
   "baseline_allowances": [],
@@ -1063,6 +1045,10 @@
     ],
     "SceneRendering": [
       "imgui.h"
+    ],
+    "EngineBundle": [
+      "imgui.h",
+      "ImGuizmo.h"
     ]
   },
   "vendor_include_roots": {

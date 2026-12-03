@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UIDocumentDef.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -78,18 +79,18 @@ namespace Kite {
     /// @brief Transaction-safe pure-CPU editor backing session for Canvas .kiteasset documents.
     class UICanvasSession {
     public:
-        UICanvasSession();
+        KITE_API UICanvasSession();
 
-        void NewDocument(std::string rootId = "Canvas", glm::vec2 refResolution = { 1920.0f, 1080.0f });
-        bool OpenDocument(const std::filesystem::path& path, UIValidationDiagnostic* error = nullptr);
-        bool LoadDefinition(UIDocumentDef document,
+        KITE_API void NewDocument(std::string rootId = "Canvas", glm::vec2 refResolution = { 1920.0f, 1080.0f });
+        KITE_API bool OpenDocument(const std::filesystem::path& path, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool LoadDefinition(UIDocumentDef document,
                             std::optional<std::filesystem::path> filePath = std::nullopt,
                             UIValidationDiagnostic* error = nullptr);
 
-        bool Save(UIValidationDiagnostic* error = nullptr);
-        bool SaveAs(const std::filesystem::path& newPath, UIValidationDiagnostic* error = nullptr);
-        bool DiscardChanges(UIValidationDiagnostic* error = nullptr);
-        void RelocateCleanPath(const std::filesystem::path& newPath);
+        KITE_API bool Save(UIValidationDiagnostic* error = nullptr);
+        KITE_API bool SaveAs(const std::filesystem::path& newPath, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool DiscardChanges(UIValidationDiagnostic* error = nullptr);
+        KITE_API void RelocateCleanPath(const std::filesystem::path& newPath);
 
         const UIDocumentDef& Document() const noexcept { return m_Working; }
         const UIDocumentDef& SavedDocument() const noexcept { return m_Saved; }
@@ -98,56 +99,56 @@ namespace Kite {
 
         uint64_t WorkingRevision() const noexcept { return m_History.CurrentRevision(); }
         uint64_t SavedRevision() const noexcept { return m_History.SavedRevision(); }
-        bool IsDirty() const noexcept;
+        KITE_API bool IsDirty() const noexcept;
         bool CanSave() const noexcept { return m_FilePath.has_value(); }
 
         const std::vector<UINodeUID>& SelectedNodeUIDs() const noexcept { return m_SelectedNodes; }
-        UINodeUID PrimarySelectedUID() const noexcept;
-        void SetSelection(std::vector<UINodeUID> nodeUIDs);
+        KITE_API UINodeUID PrimarySelectedUID() const noexcept;
+        KITE_API void SetSelection(std::vector<UINodeUID> nodeUIDs);
 
         const UINodeDef* FindNode(UINodeUID uid) const { return m_Working.FindNode(uid); }
         const UINodeDef* FindNodeByID(std::string_view id) const { return m_Working.FindNodeByID(id); }
 
-        bool Validate(UIValidationDiagnostic* error = nullptr) const;
-        std::string Serialize() const;
-        bool ApplySourceCandidate(std::string_view candidateSource,
+        KITE_API bool Validate(UIValidationDiagnostic* error = nullptr) const;
+        KITE_API std::string Serialize() const;
+        KITE_API bool ApplySourceCandidate(std::string_view candidateSource,
                                   std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr);
 
-        void BeginTransaction(std::string label = "Edit Canvas");
-        bool CommitTransaction(std::string label = {});
-        bool CancelTransaction();
+        KITE_API void BeginTransaction(std::string label = "Edit Canvas");
+        KITE_API bool CommitTransaction(std::string label = {});
+        KITE_API bool CancelTransaction();
 
-        bool Undo();
-        bool Redo();
+        KITE_API bool Undo();
+        KITE_API bool Redo();
         bool CanUndo() const noexcept { return m_History.CanUndo(); }
         bool CanRedo() const noexcept { return m_History.CanRedo(); }
         const UICanvasHistory& History() const noexcept { return m_History; }
 
-        UINodeUID CreateNode(UINodeType type,
+        KITE_API UINodeUID CreateNode(UINodeType type,
                              UINodeUID parentUID,
                              std::optional<size_t> insertIndex = std::nullopt,
                              std::string id = {},
                              UIValidationDiagnostic* error = nullptr);
-        bool DeleteNodes(std::span<const UINodeUID> uids, UIValidationDiagnostic* error = nullptr);
-        std::vector<UINodeUID> DuplicateNodes(std::span<const UINodeUID> uids, UIValidationDiagnostic* error = nullptr);
-        bool ReparentNode(UINodeUID nodeUID,
+        KITE_API bool DeleteNodes(std::span<const UINodeUID> uids, UIValidationDiagnostic* error = nullptr);
+        KITE_API std::vector<UINodeUID> DuplicateNodes(std::span<const UINodeUID> uids, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool ReparentNode(UINodeUID nodeUID,
                           UINodeUID newParentUID,
                           std::optional<size_t> insertIndex = std::nullopt,
                           UIValidationDiagnostic* error = nullptr);
-        bool ReorderNode(UINodeUID nodeUID, size_t newIndex, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool ReorderNode(UINodeUID nodeUID, size_t newIndex, UIValidationDiagnostic* error = nullptr);
 
-        bool SetNodeTransform(UINodeUID nodeUID, const RectTransform& transform, UIValidationDiagnostic* error = nullptr);
-        bool SetNodeProperty(UINodeUID nodeUID,
+        KITE_API bool SetNodeTransform(UINodeUID nodeUID, const RectTransform& transform, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool SetNodeProperty(UINodeUID nodeUID,
                              const std::function<void(UINodeDef&)>& mutator,
                              std::string actionLabel = "Edit Node Property",
                              UIValidationDiagnostic* error = nullptr);
-        bool SetNodeBinding(UINodeUID nodeUID, const UIBindingDef& binding, UIValidationDiagnostic* error = nullptr);
-        bool RemoveNodeBinding(UINodeUID nodeUID, std::string_view propertyName, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool SetNodeBinding(UINodeUID nodeUID, const UIBindingDef& binding, UIValidationDiagnostic* error = nullptr);
+        KITE_API bool RemoveNodeBinding(UINodeUID nodeUID, std::string_view propertyName, UIValidationDiagnostic* error = nullptr);
 
     private:
-        void RefreshSharedWorking();
-        void PruneSelection();
-        bool ValidateAndCommit(UIDocumentDef candidate,
+        KITE_API void RefreshSharedWorking();
+        KITE_API void PruneSelection();
+        KITE_API bool ValidateAndCommit(UIDocumentDef candidate,
                                std::string actionLabel,
                                UIValidationDiagnostic* error,
                                std::optional<std::vector<UINodeUID>> nextSelection = std::nullopt);

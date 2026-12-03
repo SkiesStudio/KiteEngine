@@ -1,4 +1,4 @@
-add_library(KiteVFX STATIC
+add_library(KiteVFX OBJECT
     src/ParticlePool.cpp
     src/ParticleEmitter.cpp
     src/ParticleSystem.cpp
@@ -36,3 +36,7 @@ target_link_libraries(KiteVFX
 )
 
 kite_target_pch(KiteVFX CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteVFX PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <Kite/UI/RectTransform.hpp>
 #include <Kite/UI/Canvas2D.hpp>
@@ -51,16 +52,16 @@ namespace Kite {
 
         virtual void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) = 0;
 
-        virtual bool SetProperty(std::string_view propName, std::string_view strVal);
-        virtual bool SetPropertyFloat(std::string_view propName, float val);
-        virtual bool SetPropertyBool(std::string_view propName, bool val);
-        virtual bool SetPropertyVec2(std::string_view propName, const glm::vec2& val);
-        virtual bool SetPropertyVec4(std::string_view propName, const glm::vec4& val);
+        KITE_API virtual bool SetProperty(std::string_view propName, std::string_view strVal);
+        KITE_API virtual bool SetPropertyFloat(std::string_view propName, float val);
+        KITE_API virtual bool SetPropertyBool(std::string_view propName, bool val);
+        KITE_API virtual bool SetPropertyVec2(std::string_view propName, const glm::vec2& val);
+        KITE_API virtual bool SetPropertyVec4(std::string_view propName, const glm::vec4& val);
 
-        static bool TryParseHexColor(std::string_view hexStr, glm::vec4& outColor);
-        static glm::vec4 ParseHexColor(std::string_view hexStr);
-        static std::string ToHexColor(const glm::vec4& color);
-        static UIAnchor ParseAnchor(std::string_view anchorStr);
+        KITE_API static bool TryParseHexColor(std::string_view hexStr, glm::vec4& outColor);
+        KITE_API static glm::vec4 ParseHexColor(std::string_view hexStr);
+        KITE_API static std::string ToHexColor(const glm::vec4& color);
+        KITE_API static UIAnchor ParseAnchor(std::string_view anchorStr);
     };
 
     class UICanvasNode : public UINode {
@@ -77,9 +78,9 @@ namespace Kite {
         glm::vec2 ReferenceResolution{ 1920.0f, 1080.0f };
         UICanvasScaleMode ScaleMode = UICanvasScaleMode::ScaleWithScreenSize;
         float MatchWidthOrHeight = 0.5f;
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyVec2(std::string_view propName, const glm::vec2& val) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyVec2(std::string_view propName, const glm::vec2& val) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
         void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override {}
     };
 
@@ -87,10 +88,10 @@ namespace Kite {
     public:
         std::string_view GetTypeName() const override { return "Rectangle"; }
         UIStyle Style{};
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UITextNode : public UINode {
@@ -107,11 +108,11 @@ namespace Kite {
         bool AutoSize = true;
         UITextAlign TextAlign = UITextAlign::Left;
 
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
-        bool SetPropertyBool(std::string_view propName, bool val) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetPropertyBool(std::string_view propName, bool val) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UIImageNode : public UINode {
@@ -120,9 +121,9 @@ namespace Kite {
         std::string TexturePath;
         uint32_t BindlessTextureIndex = 0;
         glm::vec4 TintColor{ 1.0f };
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UIProgressBarNode : public UINode {
@@ -134,10 +135,10 @@ namespace Kite {
         glm::vec4 BackgroundColor = UIColorFromRGBA8(31, 41, 59, 230);
         float CornerRadius = 4.0f;
 
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UIRadialGaugeNode : public UINode {
@@ -155,11 +156,11 @@ namespace Kite {
         float ThresholdValue = 1.0f;
         glm::vec4 ThresholdColor = UIColorFromRGBA8(240, 69, 69, 255);
 
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
-        bool SetPropertyBool(std::string_view propName, bool val) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetPropertyBool(std::string_view propName, bool val) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UIBoxContainerNode : public UINode {
@@ -172,7 +173,7 @@ namespace Kite {
         bool IsVertical = true;
         float Spacing = 4.0f;
 
-        bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
         void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override {}
     };
 
@@ -192,9 +193,9 @@ namespace Kite {
         glm::vec2 ScrollOffset{ 0.0f, 0.0f };
         glm::vec2 ScrollContentSize{ 0.0f, 0.0f };
 
-        bool SetPropertyBool(std::string_view propName, bool val) override;
-        bool SetPropertyFloat(std::string_view propName, float val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetPropertyBool(std::string_view propName, bool val) override;
+        KITE_API bool SetPropertyFloat(std::string_view propName, float val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
     class UIButtonNode : public UIRectangleNode {
@@ -210,9 +211,9 @@ namespace Kite {
         bool IsPressed = false;
         bool IsFocused = false;
 
-        bool SetProperty(std::string_view propName, std::string_view strVal) override;
-        bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
-        void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
+        KITE_API bool SetProperty(std::string_view propName, std::string_view strVal) override;
+        KITE_API bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
+        KITE_API void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };
 
 } // namespace Kite

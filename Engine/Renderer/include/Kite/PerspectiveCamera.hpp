@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -13,20 +14,20 @@ namespace Kite {
     class PerspectiveCamera {
     public:
         PerspectiveCamera() : PerspectiveCamera(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f) {}
-        PerspectiveCamera(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
+        KITE_API PerspectiveCamera(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
 
-        void SetProjection(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
-        void SetPerspective(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
-        void SetOrthographic(f32 size, f32 aspectRatio, f32 nearClip = -1000.0f, f32 farClip = 1000.0f);
+        KITE_API void SetProjection(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
+        KITE_API void SetPerspective(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
+        KITE_API void SetOrthographic(f32 size, f32 aspectRatio, f32 nearClip = -1000.0f, f32 farClip = 1000.0f);
 
         CameraProjectionType GetProjectionType() const { return m_ProjectionType; }
         bool IsOrthographic() const { return m_ProjectionType == CameraProjectionType::Orthographic; }
 
-        void SetPosition(const glm::vec3& position);
-        void SetRotation(const glm::vec3& rotation); // Euler angles (Pitch, Yaw, Roll) in degrees
-        void SetOrientation(const glm::quat& orientation);
-        void SetWorldTransform(const glm::mat4& transform);
-        void SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position);
+        KITE_API void SetPosition(const glm::vec3& position);
+        KITE_API void SetRotation(const glm::vec3& rotation); // Euler angles (Pitch, Yaw, Roll) in degrees
+        KITE_API void SetOrientation(const glm::quat& orientation);
+        KITE_API void SetWorldTransform(const glm::mat4& transform);
+        KITE_API void SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position);
 
         const glm::vec3& GetPosition() const { return m_Position; }
         const glm::vec3& GetRotation() const { return m_Rotation; }
@@ -41,17 +42,17 @@ namespace Kite {
         const glm::mat4& GetViewProjectionMatrixZO() const { return m_ViewProjectionMatrixZO; }
         const glm::mat4& GetUnclippedProjectionMatrixZO() const { return m_UnclippedProjectionMatrixZO; }
         bool HasCustomProjection() const { return m_HasCustomProjection; }
-        void SetCustomProjection(const glm::mat4& projectionMatrix, const glm::mat4& projectionMatrixZO);
+        KITE_API void SetCustomProjection(const glm::mat4& projectionMatrix, const glm::mat4& projectionMatrixZO);
 
         float GetNearClip() const { return m_NearClip; }
         float GetFarClip() const { return m_FarClip; }
         float GetFOV() const { return m_FOV; }
         float GetAspectRatio() const { return m_AspectRatio; }
         float GetOrthographicSize() const { return m_OrthographicSize; }
-        void SetOrthographicSize(float size);
+        KITE_API void SetOrthographicSize(float size);
 
     private:
-        void RecalculateViewMatrix();
+        KITE_API void RecalculateViewMatrix();
 
     private:
         CameraProjectionType m_ProjectionType = CameraProjectionType::Perspective;

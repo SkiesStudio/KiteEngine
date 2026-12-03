@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <array>
 #include <memory>
@@ -78,23 +79,23 @@ namespace Kite::RHI {
 
         // Number of natural floor-halving reduction levels from full extent down to 1x1.
         // Returns 0 for invalid zero extents.
-        static uint32_t ComputeUsefulHiZLevelCount(uint32_t width, uint32_t height);
+        KITE_API static uint32_t ComputeUsefulHiZLevelCount(uint32_t width, uint32_t height);
         // Total Hi-Z levels allocated by a view target: at least MinSSRHiZLevels for SSR
         // static descriptor compatibility, expanding up to UsefulHiZLevelCount for large views.
-        static uint32_t ComputeAllocatedHiZLevelCount(uint32_t width, uint32_t height);
+        KITE_API static uint32_t ComputeAllocatedHiZLevelCount(uint32_t width, uint32_t height);
         // Scaled single-dimension extent for planar reflection targets.
-        static uint32_t ComputePlanarTargetDimension(uint32_t extent, float scale);
+        KITE_API static uint32_t ComputePlanarTargetDimension(uint32_t extent, float scale);
         // Bounded 3D froxel grid dimensions for a view extent and quality tier [0..3].
         // Tier 2 (High) resolves to 160x90x64 at 720p/1080p/1440p; invalid inputs return {0, 0, 0}.
-        static RHIFroxelGridExtent ComputeFroxelGridExtent(uint32_t width, uint32_t height, uint8_t qualityTier);
-        static const RHIFroxelTierSpec* GetFroxelTierSpec(uint8_t qualityTier);
+        KITE_API static RHIFroxelGridExtent ComputeFroxelGridExtent(uint32_t width, uint32_t height, uint8_t qualityTier);
+        KITE_API static const RHIFroxelTierSpec* GetFroxelTierSpec(uint8_t qualityTier);
         // Bounded 2D octahedral atlas layout for an active DDGI probe grid.
-        static RHIDDGIAtlasExtent ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ);
+        KITE_API static RHIDDGIAtlasExtent ComputeDDGIAtlasExtent(uint32_t gridX, uint32_t gridY, uint32_t gridZ);
         // Validated 6-level Bloom mip dimensions for arbitrary/odd/small viewports.
-        static bool ComputeBloomExtent(uint32_t fullWidth, uint32_t fullHeight, uint32_t level,
+        KITE_API static bool ComputeBloomExtent(uint32_t fullWidth, uint32_t fullHeight, uint32_t level,
                                        uint32_t& outWidth, uint32_t& outHeight);
 
-        bool Configure(const RHIViewTargetDesc& desc, const RHITexture* externalColor = nullptr,
+        KITE_API bool Configure(const RHIViewTargetDesc& desc, const RHITexture* externalColor = nullptr,
                        const RHITexture* externalDepth = nullptr,
                        FroxelHistoryPolicy fogHistory = FroxelHistoryPolicy::Required);
         RHITexture* Get(RHIViewTarget target) const {
@@ -137,9 +138,9 @@ namespace Kite::RHI {
         }
         const RHIViewTargetDesc& GetDesc() const { return m_Desc; }
         uint64_t GetGeneration() const { return m_Generation; }
-        bool IsValid() const;
+        KITE_API bool IsValid() const;
         // Validates the published generation against its descriptor contract.
-        bool Validate() const;
+        KITE_API bool Validate() const;
     private:
         RHIViewTargetDesc m_Desc;
         std::array<std::unique_ptr<RHITexture>, static_cast<size_t>(RHIViewTarget::Count)> m_Textures;

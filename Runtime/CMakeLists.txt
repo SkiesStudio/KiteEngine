@@ -31,19 +31,7 @@ target_include_directories(KiteRuntimePlayer PUBLIC
 target_include_directories(KiteRuntimePlayer PRIVATE "${CMAKE_BINARY_DIR}/PluginSDK/$<CONFIG>")
 
 target_link_libraries(KiteRuntimePlayer PUBLIC
-    Kite::Core
-    Kite::RHI
-    Kite::Platform
-    Kite::Renderer
-    Kite::Audio
-    Kite::Asset
-    Kite::Physics
-    Kite::Scene
-    Kite::SceneRendering
-    Kite::Project
-    Kite::UI2D
-    Kite::Animation
-    Kite::VFX
+    Kite::Engine
     Kite::PluginServices
 )
 if(KITE_RUNTIME_PLUGIN_GRAPH)
@@ -101,12 +89,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/AutoScripts.inc"
 target_include_directories(KiteRuntimeScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(KiteRuntimeScripts PRIVATE KITE_SCRIPTS_DLL KITE_SCRIPT_BUILD_DLL KITE_SHIPPING)
 target_link_libraries(KiteRuntimeScripts PRIVATE
-    Kite::Core
-    Kite::Platform
-    Kite::Renderer
-    Kite::Scene
-    Kite::Physics
-    Kite::UI2D
+    Kite::Engine
 )
 add_dependencies(KiteRuntime KiteRuntimeScripts)
 

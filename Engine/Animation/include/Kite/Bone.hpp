@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -18,7 +19,7 @@ namespace Kite {
         bool HasExplicitBindTRS = false;
         glm::vec3 BindTranslation{0}, BindScale{1};
         glm::quat BindRotation{1,0,0,0};
-        bool GetBindTransform(BoneTransform& out) const;
+        KITE_API bool GetBindTransform(BoneTransform& out) const;
         std::vector<int> Children;            // Child bone indices in Skeleton
     };
 

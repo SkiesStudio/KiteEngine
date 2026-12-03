@@ -1,4 +1,4 @@
-add_library(KiteMaterialGraphCompiler STATIC
+add_library(KiteMaterialGraphCompiler OBJECT
     src/MaterialGraphProgram.cpp
     src/MaterialGraphLayout.cpp
 )
@@ -21,3 +21,7 @@ if (MSVC)
 endif()
 
 kite_target_pch(KiteMaterialGraphCompiler CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteMaterialGraphCompiler PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

@@ -129,13 +129,10 @@ add_subdirectory(Engine/Scene)
 add_subdirectory(Engine/SceneRendering)
 add_subdirectory(Engine/PluginSDK)
 add_subdirectory(Engine/PluginRuntime)
-add_subdirectory(Engine/PluginServices)
+add_subdirectory(Engine/EngineBundle)
 
-# Load development-only prototypes for the explicit Editor integration suite.
-if(KITE_BUILD_TESTS AND KITE_BUILD_EDITOR)
-    add_subdirectory(Plugins/Spline)
-    add_subdirectory(Plugins/Terrain)
-endif()
+# Level 5 modules and tooling (link Kite::Engine)
+add_subdirectory(Engine/PluginServices)
 
 # Load Editor-only Script Tooling
 if(KITE_BUILD_EDITOR OR KITE_BUILD_TESTS)

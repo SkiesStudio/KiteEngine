@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <unordered_set>
@@ -23,13 +24,13 @@ namespace Kite {
 
     bool ResolveRenderWorldResources(RenderWorld& world);
     bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI);
-    std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene);
-    std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);
-    bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount = 1u);
+    KITE_API std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene);
+    KITE_API std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);
+    KITE_API bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount = 1u);
 
     // Extracts an immutable RenderWorld snapshot from a Scene.
     // Captures owned material/pose/particle values on the scene owner thread.
     // Does not allocate GPU resources during ECS iteration and does not retain mutable ECS pointers.
-    RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options = {});
-    RenderWorld ExtractRenderWorld(const Scene& scene, const SceneExtractionOptions& options = {});
+    KITE_API RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options = {});
+    KITE_API RenderWorld ExtractRenderWorld(const Scene& scene, const SceneExtractionOptions& options = {});
 }

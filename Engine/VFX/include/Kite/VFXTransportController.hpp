@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -34,29 +35,29 @@ namespace Kite {
         void SetConfig(const VFXTransportConfig& config) { m_Config = config; }
         const VFXTransportConfig& GetConfig() const { return m_Config; }
 
-        void Play(const VFXTransportHooks& hooks);
-        void Pause();
-        void Resume(const VFXTransportHooks& hooks);
-        void StopEmitting(const VFXTransportHooks& hooks);
-        void StopAndClear(const VFXTransportHooks& hooks);
-        void Restart(const VFXTransportHooks& hooks);
-        void Seek(float targetTimeSeconds, const VFXTransportHooks& hooks);
+        KITE_API void Play(const VFXTransportHooks& hooks);
+        KITE_API void Pause();
+        KITE_API void Resume(const VFXTransportHooks& hooks);
+        KITE_API void StopEmitting(const VFXTransportHooks& hooks);
+        KITE_API void StopAndClear(const VFXTransportHooks& hooks);
+        KITE_API void Restart(const VFXTransportHooks& hooks);
+        KITE_API void Seek(float targetTimeSeconds, const VFXTransportHooks& hooks);
 
         // Advances either pending seek ticks (up to MaxTicksPerPump) or live Playing/Draining fixed ticks.
-        uint32_t Pump(float deltaSeconds, const VFXTransportHooks& hooks);
-        void StepSingleFixedTick(const VFXTransportHooks& hooks, bool suppressExternalCallbacks = false);
+        KITE_API uint32_t Pump(float deltaSeconds, const VFXTransportHooks& hooks);
+        KITE_API void StepSingleFixedTick(const VFXTransportHooks& hooks, bool suppressExternalCallbacks = false);
 
         // Syncs tick/state when external code resets pools manually.
-        void NotifyExternalReset(VFXPlaybackState newState = VFXPlaybackState::Stopped);
+        KITE_API void NotifyExternalReset(VFXPlaybackState newState = VFXPlaybackState::Stopped);
 
         VFXPlaybackState GetState() const { return m_State; }
         bool IsSeekPending() const { return m_IsSeekPending; }
         uint64_t GetCurrentTick() const { return m_CurrentTick; }
         uint64_t GetTargetSeekTick() const { return m_TargetSeekTick; }
-        float GetCurrentTimeSeconds() const;
+        KITE_API float GetCurrentTimeSeconds() const;
         double GetFixedStepSeconds() const { return m_Config.FixedStepSeconds; }
 
-        void SetPlaybackSpeed(float speed);
+        KITE_API void SetPlaybackSpeed(float speed);
         float GetPlaybackSpeed() const { return m_PlaybackSpeed; }
 
     private:

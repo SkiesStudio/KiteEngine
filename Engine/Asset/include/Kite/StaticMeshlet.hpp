@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
@@ -99,27 +100,27 @@ namespace Kite {
 
     class StaticMeshletBuilder {
     public:
-        static SHA256Digest ComputeProfileHash(const StaticMeshletProfile& profile);
-        static SHA256Digest ComputeSourceGeometryHash(const KiteMeshSource& source);
+        KITE_API static SHA256Digest ComputeProfileHash(const StaticMeshletProfile& profile);
+        KITE_API static SHA256Digest ComputeSourceGeometryHash(const KiteMeshSource& source);
 
-        static bool Validate(const StaticMeshletData& data,
+        KITE_API static bool Validate(const StaticMeshletData& data,
                              const KiteMeshSource* optionalSource = nullptr,
                              std::string* outError = nullptr);
 
-        static StaticMeshletBuildResult Build(const KiteMeshSource& source,
+        KITE_API static StaticMeshletBuildResult Build(const KiteMeshSource& source,
                                               const StaticMeshletProfile& profile = {},
                                               const std::vector<StaticMeshMaterialRange>& materialRanges = {},
                                               const std::vector<uint8_t>& lockedVertexMask = {});
 
-        static bool SerializeMeshletSection(const StaticMeshletData& data,
+        KITE_API static bool SerializeMeshletSection(const StaticMeshletData& data,
                                             std::vector<uint8_t>& outBytes,
                                             std::string* outError = nullptr);
 
-        static bool DeserializeMeshletSection(std::span<const uint8_t> bytes,
+        KITE_API static bool DeserializeMeshletSection(std::span<const uint8_t> bytes,
                                               StaticMeshletData& outData,
                                               std::string* outError = nullptr);
 
-        static bool MakeMeshletSectionInput(const StaticMeshletData& data,
+        KITE_API static bool MakeMeshletSectionInput(const StaticMeshletData& data,
                                             SectionedBinaryWriter::SectionInput& outSection,
                                             std::string* outError = nullptr);
     };

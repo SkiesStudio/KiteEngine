@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AnimationDocumentCommon.hpp>
 #include <functional>
@@ -20,7 +21,7 @@ namespace Kite {
 
     class AnimationEditorDocument {
     public:
-        AnimationEditorDocument();
+        KITE_API AnimationEditorDocument();
         ~AnimationEditorDocument() = default;
 
         // Non-copyable, movable
@@ -30,17 +31,17 @@ namespace Kite {
         AnimationEditorDocument& operator=(AnimationEditorDocument&&) noexcept = default;
 
         // Lifecycle & File IO
-        LifecycleResult NewClip(const std::string& clipName = "NewClip");
-        LifecycleResult OpenClip(const std::string& filePath, std::string* outError = nullptr);
-        LifecycleResult Close();
-        LifecycleResult Reload(std::string* outError = nullptr);
+        KITE_API LifecycleResult NewClip(const std::string& clipName = "NewClip");
+        KITE_API LifecycleResult OpenClip(const std::string& filePath, std::string* outError = nullptr);
+        KITE_API LifecycleResult Close();
+        KITE_API LifecycleResult Reload(std::string* outError = nullptr);
 
-        LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
-        LifecycleResult SaveAndProceed(std::string* outError = nullptr);
-        LifecycleResult CancelPendingAction();
+        KITE_API LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult SaveAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult CancelPendingAction();
 
-        bool Save(std::string* outError = nullptr);
-        bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
+        KITE_API bool Save(std::string* outError = nullptr);
+        KITE_API bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
 
         // Document State Queries
         const AnimationClipDefinition& GetDefinition() const { return m_Definition; }
@@ -50,57 +51,57 @@ namespace Kite {
         uint64_t GetSavedRevision() const { return m_SavedRevision; }
         DocumentPendingAction GetPendingAction() const { return m_PendingAction; }
         const std::string& GetPendingPath() const { return m_PendingPath; }
-        AnimationDocumentStats GetStats() const;
+        KITE_API AnimationDocumentStats GetStats() const;
 
         // Selection
         const AnimationClipSelection& GetSelection() const { return m_Selection; }
-        void SelectChannel(const std::string& boneName, AnimationChannelType channelType = AnimationChannelType::Translation);
-        void SelectEvent(const AnimationId& eventId);
-        void ClearSelection();
+        KITE_API void SelectChannel(const std::string& boneName, AnimationChannelType channelType = AnimationChannelType::Translation);
+        KITE_API void SelectEvent(const AnimationId& eventId);
+        KITE_API void ClearSelection();
 
         // Transactional History API
-        bool BeginTransaction();
+        KITE_API bool BeginTransaction();
         bool IsInTransaction() const { return m_InTransaction; }
-        AnimationClipDefinition* GetTransactionCandidate();
-        bool CommitTransaction(const std::string& label = "Edit Clip", std::string* outError = nullptr);
-        void CancelTransaction();
-        bool Modify(const std::string& label, const std::function<bool(AnimationClipDefinition&)>& mutator, std::string* outError = nullptr);
+        KITE_API AnimationClipDefinition* GetTransactionCandidate();
+        KITE_API bool CommitTransaction(const std::string& label = "Edit Clip", std::string* outError = nullptr);
+        KITE_API void CancelTransaction();
+        KITE_API bool Modify(const std::string& label, const std::function<bool(AnimationClipDefinition&)>& mutator, std::string* outError = nullptr);
 
-        bool Undo();
-        bool Redo();
+        KITE_API bool Undo();
+        KITE_API bool Redo();
         bool CanUndo() const { return !m_InTransaction && !m_UndoStack.empty(); }
         bool CanRedo() const { return !m_InTransaction && !m_RedoStack.empty(); }
 
         // History Limits
-        void SetHistoryLimits(size_t maxCommands, size_t maxMemoryBytes, size_t maxSingleCommandBytes);
+        KITE_API void SetHistoryLimits(size_t maxCommands, size_t maxMemoryBytes, size_t maxSingleCommandBytes);
         size_t GetMaxHistoryCommands() const { return m_MaxCommands; }
         size_t GetMaxHistoryMemoryBytes() const { return m_MaxMemoryBytes; }
         size_t GetMaxSingleCommandBytes() const { return m_MaxSingleCommandBytes; }
-        size_t GetHistoryMemoryUsage() const;
+        KITE_API size_t GetHistoryMemoryUsage() const;
 
         // Clip-level editing helpers (work inside or outside transactions)
-        bool SetClipProperties(const std::string& name, float duration, float frameRate, const std::string& skeletonRef, const std::string& signature = "");
-        bool AddChannel(const AnimationChannel& channel);
-        bool RemoveChannel(const std::string& boneName);
-        bool ReorderChannels(size_t fromIndex, size_t toIndex);
-        bool UpdateChannel(const AnimationChannel& channel);
-        bool AddEvent(const AnimationEventDefinition& event);
-        bool RemoveEvent(const AnimationId& eventId);
-        bool ReorderEvents(size_t fromIndex, size_t toIndex);
-        bool UpdateEvent(const AnimationEventDefinition& event);
-        bool AddSyncMarker(const SyncMarkerDefinition& marker);
-        bool RemoveSyncMarker(const AnimationId& markerId);
-        bool UpdateSyncMarker(const SyncMarkerDefinition& marker);
-        bool AddCurve(const AnimationFloatCurve& curve);
-        bool RemoveCurve(const std::string& idOrName);
-        bool UpdateCurve(const AnimationFloatCurve& curve);
+        KITE_API bool SetClipProperties(const std::string& name, float duration, float frameRate, const std::string& skeletonRef, const std::string& signature = "");
+        KITE_API bool AddChannel(const AnimationChannel& channel);
+        KITE_API bool RemoveChannel(const std::string& boneName);
+        KITE_API bool ReorderChannels(size_t fromIndex, size_t toIndex);
+        KITE_API bool UpdateChannel(const AnimationChannel& channel);
+        KITE_API bool AddEvent(const AnimationEventDefinition& event);
+        KITE_API bool RemoveEvent(const AnimationId& eventId);
+        KITE_API bool ReorderEvents(size_t fromIndex, size_t toIndex);
+        KITE_API bool UpdateEvent(const AnimationEventDefinition& event);
+        KITE_API bool AddSyncMarker(const SyncMarkerDefinition& marker);
+        KITE_API bool RemoveSyncMarker(const AnimationId& markerId);
+        KITE_API bool UpdateSyncMarker(const SyncMarkerDefinition& marker);
+        KITE_API bool AddCurve(const AnimationFloatCurve& curve);
+        KITE_API bool RemoveCurve(const std::string& idOrName);
+        KITE_API bool UpdateCurve(const AnimationFloatCurve& curve);
 
     private:
-        static AnimationClipDefinition CreateNeutralClip(const std::string& name);
-        static AnimationClipDefinition RelocateDefinition(const AnimationClipDefinition& def, const std::string& oldPath, const std::string& newPath);
-        void EnforceHistoryLimits();
-        void RepairSelection(const AnimationClipDefinition& def);
-        LifecycleResult ExecutePendingAction(std::string* outError);
+        KITE_API static AnimationClipDefinition CreateNeutralClip(const std::string& name);
+        KITE_API static AnimationClipDefinition RelocateDefinition(const AnimationClipDefinition& def, const std::string& oldPath, const std::string& newPath);
+        KITE_API void EnforceHistoryLimits();
+        KITE_API void RepairSelection(const AnimationClipDefinition& def);
+        KITE_API LifecycleResult ExecutePendingAction(std::string* outError);
 
     private:
         AnimationClipDefinition m_Definition;

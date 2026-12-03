@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Components.hpp>
@@ -57,23 +58,23 @@ namespace Kite {
         };
 
         /// @brief Hydrates UICanvasComponent::Definition and isolated ::Instance via VFS/AssetManager.
-        static bool EnsureCanvasLoaded(UICanvasComponent& comp, bool allowHotReload = false);
+        KITE_API static bool EnsureCanvasLoaded(UICanvasComponent& comp, bool allowHotReload = false);
 
         /// @brief Validates resolved UI resources; returns false if any required resource fails to resolve.
-        static bool ValidateCanvasResources(
+        KITE_API static bool ValidateCanvasResources(
             const UICanvasComponent& comp,
             std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr
         );
 
         /// @brief Validates all Canvas (.kiteasset) files under a loose asset tree or mounted .kitepak.
-        static bool ValidateProjectCanvasAssets(
+        KITE_API static bool ValidateProjectCanvasAssets(
             const std::filesystem::path& assetsRoot,
             std::string& outError,
             std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr
         );
 
         /// @brief Collects visible UI canvases sorted stably back-to-front by SortOrder then Entity UUID.
-        static std::vector<CanvasEntry> CollectSortedCanvases(
+        KITE_API static std::vector<CanvasEntry> CollectSortedCanvases(
             Scene& scene,
             const glm::vec2& viewportSize,
             const glm::vec2& viewportOrigin = { 0.0f, 0.0f },
@@ -84,7 +85,7 @@ namespace Kite {
         );
 
         /// @brief Populates a scoped UIDataContext with parent scene values plus DataSourceEntity script fields.
-        static void BuildScopedDataContext(
+        KITE_API static void BuildScopedDataContext(
             Scene& scene,
             Entity canvasEntity,
             const UICanvasComponent& comp,
@@ -92,7 +93,7 @@ namespace Kite {
         );
 
         /// @brief Arbitrates pointer & keyboard focus across sorted canvases and enqueues generation-stamped actions.
-        static SceneUIFrameResult ProcessInputAndQueueActions(
+        KITE_API static SceneUIFrameResult ProcessInputAndQueueActions(
             Scene& scene,
             const SceneUIPointerState& input,
             const glm::vec2& viewportSize,
@@ -103,10 +104,10 @@ namespace Kite {
         );
 
         /// @brief Executes queued actions only if the Scene epoch/generation and canvas entity remain valid.
-        static size_t DrainUIActions(Scene& scene, std::vector<PendingSceneUIAction>& queue);
+        KITE_API static size_t DrainUIActions(Scene& scene, std::vector<PendingSceneUIAction>& queue);
 
         /// @brief Evaluates bindings, updates UICanvasMapping layouts, and submits sorted Canvas geometry into Canvas2D.
-        static bool EvaluateAndRender(
+        KITE_API static bool EvaluateAndRender(
             Scene& scene,
             Canvas2D& canvas,
             const glm::vec2& viewportSize,

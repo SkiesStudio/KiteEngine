@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/Material.hpp>
@@ -13,27 +14,27 @@ namespace Kite {
     class MaterialCache {
     public:
         using UUIDPathResolver = std::function<std::filesystem::path(UUID)>;
-        static void SetUUIDPathResolver(UUIDPathResolver resolver);
+        KITE_API static void SetUUIDPathResolver(UUIDPathResolver resolver);
 
         using PathUUIDResolver = std::function<UUID(const std::filesystem::path&)>;
-        static void SetPathUUIDResolver(PathUUIDResolver resolver);
+        KITE_API static void SetPathUUIDResolver(PathUUIDResolver resolver);
 
         // Material Cache
-        static std::shared_ptr<Material> GetMaterial(const std::filesystem::path& path);
-        static std::shared_ptr<Material> GetMaterial(UUID uuid);
+        KITE_API static std::shared_ptr<Material> GetMaterial(const std::filesystem::path& path);
+        KITE_API static std::shared_ptr<Material> GetMaterial(UUID uuid);
         // Read already loaded authoring values without loading, texture creation or cache mutation.
-        static std::shared_ptr<const Material> FindLoadedMaterial(const std::filesystem::path& path);
-        static void ReloadMaterial(UUID uuid);
-        static void ReloadMaterial(const std::filesystem::path& path);
-        static void ClearMaterialCache();
+        KITE_API static std::shared_ptr<const Material> FindLoadedMaterial(const std::filesystem::path& path);
+        KITE_API static void ReloadMaterial(UUID uuid);
+        KITE_API static void ReloadMaterial(const std::filesystem::path& path);
+        KITE_API static void ClearMaterialCache();
 
         // Multi-Backend RHI Material Cache
-        static std::shared_ptr<RHI::RHIMaterial> GetRHIMaterial(const std::filesystem::path& path);
-        static std::shared_ptr<RHI::RHIMaterial> GetRHIMaterial(UUID uuid);
-        static void ClearRHIMaterialCache();
+        KITE_API static std::shared_ptr<RHI::RHIMaterial> GetRHIMaterial(const std::filesystem::path& path);
+        KITE_API static std::shared_ptr<RHI::RHIMaterial> GetRHIMaterial(UUID uuid);
+        KITE_API static void ClearRHIMaterialCache();
 
         // Master Flush
-        static void ClearAll();
+        KITE_API static void ClearAll();
     };
 
 }

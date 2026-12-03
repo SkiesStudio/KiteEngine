@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/VFXSchemaTypes.hpp>
 #include <glm/glm.hpp>
@@ -101,21 +102,21 @@ namespace Kite {
 
         bool operator==(const VFXEmitterGraph&) const = default;
 
-        bool HasCustomExpressions() const;
-        const VFXGraphNode* FindNode(std::string_view nodeId) const;
-        VFXGraphNode* FindNode(std::string_view nodeId);
+        KITE_API bool HasCustomExpressions() const;
+        KITE_API const VFXGraphNode* FindNode(std::string_view nodeId) const;
+        KITE_API VFXGraphNode* FindNode(std::string_view nodeId);
 
-        static VFXEmitterGraph CreateDefaultStackEquivalent();
-        static std::vector<VFXGraphPinDesc> GetNodePins(VFXGraphNodeKind kind,
+        KITE_API static VFXEmitterGraph CreateDefaultStackEquivalent();
+        KITE_API static std::vector<VFXGraphPinDesc> GetNodePins(VFXGraphNodeKind kind,
                                                         VFXValueType constantType = VFXValueType::Float);
     };
 
     VFXGraphPinType VFXValueTypeToPinType(VFXValueType type) noexcept;
-    const char* VFXGraphStageToString(VFXGraphStage stage) noexcept;
+    KITE_API const char* VFXGraphStageToString(VFXGraphStage stage) noexcept;
     VFXGraphStage StringToVFXGraphStage(std::string_view s) noexcept;
-    const char* VFXGraphPinTypeToString(VFXGraphPinType type) noexcept;
+    KITE_API const char* VFXGraphPinTypeToString(VFXGraphPinType type) noexcept;
     VFXGraphPinType StringToVFXGraphPinType(std::string_view s) noexcept;
-    const char* VFXGraphNodeKindToString(VFXGraphNodeKind kind) noexcept;
-    VFXGraphNodeKind StringToVFXGraphNodeKind(std::string_view s) noexcept;
+    KITE_API const char* VFXGraphNodeKindToString(VFXGraphNodeKind kind) noexcept;
+    KITE_API VFXGraphNodeKind StringToVFXGraphNodeKind(std::string_view s) noexcept;
 
 } // namespace Kite

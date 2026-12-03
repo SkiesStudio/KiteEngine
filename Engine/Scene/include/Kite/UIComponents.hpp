@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/UUID.hpp>
 #include <Kite/UI/UIDocument.hpp>
@@ -28,7 +29,7 @@ namespace Kite {
         UICanvasComponent(const UICanvasComponent&) = default;
         explicit UICanvasComponent(const std::string& path) : AssetPath(path) {}
 
-        Entity GetDataSourceEntity(Scene* scene, Entity currentEntity) const;
+        KITE_API Entity GetDataSourceEntity(Scene* scene, Entity currentEntity) const;
     };
 
 } // namespace Kite

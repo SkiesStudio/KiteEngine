@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEmitter.hpp>
 #include <Kite/VFXGraph.hpp>
@@ -93,25 +94,25 @@ namespace Kite {
         std::vector<VFXEventLink> EventLinks;
         VFXEditorLayout EditorLayout;
 
-        bool operator==(const ParticleEffectDefinition& other) const;
+        KITE_API bool operator==(const ParticleEffectDefinition& other) const;
         bool operator!=(const ParticleEffectDefinition& other) const {
             return !(*this == other);
         }
 
-        const EmitterDefinition* FindEmitter(const EmitterId& id) const;
-        EmitterDefinition* FindEmitter(const EmitterId& id);
+        KITE_API const EmitterDefinition* FindEmitter(const EmitterId& id) const;
+        KITE_API EmitterDefinition* FindEmitter(const EmitterId& id);
         bool HasEmitter(const EmitterId& id) const { return FindEmitter(id) != nullptr; }
 
         // Deterministic semantic hash excluding EditorLayout (nodes/comments/editor-only refs).
-        uint64_t ComputeSemanticHash() const;
+        KITE_API uint64_t ComputeSemanticHash() const;
     };
 
-    bool ParticleEmitterConfigsEqual(const ParticleEmitterConfig& a, const ParticleEmitterConfig& b);
+    KITE_API bool ParticleEmitterConfigsEqual(const ParticleEmitterConfig& a, const ParticleEmitterConfig& b);
 
     // Validation & Factory Helpers
-    bool ValidateParticleEffectDefinition(const ParticleEffectDefinition& definition, std::vector<std::string>& outErrors);
-    bool ValidateSubEmitterGraph(const ParticleEffectDefinition& definition, std::vector<std::string>& outErrors);
-    ParticleEffectDefinition CreateDefaultParticleEffect(const std::string& name = "Default Effect");
+    KITE_API bool ValidateParticleEffectDefinition(const ParticleEffectDefinition& definition, std::vector<std::string>& outErrors);
+    KITE_API bool ValidateSubEmitterGraph(const ParticleEffectDefinition& definition, std::vector<std::string>& outErrors);
+    KITE_API ParticleEffectDefinition CreateDefaultParticleEffect(const std::string& name = "Default Effect");
     EmitterId GenerateUniqueEmitterId(const std::string& prefix = "emitter");
 
 } // namespace Kite

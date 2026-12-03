@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <Kite/JobSystem.hpp>
@@ -40,41 +41,41 @@ namespace Kite {
             std::atomic<bool> m_Published{false};
         };
 
-        explicit JobSystemEnkiTS(JPH::uint inMaxJobs = JPH::cMaxPhysicsJobs, JPH::uint inMaxBarriers = JPH::cMaxPhysicsBarriers);
-        virtual ~JobSystemEnkiTS() override;
+        KITE_API explicit JobSystemEnkiTS(JPH::uint inMaxJobs = JPH::cMaxPhysicsJobs, JPH::uint inMaxBarriers = JPH::cMaxPhysicsBarriers);
+        KITE_API virtual ~JobSystemEnkiTS() override;
 
-        void Init(JPH::uint inMaxJobs, JPH::uint inMaxBarriers);
+        KITE_API void Init(JPH::uint inMaxJobs, JPH::uint inMaxBarriers);
 
         // JPH::JobSystem interface overrides
-        virtual int GetMaxConcurrency() const override;
-        virtual JPH::JobHandle CreateJob(const char* inName, JPH::ColorArg inColor, const JobFunction& inJobFunction, JPH::uint32 inNumDependencies = 0) override;
-        virtual void WaitForJobs(Barrier* inBarrier) override;
+        KITE_API virtual int GetMaxConcurrency() const override;
+        KITE_API virtual JPH::JobHandle CreateJob(const char* inName, JPH::ColorArg inColor, const JobFunction& inJobFunction, JPH::uint32 inNumDependencies = 0) override;
+        KITE_API virtual void WaitForJobs(Barrier* inBarrier) override;
 
         // Metrics and lifecycle inspection for verification
-        u32 GetLiveTaskCount() const;
-        u32 GetAllocatedTaskCount() const;
-        u32 GetAllocatedHighWaterMark() const;
-        bool WaitForLiveTasks(std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+        KITE_API u32 GetLiveTaskCount() const;
+        KITE_API u32 GetAllocatedTaskCount() const;
+        KITE_API u32 GetAllocatedHighWaterMark() const;
+        KITE_API bool WaitForLiveTasks(std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
 
         // Explicit shutdown and disposal control
-        void Shutdown();
+        KITE_API void Shutdown();
         bool IsShutdown() const { return m_IsShutdown.load(std::memory_order_acquire); }
 
     protected:
-        virtual void QueueJob(Job* inJob) override;
-        virtual void QueueJobs(Job** inJobs, JPH::uint inNumJobs) override;
-        virtual void FreeJob(Job* inJob) override;
+        KITE_API virtual void QueueJob(Job* inJob) override;
+        KITE_API virtual void QueueJobs(Job** inJobs, JPH::uint inNumJobs) override;
+        KITE_API virtual void FreeJob(Job* inJob) override;
 
     private:
         friend class PhysicsTaskRecord;
 
-        void OnTaskBodyCompleted(PhysicsTaskRecord* record);
-        void EnqueueDeferredJob(Job* job);
-        void DrainDeferredJobs();
-        PhysicsTaskRecord* AcquireRecordLocked();
-        void DrainPendingReclaimLocked();
-        void ReclaimRecordLocked(PhysicsTaskRecord* record);
-        void ReclaimRecordSynchronous(PhysicsTaskRecord* record);
+        KITE_API void OnTaskBodyCompleted(PhysicsTaskRecord* record);
+        KITE_API void EnqueueDeferredJob(Job* job);
+        KITE_API void DrainDeferredJobs();
+        KITE_API PhysicsTaskRecord* AcquireRecordLocked();
+        KITE_API void DrainPendingReclaimLocked();
+        KITE_API void ReclaimRecordLocked(PhysicsTaskRecord* record);
+        KITE_API void ReclaimRecordSynchronous(PhysicsTaskRecord* record);
 
         class EnkiJob : public Job {
         public:

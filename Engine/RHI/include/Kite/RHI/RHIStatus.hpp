@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <NRI.h>
 #include <optional>
@@ -36,6 +37,6 @@ namespace Kite::RHI {
         std::string_view m_Previous;
     };
 
-    void ReportRHIFailure(nri::Result result, std::string_view operation, std::string_view resource);
-    bool IsRHIOperationAllowed(std::string_view operation);
+    KITE_API void ReportRHIFailure(nri::Result result, std::string_view operation, std::string_view resource);
+    KITE_API bool IsRHIOperationAllowed(std::string_view operation);
 }

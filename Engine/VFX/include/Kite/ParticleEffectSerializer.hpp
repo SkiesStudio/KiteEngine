@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <string>
@@ -25,35 +26,35 @@ namespace Kite {
     class ParticleEffectSerializer {
     public:
         // Serializes a multi-emitter ParticleEffectDefinition (schemaVersion: 2) to AssetDSL text
-        static std::string Serialize(const ParticleEffectDefinition& effect);
+        KITE_API static std::string Serialize(const ParticleEffectDefinition& effect);
 
         // Deserializes AssetDSL text into outEffect.
         // Transactional: returns false on error and leaves outEffect untouched.
         // Automatically detects and migrates legacy v1 single-emitter assets to SchemaVersion 2.
-        static bool Deserialize(std::string_view dslText,
+        KITE_API static bool Deserialize(std::string_view dslText,
                                 ParticleEffectDefinition& outEffect,
                                 std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
         // Transactional file save:
         // Writes to sibling temporary file (e.g. filePath + ".tmp.<timestamp>"), flushes,
         // closes, then atomically replaces the destination. Preserves existing file on failure.
-        static bool SerializeToFile(const std::string& filePath,
+        KITE_API static bool SerializeToFile(const std::string& filePath,
                                     const ParticleEffectDefinition& effect,
                                     std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
         // Reads file into ParticleEffectDefinition (transactional).
-        static bool DeserializeFromFile(const std::string& filePath,
+        KITE_API static bool DeserializeFromFile(const std::string& filePath,
                                         ParticleEffectDefinition& outEffect,
                                         std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
         // Reusable AssetDSL block helpers
-        static void WriteEmitterBlock(AssetBlock& parentBlock, const EmitterDefinition& emitter);
-        static bool ReadEmitterBlock(const AssetBlock& emitterBlock,
+        KITE_API static void WriteEmitterBlock(AssetBlock& parentBlock, const EmitterDefinition& emitter);
+        KITE_API static bool ReadEmitterBlock(const AssetBlock& emitterBlock,
                                      EmitterDefinition& outEmitter,
                                      std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
-        static void WriteEmitterConfig(AssetBlock& configBlock, const ParticleEmitterConfig& config);
-        static bool ReadEmitterConfig(const AssetBlock& configBlock,
+        KITE_API static void WriteEmitterConfig(AssetBlock& configBlock, const ParticleEmitterConfig& config);
+        KITE_API static bool ReadEmitterConfig(const AssetBlock& configBlock,
                                       ParticleEmitterConfig& outConfig,
                                       std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
     };

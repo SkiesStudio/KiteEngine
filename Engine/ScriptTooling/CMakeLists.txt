@@ -8,7 +8,7 @@ target_include_directories(KiteScriptTooling PUBLIC
 )
 
 target_link_libraries(KiteScriptTooling PUBLIC
-    Kite::Core
+    Kite::Engine
 )
 
 if (MSVC)

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/ParticleSystem.hpp>
@@ -75,10 +76,10 @@ namespace Kite {
         std::vector<glm::vec4> GpuBridgeVelocitiesAndSalts;
         std::vector<glm::vec4> GpuBridgeColors;
 
-        void SetDefinition(const EmitterDefinition& def);
-        EmitterDefinition GetDefinition() const;
-        void Initialize(uint32_t baseSeed = 1);
-        EmitterTransform GetWorldTransform(const glm::vec3& pos = glm::vec3(0.0f),
+        KITE_API void SetDefinition(const EmitterDefinition& def);
+        KITE_API EmitterDefinition GetDefinition() const;
+        KITE_API void Initialize(uint32_t baseSeed = 1);
+        KITE_API EmitterTransform GetWorldTransform(const glm::vec3& pos = glm::vec3(0.0f),
                                            const glm::quat& rot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                                            const glm::vec3& scale = glm::vec3(1.0f)) const;
     };
@@ -141,65 +142,65 @@ namespace Kite {
         VFXResourceCache& GetResourceCache() const { return *(m_ResourceCache ? m_ResourceCache : &VFXResourceCache::GetShared()); }
 
         // Scene lifecycle
-        void OnRuntimeStart(SceneData& scene, PhysicsScene* physicsScene);
-        void OnRuntimeStop(SceneData& scene);
-        void Clear();
-        void TeardownEntity(SceneData& scene, entt::entity entity);
+        KITE_API void OnRuntimeStart(SceneData& scene, PhysicsScene* physicsScene);
+        KITE_API void OnRuntimeStop(SceneData& scene);
+        KITE_API void Clear();
+        KITE_API void TeardownEntity(SceneData& scene, entt::entity entity);
 
         // Fixed-tick simulation (called inside ExecuteAnimationVFXPhase after BoneSocket resolution) & Edit preview
-        void TickFixed(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene);
-        void TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene);
+        KITE_API void TickFixed(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene);
+        KITE_API void TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene);
 
         // Instance management (generation-safe)
-        VFXInstanceHandle EnsureInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
-        VFXInstanceHandle RebuildInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
-        void EnsureCharacterInstances(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+        KITE_API VFXInstanceHandle EnsureInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+        KITE_API VFXInstanceHandle RebuildInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+        KITE_API void EnsureCharacterInstances(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
 
-        VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle);
-        const VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle) const;
-        VFXRuntimeInstance* GetEntityInstance(SceneData& scene, entt::entity entity);
-        const VFXRuntimeInstance* GetEntityInstance(const SceneData& scene, entt::entity entity) const;
+        KITE_API VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle);
+        KITE_API const VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle) const;
+        KITE_API VFXRuntimeInstance* GetEntityInstance(SceneData& scene, entt::entity entity);
+        KITE_API const VFXRuntimeInstance* GetEntityInstance(const SceneData& scene, entt::entity entity) const;
 
         // Playback / transport
-        void Play(VFXInstanceHandle handle);
-        void Pause(VFXInstanceHandle handle);
-        void Resume(VFXInstanceHandle handle);
-        void Stop(VFXInstanceHandle handle);
-        void StopEmitting(VFXInstanceHandle handle);
-        void StopAndClear(VFXInstanceHandle handle);
+        KITE_API void Play(VFXInstanceHandle handle);
+        KITE_API void Pause(VFXInstanceHandle handle);
+        KITE_API void Resume(VFXInstanceHandle handle);
+        KITE_API void Stop(VFXInstanceHandle handle);
+        KITE_API void StopEmitting(VFXInstanceHandle handle);
+        KITE_API void StopAndClear(VFXInstanceHandle handle);
         void SetGpuSimulationAvailable(bool available) { m_GpuSimulationAvailable = available; }
         bool IsGpuSimulationAvailable() const { return m_GpuSimulationAvailable; }
         void SetAllowAutoGpuRoute(bool allow) { m_AllowAutoGpuRoute = allow; }
         bool GetAllowAutoGpuRoute() const { return m_AllowAutoGpuRoute; }
         void SetAutoGpuMinMaxParticles(uint32_t minParticles) { m_AutoGpuMinMaxParticles = minParticles; }
         uint32_t GetAutoGpuMinMaxParticles() const { return m_AutoGpuMinMaxParticles; }
-        void AcknowledgeGpuSimulatedTick(uint64_t poolKey, uint64_t logicalTickID);
-        void PublishGpuTelemetry(const std::vector<VFXGpuAsyncPoolTelemetry>& pools,
+        KITE_API void AcknowledgeGpuSimulatedTick(uint64_t poolKey, uint64_t logicalTickID);
+        KITE_API void PublishGpuTelemetry(const std::vector<VFXGpuAsyncPoolTelemetry>& pools,
                                  double gpuSimUs,
                                  double gpuSortUs,
                                  double gpuRenderUs);
-        void Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
-        void Reset(VFXInstanceHandle handle);
-        void Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene = nullptr);
-        uint32_t PumpSeek(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
-        bool IsSeekPending(VFXInstanceHandle handle) const;
-        VFXPlaybackState GetPlaybackState(VFXInstanceHandle handle) const;
-        uint64_t GetSimulationTick(VFXInstanceHandle handle) const;
-        void NotifyTeleportCut(VFXInstanceHandle handle);
-        void EmitBurst(VFXInstanceHandle handle,
+        KITE_API void Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
+        KITE_API void Reset(VFXInstanceHandle handle);
+        KITE_API void Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene = nullptr);
+        KITE_API uint32_t PumpSeek(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
+        KITE_API bool IsSeekPending(VFXInstanceHandle handle) const;
+        KITE_API VFXPlaybackState GetPlaybackState(VFXInstanceHandle handle) const;
+        KITE_API uint64_t GetSimulationTick(VFXInstanceHandle handle) const;
+        KITE_API void NotifyTeleportCut(VFXInstanceHandle handle);
+        KITE_API void EmitBurst(VFXInstanceHandle handle,
                        uint32_t count,
                        const glm::vec3& worldPos = glm::vec3(0.0f),
                        const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-        void UpdateSingleInstance(VFXInstanceHandle handle,
+        KITE_API void UpdateSingleInstance(VFXInstanceHandle handle,
                                   float dt,
                                   const glm::vec3& worldPos = glm::vec3(0.0f),
                                   const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                                   const glm::vec3& worldScale = glm::vec3(1.0f));
 
         // Queries & Collision / Event / Scalability Budgets & Telemetry (M20-04, M20-10)
-        uint32_t GetActiveParticleCount(VFXInstanceHandle handle) const;
-        uint32_t GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const;
-        uint32_t GetTotalActiveParticleCount() const;
+        KITE_API uint32_t GetActiveParticleCount(VFXInstanceHandle handle) const;
+        KITE_API uint32_t GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const;
+        KITE_API uint32_t GetTotalActiveParticleCount() const;
         const std::vector<VFXRuntimeInstance>& GetInstances() const { return m_Instances; }
         const std::vector<VFXRuntimeInstance>& GetTransientInstances() const { return m_TransientInstances; }
         const VFXInstancePool& GetTransientPool() const { return m_TransientPool; }
@@ -209,11 +210,11 @@ namespace Kite {
         }
         uint32_t GetMaxSceneCollisionQueriesPerTick() const { return m_MaxSceneCollisionQueriesPerTick; }
         uint64_t GetDroppedCollisionQueryCount() const { return m_DroppedCollisionQueries; }
-        uint64_t GetDroppedEventCount() const;
-        uint64_t GetDroppedSpawnCount() const;
-        VFXRuntimeStats GetInstanceStats(VFXInstanceHandle handle) const;
+        KITE_API uint64_t GetDroppedEventCount() const;
+        KITE_API uint64_t GetDroppedSpawnCount() const;
+        KITE_API VFXRuntimeStats GetInstanceStats(VFXInstanceHandle handle) const;
 
-        void SetBudget(const VFXSceneBudget& budget);
+        KITE_API void SetBudget(const VFXSceneBudget& budget);
         const VFXSceneBudget& GetBudget() const { return m_Budget; }
         void SetSignificanceThresholds(const VFXSignificanceThresholds& thresholds) { m_SignificanceThresholds = thresholds; }
         const VFXSignificanceThresholds& GetSignificanceThresholds() const { return m_SignificanceThresholds; }
@@ -226,10 +227,10 @@ namespace Kite {
             m_HasManualObserver = false;
         }
         const VFXRuntimeTelemetry& GetTelemetry() const { return m_Telemetry; }
-        VFXInstanceTelemetry GetInstanceTelemetry(VFXInstanceHandle handle) const;
+        KITE_API VFXInstanceTelemetry GetInstanceTelemetry(VFXInstanceHandle handle) const;
 
         // Generation-safe Pooled Transient One-Shot Effects (M20-10.1)
-        VFXInstanceHandle SpawnTransientEffect(const ParticleEffectDefinition& def,
+        KITE_API VFXInstanceHandle SpawnTransientEffect(const ParticleEffectDefinition& def,
                                                  std::shared_ptr<const VFXAssetRecord> sharedRecord,
                                                  const glm::vec3& worldPos,
                                                  const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
@@ -238,7 +239,7 @@ namespace Kite {
                                                  uint32_t seedOverride = 0,
                                                  PhysicsScene* physicsScene = nullptr,
                                                  uint64_t assetKeyOverride = 0);
-        VFXInstanceHandle SpawnTransientEffectByAsset(UUID assetUUID,
+        KITE_API VFXInstanceHandle SpawnTransientEffectByAsset(UUID assetUUID,
                                                         const std::string& assetPath,
                                                         const glm::vec3& worldPos,
                                                         const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
@@ -246,32 +247,32 @@ namespace Kite {
                                                         int32_t priority = 0,
                                                         uint32_t seedOverride = 0,
                                                         PhysicsScene* physicsScene = nullptr);
-        bool ReleaseTransientEffect(VFXInstanceHandle handle);
+        KITE_API bool ReleaseTransientEffect(VFXInstanceHandle handle);
 
         // Hot-reload (retains previous valid generation if reload fails)
-        bool ReloadAsset(SceneData& scene,
+        KITE_API bool ReloadAsset(SceneData& scene,
                          UUID assetUUID,
                          const std::string& assetPath,
                          std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
         // Typed Blackboard Parameter Overrides (live without restarting simulation or mutating shared asset)
-        bool SetParameterOverride(SceneData& scene,
+        KITE_API bool SetParameterOverride(SceneData& scene,
                                   entt::entity entity,
                                   const std::string& paramId,
                                   const VFXTypedValue& value,
                                   std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
-        bool ResetParameterOverride(SceneData& scene, entt::entity entity, const std::string& paramId);
-        void ResetAllParameterOverrides(SceneData& scene, entt::entity entity);
+        KITE_API bool ResetParameterOverride(SceneData& scene, entt::entity entity, const std::string& paramId);
+        KITE_API void ResetAllParameterOverrides(SceneData& scene, entt::entity entity);
 
-        bool SetInstanceParameter(VFXInstanceHandle handle,
+        KITE_API bool SetInstanceParameter(VFXInstanceHandle handle,
                                   const std::string& paramId,
                                   const VFXTypedValue& value,
                                   std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
-        bool ResetInstanceParameter(VFXInstanceHandle handle, const std::string& paramId);
-        bool GetEffectiveParameter(VFXInstanceHandle handle, const std::string& paramId, VFXTypedValue& outValue) const;
+        KITE_API bool ResetInstanceParameter(VFXInstanceHandle handle, const std::string& paramId);
+        KITE_API bool GetEffectiveParameter(VFXInstanceHandle handle, const std::string& paramId, VFXTypedValue& outValue) const;
 
         // Helper for intra-effect sub-emitter routing
-        static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks,
+        KITE_API static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks,
                                          uint32_t maxEventsPerTick = 500,
                                          uint32_t maxSpawnsPerTick = 2000,
                                          uint64_t* outDroppedEvents = nullptr,
@@ -279,7 +280,7 @@ namespace Kite {
                                          uint64_t* outEventsDispatched = nullptr);
 
     private:
-        VFXInstanceHandle AllocateSlot(entt::entity owner,
+        KITE_API VFXInstanceHandle AllocateSlot(entt::entity owner,
                                        const ParticleEffectDefinition& def,
                                        std::shared_ptr<const VFXAssetRecord> sharedRecord,
                                        uint32_t seedOverride,
@@ -288,20 +289,20 @@ namespace Kite {
                                        const VFXParameterOverrides& paramOverrides,
                                        const VFXMaterialOverrides& materialOverrides,
                                        PhysicsScene* physicsScene);
-        bool ApplyOverridesInPlace(VFXRuntimeInstance& inst,
+        KITE_API bool ApplyOverridesInPlace(VFXRuntimeInstance& inst,
                                    const VFXParameterOverrides& paramOverrides,
                                    const VFXMaterialOverrides& materialOverrides,
                                    std::vector<VFXDiagnostic>* outDiagnostics);
-        void DestroySlot(VFXInstanceHandle handle);
-        VFXInstanceHandle CreateStandaloneDefinitionInstance(entt::entity owner,
+        KITE_API void DestroySlot(VFXInstanceHandle handle);
+        KITE_API VFXInstanceHandle CreateStandaloneDefinitionInstance(entt::entity owner,
                                                              UUID assetUUID,
                                                              const std::string& assetPath,
                                                              const ParticleEffectDefinition& fallbackDef,
                                                              PhysicsScene* physicsScene);
-        void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst,
+        KITE_API void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst,
                                         PhysicsScene* physicsScene,
                                         const SceneData* scene = nullptr);
-        void StepInstance(VFXRuntimeInstance& inst,
+        KITE_API void StepInstance(VFXRuntimeInstance& inst,
                           float dt,
                           PhysicsScene* physicsScene,
                           bool suppressExternalCallbacks = false,
@@ -309,9 +310,9 @@ namespace Kite {
                           uint32_t* sceneQueryBudgetRemaining = nullptr,
                           uint32_t* sceneSpawnBudgetRemaining = nullptr,
                           uint32_t* sceneEventBudgetRemaining = nullptr);
-        void UpdateInstanceWorldBounds(VFXRuntimeInstance& inst);
-        VFXTransportHooks MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
-        void PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
+        KITE_API void UpdateInstanceWorldBounds(VFXRuntimeInstance& inst);
+        KITE_API VFXTransportHooks MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
+        KITE_API void PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
 
         VFXResourceCache* m_ResourceCache = &VFXResourceCache::GetShared();
         std::vector<VFXRuntimeInstance> m_Instances;

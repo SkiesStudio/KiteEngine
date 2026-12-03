@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <glm/glm.hpp>
 #include <cmath>
@@ -20,23 +21,23 @@ namespace Kite {
         bool operator==(const RectTransform&) const = default;
 
         // Geometric evaluation
-        UIRect ComputeRect(const UIRect& parentRect) const;
-        glm::vec2 GetPivotScreenPos(const UIRect& parentRect) const;
+        KITE_API UIRect ComputeRect(const UIRect& parentRect) const;
+        KITE_API glm::vec2 GetPivotScreenPos(const UIRect& parentRect) const;
 
         // Inset margins (OffsetMin / OffsetMax)
         // OffsetMin: offset from AnchorMin point to element Top-Left corner
         // OffsetMax: offset from AnchorMax point to element Bottom-Right corner
-        glm::vec2 GetOffsetMin(const UIRect& parentRect) const;
-        glm::vec2 GetOffsetMax(const UIRect& parentRect) const;
-        void SetOffsetMin(const glm::vec2& offsetMin, const UIRect& parentRect);
-        void SetOffsetMax(const glm::vec2& offsetMax, const UIRect& parentRect);
-        void SetOffsets(const glm::vec2& offsetMin, const glm::vec2& offsetMax, const UIRect& parentRect);
+        KITE_API glm::vec2 GetOffsetMin(const UIRect& parentRect) const;
+        KITE_API glm::vec2 GetOffsetMax(const UIRect& parentRect) const;
+        KITE_API void SetOffsetMin(const glm::vec2& offsetMin, const UIRect& parentRect);
+        KITE_API void SetOffsetMax(const glm::vec2& offsetMax, const UIRect& parentRect);
+        KITE_API void SetOffsets(const glm::vec2& offsetMin, const glm::vec2& offsetMax, const UIRect& parentRect);
 
         // Adjust AnchoredPosition and SizeDelta to fit targetRect without changing anchors or pivot
-        void SetRect(const UIRect& targetRect, const UIRect& parentRect);
+        KITE_API void SetRect(const UIRect& targetRect, const UIRect& parentRect);
 
         // Anchor Presets
-        void SetAnchorPreset(UIAnchor preset, bool keepScreenRect = false, const UIRect& parentRect = {});
+        KITE_API void SetAnchorPreset(UIAnchor preset, bool keepScreenRect = false, const UIRect& parentRect = {});
 
         // Stretch checks
         bool IsStretchedHorizontal() const { return std::abs(AnchorMax.x - AnchorMin.x) > 1e-5f; }
@@ -45,7 +46,7 @@ namespace Kite {
 
         // Corners in screen space (accounting for Rotation & Scale around Pivot)
         // Order: 0: Top-Left, 1: Top-Right, 2: Bottom-Right, 3: Bottom-Left
-        void GetWorldCorners(const UIRect& parentRect, glm::vec2 outCorners[4]) const;
+        KITE_API void GetWorldCorners(const UIRect& parentRect, glm::vec2 outCorners[4]) const;
     };
 
 } // namespace Kite

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/CryptoHash.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/StaticMeshLOD.hpp>
@@ -160,16 +161,16 @@ namespace Kite {
         static constexpr uint32_t KITEBIN_M23_OPTIONAL_SCHEMA_VERSION = 1;
 
         // Structured text format (.kite) - AI & Human Editable
-        static bool SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh);
-        static bool LoadFromKiteText(const std::filesystem::path& path, KiteMeshSource& outMesh);
+        KITE_API static bool SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh);
+        KITE_API static bool LoadFromKiteText(const std::filesystem::path& path, KiteMeshSource& outMesh);
 
         // Binary cache format (.kitebin KTDC v3) - Ultra-fast reading with M23 optional fallback
-        static bool SerializeKiteBinaryToMemory(
+        KITE_API static bool SerializeKiteBinaryToMemory(
             const KiteMeshSource& mesh,
             std::vector<uint8_t>& outBytes,
             const SHA256Digest& productKey = {},
             const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {});
-        static bool SerializeKiteBinaryWithLODs(
+        KITE_API static bool SerializeKiteBinaryWithLODs(
             const KiteMeshSource& mesh,
             std::vector<uint8_t>& outBytes,
             const SHA256Digest& productKey = {},
@@ -177,7 +178,7 @@ namespace Kite {
             bool generateLODs = true,
             const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {},
             StaticMeshLODChain* outBuiltChain = nullptr);
-        static bool SerializeKiteBinaryWithDerived(
+        KITE_API static bool SerializeKiteBinaryWithDerived(
             const KiteMeshSource& mesh,
             std::vector<uint8_t>& outBytes,
             const SHA256Digest& productKey = {},
@@ -191,30 +192,30 @@ namespace Kite {
             const StaticClusterDAGProfile& clusterDAGProfile = {},
             bool generateClusterDAG = true,
             StaticClusterDAGData* outBuiltClusterDAG = nullptr);
-        static bool DeserializeKiteBinaryFromMemory(
+        KITE_API static bool DeserializeKiteBinaryFromMemory(
             std::span<const uint8_t> bytes,
             KiteMeshSource& outMesh,
             KiteBinaryLoadDiagnostics* outDiagnostics = nullptr);
-        static bool SaveToKiteBinary(const std::filesystem::path& binaryPath, const KiteMeshSource& mesh);
-        static bool LoadFromKiteBinary(const std::filesystem::path& binaryPath,
+        KITE_API static bool SaveToKiteBinary(const std::filesystem::path& binaryPath, const KiteMeshSource& mesh);
+        KITE_API static bool LoadFromKiteBinary(const std::filesystem::path& binaryPath,
                                        KiteMeshSource& outMesh,
                                        KiteBinaryLoadDiagnostics* outDiagnostics = nullptr);
 
         // High-level smart loader with automatic cache validation & re-baking
-        static KiteLoadedMesh LoadMesh(const std::filesystem::path& kiteTextPath);
+        KITE_API static KiteLoadedMesh LoadMesh(const std::filesystem::path& kiteTextPath);
 
         // Save multi-part package manifest (.kite)
-        static bool SavePackageManifest(const std::filesystem::path& manifestPath,
+        KITE_API static bool SavePackageManifest(const std::filesystem::path& manifestPath,
                                         const std::string& packageName,
                                         const std::vector<KitePackagePart>& parts,
                                         const glm::vec3& boundingSize,
                                         const glm::vec3& halfExtent);
 
         // Smart loader supporting both single mesh and multi-part package
-        static KiteLoadedPackage LoadPackage(const std::filesystem::path& kitePath);
+        KITE_API static KiteLoadedPackage LoadPackage(const std::filesystem::path& kitePath);
 
         // Export mesh data to .kite text file & binary cache
-        static bool ExportMeshToKite(const std::filesystem::path& kiteTextPath,
+        KITE_API static bool ExportMeshToKite(const std::filesystem::path& kiteTextPath,
                                      const std::string& name,
                                      const std::vector<glm::vec3>& vertices,
                                      const std::vector<u32>& indices,
@@ -226,10 +227,10 @@ namespace Kite {
                                      const std::vector<glm::vec2>& uvs = {});
 
         // Helper to locate or create cache path in .cache/ subfolder
-        static std::filesystem::path GetCachePathFor(const std::filesystem::path& kiteTextPath);
+        KITE_API static std::filesystem::path GetCachePathFor(const std::filesystem::path& kiteTextPath);
 
         // Convert an OBJ model into .kite structured text + auto-baked .kitebin cache
-        static bool ConvertOBJToKite(const std::filesystem::path& objPath,
+        KITE_API static bool ConvertOBJToKite(const std::filesystem::path& objPath,
                                      const std::filesystem::path& outKitePath,
                                      bool splitSubmeshes = true,
                                      int patternMode = 1,
@@ -238,7 +239,7 @@ namespace Kite {
                                      const glm::vec4& color2 = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f));
 
         // Convert glTF 2.0 (.gltf / .glb) into .kite structured text + auto-baked .kitebin cache
-        static bool ConvertGLTFToKite(const std::filesystem::path& gltfPath,
+        KITE_API static bool ConvertGLTFToKite(const std::filesystem::path& gltfPath,
                                       const std::filesystem::path& outKitePath,
                                       bool splitSubmeshes = true,
                                       int patternMode = 1,
@@ -247,7 +248,7 @@ namespace Kite {
                                       const glm::vec4& color2 = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f));
 
         // Convert FBX model (.fbx) into .kite structured text + auto-baked .kitebin cache
-        static bool ConvertFBXToKite(const std::filesystem::path& fbxPath,
+        KITE_API static bool ConvertFBXToKite(const std::filesystem::path& fbxPath,
                                      const std::filesystem::path& outKitePath,
                                      bool splitSubmeshes = true,
                                      int patternMode = 1,
@@ -256,7 +257,7 @@ namespace Kite {
                                      const glm::vec4& color2 = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f));
 
         // Unified 3D auto-converter supporting .obj, .gltf, .glb, and .fbx
-        static bool AutoConvertModel(const std::filesystem::path& modelPath,
+        KITE_API static bool AutoConvertModel(const std::filesystem::path& modelPath,
                                      const std::filesystem::path& outKitePath,
                                      bool splitSubmeshes = true,
                                      int patternMode = 1,
@@ -271,37 +272,37 @@ namespace Kite {
         };
 
         // Recursively inspect and re-bake modified .kite assets in a directory
-        static AssetCompileResult CompileAssetDirectory(const std::filesystem::path& assetDirectory, bool forceRebakeAll = false);
+        KITE_API static AssetCompileResult CompileAssetDirectory(const std::filesystem::path& assetDirectory, bool forceRebakeAll = false);
 
         // Reverse Mesh Export: Export .kite / .kitebin meshes back into Wavefront .obj format
-        static bool ConvertKiteToOBJ(const std::filesystem::path& kitePath,
+        KITE_API static bool ConvertKiteToOBJ(const std::filesystem::path& kitePath,
                                      const std::filesystem::path& outObjPath = {});
 
         // Export multi-part package subparts into individual .obj files in a folder
-        static bool ConvertKitePackagePartsToOBJ(const std::filesystem::path& manifestPath,
+        KITE_API static bool ConvertKitePackagePartsToOBJ(const std::filesystem::path& manifestPath,
                                                  const std::filesystem::path& outDir = {});
 
         // Canonical .kiteasset PhysicsMaterial serialization & parsing (AssetKind::PhysicsMaterial)
-        static std::string SerializePhysicsMaterial(const KitePhysicsMaterialAsset& material);
-        static bool DeserializePhysicsMaterial(std::string_view source,
+        KITE_API static std::string SerializePhysicsMaterial(const KitePhysicsMaterialAsset& material);
+        KITE_API static bool DeserializePhysicsMaterial(std::string_view source,
                                                KitePhysicsMaterialAsset& outMaterial,
                                                std::string* outError = nullptr);
-        static bool SavePhysicsMaterial(const std::filesystem::path& path,
+        KITE_API static bool SavePhysicsMaterial(const std::filesystem::path& path,
                                         const KitePhysicsMaterialAsset& material,
                                         std::string* outError = nullptr);
-        static bool LoadPhysicsMaterial(const std::filesystem::path& path,
+        KITE_API static bool LoadPhysicsMaterial(const std::filesystem::path& path,
                                         KitePhysicsMaterialAsset& outMaterial,
                                         std::string* outError = nullptr);
 
         // Canonical .kiteasset PhysicsRagdoll serialization & parsing (AssetKind::PhysicsRagdoll)
-        static std::string SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll);
-        static bool DeserializePhysicsRagdoll(std::string_view source,
+        KITE_API static std::string SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll);
+        KITE_API static bool DeserializePhysicsRagdoll(std::string_view source,
                                               KitePhysicsRagdollAsset& outRagdoll,
                                               std::string* outError = nullptr);
-        static bool SavePhysicsRagdoll(const std::filesystem::path& path,
+        KITE_API static bool SavePhysicsRagdoll(const std::filesystem::path& path,
                                        const KitePhysicsRagdollAsset& ragdoll,
                                        std::string* outError = nullptr);
-        static bool LoadPhysicsRagdoll(const std::filesystem::path& path,
+        KITE_API static bool LoadPhysicsRagdoll(const std::filesystem::path& path,
                                        KitePhysicsRagdollAsset& outRagdoll,
                                        std::string* outError = nullptr);
     };

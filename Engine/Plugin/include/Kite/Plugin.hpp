@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 
@@ -72,7 +73,7 @@ struct DiscoveryOptions {
     std::vector<std::filesystem::path> ProjectRoots;
 };
 
-Catalog Discover(const DiscoveryOptions& options);
+KITE_API Catalog Discover(const DiscoveryOptions& options);
 std::optional<Manifest> ParseManifest(const std::filesystem::path& path, Diagnostic& diagnostic);
 
 struct Resolution {
@@ -82,7 +83,7 @@ struct Resolution {
     bool IsValid() const { return Diagnostics.empty(); }
 };
 
-Resolution Resolve(const Catalog& catalog, const std::vector<std::string>& selectedIds,
+KITE_API Resolution Resolve(const Catalog& catalog, const std::vector<std::string>& selectedIds,
                    ProductKind product);
 
 struct BuildInput {
@@ -115,18 +116,18 @@ struct BuildPlan {
     bool IsValid() const { return Diagnostics.empty(); }
 };
 
-BuildPlan CreateBuildPlan(const Resolution& resolution, ProductKind product,
+KITE_API BuildPlan CreateBuildPlan(const Resolution& resolution, ProductKind product,
                           std::string configuration, std::string sdkFingerprint,
                           std::string toolchainFingerprint);
 
-bool WriteBuildReceipt(const BuildPlan& plan, const BuildArtifact& artifact,
+KITE_API bool WriteBuildReceipt(const BuildPlan& plan, const BuildArtifact& artifact,
                        const std::filesystem::path& receiptPath, std::string& error,
                        const std::filesystem::path& binaryPath = {});
 
-bool GenerateCMakeInputs(const BuildPlan& plan, const std::filesystem::path& outputPath,
+KITE_API bool GenerateCMakeInputs(const BuildPlan& plan, const std::filesystem::path& outputPath,
                          std::string& error);
 
-const char* ToString(ModuleKind kind);
-const char* ToString(ProductKind kind);
+KITE_API const char* ToString(ModuleKind kind);
+KITE_API const char* ToString(ProductKind kind);
 
 } // namespace Kite::Plugin

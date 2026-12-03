@@ -4,8 +4,7 @@ add_executable(KiteCooker
 
 target_link_libraries(KiteCooker PRIVATE
     Kite::Cooker
-    Kite::Core
-    Kite::Project
+    Kite::Engine
 )
 
 if(MSVC)

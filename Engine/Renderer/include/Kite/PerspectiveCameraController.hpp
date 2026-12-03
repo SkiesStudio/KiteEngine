@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/Timestep.hpp>
@@ -8,33 +9,33 @@ namespace Kite {
 
     class PerspectiveCameraController {
     public:
-        PerspectiveCameraController(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
+        KITE_API PerspectiveCameraController(f32 fovDegrees, f32 aspectRatio, f32 nearClip = 0.1f, f32 farClip = 1000.0f);
 
-        void OnUpdate(Timestep ts);
-        void OnResize(u32 width, u32 height);
+        KITE_API void OnUpdate(Timestep ts);
+        KITE_API void OnResize(u32 width, u32 height);
 
         PerspectiveCamera& GetCamera() { return m_Camera; }
         const PerspectiveCamera& GetCamera() const { return m_Camera; }
 
-        void SetMoveSpeed(f32 speed);
+        KITE_API void SetMoveSpeed(f32 speed);
         f32 GetMoveSpeed() const { return m_TranslationSpeed; }
         void SetRotationSpeed(f32 speed) { m_RotationSpeed = speed; }
 
-        void AdjustMoveSpeedByScroll(f32 wheelDelta);
-        void DollyByScroll(f32 wheelDelta);
-        void SetOrbitFocalPoint(const glm::vec3& point);
+        KITE_API void AdjustMoveSpeedByScroll(f32 wheelDelta);
+        KITE_API void DollyByScroll(f32 wheelDelta);
+        KITE_API void SetOrbitFocalPoint(const glm::vec3& point);
         const glm::vec3& GetOrbitFocalPoint() const { return m_OrbitFocalPoint; }
         f32 GetOrbitDistance() const { return m_OrbitDistance; }
-        void FrameTarget(const glm::vec3& worldCenter, f32 radius);
+        KITE_API void FrameTarget(const glm::vec3& worldCenter, f32 radius);
 
-        void SetPosition(const glm::vec3& position);
-        void SetRotation(const glm::vec3& rotation);
+        KITE_API void SetPosition(const glm::vec3& position);
+        KITE_API void SetRotation(const glm::vec3& rotation);
 
         // Viewport 2D UI Edit Mode (Phase 34 Step 7.3)
-        void Set2DMode(bool enabled);
+        KITE_API void Set2DMode(bool enabled);
         bool Is2DMode() const { return m_Is2DMode; }
 
-        void SetOrthographicSize(f32 size);
+        KITE_API void SetOrthographicSize(f32 size);
         f32 GetOrthographicSize() const { return m_OrthographicSize; }
 
         const glm::vec3& GetSaved3DPosition() const { return m_Saved3DPosition; }

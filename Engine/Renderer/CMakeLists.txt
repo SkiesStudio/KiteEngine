@@ -58,7 +58,7 @@ foreach(part COMMON TEMPLATE)
 endforeach()
 configure_file(src/MaterialSurfaceSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/MaterialSurfaceSource.hpp" @ONLY)
 
-add_library(KiteRenderer STATIC
+add_library(KiteRenderer OBJECT
     src/MaterialSurfaceShader.cpp
     src/PerspectiveCamera.cpp
     src/PerspectiveCameraController.cpp
@@ -114,3 +114,7 @@ target_link_libraries(KiteRenderer
 
 target_include_directories(KiteRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 kite_target_pch(KiteRenderer CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteRenderer PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

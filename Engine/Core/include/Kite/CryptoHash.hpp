@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <array>
 #include <cstdint>
@@ -13,30 +14,30 @@ namespace Kite {
         std::array<uint8_t, 32> Bytes{};
 
         bool operator==(const SHA256Digest&) const = default;
-        bool IsZero() const;
-        std::string ToHex() const;
-        static bool FromHex(std::string_view hex, SHA256Digest& out);
+        KITE_API bool IsZero() const;
+        KITE_API std::string ToHex() const;
+        KITE_API static bool FromHex(std::string_view hex, SHA256Digest& out);
     };
 
     class SHA256Hasher {
     public:
         SHA256Hasher() { Reset(); }
 
-        void Reset();
-        void Update(const void* data, size_t size);
-        void Update(std::string_view text);
-        void UpdateLengthFramed(std::string_view text);
-        void UpdateU32(uint32_t value);
-        void UpdateU64(uint64_t value);
-        SHA256Digest Finalize();
+        KITE_API void Reset();
+        KITE_API void Update(const void* data, size_t size);
+        KITE_API void Update(std::string_view text);
+        KITE_API void UpdateLengthFramed(std::string_view text);
+        KITE_API void UpdateU32(uint32_t value);
+        KITE_API void UpdateU64(uint64_t value);
+        KITE_API SHA256Digest Finalize();
 
-        static SHA256Digest Compute(const void* data, size_t size);
-        static SHA256Digest Compute(std::span<const uint8_t> bytes);
-        static SHA256Digest ComputeString(std::string_view text);
-        static SHA256Digest ComputeFile(const std::filesystem::path& path, bool* outOk = nullptr);
+        KITE_API static SHA256Digest Compute(const void* data, size_t size);
+        KITE_API static SHA256Digest Compute(std::span<const uint8_t> bytes);
+        KITE_API static SHA256Digest ComputeString(std::string_view text);
+        KITE_API static SHA256Digest ComputeFile(const std::filesystem::path& path, bool* outOk = nullptr);
 
     private:
-        void Transform(const uint8_t block[64]);
+        KITE_API void Transform(const uint8_t block[64]);
 
         uint32_t m_State[8]{};
         uint64_t m_BitCount = 0;

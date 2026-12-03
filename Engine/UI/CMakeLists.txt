@@ -49,18 +49,7 @@ target_include_directories(KiteUI PUBLIC
 
 target_link_libraries(KiteUI
     PUBLIC
-        Kite::UI2D
-        Kite::Core
-        Kite::Platform
-        Kite::Renderer
-        Kite::Asset
-        Kite::Animation
-        Kite::Physics
-        Kite::Scene
-        Kite::SceneRendering
-        Kite::Audio
-        Kite::VFX
-        Kite::RHI
+        Kite::Engine
     PRIVATE
         glfw
 )

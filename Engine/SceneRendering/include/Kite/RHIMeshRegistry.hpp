@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
 
@@ -11,48 +12,48 @@ namespace Kite {
 
     class RHIMeshRegistry {
     public:
-        static RHIMeshRegistry& Get();
+        KITE_API static RHIMeshRegistry& Get();
 
         RHIMeshRegistry() = default;
-        ~RHIMeshRegistry();
+        KITE_API ~RHIMeshRegistry();
 
         RHIMeshRegistry(const RHIMeshRegistry&) = delete;
         RHIMeshRegistry& operator=(const RHIMeshRegistry&) = delete;
 
         // Initialize built-in primitive shapes
-        bool Init();
+        KITE_API bool Init();
 
         // Release all registered meshes and free GPU VRAM
-        void Shutdown();
+        KITE_API void Shutdown();
 
         // Built-in Primitive Geometry
-        std::shared_ptr<RHI::RHIMesh> GetCube();
-        std::shared_ptr<RHI::RHIMesh> GetSphere();
-        std::shared_ptr<RHI::RHIMesh> GetCylinder();
-        std::shared_ptr<RHI::RHIMesh> GetCone();
-        std::shared_ptr<RHI::RHIMesh> GetPlane();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetCube();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetSphere();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetCylinder();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetCone();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetPlane();
 
         // Retrieve cached mesh by key
-        std::shared_ptr<RHI::RHIMesh> GetMesh(const std::string& key) const;
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetMesh(const std::string& key) const;
 
         // Retrieve or generate procedural terrain
-        std::shared_ptr<RHI::RHIMesh> GetProceduralTerrain();
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetProceduralTerrain();
 
         // Retrieve or load mesh from file path (.kitemesh)
-        std::shared_ptr<RHI::RHIMesh> GetOrCreateMesh(const std::string& assetPath);
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetOrCreateMesh(const std::string& assetPath);
 
         // Retrieve or generate procedural terrain heightfield mesh
-        std::shared_ptr<RHI::RHIMesh> GetOrCreateTerrainMesh(const std::string& terrainKey,
+        KITE_API std::shared_ptr<RHI::RHIMesh> GetOrCreateTerrainMesh(const std::string& terrainKey,
                                                              const std::vector<float>& heightmap,
                                                              uint32_t width, uint32_t height,
                                                              float gridSpacing = 1.0f,
                                                              float heightScale = 1.0f);
 
         // Manually register a custom mesh
-        void RegisterMesh(const std::string& key, const std::shared_ptr<RHI::RHIMesh>& mesh);
+        KITE_API void RegisterMesh(const std::string& key, const std::shared_ptr<RHI::RHIMesh>& mesh);
 
         // Clear all cached meshes
-        void Clear();
+        KITE_API void Clear();
 
         size_t GetMeshCount() const { return m_MeshCache.size(); }
 

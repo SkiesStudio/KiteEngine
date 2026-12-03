@@ -793,4 +793,8 @@ namespace Kite::RHI {
         return true;
     }
 
+    uint32_t ConvertNRIFormatToVK(nri::Format format) {
+        return static_cast<uint32_t>(nri::nriConvertNRIFormatToVK(format));
+    }
+
 }

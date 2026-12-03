@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/SceneData.hpp>
@@ -22,7 +23,7 @@ namespace Kite {
         Entity(entt::entity handle, SceneData* scene)
             : m_EntityHandle(handle), m_Scene(scene), m_Lifetime(scene ? scene->GetLifetime() : nullptr),
               m_Epoch(scene ? scene->GetLifetime()->Epoch.load() : 0) {}
-        Entity(entt::entity handle, Scene* scene);
+        KITE_API Entity(entt::entity handle, Scene* scene);
         Entity(const Entity& other) = default;
 
         template<typename T, typename... Args>
@@ -89,38 +90,38 @@ namespace Kite {
         Scene* GetScene() const { return *this ? m_Scene->GetRuntimeScene() : nullptr; }
         SceneData* GetSceneData() const { return m_Scene; }
 
-        void Destroy(class PhysicsScene* physicsScene = nullptr);
+        KITE_API void Destroy(class PhysicsScene* physicsScene = nullptr);
 
         // Hierarchy Traversal & Management
-        Entity GetParent() const;
-        void SetParent(Entity parent, bool keepWorldPosition = true);
+        KITE_API Entity GetParent() const;
+        KITE_API void SetParent(Entity parent, bool keepWorldPosition = true);
         void Unparent(bool keepWorldPosition = true) { SetParent({}, keepWorldPosition); }
-        std::vector<Entity> GetChildren() const;
-        size_t GetChildCount() const;
-        Entity FindChildByTag(const std::string& tag, bool recursive = true) const;
-        void ForEachChild(const std::function<void(Entity)>& func, bool recursive = true) const;
-        bool IsChildOf(Entity potentialParent) const;
-        const std::string& GetName() const;
-        UUID GetUUID() const;
-        glm::mat4 GetWorldTransform() const;
-        glm::mat4 RecomputeWorldTransform();
+        KITE_API std::vector<Entity> GetChildren() const;
+        KITE_API size_t GetChildCount() const;
+        KITE_API Entity FindChildByTag(const std::string& tag, bool recursive = true) const;
+        KITE_API void ForEachChild(const std::function<void(Entity)>& func, bool recursive = true) const;
+        KITE_API bool IsChildOf(Entity potentialParent) const;
+        KITE_API const std::string& GetName() const;
+        KITE_API UUID GetUUID() const;
+        KITE_API glm::mat4 GetWorldTransform() const;
+        KITE_API glm::mat4 RecomputeWorldTransform();
 
         // Unified Actor State, Layer & GameplayTags
-        void SetEnabled(bool enabled);
-        bool IsEnabledSelf() const;
-        bool IsEnabledInHierarchy() const;
-        void SetVisible(bool visible);
-        bool IsVisibleSelf() const;
-        bool IsVisibleInHierarchy() const;
-        void SetHiddenInGame(bool hiddenInGame);
-        bool IsHiddenInGame() const;
-        void SetEditorOnly(bool editorOnly);
-        bool IsEditorOnly() const;
-        void SetLayer(u8 layer);
-        u8 GetLayer() const;
-        bool AddGameplayTag(const std::string& tag);
-        bool RemoveGameplayTag(std::string_view tag);
-        bool HasGameplayTag(std::string_view tag, bool includeSubtags = false) const;
+        KITE_API void SetEnabled(bool enabled);
+        KITE_API bool IsEnabledSelf() const;
+        KITE_API bool IsEnabledInHierarchy() const;
+        KITE_API void SetVisible(bool visible);
+        KITE_API bool IsVisibleSelf() const;
+        KITE_API bool IsVisibleInHierarchy() const;
+        KITE_API void SetHiddenInGame(bool hiddenInGame);
+        KITE_API bool IsHiddenInGame() const;
+        KITE_API void SetEditorOnly(bool editorOnly);
+        KITE_API bool IsEditorOnly() const;
+        KITE_API void SetLayer(u8 layer);
+        KITE_API u8 GetLayer() const;
+        KITE_API bool AddGameplayTag(const std::string& tag);
+        KITE_API bool RemoveGameplayTag(std::string_view tag);
+        KITE_API bool HasGameplayTag(std::string_view tag, bool includeSubtags = false) const;
 
     private:
         entt::entity m_EntityHandle{ entt::null };

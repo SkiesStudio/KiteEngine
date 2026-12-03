@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
@@ -14,8 +15,8 @@ namespace Kite {
 
     struct KiteMeshSource;
 
-    uint32_t GetMeshOptimizerVersion();
-    const char* GetMeshOptimizerPinTag();
+    KITE_API uint32_t GetMeshOptimizerVersion();
+    KITE_API const char* GetMeshOptimizerPinTag();
 
     inline constexpr uint32_t kStaticMeshLODSchemaVersion = 1u;
     inline constexpr uint32_t kStaticMeshMaxLODLevels = 4u;
@@ -94,34 +95,34 @@ namespace Kite {
 
     class StaticMeshLODBuilder {
     public:
-        static void ComputeBounds(const std::vector<glm::vec3>& positions,
+        KITE_API static void ComputeBounds(const std::vector<glm::vec3>& positions,
                                   glm::vec3& outMin,
                                   glm::vec3& outMax,
                                   glm::vec3& outSphereCenter,
                                   float& outSphereRadius);
 
-        static bool ValidateLevel(const StaticMeshLODLevel& level, std::string* outError = nullptr);
-        static bool ValidateChain(const StaticMeshLODChain& chain, std::string* outError = nullptr);
+        KITE_API static bool ValidateLevel(const StaticMeshLODLevel& level, std::string* outError = nullptr);
+        KITE_API static bool ValidateChain(const StaticMeshLODChain& chain, std::string* outError = nullptr);
 
-        static StaticMeshLODBuildResult Build(const KiteMeshSource& source,
+        KITE_API static StaticMeshLODBuildResult Build(const KiteMeshSource& source,
                                               const StaticMeshLODProfile& profile = {},
                                               const std::vector<StaticMeshMaterialRange>& materialRanges = {},
                                               const std::vector<uint8_t>& lockedVertexMask = {});
 
-        static SHA256Digest ComputeProfileHash(const StaticMeshLODProfile& profile);
+        KITE_API static SHA256Digest ComputeProfileHash(const StaticMeshLODProfile& profile);
 
-        static StaticMeshLODChain BuildLOD0FallbackChain(const KiteMeshSource& source,
+        KITE_API static StaticMeshLODChain BuildLOD0FallbackChain(const KiteMeshSource& source,
                                                          const std::vector<StaticMeshMaterialRange>& materialRanges = {});
 
-        static bool SerializeLODSection(const StaticMeshLODChain& chain,
+        KITE_API static bool SerializeLODSection(const StaticMeshLODChain& chain,
                                         std::vector<uint8_t>& outBytes,
                                         std::string* outError = nullptr);
 
-        static bool DeserializeLODSection(std::span<const uint8_t> bytes,
+        KITE_API static bool DeserializeLODSection(std::span<const uint8_t> bytes,
                                           StaticMeshLODChain& outChain,
                                           std::string* outError = nullptr);
 
-        static bool MakeLODSectionInput(const StaticMeshLODChain& chain,
+        KITE_API static bool MakeLODSectionInput(const StaticMeshLODChain& chain,
                                         SectionedBinaryWriter::SectionInput& outSection,
                                         std::string* outError = nullptr);
     };

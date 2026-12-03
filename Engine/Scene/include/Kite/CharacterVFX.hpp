@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/ParticleEmitter.hpp>
@@ -39,7 +40,7 @@ namespace Kite {
         ParticleEmitterConfig FootstepConfig;
         ParticleEmitterConfig LandingShockwaveConfig;
 
-        CharacterVFXConfig();
+        KITE_API CharacterVFXConfig();
     };
 
     struct CharacterVFXTriggerEvent {
@@ -59,15 +60,15 @@ namespace Kite {
     // Pure trigger/locomotion driver; actual particle simulation lives in SceneVFXSystem.
     class CharacterVFX {
     public:
-        CharacterVFX();
-        explicit CharacterVFX(const CharacterVFXConfig& config);
+        KITE_API CharacterVFX();
+        KITE_API explicit CharacterVFX(const CharacterVFXConfig& config);
         ~CharacterVFX() = default;
 
-        void Init(const CharacterVFXConfig& config);
-        void Reset();
+        KITE_API void Init(const CharacterVFXConfig& config);
+        KITE_API void Reset();
 
         // Main update driven by CharacterControllerComponent telemetry; emits trigger commands for SceneVFXSystem.
-        void Update(Timestep ts,
+        KITE_API void Update(Timestep ts,
                     const glm::vec3& characterPos,
                     const glm::quat& characterRot,
                     const glm::vec3& linearVelocity,
@@ -77,20 +78,20 @@ namespace Kite {
                     std::vector<CharacterVFXTriggerEvent>* outEvents = nullptr);
 
         // Explicit triggers (queued for SceneVFXSystem or returned via ConsumePendingEvents)
-        void TriggerFootstepPuff(const glm::vec3& footWorldPos, bool isRunning);
-        void TriggerLandingShockwave(const glm::vec3& groundPos, float impactSpeed);
+        KITE_API void TriggerFootstepPuff(const glm::vec3& footWorldPos, bool isRunning);
+        KITE_API void TriggerLandingShockwave(const glm::vec3& groundPos, float impactSpeed);
 
-        std::vector<CharacterVFXTriggerEvent> ConsumePendingEvents();
+        KITE_API std::vector<CharacterVFXTriggerEvent> ConsumePendingEvents();
         const std::vector<CharacterVFXTriggerEvent>& PeekPendingEvents() const { return m_PendingEvents; }
 
         // Default definition builders for inline footstep/landing fallback when no .kiteasset is assigned
-        static ParticleEffectDefinition BuildDefaultFootstepEffect(const CharacterVFXConfig& config);
-        static ParticleEffectDefinition BuildDefaultLandingEffect(const CharacterVFXConfig& config);
+        KITE_API static ParticleEffectDefinition BuildDefaultFootstepEffect(const CharacterVFXConfig& config);
+        KITE_API static ParticleEffectDefinition BuildDefaultLandingEffect(const CharacterVFXConfig& config);
 
         // Configuration
         const CharacterVFXConfig& GetConfig() const { return m_Config; }
         CharacterVFXConfig& GetConfig() { return m_Config; }
-        void SetConfig(const CharacterVFXConfig& config);
+        KITE_API void SetConfig(const CharacterVFXConfig& config);
 
         // Telemetry & Metrics
         uint32_t GetFootstepCount() const { return m_FootstepCount; }

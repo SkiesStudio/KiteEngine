@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UINode.hpp>
 #include <Kite/UI/UICanvasMapping.hpp>
 #include <Kite/UI/UIDataContext.hpp>
@@ -27,7 +28,7 @@ namespace Kite {
 
     class UIDocument {
     public:
-        UIDocument();
+        KITE_API UIDocument();
         ~UIDocument() = default;
         UIDocument(UIDocument&&) noexcept = default;
         UIDocument& operator=(UIDocument&&) noexcept = default;
@@ -50,44 +51,44 @@ namespace Kite {
             return rawPtr;
         }
 
-        void Clear();
-        void RebuildIDMap();
-        UINode* FindNodeByID(const std::string& id) const;
-        UINode* FindNodeByUID(UINodeUID uid) const;
+        KITE_API void Clear();
+        KITE_API void RebuildIDMap();
+        KITE_API UINode* FindNodeByID(const std::string& id) const;
+        KITE_API UINode* FindNodeByUID(UINodeUID uid) const;
 
-        UIDocumentDef ToDefinition() const;
-        void LoadFromDefinition(const UIDocumentDef& def);
-        std::shared_ptr<UIDocument> CloneIsolated() const;
-        static std::shared_ptr<UIDocument> FromDefinition(const std::shared_ptr<const UIDocumentDef>& def);
+        KITE_API UIDocumentDef ToDefinition() const;
+        KITE_API void LoadFromDefinition(const UIDocumentDef& def);
+        KITE_API std::shared_ptr<UIDocument> CloneIsolated() const;
+        KITE_API static std::shared_ptr<UIDocument> FromDefinition(const std::shared_ptr<const UIDocumentDef>& def);
 
         uint64_t GetFileIdentityUUID() const noexcept { return m_FileIdentityUUID; }
         void SetFileIdentityUUID(uint64_t uuid) noexcept { m_FileIdentityUUID = uuid; }
 
-        void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
-        void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
+        KITE_API void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
+        KITE_API void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
         const UICanvasMapping& GetLastMapping() const noexcept { return m_LastMapping; }
         const std::vector<UINodeUID>& GetDisplayOrder() const noexcept { return m_DisplayOrder; }
         void MarkLayoutDirty() { m_LayoutDirty = true; }
         bool IsLayoutDirty() const { return m_LayoutDirty; }
-        void Render(Canvas2D& canvas);
+        KITE_API void Render(Canvas2D& canvas);
 
         void AddBinding(const UIPropertyBinding& binding) { m_Bindings.push_back(binding); }
         const std::vector<UIPropertyBinding>& GetBindings() const { return m_Bindings; }
-        void EvaluateBindings(const UIDataContext& context);
-        bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
-        bool NavigateFocus(std::string_view direction);
-        bool ActivateFocusedButton(const UIDataContext& context);
+        KITE_API void EvaluateBindings(const UIDataContext& context);
+        KITE_API bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
+        KITE_API bool NavigateFocus(std::string_view direction);
+        KITE_API bool ActivateFocusedButton(const UIDataContext& context);
 
-        void SetFilePath(const std::string& path);
+        KITE_API void SetFilePath(const std::string& path);
         const std::string& GetFilePath() const { return m_FilePath; }
-        bool CheckAndHotReload();
+        KITE_API bool CheckAndHotReload();
 
         bool IsDirty() const { return m_IsDirty; }
         void SetDirty(bool dirty = true) { m_IsDirty = dirty; }
 
-        std::string Serialize() const;
-        bool SaveToFile(const std::string& path = "");
-        bool LoadFromFile(const std::string& path);
+        KITE_API std::string Serialize() const;
+        KITE_API bool SaveToFile(const std::string& path = "");
+        KITE_API bool LoadFromFile(const std::string& path);
 
         UINode* GetRootNode() const { return m_RootNode; }
         void SetRootNode(UINode* root) { m_RootNode = root; }
@@ -98,7 +99,7 @@ namespace Kite {
         size_t GetNodeCount() const { return m_NodeArena.size(); }
 
     private:
-        UINodeUID AllocateNodeUID();
+        KITE_API UINodeUID AllocateNodeUID();
 
     private:
         UINode* m_RootNode = nullptr;

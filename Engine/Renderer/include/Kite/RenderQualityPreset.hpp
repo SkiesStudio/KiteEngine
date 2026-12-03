@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
@@ -70,14 +71,14 @@ namespace Kite {
         std::string Summary;
     };
 
-    const char* RenderQualityPresetName(RenderQualityPreset preset);
-    bool ParseRenderQualityPreset(const std::string& text, RenderQualityPreset& outPreset);
-    const RenderQualityTierBudget& GetRenderQualityTierBudget(RenderQualityPreset preset);
-    void ApplyRenderQualityPreset(SceneRenderSettings& settings,
+    KITE_API const char* RenderQualityPresetName(RenderQualityPreset preset);
+    KITE_API bool ParseRenderQualityPreset(const std::string& text, RenderQualityPreset& outPreset);
+    KITE_API const RenderQualityTierBudget& GetRenderQualityTierBudget(RenderQualityPreset preset);
+    KITE_API void ApplyRenderQualityPreset(SceneRenderSettings& settings,
                                   RenderQualityPreset preset,
                                   bool enableOptionalDDGI = false);
-    RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings);
-    RenderQualityBudgetReport ComputeRenderQualityBudgetReport(
+    KITE_API RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings);
+    KITE_API RenderQualityBudgetReport ComputeRenderQualityBudgetReport(
         uint32_t viewWidth,
         uint32_t viewHeight,
         const SceneRenderSettings& authored,

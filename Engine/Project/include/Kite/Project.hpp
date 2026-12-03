@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <array>
@@ -167,19 +168,19 @@ namespace Kite {
 
         const std::filesystem::path& GetProjectDirectoryPath() const { return m_ProjectDirectory; }
 
-        static const std::filesystem::path& GetProjectDirectory();
-        static std::filesystem::path GetAssetDirectory();
-        static std::filesystem::path GetAssetFileSystemPath(const std::filesystem::path& path);
-        static std::filesystem::path GetScriptDirectory();
-        static std::filesystem::path GetScriptIntermediateDirectory();
+        KITE_API static const std::filesystem::path& GetProjectDirectory();
+        KITE_API static std::filesystem::path GetAssetDirectory();
+        KITE_API static std::filesystem::path GetAssetFileSystemPath(const std::filesystem::path& path);
+        KITE_API static std::filesystem::path GetScriptDirectory();
+        KITE_API static std::filesystem::path GetScriptIntermediateDirectory();
 
-        static std::shared_ptr<Project> GetActive();
-        static void SetActive(std::shared_ptr<Project> project);
+        KITE_API static std::shared_ptr<Project> GetActive();
+        KITE_API static void SetActive(std::shared_ptr<Project> project);
 
-        static std::shared_ptr<Project> New(const std::filesystem::path& directory = {});
-        static std::shared_ptr<Project> CreateUntitled();
-        static std::shared_ptr<Project> Load(const std::filesystem::path& path);
-        static bool SaveActive(const std::filesystem::path& path);
+        KITE_API static std::shared_ptr<Project> New(const std::filesystem::path& directory = {});
+        KITE_API static std::shared_ptr<Project> CreateUntitled();
+        KITE_API static std::shared_ptr<Project> Load(const std::filesystem::path& path);
+        KITE_API static bool SaveActive(const std::filesystem::path& path);
 
     private:
         ProjectConfig m_Config;

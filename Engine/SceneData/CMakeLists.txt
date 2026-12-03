@@ -1,4 +1,4 @@
-add_library(KiteSceneData STATIC
+add_library(KiteSceneData OBJECT
     src/SceneData.cpp
     src/SceneExtension.cpp
     src/ExtensionDocument.cpp
@@ -14,3 +14,7 @@ target_include_directories(KiteSceneData PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/entt/src>
 )
 target_link_libraries(KiteSceneData PUBLIC Kite::Core)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteSceneData PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

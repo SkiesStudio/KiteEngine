@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHISwapChain.hpp>
 #include <cstdint>
 #include <functional>
@@ -14,16 +15,16 @@ namespace Kite::RHI {
     public:
         using Recorder = std::function<bool(RHICommandBuffer&, nri::Format)>;
         using FrameCaptureCallback = std::function<void(uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba8)>;
-        RHIPresentationContext();
-        ~RHIPresentationContext();
-        bool Init(GLFWwindow* window, const RHISwapChainDesc& desc = {});
-        bool Shutdown();
-        void RequestNextFrameCapture(FrameCaptureCallback callback);
-        RHIPresentOutcome RenderFrame(uint32_t width, uint32_t height, bool vsync,
+        KITE_API RHIPresentationContext();
+        KITE_API ~RHIPresentationContext();
+        KITE_API bool Init(GLFWwindow* window, const RHISwapChainDesc& desc = {});
+        KITE_API bool Shutdown();
+        KITE_API void RequestNextFrameCapture(FrameCaptureCallback callback);
+        KITE_API RHIPresentOutcome RenderFrame(uint32_t width, uint32_t height, bool vsync,
             const Recorder& prepare = {}, const Recorder& draw = {}, nri::Texture* blitSource = nullptr);
-        uint64_t GetPresentCount() const;
-        bool IsVSync() const;
-        static const char* GetBlitShaderSource();
+        KITE_API uint64_t GetPresentCount() const;
+        KITE_API bool IsVSync() const;
+        KITE_API static const char* GetBlitShaderSource();
     private:
         struct Storage;
         std::unique_ptr<Storage> m_Storage;

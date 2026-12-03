@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -79,7 +80,7 @@ namespace Kite {
         // Compiles both stages with existing DXC. No GPU device is needed. Formats
         // are explicitly DXIL or SPIR-V; GL/DXBC are not implicit fallbacks.
         // Failed lower/compile attempts preserve the previous output artifact.
-        static bool Compile(const MaterialGraphDocument& document, RHI::RHIShaderFormat format,
+        KITE_API static bool Compile(const MaterialGraphDocument& document, RHI::RHIShaderFormat format,
                             CompiledMaterialGraphProgram& outProgram, MaterialGraphDiagnostic* error = nullptr,
                             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
@@ -88,11 +89,11 @@ namespace Kite {
         // Validates graph-specific reflected storage/resources, returning a canonical
         // backend-independent descriptor/storage compatibility key and packing plan.
         // All outputs remain unchanged on failure. No synthetic legacy metadata.
-        static bool BuildLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+        KITE_API static bool BuildLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
                                 MaterialBindingPlan& plan, std::string& key, MaterialGraphDiagnostic* error = nullptr);
-        static bool ValidateBindlessLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+        KITE_API static bool ValidateBindlessLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
                                            std::string& key, MaterialGraphDiagnostic* error = nullptr);
-        static bool EnumerateCompileDescs(
+        KITE_API static bool EnumerateCompileDescs(
             const MaterialGraphDocument& document,
             RHI::RHIShaderFormat format,
             std::vector<RHI::RHIShaderCompileDesc>& outDescs,
@@ -100,7 +101,7 @@ namespace Kite {
             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
             RHI::RHIType backend = RHI::RHIType::None);
-        static bool ValidatePrewarmedReflections(
+        KITE_API static bool ValidatePrewarmedReflections(
             const MaterialGraphDocument& document,
             RHI::RHIShaderFormat format,
             const std::vector<RHI::RHIShaderReflection>& stageReflections,
@@ -108,7 +109,7 @@ namespace Kite {
             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
             RHI::RHIType backend = RHI::RHIType::None);
-        static bool ExtractDecalMaterialRecord(
+        KITE_API static bool ExtractDecalMaterialRecord(
             const MaterialGraphDocument& document,
             DecalExtractedMaterialRecord& outRecord,
             MaterialGraphDiagnostic* error = nullptr,
@@ -120,7 +121,7 @@ namespace Kite {
             const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr,
             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
-        static bool ExtractDecalMaterialRecord(
+        KITE_API static bool ExtractDecalMaterialRecord(
             std::string_view materialAssetSource,
             DecalExtractedMaterialRecord& outRecord,
             MaterialGraphDiagnostic* error = nullptr,
@@ -135,11 +136,11 @@ namespace Kite {
     private:
         friend class MaterialGraphRuntime;
         friend class MaterialGraphCompileQueue;
-        static bool Prepare(const MaterialGraphDocument&, RHI::RHIShaderFormat, CompiledMaterialGraphProgram&,
+        KITE_API static bool Prepare(const MaterialGraphDocument&, RHI::RHIShaderFormat, CompiledMaterialGraphProgram&,
                             MaterialGraphDiagnostic*, const MaterialNodeRegistry&, const MaterialHLSLRegistry&,
                             MaterialGraphCompilerBackend, RHI::RHIType);
-        static bool CompilePrepared(const MaterialGraphDocument&, CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
-        static bool Finalize(CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
+        KITE_API static bool CompilePrepared(const MaterialGraphDocument&, CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
+        KITE_API static bool Finalize(CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
     };
 
     // Overrides retain authored, case-sensitive parameter names, never mg_pN symbols.
@@ -152,7 +153,7 @@ namespace Kite {
     // Atomic in-memory authoring transaction. All supported registry parameter
     // references and every supplied instance are updated together, or none are.
     // Disk persistence and discovering instances in projects are caller responsibilities.
-    bool RenameMaterialGraphParameter(MaterialGraphDocument& document, std::string_view oldName, std::string_view newName,
+    KITE_API bool RenameMaterialGraphParameter(MaterialGraphDocument& document, std::string_view oldName, std::string_view newName,
                                      std::span<MaterialGraphInstance> instances, MaterialGraphDiagnostic* error = nullptr,
                                      const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins());
 }

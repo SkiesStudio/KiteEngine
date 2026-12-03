@@ -1,12 +1,13 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 
 namespace Kite {
 
     class UUID {
     public:
-        UUID();
-        UUID(u64 uuid);
+        KITE_API UUID();
+        KITE_API UUID(u64 uuid);
         UUID(const UUID&) = default;
 
         operator u64() const { return m_UUID; }

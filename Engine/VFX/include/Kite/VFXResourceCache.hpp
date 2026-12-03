@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/ParticleEffectSerializer.hpp>
@@ -30,29 +31,29 @@ namespace Kite {
         VFXResourceCache& operator=(const VFXResourceCache&) = delete;
 
         // Acquires an immutable flyweight VFXAssetRecord via VFS/disk. Returns nullptr on failure (no inline fallback).
-        std::shared_ptr<const VFXAssetRecord> Acquire(UUID assetUUID,
+        KITE_API std::shared_ptr<const VFXAssetRecord> Acquire(UUID assetUUID,
                                                       const std::string& assetPath,
                                                       std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
         // Reloads an asset; replaces with Generation+1 if valid, or retains previous valid generation on error.
-        std::shared_ptr<const VFXAssetRecord> Reload(UUID assetUUID,
+        KITE_API std::shared_ptr<const VFXAssetRecord> Reload(UUID assetUUID,
                                                      const std::string& assetPath,
                                                      std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
-        void Invalidate(UUID assetUUID, const std::string& assetPath = "");
-        void Clear();
+        KITE_API void Invalidate(UUID assetUUID, const std::string& assetPath = "");
+        KITE_API void Clear();
 
-        static VFXResourceCache& GetShared();
+        KITE_API static VFXResourceCache& GetShared();
 
         uint64_t GetCacheHits() const { return m_CacheHits; }
         uint64_t GetCacheMisses() const { return m_CacheMisses; }
         uint64_t GetLoadFailures() const { return m_LoadFailures; }
-        size_t GetEntryCount() const;
+        KITE_API size_t GetEntryCount() const;
 
     private:
-        std::string BuildKey(UUID assetUUID, const std::string& assetPath) const;
-        std::string ResolveLoadPath(UUID assetUUID, const std::string& assetPath) const;
-        bool LoadRecordFromDiskOrVFS(UUID requestedUUID,
+        KITE_API std::string BuildKey(UUID assetUUID, const std::string& assetPath) const;
+        KITE_API std::string ResolveLoadPath(UUID assetUUID, const std::string& assetPath) const;
+        KITE_API bool LoadRecordFromDiskOrVFS(UUID requestedUUID,
                                      const std::string& requestedPath,
                                      uint32_t generation,
                                      std::shared_ptr<VFXAssetRecord>& outRecord,

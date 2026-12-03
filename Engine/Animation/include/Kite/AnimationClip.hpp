@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Skeleton.hpp>
 #include <Kite/AnimationPose.hpp>
 #include <glm/glm.hpp>
@@ -24,7 +25,7 @@ namespace Kite {
         int32_t IntParam = 0;
         std::string JointRef;
 
-        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
     };
 
     struct SyncMarkerDefinition {
@@ -32,7 +33,7 @@ namespace Kite {
         std::string Name;
         float Time = 0.0f; // Seconds
 
-        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
     };
 
     enum class RootMotionMode : uint32_t {
@@ -74,9 +75,9 @@ namespace Kite {
         AnimationInterpolation Interpolation = AnimationInterpolation::Linear;
         std::vector<Keyframe<float>> Keys;
 
-        float Evaluate(float time) const;
-        float Evaluate(float time, CurveKeyCursor& cursor) const;
-        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API float Evaluate(float time) const;
+        KITE_API float Evaluate(float time, CurveKeyCursor& cursor) const;
+        KITE_API bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
     };
 
     struct AnimationChannel {
@@ -117,9 +118,9 @@ namespace Kite {
         float GetTicksPerSecond() const { return m_TicksPerSecond; }
         void SetTicksPerSecond(float tps) { m_TicksPerSecond = tps; }
 
-        void AddChannel(const AnimationChannel& channel);
-        const AnimationChannel* FindChannel(const std::string& boneName) const;
-        const AnimationChannel* FindChannel(int boneIndex) const;
+        KITE_API void AddChannel(const AnimationChannel& channel);
+        KITE_API const AnimationChannel* FindChannel(const std::string& boneName) const;
+        KITE_API const AnimationChannel* FindChannel(int boneIndex) const;
 
         const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
         std::vector<AnimationChannel>& GetChannels() { return m_Channels; }
@@ -136,46 +137,46 @@ namespace Kite {
 
         const std::vector<AnimationFloatCurve>& GetCurves() const { return m_Curves; }
         void SetCurves(std::vector<AnimationFloatCurve> curves) { m_Curves = std::move(curves); }
-        const AnimationFloatCurve* FindCurve(const std::string& name) const;
+        KITE_API const AnimationFloatCurve* FindCurve(const std::string& name) const;
 
-        bool Validate(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr) const;
-        bool RebuildDerivedData(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr);
-        bool ReplaceChannels(std::vector<AnimationChannel> channels, const Skeleton* skeleton = nullptr,
+        KITE_API bool Validate(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr) const;
+        KITE_API bool RebuildDerivedData(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr);
+        KITE_API bool ReplaceChannels(std::vector<AnimationChannel> channels, const Skeleton* skeleton = nullptr,
                              std::vector<std::string>* errors = nullptr);
 
         // Wrap or clamp time to clip duration
-        float WrapTime(float time, bool loop = true) const;
+        KITE_API float WrapTime(float time, bool loop = true) const;
 
         // Build fast direct boneIndex -> channelIndex lookup table for a target skeleton.
-        void BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const;
+        KITE_API void BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const;
 
         // Sample local bone poses using pre-validated rig binding (zero steady-state heap allocation).
-        bool SamplePosePrebound(float time, const Skeleton& skeleton,
+        KITE_API bool SamplePosePrebound(float time, const Skeleton& skeleton,
                                 const std::vector<int>& boneToChannel,
                                 const std::vector<BoneTransform>& bindPose,
                                 AnimationPose& outPose, bool loop = true,
                                 ChannelKeyCursor* cursors = nullptr) const;
-        bool SamplePosePreboundMasked(float time, const Skeleton& skeleton,
+        KITE_API bool SamplePosePreboundMasked(float time, const Skeleton& skeleton,
                                       const std::vector<int>& boneToChannel,
                                       const std::vector<BoneTransform>& bindPose,
                                       const BoneLODPlan& lodPlan,
                                       AnimationPose& outPose, bool loop = true,
                                       ChannelKeyCursor* cursors = nullptr) const;
-        void SampleCurves(float time, bool loop,
+        KITE_API void SampleCurves(float time, bool loop,
                           std::span<const int32_t> curveToProgramCurve,
                           CurveKeyCursor* cursors,
                           float* outProgramCurveValues,
                           size_t programCurveCount) const;
 
         // Sample local bone poses at time t for a given skeleton (into raw matrices or AnimationPose)
-        bool SamplePose(float time, const Skeleton& skeleton, std::vector<glm::mat4>& outLocalTransforms, bool loop = true) const;
-        bool SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop = true) const;
+        KITE_API bool SamplePose(float time, const Skeleton& skeleton, std::vector<glm::mat4>& outLocalTransforms, bool loop = true) const;
+        KITE_API bool SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop = true) const;
 
         // Hierarchical forward kinematics solving global transforms: Global[i] = Global[parent] * Local[i]
-        static bool ComputeGlobalPose(const Skeleton& skeleton, const std::vector<glm::mat4>& localTransforms, std::vector<glm::mat4>& outGlobalMatrices);
+        KITE_API static bool ComputeGlobalPose(const Skeleton& skeleton, const std::vector<glm::mat4>& localTransforms, std::vector<glm::mat4>& outGlobalMatrices);
 
         // Compute final GPU skinning palette matrices: Skinning[i] = Global[i] * InverseBindMatrix[i]
-        static bool ComputeSkinningMatrices(const Skeleton& skeleton, const std::vector<glm::mat4>& globalMatrices, std::vector<glm::mat4>& outSkinningMatrices);
+        KITE_API static bool ComputeSkinningMatrices(const Skeleton& skeleton, const std::vector<glm::mat4>& globalMatrices, std::vector<glm::mat4>& outSkinningMatrices);
 
     private:
         std::string m_Name;

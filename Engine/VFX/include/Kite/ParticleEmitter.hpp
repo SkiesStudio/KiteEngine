@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/VFXCommon.hpp>
 #include <Kite/VFXSchemaTypes.hpp>
@@ -186,15 +187,15 @@ namespace Kite {
         ParticleCollisionConfig Collision;
 
         // Neutral authoring defaults, independent of optional gameplay presets.
-        static ParticleEmitterConfig CreateNeutral();
+        KITE_API static ParticleEmitterConfig CreateNeutral();
 
         // Factory Presets for common automotive & character gameplay VFX
-        static ParticleEmitterConfig CreateSmoke(const glm::vec3& color = glm::vec3(0.8f));
-        static ParticleEmitterConfig CreateFire();
-        static ParticleEmitterConfig CreateSparks();
-        static ParticleEmitterConfig CreateTireBurnout();
-        static ParticleEmitterConfig CreateDustTrail();
-        static ParticleEmitterConfig CreateExhaustBackfire();
+        KITE_API static ParticleEmitterConfig CreateSmoke(const glm::vec3& color = glm::vec3(0.8f));
+        KITE_API static ParticleEmitterConfig CreateFire();
+        KITE_API static ParticleEmitterConfig CreateSparks();
+        KITE_API static ParticleEmitterConfig CreateTireBurnout();
+        KITE_API static ParticleEmitterConfig CreateDustTrail();
+        KITE_API static ParticleEmitterConfig CreateExhaustBackfire();
     };
 
 }

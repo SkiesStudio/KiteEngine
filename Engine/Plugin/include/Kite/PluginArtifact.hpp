@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Plugin.hpp>
 #include <map>
 
@@ -19,12 +20,12 @@ struct ArtifactIdentity {
     std::filesystem::path SourceRoot;
 };
 
-std::string HashArtifactFile(const std::filesystem::path& path, std::string& error);
-std::string PathUtf8(const std::filesystem::path& path);
-bool ReadArtifactReceipt(const std::filesystem::path& path, ArtifactIdentity& identity, std::string& error);
+KITE_API std::string HashArtifactFile(const std::filesystem::path& path, std::string& error);
+KITE_API std::string PathUtf8(const std::filesystem::path& path);
+KITE_API bool ReadArtifactReceipt(const std::filesystem::path& path, ArtifactIdentity& identity, std::string& error);
 bool WriteArtifactReceipt(const ArtifactIdentity& identity, const std::filesystem::path& binary,
                           const std::filesystem::path& receipt, std::string& error);
-bool ValidateArtifact(const ArtifactIdentity& expected, const std::filesystem::path& binary,
+KITE_API bool ValidateArtifact(const ArtifactIdentity& expected, const std::filesystem::path& binary,
                       const std::filesystem::path& receipt, std::string& error);
 
 } // namespace Kite::Plugin

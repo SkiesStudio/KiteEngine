@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/CryptoHash.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -203,19 +204,19 @@ namespace Kite::RHI {
 
     class RHIShaderCompiler {
     public:
-        static RHIShaderCompiler& Get();
+        KITE_API static RHIShaderCompiler& Get();
 
         RHIShaderCompiler() = default;
-        ~RHIShaderCompiler();
+        KITE_API ~RHIShaderCompiler();
 
         RHIShaderCompiler(const RHIShaderCompiler&) = delete;
         RHIShaderCompiler& operator=(const RHIShaderCompiler&) = delete;
 
         // Initialize DXC Compiler and runtime dependencies
-        bool Init();
+        KITE_API bool Init();
 
         // Release DXC Compiler resources
-        void Shutdown();
+        KITE_API void Shutdown();
 
         bool IsInitialized() const {
             std::scoped_lock lock(m_Mutex);
@@ -223,15 +224,15 @@ namespace Kite::RHI {
         }
 
         // Compile HLSL source string to target bytecode (DXIL or SPIR-V)
-        RHIShaderCompileResult Compile(const RHIShaderCompileDesc& desc);
+        KITE_API RHIShaderCompileResult Compile(const RHIShaderCompileDesc& desc);
         // Expand includes/macros using the same DXC include handler and source directory.
-        bool Preprocess(const RHIShaderCompileDesc& desc, std::string& source, std::string& error);
+        KITE_API bool Preprocess(const RHIShaderCompileDesc& desc, std::string& source, std::string& error);
 
         // Compile HLSL shader file from disk
-        RHIShaderCompileResult CompileFromFile(const std::filesystem::path& filepath, const RHIShaderCompileDesc& desc);
+        KITE_API RHIShaderCompileResult CompileFromFile(const std::filesystem::path& filepath, const RHIShaderCompileDesc& desc);
 
         // Compile shader targeting the currently active RHI backend (D3D12 -> DXIL, Vulkan -> SPIR-V)
-        RHIShaderCompileResult CompileForActiveBackend(const RHIShaderCompileDesc& desc);
+        KITE_API RHIShaderCompileResult CompileForActiveBackend(const RHIShaderCompileDesc& desc);
 
         // Default shader cache directory (outside project/source assets)
         std::filesystem::path GetDefaultCacheDirectory() const {
@@ -244,41 +245,41 @@ namespace Kite::RHI {
         }
 
         // Extract recursive #include dependencies for dependency tracking
-        static std::vector<std::filesystem::path> ExtractIncludeDependencies(
+        KITE_API static std::vector<std::filesystem::path> ExtractIncludeDependencies(
             const std::filesystem::path& filepath,
             const std::vector<std::string>& includeDirs = {});
 
         // Compute deterministic cache file path for given shader file and compile parameters
-        std::filesystem::path ComputeCachePath(const std::filesystem::path& sourcePath,
+        KITE_API std::filesystem::path ComputeCachePath(const std::filesystem::path& sourcePath,
                                                const RHIShaderCompileDesc& desc,
                                                const std::filesystem::path& cacheDir = {}) const;
 
         // Compile HLSL shader file with automated bytecode caching & last_write_time dependency validation
         // Returns cached bytecode if cache file is newer than source file and its include dependencies.
-        RHIShaderCompileResult LoadOrCompileFromFile(const std::filesystem::path& filepath,
+        KITE_API RHIShaderCompileResult LoadOrCompileFromFile(const std::filesystem::path& filepath,
                                                     const RHIShaderCompileDesc& desc,
                                                     const std::filesystem::path& cacheDir = {},
                                                     bool forceRecompile = false);
 
         // Compile or load cached shader targeting the active RHI backend (D3D12 -> DXIL, Vulkan -> SPIR-V)
-        RHIShaderCompileResult LoadOrCompileForActiveBackend(const std::filesystem::path& filepath,
+        KITE_API RHIShaderCompileResult LoadOrCompileForActiveBackend(const std::filesystem::path& filepath,
                                                            const RHIShaderCompileDesc& desc,
                                                            const std::filesystem::path& cacheDir = {},
                                                            bool forceRecompile = false);
 
         // Invalidate specific cached bytecode
-        bool InvalidateCache(const std::filesystem::path& sourcePath,
+        KITE_API bool InvalidateCache(const std::filesystem::path& sourcePath,
                              const RHIShaderCompileDesc& desc,
                              const std::filesystem::path& cacheDir = {});
 
         // Clear all cached shader bytecode files (.dxil and .spv) in cache directory
-        size_t ClearCache(const std::filesystem::path& cacheDir = {});
+        KITE_API size_t ClearCache(const std::filesystem::path& cacheDir = {});
 
         // Content-addressed prewarmed .kiteshader VFS cache lookup (zero DXC dependency on hit)
-        SHA256Digest ComputeIncludesHash(const RHIShaderCompileDesc& desc) const;
-        SHA256Digest ComputeContentKey(const RHIShaderCompileDesc& desc) const;
-        std::string GetPrewarmedVirtualPath(const RHIShaderCompileDesc& desc) const;
-        bool TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const;
+        KITE_API SHA256Digest ComputeIncludesHash(const RHIShaderCompileDesc& desc) const;
+        KITE_API SHA256Digest ComputeContentKey(const RHIShaderCompileDesc& desc) const;
+        KITE_API std::string GetPrewarmedVirtualPath(const RHIShaderCompileDesc& desc) const;
+        KITE_API bool TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const;
 
         void SetAllowDXCFallback(bool allow) {
             std::scoped_lock lock(m_Mutex);
@@ -322,28 +323,28 @@ namespace Kite::RHI {
         }
 
         // Extract shader reflection directly from compiled shader reflection blob or DXIL container
-        RHIShaderReflection Reflect(const void* reflectionData, size_t reflectionSize, RHIShaderStage stage, RHIShaderFormat format, const std::string& entryPoint = "main");
+        KITE_API RHIShaderReflection Reflect(const void* reflectionData, size_t reflectionSize, RHIShaderStage stage, RHIShaderFormat format, const std::string& entryPoint = "main");
 
         // Extract shader reflection from compiled bytecode
-        RHIShaderReflection Reflect(const RHIShaderBytecode& bytecode);
+        KITE_API RHIShaderReflection Reflect(const RHIShaderBytecode& bytecode);
 
         // Extract shader reflection directly from HLSL source description
-        RHIShaderReflection ReflectFromSource(const RHIShaderCompileDesc& desc);
+        KITE_API RHIShaderReflection ReflectFromSource(const RHIShaderCompileDesc& desc);
 
         // Convert shader stage enum to DXC profile target string (e.g. "vs_6_0", "ps_6_0", "cs_6_0")
-        static std::string GetProfileTarget(RHIShaderStage stage, const std::string& shaderModel = "6_0");
+        KITE_API static std::string GetProfileTarget(RHIShaderStage stage, const std::string& shaderModel = "6_0");
 
         // Convert RHIShaderStage to nri::StageBits
-        static nri::StageBits StageToNRI(RHIShaderStage stage);
+        KITE_API static nri::StageBits StageToNRI(RHIShaderStage stage);
 
         // String representation of shader format
-        static const char* FormatToString(RHIShaderFormat format);
+        KITE_API static const char* FormatToString(RHIShaderFormat format);
 
         // String representation of shader stage
-        static const char* StageToString(RHIShaderStage stage);
+        KITE_API static const char* StageToString(RHIShaderStage stage);
 
     private:
-        bool LoadDXCLibrary();
+        KITE_API bool LoadDXCLibrary();
 
     private:
         mutable std::recursive_mutex m_Mutex;

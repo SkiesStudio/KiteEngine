@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <Kite/FroxelShaderConstants.hpp>
@@ -541,7 +542,7 @@ namespace Kite {
         const RHI::RHIFroxelTierSpec& GetTierSpec(FroxelFogQuality quality);
         RHI::RHIFroxelGridExtent ComputeGridExtent(uint32_t viewWidth, uint32_t viewHeight, FroxelFogQuality quality);
         bool ResolveDepthRange(float nearDistance, float maxDistance, float& outNear, float& outFar);
-        FroxelMemoryBudget EstimateMemoryBudget(uint32_t viewWidth, uint32_t viewHeight, FroxelFogQuality quality, bool queryDevice = false);
+        KITE_API FroxelMemoryBudget EstimateMemoryBudget(uint32_t viewWidth, uint32_t viewHeight, FroxelFogQuality quality, bool queryDevice = false);
         bool ValidateResourcePolicy(const RHI::RHIViewTargetDesc& desc, const FroxelFogResourcePolicy& policy, std::string* outReason = nullptr);
         // Use backend-resolved settings so every owner builds the same target generation.
         void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture, bool hasDepth,
@@ -604,7 +605,7 @@ namespace Kite {
                                              uint32_t maxProbesPerFrame, bool resetSeed);
         float ComputeProbeMaxDistance(const glm::vec3& gridSpacing);
         uint64_t ComputeStateHash(const RenderWorld& world, const SceneRenderSettings& settings);
-        DDGIMemoryBudget EstimateMemoryBudget(const glm::ivec3& dims,
+        KITE_API DDGIMemoryBudget EstimateMemoryBudget(const glm::ivec3& dims,
                                               uint32_t maxProbesPerFrame = DefaultMaxProbesPerFrame,
                                               bool queryDevice = false);
         void ResolveViewTargetOptions(const SceneRenderSettings& settings, bool isSubCapture,
@@ -670,7 +671,7 @@ namespace Kite {
 
         // Shared policy normalization: linear reflection and volumetric fog paths
         // require linear HDR radiance composition before tone mapping / gamma output.
-        SceneRenderSettings ResolveEffectiveSettings(
+        KITE_API SceneRenderSettings ResolveEffectiveSettings(
             const SceneRenderSettings& resolvedSettings,
             bool isSubCapture,
             bool hasDepth,
@@ -679,7 +680,7 @@ namespace Kite {
         // Canonical RHIViewTargetDesc builder shared across RenderService,
         // RHISceneRenderer, and RHIViewportDescriptor so main, preview, sub-capture,
         // and quality presets never diverge on required target descriptors.
-        RHI::RHIViewTargetDesc BuildViewTargetDesc(
+        KITE_API RHI::RHIViewTargetDesc BuildViewTargetDesc(
             const SceneRenderSettings& resolvedSettings,
             const ViewTargetPolicyInput& input);
 

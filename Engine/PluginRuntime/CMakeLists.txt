@@ -1,4 +1,4 @@
-add_library(KitePluginRuntime STATIC
+add_library(KitePluginRuntime OBJECT
     src/PluginRuntime.cpp
 )
 add_library(Kite::PluginRuntime ALIAS KitePluginRuntime)
@@ -11,5 +11,9 @@ if(UNIX AND NOT APPLE)
 endif()
 if(MSVC)
     target_compile_options(KitePluginRuntime PRIVATE /W4 /FS)
+endif()
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KitePluginRuntime PRIVATE KITE_BUILDING_ENGINE_DLL)
 endif()
 

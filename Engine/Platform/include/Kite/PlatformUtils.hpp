@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <string>
 
 namespace Kite {
@@ -7,9 +8,9 @@ namespace Kite {
     public:
         // Paths are UTF-8. Returns an empty string if cancelled.
         // filter format: "Kite Scene (*.kitescene)\0*.kitescene\0All Files (*.*)\0*.*\0"
-        static std::string OpenFile(const char* filter, const char* defaultPath = nullptr);
-        static std::string SaveFile(const char* filter, const char* defaultPath = nullptr, const char* defaultExt = nullptr);
-        static std::string OpenFolder(const char* defaultPath = nullptr);
+        KITE_API static std::string OpenFile(const char* filter, const char* defaultPath = nullptr);
+        KITE_API static std::string SaveFile(const char* filter, const char* defaultPath = nullptr, const char* defaultExt = nullptr);
+        KITE_API static std::string OpenFolder(const char* defaultPath = nullptr);
     };
 
 }

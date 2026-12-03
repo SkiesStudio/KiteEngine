@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/ShaderPropertyReflection.hpp>
@@ -13,7 +14,7 @@ namespace Kite {
 
     class Material {
     public:
-        Material(const std::string& name = "New Material", UUID handle = 0);
+        KITE_API Material(const std::string& name = "New Material", UUID handle = 0);
         ~Material() = default;
         const std::string& GetCustomShaderDiagnostic() const { return m_CustomShaderDiagnostic; }
         void SetCustomShaderDiagnostic(std::string diagnostic) { m_CustomShaderDiagnostic=std::move(diagnostic); }
@@ -37,8 +38,8 @@ namespace Kite {
         bool UseORMMap() const { return m_UseORMMap && !m_ORMPath.empty(); }
         bool IsORMMapEnabled() const { return m_UseORMMap; }
         void SetUseORMMap(bool use) { m_UseORMMap = use; }
-        void SetORMPath(const std::string& path);
-        void ClearORMTexture();
+        KITE_API void SetORMPath(const std::string& path);
+        KITE_API void ClearORMTexture();
 
         const std::string& GetClearcoatPath() const { return m_ClearcoatPath; }
         bool UseClearcoatMap() const { return m_UseClearcoatMap && !m_ClearcoatPath.empty(); }
@@ -220,12 +221,12 @@ namespace Kite {
         const std::vector<ShaderPropertyInstance>& GetCustomProperties() const { return m_CustomProperties; }
         std::vector<ShaderPropertyInstance>& GetCustomPropertiesRef() { return m_CustomProperties; }
         void SetCustomProperties(const std::vector<ShaderPropertyInstance>& props) { m_CustomProperties = props; }
-        void SetCustomFloat(const std::string& name, float value);
-        float GetCustomFloat(const std::string& name, float defaultVal = 0.0f) const;
-        void SetCustomVec4(const std::string& name, const glm::vec4& value);
-        glm::vec4 GetCustomVec4(const std::string& name, const glm::vec4& defaultVal = glm::vec4(0.0f)) const;
-        void SetCustomTexture(const std::string& name, const std::string& path);
-        std::string GetCustomTexture(const std::string& name) const;
+        KITE_API void SetCustomFloat(const std::string& name, float value);
+        KITE_API float GetCustomFloat(const std::string& name, float defaultVal = 0.0f) const;
+        KITE_API void SetCustomVec4(const std::string& name, const glm::vec4& value);
+        KITE_API glm::vec4 GetCustomVec4(const std::string& name, const glm::vec4& defaultVal = glm::vec4(0.0f)) const;
+        KITE_API void SetCustomTexture(const std::string& name, const std::string& path);
+        KITE_API std::string GetCustomTexture(const std::string& name) const;
 
         // PBR Core Properties
         const glm::vec4& GetAlbedoColor() const { return m_AlbedoColor; }
@@ -283,29 +284,29 @@ namespace Kite {
         bool UseAlbedoMap() const { return m_UseAlbedoMap && !m_AlbedoPath.empty(); }
         bool IsAlbedoMapEnabled() const { return m_UseAlbedoMap; }
         void SetUseAlbedoMap(bool use) { m_UseAlbedoMap = use; }
-        void SetAlbedoPath(const std::string& path);
-        void ClearAlbedoTexture();
+        KITE_API void SetAlbedoPath(const std::string& path);
+        KITE_API void ClearAlbedoTexture();
 
         const std::string& GetNormalPath() const { return m_NormalPath; }
         bool UseNormalMap() const { return m_UseNormalMap && !m_NormalPath.empty(); }
         bool IsNormalMapEnabled() const { return m_UseNormalMap; }
         void SetUseNormalMap(bool use) { m_UseNormalMap = use; }
-        void SetNormalPath(const std::string& path);
-        void ClearNormalTexture();
+        KITE_API void SetNormalPath(const std::string& path);
+        KITE_API void ClearNormalTexture();
 
         const std::string& GetRoughnessPath() const { return m_RoughnessPath; }
         bool UseRoughnessMap() const { return m_UseRoughnessMap && !m_RoughnessPath.empty(); }
         bool IsRoughnessMapEnabled() const { return m_UseRoughnessMap; }
         void SetUseRoughnessMap(bool use) { m_UseRoughnessMap = use; }
-        void SetRoughnessPath(const std::string& path);
-        void ClearRoughnessTexture();
+        KITE_API void SetRoughnessPath(const std::string& path);
+        KITE_API void ClearRoughnessTexture();
 
         const std::string& GetMetallicPath() const { return m_MetallicPath; }
         bool UseMetallicMap() const { return m_UseMetallicMap && !m_MetallicPath.empty(); }
         bool IsMetallicMapEnabled() const { return m_UseMetallicMap; }
         void SetUseMetallicMap(bool use) { m_UseMetallicMap = use; }
-        void SetMetallicPath(const std::string& path);
-        void ClearMetallicTexture();
+        KITE_API void SetMetallicPath(const std::string& path);
+        KITE_API void ClearMetallicTexture();
 
         float GetAO() const { return m_AOStrength; }
         float& GetAORef() { return m_AOStrength; }
@@ -317,44 +318,44 @@ namespace Kite {
         bool UseAOMap() const { return m_UseAOMap && !m_AOPath.empty(); }
         bool IsAOMapEnabled() const { return m_UseAOMap; }
         void SetUseAOMap(bool use) { m_UseAOMap = use; }
-        void SetAOPath(const std::string& path);
-        void ClearAOTexture();
+        KITE_API void SetAOPath(const std::string& path);
+        KITE_API void ClearAOTexture();
 
         const std::string& GetEmissivePath() const { return m_EmissivePath; }
         bool UseEmissiveMap() const { return m_UseEmissiveMap && !m_EmissivePath.empty(); }
         bool IsEmissiveMapEnabled() const { return m_UseEmissiveMap; }
         void SetUseEmissiveMap(bool use) { m_UseEmissiveMap = use; }
-        void SetEmissivePath(const std::string& path);
-        void ClearEmissiveTexture();
+        KITE_API void SetEmissivePath(const std::string& path);
+        KITE_API void ClearEmissiveTexture();
 
-        void ResetTextures();
-        void ResetToDefault();
+        KITE_API void ResetTextures();
+        KITE_API void ResetToDefault();
 
         // Presets
-        void SetPresetCarPaintRed();
-        void SetPresetCarPaintBlue();
-        void SetPresetCarPaintSilver();
-        void SetPresetChrome();
-        void SetPresetGold();
-        void SetPresetCopper();
-        void SetPresetRubber();
-        void SetPresetAluminum();
-        void SetPresetObsidian();
-        void SetPresetPlastic();
-        void SetPresetCastIron();
-        void SetPresetHeadlightLED();
-        void SetPresetTaillightLED();
-        void SetPresetGlass();
-        void SetPresetFoliage();
+        KITE_API void SetPresetCarPaintRed();
+        KITE_API void SetPresetCarPaintBlue();
+        KITE_API void SetPresetCarPaintSilver();
+        KITE_API void SetPresetChrome();
+        KITE_API void SetPresetGold();
+        KITE_API void SetPresetCopper();
+        KITE_API void SetPresetRubber();
+        KITE_API void SetPresetAluminum();
+        KITE_API void SetPresetObsidian();
+        KITE_API void SetPresetPlastic();
+        KITE_API void SetPresetCastIron();
+        KITE_API void SetPresetHeadlightLED();
+        KITE_API void SetPresetTaillightLED();
+        KITE_API void SetPresetGlass();
+        KITE_API void SetPresetFoliage();
 
         // Serialization
-        bool Save(const std::filesystem::path& filepath) const;
+        KITE_API bool Save(const std::filesystem::path& filepath) const;
         // Metadata-only loading preserves extraction without GPU allocation.
-        bool Load(const std::filesystem::path& filepath, bool resolveTextures = true);
+        KITE_API bool Load(const std::filesystem::path& filepath, bool resolveTextures = true);
 
         // Factory
-        static std::shared_ptr<Material> Create(const std::string& name = "Material", UUID handle = 0);
-        static std::shared_ptr<Material> LoadFromFile(const std::filesystem::path& filepath);
+        KITE_API static std::shared_ptr<Material> Create(const std::string& name = "Material", UUID handle = 0);
+        KITE_API static std::shared_ptr<Material> LoadFromFile(const std::filesystem::path& filepath);
 
     private:
         std::string m_CustomShaderDiagnostic; // Transient renderer status; never serialized.

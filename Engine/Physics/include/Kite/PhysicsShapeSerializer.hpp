@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/PhysicsShapeCache.hpp>
@@ -41,21 +42,21 @@ namespace Kite {
      */
     class PhysicsShapeSerializer {
     public:
-        static uint32_t GetExpectedJoltVersion();
-        static uint32_t GetExpectedJoltFeatures();
+        KITE_API static uint32_t GetExpectedJoltVersion();
+        KITE_API static uint32_t GetExpectedJoltFeatures();
 
-        static JPH::ShapeSettings::ShapeResult BuildConvexHullResult(std::span<const glm::vec3> vertices,
+        KITE_API static JPH::ShapeSettings::ShapeResult BuildConvexHullResult(std::span<const glm::vec3> vertices,
                                                                      f32 maxConvexRadius,
                                                                      f32 hullTolerance,
                                                                      f32 density,
                                                                      const JPH::PhysicsMaterial* material);
 
-        static JPH::ShapeSettings::ShapeResult BuildMeshResult(std::span<const glm::vec3> vertices,
+        KITE_API static JPH::ShapeSettings::ShapeResult BuildMeshResult(std::span<const glm::vec3> vertices,
                                                                std::span<const u32> indices,
                                                                const JPH::PhysicsMaterial* material,
                                                                uint32_t* outValidTriangleCount = nullptr);
 
-        static bool CookShapeToKTDC(const ShapeDesc& shapeDesc,
+        KITE_API static bool CookShapeToKTDC(const ShapeDesc& shapeDesc,
                                     std::span<const glm::vec3> vertices,
                                     std::span<const u32> indices,
                                     const SHA256Digest& productKey,
@@ -63,7 +64,7 @@ namespace Kite {
                                     CookedPhysicsShapeMetaV1* outMeta = nullptr,
                                     std::string* outError = nullptr);
 
-        static JPH::ShapeRefC DeserializeShapeFromKTDC(std::span<const uint8_t> bytes,
+        KITE_API static JPH::ShapeRefC DeserializeShapeFromKTDC(std::span<const uint8_t> bytes,
                                                        CookedPhysicsShapeMetaV1* outMeta = nullptr,
                                                        std::string* outError = nullptr);
     };

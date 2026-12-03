@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <string>
@@ -16,10 +17,10 @@ namespace Kite {
         std::string Heightmap;
         std::vector<std::string> Layers;
 
-        static bool Load(const std::filesystem::path& filepath, TerrainAsset& outAsset);
-        static bool Save(const std::filesystem::path& filepath, const TerrainAsset& asset);
-        static std::string Serialize(const TerrainAsset& asset);
-        static bool Deserialize(std::string_view source, TerrainAsset& outAsset);
+        KITE_API static bool Load(const std::filesystem::path& filepath, TerrainAsset& outAsset);
+        KITE_API static bool Save(const std::filesystem::path& filepath, const TerrainAsset& asset);
+        KITE_API static std::string Serialize(const TerrainAsset& asset);
+        KITE_API static bool Deserialize(std::string_view source, TerrainAsset& outAsset);
     };
 
 } // namespace Kite

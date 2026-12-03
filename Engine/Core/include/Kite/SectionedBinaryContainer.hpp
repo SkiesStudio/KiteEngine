@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 
@@ -77,19 +78,19 @@ namespace Kite {
             OutOfBounds = 4
         };
 
-        bool Parse(std::span<const uint8_t> bytes,
+        KITE_API bool Parse(std::span<const uint8_t> bytes,
                    const char* expectedDomainFourCC = nullptr,
                    std::string* outError = nullptr);
 
-        bool ValidateMandatorySections(std::string* outError = nullptr) const;
-        bool ValidateAllSections(std::string* outError = nullptr) const;
+        KITE_API bool ValidateMandatorySections(std::string* outError = nullptr) const;
+        KITE_API bool ValidateAllSections(std::string* outError = nullptr) const;
 
         const KTDCHeader& Header() const { return m_Header; }
         const std::vector<KTDCSectionEntry>& Sections() const { return m_Sections; }
-        SHA256Digest ProductKey() const;
-        const KTDCSectionEntry* FindSection(const char fourCC[4]) const;
+        KITE_API SHA256Digest ProductKey() const;
+        KITE_API const KTDCSectionEntry* FindSection(const char fourCC[4]) const;
 
-        SectionReadStatus ReadSection(const char fourCC[4],
+        KITE_API SectionReadStatus ReadSection(const char fourCC[4],
                                       uint32_t expectedSchemaVersion,
                                       std::span<const uint8_t>& outPayload,
                                       std::string* outDiagnostic = nullptr) const;

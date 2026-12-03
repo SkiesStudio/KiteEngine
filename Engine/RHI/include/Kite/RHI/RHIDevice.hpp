@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIStatus.hpp>
 #include <Kite/RHI/RHIResource.hpp>
@@ -37,37 +38,37 @@ namespace Kite::RHI {
 
     class RHIDevice {
     public:
-        static RHIDevice& Get();
+        KITE_API static RHIDevice& Get();
 
         RHIDevice() = default;
-        ~RHIDevice();
+        KITE_API ~RHIDevice();
 
         // Prevent copying
         RHIDevice(const RHIDevice&) = delete;
         RHIDevice& operator=(const RHIDevice&) = delete;
 
         // Initialize RHI Device with preferred backend and fallback chain
-        bool Init(const RHIDeviceDesc& desc = RHIDeviceDesc());
+        KITE_API bool Init(const RHIDeviceDesc& desc = RHIDeviceDesc());
 
         // Graceful shutdown
-        bool Shutdown();
+        KITE_API bool Shutdown();
 
         // Wait for all GPU queue operations to complete
-        bool WaitIdle(uint32_t timeoutMilliseconds = 2000);
-        bool WaitForFence(nri::Fence* fence, uint64_t value, uint32_t timeoutMilliseconds = 2000);
-        bool Submit(const nri::QueueSubmitDesc& desc, nri::Queue* queue = nullptr, RHICompletionToken* completion = nullptr,
+        KITE_API bool WaitIdle(uint32_t timeoutMilliseconds = 2000);
+        KITE_API bool WaitForFence(nri::Fence* fence, uint64_t value, uint32_t timeoutMilliseconds = 2000);
+        KITE_API bool Submit(const nri::QueueSubmitDesc& desc, nri::Queue* queue = nullptr, RHICompletionToken* completion = nullptr,
                     RHIRecordingLease externalUses = {});
-        bool RetainExternalSubmission(RHIRecordingLease uses, RHICompletionToken* completion = nullptr);
-        nri::Result UploadData(const nri::TextureUploadDesc* textures, uint32_t textureNum,
+        KITE_API bool RetainExternalSubmission(RHIRecordingLease uses, RHICompletionToken* completion = nullptr);
+        KITE_API nri::Result UploadData(const nri::TextureUploadDesc* textures, uint32_t textureNum,
                         const nri::BufferUploadDesc* buffers, uint32_t bufferNum);
-        bool WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds = 2000);
-        uint64_t PollCompletedSubmissions();
-        bool IsCompleted(RHICompletionToken token);
+        KITE_API bool WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds = 2000);
+        KITE_API uint64_t PollCompletedSubmissions();
+        KITE_API bool IsCompleted(RHICompletionToken token);
         uint64_t GetCompletedSubmissionValue() const { return m_CompletedValue; }
         uint64_t GetQueueDrainCount() const { return m_QueueDrainCount; }
         RHICompletionToken GetLastSubmittedToken() const { return {GetEpoch(), m_SubmittedValue}; }
-        bool ObserveResult(nri::Result result, std::string_view operation, std::string_view resource = {}, bool timedOut = false);
-        RHIStateSnapshot GetStateSnapshot() const;
+        KITE_API bool ObserveResult(nri::Result result, std::string_view operation, std::string_view resource = {}, bool timedOut = false);
+        KITE_API RHIStateSnapshot GetStateSnapshot() const;
         RHIDeviceState GetState() const { return GetStateSnapshot().State; }
         const std::optional<RHIGPUError>& GetFirstError() const { return m_FirstError; }
         bool CanSubmit() const { return IsNativeReady() && m_Resources.IsOwnerThread() && GetState() == RHIDeviceState::Ready; }
@@ -76,7 +77,7 @@ namespace Kite::RHI {
         const RHIResourceService& GetResources() const { return m_Resources; }
         uint64_t GetEpoch() const { return m_Resources.GetEpoch(); }
         void SurfaceRebuilt() { if (GetState() == RHIDeviceState::SurfaceRebuildRequired) SetState(RHIDeviceState::Ready); }
-        void ReleaseNative(std::function<void()> release);
+        KITE_API void ReleaseNative(std::function<void()> release);
 
         bool IsInitialized() const { return m_Initialized; }
         bool IsBackendSelected() const { return m_Initialized; }
@@ -93,11 +94,11 @@ namespace Kite::RHI {
         bool IsHeadless() const { return m_Capabilities.IsHeadless; }
 
         // Query physical adapters on the machine
-        static std::vector<RHIAdapterInfo> EnumerateAdapters();
-        static int32_t FindSoftwareAdapterIndex(RHIType backend = RHIType::None);
-        static int32_t FindDiscreteAdapterIndex(RHIType backend = RHIType::None);
-        static bool IsGraphicsAPIValidationAvailable(RHIType backend);
-        nri::FormatSupportBits GetTextureFormatSupport(nri::Format format) const;
+        KITE_API static std::vector<RHIAdapterInfo> EnumerateAdapters();
+        KITE_API static int32_t FindSoftwareAdapterIndex(RHIType backend = RHIType::None);
+        KITE_API static int32_t FindDiscreteAdapterIndex(RHIType backend = RHIType::None);
+        KITE_API static bool IsGraphicsAPIValidationAvailable(RHIType backend);
+        KITE_API nri::FormatSupportBits GetTextureFormatSupport(nri::Format format) const;
 
         // Access underlying NRI device and interfaces
         nri::Device* GetNRIDevice() const { return m_Device; }
@@ -112,8 +113,8 @@ namespace Kite::RHI {
         nri::PipelineCache* GetDriverPipelineCache() const { return m_DriverPipelineCache.GetNative(); }
         const RHIDriverPipelineCacheStats& GetDriverPipelineCacheStats() const { return m_DriverPipelineCache.GetStats(); }
         void MarkDriverPipelineCacheDirty() { m_DriverPipelineCache.MarkDirty(); }
-        bool SaveDriverPipelineCache(bool force = false);
-        static std::filesystem::path GetDefaultDriverPipelineCacheDirectory();
+        KITE_API bool SaveDriverPipelineCache(bool force = false);
+        KITE_API static std::filesystem::path GetDefaultDriverPipelineCacheDirectory();
 
     private:
         friend class RHITransientResources;
@@ -123,9 +124,9 @@ namespace Kite::RHI {
         static constexpr RHIStateSnapshot UnpackState(uint64_t packed) {
             return {static_cast<RHIDeviceState>(packed & 0xffu), packed >> 8u};
         }
-        void SetState(RHIDeviceState state);
-        bool TryInitNRI(RHIType backend, const RHIDeviceDesc& desc, const nri::AdapterDesc* adapterDesc);
-        void PopulateCapabilities();
+        KITE_API void SetState(RHIDeviceState state);
+        KITE_API bool TryInitNRI(RHIType backend, const RHIDeviceDesc& desc, const nri::AdapterDesc* adapterDesc);
+        KITE_API void PopulateCapabilities();
 
     private:
         bool m_Initialized = false;
@@ -153,5 +154,7 @@ namespace Kite::RHI {
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
         RHIDriverPipelineCache m_DriverPipelineCache;
     };
+
+    KITE_API uint32_t ConvertNRIFormatToVK(nri::Format format);
 
 }

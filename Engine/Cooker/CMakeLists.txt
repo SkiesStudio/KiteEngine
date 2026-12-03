@@ -16,18 +16,8 @@ target_include_directories(KiteCookerLib PUBLIC
 
 target_link_libraries(KiteCookerLib
     PUBLIC
-        Kite::Core
-        Kite::Asset
-        Kite::Physics
-        Kite::Project
+        Kite::Engine
     PRIVATE
-        Kite::SceneData
-        Kite::Animation
-        Kite::VFX
-        Kite::Plugin
-        Kite::RHI
-        Kite::Renderer
-        Kite::MaterialGraphCompiler
         KiteBCnEncode
 )
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <entt/entt.hpp>
 
@@ -11,13 +12,13 @@ namespace Kite {
     /// to PhysicsScene Jolt TwoBodyConstraints, breakage telemetry, and endpoint safety.
     class SceneJointBridge {
     public:
-        static void InitializeSceneJoints(SceneData& scene, PhysicsScene* physicsScene, bool resetRuntimeState = true);
-        static void SyncEntityJoints(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
-        static void SyncJointsBeforeStep(SceneData& scene, PhysicsScene* physicsScene);
-        static void EvaluateBreakageAndSync(SceneData& scene, PhysicsScene* physicsScene, float fixedDt);
-        static void TeardownEntityJoints(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
-        static void TeardownJointComponent(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, entt::id_type componentType);
-        static void TeardownAllJoints(SceneData& scene, PhysicsScene* physicsScene, bool resetBrokenState = false);
+        KITE_API static void InitializeSceneJoints(SceneData& scene, PhysicsScene* physicsScene, bool resetRuntimeState = true);
+        KITE_API static void SyncEntityJoints(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        KITE_API static void SyncJointsBeforeStep(SceneData& scene, PhysicsScene* physicsScene);
+        KITE_API static void EvaluateBreakageAndSync(SceneData& scene, PhysicsScene* physicsScene, float fixedDt);
+        KITE_API static void TeardownEntityJoints(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        KITE_API static void TeardownJointComponent(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, entt::id_type componentType);
+        KITE_API static void TeardownAllJoints(SceneData& scene, PhysicsScene* physicsScene, bool resetBrokenState = false);
     };
 
 }

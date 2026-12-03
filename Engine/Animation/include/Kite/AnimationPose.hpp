@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Skeleton.hpp>
 #include <glm/glm.hpp>
@@ -36,19 +37,19 @@ namespace Kite {
         std::vector<BoneTransform> Transforms;
 
         AnimationPose() = default;
-        explicit AnimationPose(size_t boneCount);
+        KITE_API explicit AnimationPose(size_t boneCount);
 
-        void Resize(size_t boneCount);
+        KITE_API void Resize(size_t boneCount);
         size_t GetBoneCount() const { return Transforms.size(); }
         bool IsEmpty() const { return Transforms.empty(); }
 
-        bool InitFromSkeletonBindPose(const Skeleton& skeleton);
+        KITE_API bool InitFromSkeletonBindPose(const Skeleton& skeleton);
 
         // Blends two poses with factor [0..1]: 0.0 = 100% a, 1.0 = 100% b
-        static bool Blend(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
+        KITE_API static bool Blend(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
         // Zero-allocation blend when outPose is pre-sized to match a.
-        static bool BlendInPlace(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
-        static bool BlendInPlaceMasked(const AnimationPose& a, const AnimationPose& b, float weight,
+        KITE_API static bool BlendInPlace(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
+        KITE_API static bool BlendInPlaceMasked(const AnimationPose& a, const AnimationPose& b, float weight,
                                        const BoneLODPlan& lodPlan, AnimationPose& outPose);
 
         // Transient rig binding; the caller owns the rig for the lifetime of a sampled pose.
@@ -56,36 +57,36 @@ namespace Kite {
         const Skeleton* GetSkeletonBinding() const { return m_SkeletonBinding; }
 
         // Convert local bone transforms to local 4x4 matrices
-        void ToLocalMatrices(std::vector<glm::mat4>& outLocalMatrices) const;
+        KITE_API void ToLocalMatrices(std::vector<glm::mat4>& outLocalMatrices) const;
 
         // Compute forward kinematics hierarchical global matrices
-        bool ComputeGlobalMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outGlobalMatrices) const;
-        bool ComputeGlobalMatricesWithOrder(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
+        KITE_API bool ComputeGlobalMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outGlobalMatrices) const;
+        KITE_API bool ComputeGlobalMatricesWithOrder(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
                                             std::vector<glm::mat4>& outGlobalMatrices) const;
         // Fast linear 0..activeBoneCount-1 forward kinematics (falls back to BuildEvaluationOrder if unsorted)
-        bool ComputeLinearGlobalMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+        KITE_API bool ComputeLinearGlobalMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
                                          std::vector<glm::mat4>& outGlobalMatrices) const;
         // Ancestor-closed Bone LOD FK with rigid nearest-retained-ancestor fallback for all pruned bones
-        bool ComputeGlobalMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+        KITE_API bool ComputeGlobalMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
                                           std::vector<glm::mat4>& outGlobalMatrices) const;
 
         // Compute final skinning palette matrices for GPU upload: Global[i] * InverseBindMatrix[i]
-        bool ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const;
-        bool ComputeSkinningMatricesScratch(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
+        KITE_API bool ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const;
+        KITE_API bool ComputeSkinningMatricesScratch(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
                                             std::vector<glm::mat4>& scratchGlobals,
                                             std::vector<glm::mat4>& outSkinningMatrices) const;
-        bool ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+        KITE_API bool ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
                                            std::vector<glm::mat4>& scratchGlobals,
                                            std::vector<PackedBoneMatrix3x4>& outPacked) const;
-        bool ComputeSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+        KITE_API bool ComputeSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
                                             std::vector<glm::mat4>& scratchGlobals,
                                             std::vector<glm::mat4>& outSkinningMatrices) const;
-        bool ComputePackedSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+        KITE_API bool ComputePackedSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
                                                   std::vector<glm::mat4>& scratchGlobals,
                                                   std::vector<PackedBoneMatrix3x4>& outPacked,
                                                   bool allowPrefixTruncation = false) const;
 
-        static bool ComputeDeformedBounds(const Skeleton& skeleton,
+        KITE_API static bool ComputeDeformedBounds(const Skeleton& skeleton,
                                           std::span<const JointLocalBounds> jointBounds,
                                           std::span<const glm::mat4> globalMatrices,
                                           glm::vec3& outMin,

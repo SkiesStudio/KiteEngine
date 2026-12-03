@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
@@ -19,5 +20,5 @@ namespace Kite {
                                                    AssetAdmissionReport* outReport = nullptr);
 
     // Lazy RHI GPU mesh resolution & upload.
-    bool ResolveMeshResources(MeshInstance3D& mesh);
+    KITE_API bool ResolveMeshResources(MeshInstance3D& mesh);
 }

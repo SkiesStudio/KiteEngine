@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <Kite/UI/RectTransform.hpp>
 #include <cstddef>
@@ -47,7 +48,7 @@ namespace Kite {
         UINodeUID NodeUID = kInvalidNodeUID;
         bool IsWarning = false;
 
-        std::string Format() const;
+        KITE_API std::string Format() const;
     };
 
     struct UIBindingDef {
@@ -161,18 +162,18 @@ namespace Kite {
         std::vector<UINodeDef> Nodes;
         std::vector<UIBindingDef> Bindings;
 
-        UINodeUID AllocateNodeUID();
-        const UINodeDef* FindNode(UINodeUID uid) const;
-        UINodeDef* FindNodeMutable(UINodeUID uid);
-        const UINodeDef* FindNodeByID(std::string_view id) const;
+        KITE_API UINodeUID AllocateNodeUID();
+        KITE_API const UINodeDef* FindNode(UINodeUID uid) const;
+        KITE_API UINodeDef* FindNodeMutable(UINodeUID uid);
+        KITE_API const UINodeDef* FindNodeByID(std::string_view id) const;
 
-        bool Validate(UIValidationDiagnostic* outError = nullptr) const;
-        std::vector<UIDependency> EnumerateDependencies() const;
+        KITE_API bool Validate(UIValidationDiagnostic* outError = nullptr) const;
+        KITE_API std::vector<UIDependency> EnumerateDependencies() const;
 
         bool operator==(const UIDocumentDef&) const = default;
     };
 
-    const char* UINodeTypeToString(UINodeType type);
+    KITE_API const char* UINodeTypeToString(UINodeType type);
     const char* UINodeTypeBlockName(UINodeType type);
     bool ParseUINodeType(std::string_view typeName, UINodeType& outType);
 

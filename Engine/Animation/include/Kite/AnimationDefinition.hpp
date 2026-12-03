@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Skeleton.hpp>
 #include <Kite/AnimationClip.hpp>
@@ -15,7 +16,7 @@
 
 namespace Kite {
 
-    AnimationId GenerateAnimationId();
+    KITE_API AnimationId GenerateAnimationId();
 
     enum class AnimatorParameterType : uint32_t {
         Float = 0,
@@ -33,7 +34,7 @@ namespace Kite {
         ParameterDefault Default = 0.0f;
         float DampingSeconds = 0.0f;
 
-        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
     enum class ConditionOperator : uint32_t {
@@ -114,7 +115,7 @@ namespace Kite {
         glm::vec2 GraphPosition = glm::vec2(0.0f);
         std::vector<BlendClipDefinition> BlendPoints;
 
-        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
     struct AnimationRetargetProvenance {
@@ -215,8 +216,8 @@ namespace Kite {
         std::string CompatibilitySignature;
         std::vector<Bone> Bones;
 
-        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
-        static std::string ComputeSignature(const std::vector<Bone>& bones);
+        KITE_API bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API static std::string ComputeSignature(const std::vector<Bone>& bones);
     };
 
     struct SkeletalMeshDefinition {
@@ -242,7 +243,7 @@ namespace Kite {
         bool DefaultIncluded = false;
         std::vector<AvatarMaskWeight> BoneWeights;
 
-        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
     enum class AnimationLayerMode : uint32_t {
@@ -319,16 +320,16 @@ namespace Kite {
         std::vector<PoseGraphLinkDefinition> PoseGraphLinks;
         uint64_t LayoutRevision = 1;
 
-        const ParameterDefinition* FindParameter(const AnimationId& id) const;
-        const ParameterDefinition* FindParameterByName(const std::string& name) const;
-        const StateDefinition* FindState(const AnimationId& id) const;
-        const StateDefinition* FindStateByName(const std::string& name) const;
-        const AvatarMaskDefinition* FindMask(const AnimationId& id) const;
-        const AnimationLayerDefinition* FindLayer(const AnimationId& id) const;
-        const OneShotActionDefinition* FindAction(const std::string& idOrName) const;
+        KITE_API const ParameterDefinition* FindParameter(const AnimationId& id) const;
+        KITE_API const ParameterDefinition* FindParameterByName(const std::string& name) const;
+        KITE_API const StateDefinition* FindState(const AnimationId& id) const;
+        KITE_API const StateDefinition* FindStateByName(const std::string& name) const;
+        KITE_API const AvatarMaskDefinition* FindMask(const AnimationId& id) const;
+        KITE_API const AnimationLayerDefinition* FindLayer(const AnimationId& id) const;
+        KITE_API const OneShotActionDefinition* FindAction(const std::string& idOrName) const;
 
-        uint64_t ComputeSemanticHash() const;
-        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+        KITE_API uint64_t ComputeSemanticHash() const;
+        KITE_API bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
 

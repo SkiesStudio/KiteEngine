@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/SceneRenderSettings.hpp>
@@ -43,7 +44,7 @@ namespace Kite {
      */
     class SceneViewDispatcher {
     public:
-        static RenderResult SubmitViews(Scene& scene, const ViewDispatchParams& params);
+        KITE_API static RenderResult SubmitViews(Scene& scene, const ViewDispatchParams& params);
     };
 
 } // namespace Kite

@@ -1,4 +1,4 @@
-add_library(KitePhysics STATIC
+add_library(KitePhysics OBJECT
     src/PhysicsEngine.cpp
     src/PhysicsMaterial.cpp
     src/KiteJoltMaterial.cpp
@@ -19,3 +19,7 @@ target_link_libraries(KitePhysics
         Kite::Core
         Jolt
 )
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KitePhysics PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

@@ -1,4 +1,4 @@
-add_library(KiteRHI STATIC
+add_library(KiteRHI OBJECT
     src/RHIDevice.cpp
     src/RHIResource.cpp
     src/RHIValidation.cpp
@@ -97,3 +97,7 @@ if(WIN32)
 endif()
 
 kite_target_pch(KiteRHI CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteRHI PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

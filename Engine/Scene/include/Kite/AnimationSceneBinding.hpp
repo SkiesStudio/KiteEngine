@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/AnimationResources.hpp>
 #include <iosfwd>
 #include <string>
@@ -10,9 +11,9 @@ namespace Kite {
     struct AnimatorComponent;
     struct BoneSocketComponent;
     struct FootIKComponent;
-    bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* animator,
+    KITE_API bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* animator,
                                  const std::string& ownerPath = "");
-    bool MakeUniqueAnimatorController(SkeletalMeshComponent* mesh, AnimatorComponent& animator,
+    KITE_API bool MakeUniqueAnimatorController(SkeletalMeshComponent* mesh, AnimatorComponent& animator,
                                       const std::string& ownerPath = "",
                                       std::string* outNewAssetRef = nullptr,
                                       std::string* diagnostic = nullptr);

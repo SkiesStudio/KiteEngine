@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <string>
@@ -31,11 +32,11 @@ namespace Kite {
             return TextureColorSpace::sRGB;
         }
 
-        static bool Load(const std::string& filepath, TextureDescriptor& outDesc);
-        static bool Save(const std::string& filepath, const TextureDescriptor& desc);
-        static std::string Serialize(const TextureDescriptor& desc);
-        static bool Deserialize(std::string_view source, TextureDescriptor& outDesc);
-        static TextureDescriptor CreateFromImageFile(const std::filesystem::path& imagePath, const std::filesystem::path& assetDirectory = "");
+        KITE_API static bool Load(const std::string& filepath, TextureDescriptor& outDesc);
+        KITE_API static bool Save(const std::string& filepath, const TextureDescriptor& desc);
+        KITE_API static std::string Serialize(const TextureDescriptor& desc);
+        KITE_API static bool Deserialize(std::string_view source, TextureDescriptor& outDesc);
+        KITE_API static TextureDescriptor CreateFromImageFile(const std::filesystem::path& imagePath, const std::filesystem::path& assetDirectory = "");
     };
 
 } // namespace Kite

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AnimationDocumentCommon.hpp>
 #include <functional>
@@ -20,7 +21,7 @@ namespace Kite {
 
     class AnimatorEditorDocument {
     public:
-        AnimatorEditorDocument();
+        KITE_API AnimatorEditorDocument();
         ~AnimatorEditorDocument() = default;
 
         // Non-copyable, movable
@@ -30,17 +31,17 @@ namespace Kite {
         AnimatorEditorDocument& operator=(AnimatorEditorDocument&&) noexcept = default;
 
         // Lifecycle & File IO
-        LifecycleResult NewController(const std::string& controllerName = "NewController");
-        LifecycleResult OpenController(const std::string& filePath, std::string* outError = nullptr);
-        LifecycleResult Close();
-        LifecycleResult Reload(std::string* outError = nullptr);
+        KITE_API LifecycleResult NewController(const std::string& controllerName = "NewController");
+        KITE_API LifecycleResult OpenController(const std::string& filePath, std::string* outError = nullptr);
+        KITE_API LifecycleResult Close();
+        KITE_API LifecycleResult Reload(std::string* outError = nullptr);
 
-        LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
-        LifecycleResult SaveAndProceed(std::string* outError = nullptr);
-        LifecycleResult CancelPendingAction();
+        KITE_API LifecycleResult ConfirmDiscardAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult SaveAndProceed(std::string* outError = nullptr);
+        KITE_API LifecycleResult CancelPendingAction();
 
-        bool Save(std::string* outError = nullptr);
-        bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
+        KITE_API bool Save(std::string* outError = nullptr);
+        KITE_API bool SaveAs(const std::string& newPath, std::string* outError = nullptr);
 
         // Document State Queries
         const AnimatorControllerDefinition& GetDefinition() const { return m_Definition; }
@@ -50,73 +51,73 @@ namespace Kite {
         uint64_t GetSavedRevision() const { return m_SavedRevision; }
         DocumentPendingAction GetPendingAction() const { return m_PendingAction; }
         const std::string& GetPendingPath() const { return m_PendingPath; }
-        AnimationDocumentStats GetStats() const;
+        KITE_API AnimationDocumentStats GetStats() const;
 
         // Selection by stable authored ID
         const AnimatorControllerSelection& GetSelection() const { return m_Selection; }
-        void SelectState(const AnimationId& stateId);
-        void SelectTransition(const AnimationId& transitionId);
-        void SelectParameter(const AnimationId& parameterId);
-        void ClearSelection();
+        KITE_API void SelectState(const AnimationId& stateId);
+        KITE_API void SelectTransition(const AnimationId& transitionId);
+        KITE_API void SelectParameter(const AnimationId& parameterId);
+        KITE_API void ClearSelection();
 
         // Transactional History API
-        bool BeginTransaction();
+        KITE_API bool BeginTransaction();
         bool IsInTransaction() const { return m_InTransaction; }
-        AnimatorControllerDefinition* GetTransactionCandidate();
-        bool CommitTransaction(const std::string& label = "Edit Controller", std::string* outError = nullptr);
-        void CancelTransaction();
-        bool Modify(const std::string& label, const std::function<bool(AnimatorControllerDefinition&)>& mutator, std::string* outError = nullptr);
+        KITE_API AnimatorControllerDefinition* GetTransactionCandidate();
+        KITE_API bool CommitTransaction(const std::string& label = "Edit Controller", std::string* outError = nullptr);
+        KITE_API void CancelTransaction();
+        KITE_API bool Modify(const std::string& label, const std::function<bool(AnimatorControllerDefinition&)>& mutator, std::string* outError = nullptr);
 
-        bool Undo();
-        bool Redo();
+        KITE_API bool Undo();
+        KITE_API bool Redo();
         bool CanUndo() const { return !m_InTransaction && !m_UndoStack.empty(); }
         bool CanRedo() const { return !m_InTransaction && !m_RedoStack.empty(); }
 
         // History Limits
-        void SetHistoryLimits(size_t maxCommands, size_t maxMemoryBytes, size_t maxSingleCommandBytes);
+        KITE_API void SetHistoryLimits(size_t maxCommands, size_t maxMemoryBytes, size_t maxSingleCommandBytes);
         size_t GetMaxHistoryCommands() const { return m_MaxCommands; }
         size_t GetMaxHistoryMemoryBytes() const { return m_MaxMemoryBytes; }
         size_t GetMaxSingleCommandBytes() const { return m_MaxSingleCommandBytes; }
-        size_t GetHistoryMemoryUsage() const;
+        KITE_API size_t GetHistoryMemoryUsage() const;
 
         // Controller-level editing helpers (work inside or outside transactions)
-        bool SetControllerProperties(const std::string& name, const std::string& skeletonRef, const std::string& signature = "");
-        bool SetEntryState(const AnimationId& stateId);
+        KITE_API bool SetControllerProperties(const std::string& name, const std::string& skeletonRef, const std::string& signature = "");
+        KITE_API bool SetEntryState(const AnimationId& stateId);
 
-        bool AddParameter(const ParameterDefinition& param);
-        bool RemoveParameter(const AnimationId& paramId);
-        bool UpdateParameter(const ParameterDefinition& param);
-        bool ReorderParameters(size_t fromIndex, size_t toIndex);
+        KITE_API bool AddParameter(const ParameterDefinition& param);
+        KITE_API bool RemoveParameter(const AnimationId& paramId);
+        KITE_API bool UpdateParameter(const ParameterDefinition& param);
+        KITE_API bool ReorderParameters(size_t fromIndex, size_t toIndex);
 
-        bool AddState(const StateDefinition& state);
-        bool RemoveState(const AnimationId& stateId);
-        bool UpdateState(const StateDefinition& state);
-        bool ReorderStates(size_t fromIndex, size_t toIndex);
+        KITE_API bool AddState(const StateDefinition& state);
+        KITE_API bool RemoveState(const AnimationId& stateId);
+        KITE_API bool UpdateState(const StateDefinition& state);
+        KITE_API bool ReorderStates(size_t fromIndex, size_t toIndex);
 
-        bool AddTransition(const TransitionDefinition& trans);
-        bool RemoveTransition(const AnimationId& transId);
-        bool UpdateTransition(const TransitionDefinition& trans);
-        bool ReorderTransitions(size_t fromIndex, size_t toIndex);
+        KITE_API bool AddTransition(const TransitionDefinition& trans);
+        KITE_API bool RemoveTransition(const AnimationId& transId);
+        KITE_API bool UpdateTransition(const TransitionDefinition& trans);
+        KITE_API bool ReorderTransitions(size_t fromIndex, size_t toIndex);
 
-        bool AddMask(const AvatarMaskDefinition& mask);
-        bool RemoveMask(const AnimationId& maskId);
-        bool UpdateMask(const AvatarMaskDefinition& mask);
+        KITE_API bool AddMask(const AvatarMaskDefinition& mask);
+        KITE_API bool RemoveMask(const AnimationId& maskId);
+        KITE_API bool UpdateMask(const AvatarMaskDefinition& mask);
 
-        bool AddLayer(const AnimationLayerDefinition& layer);
-        bool RemoveLayer(const AnimationId& layerId);
-        bool UpdateLayer(const AnimationLayerDefinition& layer);
-        bool ReorderLayers(size_t fromIndex, size_t toIndex);
+        KITE_API bool AddLayer(const AnimationLayerDefinition& layer);
+        KITE_API bool RemoveLayer(const AnimationId& layerId);
+        KITE_API bool UpdateLayer(const AnimationLayerDefinition& layer);
+        KITE_API bool ReorderLayers(size_t fromIndex, size_t toIndex);
 
-        bool AddAction(const OneShotActionDefinition& action);
-        bool RemoveAction(const AnimationId& actionId);
-        bool UpdateAction(const OneShotActionDefinition& action);
+        KITE_API bool AddAction(const OneShotActionDefinition& action);
+        KITE_API bool RemoveAction(const AnimationId& actionId);
+        KITE_API bool UpdateAction(const OneShotActionDefinition& action);
 
     private:
-        static AnimatorControllerDefinition CreateNeutralController(const std::string& name);
-        static AnimatorControllerDefinition RelocateDefinition(const AnimatorControllerDefinition& def, const std::string& oldPath, const std::string& newPath);
-        void EnforceHistoryLimits();
-        void RepairSelection(const AnimatorControllerDefinition& def);
-        LifecycleResult ExecutePendingAction(std::string* outError);
+        KITE_API static AnimatorControllerDefinition CreateNeutralController(const std::string& name);
+        KITE_API static AnimatorControllerDefinition RelocateDefinition(const AnimatorControllerDefinition& def, const std::string& oldPath, const std::string& newPath);
+        KITE_API void EnforceHistoryLimits();
+        KITE_API void RepairSelection(const AnimatorControllerDefinition& def);
+        KITE_API LifecycleResult ExecutePendingAction(std::string* outError);
 
     private:
         AnimatorControllerDefinition m_Definition;

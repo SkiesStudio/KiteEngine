@@ -342,6 +342,7 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
         result.GeneratedRegistration = Read(generation / "RuntimeModules.cpp");
         std::vector<std::wstring> args{L"-S", result.FrozenSourceDirectory.wstring(), L"-B", result.ProductBuildDirectory.wstring(),
             L"-DKITE_BUILD_EDITOR=OFF", L"-DKITE_BUILD_TESTS=OFF", L"-DKITE_BUILD_RUNTIME=ON",
+            L"-DKITE_BUILD_SHARED_ENGINE=OFF", L"-DKITE_ENABLE_PROFILER=OFF",
             L"-DKITE_PHYSICS_ENABLE_DEBUG_TOOLS=OFF",
             L"-DCMAKE_SYSTEM_VERSION=" + PathFromUtf8(request.WindowsSDK).wstring(),
             L"-DKITE_RUNTIME_PLUGIN_GRAPH=" + (generation / "SelectedPlugins.cmake").wstring(),

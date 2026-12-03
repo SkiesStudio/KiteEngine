@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
@@ -122,13 +123,13 @@ namespace Kite {
     public:
         using Owner = std::uint64_t;
 
-        static ComponentCodecRegistry& Get();
+        KITE_API static ComponentCodecRegistry& Get();
 
         Owner BeginOwner() { const auto owner = m_NextOwner++; m_ActiveOwners.insert(owner); return owner; }
-        bool RegisterCodec(std::unique_ptr<IComponentCodec> codec);
-        bool RegisterCodec(Owner owner, std::unique_ptr<IComponentCodec> codec,
+        KITE_API bool RegisterCodec(std::unique_ptr<IComponentCodec> codec);
+        KITE_API bool RegisterCodec(Owner owner, std::unique_ptr<IComponentCodec> codec,
                            std::shared_ptr<void> moduleLease = {});
-        void UnregisterOwner(Owner owner) noexcept;
+        KITE_API void UnregisterOwner(Owner owner) noexcept;
 
         struct Registration {
             Owner OwnerId;
@@ -149,16 +150,16 @@ namespace Kite {
             }
         };
 
-        void CopyAllComponents(const ComponentCopyContext& ctx) const;
-        bool HasCodec(std::string_view componentName) const;
-        std::shared_ptr<Registration> FindCodec(std::string_view nameOrAlias) const;
-        std::vector<std::shared_ptr<Registration>> GetRegisteredCodecs() const;
+        KITE_API void CopyAllComponents(const ComponentCopyContext& ctx) const;
+        KITE_API bool HasCodec(std::string_view componentName) const;
+        KITE_API std::shared_ptr<Registration> FindCodec(std::string_view nameOrAlias) const;
+        KITE_API std::vector<std::shared_ptr<Registration>> GetRegisteredCodecs() const;
         std::size_t Size() const noexcept { return m_Codecs.size(); }
 
     private:
-        ComponentCodecRegistry();
-        ~ComponentCodecRegistry();
-        void RegisterBuiltinCodecs();
+        KITE_API ComponentCodecRegistry();
+        KITE_API ~ComponentCodecRegistry();
+        KITE_API void RegisterBuiltinCodecs();
 
         std::uint64_t m_NextOwner = 1;
         std::vector<std::shared_ptr<Registration>> m_Codecs;

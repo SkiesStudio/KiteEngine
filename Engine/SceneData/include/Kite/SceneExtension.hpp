@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <cstdint>
 #include <array>
 #include <functional>
@@ -42,7 +43,7 @@ public:
 class SceneExtensionRegistry {
 public:
     using Factory = std::function<std::shared_ptr<SceneExtension>(SceneData&)>;
-    static bool Register(const std::string& key, Factory factory);
-    static void Unregister(const std::string& key);
+    KITE_API static bool Register(const std::string& key, Factory factory);
+    KITE_API static void Unregister(const std::string& key);
 };
 }

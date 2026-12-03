@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <Kite/UI/UICanvasMapping.hpp>
 #include <Kite/UI/RectTransform.hpp>
@@ -122,18 +123,18 @@ namespace Kite {
     /// @brief Per-scene / per-preview isolated UI runtime state referencing an immutable UIDocumentDef.
     class UIInstance {
     public:
-        UIInstance();
-        explicit UIInstance(std::shared_ptr<const UIDocumentDef> definition);
+        KITE_API UIInstance();
+        KITE_API explicit UIInstance(std::shared_ptr<const UIDocumentDef> definition);
 
-        void SetDefinition(std::shared_ptr<const UIDocumentDef> definition);
+        KITE_API void SetDefinition(std::shared_ptr<const UIDocumentDef> definition);
         const std::shared_ptr<const UIDocumentDef>& GetDefinition() const noexcept { return m_Definition; }
 
-        std::shared_ptr<UIInstance> Clone() const;
+        KITE_API std::shared_ptr<UIInstance> Clone() const;
 
-        UINodeInstance* FindNode(UINodeUID uid);
-        const UINodeInstance* FindNode(UINodeUID uid) const;
-        UINodeInstance* FindNodeByID(std::string_view id);
-        const UINodeInstance* FindNodeByID(std::string_view id) const;
+        KITE_API UINodeInstance* FindNode(UINodeUID uid);
+        KITE_API const UINodeInstance* FindNode(UINodeUID uid) const;
+        KITE_API UINodeInstance* FindNodeByID(std::string_view id);
+        KITE_API const UINodeInstance* FindNodeByID(std::string_view id) const;
 
         UINodeUID GetRootUID() const noexcept { return m_RootUID; }
         size_t GetNodeCount() const noexcept { return m_Nodes.size(); }
@@ -145,7 +146,7 @@ namespace Kite {
 
         UINodeUID GetCapturedNodeUID() const noexcept { return m_CapturedNodeUID; }
         UINodeUID GetFocusedNodeUID() const noexcept { return m_FocusedNodeUID; }
-        void SetFocusedNodeUID(UINodeUID uid);
+        KITE_API void SetFocusedNodeUID(UINodeUID uid);
 
         const std::vector<UIValidationDiagnostic>& GetResourceDiagnostics() const noexcept { return m_ResourceDiagnostics; }
         bool HasMissingRequiredResources() const noexcept { return m_MissingRequiredResource; }
@@ -153,17 +154,17 @@ namespace Kite {
         void MarkLayoutDirty() noexcept { m_LayoutDirty = true; }
         bool IsLayoutDirty() const noexcept { return m_LayoutDirty; }
 
-        void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
-        void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
-        void EvaluateBindings(const UIDataContext& context);
-        bool ProcessPointer(const UIPointerInput& input, std::vector<QueuedUIAction>* outActions = nullptr);
-        bool ProcessWheel(const glm::vec2& logicalPos, float wheelDeltaY);
-        bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
-        bool NavigateFocus(std::string_view direction);
-        bool ActivateFocusedButton(std::vector<QueuedUIAction>* outActions);
-        bool ActivateFocusedButton(const UIDataContext& context);
-        void Render(Canvas2D& canvas);
-        void ClearInteractionState();
+        KITE_API void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
+        KITE_API void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
+        KITE_API void EvaluateBindings(const UIDataContext& context);
+        KITE_API bool ProcessPointer(const UIPointerInput& input, std::vector<QueuedUIAction>* outActions = nullptr);
+        KITE_API bool ProcessWheel(const glm::vec2& logicalPos, float wheelDeltaY);
+        KITE_API bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
+        KITE_API bool NavigateFocus(std::string_view direction);
+        KITE_API bool ActivateFocusedButton(std::vector<QueuedUIAction>* outActions);
+        KITE_API bool ActivateFocusedButton(const UIDataContext& context);
+        KITE_API void Render(Canvas2D& canvas);
+        KITE_API void ClearInteractionState();
 
     private:
         struct BindingRuntimeState {
@@ -173,9 +174,9 @@ namespace Kite {
             std::string LastEvaluatedText;
         };
 
-        void RebuildFromDefinition();
-        void SanitizeCaptureAndFocus();
-        UINodeUID HitTestTopmostNode(const glm::vec2& logicalPos) const;
+        KITE_API void RebuildFromDefinition();
+        KITE_API void SanitizeCaptureAndFocus();
+        KITE_API UINodeUID HitTestTopmostNode(const glm::vec2& logicalPos) const;
 
         std::shared_ptr<const UIDocumentDef> m_Definition;
         UINodeUID m_RootUID = kInvalidNodeUID;

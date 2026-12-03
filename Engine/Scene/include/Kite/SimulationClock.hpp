@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <cstdint>
@@ -27,48 +28,48 @@ namespace Kite {
 
     class SimulationClock {
     public:
-        explicit SimulationClock(float fixedTimestep = 1.0f / 60.0f, float maxAccumulator = 0.25f);
+        KITE_API explicit SimulationClock(float fixedTimestep = 1.0f / 60.0f, float maxAccumulator = 0.25f);
 
         // Core tick step calculation
-        uint32_t Advance(float rawDt);
+        KITE_API uint32_t Advance(float rawDt);
         float GetFrameSimulationDelta() const { return m_FrameSimulationDelta; }
         float GetFrameUnscaledDelta() const { return m_FrameUnscaledDelta; }
 
         // Control APIs
-        void Pause();
-        void Resume();
-        void SetPaused(bool paused);
+        KITE_API void Pause();
+        KITE_API void Resume();
+        KITE_API void SetPaused(bool paused);
         bool IsPaused() const { return m_IsPaused; }
 
-        void RequestSingleStep();
+        KITE_API void RequestSingleStep();
         bool IsSingleStepPending() const { return m_SingleStepRequested; }
 
-        void Reset();
+        KITE_API void Reset();
 
         // Parameters
-        void SetFixedTimestep(float fixedDt);
+        KITE_API void SetFixedTimestep(float fixedDt);
         float GetFixedTimestep() const { return m_FixedTimestep; }
-        void SetMaxFixedSubsteps(uint32_t maxSubsteps);
+        KITE_API void SetMaxFixedSubsteps(uint32_t maxSubsteps);
         uint32_t GetMaxFixedSubsteps() const { return m_MaxTicksPerFrame; }
         uint64_t GetDiscontinuityEpoch() const { return m_DiscontinuityEpoch; }
 
-        void SetSpeed(float speed);
+        KITE_API void SetSpeed(float speed);
         float GetSpeed() const { return m_Speed; }
 
-        void SetMaxAccumulator(float maxAcc);
+        KITE_API void SetMaxAccumulator(float maxAcc);
         float GetMaxAccumulator() const { return m_MaxAccumulator; }
 
         void SetOverloadPolicy(ClockOverloadPolicy policy) { m_OverloadPolicy = policy; }
         ClockOverloadPolicy GetOverloadPolicy() const { return m_OverloadPolicy; }
 
         // Fractional remainder for interpolation [0.0, 1.0)
-        float GetInterpolationAlpha() const;
+        KITE_API float GetInterpolationAlpha() const;
 
         float GetAccumulator() const { return static_cast<float>(m_Accumulator); }
 
         // Telemetry
         const SimulationClockDiagnostics& GetDiagnostics() const { return m_Diagnostics; }
-        void ResetDiagnostics();
+        KITE_API void ResetDiagnostics();
 
     private:
         float m_FixedTimestep = 1.0f / 60.0f;

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticlePool.hpp>
 #include <Kite/ParticleEmitter.hpp>
@@ -54,10 +55,10 @@ namespace Kite {
     // (ParticleUID, InstanceGeneration, ContinuityEpoch) — never by dense pool slot indices.
     class VFXRibbonBuilder {
     public:
-        void Reset();
-        void NotifyTeleportCut();
+        KITE_API void Reset();
+        KITE_API void NotifyTeleportCut();
 
-        void Update(const ParticlePool& pool,
+        KITE_API void Update(const ParticlePool& pool,
                     const ParticleEmitterConfig& config,
                     uint32_t instanceGeneration,
                     float dt,
@@ -66,7 +67,7 @@ namespace Kite {
 
         const VFXRibbonBuildOutput& GetOutput() const { return m_Output; }
         uint32_t GetContinuityEpoch() const { return m_ContinuityEpoch; }
-        size_t GetActiveTrailCount() const;
+        KITE_API size_t GetActiveTrailCount() const;
 
     private:
         struct TrailSample {

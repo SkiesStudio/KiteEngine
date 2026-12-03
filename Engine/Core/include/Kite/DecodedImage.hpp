@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -33,16 +34,16 @@ namespace Kite {
     };
 
     const char* ImageUsageHintToString(ImageUsageHint hint);
-    const char* CookedPixelFormatToString(CookedPixelFormat fmt);
+    KITE_API const char* CookedPixelFormatToString(CookedPixelFormat fmt);
     bool TryParseCookedPixelFormat(std::string_view name, CookedPixelFormat& outFormat);
-    bool IsBlockCompressedFormat(CookedPixelFormat fmt);
-    bool IsSRGBFormat(CookedPixelFormat fmt);
+    KITE_API bool IsBlockCompressedFormat(CookedPixelFormat fmt);
+    KITE_API bool IsSRGBFormat(CookedPixelFormat fmt);
     bool IsHDRFormat(CookedPixelFormat fmt);
     uint32_t GetFormatBlockDimension(CookedPixelFormat fmt);
-    uint32_t GetFormatBlockBytes(CookedPixelFormat fmt);
+    KITE_API uint32_t GetFormatBlockBytes(CookedPixelFormat fmt);
     uint32_t ComputeRowPitchBytes(CookedPixelFormat fmt, uint32_t width);
     uint64_t ComputeSliceSizeBytes(CookedPixelFormat fmt, uint32_t width, uint32_t height);
-    uint16_t EncodeHalfFloat(float value) noexcept;
+    KITE_API uint16_t EncodeHalfFloat(float value) noexcept;
     float DecodeHalfFloat(uint16_t half) noexcept;
 
     struct ImageDecodeOptions {
@@ -78,7 +79,7 @@ namespace Kite {
             }
         }
     };
-    uint64_t ImageContentRevision(std::span<const uint8_t> bytes);
+    KITE_API uint64_t ImageContentRevision(std::span<const uint8_t> bytes);
     std::string ImageInterpretationKey(const ImageDecodeOptions& options);
     struct ImageSourceData {
         std::string SourceKey, ImportKey, Error;
@@ -94,8 +95,8 @@ namespace Kite {
         uint32_t Channels = 0;
         bool HDR = false;
     };
-    bool ProbeImageInfo(std::span<const uint8_t> bytes, ImageInfo& outInfo, std::string* error = nullptr);
+    KITE_API bool ProbeImageInfo(std::span<const uint8_t> bytes, ImageInfo& outInfo, std::string* error = nullptr);
     ImageSourceData LoadRawImageSource(const std::filesystem::path& path, const ImageDecodeOptions& options = {});
-    std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
+    KITE_API std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
         const ImageDecodeOptions& options = {}, std::string* error = nullptr);
 }

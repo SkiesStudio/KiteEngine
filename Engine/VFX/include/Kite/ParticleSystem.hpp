@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticlePool.hpp>
 #include <Kite/ParticleEmitter.hpp>
@@ -84,15 +85,15 @@ namespace Kite {
     public:
         using SubEmitterCallback = std::function<void(SubEmitterTrigger trigger, const std::string& targetName, const glm::vec3& pos, const glm::vec3& vel, const glm::vec4& color, uint32_t count)>;
 
-        explicit ParticleSystem(const ParticleEmitterConfig& config = ParticleEmitterConfig());
+        KITE_API explicit ParticleSystem(const ParticleEmitterConfig& config = ParticleEmitterConfig());
         ~ParticleSystem() = default;
 
-        void Update(float dt,
+        KITE_API void Update(float dt,
                     const glm::vec3& emitterWorldPos = glm::vec3(0.0f),
                     const glm::quat& emitterWorldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                     const glm::vec3& emitterWorldScale = glm::vec3(1.0f));
 
-        void EmitBurst(uint32_t count,
+        KITE_API void EmitBurst(uint32_t count,
                        const glm::vec3& emitterWorldPos = glm::vec3(0.0f),
                        const glm::quat& emitterWorldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                     const glm::vec3& emitterWorldScale = glm::vec3(1.0f));
@@ -100,8 +101,8 @@ namespace Kite {
         void SetEmitting(bool emitting) { m_IsEmitting = emitting; }
         bool IsEmitting() const { return m_IsEmitting; }
 
-        void Reset();
-        void Prewarm(float prewarmSeconds, float fixedStepSeconds = 1.0f / 60.0f);
+        KITE_API void Reset();
+        KITE_API void Prewarm(float prewarmSeconds, float fixedStepSeconds = 1.0f / 60.0f);
         void NotifyTeleportCut() { ++m_ContinuityEpoch; }
         uint32_t GetContinuityEpoch() const { return m_ContinuityEpoch; }
         uint64_t GetTeleportCutCount() const { return m_TeleportCutCount; }
@@ -116,9 +117,9 @@ namespace Kite {
 
         const ParticleEmitterConfig& GetConfig() const { return m_Config; }
         ParticleEmitterConfig& GetConfig() { return m_Config; }
-        void SetConfig(const ParticleEmitterConfig& config);
+        KITE_API void SetConfig(const ParticleEmitterConfig& config);
 
-        uint32_t GetActiveParticleCount() const;
+        KITE_API uint32_t GetActiveParticleCount() const;
         float GetTotalSimulationTime() const { return m_TotalSimulationTime; }
         float GetEmitterTime() const { return m_EmitterTime; }
         uint64_t GetCollisionCount() const { return m_CollisionCount; }
@@ -147,18 +148,18 @@ namespace Kite {
             return true;
         }
 
-        void SetSeed(uint32_t seed);
+        KITE_API void SetSeed(uint32_t seed);
         uint32_t GetSeed() const { return m_InitialSeed; }
-        void SetDeterministicIdentity(uint32_t instanceSeed, uint32_t emitterSalt);
+        KITE_API void SetDeterministicIdentity(uint32_t instanceSeed, uint32_t emitterSalt);
         uint32_t GetInstanceSeed() const { return m_InstanceSeed; }
         uint32_t GetEmitterSalt() const { return m_EmitterSalt; }
         std::mt19937& GetRNG() { return m_RNG; }
 
         // Sub-Emitter & Multi-Emitter Child Management
         void SetSubEmitterCallback(SubEmitterCallback cb) { m_SubEmitterCallback = std::move(cb); }
-        void AddChildSystem(const std::string& name, const std::shared_ptr<ParticleSystem>& child);
-        void RemoveChildSystem(const std::string& name);
-        std::shared_ptr<ParticleSystem> GetChildSystem(const std::string& name) const;
+        KITE_API void AddChildSystem(const std::string& name, const std::shared_ptr<ParticleSystem>& child);
+        KITE_API void RemoveChildSystem(const std::string& name);
+        KITE_API std::shared_ptr<ParticleSystem> GetChildSystem(const std::string& name) const;
         const std::unordered_map<std::string, std::shared_ptr<ParticleSystem>>& GetChildSystems() const { return m_ChildSystems; }
 
         const std::vector<ParticleEvent>& GetEventQueue() const { return m_EventQueue; }
@@ -167,7 +168,7 @@ namespace Kite {
             outEvents.insert(outEvents.end(), m_EventQueue.begin(), m_EventQueue.end());
             m_EventQueue.clear();
         }
-        void SpawnInherited(const glm::vec3& worldPos,
+        KITE_API void SpawnInherited(const glm::vec3& worldPos,
                             const glm::vec3& inheritedVel,
                             const glm::vec4& inheritedColor,
                             bool inheritColor,
@@ -176,11 +177,11 @@ namespace Kite {
                             float velocityInheritScale = 1.0f);
 
     private:
-        void SpawnParticle(const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot);
-        void SpawnParticleAt(const glm::vec3& emitterWorldPos,
+        KITE_API void SpawnParticle(const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot);
+        KITE_API void SpawnParticleAt(const glm::vec3& emitterWorldPos,
                              const glm::quat& emitterWorldRot,
                              const glm::vec3& emitterWorldScale);
-        void DispatchSubEmitters(SubEmitterTrigger trigger,
+        KITE_API void DispatchSubEmitters(SubEmitterTrigger trigger,
                                  const glm::vec3& pos,
                                  const glm::vec3& vel,
                                  const glm::vec4& color,

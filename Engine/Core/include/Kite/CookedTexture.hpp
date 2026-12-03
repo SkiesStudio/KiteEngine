@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/DecodedImage.hpp>
@@ -49,12 +50,12 @@ namespace Kite {
     public:
         static constexpr uint32_t SchemaVersion = 1;
 
-        static bool Serialize(const DecodedImage& image,
+        KITE_API static bool Serialize(const DecodedImage& image,
                               const SHA256Digest& productKey,
                               std::vector<uint8_t>& outBytes,
                               std::string* outError = nullptr);
 
-        static bool Deserialize(std::span<const uint8_t> bytes,
+        KITE_API static bool Deserialize(std::span<const uint8_t> bytes,
                                 std::shared_ptr<DecodedImage>& outImage,
                                 std::string* outError = nullptr);
     };

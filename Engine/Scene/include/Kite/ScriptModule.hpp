@@ -34,6 +34,15 @@ namespace Kite {
 #ifdef _DLL
         | (uint64_t(1) << 56)
 #endif
+#ifdef KITE_ENABLE_PROFILER
+        | (uint64_t(1) << 57)
+#endif
+#ifdef JPH_DOUBLE_PRECISION
+        | (uint64_t(1) << 58)
+#endif
+#ifdef KITE_USE_ENGINE_DLL
+        | (uint64_t(1) << 59)
+#endif
         ;
 
     class ScriptableEntity;

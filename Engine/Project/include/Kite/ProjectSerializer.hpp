@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Project.hpp>
 #include <filesystem>
 #include <iosfwd>
@@ -8,14 +9,14 @@ namespace Kite {
 
     class ProjectSerializer {
     public:
-        ProjectSerializer(std::shared_ptr<Project> project);
+        KITE_API ProjectSerializer(std::shared_ptr<Project> project);
 
-        std::string SerializeToString() const;
-        bool Serialize(const std::filesystem::path& filepath);
-        bool Deserialize(const std::filesystem::path& filepath);
+        KITE_API std::string SerializeToString() const;
+        KITE_API bool Serialize(const std::filesystem::path& filepath);
+        KITE_API bool Deserialize(const std::filesystem::path& filepath);
 
-        static void AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& settings);
-        static void AppendPhysicsSettingsYaml(std::ostream& out, const ProjectPhysicsSettings& settings);
+        KITE_API static void AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& settings);
+        KITE_API static void AppendPhysicsSettingsYaml(std::ostream& out, const ProjectPhysicsSettings& settings);
 
     private:
         std::shared_ptr<Project> m_Project;

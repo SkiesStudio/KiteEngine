@@ -9,6 +9,8 @@ namespace Kite {
 
     Application* Application::s_Instance = nullptr;
 
+    Application& Application::Get() { return *s_Instance; }
+
     Application::Application(const ApplicationSpecification& spec)
         : m_Specification(spec) {
         s_Instance = this;

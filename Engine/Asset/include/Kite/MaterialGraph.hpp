@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AssetDSL.hpp>
 #include <array>
@@ -105,9 +106,9 @@ namespace Kite {
     // callbacks into plugin DLLs. Registration rejects duplicate keys and bad schemas.
     class MaterialNodeRegistry {
     public:
-        bool Register(MaterialNodeDefinition definition, MaterialGraphDiagnostic* error = nullptr);
-        const MaterialNodeDefinition* Find(std::string_view type) const;
-        static const MaterialNodeRegistry& Builtins();
+        KITE_API bool Register(MaterialNodeDefinition definition, MaterialGraphDiagnostic* error = nullptr);
+        KITE_API const MaterialNodeDefinition* Find(std::string_view type) const;
+        KITE_API static const MaterialNodeRegistry& Builtins();
     private:
         std::map<std::string, MaterialNodeDefinition, std::less<>> m_Definitions;
     };
@@ -173,21 +174,21 @@ namespace Kite {
 
     class MaterialGraph {
     public:
-        static MaterialGraphDocument Create(std::string name);
+        KITE_API static MaterialGraphDocument Create(std::string name);
         // All output arguments remain unchanged on failure. Diagnostics are first-error.
-        static bool Parse(std::string_view source, MaterialGraphDocument& outDocument,
+        KITE_API static bool Parse(std::string_view source, MaterialGraphDocument& outDocument,
                           MaterialGraphDiagnostic* error = nullptr,
                           const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
-        static bool Validate(const MaterialGraphDocument& document, MaterialGraphIR& outIR,
+        KITE_API static bool Validate(const MaterialGraphDocument& document, MaterialGraphIR& outIR,
                              MaterialGraphDiagnostic* error = nullptr,
                              const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
-        static bool Serialize(const MaterialGraphDocument& document, std::string& outSource,
+        KITE_API static bool Serialize(const MaterialGraphDocument& document, std::string& outSource,
                               MaterialGraphDiagnostic* error = nullptr,
                               const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
-        static bool Load(const std::filesystem::path& path, MaterialGraphDocument& outDocument,
+        KITE_API static bool Load(const std::filesystem::path& path, MaterialGraphDocument& outDocument,
                          MaterialGraphDiagnostic* error = nullptr,
                          const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
-        static bool Save(const std::filesystem::path& path, const MaterialGraphDocument& document,
+        KITE_API static bool Save(const std::filesystem::path& path, const MaterialGraphDocument& document,
                          MaterialGraphDiagnostic* error = nullptr,
                          const MaterialNodeRegistry& registry = MaterialNodeRegistry::Builtins());
     };

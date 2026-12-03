@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/VFXSchemaTypes.hpp>
@@ -35,7 +36,7 @@ namespace Kite {
 
         // Resolves whether an emitter simulates on CPU or GPU based on RequestedRoute,
         // active feature requirements, and runtime capability flags.
-        VFXRouteResolution ResolveEmitter(const EmitterDefinition& emitter,
+        KITE_API VFXRouteResolution ResolveEmitter(const EmitterDefinition& emitter,
                                           const ParticleEffectDefinition* parentEffect = nullptr,
                                           const VFXRouteContext& context = {});
 
@@ -44,7 +45,7 @@ namespace Kite {
                                   const EmitterDefinition& emitter);
 
         // Computes bounded per-emitter GPU pool capacity clamped against global caps.
-        uint32_t ComputeGpuPoolCapacity(uint32_t requestedMaxParticles,
+        KITE_API uint32_t ComputeGpuPoolCapacity(uint32_t requestedMaxParticles,
                                         uint32_t maxCapacityPerEmitter = 524288u);
 
     } // namespace VFXRoutePolicy

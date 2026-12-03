@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RenderCapabilities.hpp>
@@ -61,19 +62,19 @@ namespace Kite {
     // Authored settings are never mutated when a backend lacks a feature.
     class RenderBackendPolicy {
     public:
-        static RenderBackendPolicy FromDevice(const RHI::RHIDeviceCapabilities& capabilities);
-        static RenderBackendPolicy FromBackend(RendererBackendType backend);
+        KITE_API static RenderBackendPolicy FromDevice(const RHI::RHIDeviceCapabilities& capabilities);
+        KITE_API static RenderBackendPolicy FromBackend(RendererBackendType backend);
 
-        BackendFeatureDecision GetDecision(BackendFeature feature) const;
-        bool Supports(BackendFeature feature) const;
+        KITE_API BackendFeatureDecision GetDecision(BackendFeature feature) const;
+        KITE_API bool Supports(BackendFeature feature) const;
         BackendQualityTier GetQualityTier() const { return m_QualityTier; }
         RHI::RHIType GetBackend() const { return m_Backend; }
         const std::string& GetBackendName() const { return m_BackendName; }
         const BackendPassCapabilities& GetPassCapabilities() const { return m_PassCapabilities; }
 
-        SceneRenderSettings ResolveSettings(const SceneRenderSettings& authored) const;
-        std::vector<std::string> CollectFallbacks(const SceneRenderSettings& authored) const;
-        std::vector<std::string> CollectMaterialFeatureDiagnostics(
+        KITE_API SceneRenderSettings ResolveSettings(const SceneRenderSettings& authored) const;
+        KITE_API std::vector<std::string> CollectFallbacks(const SceneRenderSettings& authored) const;
+        KITE_API std::vector<std::string> CollectMaterialFeatureDiagnostics(
             const SceneRenderSettings& resolved,
             bool usesCustomShader,
             bool usesRefraction,
@@ -81,7 +82,7 @@ namespace Kite {
             bool usesAbsorptionOrDispersion) const;
 
     private:
-        void Set(BackendFeature feature, BackendFeatureState state, std::string reason);
+        KITE_API void Set(BackendFeature feature, BackendFeatureState state, std::string reason);
 
         RHI::RHIType m_Backend = RHI::RHIType::None;
         BackendQualityTier m_QualityTier = BackendQualityTier::None;

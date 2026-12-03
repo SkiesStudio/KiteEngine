@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Window.hpp>
@@ -20,26 +21,26 @@ namespace Kite::RHI {
     class RHISwitcher {
     public:
         // Parse a CLI argument (e.g. "--rhi=dx12", "--rhi=vulkan", "--no-fallback", etc.)
-        static bool ParseArgument(const std::string& arg, RHIBackendConfig& outConfig);
+        KITE_API static bool ParseArgument(const std::string& arg, RHIBackendConfig& outConfig);
 
         // Parse whole command line argument list
-        static RHIBackendConfig ParseCommandLine(int argc, char** argv);
+        KITE_API static RHIBackendConfig ParseCommandLine(int argc, char** argv);
 
         // Bidirectional mapping between RHIType and GraphicsAPI
-        static GraphicsAPI ToGraphicsAPI(RHIType type);
-        static RHIType ToRHIType(GraphicsAPI api);
+        KITE_API static GraphicsAPI ToGraphicsAPI(RHIType type);
+        KITE_API static RHIType ToRHIType(GraphicsAPI api);
 
         // Resolves requested backend against hardware and initializes RHIDevice with graceful fallback
         // Fallback chain: Direct3D12 -> Vulkan, or Vulkan -> Direct3D12
-        static bool ResolveAndInitialize(const RHIBackendConfig& config);
+        KITE_API static bool ResolveAndInitialize(const RHIBackendConfig& config);
         // The callback owns the complete product candidate and must roll it back
         // before returning false. Backend fallback is allowed only at startup.
-        static bool InitializeProduct(const RHIBackendConfig& config,
+        KITE_API static bool InitializeProduct(const RHIBackendConfig& config,
             const std::function<bool(GraphicsAPI)>& initializeCandidate);
 
         // Query active backend from RHIDevice
-        static RHIType GetActiveBackend();
-        static GraphicsAPI GetActiveGraphicsAPI();
+        KITE_API static RHIType GetActiveBackend();
+        KITE_API static GraphicsAPI GetActiveGraphicsAPI();
     };
 
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <glm/glm.hpp>
@@ -71,19 +72,19 @@ namespace Kite {
     class ShaderPropertyParser {
     public:
         // Parse HLSL source annotations and merge with DXC reflection metadata
-        static std::vector<ShaderPropertyDesc> ParseFromHLSL(
+        KITE_API static std::vector<ShaderPropertyDesc> ParseFromHLSL(
             const std::string& hlslSource,
             const RHI::RHIShaderReflection* reflection = nullptr
         );
 
         // Convert identifier to friendly display name (e.g. "u_DissolveAmount" -> "Dissolve Amount")
-        static std::string FormatDisplayName(const std::string& identifier);
+        KITE_API static std::string FormatDisplayName(const std::string& identifier);
     };
 
     // Synchronize material custom properties against a newly parsed or reloaded set of property descriptors.
     // Preserves compatible values when names and types match, initializes new properties with defaults,
     // and filters out engine uniforms and function-local variables.
-    std::vector<ShaderPropertyInstance> SynchronizeCustomProperties(
+    KITE_API std::vector<ShaderPropertyInstance> SynchronizeCustomProperties(
         const std::vector<ShaderPropertyDesc>& newProperties,
         const std::vector<ShaderPropertyInstance>& existingInstances
     );

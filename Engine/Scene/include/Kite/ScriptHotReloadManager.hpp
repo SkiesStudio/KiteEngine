@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <string>
 #include <filesystem>
@@ -29,14 +30,14 @@ namespace Kite {
      */
     class ScriptHotReloadManager {
     public:
-        static ScriptHotReloadManager& Get();
+        KITE_API static ScriptHotReloadManager& Get();
 
         /**
          * @brief Initialize the hot-reload manager with the source DLL path.
          * If empty, auto-detects KiteScripts.dll relative to executable.
          */
-        bool Initialize(const std::filesystem::path& sourceDllPath = {});
-        bool SwitchProjectModule(const std::filesystem::path& projectDllPath);
+        KITE_API bool Initialize(const std::filesystem::path& sourceDllPath = {});
+        KITE_API bool SwitchProjectModule(const std::filesystem::path& projectDllPath);
         bool IsStrictProjectMode() const { return m_StrictProjectMode; }
 
         /**
@@ -48,34 +49,34 @@ namespace Kite {
          * 5. Re-registers scripts in ScriptRegistry
          * 6. Re-binds scene entities & restores fields to new instances
          */
-        HotReloadResult Reload(std::shared_ptr<Scene> activeScene = nullptr, bool isRuntimeActive = false);
+        KITE_API HotReloadResult Reload(std::shared_ptr<Scene> activeScene = nullptr, bool isRuntimeActive = false);
 
         /**
          * @brief Unloads current module and deletes temporary shadow copies.
          */
-        void Shutdown();
+        KITE_API void Shutdown();
 
         bool IsLoaded() const { return m_ModuleHandle != nullptr; }
         uint64_t GetModuleGeneration() const { return m_ModuleGeneration.load(std::memory_order_acquire); }
         const std::filesystem::path& GetSourceDllPath() const { return m_SourceDllPath; }
         const std::filesystem::path& GetCurrentRuntimeDllPath() const { return m_CurrentRuntimeDllPath; }
-        uint32_t GetLoadedScriptCount() const;
+        KITE_API uint32_t GetLoadedScriptCount() const;
 
-        void SyncInputContext(void* windowContext = nullptr);
+        KITE_API void SyncInputContext(void* windowContext = nullptr);
 
         void SetActiveScene(std::shared_ptr<Scene> scene) { m_ActiveScene = scene; }
-        void RegisterScene(Scene* scene);
-        void UnregisterScene(Scene* scene);
+        KITE_API void RegisterScene(Scene* scene);
+        KITE_API void UnregisterScene(Scene* scene);
 
     private:
         ScriptHotReloadManager() = default;
-        ~ScriptHotReloadManager();
+        KITE_API ~ScriptHotReloadManager();
 
         ScriptHotReloadManager(const ScriptHotReloadManager&) = delete;
         ScriptHotReloadManager& operator=(const ScriptHotReloadManager&) = delete;
 
-        void CleanupOldShadowCopies();
-        std::filesystem::path ResolveSourceDllPath(const std::filesystem::path& requestedPath) const;
+        KITE_API void CleanupOldShadowCopies();
+        KITE_API std::filesystem::path ResolveSourceDllPath(const std::filesystem::path& requestedPath) const;
 
     private:
         std::atomic<uint64_t> m_ModuleGeneration{ 1 };

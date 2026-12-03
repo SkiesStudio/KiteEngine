@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/UI/UITypes.hpp>
 #include <Kite/CanvasRenderPacket.hpp>
 #include <Kite/DecodedImage.hpp>
@@ -27,37 +28,37 @@ namespace Kite {
         static constexpr uint32_t MaxVertices = MaxQuads * 4;
         static constexpr uint32_t MaxIndices  = MaxQuads * 6;
 
-        Canvas2D();
-        ~Canvas2D();
+        KITE_API Canvas2D();
+        KITE_API ~Canvas2D();
 
-        void Init();
-        void Shutdown();
+        KITE_API void Init();
+        KITE_API void Shutdown();
 
-        void BeginCanvas(const glm::vec2& viewportSize, float dpiScale = 1.0f);
-        void EndCanvas();
-        bool Submit(RHI::RHITexture* target = nullptr, bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f));
-        bool Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target = nullptr);
+        KITE_API void BeginCanvas(const glm::vec2& viewportSize, float dpiScale = 1.0f);
+        KITE_API void EndCanvas();
+        KITE_API bool Submit(RHI::RHITexture* target = nullptr, bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f));
+        KITE_API bool Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target = nullptr);
 
-        std::shared_ptr<const CanvasRenderPacket> BuildPacket(bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f)) const;
+        KITE_API std::shared_ptr<const CanvasRenderPacket> BuildPacket(bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f)) const;
         const std::shared_ptr<const CanvasRenderPacket>& GetBuiltPacket() const { return m_BuiltPacket; }
 
-        uint32_t RegisterImage(const ImageSourceData& image);
-        uint32_t RegisterRuntimeTarget(std::string_view targetId);
-        void DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint);
+        KITE_API uint32_t RegisterImage(const ImageSourceData& image);
+        KITE_API uint32_t RegisterRuntimeTarget(std::string_view targetId);
+        KITE_API void DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint);
         const auto& GetImages() const { return m_Images; }
         const auto& GetQuadClips() const { return m_QuadClips; }
 
-        void DrawRect(const UIRect& rect, const UIStyle& style);
-        void DrawSprite(const UIRect& rect, uint32_t bindlessTexIndex, const glm::vec4& tint = glm::vec4(1.0f),
+        KITE_API void DrawRect(const UIRect& rect, const UIStyle& style);
+        KITE_API void DrawSprite(const UIRect& rect, uint32_t bindlessTexIndex, const glm::vec4& tint = glm::vec4(1.0f),
                         const glm::vec4& uvBounds = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
-        void DrawRadialArc(const UIRect& rect, float startAngleDeg, float endAngleDeg, float valueNormalized,
+        KITE_API void DrawRadialArc(const UIRect& rect, float startAngleDeg, float endAngleDeg, float valueNormalized,
                            float thicknessPx, const glm::vec4& fillColor, const glm::vec4& trackColor);
-        void DrawTextString(std::string_view text, const std::shared_ptr<UIFont>& font,
+        KITE_API void DrawTextString(std::string_view text, const std::shared_ptr<UIFont>& font,
                             const UIRect& rect, float fontSize, const glm::vec4& color);
 
-        void PushClipRect(const UIRect& clipRect);
-        void PopClipRect();
-        UIRect GetCurrentClipRect() const;
+        KITE_API void PushClipRect(const UIRect& clipRect);
+        KITE_API void PopClipRect();
+        KITE_API UIRect GetCurrentClipRect() const;
 
         const std::vector<UIVertex>& GetVertexBuffer() const { return m_Vertices; }
         const std::vector<uint32_t>& GetIndexBuffer() const { return m_Indices; }
@@ -67,7 +68,7 @@ namespace Kite {
         void SetDPIScale(float scale) { if (scale > 0) m_DPIScale = scale; }
 
     private:
-        void EmitQuad(const UIRect& unscaledRect, const glm::vec4& uvBounds,
+        KITE_API void EmitQuad(const UIRect& unscaledRect, const glm::vec4& uvBounds,
                       const glm::vec4& color, const glm::vec4& borderColor,
                       float cornerRadius, float borderWidth, const glm::vec2& angleRange,
                       uint32_t texIndex, UIPrimitiveType type);

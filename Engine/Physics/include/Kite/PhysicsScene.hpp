@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/PhysicsHandles.hpp>
 #include <Kite/PhysicsMaterial.hpp>
@@ -394,7 +395,7 @@ namespace Kite {
         std::vector<CompoundSubShapeDesc> CompoundSubShapes;
         bool MutableCompound = false;
 
-        static u64 ComputeGeometryHash(std::span<const glm::vec3> vertices, std::span<const u32> indices);
+        KITE_API static u64 ComputeGeometryHash(std::span<const glm::vec3> vertices, std::span<const u32> indices);
 
         void ApplyMaterial(const PhysicsMaterial& mat, u64 assetID = 0) {
             Friction = mat.Friction;
@@ -419,182 +420,182 @@ namespace Kite {
 
     class PhysicsScene {
     public:
-        PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
-        ~PhysicsScene();
+        KITE_API PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
+        KITE_API ~PhysicsScene();
 
         // Step simulation by delta time (collisionSteps < 0 uses PhysicsSettings::DefaultCollisionSteps)
-        void Step(Timestep ts, i32 collisionSteps = -1);
+        KITE_API void Step(Timestep ts, i32 collisionSteps = -1);
         const PhysicsSettings& GetSettings() const { return m_Settings; }
 
         // Emit vendor debug primitives into a caller-owned consumer, without graphics dependencies.
-        void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());
+        KITE_API void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());
 
-        static bool IsDebugToolsEnabled();
-        void DrawDebugLine(const glm::vec3& from, const glm::vec3& to,
+        KITE_API static bool IsDebugToolsEnabled();
+        KITE_API void DrawDebugLine(const glm::vec3& from, const glm::vec3& to,
                            const glm::vec4& color = { 0.0f, 1.0f, 1.0f, 1.0f },
                            f32 durationSeconds = 0.0f);
-        void DrawDebugRay(const glm::vec3& origin, const glm::vec3& direction, f32 length,
+        KITE_API void DrawDebugRay(const glm::vec3& origin, const glm::vec3& direction, f32 length,
                           const glm::vec4& color = { 0.2f, 1.0f, 0.4f, 1.0f },
                           f32 durationSeconds = 0.0f);
-        void DrawDebugBox(const glm::vec3& center, const glm::vec3& halfExtents,
+        KITE_API void DrawDebugBox(const glm::vec3& center, const glm::vec3& halfExtents,
                           const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                           const glm::vec4& color = { 1.0f, 0.8f, 0.2f, 1.0f },
                           f32 durationSeconds = 0.0f);
-        void DrawDebugSphere(const glm::vec3& center, f32 radius,
+        KITE_API void DrawDebugSphere(const glm::vec3& center, f32 radius,
                              const glm::vec4& color = { 0.3f, 0.8f, 1.0f, 1.0f },
                              f32 durationSeconds = 0.0f, i32 segments = 16);
-        void DrawDebugCapsule(const glm::vec3& baseCenter, const glm::vec3& tipCenter, f32 radius,
+        KITE_API void DrawDebugCapsule(const glm::vec3& baseCenter, const glm::vec3& tipCenter, f32 radius,
                               const glm::vec4& color = { 0.8f, 0.4f, 1.0f, 1.0f },
                               f32 durationSeconds = 0.0f, i32 segments = 12);
-        void TickDebugDraws(f32 deltaTimeSeconds);
-        void ClearDebugDraws();
-        u32 GetActiveDebugDrawCount() const;
+        KITE_API void TickDebugDraws(f32 deltaTimeSeconds);
+        KITE_API void ClearDebugDraws();
+        KITE_API u32 GetActiveDebugDrawCount() const;
         u64 GetJobHighWaterMark() const { return m_JobSystem ? m_JobSystem->GetAllocatedHighWaterMark() : 0; }
 
         // Unified shape-cached body creation & legacy primitive convenience forwards
-        PhysicsBodyHandle CreateBody(const BodyDesc& desc);
-        JPH::ShapeRefC RestoreCookedShape(std::string_view vfsPath,
+        KITE_API PhysicsBodyHandle CreateBody(const BodyDesc& desc);
+        KITE_API JPH::ShapeRefC RestoreCookedShape(std::string_view vfsPath,
                                             const ShapeDesc* overrideDesc = nullptr,
                                             std::string* outDiagnostic = nullptr) const;
-        bool BatchReadBodyPoses(std::span<const PhysicsBodyHandle> bodies, std::span<BodyPoseResult> outPoses) const;
+        KITE_API bool BatchReadBodyPoses(std::span<const PhysicsBodyHandle> bodies, std::span<BodyPoseResult> outPoses) const;
 
         PhysicsShapeCache& GetShapeCache() { return m_ShapeCache; }
         const PhysicsShapeCache& GetShapeCache() const { return m_ShapeCache; }
         PhysicsShapeCacheStats GetShapeCacheStats() const { return m_ShapeCache.GetStats(); }
 
-        BodyID CreateBox(const BoxBodyProps& props);
-        BodyID CreateBox(const glm::vec3& position, const glm::vec3& halfExtent, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
+        KITE_API BodyID CreateBox(const BoxBodyProps& props);
+        KITE_API BodyID CreateBox(const glm::vec3& position, const glm::vec3& halfExtent, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
 
-        BodyID CreateSphere(const SphereBodyProps& props);
-        BodyID CreateSphere(const glm::vec3& position, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
+        KITE_API BodyID CreateSphere(const SphereBodyProps& props);
+        KITE_API BodyID CreateSphere(const glm::vec3& position, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
 
-        BodyID CreateCylinder(const CylinderBodyProps& props);
-        BodyID CreateCylinder(const glm::vec3& position, f32 halfHeight, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
+        KITE_API BodyID CreateCylinder(const CylinderBodyProps& props);
+        KITE_API BodyID CreateCylinder(const glm::vec3& position, f32 halfHeight, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
 
-        BodyID CreateCone(const ConeBodyProps& props);
-        BodyID CreateCone(const glm::vec3& position, f32 halfHeight, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
+        KITE_API BodyID CreateCone(const ConeBodyProps& props);
+        KITE_API BodyID CreateCone(const glm::vec3& position, f32 halfHeight, f32 radius, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
 
-        BodyID CreatePlane(const PlaneBodyProps& props);
-        BodyID CreatePlane(const glm::vec3& position, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f), f32 halfExtent = 100.0f, f32 friction = 0.6f, f32 restitution = 0.0f);
+        KITE_API BodyID CreatePlane(const PlaneBodyProps& props);
+        KITE_API BodyID CreatePlane(const glm::vec3& position, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f), f32 halfExtent = 100.0f, f32 friction = 0.6f, f32 restitution = 0.0f);
 
-        void DestroyBody(BodyID bodyID);
-        void OptimizeBroadPhase();
+        KITE_API void DestroyBody(BodyID bodyID);
+        KITE_API void OptimizeBroadPhase();
 
         // Transform and motion queries / mutations
-        glm::vec3 GetBodyPosition(BodyID bodyID) const;
-        glm::vec3 GetCenterOfMassPosition(BodyID bodyID) const;
-        glm::quat GetBodyRotation(BodyID bodyID) const;
-        glm::mat4 GetBodyTransform(BodyID bodyID) const;
+        KITE_API glm::vec3 GetBodyPosition(BodyID bodyID) const;
+        KITE_API glm::vec3 GetCenterOfMassPosition(BodyID bodyID) const;
+        KITE_API glm::quat GetBodyRotation(BodyID bodyID) const;
+        KITE_API glm::mat4 GetBodyTransform(BodyID bodyID) const;
 
-        void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
-        void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
-        glm::vec3 GetLinearVelocity(BodyID bodyID) const;
-        glm::vec3 GetAngularVelocity(BodyID bodyID) const;
-        glm::vec3 GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const;
-        void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
-        void SetAngularVelocity(BodyID bodyID, const glm::vec3& velocity);
+        KITE_API void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
+        KITE_API glm::vec3 GetLinearVelocity(BodyID bodyID) const;
+        KITE_API glm::vec3 GetAngularVelocity(BodyID bodyID) const;
+        KITE_API glm::vec3 GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const;
+        KITE_API void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
+        KITE_API void SetAngularVelocity(BodyID bodyID, const glm::vec3& velocity);
 
-        void AddForce(BodyID bodyID, const glm::vec3& force);
-        void AddForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
-        void AddTorque(BodyID bodyID, const glm::vec3& torque);
-        void AddLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
-        void AddImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
-        void AddAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
+        KITE_API void AddForce(BodyID bodyID, const glm::vec3& force);
+        KITE_API void AddForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
+        KITE_API void AddTorque(BodyID bodyID, const glm::vec3& torque);
+        KITE_API void AddLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        KITE_API void AddImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        KITE_API void AddAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
 
-        bool IsBodyAlive(BodyID bodyID) const;
+        KITE_API bool IsBodyAlive(BodyID bodyID) const;
         bool IsBodyValid(BodyID bodyID) const { return IsBodyInSimulation(bodyID); }
-        bool IsBodyInSimulation(BodyID bodyID) const;
-        bool SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
-        void QueueForce(BodyID bodyID, const glm::vec3& force);
-        void QueueForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
-        void QueueTorque(BodyID bodyID, const glm::vec3& torque);
-        void QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
-        void QueueImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
-        void QueueAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
-        void ClearQueuedImpulses(BodyID bodyID);
-        size_t GetPendingImpulseCount() const;
-        void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
-        void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);
-        void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
-        bool UpdateBodyProperties(BodyID bodyID, const BodyPropertiesDesc& desc);
-        void SetBodyGravityFactor(BodyID bodyID, f32 gravityFactor);
-        bool GetBodyAllowSleeping(BodyID bodyID) const;
-        void SetBodyAllowSleeping(BodyID bodyID, bool allowSleeping);
-        void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
+        KITE_API bool IsBodyInSimulation(BodyID bodyID) const;
+        KITE_API bool SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        KITE_API void QueueForce(BodyID bodyID, const glm::vec3& force);
+        KITE_API void QueueForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
+        KITE_API void QueueTorque(BodyID bodyID, const glm::vec3& torque);
+        KITE_API void QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        KITE_API void QueueImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        KITE_API void QueueAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
+        KITE_API void ClearQueuedImpulses(BodyID bodyID);
+        KITE_API size_t GetPendingImpulseCount() const;
+        KITE_API void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
+        KITE_API void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);
+        KITE_API void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
+        KITE_API bool UpdateBodyProperties(BodyID bodyID, const BodyPropertiesDesc& desc);
+        KITE_API void SetBodyGravityFactor(BodyID bodyID, f32 gravityFactor);
+        KITE_API bool GetBodyAllowSleeping(BodyID bodyID) const;
+        KITE_API void SetBodyAllowSleeping(BodyID bodyID, bool allowSleeping);
+        KITE_API void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
         const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
 
-        void DrainContactEvents(std::vector<PhysicsContactEvent>& outEvents);
-        void SetContactValidateCallback(ContactValidateCallback callback);
-        void ClearContactValidateCallback();
-        JPH::ValidateResult ValidateContact(const PhysicsContactValidateQuery& query) const;
+        KITE_API void DrainContactEvents(std::vector<PhysicsContactEvent>& outEvents);
+        KITE_API void SetContactValidateCallback(ContactValidateCallback callback);
+        KITE_API void ClearContactValidateCallback();
+        KITE_API JPH::ValidateResult ValidateContact(const PhysicsContactValidateQuery& query) const;
         PhysicsContactCollector& GetContactCollector() { return m_ContactCollector; }
         const PhysicsContactCollector& GetContactCollector() const { return m_ContactCollector; }
-        bool IsActive(BodyID bodyID) const;
-        void ActivateBody(BodyID bodyID);
-        void DeactivateBody(BodyID bodyID);
+        KITE_API bool IsActive(BodyID bodyID) const;
+        KITE_API void ActivateBody(BodyID bodyID);
+        KITE_API void DeactivateBody(BodyID bodyID);
 
         // Jolt-free PhysicsBodyHandle helpers and overloads for UI/Scene/Editor callers
-        bool IsBodyDynamic(BodyID bodyID) const;
-        bool IsBodyDynamic(PhysicsBodyHandle handle) const;
-        bool SetBodyMotionType(BodyID bodyID, bool isDynamic, bool isKinematic = false, bool activate = false);
-        bool SetBodyMotionType(PhysicsBodyHandle handle, bool isDynamic, bool isKinematic = false, bool activate = false);
-        f32 GetBodyFriction(BodyID bodyID) const;
-        f32 GetBodyFriction(PhysicsBodyHandle handle) const;
-        f32 GetBodyRestitution(BodyID bodyID) const;
-        f32 GetBodyRestitution(PhysicsBodyHandle handle) const;
-        f32 GetBodyMass(BodyID bodyID) const;
-        f32 GetBodyMass(PhysicsBodyHandle handle) const;
-        bool DoesBodyMaterialMatch(PhysicsBodyHandle handle, const PhysicsMaterial& mat, u64 assetID = 0) const;
-        bool IsCompoundBody(PhysicsBodyHandle handle) const;
-        u32 GetCompoundSubShapeCount(PhysicsBodyHandle handle) const;
-        u32 GetCompoundSubShapeUserData(PhysicsBodyHandle handle, u32 subShapeIndex) const;
-        bool AddCompoundSubShape(PhysicsBodyHandle handle, const CompoundSubShapeDesc& subShape);
-        bool RemoveCompoundSubShape(PhysicsBodyHandle handle, u32 subShapeIndex);
-        bool UpdateCompoundSubShapeTransform(PhysicsBodyHandle handle,
+        KITE_API bool IsBodyDynamic(BodyID bodyID) const;
+        KITE_API bool IsBodyDynamic(PhysicsBodyHandle handle) const;
+        KITE_API bool SetBodyMotionType(BodyID bodyID, bool isDynamic, bool isKinematic = false, bool activate = false);
+        KITE_API bool SetBodyMotionType(PhysicsBodyHandle handle, bool isDynamic, bool isKinematic = false, bool activate = false);
+        KITE_API f32 GetBodyFriction(BodyID bodyID) const;
+        KITE_API f32 GetBodyFriction(PhysicsBodyHandle handle) const;
+        KITE_API f32 GetBodyRestitution(BodyID bodyID) const;
+        KITE_API f32 GetBodyRestitution(PhysicsBodyHandle handle) const;
+        KITE_API f32 GetBodyMass(BodyID bodyID) const;
+        KITE_API f32 GetBodyMass(PhysicsBodyHandle handle) const;
+        KITE_API bool DoesBodyMaterialMatch(PhysicsBodyHandle handle, const PhysicsMaterial& mat, u64 assetID = 0) const;
+        KITE_API bool IsCompoundBody(PhysicsBodyHandle handle) const;
+        KITE_API u32 GetCompoundSubShapeCount(PhysicsBodyHandle handle) const;
+        KITE_API u32 GetCompoundSubShapeUserData(PhysicsBodyHandle handle, u32 subShapeIndex) const;
+        KITE_API bool AddCompoundSubShape(PhysicsBodyHandle handle, const CompoundSubShapeDesc& subShape);
+        KITE_API bool RemoveCompoundSubShape(PhysicsBodyHandle handle, u32 subShapeIndex);
+        KITE_API bool UpdateCompoundSubShapeTransform(PhysicsBodyHandle handle,
                                              u32 subShapeIndex,
                                              const glm::vec3& offset,
                                              const glm::quat& rotation);
 
-        void DestroyBody(PhysicsBodyHandle handle);
-        glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
-        glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
-        glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;
-        glm::mat4 GetBodyTransform(PhysicsBodyHandle handle) const;
-        void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
-        void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
-        glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
-        glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
-        glm::vec3 GetPointVelocity(PhysicsBodyHandle handle, const glm::vec3& worldPosition) const;
-        void SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
-        void SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
-        void AddForce(PhysicsBodyHandle handle, const glm::vec3& force);
-        void AddForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
-        void AddTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
-        void AddLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
-        void AddImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
-        void AddAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
-        bool IsBodyAlive(PhysicsBodyHandle handle) const;
-        bool IsBodyValid(PhysicsBodyHandle handle) const;
-        bool IsBodyInSimulation(PhysicsBodyHandle handle) const;
-        bool SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate = true);
-        void QueueForce(PhysicsBodyHandle handle, const glm::vec3& force);
-        void QueueForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
-        void QueueTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
-        void QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
-        void QueueImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
-        void QueueAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
-        void ClearQueuedImpulses(PhysicsBodyHandle handle);
-        void SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic);
-        bool UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc);
-        void SetBodyGravityFactor(PhysicsBodyHandle handle, f32 gravityFactor);
-        bool GetBodyAllowSleeping(PhysicsBodyHandle handle) const;
-        void SetBodyAllowSleeping(PhysicsBodyHandle handle, bool allowSleeping);
-        bool IsActive(PhysicsBodyHandle handle) const;
-        void ActivateBody(PhysicsBodyHandle handle);
-        void DeactivateBody(PhysicsBodyHandle handle);
+        KITE_API void DestroyBody(PhysicsBodyHandle handle);
+        KITE_API glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
+        KITE_API glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
+        KITE_API glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;
+        KITE_API glm::mat4 GetBodyTransform(PhysicsBodyHandle handle) const;
+        KITE_API void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
+        KITE_API glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
+        KITE_API glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
+        KITE_API glm::vec3 GetPointVelocity(PhysicsBodyHandle handle, const glm::vec3& worldPosition) const;
+        KITE_API void SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
+        KITE_API void SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
+        KITE_API void AddForce(PhysicsBodyHandle handle, const glm::vec3& force);
+        KITE_API void AddForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
+        KITE_API void AddTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
+        KITE_API void AddLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
+        KITE_API void AddImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        KITE_API void AddAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
+        KITE_API bool IsBodyAlive(PhysicsBodyHandle handle) const;
+        KITE_API bool IsBodyValid(PhysicsBodyHandle handle) const;
+        KITE_API bool IsBodyInSimulation(PhysicsBodyHandle handle) const;
+        KITE_API bool SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate = true);
+        KITE_API void QueueForce(PhysicsBodyHandle handle, const glm::vec3& force);
+        KITE_API void QueueForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
+        KITE_API void QueueTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
+        KITE_API void QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
+        KITE_API void QueueImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        KITE_API void QueueAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
+        KITE_API void ClearQueuedImpulses(PhysicsBodyHandle handle);
+        KITE_API void SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic);
+        KITE_API bool UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc);
+        KITE_API void SetBodyGravityFactor(PhysicsBodyHandle handle, f32 gravityFactor);
+        KITE_API bool GetBodyAllowSleeping(PhysicsBodyHandle handle) const;
+        KITE_API void SetBodyAllowSleeping(PhysicsBodyHandle handle, bool allowSleeping);
+        KITE_API bool IsActive(PhysicsBodyHandle handle) const;
+        KITE_API void ActivateBody(PhysicsBodyHandle handle);
+        KITE_API void DeactivateBody(PhysicsBodyHandle handle);
 
         // Raycasting & Shape Queries
-        bool CastRay(const glm::vec3& origin,
+        KITE_API bool CastRay(const glm::vec3& origin,
                      const glm::vec3& direction,
                      f32 maxDistance,
                      RayCastHit& outHit,
@@ -603,24 +604,24 @@ namespace Kite {
                      BodyID ignoreBody = BodyID(),
                      std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
-        bool CastRay(const glm::vec3& origin,
+        KITE_API bool CastRay(const glm::vec3& origin,
                      const glm::vec3& direction,
                      f32 maxDistance,
                      RayCastHit& outHit,
                      const PhysicsQueryFilter& filter) const;
 
-        bool CastRayAll(const glm::vec3& origin,
+        KITE_API bool CastRayAll(const glm::vec3& origin,
                         const glm::vec3& direction,
                         f32 maxDistance,
                         std::vector<RayCastHit>& outHits,
                         const PhysicsQueryFilter& filter = {}) const;
 
-        bool CastRayAny(const glm::vec3& origin,
+        KITE_API bool CastRayAny(const glm::vec3& origin,
                         const glm::vec3& direction,
                         f32 maxDistance,
                         const PhysicsQueryFilter& filter = {}) const;
 
-        bool SphereCast(const glm::vec3& origin,
+        KITE_API bool SphereCast(const glm::vec3& origin,
                         f32 radius,
                         const glm::vec3& direction,
                         f32 maxDistance,
@@ -630,21 +631,21 @@ namespace Kite {
                         BodyID ignoreBody = BodyID(),
                         std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
-        bool SphereCast(const glm::vec3& origin,
+        KITE_API bool SphereCast(const glm::vec3& origin,
                         f32 radius,
                         const glm::vec3& direction,
                         f32 maxDistance,
                         RayCastHit& outHit,
                         const PhysicsQueryFilter& filter) const;
 
-        bool SphereCastAll(const glm::vec3& origin,
+        KITE_API bool SphereCastAll(const glm::vec3& origin,
                            f32 radius,
                            const glm::vec3& direction,
                            f32 maxDistance,
                            std::vector<RayCastHit>& outHits,
                            const PhysicsQueryFilter& filter = {}) const;
 
-        bool BoxCast(const glm::vec3& center,
+        KITE_API bool BoxCast(const glm::vec3& center,
                      const glm::vec3& halfExtents,
                      const glm::quat& orientation,
                      const glm::vec3& direction,
@@ -652,7 +653,7 @@ namespace Kite {
                      RayCastHit& outHit,
                      const PhysicsQueryFilter& filter = {}) const;
 
-        bool BoxCastAll(const glm::vec3& center,
+        KITE_API bool BoxCastAll(const glm::vec3& center,
                         const glm::vec3& halfExtents,
                         const glm::quat& orientation,
                         const glm::vec3& direction,
@@ -660,7 +661,7 @@ namespace Kite {
                         std::vector<RayCastHit>& outHits,
                         const PhysicsQueryFilter& filter = {}) const;
 
-        bool CapsuleCast(const glm::vec3& center,
+        KITE_API bool CapsuleCast(const glm::vec3& center,
                          f32 radius,
                          f32 halfHeight,
                          const glm::quat& orientation,
@@ -669,7 +670,7 @@ namespace Kite {
                          RayCastHit& outHit,
                          const PhysicsQueryFilter& filter = {}) const;
 
-        bool CapsuleCastAll(const glm::vec3& center,
+        KITE_API bool CapsuleCastAll(const glm::vec3& center,
                             f32 radius,
                             f32 halfHeight,
                             const glm::quat& orientation,
@@ -678,7 +679,7 @@ namespace Kite {
                             std::vector<RayCastHit>& outHits,
                             const PhysicsQueryFilter& filter = {}) const;
 
-        bool OverlapSphere(const glm::vec3& center,
+        KITE_API bool OverlapSphere(const glm::vec3& center,
                            f32 radius,
                            std::vector<BodyID>& outBodies,
                            u32 layerMask = 0xFFFFFFFFu,
@@ -686,36 +687,36 @@ namespace Kite {
                            BodyID ignoreBody = BodyID(),
                            std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
-        bool OverlapSphere(const glm::vec3& center,
+        KITE_API bool OverlapSphere(const glm::vec3& center,
                            f32 radius,
                            std::vector<PhysicsOverlapHit>& outHits,
                            const PhysicsQueryFilter& filter) const;
 
-        bool OverlapBox(const glm::vec3& center,
+        KITE_API bool OverlapBox(const glm::vec3& center,
                         const glm::vec3& halfExtents,
                         const glm::quat& orientation,
                         std::vector<PhysicsOverlapHit>& outHits,
                         const PhysicsQueryFilter& filter = {}) const;
 
-        bool OverlapCapsule(const glm::vec3& center,
+        KITE_API bool OverlapCapsule(const glm::vec3& center,
                             f32 radius,
                             f32 halfHeight,
                             const glm::quat& orientation,
                             std::vector<PhysicsOverlapHit>& outHits,
                             const PhysicsQueryFilter& filter = {}) const;
 
-        bool CollidePoint(const glm::vec3& point,
+        KITE_API bool CollidePoint(const glm::vec3& point,
                           std::vector<PhysicsOverlapHit>& outHits,
                           const PhysicsQueryFilter& filter = {}) const;
 
-        bool ClosestPoint(const glm::vec3& point,
+        KITE_API bool ClosestPoint(const glm::vec3& point,
                           f32 maxDistance,
                           RayCastHit& outHit,
                           const PhysicsQueryFilter& filter = {}) const;
 
         // Scene statistics & step telemetry
-        u32 GetNumBodies() const;
-        u32 GetNumActiveBodies() const;
+        KITE_API u32 GetNumBodies() const;
+        KITE_API u32 GetNumActiveBodies() const;
         u64 GetCookedShapeRestoreCount() const { return m_CookedShapeRestores.load(std::memory_order_relaxed); }
         const PhysicsStepTelemetry& GetLastStepTelemetry() const { return m_StepTelemetry; }
         void ResetStepTelemetry() {
@@ -732,24 +733,24 @@ namespace Kite {
         const JPH::BodyInterface& GetBodyInterface() const { return m_PhysicsSystem.GetBodyInterface(); }
 
         // Constraints & Step Listeners
-        void AddConstraint(JPH::Constraint* constraint);
-        void RemoveConstraint(JPH::Constraint* constraint);
-        PhysicsConstraintHandle CreateFixedConstraint(const FixedConstraintDesc& desc);
-        PhysicsConstraintHandle CreateHingeConstraint(const HingeConstraintDesc& desc);
-        PhysicsConstraintHandle CreateSliderConstraint(const SliderConstraintDesc& desc);
-        PhysicsConstraintHandle CreateDistanceConstraint(const DistanceConstraintDesc& desc);
-        PhysicsConstraintHandle CreateConeTwistConstraint(const ConeTwistConstraintDesc& desc);
-        PhysicsConstraintHandle CreateSixDOFConstraint(const SixDOFConstraintDesc& desc);
-        bool IsConstraintValid(PhysicsConstraintHandle handle) const;
-        bool DestroyConstraint(PhysicsConstraintHandle handle);
-        bool SetHingeConstraintMotor(PhysicsConstraintHandle handle,
+        KITE_API void AddConstraint(JPH::Constraint* constraint);
+        KITE_API void RemoveConstraint(JPH::Constraint* constraint);
+        KITE_API PhysicsConstraintHandle CreateFixedConstraint(const FixedConstraintDesc& desc);
+        KITE_API PhysicsConstraintHandle CreateHingeConstraint(const HingeConstraintDesc& desc);
+        KITE_API PhysicsConstraintHandle CreateSliderConstraint(const SliderConstraintDesc& desc);
+        KITE_API PhysicsConstraintHandle CreateDistanceConstraint(const DistanceConstraintDesc& desc);
+        KITE_API PhysicsConstraintHandle CreateConeTwistConstraint(const ConeTwistConstraintDesc& desc);
+        KITE_API PhysicsConstraintHandle CreateSixDOFConstraint(const SixDOFConstraintDesc& desc);
+        KITE_API bool IsConstraintValid(PhysicsConstraintHandle handle) const;
+        KITE_API bool DestroyConstraint(PhysicsConstraintHandle handle);
+        KITE_API bool SetHingeConstraintMotor(PhysicsConstraintHandle handle,
                                      u8 motorMode,
                                      f32 targetVelocityRadPerSec,
                                      f32 targetAngleRad,
                                      f32 springFrequency,
                                      f32 springDamping,
                                      f32 maxMotorTorque);
-        bool SetSliderConstraintMotor(PhysicsConstraintHandle handle,
+        KITE_API bool SetSliderConstraintMotor(PhysicsConstraintHandle handle,
                                       bool enabled,
                                       bool positionMode,
                                       f32 targetVelocity,
@@ -757,13 +758,13 @@ namespace Kite {
                                       f32 springFrequency,
                                       f32 springDamping,
                                       f32 maxMotorForce);
-        ConstraintImpulseInfo GetConstraintImpulse(PhysicsConstraintHandle handle, f32 fixedDt) const;
+        KITE_API ConstraintImpulseInfo GetConstraintImpulse(PhysicsConstraintHandle handle, f32 fixedDt) const;
 
-        void AddStepListener(JPH::PhysicsStepListener* listener);
-        void RemoveStepListener(JPH::PhysicsStepListener* listener);
+        KITE_API void AddStepListener(JPH::PhysicsStepListener* listener);
+        KITE_API void RemoveStepListener(JPH::PhysicsStepListener* listener);
 
-        void SetGravity(const glm::vec3& gravity);
-        glm::vec3 GetGravity() const;
+        KITE_API void SetGravity(const glm::vec3& gravity);
+        KITE_API glm::vec3 GetGravity() const;
 
         JobSystemEnkiTS* GetJobSystem() { return m_JobSystem.get(); }
         const JobSystemEnkiTS* GetJobSystem() const { return m_JobSystem.get(); }
@@ -775,13 +776,13 @@ namespace Kite {
         u32 AllocateCollisionGroupID() { return m_NextCollisionGroupID.fetch_add(1u, std::memory_order_relaxed); }
 
         /// Serializes full deterministic Jolt PhysicsSystem state (bodies, contacts, constraints, warm-start impulses).
-        bool SaveState(std::vector<u8>& outBytes) const;
+        KITE_API bool SaveState(std::vector<u8>& outBytes) const;
 
         /// Restores full PhysicsSystem state captured by SaveState(). Returns false if deserialization fails.
-        bool RestoreState(std::span<const u8> bytes);
+        KITE_API bool RestoreState(std::span<const u8> bytes);
 
-        static bool IsDoublePrecisionEnabled();
-        static bool IsDeterministicBuildEnabled();
+        KITE_API static bool IsDoublePrecisionEnabled();
+        KITE_API static bool IsDeterministicBuildEnabled();
 
     private:
         enum class PendingActionKind : u8 {
@@ -800,11 +801,11 @@ namespace Kite {
             PendingActionKind Kind = PendingActionKind::LinearImpulse;
         };
 
-        void EnqueueAction(BodyID bodyID,
+        KITE_API void EnqueueAction(BodyID bodyID,
                            PendingActionKind kind,
                            const glm::vec3& value,
                            const glm::vec3& worldPosition = glm::vec3(0.0f));
-        void ApplyQueuedImpulses();
+        KITE_API void ApplyQueuedImpulses();
 
         class ActivationListener final : public JPH::BodyActivationListener {
         public:
@@ -856,9 +857,9 @@ namespace Kite {
         struct ConstraintStorage;
         std::unique_ptr<ConstraintStorage> m_ConstraintStorage;
 
-        void RemoveConstraintsReferencingBody(BodyID bodyID);
-        void RefreshConstraintCollisionGroups();
-        PhysicsConstraintHandle StoreConstraintSlot(void* constraintPtr,
+        KITE_API void RemoveConstraintsReferencingBody(BodyID bodyID);
+        KITE_API void RefreshConstraintCollisionGroups();
+        KITE_API PhysicsConstraintHandle StoreConstraintSlot(void* constraintPtr,
                                                     PhysicsConstraintKind kind,
                                                     BodyID bodyA,
                                                     BodyID bodyB,

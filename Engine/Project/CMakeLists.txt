@@ -1,4 +1,4 @@
-add_library(KiteProject STATIC
+add_library(KiteProject OBJECT
     src/Project.cpp
     src/ProjectSerializer.cpp
 )
@@ -12,3 +12,7 @@ target_link_libraries(KiteProject
     PUBLIC
         Kite::Core
 )
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteProject PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

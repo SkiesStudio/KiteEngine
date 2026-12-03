@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -34,19 +35,19 @@ namespace Kite::RHI {
         static constexpr char kReflectionFourCC[4] = { 'R', 'E', 'F', 'L' };
         static constexpr uint32_t kSectionSchemaVersion = 1;
 
-        static bool SerializeReflection(const RHIShaderReflection& reflection,
+        KITE_API static bool SerializeReflection(const RHIShaderReflection& reflection,
                                         std::vector<uint8_t>& outBytes);
-        static bool DeserializeReflection(std::span<const uint8_t> bytes,
+        KITE_API static bool DeserializeReflection(std::span<const uint8_t> bytes,
                                           RHIShaderReflection& outReflection,
                                           std::string* outError = nullptr);
 
-        static bool Serialize(const CookedShaderMetadata& meta,
+        KITE_API static bool Serialize(const CookedShaderMetadata& meta,
                               std::span<const uint8_t> bytecode,
                               const RHIShaderReflection& reflection,
                               std::vector<uint8_t>& outBytes,
                               std::string* outError = nullptr);
 
-        static bool Deserialize(std::span<const uint8_t> bytes,
+        KITE_API static bool Deserialize(std::span<const uint8_t> bytes,
                                 CookedShaderMetadata& outMeta,
                                 RHIShaderBytecode& outBytecode,
                                 RHIShaderReflection& outReflection,

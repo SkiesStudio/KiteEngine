@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -44,41 +45,41 @@ namespace Kite {
     // Native GPU finalization happens on the RHI owner thread via FinalizeGeneration.
     class MaterialGraphCompileQueue {
     public:
-        MaterialGraphCompileQueue();
-        ~MaterialGraphCompileQueue();
+        KITE_API MaterialGraphCompileQueue();
+        KITE_API ~MaterialGraphCompileQueue();
 
         MaterialGraphCompileQueue(const MaterialGraphCompileQueue&) = delete;
         MaterialGraphCompileQueue& operator=(const MaterialGraphCompileQueue&) = delete;
 
         // Enqueues an immutable compile snapshot, superseding any not-yet-started
         // older job. Returns the monotonic JobID assigned to this submission.
-        uint64_t Enqueue(MaterialGraphCompileRequest request);
+        KITE_API uint64_t Enqueue(MaterialGraphCompileRequest request);
 
         // Marks any active or pending work as superseded so its results will be discarded.
-        void CancelAll();
+        KITE_API void CancelAll();
 
         // Stops and joins the background worker thread safely.
-        void Shutdown();
+        KITE_API void Shutdown();
 
         // Drains finished compile results since the last poll on the calling thread.
         // Superseded jobs already discarded before completion are not returned.
-        bool PollCompleted(std::vector<MaterialGraphCompileResult>& outResults);
+        KITE_API bool PollCompleted(std::vector<MaterialGraphCompileResult>& outResults);
 
         // Blocks until all queued and active background compilation finishes.
-        void WaitForIdle();
+        KITE_API void WaitForIdle();
 
-        bool HasPendingWork() const;
+        KITE_API bool HasPendingWork() const;
         uint64_t LatestJobID() const noexcept { return m_LatestJobID.load(std::memory_order_acquire); }
         uint64_t ActiveJobID() const noexcept { return m_ActiveJobID.load(std::memory_order_acquire); }
         uint64_t DiscardedStaleCount() const noexcept { return m_DiscardedStaleCount.load(std::memory_order_acquire); }
 
         // Computes a canonical content key excluding layout-only fields (EditorPosition
         // and source locations) so dragging nodes avoids spurious shader recompilation.
-        static std::string ComputeSemanticFingerprint(const MaterialGraphDocument& document);
+        KITE_API static std::string ComputeSemanticFingerprint(const MaterialGraphDocument& document);
 
         // Finalizes an already CPU-compiled artifact on the RHI owner thread when
         // Target.Native is true, preserving previousCompatible untouched on failure.
-        static bool FinalizeGeneration(const MaterialGraphDocument& document,
+        KITE_API static bool FinalizeGeneration(const MaterialGraphDocument& document,
                                        const MaterialGraphCompileResult& result,
                                        const MaterialGraphReadyGeneration* previousCompatible,
                                        std::shared_ptr<const MaterialGraphReadyGeneration>& outGeneration,
@@ -90,8 +91,8 @@ namespace Kite {
             MaterialGraphCompileRequest Request;
         };
 
-        void WorkerLoop();
-        std::optional<MaterialGraphCompileResult> ExecuteJob(const PendingJob& job);
+        KITE_API void WorkerLoop();
+        KITE_API std::optional<MaterialGraphCompileResult> ExecuteJob(const PendingJob& job);
 
         mutable std::mutex m_Mutex;
         std::condition_variable m_WorkCV;

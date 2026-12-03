@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <glm/glm.hpp>
 #include <functional>
@@ -89,9 +90,9 @@ namespace Kite {
     // code/modules and any captures must remain alive for the duration of Lower.
     class MaterialHLSLRegistry {
     public:
-        bool Register(MaterialHLSLNodeLowering lowering, MaterialGraphDiagnostic* error = nullptr);
-        const MaterialHLSLNodeLowering* Find(std::string_view type) const;
-        static const MaterialHLSLRegistry& Builtins();
+        KITE_API bool Register(MaterialHLSLNodeLowering lowering, MaterialGraphDiagnostic* error = nullptr);
+        KITE_API const MaterialHLSLNodeLowering* Find(std::string_view type) const;
+        KITE_API static const MaterialHLSLRegistry& Builtins();
     private:
         std::map<std::string, MaterialHLSLNodeLowering, std::less<>> m_Lowerings;
     };
@@ -130,27 +131,27 @@ namespace Kite {
         // Revalidates the document; no public mutable IR is trusted as compiler input.
         // Authored parameter names never become HLSL identifiers or source directives.
         // Publishes output only after every node has lowered successfully.
-        static bool Lower(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+        KITE_API static bool Lower(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
                           MaterialGraphDiagnostic* error = nullptr,
                           const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                           const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
-        static bool EvaluateBindlessEligibility(const MaterialGraphDocument& document,
+        KITE_API static bool EvaluateBindlessEligibility(const MaterialGraphDocument& document,
                                                 MaterialGraphBindlessEligibility& outEligibility,
                                                 MaterialGraphDiagnostic* error = nullptr,
                                                 const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                                                 const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
-        static bool LowerBindless(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+        KITE_API static bool LowerBindless(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
                                   MaterialGraphBindlessEligibility* outEligibility = nullptr,
                                   MaterialGraphDiagnostic* error = nullptr,
                                   const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                                   const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
-        static bool ValidateDecalMaterialEligibility(const MaterialGraphDocument& document,
+        KITE_API static bool ValidateDecalMaterialEligibility(const MaterialGraphDocument& document,
                                                    DecalMaterialEligibility& outEligibility,
                                                    MaterialGraphDiagnostic* error = nullptr,
                                                    const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                                                    const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
                                                    const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr);
-        static bool ValidateDecalMaterialEligibility(std::string_view materialAssetSource,
+        KITE_API static bool ValidateDecalMaterialEligibility(std::string_view materialAssetSource,
                                                    DecalMaterialEligibility& outEligibility,
                                                    MaterialGraphDiagnostic* error = nullptr,
                                                    const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),

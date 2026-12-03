@@ -199,7 +199,7 @@ string(REPLACE "#include \"DDGICommon.hlsli\"" "${KITE_NATIVE_DDGI}" KITE_NATIVE
 string(REPLACE "\n" "\n)KITEVFX\"\nR\"KITEVFX(" KITE_NATIVE_VFX "${KITE_NATIVE_VFX}")
 configure_file(src/NativeVFXShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeVFXShaderSource.hpp" @ONLY)
 
-add_library(KiteSceneRendering STATIC
+add_library(KiteSceneRendering OBJECT
     src/SceneViewDispatcher.cpp
     src/SceneExtraction.cpp
     src/RenderService.cpp
@@ -286,3 +286,7 @@ if (MSVC)
 endif()
 
 kite_target_pch(KiteSceneRendering SCENE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteSceneRendering PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

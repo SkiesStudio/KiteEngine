@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/ComponentCodec.hpp>
@@ -35,22 +36,22 @@ namespace Kite {
 
     class SceneData {
     public:
-        SceneData();
-        virtual ~SceneData();
+        KITE_API SceneData();
+        KITE_API virtual ~SceneData();
 
         // Entity lifecycle (pure data operations - no physics scene required)
-        Entity CreateEntity(const std::string& name = "Entity");
-        Entity CreateEntityWithUUID(UUID uuid, const std::string& name = "Entity");
-        virtual void DestroyEntity(Entity entity);
-        virtual Entity DuplicateEntity(Entity entity);
-        virtual void Clear();
-        virtual void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene);
-        virtual Entity InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition = glm::vec3(0.0f));
+        KITE_API Entity CreateEntity(const std::string& name = "Entity");
+        KITE_API Entity CreateEntityWithUUID(UUID uuid, const std::string& name = "Entity");
+        KITE_API virtual void DestroyEntity(Entity entity);
+        KITE_API virtual Entity DuplicateEntity(Entity entity);
+        KITE_API virtual void Clear();
+        KITE_API virtual void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene);
+        KITE_API virtual Entity InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition = glm::vec3(0.0f));
         virtual Scene* GetRuntimeScene() { return nullptr; }
         virtual const Scene* GetRuntimeScene() const { return nullptr; }
         virtual std::shared_ptr<void>* GetPresentationPoseCacheSlot() const { return nullptr; }
         virtual bool IsRuntimeSimulationActive() const { return false; }
-        virtual bool CanMutate() const;
+        KITE_API virtual bool CanMutate() const;
         virtual void BeforeComponentRemove(entt::entity, entt::id_type) {}
         virtual void AfterComponentAdd(entt::entity, entt::id_type) {}
         virtual void OnCommandsApplied() {}
@@ -63,49 +64,49 @@ namespace Kite {
             SceneData& m_Scene;
         };
 
-        Entity GetEntityByUUID(UUID uuid);
-        entt::entity FindEntityHandleByUUID(UUID uuid) const;
+        KITE_API Entity GetEntityByUUID(UUID uuid);
+        KITE_API entt::entity FindEntityHandleByUUID(UUID uuid) const;
 
         // Registry queries
         entt::registry& GetRegistry() { return m_Registry; }
         const entt::registry& GetRegistry() const { return m_Registry; }
 
         // Hierarchical world transform calculation (propagating parent transforms - EJ-10)
-        glm::mat4 GetWorldTransform(entt::entity entityID) const;
-        glm::mat4 RecomputeWorldTransform(entt::entity entityID);
-        void MarkTransformDirty(entt::entity entityID);
-        void MarkHierarchyDirty();
-        bool SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
+        KITE_API glm::mat4 GetWorldTransform(entt::entity entityID) const;
+        KITE_API glm::mat4 RecomputeWorldTransform(entt::entity entityID);
+        KITE_API void MarkTransformDirty(entt::entity entityID);
+        KITE_API void MarkHierarchyDirty();
+        KITE_API bool SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
             const glm::quat& rotation, const glm::vec3& scale);
-        void SetTransformReconciliationEnabled(bool enabled);
-        TransformPropagationMetrics GetTransformPropagationMetrics() const;
-        void UpdateWorldTransforms();
-        void UpdateWorldTransformsParallel(u32 minBatchSize = 64);
+        KITE_API void SetTransformReconciliationEnabled(bool enabled);
+        KITE_API TransformPropagationMetrics GetTransformPropagationMetrics() const;
+        KITE_API void UpdateWorldTransforms();
+        KITE_API void UpdateWorldTransformsParallel(u32 minBatchSize = 64);
         // Apply owner-thread pose changes before each node is propagated to its children.
-        void UpdateWorldTransformsWithLocalEdits(
+        KITE_API void UpdateWorldTransformsWithLocalEdits(
             const std::function<void(entt::entity, const glm::mat4&)>& editLocal);
         uint64_t GetTransformRevision() const { return m_TransformRevision; }
         uint64_t GetEffectiveTransformRevision() const { return m_EffectiveTransformRevision; }
 
         // Reparenting API with cycle check and World Position Stays logic
-        void SetParent(Entity child, Entity parent, bool keepWorldPosition = true);
+        KITE_API void SetParent(Entity child, Entity parent, bool keepWorldPosition = true);
 
         // Unified Entity State, Layer & GameplayTag mutations and queries
-        void PropagateEntityState(UUID rootId = UUID(0));
-        void SetEntityEnabled(Entity entity, bool enabled);
-        void SetEntityVisible(Entity entity, bool visible);
-        void SetEntityHiddenInGame(Entity entity, bool hiddenInGame);
-        void SetEntityEditorOnly(Entity entity, bool editorOnly);
-        void SetEntityLayer(Entity entity, u8 layer);
-        u8 GetEntityLayer(Entity entity) const;
-        bool IsEntityActiveInHierarchy(Entity entity) const;
-        bool IsEntityVisibleInHierarchy(Entity entity) const;
-        std::vector<Entity> FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags = false);
-        std::vector<Entity> FindEntitiesInLayer(u8 layer);
+        KITE_API void PropagateEntityState(UUID rootId = UUID(0));
+        KITE_API void SetEntityEnabled(Entity entity, bool enabled);
+        KITE_API void SetEntityVisible(Entity entity, bool visible);
+        KITE_API void SetEntityHiddenInGame(Entity entity, bool hiddenInGame);
+        KITE_API void SetEntityEditorOnly(Entity entity, bool editorOnly);
+        KITE_API void SetEntityLayer(Entity entity, u8 layer);
+        KITE_API u8 GetEntityLayer(Entity entity) const;
+        KITE_API bool IsEntityActiveInHierarchy(Entity entity) const;
+        KITE_API bool IsEntityVisibleInHierarchy(Entity entity) const;
+        KITE_API std::vector<Entity> FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags = false);
+        KITE_API std::vector<Entity> FindEntitiesInLayer(u8 layer);
 
     protected:
-        virtual void OnEntityEffectiveStateChanged(Entity entity);
-        virtual void OnEntityLayerChanged(Entity entity, u8 newLayer);
+        KITE_API virtual void OnEntityEffectiveStateChanged(Entity entity);
+        KITE_API virtual void OnEntityLayerChanged(Entity entity, u8 newLayer);
         virtual void OnEntityHierarchyChanged(entt::entity entity) { (void)entity; }
         virtual void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) {
             (void)previousParent;
@@ -116,33 +117,33 @@ namespace Kite {
     public:
 
         // Scene Command Buffer & Mutation Boundaries (EJ-09)
-        SceneCommandBuffer& GetCommandBuffer();
-        void ExecuteCommandBuffer();
+        KITE_API SceneCommandBuffer& GetCommandBuffer();
+        KITE_API void ExecuteCommandBuffer();
         u32 GetSceneGeneration() const { return m_SceneGeneration; }
 
         // Deep copy entire generic scene data with UUID remapping
-        static std::shared_ptr<SceneData> Copy(const std::shared_ptr<SceneData>& other);
+        KITE_API static std::shared_ptr<SceneData> Copy(const std::shared_ptr<SceneData>& other);
 
         // Passive extension storage API (unknown/plugin sections preserved across serialization/duplication)
-        void StorePassiveSection(Entity entity, const std::string& sectionName, const std::vector<std::string>& lines);
-        const std::vector<UnknownComponentSection>* GetPassiveSections(Entity entity) const;
-        bool HasPassiveSections(Entity entity) const;
+        KITE_API void StorePassiveSection(Entity entity, const std::string& sectionName, const std::vector<std::string>& lines);
+        KITE_API const std::vector<UnknownComponentSection>* GetPassiveSections(Entity entity) const;
+        KITE_API bool HasPassiveSections(Entity entity) const;
 
         std::uint64_t GetInstanceId() const { return m_InstanceId; }
-        static SceneData* FindInstance(std::uint64_t id);
+        KITE_API static SceneData* FindInstance(std::uint64_t id);
         bool IsOwnerThread() const { return std::this_thread::get_id() == m_OwnerThread; }
-        std::shared_ptr<SceneExtension> GetExtension(const std::string& key) const;
-        bool SerializeExtensions(Entity entity, std::ostream& output) const;
-        bool DeserializeExtension(Entity entity, const std::string& section, const std::vector<std::string>& lines);
-        bool ExtensionsReady(std::vector<std::string>& errors) const;
-        bool CanCopyExtensions(Entity entity) const;
-        bool CopyExtensions(Entity destination, Entity source, const std::unordered_map<std::uint64_t, std::uint64_t>& remap);
-        bool StartExtensions();
-        void StopExtensions();
-        void ClearExtensions();
-        void DestroyExtensions(Entity entity);
-        bool UpdateExtensions(ExtensionPhase phase, float dt);
-        std::vector<ExtensionDebugLine> ExtractExtensionDebug() const;
+        KITE_API std::shared_ptr<SceneExtension> GetExtension(const std::string& key) const;
+        KITE_API bool SerializeExtensions(Entity entity, std::ostream& output) const;
+        KITE_API bool DeserializeExtension(Entity entity, const std::string& section, const std::vector<std::string>& lines);
+        KITE_API bool ExtensionsReady(std::vector<std::string>& errors) const;
+        KITE_API bool CanCopyExtensions(Entity entity) const;
+        KITE_API bool CopyExtensions(Entity destination, Entity source, const std::unordered_map<std::uint64_t, std::uint64_t>& remap);
+        KITE_API bool StartExtensions();
+        KITE_API void StopExtensions();
+        KITE_API void ClearExtensions();
+        KITE_API void DestroyExtensions(Entity entity);
+        KITE_API bool UpdateExtensions(ExtensionPhase phase, float dt);
+        KITE_API std::vector<ExtensionDebugLine> ExtractExtensionDebug() const;
         class ExtensionTransaction {
         public:
             explicit ExtensionTransaction(SceneData& scene) : Scene(scene) { scene.BeginExtensionTransaction(); }
@@ -156,10 +157,10 @@ namespace Kite {
         };
 
     protected:
-        void DestroyEntityData(Entity entity, bool notifyExtensions = true);
-        void ClearData();
-        void EnableWorldTransformChangeTracking();
-        void ConsumeWorldTransformChanges(const std::function<void(entt::entity)>& consume);
+        KITE_API void DestroyEntityData(Entity entity, bool notifyExtensions = true);
+        KITE_API void ClearData();
+        KITE_API void EnableWorldTransformChangeTracking();
+        KITE_API void ConsumeWorldTransformChanges(const std::function<void(entt::entity)>& consume);
 
         entt::registry m_Registry;
         std::unique_ptr<SceneCommandBuffer> m_CommandBuffer;
@@ -179,13 +180,13 @@ namespace Kite {
         friend class PrefabComposer;
         friend class SceneComponentCodec;
         using EntityUUIDIndex = std::unordered_map<UUID, entt::entity>;
-        static void IndexEntityID(entt::registry& registry, entt::entity entity);
-        static void UnindexEntityID(entt::registry& registry, entt::entity entity);
-        static bool RestoreEntityUUID(entt::registry& registry, entt::entity entity, UUID uuid);
-        void PropagateWorldTransforms(u32 minBatchSize,
+        KITE_API static void IndexEntityID(entt::registry& registry, entt::entity entity);
+        KITE_API static void UnindexEntityID(entt::registry& registry, entt::entity entity);
+        KITE_API static bool RestoreEntityUUID(entt::registry& registry, entt::entity entity, UUID uuid);
+        KITE_API void PropagateWorldTransforms(u32 minBatchSize,
             const std::function<void(entt::entity, const glm::mat4&)>& editLocal);
-        void BeginExtensionTransaction();
-        bool EndExtensionTransaction(bool commit);
+        KITE_API void BeginExtensionTransaction();
+        KITE_API bool EndExtensionTransaction(bool commit);
     };
 
 }

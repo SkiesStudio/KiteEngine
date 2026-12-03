@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
 #include <string>
@@ -56,33 +57,33 @@ namespace Kite {
     class Package {
     public:
         Package() = default;
-        ~Package();
+        KITE_API ~Package();
 
         Package(const Package&) = delete;
         Package& operator=(const Package&) = delete;
 
-        bool Open(const std::filesystem::path& filepath, std::string* outError = nullptr);
-        void Close();
+        KITE_API bool Open(const std::filesystem::path& filepath, std::string* outError = nullptr);
+        KITE_API void Close();
         bool IsOpen() const { return m_IsOpen; }
 
-        bool HasEntry(const std::string& virtualPath) const;
-        bool HasEntry(UUID uuid) const;
+        KITE_API bool HasEntry(const std::string& virtualPath) const;
+        KITE_API bool HasEntry(UUID uuid) const;
 
-        const PackageEntry* GetEntry(const std::string& virtualPath) const;
-        const PackageEntry* GetEntry(UUID uuid) const;
+        KITE_API const PackageEntry* GetEntry(const std::string& virtualPath) const;
+        KITE_API const PackageEntry* GetEntry(UUID uuid) const;
 
-        bool TryReadEntry(const PackageEntry& entry, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
-        bool TryReadEntry(const std::string& virtualPath, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
-        bool TryReadEntry(UUID uuid, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntry(const PackageEntry& entry, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntry(const std::string& virtualPath, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntry(UUID uuid, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
 
-        std::vector<uint8_t> ReadEntry(const PackageEntry& entry) const;
-        std::vector<uint8_t> ReadEntry(const std::string& virtualPath) const;
-        std::vector<uint8_t> ReadEntry(UUID uuid) const;
+        KITE_API std::vector<uint8_t> ReadEntry(const PackageEntry& entry) const;
+        KITE_API std::vector<uint8_t> ReadEntry(const std::string& virtualPath) const;
+        KITE_API std::vector<uint8_t> ReadEntry(UUID uuid) const;
 
-        std::string ReadEntryAsText(const std::string& virtualPath) const;
-        std::string ReadEntryAsText(UUID uuid) const;
+        KITE_API std::string ReadEntryAsText(const std::string& virtualPath) const;
+        KITE_API std::string ReadEntryAsText(UUID uuid) const;
 
-        bool VerifyIntegrity(std::string* outError = nullptr) const;
+        KITE_API bool VerifyIntegrity(std::string* outError = nullptr) const;
 
         const PackageHeader& GetHeader() const { return m_Header; }
         uint64_t GetFileSize() const { return m_FileSize; }
@@ -91,12 +92,12 @@ namespace Kite {
         const std::filesystem::path& GetFilePath() const { return m_FilePath; }
         size_t GetEntryCount() const { return m_EntriesByPath.size(); }
 
-        static std::string NormalizePath(const std::string& path);
-        static bool ValidateHeaderBounds(const PackageHeader& header, uint64_t fileSizeBytes, std::string* outError = nullptr);
-        static bool ValidateEntryBounds(const PackageHeader& header, const PackageEntry& entry, uint64_t fileSizeBytes, std::string* outError = nullptr);
+        KITE_API static std::string NormalizePath(const std::string& path);
+        KITE_API static bool ValidateHeaderBounds(const PackageHeader& header, uint64_t fileSizeBytes, std::string* outError = nullptr);
+        KITE_API static bool ValidateEntryBounds(const PackageHeader& header, const PackageEntry& entry, uint64_t fileSizeBytes, std::string* outError = nullptr);
 
     private:
-        bool ReadAtOffset(uint64_t offset, void* dst, uint64_t size, std::string* outError = nullptr) const;
+        KITE_API bool ReadAtOffset(uint64_t offset, void* dst, uint64_t size, std::string* outError = nullptr) const;
 
         std::filesystem::path m_FilePath;
         PackageHeader m_Header{};
@@ -115,18 +116,18 @@ namespace Kite {
     class PackageWriter {
     public:
         PackageWriter() = default;
-        ~PackageWriter();
+        KITE_API ~PackageWriter();
 
-        bool Begin(const std::filesystem::path& outputPath);
-        bool AddFile(const std::string& virtualPath, const std::filesystem::path& sourceDiskPath, UUID uuid = 0, uint16_t type = 0);
-        bool AddData(const std::string& virtualPath, const void* data, size_t size, UUID uuid = 0, uint16_t type = 0);
-        bool Finish();
+        KITE_API bool Begin(const std::filesystem::path& outputPath);
+        KITE_API bool AddFile(const std::string& virtualPath, const std::filesystem::path& sourceDiskPath, UUID uuid = 0, uint16_t type = 0);
+        KITE_API bool AddData(const std::string& virtualPath, const void* data, size_t size, UUID uuid = 0, uint16_t type = 0);
+        KITE_API bool Finish();
 
         void SetCompressionEnabled(bool enabled) { m_CompressionEnabled = enabled; }
         bool IsCompressionEnabled() const { return m_CompressionEnabled; }
         const std::string& GetLastError() const { return m_LastError; }
 
-        static uint32_t CalculateCRC32(const void* data, size_t size);
+        KITE_API static uint32_t CalculateCRC32(const void* data, size_t size);
 
     private:
         struct PendingEntry {

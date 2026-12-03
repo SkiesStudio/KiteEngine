@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
@@ -89,41 +90,41 @@ namespace Kite {
 
     class PrefabSerializer {
     public:
-        static bool IsPrefabFile(const std::filesystem::path& filepath);
-        static bool IsPrefabSource(std::string_view source);
+        KITE_API static bool IsPrefabFile(const std::filesystem::path& filepath);
+        KITE_API static bool IsPrefabSource(std::string_view source);
 
-        static PrefabDocument CaptureFromEntity(Entity rootEntity,
+        KITE_API static PrefabDocument CaptureFromEntity(Entity rootEntity,
                                               PhysicsScene* physicsScene = nullptr,
                                               const SceneSerializerContext* context = nullptr);
 
-        static bool Serialize(const std::filesystem::path& filepath,
+        KITE_API static bool Serialize(const std::filesystem::path& filepath,
                               Entity rootEntity,
                               PhysicsScene* physicsScene = nullptr,
                               const SceneSerializerContext* context = nullptr,
                               std::string* outError = nullptr);
 
-        static PrefabDocument LoadPrefabDocument(const std::filesystem::path& filepath,
+        KITE_API static PrefabDocument LoadPrefabDocument(const std::filesystem::path& filepath,
                                                  std::string* outError = nullptr);
 
-        static PrefabDocument LoadPrefabDocumentFromString(std::string_view source,
+        KITE_API static PrefabDocument LoadPrefabDocumentFromString(std::string_view source,
                                                            const std::filesystem::path& sourcePath = {},
                                                            std::string* outError = nullptr);
 
-        static std::string SerializeDocumentToString(const PrefabDocument& data,
+        KITE_API static std::string SerializeDocumentToString(const PrefabDocument& data,
                                                      std::string* outError = nullptr);
 
-        static bool SavePrefabDocument(const std::filesystem::path& filepath,
+        KITE_API static bool SavePrefabDocument(const std::filesystem::path& filepath,
                                        const PrefabDocument& data,
                                        std::string* outError = nullptr);
 
-        static Entity Deserialize(const std::filesystem::path& filepath,
+        KITE_API static Entity Deserialize(const std::filesystem::path& filepath,
                                   Scene* targetScene,
                                   PhysicsScene* physicsScene = nullptr,
                                   const glm::vec3& spawnPosition = glm::vec3(0.0f),
                                   const SceneSerializerContext* context = nullptr,
                                   std::string* outError = nullptr);
 
-        static Entity InstantiateDocument(const PrefabDocument& data,
+        KITE_API static Entity InstantiateDocument(const PrefabDocument& data,
                                           Scene* targetScene,
                                           PhysicsScene* physicsScene = nullptr,
                                           const glm::vec3& spawnPosition = glm::vec3(0.0f),
@@ -132,7 +133,7 @@ namespace Kite {
                                           bool stampPrefabInstance = true,
                                           std::string* outError = nullptr);
 
-        static bool CreateEmptyPrefab(const std::filesystem::path& filepath,
+        KITE_API static bool CreateEmptyPrefab(const std::filesystem::path& filepath,
                                       const std::string& name = "New_Prefab",
                                       std::string* outError = nullptr);
     };

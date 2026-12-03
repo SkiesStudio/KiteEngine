@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIResource.hpp>
 #include <NRI.h>
@@ -262,22 +263,22 @@ namespace Kite::RHI {
     class RHITexture {
     public:
         RHITexture() = default;
-        ~RHITexture();
+        KITE_API ~RHITexture();
 
         RHITexture(const RHITexture&) = delete;
         RHITexture& operator=(const RHITexture&) = delete;
 
-        RHITexture(RHITexture&& other) noexcept;
-        RHITexture& operator=(RHITexture&& other) noexcept;
+        KITE_API RHITexture(RHITexture&& other) noexcept;
+        KITE_API RHITexture& operator=(RHITexture&& other) noexcept;
 
-        bool Init(const RHITextureDesc& desc);
+        KITE_API bool Init(const RHITextureDesc& desc);
         // Borrow memory; its owner must outlive every bound generation/lease.
         // Registered memory generations are retained as dependencies automatically.
-        bool InitPlaced(const RHITextureDesc& desc, nri::Memory* memory, uint64_t offset = 0);
-        static bool QueryMemoryRequirements(const RHITextureDesc& desc, nri::MemoryDesc& requirements);
-        void Shutdown();
+        KITE_API bool InitPlaced(const RHITextureDesc& desc, nri::Memory* memory, uint64_t offset = 0);
+        KITE_API static bool QueryMemoryRequirements(const RHITextureDesc& desc, nri::MemoryDesc& requirements);
+        KITE_API void Shutdown();
         // Keeps this exact generation independently of the original wrapper.
-        RHITexture RetainGeneration() const;
+        KITE_API RHITexture RetainGeneration() const;
 
         bool IsValid() const { return m_Texture && m_Lease.IsLive(); }
         RHIResourceHandle GetHandle() const { return m_Lease.GetHandle(); }
@@ -298,13 +299,13 @@ namespace Kite::RHI {
         nri::Descriptor* GetMipUAV(uint32_t mip) const { return (IsValid() && mip < m_MipUAVs.size()) ? m_MipUAVs[mip] : nullptr; }
 
         // Returns native platform descriptor handle (e.g. D3D12_CPU_DESCRIPTOR_HANDLE ptr for SRV)
-        uint64_t GetNativeSRVHandle() const;
-        uint64_t GetNativeRTVHandle() const;
-        uint64_t GetNativeDSVHandle() const;
-        uint64_t GetNativeUAVHandle() const;
+        KITE_API uint64_t GetNativeSRVHandle() const;
+        KITE_API uint64_t GetNativeRTVHandle() const;
+        KITE_API uint64_t GetNativeDSVHandle() const;
+        KITE_API uint64_t GetNativeUAVHandle() const;
 
     private:
-        bool Build(const RHITextureDesc& desc, nri::Memory* borrowedMemory = nullptr, uint64_t offset = 0,
+        KITE_API bool Build(const RHITextureDesc& desc, nri::Memory* borrowedMemory = nullptr, uint64_t offset = 0,
                    nri::MemoryDesc* queryOnly = nullptr);
         RHITextureDesc m_Desc;
         RHIResourceLease m_Lease;

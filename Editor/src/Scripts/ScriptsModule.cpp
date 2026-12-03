@@ -1,25 +1,11 @@
 #include <Kite/ScriptModule.hpp>
-#include <Kite/Input.hpp>
 #include <Kite/Log.hpp>
 
 #if __has_include("AutoScripts.inc")
     #include "AutoScripts.inc"
 #endif
 
-struct GLFWwindow;
-
 extern "C" {
-
-    KITE_SCRIPT_API void Kite_SetInputContext(void* context) {
-        if (context) {
-            const auto* inputCtx = static_cast<const Kite::InputContext*>(context);
-            if (inputCtx->IsKeyPressedFn != nullptr) {
-                Kite::Input::SetInputContext(inputCtx);
-            } else {
-                Kite::Input::SetContext(static_cast<GLFWwindow*>(context));
-            }
-        }
-    }
 
     KITE_SCRIPT_API void Kite_InitializeScripts(Kite::ScriptRegisterCallback registerCallback) {
         if (!registerCallback) {

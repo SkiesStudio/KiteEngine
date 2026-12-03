@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/FileSystem.hpp>
 #include <Kite/PhysicsHandles.hpp>
@@ -39,14 +40,14 @@ namespace Kite {
             return (CombineModePriority(a) >= CombineModePriority(b)) ? a : b;
         }
 
-        static float CombineValues(float a, float b, PhysicsCombineMode modeA, PhysicsCombineMode modeB) noexcept;
-        static const char* CombineModeToString(PhysicsCombineMode mode) noexcept;
-        static bool CombineModeFromString(std::string_view text, PhysicsCombineMode& outMode) noexcept;
+        KITE_API static float CombineValues(float a, float b, PhysicsCombineMode modeA, PhysicsCombineMode modeB) noexcept;
+        KITE_API static const char* CombineModeToString(PhysicsCombineMode mode) noexcept;
+        KITE_API static bool CombineModeFromString(std::string_view text, PhysicsCombineMode& outMode) noexcept;
 
-        static std::string Serialize(const PhysicsMaterial& mat);
-        static bool Deserialize(std::string_view source, PhysicsMaterial& outMat);
-        static bool Save(const std::filesystem::path& path, const PhysicsMaterial& mat);
-        static bool Load(const std::filesystem::path& path, PhysicsMaterial& outMat);
+        KITE_API static std::string Serialize(const PhysicsMaterial& mat);
+        KITE_API static bool Deserialize(std::string_view source, PhysicsMaterial& outMat);
+        KITE_API static bool Save(const std::filesystem::path& path, const PhysicsMaterial& mat);
+        KITE_API static bool Load(const std::filesystem::path& path, PhysicsMaterial& outMat);
     };
 
     /**
@@ -56,19 +57,19 @@ namespace Kite {
      */
     class SurfaceTagRegistry {
     public:
-        static SurfaceTagRegistry& Get();
+        KITE_API static SurfaceTagRegistry& Get();
 
-        static std::string NormalizeTag(std::string_view tag);
-        static uint32_t ComputeTagId(std::string_view tag);
+        KITE_API static std::string NormalizeTag(std::string_view tag);
+        KITE_API static uint32_t ComputeTagId(std::string_view tag);
 
-        uint32_t Register(std::string_view tag);
+        KITE_API uint32_t Register(std::string_view tag);
         uint32_t GetOrRegister(std::string_view tag) { return Register(tag); }
-        uint32_t Find(std::string_view tag) const;
-        std::string Resolve(uint32_t tagId) const;
-        bool Contains(std::string_view tag) const;
-        bool Contains(uint32_t tagId) const;
-        std::vector<std::pair<uint32_t, std::string>> GetAllRegisteredTags() const;
-        void Clear();
+        KITE_API uint32_t Find(std::string_view tag) const;
+        KITE_API std::string Resolve(uint32_t tagId) const;
+        KITE_API bool Contains(std::string_view tag) const;
+        KITE_API bool Contains(uint32_t tagId) const;
+        KITE_API std::vector<std::pair<uint32_t, std::string>> GetAllRegisteredTags() const;
+        KITE_API void Clear();
 
     private:
         SurfaceTagRegistry() = default;

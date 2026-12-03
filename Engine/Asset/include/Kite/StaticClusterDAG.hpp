@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/CryptoHash.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
@@ -124,32 +125,32 @@ namespace Kite {
 
     class StaticClusterDAGBuilder {
     public:
-        static SHA256Digest ComputeProfileHash(const StaticClusterDAGProfile& profile);
-        static SHA256Digest ComputeSourceGeometryHash(const KiteMeshSource& source);
+        KITE_API static SHA256Digest ComputeProfileHash(const StaticClusterDAGProfile& profile);
+        KITE_API static SHA256Digest ComputeSourceGeometryHash(const KiteMeshSource& source);
 
-        static bool Validate(const StaticClusterDAGData& data,
+        KITE_API static bool Validate(const StaticClusterDAGData& data,
                              const KiteMeshSource* optionalSource = nullptr,
                              std::string* outError = nullptr);
 
-        static StaticClusterDAGBuildResult Build(const KiteMeshSource& source,
+        KITE_API static StaticClusterDAGBuildResult Build(const KiteMeshSource& source,
                                                  const StaticClusterDAGProfile& profile = {},
                                                  const std::vector<StaticMeshMaterialRange>& materialRanges = {},
                                                  const std::vector<uint8_t>& lockedVertexMask = {});
 
-        static bool SerializeClusterDAGSection(const StaticClusterDAGData& data,
+        KITE_API static bool SerializeClusterDAGSection(const StaticClusterDAGData& data,
                                                std::vector<uint8_t>& outBytes,
                                                std::string* outError = nullptr);
 
-        static bool DeserializeClusterDAGSection(std::span<const uint8_t> bytes,
+        KITE_API static bool DeserializeClusterDAGSection(std::span<const uint8_t> bytes,
                                                  StaticClusterDAGData& outData,
                                                  std::string* outError = nullptr);
 
-        static bool MakeClusterDAGSectionInput(const StaticClusterDAGData& data,
+        KITE_API static bool MakeClusterDAGSectionInput(const StaticClusterDAGData& data,
                                                SectionedBinaryWriter::SectionInput& outSection,
                                                std::string* outError = nullptr);
 
         /// Packs a position-independent 64B-aligned GPU `CDAG` hierarchy blob matching `ClusterDAGCommon.hlsli`.
-        static bool PackGPUHierarchyBlob(const StaticClusterDAGData& data,
+        KITE_API static bool PackGPUHierarchyBlob(const StaticClusterDAGData& data,
                                          std::vector<uint8_t>& outBlob,
                                          std::string* outError = nullptr);
     };

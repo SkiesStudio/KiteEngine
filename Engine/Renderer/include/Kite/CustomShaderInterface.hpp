@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <string>
@@ -21,21 +22,21 @@ namespace Kite {
     class CustomShaderInterface {
     public:
         // Returns the canonical custom material HLSL source code template (b0/b1/b2 in space0, t0/s0 in space1)
-        static std::string GetCanonicalTemplate(const std::string& shaderName = "CustomMaterial");
+        KITE_API static std::string GetCanonicalTemplate(const std::string& shaderName = "CustomMaterial");
 
         // Returns the legacy HLSL Studio template for backward compatibility
-        static std::string GetLegacyTemplate(const std::string& shaderName = "CustomMaterial");
+        KITE_API static std::string GetLegacyTemplate(const std::string& shaderName = "CustomMaterial");
         // Compile-view compatibility adapter. Input must have includes expanded.
-        static std::string NormalizeLegacyBindings(const std::string& source);
+        KITE_API static std::string NormalizeLegacyBindings(const std::string& source);
 
         // Detect interface type from reflected constant buffers and resources
-        static CustomInterfaceType DetectInterface(const RHI::RHIShaderReflection& reflection);
+        KITE_API static CustomInterfaceType DetectInterface(const RHI::RHIShaderReflection& reflection);
 
         // Validate interface compliance and detect unsupported layouts
-        static InterfaceValidationResult Validate(const RHI::RHIShaderReflection& reflection);
+        KITE_API static InterfaceValidationResult Validate(const RHI::RHIShaderReflection& reflection);
 
         // Check if there are binding collisions (e.g. cbuffer b0 and texture t0 in same space0)
-        static bool HasVulkanBindingCollision(const RHI::RHIShaderReflection& reflection, std::string& outDetails);
+        KITE_API static bool HasVulkanBindingCollision(const RHI::RHIShaderReflection& reflection, std::string& outDetails);
     };
 
 } // namespace Kite

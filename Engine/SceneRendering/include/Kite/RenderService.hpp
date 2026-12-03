@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <Kite/Scene.hpp>
@@ -57,72 +58,72 @@ namespace Kite {
     // Orchestrates RHI views and returns structured RenderResult.
     class RenderService {
     public:
-        static RenderService& Get();
+        KITE_API static RenderService& Get();
 
-        RenderService();
-        ~RenderService();
+        KITE_API RenderService();
+        KITE_API ~RenderService();
 
         RenderService(const RenderService&) = delete;
         RenderService& operator=(const RenderService&) = delete;
 
-        bool Init();
-        void Shutdown();
+        KITE_API bool Init();
+        KITE_API void Shutdown();
         bool IsInitialized() const { return m_Initialized; }
-        RenderServiceState GetState() const;
-        RenderStateSnapshot GetStateSnapshot() const;
-        uint64_t GetStateEpoch() const;
-        bool IsOwnerThread() const;
-        bool RequireOwner(std::string_view operation) const;
-        RenderOwnershipReport GetOwnershipReport() const;
-        bool ConfigureProductArguments(int argc, char* const* argv, std::string& error);
-        RenderProductRollout GetProductRollout() const;
+        KITE_API RenderServiceState GetState() const;
+        KITE_API RenderStateSnapshot GetStateSnapshot() const;
+        KITE_API uint64_t GetStateEpoch() const;
+        KITE_API bool IsOwnerThread() const;
+        KITE_API bool RequireOwner(std::string_view operation) const;
+        KITE_API RenderOwnershipReport GetOwnershipReport() const;
+        KITE_API bool ConfigureProductArguments(int argc, char* const* argv, std::string& error);
+        KITE_API RenderProductRollout GetProductRollout() const;
 
         // Primary rendering entry points
-        RenderResult RenderView(const RenderWorld& world, const ViewRequest& request);
-        RenderResult RenderView(Scene& scene, const ViewRequest& request);
-        RenderResult RenderView(Scene& scene, const ViewRequest& request,
+        KITE_API RenderResult RenderView(const RenderWorld& world, const ViewRequest& request);
+        KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request);
+        KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request,
                                 const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
-        void PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document);
-        void ClearPublishedMaterialGraph(const std::filesystem::path& assetPath);
+        KITE_API void PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document);
+        KITE_API void ClearPublishedMaterialGraph(const std::filesystem::path& assetPath);
 
-        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
-        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
-        void UnregisterVFXCustomGeneration(uint64_t customKey);
+        KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);
 
         // Product-facing viewport and interaction seams. Applications do not
         // reach through to a concrete backend renderer for these operations.
-        void SetViewportSize(uint32_t width, uint32_t height);
-        uint32_t GetPhysicsDebugLineCount() const;
-        bool CanPickEntity() const;
-        uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
+        KITE_API void SetViewportSize(uint32_t width, uint32_t height);
+        KITE_API uint32_t GetPhysicsDebugLineCount() const;
+        KITE_API bool CanPickEntity() const;
+        KITE_API uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y) const;
-        uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
+        KITE_API uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y) const;
-        void SetUseIBL(bool enabled);
-        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(uint64_t entityID, UUID stableUUID = 0) const;
-        PlanarReflectionCacheStats GetPlanarReflectionCacheStats() const;
-        void RequestPlanarReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
-        void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
-        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
-        DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
-        OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
-        void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
-        void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        KITE_API void SetUseIBL(bool enabled);
+        KITE_API std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        KITE_API PlanarReflectionCacheStats GetPlanarReflectionCacheStats() const;
+        KITE_API void RequestPlanarReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
+        KITE_API void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        KITE_API std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        KITE_API DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
+        KITE_API OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
+        KITE_API void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
+        KITE_API void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
 
         // Capabilities and honest diagnostics
-        RendererCapabilities GetActiveCapabilities() const;
-        RenderFrameDiagnostics GetLastFrameDiagnostics() const;
+        KITE_API RendererCapabilities GetActiveCapabilities() const;
+        KITE_API RenderFrameDiagnostics GetLastFrameDiagnostics() const;
         const RenderResult& GetLastRenderResult() const { return m_LastRenderResult; }
         const RenderQualityBudgetReport& GetLastBudgetReport() const { return m_LastBudgetReport; }
 
-        RHI::RHITexture* GetDefaultMainColorTarget() const;
+        KITE_API RHI::RHITexture* GetDefaultMainColorTarget() const;
 
     private:
-        RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
+        KITE_API RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
                                         const std::shared_ptr<const void>& materialGraphOverride = {});
-        static uint64_t PackState(RenderServiceState state, uint64_t epoch);
-        static RenderStateSnapshot UnpackState(uint64_t packed);
-        void SetState(RenderServiceState state);
+        KITE_API static uint64_t PackState(RenderServiceState state, uint64_t epoch);
+        KITE_API static RenderStateSnapshot UnpackState(uint64_t packed);
+        KITE_API void SetState(RenderServiceState state);
         std::atomic<bool> m_Initialized{false};
         mutable std::atomic<uint64_t> m_StateSnapshot{0};
         uint64_t m_Epoch = 0;

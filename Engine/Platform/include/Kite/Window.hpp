@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Events.hpp>
 #include <string>
@@ -44,33 +45,33 @@ namespace Kite {
             const MouseButtonReleasedEvent*
         )>;
 
-        Window(const WindowProps& props = WindowProps());
-        ~Window();
+        KITE_API Window(const WindowProps& props = WindowProps());
+        KITE_API ~Window();
 
-        void PollEvents();
-        bool ShouldClose() const;
-        void CancelCloseRequest();
+        KITE_API void PollEvents();
+        KITE_API bool ShouldClose() const;
+        KITE_API void CancelCloseRequest();
 
-        void SetVSync(bool enabled);
+        KITE_API void SetVSync(bool enabled);
         bool IsVSync() const { return m_Data.VSync; }
 
-        void Maximize();
-        void Restore();
-        bool IsMaximized() const;
+        KITE_API void Maximize();
+        KITE_API void Restore();
+        KITE_API bool IsMaximized() const;
 
-        void SetTitle(const std::string& title);
+        KITE_API void SetTitle(const std::string& title);
         const std::string& GetTitle() const { return m_Data.Title; }
 
-        void SetCursorMode(CursorMode mode);
+        KITE_API void SetCursorMode(CursorMode mode);
         CursorMode GetCursorMode() const { return m_Data.CurrentCursorMode; }
-        void SetCursorPosition(f32 x, f32 y);
+        KITE_API void SetCursorPosition(f32 x, f32 y);
 
         u32 GetWidth() const { return m_Data.Width; }
         u32 GetHeight() const { return m_Data.Height; }
         GLFWwindow* GetNativeWindow() const { return m_Window; }
         GraphicsAPI GetGraphicsBackend() const { return m_Data.GraphicsBackend; }
 
-        static bool IsGLFWInitialized();
+        KITE_API static bool IsGLFWInitialized();
 
         // Event callbacks
         void SetWindowResizeCallback(std::function<void(const WindowResizeEvent&)> callback) { m_Data.OnWindowResize = callback; }

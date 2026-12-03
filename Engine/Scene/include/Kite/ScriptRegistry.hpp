@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/ScriptField.hpp>
 #include <Kite/ScriptModule.hpp>
@@ -34,19 +35,19 @@ namespace Kite {
             RegisterMetadata(name, meta, false);
         }
 
-        static const std::unordered_map<std::string, ScriptMetadata>& GetScripts();
-        static const ScriptMetadata* GetMetadata(const std::string& name);
-        static bool Has(const std::string& name);
-        static bool BindByName(Entity entity, const std::string& scriptName);
-        static ScriptableEntity* Create(const std::string& name);
-        static void Destroy(const std::string& name, ScriptableEntity* instance);
-        static std::string ResolveScriptNameFromSourceFile(const std::filesystem::path& sourcePath);
+        KITE_API static const std::unordered_map<std::string, ScriptMetadata>& GetScripts();
+        KITE_API static const ScriptMetadata* GetMetadata(const std::string& name);
+        KITE_API static bool Has(const std::string& name);
+        KITE_API static bool BindByName(Entity entity, const std::string& scriptName);
+        KITE_API static ScriptableEntity* Create(const std::string& name);
+        KITE_API static void Destroy(const std::string& name, ScriptableEntity* instance);
+        KITE_API static std::string ResolveScriptNameFromSourceFile(const std::filesystem::path& sourcePath);
 
         // Dynamic DLL Metadata Registration & Lifecycle
-        static void RegisterMetadata(const std::string& name, const ScriptMetadata& meta, bool isDynamic = false);
-        static void UnregisterMetadata(const std::string& name);
-        static void ClearDynamicScripts();
-        static bool IsDynamicScript(const std::string& name);
+        KITE_API static void RegisterMetadata(const std::string& name, const ScriptMetadata& meta, bool isDynamic = false);
+        KITE_API static void UnregisterMetadata(const std::string& name);
+        KITE_API static void ClearDynamicScripts();
+        KITE_API static bool IsDynamicScript(const std::string& name);
     };
 
 }

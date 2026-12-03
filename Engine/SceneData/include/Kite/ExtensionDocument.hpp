@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <cstdint>
 #include <ostream>
 #include <string>
@@ -12,6 +13,6 @@ struct ExtensionDocument {
     std::string Payload;
 };
 bool IsExtensionDocument(const std::string& section);
-bool ParseExtensionDocument(const std::string& section, const std::vector<std::string>& lines, ExtensionDocument& document);
-void WriteExtensionDocument(std::ostream& output, const ExtensionDocument& document);
+KITE_API bool ParseExtensionDocument(const std::string& section, const std::vector<std::string>& lines, ExtensionDocument& document);
+KITE_API void WriteExtensionDocument(std::ostream& output, const ExtensionDocument& document);
 }

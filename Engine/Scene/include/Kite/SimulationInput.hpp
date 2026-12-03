@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/KeyCodes.hpp>
 #include <Kite/Input.hpp>
@@ -48,35 +49,35 @@ namespace Kite {
 
     class SimulationInputAdapter {
     public:
-        SimulationInputAdapter();
-        ~SimulationInputAdapter();
+        KITE_API SimulationInputAdapter();
+        KITE_API ~SimulationInputAdapter();
 
         // Hardware state polling / latching
-        void PollHardwareState();
+        KITE_API void PollHardwareState();
 
         // Synthetic injection (for automated unit testing and headless tests)
-        void InjectKeyPress(KeyCode key);
-        void InjectKeyRelease(KeyCode key);
-        void InjectMouseButtonPress(MouseCode button);
-        void InjectMouseButtonRelease(MouseCode button);
-        void SetMousePosition(float x, float y);
-        void InjectMouseDelta(float dx, float dy);
-        void SetMouseScrollY(float scrollY);
+        KITE_API void InjectKeyPress(KeyCode key);
+        KITE_API void InjectKeyRelease(KeyCode key);
+        KITE_API void InjectMouseButtonPress(MouseCode button);
+        KITE_API void InjectMouseButtonRelease(MouseCode button);
+        KITE_API void SetMousePosition(float x, float y);
+        KITE_API void InjectMouseDelta(float dx, float dy);
+        KITE_API void SetMouseScrollY(float scrollY);
 
         // Prepares snapshots for the fixed ticks in the current frame
-        void PrepareTickSnapshots(uint32_t tickCount);
+        KITE_API void PrepareTickSnapshots(uint32_t tickCount);
 
         // Activates the snapshot for tick index [0 .. tickCount - 1]
-        void ActivateTickContext(uint32_t tickIndex);
+        KITE_API void ActivateTickContext(uint32_t tickIndex);
 
         // Restores host input context
-        void DeactivateTickContext();
+        KITE_API void DeactivateTickContext();
 
         // Discards all pending edge triggers and held keys (e.g. on pause / resume)
-        void Flush();
-        void DiscardEdges();
+        KITE_API void Flush();
+        KITE_API void DiscardEdges();
 
-        const SimulationInputSnapshot& GetCurrentSnapshot() const;
+        KITE_API const SimulationInputSnapshot& GetCurrentSnapshot() const;
         const SimulationInputSnapshot& GetHardwareState() const { return m_CurrentHardwareState; }
 
         static SimulationInputAdapter* GetActiveAdapter() { return s_ActiveAdapter; }

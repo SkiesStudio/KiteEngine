@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Bone.hpp>
 #include <cstdint>
 #include <memory>
@@ -46,13 +47,13 @@ namespace Kite {
         const std::string& GetName() const { return m_Name; }
         void SetName(const std::string& name) { m_Name = name; }
 
-        int AddBone(const Bone& bone);
-        int FindBoneIndex(const std::string& name) const;
+        KITE_API int AddBone(const Bone& bone);
+        KITE_API int FindBoneIndex(const std::string& name) const;
 
-        const Bone* GetBone(int index) const;
-        Bone* GetBone(int index);
-        const Bone* GetBone(const std::string& name) const;
-        Bone* GetBone(const std::string& name);
+        KITE_API const Bone* GetBone(int index) const;
+        KITE_API Bone* GetBone(int index);
+        KITE_API const Bone* GetBone(const std::string& name) const;
+        KITE_API Bone* GetBone(const std::string& name);
 
         size_t GetBoneCount() const { return m_Bones.size(); }
         const std::vector<Bone>& GetBones() const { return m_Bones; }
@@ -60,21 +61,21 @@ namespace Kite {
 
         int GetRootBoneIndex() const { return m_RootBoneIndex; }
         void SetRootBoneIndex(int index) { m_RootBoneIndex = index; }
-        bool IsValid() const;
-        bool IsTopologicallyOrdered() const;
-        static bool SortBonesTopologically(std::vector<Bone>& bones, std::vector<int>* outOldToNew = nullptr);
-        bool BuildEvaluationOrder(std::vector<size_t>& order, std::vector<std::string>* errors = nullptr) const;
-        bool RebuildDerivedData(std::vector<std::string>* errors = nullptr);
+        KITE_API bool IsValid() const;
+        KITE_API bool IsTopologicallyOrdered() const;
+        KITE_API static bool SortBonesTopologically(std::vector<Bone>& bones, std::vector<int>* outOldToNew = nullptr);
+        KITE_API bool BuildEvaluationOrder(std::vector<size_t>& order, std::vector<std::string>* errors = nullptr) const;
+        KITE_API bool RebuildDerivedData(std::vector<std::string>* errors = nullptr);
 
         // Compute bind-pose global transforms: Global[i] = Global[parent] * Local[i]
-        bool ComputeBindPoseGlobalTransforms(std::vector<glm::mat4>& outGlobalMatrices) const;
+        KITE_API bool ComputeBindPoseGlobalTransforms(std::vector<glm::mat4>& outGlobalMatrices) const;
 
         // Auto-compute InverseBindMatrices from bind pose if not explicitly provided
-        bool ComputeInverseBindMatrices();
+        KITE_API bool ComputeInverseBindMatrices();
 
         // Build ancestor-closed bone LOD plan with nearest-retained-ancestor fallback tables
-        bool BuildBoneLODPlan(std::span<const uint32_t> desiredRetainedBones, BoneLODPlan& outPlan) const;
-        bool BuildPrefixBoneLODPlan(uint32_t prefixBoneCount,
+        KITE_API bool BuildBoneLODPlan(std::span<const uint32_t> desiredRetainedBones, BoneLODPlan& outPlan) const;
+        KITE_API bool BuildPrefixBoneLODPlan(uint32_t prefixBoneCount,
                                     std::span<const uint32_t> requiredBones,
                                     BoneLODPlan& outPlan) const;
 

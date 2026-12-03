@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -109,8 +110,8 @@ namespace Kite::RHI {
 
     class RHIMaterial {
     public:
-        RHIMaterial(const std::string& name = "RHIMaterial");
-        RHIMaterial(const RHIMaterialDesc& desc);
+        KITE_API RHIMaterial(const std::string& name = "RHIMaterial");
+        KITE_API RHIMaterial(const RHIMaterialDesc& desc);
         ~RHIMaterial() = default;
 
         // Identification & Properties
@@ -253,11 +254,11 @@ namespace Kite::RHI {
         const RHIMaterialDesc& GetDesc() const { return m_Desc; }
 
         // Texture Slots
-        void SetTexture(RHITextureSlot slot, const std::shared_ptr<RHITexture>& texture, const std::string& path = "");
-        std::shared_ptr<RHITexture> GetTexture(RHITextureSlot slot) const;
-        bool HasTexture(RHITextureSlot slot) const;
-        static std::shared_ptr<RHITexture> GetFallbackTexture(RHITextureSlot slot);
-        const std::string& GetTexturePath(RHITextureSlot slot) const;
+        KITE_API void SetTexture(RHITextureSlot slot, const std::shared_ptr<RHITexture>& texture, const std::string& path = "");
+        KITE_API std::shared_ptr<RHITexture> GetTexture(RHITextureSlot slot) const;
+        KITE_API bool HasTexture(RHITextureSlot slot) const;
+        KITE_API static std::shared_ptr<RHITexture> GetFallbackTexture(RHITextureSlot slot);
+        KITE_API const std::string& GetTexturePath(RHITextureSlot slot) const;
 
         void SetAlbedoTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Albedo, tex, path); }
         void SetNormalTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Normal, tex, path); }
@@ -267,34 +268,34 @@ namespace Kite::RHI {
         void SetEmissiveTexture(const std::shared_ptr<RHITexture>& tex, const std::string& path = "") { SetTexture(RHITextureSlot::Emissive, tex, path); }
 
         // Shader Streaming: Applies PBR parameters to 128B RHIObjectPushConstants
-        void ApplyToPushConstants(RHIObjectPushConstants& pushConsts) const;
-        RHIMaterialConstants BuildConstants() const;
+        KITE_API void ApplyToPushConstants(RHIObjectPushConstants& pushConsts) const;
+        KITE_API RHIMaterialConstants BuildConstants() const;
 
         // Static Default Textures (1x1 GPU resident fallbacks)
-        static std::shared_ptr<RHITexture> GetDefaultWhiteTexture();            // 0xFFFFFFFF (Albedo, AO)
-        static std::shared_ptr<RHITexture> GetDefaultFlatNormalTexture();        // 0xFFFF8080 (Flat MikkTSpace normal [0, 0, 1])
-        static std::shared_ptr<RHITexture> GetDefaultRoughnessTexture();         // 0xFF808080 (0.5 Roughness)
-        static std::shared_ptr<RHITexture> GetDefaultBlackTexture();             // 0xFF000000 (0.0 Metallic / Emissive)
-        static std::shared_ptr<RHITexture> GetDefaultTransparentBlackTexture();  // 0x00000000 (Neutral zero-weight DBuffer fallback)
-        static std::shared_ptr<RHITexture> GetDefaultIrradianceCubemap();   // 1x1x6 Neutral Ambient Irradiance Cubemap
-        static std::shared_ptr<RHITexture> GetDefaultPrefilterCubemap();    // 1x1x6 Specular Prefiltered Cubemap (5 mips)
-        static std::shared_ptr<RHITexture> GetDefaultBRDFLUT();             // 1x1 Neutral BRDF Integration 2D LUT
-        static std::shared_ptr<RHITexture> GetDefaultEmptyFroxelVolumeTexture(); // 1x1x1 RGBA16F (0,0,0,1) Neutral 3D Froxel Volume
-        static void ReleaseDefaultTextures();
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultWhiteTexture();            // 0xFFFFFFFF (Albedo, AO)
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultFlatNormalTexture();        // 0xFFFF8080 (Flat MikkTSpace normal [0, 0, 1])
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultRoughnessTexture();         // 0xFF808080 (0.5 Roughness)
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultBlackTexture();             // 0xFF000000 (0.0 Metallic / Emissive)
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultTransparentBlackTexture();  // 0x00000000 (Neutral zero-weight DBuffer fallback)
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultIrradianceCubemap();   // 1x1x6 Neutral Ambient Irradiance Cubemap
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultPrefilterCubemap();    // 1x1x6 Specular Prefiltered Cubemap (5 mips)
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultBRDFLUT();             // 1x1 Neutral BRDF Integration 2D LUT
+        KITE_API static std::shared_ptr<RHITexture> GetDefaultEmptyFroxelVolumeTexture(); // 1x1x1 RGBA16F (0,0,0,1) Neutral 3D Froxel Volume
+        KITE_API static void ReleaseDefaultTextures();
 
         // Automotive & Industrial PBR Presets
-        static std::shared_ptr<RHIMaterial> CreateCarPaintRed();
-        static std::shared_ptr<RHIMaterial> CreateCarPaintBlue();
-        static std::shared_ptr<RHIMaterial> CreateCarPaintSilver();
-        static std::shared_ptr<RHIMaterial> CreateChrome();
-        static std::shared_ptr<RHIMaterial> CreateGold();
-        static std::shared_ptr<RHIMaterial> CreateCopper();
-        static std::shared_ptr<RHIMaterial> CreateCarbonFiber();
-        static std::shared_ptr<RHIMaterial> CreateTireRubber();
-        static std::shared_ptr<RHIMaterial> CreateCastIron();
-        static std::shared_ptr<RHIMaterial> CreateHeadlightLED();
-        static std::shared_ptr<RHIMaterial> CreateGlass();
-        static std::shared_ptr<RHIMaterial> CreateFoliage();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCarPaintRed();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCarPaintBlue();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCarPaintSilver();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateChrome();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateGold();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCopper();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCarbonFiber();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateTireRubber();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateCastIron();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateHeadlightLED();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateGlass();
+        KITE_API static std::shared_ptr<RHIMaterial> CreateFoliage();
 
         // Bindless Tier 2 indexing slot indices
         uint32_t GetBindlessIndex(RHITextureSlot slot) const {
@@ -309,12 +310,12 @@ namespace Kite::RHI {
         }
 
         // Builds or updates a 6-texture DescriptorSet for this material from RHIDescriptorPool
-        nri::DescriptorSet* CreateDescriptorSet(RHIDescriptorPool& pool, const RHIPipelineLayout& layout, nri::Descriptor* sampler = nullptr);
+        KITE_API nri::DescriptorSet* CreateDescriptorSet(RHIDescriptorPool& pool, const RHIPipelineLayout& layout, nri::Descriptor* sampler = nullptr);
 
         // Serialization
-        bool Save(const std::filesystem::path& filepath) const;
-        bool Load(const std::filesystem::path& filepath);
-        static std::shared_ptr<RHIMaterial> LoadFromFile(const std::filesystem::path& filepath);
+        KITE_API bool Save(const std::filesystem::path& filepath) const;
+        KITE_API bool Load(const std::filesystem::path& filepath);
+        KITE_API static std::shared_ptr<RHIMaterial> LoadFromFile(const std::filesystem::path& filepath);
 
     private:
         RHIMaterialDesc m_Desc;

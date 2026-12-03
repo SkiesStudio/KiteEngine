@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -37,28 +38,28 @@ namespace Kite {
     public:
         static constexpr const char* CanonicalPackagePath = "derived/cook_manifest.txt";
 
-        static std::string NormalizeRef(std::string_view ref);
-        static std::string NormalizePathRelativeToAssets(const std::filesystem::path& path);
+        KITE_API static std::string NormalizeRef(std::string_view ref);
+        KITE_API static std::string NormalizePathRelativeToAssets(const std::filesystem::path& path);
 
-        void Clear();
-        void AddTexture(CookManifestEntry entry);
-        void AddPhysicsShape(CookPhysicsShapeManifestEntry entry);
+        KITE_API void Clear();
+        KITE_API void AddTexture(CookManifestEntry entry);
+        KITE_API void AddPhysicsShape(CookPhysicsShapeManifestEntry entry);
 
-        const CookManifestEntry* FindTexture(std::string_view authoredRef, std::string_view usageTag) const;
-        std::vector<const CookManifestEntry*> FindTexturesForRef(std::string_view authoredRef) const;
-        std::vector<CookManifestEntry> GetSortedEntries() const;
+        KITE_API const CookManifestEntry* FindTexture(std::string_view authoredRef, std::string_view usageTag) const;
+        KITE_API std::vector<const CookManifestEntry*> FindTexturesForRef(std::string_view authoredRef) const;
+        KITE_API std::vector<CookManifestEntry> GetSortedEntries() const;
 
-        const CookPhysicsShapeManifestEntry* FindPhysicsShape(std::string_view authoredMeshRef,
+        KITE_API const CookPhysicsShapeManifestEntry* FindPhysicsShape(std::string_view authoredMeshRef,
                                                               std::string_view shapeKindTag) const;
-        std::vector<CookPhysicsShapeManifestEntry> GetSortedPhysicsEntries() const;
+        KITE_API std::vector<CookPhysicsShapeManifestEntry> GetSortedPhysicsEntries() const;
 
         bool IsEmpty() const { return m_Textures.empty() && m_PhysicsShapes.empty(); }
         size_t Size() const { return m_Textures.size() + m_PhysicsShapes.size(); }
 
-        void Serialize(std::string& outText) const;
-        static bool Deserialize(std::string_view text, CookManifest& outManifest, std::string* outError = nullptr);
+        KITE_API void Serialize(std::string& outText) const;
+        KITE_API static bool Deserialize(std::string_view text, CookManifest& outManifest, std::string* outError = nullptr);
 
-        static std::shared_ptr<const CookManifest> GetMounted();
+        KITE_API static std::shared_ptr<const CookManifest> GetMounted();
 
     private:
         struct Key {

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
@@ -137,36 +138,36 @@ namespace Kite::RHI {
     class RHIBuffer {
     public:
         RHIBuffer() = default;
-        ~RHIBuffer();
+        KITE_API ~RHIBuffer();
 
         RHIBuffer(const RHIBuffer&) = delete;
         RHIBuffer& operator=(const RHIBuffer&) = delete;
 
-        RHIBuffer(RHIBuffer&& other) noexcept;
-        RHIBuffer& operator=(RHIBuffer&& other) noexcept;
+        KITE_API RHIBuffer(RHIBuffer&& other) noexcept;
+        KITE_API RHIBuffer& operator=(RHIBuffer&& other) noexcept;
 
         // Publish a complete candidate. Initial data must cover desc.Size bytes.
-        bool Init(const RHIBufferDesc& desc, const void* initialData = nullptr);
+        KITE_API bool Init(const RHIBufferDesc& desc, const void* initialData = nullptr);
 
         // Borrow external memory. Its owner must retain it through all buffer
         // leases and checked retirement, including after this wrapper shuts down.
-        bool InitPlaced(const RHIBufferDesc& desc, nri::Memory* memory, uint64_t memoryOffset);
-        static bool QueryMemoryRequirements(const RHIBufferDesc& desc, nri::MemoryDesc& requirements);
+        KITE_API bool InitPlaced(const RHIBufferDesc& desc, nri::Memory* memory, uint64_t memoryOffset);
+        KITE_API static bool QueryMemoryRequirements(const RHIBufferDesc& desc, nri::MemoryDesc& requirements);
 
         // Transfer buffer and optional memory ownership only on success.
-        bool InitAdopt(const RHIBufferDesc& desc, nri::Buffer* existingBuffer, nri::Memory* memory = nullptr,
+        KITE_API bool InitAdopt(const RHIBufferDesc& desc, nri::Buffer* existingBuffer, nri::Memory* memory = nullptr,
                        std::vector<RHIResourceLease> dependencies = {});
 
         // Shutdown and release NRI resources
-        void Shutdown();
+        KITE_API void Shutdown();
 
         // Map buffer into host memory address space (only valid for HostUpload / DeviceUpload / HostReadback)
-        void* Map(uint64_t offset = 0, uint64_t size = 0);
-        void Unmap();
+        KITE_API void* Map(uint64_t offset = 0, uint64_t size = 0);
+        KITE_API void Unmap();
 
         // Host updates support ranges. Device-local updates require the whole buffer:
         // the pinned NRI UploadData helper has no byte count or destination offset.
-        bool UpdateData(const void* data, uint64_t size, uint64_t offset = 0);
+        KITE_API bool UpdateData(const void* data, uint64_t size, uint64_t offset = 0);
 
         bool IsValid() const { return m_Buffer && m_Lease.IsLive(); }
         RHIResourceHandle GetHandle() const { return m_Lease.GetHandle(); }
@@ -185,10 +186,10 @@ namespace Kite::RHI {
         operator nri::Buffer*() const { return GetNative(); }
 
     private:
-        bool Build(const RHIBufferDesc& desc, const void* initialData, nri::Memory* borrowedMemory = nullptr,
+        KITE_API bool Build(const RHIBufferDesc& desc, const void* initialData, nri::Memory* borrowedMemory = nullptr,
                    uint64_t memoryOffset = 0, nri::MemoryDesc* queryOnly = nullptr);
-        bool BuildView();
-        bool Publish(std::vector<RHIResourceLease> dependencies = {});
+        KITE_API bool BuildView();
+        KITE_API bool Publish(std::vector<RHIResourceLease> dependencies = {});
         RHIResourceLease m_Lease;
         std::shared_ptr<bool> m_Mapping;
         RHIBufferDesc m_Desc;

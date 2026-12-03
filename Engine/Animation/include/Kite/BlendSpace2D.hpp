@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/AnimationClip.hpp>
 #include <Kite/AnimationPose.hpp>
@@ -44,9 +45,9 @@ namespace Kite {
         const std::string& GetName() const { return m_Name; }
         void SetName(const std::string& name) { m_Name = name; }
 
-        bool AddPoint(glm::vec2 position, const std::shared_ptr<const AnimationClip>& clip,
+        KITE_API bool AddPoint(glm::vec2 position, const std::shared_ptr<const AnimationClip>& clip,
                       const AnimationId& id = "", std::string* diagnostic = nullptr);
-        void Clear();
+        KITE_API void Clear();
 
         const std::vector<BlendSpacePoint2D>& GetPoints() const { return m_Points; }
         size_t GetPointCount() const { return m_Points.size(); }
@@ -55,20 +56,20 @@ namespace Kite {
         const std::vector<BlendEdge2D>& GetConvexHullEdges() const { return m_HullEdges; }
 
         /// Evaluate deterministic normalized weights (zero allocation).
-        size_t EvaluateWeights(glm::vec2 parameter, BlendSampleWeight* outWeights, size_t maxOut) const;
+        KITE_API size_t EvaluateWeights(glm::vec2 parameter, BlendSampleWeight* outWeights, size_t maxOut) const;
 
         /// Convenience vector-returning overload for callers/tests.
-        std::vector<BlendSampleWeight> EvaluateWeights(glm::vec2 parameter) const;
+        KITE_API std::vector<BlendSampleWeight> EvaluateWeights(glm::vec2 parameter) const;
 
         /// Compute effective blended cycle duration at 2D parameter.
-        float GetBlendedDuration(glm::vec2 parameter) const;
+        KITE_API float GetBlendedDuration(glm::vec2 parameter) const;
 
         /// Sample blended pose with sync-marker phase alignment (or normalized-phase fallback).
-        void SamplePose(glm::vec2 parameter, float normalizedPhaseOrTime, bool inputIsPhase,
+        KITE_API void SamplePose(glm::vec2 parameter, float normalizedPhaseOrTime, bool inputIsPhase,
                         const Skeleton& skeleton, AnimationPose& outPose, bool loop = true) const;
 
         /// Zero-allocation sampling using pre-bound clips and caller-owned scratch buffers.
-        void SamplePoseScratch(glm::vec2 parameter, float normalizedPhaseOrTime, bool inputIsPhase,
+        KITE_API void SamplePoseScratch(glm::vec2 parameter, float normalizedPhaseOrTime, bool inputIsPhase,
                                const Skeleton& skeleton,
                                const std::vector<const std::vector<int>*>& boneChannelMaps,
                                const std::vector<BoneTransform>& bindPose,
@@ -77,7 +78,7 @@ namespace Kite {
                                float* outDominantWeight = nullptr, uint32_t* outDominantPointIndex = nullptr) const;
 
         /// Shared sync-marker phase alignment helper for 1D and 2D blend nodes.
-        static void ComputeSyncAlignedTimes(const AnimationClip* const* clips,
+        KITE_API static void ComputeSyncAlignedTimes(const AnimationClip* const* clips,
                                             const float* weights,
                                             size_t count,
                                             double phaseOrTime,
@@ -87,13 +88,13 @@ namespace Kite {
                                             float& outBlendedDuration);
 
         /// Shared dominant-hemisphere NLERP pose blend helper (zero allocation when outPose is pre-sized).
-        static bool BlendPosesWeighted(const AnimationPose* const* poses,
+        KITE_API static bool BlendPosesWeighted(const AnimationPose* const* poses,
                                        const float* weights,
                                        size_t count,
                                        AnimationPose& outPose);
 
     private:
-        void RebuildTopology();
+        KITE_API void RebuildTopology();
 
         std::string m_Name;
         std::vector<BlendSpacePoint2D> m_Points;

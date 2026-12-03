@@ -973,7 +973,7 @@ namespace Kite {
             const auto& core = RHI::RHIDevice::Get().GetNRICore();
             auto vkCmd = static_cast<VkCommandBuffer>(core.GetCommandBufferNativeObject(cmdBuffer->GetNative()));
             if (vkCmd) {
-                const auto nativeFormat = static_cast<VkFormat>(nri::nriConvertNRIFormatToVK(colorFormat));
+                const auto nativeFormat = static_cast<VkFormat>(RHI::ConvertNRIFormatToVK(colorFormat));
                 if (m_VulkanColorFormat != static_cast<uint32_t>(nativeFormat)) {
                     ImGui_ImplVulkan_PipelineInfo info{}; info.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
                     info.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/KeyCodes.hpp>
 #include <Kite/InputActionMap.hpp>
 #include <string_view>
@@ -35,47 +36,47 @@ namespace Kite {
 
     class Input {
     public:
-        static void SetContext(GLFWwindow* window);
-        static void SetInputContext(const InputContext* context);
-        static const InputContext* GetInputContext();
-        static GLFWwindow* GetContext();
+        KITE_API static void SetContext(GLFWwindow* window);
+        KITE_API static void SetInputContext(const InputContext* context);
+        KITE_API static const InputContext* GetInputContext();
+        KITE_API static GLFWwindow* GetContext();
 
-        static bool IsKeyPressed(KeyCode key);
-        static bool IsMouseButtonPressed(MouseCode button);
-        static bool IsKeyJustPressed(KeyCode key);
-        static bool IsKeyJustReleased(KeyCode key);
-        static bool IsMouseButtonJustPressed(MouseCode button);
-        static bool IsMouseButtonJustReleased(MouseCode button);
+        KITE_API static bool IsKeyPressed(KeyCode key);
+        KITE_API static bool IsMouseButtonPressed(MouseCode button);
+        KITE_API static bool IsKeyJustPressed(KeyCode key);
+        KITE_API static bool IsKeyJustReleased(KeyCode key);
+        KITE_API static bool IsMouseButtonJustPressed(MouseCode button);
+        KITE_API static bool IsMouseButtonJustReleased(MouseCode button);
 
-        static std::pair<f32, f32> GetMousePosition();
-        static f32 GetMouseX();
-        static f32 GetMouseY();
-        static std::pair<f32, f32> GetMouseDelta();
-        static void SetMouseDelta(f32 dx, f32 dy);
-        static void UpdateMousePositionForDelta(f32 x, f32 y);
-        static void ResetMouseDeltaSuppression();
+        KITE_API static std::pair<f32, f32> GetMousePosition();
+        KITE_API static f32 GetMouseX();
+        KITE_API static f32 GetMouseY();
+        KITE_API static std::pair<f32, f32> GetMouseDelta();
+        KITE_API static void SetMouseDelta(f32 dx, f32 dy);
+        KITE_API static void UpdateMousePositionForDelta(f32 x, f32 y);
+        KITE_API static void ResetMouseDeltaSuppression();
 
-        static f32 GetMouseScrollY();
-        static void SetMouseScrollY(f32 scrollY);
+        KITE_API static f32 GetMouseScrollY();
+        KITE_API static void SetMouseScrollY(f32 scrollY);
 
-        static void SetCursorMode(CursorMode mode);
-        static CursorMode GetCursorMode();
-        static void SetCursorPosition(f32 x, f32 y);
+        KITE_API static void SetCursorMode(CursorMode mode);
+        KITE_API static CursorMode GetCursorMode();
+        KITE_API static void SetCursorPosition(f32 x, f32 y);
 
-        static bool IsViewportHovered();
-        static void SetViewportHovered(bool hovered);
+        KITE_API static bool IsViewportHovered();
+        KITE_API static void SetViewportHovered(bool hovered);
 
-        static void SetGameplayInputBlocked(bool blocked);
-        static bool IsGameplayInputBlocked();
-        static void SetLocalGameplayInputBlocked(bool blocked);
-        static bool GetLocalGameplayInputBlocked();
+        KITE_API static void SetGameplayInputBlocked(bool blocked);
+        KITE_API static bool IsGameplayInputBlocked();
+        KITE_API static void SetLocalGameplayInputBlocked(bool blocked);
+        KITE_API static bool GetLocalGameplayInputBlocked();
 
-        static InputActionMap& GetActionMap();
-        static bool IsActionPressed(std::string_view actionName, u8 playerIndex = 0);
-        static bool IsActionJustPressed(std::string_view actionName, u8 playerIndex = 0);
-        static bool IsActionJustReleased(std::string_view actionName, u8 playerIndex = 0);
-        static f32 GetAxis1D(std::string_view axisName, u8 playerIndex = 0);
-        static std::pair<f32, f32> GetAxis2D(std::string_view axisName, u8 playerIndex = 0);
+        KITE_API static InputActionMap& GetActionMap();
+        KITE_API static bool IsActionPressed(std::string_view actionName, u8 playerIndex = 0);
+        KITE_API static bool IsActionJustPressed(std::string_view actionName, u8 playerIndex = 0);
+        KITE_API static bool IsActionJustReleased(std::string_view actionName, u8 playerIndex = 0);
+        KITE_API static f32 GetAxis1D(std::string_view axisName, u8 playerIndex = 0);
+        KITE_API static std::pair<f32, f32> GetAxis2D(std::string_view axisName, u8 playerIndex = 0);
 
     private:
         inline static GLFWwindow* s_WindowContext = nullptr;

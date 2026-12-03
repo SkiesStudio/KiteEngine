@@ -1,4 +1,4 @@
-add_library(KiteCore STATIC
+add_library(KiteCore OBJECT
     src/Log.cpp
     src/FileSystem.cpp
     src/BlockText.cpp
@@ -32,3 +32,10 @@ target_link_libraries(KiteCore
 
 set_source_files_properties(src/stb_image.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 kite_target_pch(KiteCore CORE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteCore PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()
+if(KITE_ENABLE_PROFILER)
+    target_compile_definitions(KiteCore PUBLIC KITE_ENABLE_PROFILER=1)
+endif()

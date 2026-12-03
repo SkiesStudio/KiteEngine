@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/Material.hpp>
 #include <Kite/ParticleEffectDefinition.hpp>
@@ -52,7 +53,7 @@ namespace Kite {
     public:
         using MaterialLoaderFunc = std::function<std::shared_ptr<Material>(const std::string& path)>;
 
-        static VFXMaterialSettings Resolve(
+        KITE_API static VFXMaterialSettings Resolve(
             const ParticleEmitterConfig& config,
             const EmitterResources& resources,
             MaterialLoaderFunc materialLoader = nullptr);

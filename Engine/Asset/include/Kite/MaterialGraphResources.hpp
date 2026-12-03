@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/DecodedImage.hpp>
 #include <span>
@@ -30,7 +31,7 @@ namespace Kite {
         // null liveSymbols resolves all lowered textures; an empty span resolves none.
         // Outputs are transactional. Only authored I/O/decode fallbacks are allowed;
         // invalid descriptors, paths and interpretation contracts always fail.
-        static bool Resolve(const MaterialGraphDocument& document, const MaterialHLSLSource& graph,
+        KITE_API static bool Resolve(const MaterialGraphDocument& document, const MaterialHLSLSource& graph,
                             MaterialGraphResourceSet& resources, MaterialGraphDiagnostic* error = nullptr,
                             const std::span<const std::string>* liveSymbols = nullptr);
     };

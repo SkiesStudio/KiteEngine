@@ -1,4 +1,4 @@
-add_library(KiteAudio STATIC
+add_library(KiteAudio OBJECT
     src/miniaudio_impl.cpp
     src/AudioEngine.cpp
     src/AudioClip.cpp
@@ -16,3 +16,7 @@ target_link_libraries(KiteAudio
     PUBLIC
         Kite::Core
 )
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteAudio PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

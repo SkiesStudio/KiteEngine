@@ -1,4 +1,4 @@
-add_library(KiteScene STATIC
+add_library(KiteScene OBJECT
     src/Scene.cpp
     src/ScriptableEntity.cpp
     src/RuntimeEntity.cpp
@@ -62,3 +62,7 @@ if (MSVC)
 endif()
 
 kite_target_pch(KiteScene SCENE)
+
+if(KITE_BUILD_SHARED_ENGINE)
+    target_compile_definitions(KiteScene PRIVATE KITE_BUILDING_ENGINE_DLL)
+endif()

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 
 #include <Kite/UUID.hpp>
 #include <Kite/ScriptField.hpp>
@@ -85,7 +86,7 @@ namespace Kite {
         explicit operator bool() const noexcept { return m_Instance != nullptr; }
 
     private:
-        static void DestroyUnbound(ScriptableEntity* instance) noexcept;
+        KITE_API static void DestroyUnbound(ScriptableEntity* instance) noexcept;
         ScriptableEntity* m_Instance = nullptr;
         DestroyerFn m_Destroyer = nullptr;
     };
@@ -159,12 +160,12 @@ namespace Kite {
             Bind(scriptName);
         }
 
-        void Bind(const std::string& scriptName, bool resetDefaults = false);
-        void ResetFieldsToDefaults();
-        void ClearFields();
-        void ApplyFieldDefaults(const std::vector<ScriptField>& fields, bool overwriteExisting);
-        void SyncFieldsToInstance();
-        void SyncFieldsFromInstance();
+        KITE_API void Bind(const std::string& scriptName, bool resetDefaults = false);
+        KITE_API void ResetFieldsToDefaults();
+        KITE_API void ClearFields();
+        KITE_API void ApplyFieldDefaults(const std::vector<ScriptField>& fields, bool overwriteExisting);
+        KITE_API void SyncFieldsToInstance();
+        KITE_API void SyncFieldsFromInstance();
         void DestroyInstance() noexcept {
             Runtime.Reset();
             Created = false;
