@@ -2,8 +2,10 @@
 #include "KiteVehicle/VehicleComponents.hpp"
 #include "KiteVehicle/VehicleCodecs.hpp"
 
+#include <cmath>
 #include <memory>
 #include <string>
+#include <vector>
 
 using namespace KiteVehicle;
 
@@ -11,6 +13,9 @@ namespace {
 
 const Kite::SDK::RuntimeServices* s_Services = nullptr;
 std::uint64_t s_Owner = 0;
+std::vector<float> s_ScratchVelocities;
+std::vector<Kite::SDK::Transform> s_ScratchTransforms;
+std::vector<Kite::SDK::DebugLineDesc> s_ScratchLines;
 
 struct ComponentContext {
     std::string Name;
@@ -99,6 +104,58 @@ void UpdateChassis(void*, void* data, Kite::SDK::EntityRef entity, Kite::SDK::Ph
     }
 }
 
+void UpdateChassisBatch(void*, void* const* instances, const Kite::SDK::EntityRef* entities, std::uint32_t count, Kite::SDK::Phase phase, float) {
+    if (!s_Services || !instances || !entities || count == 0u) return;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (auto* comp = static_cast<VehicleChassisComponent*>(instances[i])) {
+            ++comp->Runtime.UpdateCount;
+        }
+    }
+    if (phase == Kite::SDK::Phase::FixedControls) {
+        s_ScratchVelocities.resize(static_cast<std::size_t>(count) * 3u);
+        s_Services->BatchGetLinearVelocities(s_Services->User, s_Owner, entities, s_ScratchVelocities.data(), count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            auto* comp = static_cast<VehicleChassisComponent*>(instances[i]);
+            if (!comp) continue;
+            const float* v = s_ScratchVelocities.data() + static_cast<std::size_t>(i) * 3u;
+            const float speedMs = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            comp->Runtime.CurrentSpeedKmh = speedMs * 3.6f;
+        }
+    } else if (phase == Kite::SDK::Phase::Late) {
+        s_ScratchTransforms.resize(count);
+        s_Services->BatchGetTransforms(s_Services->User, s_Owner, entities, s_ScratchTransforms.data(), count);
+        s_ScratchLines.clear();
+        std::uint64_t currentScene = 0u;
+        auto flushScene = [&]() {
+            if (currentScene != 0u && !s_ScratchLines.empty()) {
+                s_Services->SubmitDebugLines(s_Services->User, s_Owner, currentScene, "Vehicle",
+                                             s_ScratchLines.data(), static_cast<std::uint32_t>(s_ScratchLines.size()));
+                s_ScratchLines.clear();
+            }
+        };
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto* comp = static_cast<const VehicleChassisComponent*>(instances[i]);
+            if (!comp || entities[i].Scene == 0u) continue;
+            if (entities[i].Scene != currentScene) {
+                flushScene();
+                currentScene = entities[i].Scene;
+            }
+            const auto& t = s_ScratchTransforms[i];
+            Kite::SDK::DebugLineDesc desc{};
+            desc.From[0] = t.Position[0];
+            desc.From[1] = t.Position[1];
+            desc.From[2] = t.Position[2];
+            desc.To[0] = t.Position[0];
+            desc.To[1] = t.Position[1] + comp->Config.HalfExtents[1] * 2.0f;
+            desc.To[2] = t.Position[2];
+            desc.Color[0] = 0.1f; desc.Color[1] = 0.8f; desc.Color[2] = 1.0f; desc.Color[3] = 1.0f;
+            desc.DepthTest = 1u;
+            s_ScratchLines.push_back(desc);
+        }
+        flushScene();
+    }
+}
+
 // ---------------- Wheel Lifecycle ----------------
 
 void* CreateWheel(void*, Kite::SDK::EntityRef, const char* text, std::uint32_t size) {
@@ -167,6 +224,21 @@ void UpdateWheel(void*, void* data, Kite::SDK::EntityRef entity, Kite::SDK::Phas
     }
 }
 
+void UpdateWheelBatch(void*, void* const* instances, const Kite::SDK::EntityRef*, std::uint32_t count, Kite::SDK::Phase phase, float dt) {
+    if (!s_Services || !instances || count == 0u) return;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        auto* comp = static_cast<VehicleWheelComponent*>(instances[i]);
+        if (!comp) continue;
+        ++comp->Runtime.UpdateCount;
+        if (phase == Kite::SDK::Phase::FixedControls && comp->Runtime.IsOnGround && comp->Config.Radius > 0.0f) {
+            const float angVel = comp->Runtime.AngularVelocity;
+            comp->Runtime.RotationAngle += angVel * dt;
+            if (comp->Runtime.RotationAngle > 6.2831853f) comp->Runtime.RotationAngle -= 6.2831853f;
+            else if (comp->Runtime.RotationAngle < -6.2831853f) comp->Runtime.RotationAngle += 6.2831853f;
+        }
+    }
+}
+
 } // namespace
 
 // ---------------- Narrow Accessors for Editor/Diagnostics ----------------
@@ -223,6 +295,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         chassis.Start = StartChassis;
         chassis.Stop = StopChassis;
         chassis.Update = UpdateChassis;
+        chassis.UpdateBatch = UpdateChassisBatch;
 
         if (!s_Services->RegisterComponent(s_Services->User, s_Owner, &chassis)) {
             return false;
@@ -248,6 +321,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         wheel.Start = StartWheel;
         wheel.Stop = StopWheel;
         wheel.Update = UpdateWheel;
+        wheel.UpdateBatch = UpdateWheelBatch;
 
         if (!s_Services->RegisterComponent(s_Services->User, s_Owner, &wheel)) {
             return false;
@@ -260,6 +334,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    s_ScratchVelocities.clear();
+    s_ScratchTransforms.clear();
+    s_ScratchLines.clear();
     s_Services = nullptr;
     s_Owner = 0;
 }
