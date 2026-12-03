@@ -1,8 +1,5 @@
 #include "SceneCodecUserContext.hpp"
 #include "ActorStatePersistence.hpp"
-#include "CameraPersistence.hpp"
-#include "LightingComponentPersistence.hpp"
-#include "LocalShadowPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
 
 #include <Kite/AnimationAssetCodec.hpp>
@@ -26,6 +23,8 @@
 #include <Kite/JointComponents.hpp>
 #include <Kite/RagdollComponent.hpp>
 #include <Kite/PhysicsMaterial.hpp>
+#include <Kite/PropertyReflection.hpp>
+#include <Kite/ReflectedComponentCodec.hpp>
 #include <Kite/ShaderPropertyPersistence.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UIComponents.hpp>
@@ -102,41 +101,43 @@ namespace Kite {
             return it == tree.Properties.end() ? nullptr : &it->second;
         }
 
-        void WriteLocalShadowProps(ComponentPropertyTree& out, const LocalShadowSettings& s) {
-            out.Properties["Shadows.CastShadows"] = PropertyValue::FromBool(s.CastShadows);
-            out.Properties["Shadows.Bias"] = PropertyValue::FromFloat(s.Bias);
-            out.Properties["Shadows.SlopeBias"] = PropertyValue::FromFloat(s.SlopeBias);
-            out.Properties["Shadows.NormalBias"] = PropertyValue::FromFloat(s.NormalBias);
-            out.Properties["Shadows.FilterRadius"] = PropertyValue::FromFloat(s.FilterRadius);
-            out.Properties["Shadows.NearPlane"] = PropertyValue::FromFloat(s.NearPlane);
-        }
-
-        void ReadLocalShadowProps(const ComponentPropertyTree& tree, LocalShadowSettings& s) {
-            if (const auto* p = FindProp(tree, "Shadows.CastShadows")) s.CastShadows = p->AsBool(s.CastShadows);
-            if (const auto* p = FindProp(tree, "Shadows.Bias")) s.Bias = p->AsFloat(s.Bias);
-            if (const auto* p = FindProp(tree, "Shadows.SlopeBias")) s.SlopeBias = p->AsFloat(s.SlopeBias);
-            if (const auto* p = FindProp(tree, "Shadows.NormalBias")) s.NormalBias = p->AsFloat(s.NormalBias);
-            if (const auto* p = FindProp(tree, "Shadows.FilterRadius")) s.FilterRadius = p->AsFloat(s.FilterRadius);
-            if (const auto* p = FindProp(tree, "Shadows.NearPlane")) s.NearPlane = p->AsFloat(s.NearPlane);
-        }
-
-        void ReadLocalShadowYaml(const std::string& trimmed, ComponentPropertyTree& out) {
-            LocalShadowSettings s;
-            if (!ReadLocalShadows(trimmed, s)) return;
-            std::string k, v;
-            if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-            if (k == "CastShadows") out.Properties["Shadows.CastShadows"] = PropertyValue::FromBool(s.CastShadows);
-            else if (k == "ShadowBias") out.Properties["Shadows.Bias"] = PropertyValue::FromFloat(s.Bias);
-            else if (k == "ShadowSlopeBias") out.Properties["Shadows.SlopeBias"] = PropertyValue::FromFloat(s.SlopeBias);
-            else if (k == "ShadowNormalBias") out.Properties["Shadows.NormalBias"] = PropertyValue::FromFloat(s.NormalBias);
-            else if (k == "ShadowFilterRadius") out.Properties["Shadows.FilterRadius"] = PropertyValue::FromFloat(s.FilterRadius);
-            else if (k == "ShadowNearPlane") out.Properties["Shadows.NearPlane"] = PropertyValue::FromFloat(s.NearPlane);
-        }
-
-        void WriteLocalShadowYamlFromTree(std::ostream& out, const ComponentPropertyTree& tree) {
-            LocalShadowSettings s;
-            ReadLocalShadowProps(tree, s);
-            WriteLocalShadows(out, s);
+        template<typename CompT, LocalShadowSettings CompT::*ShadowsMember>
+        void AppendLocalShadowProperties(std::vector<PropertyMeta>& props) {
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::CastShadows>(
+                "Shadows.CastShadows", PropertyType::Bool)
+                .WithDisplayName("Cast Shadows")
+                .WithYamlKey("CastShadows")
+                .WithCategory("Shadows"));
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::Bias>(
+                "Shadows.Bias", PropertyType::Float)
+                .WithDisplayName("Shadow Bias")
+                .WithYamlKey("ShadowBias")
+                .WithRange(0.0f, 0.05f, 0.0001f)
+                .WithCategory("Shadows"));
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::SlopeBias>(
+                "Shadows.SlopeBias", PropertyType::Float)
+                .WithDisplayName("Shadow Slope Bias")
+                .WithYamlKey("ShadowSlopeBias")
+                .WithRange(0.0f, 0.1f, 0.0005f)
+                .WithCategory("Shadows"));
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::NormalBias>(
+                "Shadows.NormalBias", PropertyType::Float)
+                .WithDisplayName("Shadow Normal Bias")
+                .WithYamlKey("ShadowNormalBias")
+                .WithRange(0.0f, 0.2f, 0.001f)
+                .WithCategory("Shadows"));
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::FilterRadius>(
+                "Shadows.FilterRadius", PropertyType::Float)
+                .WithDisplayName("Shadow Filter Radius")
+                .WithYamlKey("ShadowFilterRadius")
+                .WithRange(0.0f, 8.0f, 0.1f)
+                .WithCategory("Shadows"));
+            props.push_back(MakeSubProperty<CompT, ShadowsMember, &LocalShadowSettings::NearPlane>(
+                "Shadows.NearPlane", PropertyType::Float)
+                .WithDisplayName("Shadow Near Plane")
+                .WithYamlKey("ShadowNearPlane")
+                .WithRange(0.01f, 5.0f, 0.01f)
+                .WithCategory("Shadows"));
         }
 
         bool IsValidGraphOverrideTypeStr(std::string_view token, MaterialValueType& outType, size_t& outCount) {
@@ -194,67 +195,6 @@ namespace Kite {
 
         static_assert(kDefaultDecalLayerMask == kDefaultDecalReceiverMask,
                       "Scene kDefaultDecalLayerMask must match Renderer kDefaultDecalReceiverMask");
-
-        void WriteDecalVolumeComponent(const DecalVolumeComponent& d, std::ostream& out, uint64_t resolvedMaterialHandle) {
-            out << "    DecalVolumeComponent:\n";
-            out << "      Enabled: " << (d.Enabled ? "true" : "false") << "\n";
-            if (resolvedMaterialHandle != 0) out << "      MaterialHandle: " << resolvedMaterialHandle << "\n";
-            out << "      MaterialPath: " << d.MaterialPath << "\n";
-            CodecYaml::WriteVec3(out, "BoxExtents", d.BoxExtents);
-            out << "      Priority: " << d.Priority << "\n";
-            out << "      SortOrder: " << d.SortOrder << "\n";
-            out << "      LayerMask: " << d.LayerMask << "\n";
-            out << "      ChannelMask: " << DecalChannelMaskToString(d.ChannelMask) << "\n";
-            out << "      NormalBlendMode: " << DecalNormalBlendModeToString(d.NormalBlendMode) << "\n";
-            out << "      FadeDistance: " << d.FadeDistance << "\n";
-            out << "      FadeRange: " << d.FadeRange << "\n";
-            out << "      AngleFadeStart: " << d.AngleFadeStart << "\n";
-            out << "      AngleFadeEnd: " << d.AngleFadeEnd << "\n";
-            CodecYaml::WriteVec4(out, "TintColor", d.TintColor);
-            out << "      Opacity: " << d.Opacity << "\n";
-            out << "      RoughnessOverride: " << d.RoughnessOverride << "\n";
-            out << "      MetallicOverride: " << d.MetallicOverride << "\n";
-            out << "      NormalStrength: " << d.NormalStrength << "\n";
-            CodecYaml::WriteVec2(out, "UVScale", d.UVScale);
-            CodecYaml::WriteVec2(out, "UVOffset", d.UVOffset);
-            out << "      AffectStaticMeshes: " << (d.AffectStaticMeshes ? "true" : "false") << "\n";
-            out << "      AffectSkeletalMeshes: " << (d.AffectSkeletalMeshes ? "true" : "false") << "\n";
-            out << "      EditorOnly: " << (d.EditorOnly ? "true" : "false") << "\n";
-        }
-
-        void ReadDecalVolumeComponentLine(const std::string& trimmed, DecalVolumeComponent& d) {
-            std::string k, v;
-            if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-            try {
-                bool b = false;
-                glm::vec2 v2{ 0.0f };
-                glm::vec3 v3{ 0.0f };
-                glm::vec4 v4{ 0.0f };
-                if (k == "Enabled" && CodecYaml::ParseBool(v, b)) d.Enabled = b;
-                else if (k == "MaterialHandle") d.MaterialHandle = UUID(std::stoull(v));
-                else if (k == "MaterialPath") d.MaterialPath = v;
-                else if (k == "BoxExtents" && CodecYaml::ParseVec3(v, v3)) d.BoxExtents = v3;
-                else if (k == "Priority") d.Priority = std::stoi(v);
-                else if (k == "SortOrder") d.SortOrder = std::stoi(v);
-                else if (k == "LayerMask") d.LayerMask = static_cast<uint32_t>(std::stoull(v, nullptr, 0));
-                else if (k == "ChannelMask") d.ChannelMask = StringToDecalChannelMask(v);
-                else if (k == "NormalBlendMode") d.NormalBlendMode = StringToDecalNormalBlendMode(v);
-                else if (k == "FadeDistance") d.FadeDistance = std::stof(v);
-                else if (k == "FadeRange") d.FadeRange = std::stof(v);
-                else if (k == "AngleFadeStart") d.AngleFadeStart = std::stof(v);
-                else if (k == "AngleFadeEnd") d.AngleFadeEnd = std::stof(v);
-                else if (k == "TintColor" && CodecYaml::ParseVec4(v, v4)) d.TintColor = v4;
-                else if (k == "Opacity") d.Opacity = std::stof(v);
-                else if (k == "RoughnessOverride") d.RoughnessOverride = std::stof(v);
-                else if (k == "MetallicOverride") d.MetallicOverride = std::stof(v);
-                else if (k == "NormalStrength") d.NormalStrength = std::stof(v);
-                else if (k == "UVScale" && CodecYaml::ParseVec2(v, v2)) d.UVScale = v2;
-                else if (k == "UVOffset" && CodecYaml::ParseVec2(v, v2)) d.UVOffset = v2;
-                else if (k == "AffectStaticMeshes" && CodecYaml::ParseBool(v, b)) d.AffectStaticMeshes = b;
-                else if (k == "AffectSkeletalMeshes" && CodecYaml::ParseBool(v, b)) d.AffectSkeletalMeshes = b;
-                else if (k == "EditorOnly" && CodecYaml::ParseBool(v, b)) d.EditorOnly = b;
-            } catch (...) {}
-        }
 
         template<typename T, typename WriteFn, typename ReadFn>
         void RegisterSimpleTreeCodec(ComponentCodecRegistry& codecs,
@@ -338,69 +278,27 @@ namespace Kite {
     void RegisterSceneComponentCodecs() {
         auto& codecs = ComponentCodecRegistry::Get();
 
-        // 1. MeshInstance3D
+        // 1. MeshInstance3D (Tier 1 Pure Reflected, legacy alias "MeshComponent")
         {
-            auto cb = MakeBaseCallbacks<MeshInstance3D>("MeshInstance3D", { "MeshComponent" });
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& mc = ctx.Registry.get<MeshInstance3D>(ctx.Entity);
-                out.Properties["AssetPath"] = PropertyValue::FromString(mc.AssetPath);
-                out.Properties["PatternMode"] = PropertyValue::FromInt(mc.PatternMode);
-                out.Properties["TileScale"] = PropertyValue::FromFloat(mc.TileScale);
-                out.Properties["Color1"] = PropertyValue::FromVec4(mc.Color1);
-                out.Properties["Color2"] = PropertyValue::FromVec4(mc.Color2);
-                out.Properties["ReceiveDecals"] = PropertyValue::FromBool(mc.ReceiveDecals);
-                out.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(mc.DecalReceiverMask));
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "MeshInstance3D";
+            desc.DisplayName = "Mesh Instance 3D";
+            desc.Category = "Rendering";
+            desc.LegacyAliases = { "MeshComponent" };
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<MeshInstance3D, &MeshInstance3D::AssetPath>("AssetPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Mesh"),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::PatternMode>("PatternMode", PropertyType::Int32)
+                    .WithRange(0.0f, 3.0f, 1.0f),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::TileScale>("TileScale", PropertyType::Float)
+                    .WithRange(0.01f, 256.0f, 0.1f),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::Color1>("Color1", PropertyType::Color4),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::Color2>("Color2", PropertyType::Color4),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& mc = EnsureComp<MeshInstance3D>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "AssetPath")) mc.AssetPath = p->AsString();
-                if (const auto* p = FindProp(tree, "PatternMode")) mc.PatternMode = static_cast<int>(p->AsInt(mc.PatternMode));
-                if (const auto* p = FindProp(tree, "TileScale")) mc.TileScale = p->AsFloat(mc.TileScale);
-                if (const auto* p = FindProp(tree, "Color1")) mc.Color1 = p->AsVec4(mc.Color1);
-                if (const auto* p = FindProp(tree, "Color2")) mc.Color2 = p->AsVec4(mc.Color2);
-                if (const auto* p = FindProp(tree, "ReceiveDecals")) mc.ReceiveDecals = p->AsBool(mc.ReceiveDecals);
-                if (const auto* p = FindProp(tree, "DecalReceiverMask")) {
-                    mc.DecalReceiverMask = static_cast<uint32_t>(p->AsUInt64(mc.DecalReceiverMask));
-                }
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                out << "    MeshInstance3D:\n";
-                const auto* path = FindProp(tree, "AssetPath");
-                const auto* pat = FindProp(tree, "PatternMode");
-                const auto* tile = FindProp(tree, "TileScale");
-                const auto* c1 = FindProp(tree, "Color1");
-                const auto* c2 = FindProp(tree, "Color2");
-                const auto* rd = FindProp(tree, "ReceiveDecals");
-                const auto* drm = FindProp(tree, "DecalReceiverMask");
-                out << "      AssetPath: " << (path ? path->AsString() : "") << "\n";
-                out << "      PatternMode: " << (pat ? pat->AsInt(1) : 1) << "\n";
-                out << "      TileScale: " << (tile ? tile->AsFloat(4.0f) : 4.0f) << "\n";
-                CodecYaml::WriteVec4(out, "Color1", c1 ? c1->AsVec4(glm::vec4(1.0f)) : glm::vec4(0.88f, 0.89f, 0.92f, 1.0f));
-                CodecYaml::WriteVec4(out, "Color2", c2 ? c2->AsVec4(glm::vec4(0.0f)) : glm::vec4(0.45f, 0.48f, 0.52f, 1.0f));
-                out << "      ReceiveDecals: " << ((rd ? rd->AsBool(true) : true) ? "true" : "false") << "\n";
-                out << "      DecalReceiverMask: " << (drm ? drm->AsUInt64(0xFFFFFFFFull) : 0xFFFFFFFFull) << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "MeshInstance3D";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    glm::vec4 vec4{ 0.0f };
-                    try {
-                        if (k == "AssetPath") out.Properties[k] = PropertyValue::FromString(v);
-                        else if (k == "PatternMode") out.Properties[k] = PropertyValue::FromInt(std::stoi(v));
-                        else if (k == "TileScale") out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        else if ((k == "Color1" || k == "Color2") && CodecYaml::ParseVec4(v, vec4)) out.Properties[k] = PropertyValue::FromVec4(vec4);
-                        else if (k == "ReceiveDecals") out.Properties[k] = PropertyValue::FromBool(v == "true");
-                        else if (k == "DecalReceiverMask") out.Properties[k] = PropertyValue::FromUInt64(static_cast<uint64_t>(std::stoull(v, nullptr, 0)));
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<MeshInstance3D>(codecs, std::move(desc));
         }
 
         // 2. MaterialComponent
@@ -840,347 +738,276 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 3. DirectionalLightComponent
-        RegisterSimpleTreeCodec<DirectionalLightComponent>(
-            codecs, "DirectionalLightComponent",
-            [](const ComponentWriteContext&, const DirectionalLightComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Color"] = PropertyValue::FromVec3(c.Color);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-                out.Properties["AmbientIntensity"] = PropertyValue::FromFloat(c.AmbientIntensity);
-                out.Properties["Azimuth"] = PropertyValue::FromFloat(c.Azimuth);
-                out.Properties["Elevation"] = PropertyValue::FromFloat(c.Elevation);
-                out.Properties["CastShadows"] = PropertyValue::FromBool(c.CastShadows);
-                out.Properties["ShadowOrthoSize"] = PropertyValue::FromFloat(c.ShadowOrthoSize);
-                out.Properties["ShadowBias"] = PropertyValue::FromFloat(c.ShadowBias);
-                out.Properties["ShadowSlopeBias"] = PropertyValue::FromFloat(c.ShadowSlopeBias);
-                out.Properties["ShadowNormalBias"] = PropertyValue::FromFloat(c.ShadowNormalBias);
-                out.Properties["ShadowFilterRadius"] = PropertyValue::FromFloat(c.ShadowFilterRadius);
-                out.Properties["ShadowQuality"] = PropertyValue::FromInt(c.ShadowQuality);
-                out.Properties["CascadeSplitLambda"] = PropertyValue::FromFloat(c.CascadeSplitLambda);
-                out.Properties["MaxShadowDistance"] = PropertyValue::FromFloat(c.MaxShadowDistance);
-                out.Properties["Exposure"] = PropertyValue::FromFloat(c.Exposure);
-                out.Properties["ToneMappingMode"] = PropertyValue::FromInt(c.ToneMappingMode);
-                out.Properties["Gamma"] = PropertyValue::FromFloat(c.Gamma);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, DirectionalLightComponent& c) {
-                if (const auto* p = FindProp(tree, "Color")) c.Color = p->AsVec3(c.Color);
-                if (const auto* p = FindProp(tree, "Intensity")) c.Intensity = p->AsFloat(c.Intensity);
-                if (const auto* p = FindProp(tree, "AmbientIntensity")) c.AmbientIntensity = p->AsFloat(c.AmbientIntensity);
-                if (const auto* p = FindProp(tree, "Azimuth")) c.Azimuth = p->AsFloat(c.Azimuth);
-                if (const auto* p = FindProp(tree, "Elevation")) c.Elevation = p->AsFloat(c.Elevation);
-                if (const auto* p = FindProp(tree, "CastShadows")) c.CastShadows = p->AsBool(c.CastShadows);
-                if (const auto* p = FindProp(tree, "ShadowOrthoSize")) c.ShadowOrthoSize = p->AsFloat(c.ShadowOrthoSize);
-                if (const auto* p = FindProp(tree, "ShadowBias")) c.ShadowBias = p->AsFloat(c.ShadowBias);
-                if (const auto* p = FindProp(tree, "ShadowSlopeBias")) c.ShadowSlopeBias = p->AsFloat(c.ShadowSlopeBias);
-                if (const auto* p = FindProp(tree, "ShadowNormalBias")) c.ShadowNormalBias = p->AsFloat(c.ShadowNormalBias);
-                if (const auto* p = FindProp(tree, "ShadowFilterRadius")) c.ShadowFilterRadius = p->AsFloat(c.ShadowFilterRadius);
-                if (const auto* p = FindProp(tree, "ShadowQuality")) c.ShadowQuality = static_cast<int>(p->AsInt(c.ShadowQuality));
-                if (const auto* p = FindProp(tree, "CascadeSplitLambda")) c.CascadeSplitLambda = p->AsFloat(c.CascadeSplitLambda);
-                if (const auto* p = FindProp(tree, "MaxShadowDistance")) c.MaxShadowDistance = p->AsFloat(c.MaxShadowDistance);
-                if (const auto* p = FindProp(tree, "Exposure")) c.Exposure = p->AsFloat(c.Exposure);
-                if (const auto* p = FindProp(tree, "ToneMappingMode")) c.ToneMappingMode = static_cast<int>(p->AsInt(c.ToneMappingMode));
-                if (const auto* p = FindProp(tree, "Gamma")) c.Gamma = p->AsFloat(c.Gamma);
-            },
-            [](const DirectionalLightComponent& c, std::ostream& out) { WriteDirectionalLightComponent(out, c); },
-            [](const std::string& trimmed, DirectionalLightComponent& c) { ReadDirectionalLightComponentLine(trimmed, c); });
-
-        // 4. PointLightComponent
+        // 3. DirectionalLightComponent (Tier 1 Pure Reflected)
         {
-            auto cb = MakeBaseCallbacks<PointLightComponent>("PointLightComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& plc = ctx.Registry.get<PointLightComponent>(ctx.Entity);
-                out.Properties["Color"] = PropertyValue::FromVec3(plc.Color);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(plc.Intensity);
-                out.Properties["Radius"] = PropertyValue::FromFloat(plc.Radius);
-                out.Properties["Falloff"] = PropertyValue::FromFloat(plc.Falloff);
-                WriteLocalShadowProps(out, plc.Shadows);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "DirectionalLightComponent";
+            desc.DisplayName = "Directional Light";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Color>("Color", PropertyType::Color3),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.05f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::AmbientIntensity>("AmbientIntensity", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.01f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Azimuth>("Azimuth", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 0.5f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Elevation>("Elevation", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(-90.0f, 90.0f, 0.5f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::CastShadows>("CastShadows", PropertyType::Bool),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowOrthoSize>("ShadowOrthoSize", PropertyType::Float)
+                    .WithRange(1.0f, 500.0f, 0.5f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowBias>("ShadowBias", PropertyType::Float)
+                    .WithRange(0.0f, 0.05f, 0.0001f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowSlopeBias>("ShadowSlopeBias", PropertyType::Float)
+                    .WithRange(0.0f, 0.1f, 0.0005f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowNormalBias>("ShadowNormalBias", PropertyType::Float)
+                    .WithRange(0.0f, 0.2f, 0.001f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowFilterRadius>("ShadowFilterRadius", PropertyType::Float)
+                    .WithRange(0.0f, 8.0f, 0.1f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ShadowQuality>("ShadowQuality", PropertyType::Int32)
+                    .WithRange(0.0f, 2.0f, 1.0f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::CascadeSplitLambda>("CascadeSplitLambda", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::MaxShadowDistance>("MaxShadowDistance", PropertyType::Float)
+                    .WithRange(5.0f, 1000.0f, 1.0f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Exposure>("Exposure", PropertyType::Float)
+                    .WithRange(0.01f, 32.0f, 0.05f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::ToneMappingMode>("ToneMappingMode", PropertyType::Int32)
+                    .WithRange(0.0f, 3.0f, 1.0f),
+                MakeProperty<DirectionalLightComponent, &DirectionalLightComponent::Gamma>("Gamma", PropertyType::Float)
+                    .WithRange(0.5f, 4.0f, 0.05f)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& plc = EnsureComp<PointLightComponent>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "Color")) plc.Color = p->AsVec3(plc.Color);
-                if (const auto* p = FindProp(tree, "Intensity")) plc.Intensity = p->AsFloat(plc.Intensity);
-                if (const auto* p = FindProp(tree, "Radius")) plc.Radius = p->AsFloat(plc.Radius);
-                if (const auto* p = FindProp(tree, "Falloff")) plc.Falloff = p->AsFloat(plc.Falloff);
-                ReadLocalShadowProps(tree, plc.Shadows);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                out << "    PointLightComponent:\n";
-                const auto* c = FindProp(tree, "Color");
-                const auto* i = FindProp(tree, "Intensity");
-                const auto* r = FindProp(tree, "Radius");
-                const auto* f = FindProp(tree, "Falloff");
-                CodecYaml::WriteVec3(out, "Color", c ? c->AsVec3(glm::vec3(1.0f)) : glm::vec3(1.0f));
-                out << "      Intensity: " << (i ? i->AsFloat(1.0f) : 1.0f) << "\n";
-                out << "      Radius: " << (r ? r->AsFloat(10.0f) : 10.0f) << "\n";
-                out << "      Falloff: " << (f ? f->AsFloat(1.0f) : 1.0f) << "\n";
-                WriteLocalShadowYamlFromTree(out, tree);
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "PointLightComponent";
-                for (const auto& line : lines) {
-                    const std::string trimmed = CodecYaml::Trim(line);
-                    if (trimmed.empty()) continue;
-                    ReadLocalShadowYaml(trimmed, out);
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) continue;
-                    glm::vec3 v3{ 1.0f };
-                    try {
-                        if (k == "Color" && CodecYaml::ParseVec3(v, v3)) out.Properties[k] = PropertyValue::FromVec3(v3);
-                        else if (k == "Intensity" || k == "Radius" || k == "Falloff") out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<DirectionalLightComponent>(codecs, std::move(desc));
         }
 
-        // 5. SpotLightComponent
+        // 4. PointLightComponent (Tier 1 Pure Reflected)
         {
-            auto cb = MakeBaseCallbacks<SpotLightComponent>("SpotLightComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& slc = ctx.Registry.get<SpotLightComponent>(ctx.Entity);
-                out.Properties["Enabled"] = PropertyValue::FromBool(slc.Enabled);
-                out.Properties["Color"] = PropertyValue::FromVec3(slc.Color);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(slc.Intensity);
-                out.Properties["Range"] = PropertyValue::FromFloat(slc.Range);
-                out.Properties["InnerConeAngle"] = PropertyValue::FromFloat(slc.InnerConeAngle);
-                out.Properties["OuterConeAngle"] = PropertyValue::FromFloat(slc.OuterConeAngle);
-                WriteLocalShadowProps(out, slc.Shadows);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "PointLightComponent";
+            desc.DisplayName = "Point Light";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<PointLightComponent, &PointLightComponent::Color>("Color", PropertyType::Color3),
+                MakeProperty<PointLightComponent, &PointLightComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 1000.0f, 0.1f),
+                MakeProperty<PointLightComponent, &PointLightComponent::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.05f, 500.0f, 0.1f),
+                MakeProperty<PointLightComponent, &PointLightComponent::Falloff>("Falloff", PropertyType::Float)
+                    .WithRange(0.1f, 8.0f, 0.05f)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& slc = EnsureComp<SpotLightComponent>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "Enabled")) slc.Enabled = p->AsBool(slc.Enabled);
-                if (const auto* p = FindProp(tree, "Color")) slc.Color = p->AsVec3(slc.Color);
-                if (const auto* p = FindProp(tree, "Intensity")) slc.Intensity = p->AsFloat(slc.Intensity);
-                if (const auto* p = FindProp(tree, "Range")) slc.Range = p->AsFloat(slc.Range);
-                if (const auto* p = FindProp(tree, "InnerConeAngle")) slc.InnerConeAngle = p->AsFloat(slc.InnerConeAngle);
-                if (const auto* p = FindProp(tree, "OuterConeAngle")) slc.OuterConeAngle = p->AsFloat(slc.OuterConeAngle);
-                ReadLocalShadowProps(tree, slc.Shadows);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                const auto* en = FindProp(tree, "Enabled");
-                const auto* c = FindProp(tree, "Color");
-                const auto* i = FindProp(tree, "Intensity");
-                const auto* r = FindProp(tree, "Range");
-                const auto* ic = FindProp(tree, "InnerConeAngle");
-                const auto* oc = FindProp(tree, "OuterConeAngle");
-                out << "    SpotLightComponent:\n";
-                out << "      Enabled: " << ((en ? en->AsBool(true) : true) ? "true" : "false") << "\n";
-                CodecYaml::WriteVec3(out, "Color", c ? c->AsVec3(glm::vec3(1.0f, 0.98f, 0.92f)) : glm::vec3(1.0f, 0.98f, 0.92f));
-                out << "      Intensity: " << (i ? i->AsFloat(8.0f) : 8.0f) << "\n";
-                out << "      Range: " << (r ? r->AsFloat(35.0f) : 35.0f) << "\n";
-                out << "      InnerConeAngle: " << (ic ? ic->AsFloat(18.0f) : 18.0f) << "\n";
-                out << "      OuterConeAngle: " << (oc ? oc->AsFloat(32.0f) : 32.0f) << "\n";
-                WriteLocalShadowYamlFromTree(out, tree);
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "SpotLightComponent";
-                for (const auto& line : lines) {
-                    const std::string trimmed = CodecYaml::Trim(line);
-                    if (trimmed.empty()) continue;
-                    ReadLocalShadowYaml(trimmed, out);
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) continue;
-                    bool b = false;
-                    glm::vec3 v3{ 1.0f };
-                    try {
-                        if (k == "Enabled" && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
-                        else if (k == "Color" && CodecYaml::ParseVec3(v, v3)) out.Properties[k] = PropertyValue::FromVec3(v3);
-                        else if (k == "Intensity" || k == "Range" || k == "InnerConeAngle" || k == "OuterConeAngle") {
-                            out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        }
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            AppendLocalShadowProperties<PointLightComponent, &PointLightComponent::Shadows>(desc.Properties);
+            RegisterReflectedCodec<PointLightComponent>(codecs, std::move(desc));
         }
 
-        // 6. ReflectionProbeComponent
-        RegisterSimpleTreeCodec<ReflectionProbeComponent>(
-            codecs, "ReflectionProbeComponent",
-            [](const ComponentWriteContext&, const ReflectionProbeComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["Shape"] = PropertyValue::FromString(c.Shape == ProbeShape::Sphere ? "Sphere" : "Box");
-                out.Properties["BoxExtents"] = PropertyValue::FromVec3(c.BoxExtents);
-                out.Properties["Radius"] = PropertyValue::FromFloat(c.Radius);
-                out.Properties["BoxOffset"] = PropertyValue::FromVec3(c.BoxOffset);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-                out.Properties["CubemapPath"] = PropertyValue::FromString(c.CubemapPath);
-                out.Properties["ParallaxCorrected"] = PropertyValue::FromBool(c.ParallaxCorrected);
-                out.Properties["DynamicCapture"] = PropertyValue::FromBool(c.DynamicCapture);
-                out.Properties["CaptureResolution"] = PropertyValue::FromUInt64(c.CaptureResolution);
-                out.Properties["CaptureShadows"] = PropertyValue::FromBool(c.CaptureShadows);
-                out.Properties["CaptureNearPlane"] = PropertyValue::FromFloat(c.CaptureNearPlane);
-                out.Properties["CaptureFarPlane"] = PropertyValue::FromFloat(c.CaptureFarPlane);
-                out.Properties["CaptureMode"] = PropertyValue::FromString(ReflectionProbeCaptureModeToString(c.CaptureMode));
-                out.Properties["StorageMode"] = PropertyValue::FromString(ReflectionProbeStorageModeToString(c.StorageMode));
-                out.Properties["BlendDistance"] = PropertyValue::FromFloat(c.BlendDistance);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, ReflectionProbeComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "Shape")) c.Shape = (p->AsString() == "Sphere" || p->AsString() == "1") ? ProbeShape::Sphere : ProbeShape::Box;
-                if (const auto* p = FindProp(tree, "BoxExtents")) {
-                    const glm::vec3 v = p->AsVec3(c.BoxExtents);
-                    if (std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)) c.BoxExtents = glm::max(v, glm::vec3(0.01f));
-                }
-                if (const auto* p = FindProp(tree, "Radius")) {
-                    const float v = p->AsFloat(c.Radius);
-                    if (std::isfinite(v)) c.Radius = std::max(0.01f, v);
-                }
-                if (const auto* p = FindProp(tree, "BoxOffset")) {
-                    const glm::vec3 v = p->AsVec3(c.BoxOffset);
-                    if (std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)) c.BoxOffset = v;
-                }
-                if (const auto* p = FindProp(tree, "Intensity")) {
-                    const float v = p->AsFloat(c.Intensity);
-                    if (std::isfinite(v)) c.Intensity = std::clamp(v, 0.0f, 10.0f);
-                }
-                if (const auto* p = FindProp(tree, "CubemapPath")) c.CubemapPath = p->AsString();
-                if (const auto* p = FindProp(tree, "ParallaxCorrected")) c.ParallaxCorrected = p->AsBool(c.ParallaxCorrected);
-                if (const auto* p = FindProp(tree, "DynamicCapture")) c.DynamicCapture = p->AsBool(c.DynamicCapture);
-                if (const auto* p = FindProp(tree, "CaptureResolution")) c.CaptureResolution = static_cast<uint32_t>(std::clamp<uint64_t>(p->AsUInt64(c.CaptureResolution), 32ull, 512ull));
-                if (const auto* p = FindProp(tree, "CaptureShadows")) c.CaptureShadows = p->AsBool(c.CaptureShadows);
-                if (const auto* p = FindProp(tree, "CaptureNearPlane")) {
-                    const float v = p->AsFloat(c.CaptureNearPlane);
-                    if (std::isfinite(v)) c.CaptureNearPlane = std::max(0.01f, v);
-                }
-                if (const auto* p = FindProp(tree, "CaptureFarPlane")) {
-                    const float v = p->AsFloat(c.CaptureFarPlane);
-                    if (std::isfinite(v)) c.CaptureFarPlane = std::max(0.1f, v);
-                }
-                if (const auto* p = FindProp(tree, "CaptureMode")) c.CaptureMode = StringToReflectionProbeCaptureMode(p->AsString());
-                if (const auto* p = FindProp(tree, "StorageMode")) c.StorageMode = StringToReflectionProbeStorageMode(p->AsString());
-                if (const auto* p = FindProp(tree, "BlendDistance")) {
-                    const float v = p->AsFloat(c.BlendDistance);
-                    if (std::isfinite(v)) c.BlendDistance = std::max(0.0f, v);
-                }
-            },
-            [](const ReflectionProbeComponent& c, std::ostream& out) { WriteReflectionProbeComponent(out, c); },
-            [](const std::string& trimmed, ReflectionProbeComponent& c) { ReadReflectionProbeComponentLine(trimmed, c); });
+        // 5. SpotLightComponent (Tier 1 Pure Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "SpotLightComponent";
+            desc.DisplayName = "Spot Light";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<SpotLightComponent, &SpotLightComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::Color>("Color", PropertyType::Color3),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 1000.0f, 0.1f),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::Range>("Range", PropertyType::Float)
+                    .WithRange(0.1f, 500.0f, 0.25f),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::InnerConeAngle>("InnerConeAngle", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 89.0f, 0.5f),
+                MakeProperty<SpotLightComponent, &SpotLightComponent::OuterConeAngle>("OuterConeAngle", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.5f, 89.5f, 0.5f)
+            };
+            AppendLocalShadowProperties<SpotLightComponent, &SpotLightComponent::Shadows>(desc.Properties);
+            RegisterReflectedCodec<SpotLightComponent>(codecs, std::move(desc));
+        }
 
-        // 7. PlanarReflectionComponent
-        RegisterSimpleTreeCodec<PlanarReflectionComponent>(
-            codecs, "PlanarReflectionComponent",
-            [](const ComponentWriteContext&, const PlanarReflectionComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["HalfExtents"] = PropertyValue::FromVec2(c.HalfExtents);
-                out.Properties["ResolutionScale"] = PropertyValue::FromFloat(c.ResolutionScale);
-                out.Properties["ClipPlaneOffset"] = PropertyValue::FromFloat(c.ClipPlaneOffset);
-                out.Properties["EdgeFadeDistance"] = PropertyValue::FromFloat(c.EdgeFadeDistance);
-                out.Properties["MaxRoughness"] = PropertyValue::FromFloat(c.MaxRoughness);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-                out.Properties["CaptureNearPlane"] = PropertyValue::FromFloat(c.CaptureNearPlane);
-                out.Properties["CaptureFarPlane"] = PropertyValue::FromFloat(c.CaptureFarPlane);
-                out.Properties["CaptureShadows"] = PropertyValue::FromBool(c.CaptureShadows);
-                out.Properties["CaptureSkybox"] = PropertyValue::FromBool(c.CaptureSkybox);
-                out.Properties["ClipToExtents"] = PropertyValue::FromBool(c.ClipToExtents);
-                out.Properties["CaptureMode"] = PropertyValue::FromString(PlanarReflectionCaptureModeToString(c.CaptureMode));
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, PlanarReflectionComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "HalfExtents")) {
-                    const glm::vec2 v = p->AsVec2(c.HalfExtents);
-                    if (std::isfinite(v.x) && std::isfinite(v.y)) c.HalfExtents = glm::max(v, glm::vec2(0.01f));
+        // 6. ReflectionProbeComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "ReflectionProbeComponent";
+            desc.DisplayName = "Reflection Probe";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Box", "Sphere" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return static_cast<ProbeShape>(v) == ProbeShape::Sphere ? "Sphere" : "Box"; },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>((s == "Sphere" || s == "1") ? ProbeShape::Sphere : ProbeShape::Box);
+                            return true;
+                        }),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::BoxExtents>("BoxExtents", PropertyType::Vec3),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.01f, 500.0f, 0.1f),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::BoxOffset>("BoxOffset", PropertyType::Vec3),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CubemapPath>("CubemapPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture"),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::ParallaxCorrected>("ParallaxCorrected", PropertyType::Bool),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::DynamicCapture>("DynamicCapture", PropertyType::Bool),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CaptureResolution>("CaptureResolution", PropertyType::UInt32)
+                    .WithRange(32.0f, 512.0f, 32.0f),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CaptureShadows>("CaptureShadows", PropertyType::Bool),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CaptureNearPlane>("CaptureNearPlane", PropertyType::Float)
+                    .WithRange(0.01f, 50.0f, 0.01f),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CaptureFarPlane>("CaptureFarPlane", PropertyType::Float)
+                    .WithRange(0.1f, 5000.0f, 1.0f),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::CaptureMode>("CaptureMode", PropertyType::Enum)
+                    .WithEnumNames({ "Automatic", "OnLoad", "Manual" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return ReflectionProbeCaptureModeToString(static_cast<ReflectionProbeCaptureMode>(v)); },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(StringToReflectionProbeCaptureMode(s));
+                            return true;
+                        }),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::StorageMode>("StorageMode", PropertyType::Enum)
+                    .WithEnumNames({ "Auto", "Cubemap", "OctahedralAtlas" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return ReflectionProbeStorageModeToString(static_cast<ReflectionProbeStorageMode>(v)); },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(StringToReflectionProbeStorageMode(s));
+                            return true;
+                        }),
+                MakeProperty<ReflectionProbeComponent, &ReflectionProbeComponent::BlendDistance>("BlendDistance", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.1f)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<ReflectionProbeComponent*>(component);
+                if (std::isfinite(c.BoxExtents.x) && std::isfinite(c.BoxExtents.y) && std::isfinite(c.BoxExtents.z)) {
+                    c.BoxExtents = glm::max(c.BoxExtents, glm::vec3(0.01f));
+                } else {
+                    c.BoxExtents = glm::vec3(10.0f);
                 }
-                if (const auto* p = FindProp(tree, "ResolutionScale")) {
-                    const float v = p->AsFloat(c.ResolutionScale);
-                    if (std::isfinite(v)) c.ResolutionScale = std::clamp(v, 0.25f, 1.0f);
+                c.Radius = std::isfinite(c.Radius) ? std::max(0.01f, c.Radius) : 10.0f;
+                if (!std::isfinite(c.BoxOffset.x) || !std::isfinite(c.BoxOffset.y) || !std::isfinite(c.BoxOffset.z)) {
+                    c.BoxOffset = glm::vec3(0.0f);
                 }
-                if (const auto* p = FindProp(tree, "ClipPlaneOffset")) {
-                    const float v = p->AsFloat(c.ClipPlaneOffset);
-                    if (std::isfinite(v)) c.ClipPlaneOffset = v;
-                }
-                if (const auto* p = FindProp(tree, "EdgeFadeDistance")) {
-                    const float v = p->AsFloat(c.EdgeFadeDistance);
-                    if (std::isfinite(v)) c.EdgeFadeDistance = std::max(0.0f, v);
-                }
-                if (const auto* p = FindProp(tree, "MaxRoughness")) {
-                    const float v = p->AsFloat(c.MaxRoughness);
-                    if (std::isfinite(v)) c.MaxRoughness = std::clamp(v, 0.02f, 1.0f);
-                }
-                if (const auto* p = FindProp(tree, "Intensity")) {
-                    const float v = p->AsFloat(c.Intensity);
-                    if (std::isfinite(v)) c.Intensity = std::clamp(v, 0.0f, 10.0f);
-                }
-                if (const auto* p = FindProp(tree, "CaptureNearPlane")) {
-                    const float v = p->AsFloat(c.CaptureNearPlane);
-                    if (std::isfinite(v)) c.CaptureNearPlane = std::max(0.01f, v);
-                }
-                if (const auto* p = FindProp(tree, "CaptureFarPlane")) {
-                    const float v = p->AsFloat(c.CaptureFarPlane);
-                    if (std::isfinite(v)) c.CaptureFarPlane = std::max(0.1f, v);
-                }
-                if (const auto* p = FindProp(tree, "CaptureShadows")) c.CaptureShadows = p->AsBool(c.CaptureShadows);
-                if (const auto* p = FindProp(tree, "CaptureSkybox")) c.CaptureSkybox = p->AsBool(c.CaptureSkybox);
-                if (const auto* p = FindProp(tree, "ClipToExtents")) c.ClipToExtents = p->AsBool(c.ClipToExtents);
-                if (const auto* p = FindProp(tree, "CaptureMode")) c.CaptureMode = StringToPlanarReflectionCaptureMode(p->AsString());
-            },
-            [](const PlanarReflectionComponent& c, std::ostream& out) { WritePlanarReflectionComponent(out, c); },
-            [](const std::string& trimmed, PlanarReflectionComponent& c) { ReadPlanarReflectionComponentLine(trimmed, c); });
+                c.Intensity = std::isfinite(c.Intensity) ? std::clamp(c.Intensity, 0.0f, 10.0f) : 1.0f;
+                c.CaptureResolution = std::clamp<uint32_t>(c.CaptureResolution, 32u, 512u);
+                c.CaptureNearPlane = std::isfinite(c.CaptureNearPlane) ? std::max(0.01f, c.CaptureNearPlane) : 0.1f;
+                c.CaptureFarPlane = std::isfinite(c.CaptureFarPlane) ? std::max(0.1f, c.CaptureFarPlane) : 100.0f;
+                c.BlendDistance = std::isfinite(c.BlendDistance) ? std::max(0.0f, c.BlendDistance) : 0.0f;
+            };
+            RegisterReflectedCodec<ReflectionProbeComponent>(codecs, std::move(desc));
+        }
 
-        // 7b. DecalVolumeComponent
-        RegisterSimpleTreeCodec<DecalVolumeComponent>(
-            codecs, "DecalVolumeComponent",
-            [](const ComponentWriteContext& ctx, const DecalVolumeComponent& c, ComponentPropertyTree& out) {
-                uint64_t handleVal = static_cast<uint64_t>(c.MaterialHandle);
-                if (handleVal == 0 && !c.MaterialPath.empty() && ctx.IncludeRuntimeQueries) {
-                    handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(c.MaterialPath))));
+        // 7. PlanarReflectionComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "PlanarReflectionComponent";
+            desc.DisplayName = "Planar Reflection";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::HalfExtents>("HalfExtents", PropertyType::Vec2),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::ResolutionScale>("ResolutionScale", PropertyType::Float)
+                    .WithRange(0.25f, 1.0f, 0.05f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::ClipPlaneOffset>("ClipPlaneOffset", PropertyType::Float),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::EdgeFadeDistance>("EdgeFadeDistance", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::MaxRoughness>("MaxRoughness", PropertyType::Float)
+                    .WithRange(0.02f, 1.0f, 0.01f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::CaptureNearPlane>("CaptureNearPlane", PropertyType::Float)
+                    .WithRange(0.01f, 50.0f, 0.01f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::CaptureFarPlane>("CaptureFarPlane", PropertyType::Float)
+                    .WithRange(0.1f, 5000.0f, 1.0f),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::CaptureShadows>("CaptureShadows", PropertyType::Bool),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::CaptureSkybox>("CaptureSkybox", PropertyType::Bool),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::ClipToExtents>("ClipToExtents", PropertyType::Bool),
+                MakeProperty<PlanarReflectionComponent, &PlanarReflectionComponent::CaptureMode>("CaptureMode", PropertyType::Enum)
+                    .WithEnumNames({ "Automatic", "OnDemand" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return PlanarReflectionCaptureModeToString(static_cast<PlanarReflectionCaptureMode>(v)); },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(StringToPlanarReflectionCaptureMode(s));
+                            return true;
+                        })
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<PlanarReflectionComponent*>(component);
+                if (std::isfinite(c.HalfExtents.x) && std::isfinite(c.HalfExtents.y)) {
+                    c.HalfExtents = glm::max(c.HalfExtents, glm::vec2(0.01f));
+                } else {
+                    c.HalfExtents = glm::vec2(5.0f);
                 }
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["MaterialHandle"] = PropertyValue::FromUInt64(handleVal);
-                out.Properties["MaterialPath"] = PropertyValue::FromString(c.MaterialPath);
-                out.Properties["BoxExtents"] = PropertyValue::FromVec3(c.BoxExtents);
-                out.Properties["Priority"] = PropertyValue::FromInt(c.Priority);
-                out.Properties["SortOrder"] = PropertyValue::FromInt(c.SortOrder);
-                out.Properties["LayerMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(c.LayerMask));
-                out.Properties["ChannelMask"] = PropertyValue::FromString(DecalChannelMaskToString(c.ChannelMask));
-                out.Properties["NormalBlendMode"] = PropertyValue::FromString(DecalNormalBlendModeToString(c.NormalBlendMode));
-                out.Properties["FadeDistance"] = PropertyValue::FromFloat(c.FadeDistance);
-                out.Properties["FadeRange"] = PropertyValue::FromFloat(c.FadeRange);
-                out.Properties["AngleFadeStart"] = PropertyValue::FromFloat(c.AngleFadeStart);
-                out.Properties["AngleFadeEnd"] = PropertyValue::FromFloat(c.AngleFadeEnd);
-                out.Properties["TintColor"] = PropertyValue::FromVec4(c.TintColor);
-                out.Properties["Opacity"] = PropertyValue::FromFloat(c.Opacity);
-                out.Properties["RoughnessOverride"] = PropertyValue::FromFloat(c.RoughnessOverride);
-                out.Properties["MetallicOverride"] = PropertyValue::FromFloat(c.MetallicOverride);
-                out.Properties["NormalStrength"] = PropertyValue::FromFloat(c.NormalStrength);
-                out.Properties["UVScale"] = PropertyValue::FromVec2(c.UVScale);
-                out.Properties["UVOffset"] = PropertyValue::FromVec2(c.UVOffset);
-                out.Properties["AffectStaticMeshes"] = PropertyValue::FromBool(c.AffectStaticMeshes);
-                out.Properties["AffectSkeletalMeshes"] = PropertyValue::FromBool(c.AffectSkeletalMeshes);
-                out.Properties["EditorOnly"] = PropertyValue::FromBool(c.EditorOnly);
-            },
-            [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, DecalVolumeComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "MaterialHandle")) c.MaterialHandle = UUID(p->AsUInt64(0));
-                if (const auto* p = FindProp(tree, "MaterialPath")) c.MaterialPath = p->AsString();
-                if (const auto* p = FindProp(tree, "BoxExtents")) c.BoxExtents = p->AsVec3(c.BoxExtents);
-                if (const auto* p = FindProp(tree, "Priority")) c.Priority = static_cast<int32_t>(p->AsInt(c.Priority));
-                if (const auto* p = FindProp(tree, "SortOrder")) c.SortOrder = static_cast<int32_t>(p->AsInt(c.SortOrder));
-                if (const auto* p = FindProp(tree, "LayerMask")) c.LayerMask = static_cast<uint32_t>(p->AsUInt64(c.LayerMask));
-                if (const auto* p = FindProp(tree, "ChannelMask")) c.ChannelMask = StringToDecalChannelMask(p->AsString());
-                if (const auto* p = FindProp(tree, "NormalBlendMode")) c.NormalBlendMode = StringToDecalNormalBlendMode(p->AsString());
-                if (const auto* p = FindProp(tree, "FadeDistance")) c.FadeDistance = p->AsFloat(c.FadeDistance);
-                if (const auto* p = FindProp(tree, "FadeRange")) c.FadeRange = p->AsFloat(c.FadeRange);
-                if (const auto* p = FindProp(tree, "AngleFadeStart")) c.AngleFadeStart = p->AsFloat(c.AngleFadeStart);
-                if (const auto* p = FindProp(tree, "AngleFadeEnd")) c.AngleFadeEnd = p->AsFloat(c.AngleFadeEnd);
-                if (const auto* p = FindProp(tree, "TintColor")) c.TintColor = p->AsVec4(c.TintColor);
-                if (const auto* p = FindProp(tree, "Opacity")) c.Opacity = p->AsFloat(c.Opacity);
-                if (const auto* p = FindProp(tree, "RoughnessOverride")) c.RoughnessOverride = p->AsFloat(c.RoughnessOverride);
-                if (const auto* p = FindProp(tree, "MetallicOverride")) c.MetallicOverride = p->AsFloat(c.MetallicOverride);
-                if (const auto* p = FindProp(tree, "NormalStrength")) c.NormalStrength = p->AsFloat(c.NormalStrength);
-                if (const auto* p = FindProp(tree, "UVScale")) c.UVScale = p->AsVec2(c.UVScale);
-                if (const auto* p = FindProp(tree, "UVOffset")) c.UVOffset = p->AsVec2(c.UVOffset);
-                if (const auto* p = FindProp(tree, "AffectStaticMeshes")) c.AffectStaticMeshes = p->AsBool(c.AffectStaticMeshes);
-                if (const auto* p = FindProp(tree, "AffectSkeletalMeshes")) c.AffectSkeletalMeshes = p->AsBool(c.AffectSkeletalMeshes);
-                if (const auto* p = FindProp(tree, "EditorOnly")) c.EditorOnly = p->AsBool(c.EditorOnly);
+                c.ResolutionScale = std::isfinite(c.ResolutionScale) ? std::clamp(c.ResolutionScale, 0.25f, 1.0f) : 0.5f;
+                if (!std::isfinite(c.ClipPlaneOffset)) c.ClipPlaneOffset = 0.0f;
+                c.EdgeFadeDistance = std::isfinite(c.EdgeFadeDistance) ? std::max(0.0f, c.EdgeFadeDistance) : 0.15f;
+                c.MaxRoughness = std::isfinite(c.MaxRoughness) ? std::clamp(c.MaxRoughness, 0.02f, 1.0f) : 0.45f;
+                c.Intensity = std::isfinite(c.Intensity) ? std::clamp(c.Intensity, 0.0f, 10.0f) : 1.0f;
+                c.CaptureNearPlane = std::isfinite(c.CaptureNearPlane) ? std::max(0.01f, c.CaptureNearPlane) : 0.1f;
+                c.CaptureFarPlane = std::isfinite(c.CaptureFarPlane) ? std::max(0.1f, c.CaptureFarPlane) : 1000.0f;
+            };
+            RegisterReflectedCodec<PlanarReflectionComponent>(codecs, std::move(desc));
+        }
+
+        // 7b. DecalVolumeComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "DecalVolumeComponent";
+            desc.DisplayName = "Decal Volume";
+            desc.Category = "Rendering";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::MaterialHandle>("MaterialHandle", PropertyType::AssetUUID,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Material"),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::MaterialPath>("MaterialPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Material"),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::BoxExtents>("BoxExtents", PropertyType::Vec3),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::SortOrder>("SortOrder", PropertyType::Int32),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::LayerMask>("LayerMask", PropertyType::Bitmask),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::ChannelMask>("ChannelMask", PropertyType::Bitmask)
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return DecalChannelMaskToString(static_cast<DecalChannelMask>(v)); },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(StringToDecalChannelMask(s));
+                            return true;
+                        }),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::NormalBlendMode>("NormalBlendMode", PropertyType::Enum)
+                    .WithEnumNames({ "ReorientedNormalMapping", "Replace", "Blend" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return DecalNormalBlendModeToString(static_cast<DecalNormalBlendMode>(v)); },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(StringToDecalNormalBlendMode(s));
+                            return true;
+                        }),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::FadeDistance>("FadeDistance", PropertyType::Float)
+                    .WithRange(0.0f, 1000.0f, 0.5f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::FadeRange>("FadeRange", PropertyType::Float)
+                    .WithRange(0.0f, 500.0f, 0.25f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::AngleFadeStart>("AngleFadeStart", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::AngleFadeEnd>("AngleFadeEnd", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::TintColor>("TintColor", PropertyType::Color4),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::Opacity>("Opacity", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::RoughnessOverride>("RoughnessOverride", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::MetallicOverride>("MetallicOverride", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::NormalStrength>("NormalStrength", PropertyType::Float)
+                    .WithRange(0.0f, 4.0f, 0.05f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::UVScale>("UVScale", PropertyType::Vec2),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::UVOffset>("UVOffset", PropertyType::Vec2),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::AffectStaticMeshes>("AffectStaticMeshes", PropertyType::Bool),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::AffectSkeletalMeshes>("AffectSkeletalMeshes", PropertyType::Bool),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::EditorOnly>("EditorOnly", PropertyType::Bool)
+            };
+            desc.PostReadFn = [](const ComponentReadContext& ctx, void* component) {
+                auto& c = *static_cast<DecalVolumeComponent*>(component);
                 if (ctx.ResolveResources && c.MaterialHandle != 0) {
                     AssetManager::TrackReferencedAsset(c.MaterialHandle, c.MaterialPath);
                     const auto resolved = AssetManager::GetRelativeAssetPath(c.MaterialHandle);
@@ -1189,344 +1016,415 @@ namespace Kite {
                     }
                 }
                 SanitizeDecalVolumeComponent(c);
-            },
-            [](const DecalVolumeComponent& c, std::ostream& out) {
-                WriteDecalVolumeComponent(c, out, static_cast<uint64_t>(c.MaterialHandle));
-            },
-            [](const std::string& trimmed, DecalVolumeComponent& c) { ReadDecalVolumeComponentLine(trimmed, c); });
-
-        // 8. RectLightComponent
-        RegisterSimpleTreeCodec<RectLightComponent>(
-            codecs, "RectLightComponent",
-            [](const ComponentWriteContext&, const RectLightComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["Shape"] = PropertyValue::FromString(c.Shape == AreaLightShape::Disk ? "Disk" : "Rectangle");
-                out.Properties["ShadowPolicy"] = PropertyValue::FromInt(static_cast<int64_t>(c.ShadowPolicy));
-                out.Properties["Color"] = PropertyValue::FromVec3(c.Color);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-                out.Properties["Width"] = PropertyValue::FromFloat(c.Width);
-                out.Properties["Height"] = PropertyValue::FromFloat(c.Height);
-                out.Properties["Range"] = PropertyValue::FromFloat(c.Range);
-                out.Properties["TwoSided"] = PropertyValue::FromBool(c.TwoSided);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, RectLightComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "Shape")) c.Shape = (p->AsString() == "Disk" || p->AsString() == "1") ? AreaLightShape::Disk : AreaLightShape::Rectangle;
-                if (const auto* p = FindProp(tree, "ShadowPolicy")) c.ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
-                if (const auto* p = FindProp(tree, "Color")) c.Color = p->AsVec3(c.Color);
-                if (const auto* p = FindProp(tree, "Intensity")) { const float v = p->AsFloat(c.Intensity); if (std::isfinite(v)) c.Intensity = std::max(0.0f, v); }
-                if (const auto* p = FindProp(tree, "Width")) { const float v = p->AsFloat(c.Width); if (std::isfinite(v)) c.Width = std::max(0.01f, v); }
-                if (const auto* p = FindProp(tree, "Height")) { const float v = p->AsFloat(c.Height); if (std::isfinite(v)) c.Height = std::max(0.01f, v); }
-                if (const auto* p = FindProp(tree, "Range")) { const float v = p->AsFloat(c.Range); if (std::isfinite(v)) c.Range = std::max(0.0f, v); }
-                if (const auto* p = FindProp(tree, "TwoSided")) c.TwoSided = p->AsBool(c.TwoSided);
-            },
-            [](const RectLightComponent& c, std::ostream& out) { WriteRectLightComponent(out, c); },
-            [](const std::string& trimmed, RectLightComponent& c) { ReadRectLightComponentLine(trimmed, c); });
-
-        // 9. VolumetricFogComponent
-        RegisterSimpleTreeCodec<VolumetricFogComponent>(
-            codecs, "VolumetricFogComponent",
-            [](const ComponentWriteContext&, const VolumetricFogComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["Density"] = PropertyValue::FromFloat(c.Density);
-                out.Properties["HeightFalloff"] = PropertyValue::FromFloat(c.HeightFalloff);
-                out.Properties["ScatteringAsymmetry"] = PropertyValue::FromFloat(c.ScatteringAsymmetry);
-                out.Properties["Color"] = PropertyValue::FromVec3(c.Color);
-                out.Properties["MaxDistance"] = PropertyValue::FromFloat(c.MaxDistance);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, VolumetricFogComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "Density")) { const float v = p->AsFloat(c.Density); if (std::isfinite(v)) c.Density = std::max(0.0f, v); }
-                if (const auto* p = FindProp(tree, "HeightFalloff")) { const float v = p->AsFloat(c.HeightFalloff); if (std::isfinite(v)) c.HeightFalloff = std::max(0.0f, v); }
-                if (const auto* p = FindProp(tree, "ScatteringAsymmetry")) { const float v = p->AsFloat(c.ScatteringAsymmetry); if (std::isfinite(v)) c.ScatteringAsymmetry = std::clamp(v, -0.95f, 0.95f); }
-                if (const auto* p = FindProp(tree, "Color")) {
-                    const glm::vec3 v = p->AsVec3(c.Color);
-                    if (std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)) c.Color = glm::clamp(v, glm::vec3(0.0f), glm::vec3(1.0f));
+            };
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("DecalVolumeComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<DecalVolumeComponent>(ctx.Entity)) {
+                    return false;
                 }
-                if (const auto* p = FindProp(tree, "MaxDistance")) { const float v = p->AsFloat(c.MaxDistance); if (std::isfinite(v)) c.MaxDistance = v; }
-                if (const auto* p = FindProp(tree, "Intensity")) { const float v = p->AsFloat(c.Intensity); if (std::isfinite(v)) c.Intensity = std::max(0.0f, v); }
-            },
-            [](const VolumetricFogComponent& c, std::ostream& out) { WriteVolumetricFogComponent(out, c); },
-            [](const std::string& trimmed, VolumetricFogComponent& c) { ReadVolumetricFogComponentLine(trimmed, c); });
-
-        // 10. DDGIProbeGridComponent
-        RegisterSimpleTreeCodec<DDGIProbeGridComponent>(
-            codecs, "DDGIProbeGridComponent",
-            [](const ComponentWriteContext&, const DDGIProbeGridComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["GridDimensions"] = PropertyValue::FromIVec3(c.GridDimensions);
-                out.Properties["GridSpacing"] = PropertyValue::FromVec3(c.GridSpacing);
-                out.Properties["GridOrigin"] = PropertyValue::FromVec3(c.GridOrigin);
-                out.Properties["EnergyMultiplier"] = PropertyValue::FromFloat(c.EnergyMultiplier);
-                out.Properties["RaysPerProbe"] = PropertyValue::FromInt(c.RaysPerProbe);
-                out.Properties["UpdateFraction"] = PropertyValue::FromFloat(c.UpdateFraction);
-                out.Properties["MaxProbesPerFrame"] = PropertyValue::FromInt(c.MaxProbesPerFrame);
-                out.Properties["Hysteresis"] = PropertyValue::FromFloat(c.Hysteresis);
-                out.Properties["ViewBias"] = PropertyValue::FromFloat(c.ViewBias);
-                out.Properties["NormalBias"] = PropertyValue::FromFloat(c.NormalBias);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, DDGIProbeGridComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "GridDimensions")) c.GridDimensions = p->AsIVec3(c.GridDimensions);
-                if (const auto* p = FindProp(tree, "GridSpacing")) c.GridSpacing = p->AsVec3(c.GridSpacing);
-                if (const auto* p = FindProp(tree, "GridOrigin")) c.GridOrigin = p->AsVec3(c.GridOrigin);
-                if (const auto* p = FindProp(tree, "EnergyMultiplier")) c.EnergyMultiplier = p->AsFloat(c.EnergyMultiplier);
-                if (const auto* p = FindProp(tree, "RaysPerProbe")) c.RaysPerProbe = static_cast<int>(p->AsInt(c.RaysPerProbe));
-                if (const auto* p = FindProp(tree, "UpdateFraction")) c.UpdateFraction = p->AsFloat(c.UpdateFraction);
-                if (const auto* p = FindProp(tree, "MaxProbesPerFrame")) c.MaxProbesPerFrame = static_cast<int>(p->AsInt(c.MaxProbesPerFrame));
-                if (const auto* p = FindProp(tree, "Hysteresis")) c.Hysteresis = p->AsFloat(c.Hysteresis);
-                if (const auto* p = FindProp(tree, "ViewBias")) c.ViewBias = p->AsFloat(c.ViewBias);
-                if (const auto* p = FindProp(tree, "NormalBias")) c.NormalBias = p->AsFloat(c.NormalBias);
-            },
-            [](const DDGIProbeGridComponent& c, std::ostream& out) { WriteDDGIProbeGridComponent(out, c); },
-            [](const std::string& trimmed, DDGIProbeGridComponent& c) { ReadDDGIProbeGridComponentLine(trimmed, c); });
-
-        // 11. SkyboxComponent
-        RegisterSimpleTreeCodec<SkyboxComponent>(
-            codecs, "SkyboxComponent",
-            [](const ComponentWriteContext&, const SkyboxComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
-                out.Properties["EnvironmentLighting"] = PropertyValue::FromBool(c.EnvironmentLighting);
-                out.Properties["SkyboxType"] = PropertyValue::FromInt(static_cast<int64_t>(c.Type));
-                out.Properties["HDRPath"] = PropertyValue::FromString(c.HDRPath);
-                out.Properties["Intensity"] = PropertyValue::FromFloat(c.Intensity);
-                out.Properties["Exposure"] = PropertyValue::FromFloat(c.Exposure);
-                out.Properties["EnvironmentRotation"] = PropertyValue::FromFloat(c.EnvironmentRotation);
-                out.Properties["ZenithColor"] = PropertyValue::FromVec3(c.ZenithColor);
-                out.Properties["HorizonColor"] = PropertyValue::FromVec3(c.HorizonColor);
-                out.Properties["GroundColor"] = PropertyValue::FromVec3(c.GroundColor);
-                out.Properties["SunSize"] = PropertyValue::FromFloat(c.SunSize);
-                out.Properties["SunGlow"] = PropertyValue::FromFloat(c.SunGlow);
-                out.Properties["Turbidity"] = PropertyValue::FromFloat(c.Turbidity);
-                out.Properties["SyncWithSun"] = PropertyValue::FromBool(c.SyncWithSun);
-                out.Properties["CustomAzimuth"] = PropertyValue::FromFloat(c.CustomAzimuth);
-                out.Properties["CustomElevation"] = PropertyValue::FromFloat(c.CustomElevation);
-                out.Properties["HemisphereAmbient"] = PropertyValue::FromBool(c.HemisphereAmbient);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, SkyboxComponent& c) {
-                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
-                if (const auto* p = FindProp(tree, "EnvironmentLighting")) c.EnvironmentLighting = p->AsBool(c.EnvironmentLighting);
-                if (const auto* p = FindProp(tree, "SkyboxType")) c.Type = static_cast<SkyboxType>(p->AsInt(static_cast<int64_t>(c.Type)));
-                if (const auto* p = FindProp(tree, "HDRPath")) c.HDRPath = p->AsString();
-                if (const auto* p = FindProp(tree, "Intensity")) c.Intensity = p->AsFloat(c.Intensity);
-                if (const auto* p = FindProp(tree, "Exposure")) c.Exposure = p->AsFloat(c.Exposure);
-                if (const auto* p = FindProp(tree, "EnvironmentRotation")) c.EnvironmentRotation = p->AsFloat(c.EnvironmentRotation);
-                if (const auto* p = FindProp(tree, "ZenithColor")) c.ZenithColor = p->AsVec3(c.ZenithColor);
-                if (const auto* p = FindProp(tree, "HorizonColor")) c.HorizonColor = p->AsVec3(c.HorizonColor);
-                if (const auto* p = FindProp(tree, "GroundColor")) c.GroundColor = p->AsVec3(c.GroundColor);
-                if (const auto* p = FindProp(tree, "SunSize")) c.SunSize = p->AsFloat(c.SunSize);
-                if (const auto* p = FindProp(tree, "SunGlow")) c.SunGlow = p->AsFloat(c.SunGlow);
-                if (const auto* p = FindProp(tree, "Turbidity")) c.Turbidity = p->AsFloat(c.Turbidity);
-                if (const auto* p = FindProp(tree, "SyncWithSun")) c.SyncWithSun = p->AsBool(c.SyncWithSun);
-                if (const auto* p = FindProp(tree, "CustomAzimuth")) c.CustomAzimuth = p->AsFloat(c.CustomAzimuth);
-                if (const auto* p = FindProp(tree, "CustomElevation")) c.CustomElevation = p->AsFloat(c.CustomElevation);
-                if (const auto* p = FindProp(tree, "HemisphereAmbient")) c.HemisphereAmbient = p->AsBool(c.HemisphereAmbient);
-            },
-            [](const SkyboxComponent& c, std::ostream& out) { WriteSkyboxComponent(out, c); },
-            [](const std::string& trimmed, SkyboxComponent& c) { ReadSkyboxComponentLine(trimmed, c); });
-
-        // 12. CameraComponent
-        RegisterSimpleTreeCodec<CameraComponent>(
-            codecs, "CameraComponent",
-            [](const ComponentWriteContext&, const CameraComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Projection"] = PropertyValue::FromString(c.Projection == CameraProjectionType::Orthographic ? "Orthographic" : "Perspective");
-                out.Properties["Primary"] = PropertyValue::FromBool(c.Primary);
-                out.Properties["Priority"] = PropertyValue::FromInt(c.Priority);
-                out.Properties["FOV"] = PropertyValue::FromFloat(c.FOV);
-                out.Properties["OrthoSize"] = PropertyValue::FromFloat(c.OrthoSize);
-                out.Properties["NearClip"] = PropertyValue::FromFloat(c.NearClip);
-                out.Properties["FarClip"] = PropertyValue::FromFloat(c.FarClip);
-                out.Properties["AspectMode"] = PropertyValue::FromString(c.AspectMode == CameraAspectMode::FixedAspect ? "FixedAspect" : "MatchViewport");
-                out.Properties["FixedAspectRatio"] = PropertyValue::FromFloat(c.FixedAspectRatio);
-                out.Properties["CullingMask"] = PropertyValue::FromUInt64(c.CullingMask);
-                out.Properties["ViewportRect"] = PropertyValue::FromVec4(c.ViewportRect);
-                const char* clearName = c.ClearMode == CameraClearMode::ClearDepthOnly ? "ClearDepthOnly"
-                    : (c.ClearMode == CameraClearMode::DontClear ? "DontClear" : "ClearColorAndDepth");
-                out.Properties["ClearMode"] = PropertyValue::FromString(clearName);
-                out.Properties["TargetTextureId"] = PropertyValue::FromString(c.TargetTextureId);
-                out.Properties["TargetTextureWidth"] = PropertyValue::FromUInt64(c.TargetTextureWidth);
-                out.Properties["TargetTextureHeight"] = PropertyValue::FromUInt64(c.TargetTextureHeight);
-                out.Properties["BlendTime"] = PropertyValue::FromFloat(c.BlendTime);
-                const char* curveName = c.BlendCurve == CameraBlendCurve::Linear ? "Linear"
-                    : (c.BlendCurve == CameraBlendCurve::EaseInOut ? "EaseInOut" : "SmoothStep");
-                out.Properties["BlendCurve"] = PropertyValue::FromString(curveName);
-                out.Properties["OverridePostProcess"] = PropertyValue::FromBool(c.OverridePostProcess);
-                out.Properties["PostProcess.OverrideExposure"] = PropertyValue::FromBool(c.PostProcess.OverrideExposure);
-                out.Properties["PostProcess.Exposure"] = PropertyValue::FromFloat(c.PostProcess.Exposure);
-                out.Properties["PostProcess.OverrideToneMappingMode"] = PropertyValue::FromBool(c.PostProcess.OverrideToneMappingMode);
-                out.Properties["PostProcess.ToneMappingMode"] = PropertyValue::FromInt(c.PostProcess.ToneMappingMode);
-                out.Properties["PostProcess.OverrideBloomIntensity"] = PropertyValue::FromBool(c.PostProcess.OverrideBloomIntensity);
-                out.Properties["PostProcess.BloomIntensity"] = PropertyValue::FromFloat(c.PostProcess.BloomIntensity);
-                out.Properties["PostProcess.OverrideBloomThreshold"] = PropertyValue::FromBool(c.PostProcess.OverrideBloomThreshold);
-                out.Properties["PostProcess.BloomThreshold"] = PropertyValue::FromFloat(c.PostProcess.BloomThreshold);
-                out.Properties["PostProcess.OverrideBloomTint"] = PropertyValue::FromBool(c.PostProcess.OverrideBloomTint);
-                out.Properties["PostProcess.BloomTint"] = PropertyValue::FromVec3(c.PostProcess.BloomTint);
-                out.Properties["PostProcess.OverrideGamma"] = PropertyValue::FromBool(c.PostProcess.OverrideGamma);
-                out.Properties["PostProcess.Gamma"] = PropertyValue::FromFloat(c.PostProcess.Gamma);
-                out.Properties["PostProcess.OverrideWhitePoint"] = PropertyValue::FromBool(c.PostProcess.OverrideWhitePoint);
-                out.Properties["PostProcess.WhitePoint"] = PropertyValue::FromFloat(c.PostProcess.WhitePoint);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, CameraComponent& c) {
-                if (const auto* p = FindProp(tree, "Projection")) c.Projection = (p->AsString() == "Orthographic" || p->AsString() == "1") ? CameraProjectionType::Orthographic : CameraProjectionType::Perspective;
-                if (const auto* p = FindProp(tree, "Primary")) c.Primary = p->AsBool(c.Primary);
-                if (const auto* p = FindProp(tree, "Priority")) c.Priority = static_cast<int>(p->AsInt(c.Priority));
-                if (const auto* p = FindProp(tree, "FOV")) c.FOV = p->AsFloat(c.FOV);
-                if (const auto* p = FindProp(tree, "OrthoSize")) c.OrthoSize = p->AsFloat(c.OrthoSize);
-                if (const auto* p = FindProp(tree, "NearClip")) c.NearClip = p->AsFloat(c.NearClip);
-                if (const auto* p = FindProp(tree, "FarClip")) c.FarClip = p->AsFloat(c.FarClip);
-                if (const auto* p = FindProp(tree, "AspectMode")) c.AspectMode = (p->AsString() == "FixedAspect" || p->AsString() == "1") ? CameraAspectMode::FixedAspect : CameraAspectMode::MatchViewport;
-                if (const auto* p = FindProp(tree, "FixedAspectRatio")) c.FixedAspectRatio = p->AsFloat(c.FixedAspectRatio);
-                if (const auto* p = FindProp(tree, "CullingMask")) c.CullingMask = static_cast<uint32_t>(p->AsUInt64(c.CullingMask));
-                if (const auto* p = FindProp(tree, "ViewportRect")) c.ViewportRect = p->AsVec4(c.ViewportRect);
-                if (const auto* p = FindProp(tree, "ClearMode")) {
-                    const auto& m = p->AsString();
-                    c.ClearMode = (m == "ClearDepthOnly" || m == "1") ? CameraClearMode::ClearDepthOnly
-                        : ((m == "DontClear" || m == "2") ? CameraClearMode::DontClear : CameraClearMode::ClearColorAndDepth);
+                const auto& c = ctx.Registry.get<DecalVolumeComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &c, out)) {
+                    return false;
                 }
-                if (const auto* p = FindProp(tree, "TargetTextureId")) c.TargetTextureId = p->AsString();
-                if (const auto* p = FindProp(tree, "TargetTextureWidth")) c.TargetTextureWidth = static_cast<uint32_t>(std::max<uint64_t>(16ull, p->AsUInt64(c.TargetTextureWidth)));
-                if (const auto* p = FindProp(tree, "TargetTextureHeight")) c.TargetTextureHeight = static_cast<uint32_t>(std::max<uint64_t>(16ull, p->AsUInt64(c.TargetTextureHeight)));
-                if (const auto* p = FindProp(tree, "BlendTime")) c.BlendTime = std::max(0.0f, p->AsFloat(c.BlendTime));
-                if (const auto* p = FindProp(tree, "BlendCurve")) {
-                    const auto& b = p->AsString();
-                    c.BlendCurve = (b == "Linear" || b == "0") ? CameraBlendCurve::Linear
-                        : ((b == "EaseInOut" || b == "2") ? CameraBlendCurve::EaseInOut : CameraBlendCurve::SmoothStep);
+                uint64_t handleVal = static_cast<uint64_t>(c.MaterialHandle);
+                if (handleVal == 0 && !c.MaterialPath.empty() && ctx.IncludeRuntimeQueries) {
+                    handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(c.MaterialPath))));
+                    out.Properties["MaterialHandle"] = PropertyValue::FromUInt64(handleVal);
                 }
-                if (const auto* p = FindProp(tree, "OverridePostProcess")) c.OverridePostProcess = p->AsBool(c.OverridePostProcess);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideExposure")) c.PostProcess.OverrideExposure = p->AsBool(c.PostProcess.OverrideExposure);
-                if (const auto* p = FindProp(tree, "PostProcess.Exposure")) c.PostProcess.Exposure = p->AsFloat(c.PostProcess.Exposure);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideToneMappingMode")) c.PostProcess.OverrideToneMappingMode = p->AsBool(c.PostProcess.OverrideToneMappingMode);
-                if (const auto* p = FindProp(tree, "PostProcess.ToneMappingMode")) c.PostProcess.ToneMappingMode = static_cast<int>(p->AsInt(c.PostProcess.ToneMappingMode));
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideBloomIntensity")) c.PostProcess.OverrideBloomIntensity = p->AsBool(c.PostProcess.OverrideBloomIntensity);
-                if (const auto* p = FindProp(tree, "PostProcess.BloomIntensity")) c.PostProcess.BloomIntensity = p->AsFloat(c.PostProcess.BloomIntensity);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideBloomThreshold")) c.PostProcess.OverrideBloomThreshold = p->AsBool(c.PostProcess.OverrideBloomThreshold);
-                if (const auto* p = FindProp(tree, "PostProcess.BloomThreshold")) c.PostProcess.BloomThreshold = p->AsFloat(c.PostProcess.BloomThreshold);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideBloomTint")) c.PostProcess.OverrideBloomTint = p->AsBool(c.PostProcess.OverrideBloomTint);
-                if (const auto* p = FindProp(tree, "PostProcess.BloomTint")) c.PostProcess.BloomTint = p->AsVec3(c.PostProcess.BloomTint);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideGamma")) c.PostProcess.OverrideGamma = p->AsBool(c.PostProcess.OverrideGamma);
-                if (const auto* p = FindProp(tree, "PostProcess.Gamma")) c.PostProcess.Gamma = p->AsFloat(c.PostProcess.Gamma);
-                if (const auto* p = FindProp(tree, "PostProcess.OverrideWhitePoint")) c.PostProcess.OverrideWhitePoint = p->AsBool(c.PostProcess.OverrideWhitePoint);
-                if (const auto* p = FindProp(tree, "PostProcess.WhitePoint")) c.PostProcess.WhitePoint = p->AsFloat(c.PostProcess.WhitePoint);
-            },
-            [](const CameraComponent& c, std::ostream& out) { detail::WriteCameraComponent(out, c); },
-            [](const std::string& trimmed, CameraComponent& c) { detail::ReadCameraComponentLine(trimmed, c); });
+                return true;
+            };
+            RegisterReflectedCodec<DecalVolumeComponent>(codecs, std::move(desc), std::move(overrides));
+        }
 
-        // 13. SpringArmComponent
-        RegisterSimpleTreeCodec<SpringArmComponent>(
-            codecs, "SpringArmComponent",
-            [](const ComponentWriteContext&, const SpringArmComponent& arm, ComponentPropertyTree& out) {
-                out.Properties["TargetLength"] = PropertyValue::FromFloat(arm.TargetLength);
-                out.Properties["MinLength"] = PropertyValue::FromFloat(arm.MinLength);
-                out.Properties["ProbeRadius"] = PropertyValue::FromFloat(arm.ProbeRadius);
-                out.Properties["TargetOffset"] = PropertyValue::FromVec3(arm.TargetOffset);
-                out.Properties["SocketOffset"] = PropertyValue::FromVec3(arm.SocketOffset);
-                out.Properties["PositionLagSpeed"] = PropertyValue::FromFloat(arm.PositionLagSpeed);
-                out.Properties["RotationLagSpeed"] = PropertyValue::FromFloat(arm.RotationLagSpeed);
-                out.Properties["CollisionLayerMask"] = PropertyValue::FromUInt64(arm.CollisionLayerMask);
-                out.Properties["DoCollisionTest"] = PropertyValue::FromBool(arm.DoCollisionTest);
-                out.Properties["UsePawnControlRotation"] = PropertyValue::FromBool(arm.UsePawnControlRotation);
-                out.Properties["InheritPitch"] = PropertyValue::FromBool(arm.InheritPitch);
-                out.Properties["InheritYaw"] = PropertyValue::FromBool(arm.InheritYaw);
-                out.Properties["InheritRoll"] = PropertyValue::FromBool(arm.InheritRoll);
-                out.Properties["ExtendRate"] = PropertyValue::FromFloat(arm.ExtendRate);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, SpringArmComponent& arm) {
-                if (const auto* p = FindProp(tree, "TargetLength")) { arm.TargetLength = std::max(0.0f, p->AsFloat(arm.TargetLength)); arm.EffectiveLength = arm.TargetLength; }
-                if (const auto* p = FindProp(tree, "MinLength")) arm.MinLength = std::max(0.0f, p->AsFloat(arm.MinLength));
-                if (const auto* p = FindProp(tree, "ProbeRadius")) arm.ProbeRadius = std::clamp(p->AsFloat(arm.ProbeRadius), 0.01f, 50.0f);
-                if (const auto* p = FindProp(tree, "TargetOffset")) arm.TargetOffset = p->AsVec3(arm.TargetOffset);
-                if (const auto* p = FindProp(tree, "SocketOffset")) arm.SocketOffset = p->AsVec3(arm.SocketOffset);
-                if (const auto* p = FindProp(tree, "PositionLagSpeed")) arm.PositionLagSpeed = std::max(0.0f, p->AsFloat(arm.PositionLagSpeed));
-                if (const auto* p = FindProp(tree, "RotationLagSpeed")) arm.RotationLagSpeed = std::max(0.0f, p->AsFloat(arm.RotationLagSpeed));
-                if (const auto* p = FindProp(tree, "CollisionLayerMask")) arm.CollisionLayerMask = static_cast<uint32_t>(p->AsUInt64(arm.CollisionLayerMask));
-                if (const auto* p = FindProp(tree, "DoCollisionTest")) arm.DoCollisionTest = p->AsBool(arm.DoCollisionTest);
-                if (const auto* p = FindProp(tree, "UsePawnControlRotation")) arm.UsePawnControlRotation = p->AsBool(arm.UsePawnControlRotation);
-                if (const auto* p = FindProp(tree, "InheritPitch")) arm.InheritPitch = p->AsBool(arm.InheritPitch);
-                if (const auto* p = FindProp(tree, "InheritYaw")) arm.InheritYaw = p->AsBool(arm.InheritYaw);
-                if (const auto* p = FindProp(tree, "InheritRoll")) arm.InheritRoll = p->AsBool(arm.InheritRoll);
-                if (const auto* p = FindProp(tree, "ExtendRate")) arm.ExtendRate = std::max(0.0f, p->AsFloat(arm.ExtendRate));
-            },
-            [](const SpringArmComponent& arm, std::ostream& out) { detail::WriteSpringArmComponent(out, arm); },
-            [](const std::string& trimmed, SpringArmComponent& arm) { detail::ReadSpringArmComponentLine(trimmed, arm); },
-            [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<SpringArmComponent>(ctx.SrcEntity);
+        // 8. RectLightComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "RectLightComponent";
+            desc.DisplayName = "Rect Light";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<RectLightComponent, &RectLightComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<RectLightComponent, &RectLightComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Rectangle", "Disk" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string { return static_cast<AreaLightShape>(v) == AreaLightShape::Disk ? "Disk" : "Rectangle"; },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>((s == "Disk" || s == "1") ? AreaLightShape::Disk : AreaLightShape::Rectangle);
+                            return true;
+                        }),
+                MakeProperty<RectLightComponent, &RectLightComponent::ShadowPolicy>("ShadowPolicy", PropertyType::Int32),
+                MakeProperty<RectLightComponent, &RectLightComponent::Color>("Color", PropertyType::Color3),
+                MakeProperty<RectLightComponent, &RectLightComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 1000.0f, 0.1f),
+                MakeProperty<RectLightComponent, &RectLightComponent::Width>("Width", PropertyType::Float)
+                    .WithRange(0.01f, 200.0f, 0.05f),
+                MakeProperty<RectLightComponent, &RectLightComponent::Height>("Height", PropertyType::Float)
+                    .WithRange(0.01f, 200.0f, 0.05f),
+                MakeProperty<RectLightComponent, &RectLightComponent::Range>("Range", PropertyType::Float)
+                    .WithRange(0.0f, 500.0f, 0.25f),
+                MakeProperty<RectLightComponent, &RectLightComponent::TwoSided>("TwoSided", PropertyType::Bool)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<RectLightComponent*>(component);
+                c.ShadowPolicy = AreaLightShadowPolicy::UnshadowedAnalyticLTC;
+                c.Intensity = std::isfinite(c.Intensity) ? std::max(0.0f, c.Intensity) : 10.0f;
+                c.Width = std::isfinite(c.Width) ? std::max(0.01f, c.Width) : 2.0f;
+                c.Height = std::isfinite(c.Height) ? std::max(0.01f, c.Height) : 1.0f;
+                c.Range = std::isfinite(c.Range) ? std::max(0.0f, c.Range) : 20.0f;
+            };
+            RegisterReflectedCodec<RectLightComponent>(codecs, std::move(desc));
+        }
+
+        // 9. VolumetricFogComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "VolumetricFogComponent";
+            desc.DisplayName = "Volumetric Fog";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::Density>("Density", PropertyType::Float)
+                    .WithRange(0.0f, 2.0f, 0.001f),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::HeightFalloff>("HeightFalloff", PropertyType::Float)
+                    .WithRange(0.0f, 2.0f, 0.005f),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::ScatteringAsymmetry>("ScatteringAsymmetry", PropertyType::Float)
+                    .WithRange(-0.95f, 0.95f, 0.01f),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::Color>("Color", PropertyType::Color3),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::MaxDistance>("MaxDistance", PropertyType::Float)
+                    .WithRange(1.0f, 2000.0f, 1.0f),
+                MakeProperty<VolumetricFogComponent, &VolumetricFogComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<VolumetricFogComponent*>(component);
+                c.Density = std::isfinite(c.Density) ? std::max(0.0f, c.Density) : 0.02f;
+                c.HeightFalloff = std::isfinite(c.HeightFalloff) ? std::max(0.0f, c.HeightFalloff) : 0.1f;
+                c.ScatteringAsymmetry = std::isfinite(c.ScatteringAsymmetry) ? std::clamp(c.ScatteringAsymmetry, -0.95f, 0.95f) : 0.7f;
+                if (std::isfinite(c.Color.x) && std::isfinite(c.Color.y) && std::isfinite(c.Color.z)) {
+                    c.Color = glm::clamp(c.Color, glm::vec3(0.0f), glm::vec3(1.0f));
+                } else {
+                    c.Color = glm::vec3(0.8f, 0.85f, 0.9f);
+                }
+                if (!std::isfinite(c.MaxDistance)) c.MaxDistance = 100.0f;
+                c.Intensity = std::isfinite(c.Intensity) ? std::max(0.0f, c.Intensity) : 1.0f;
+            };
+            RegisterReflectedCodec<VolumetricFogComponent>(codecs, std::move(desc));
+        }
+
+        // 10. DDGIProbeGridComponent (Tier 1 Pure Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "DDGIProbeGridComponent";
+            desc.DisplayName = "DDGI Probe Grid";
+            desc.Category = "Lighting";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::GridDimensions>("GridDimensions", PropertyType::IVec3),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::GridSpacing>("GridSpacing", PropertyType::Vec3),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::GridOrigin>("GridOrigin", PropertyType::Vec3),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::EnergyMultiplier>("EnergyMultiplier", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::RaysPerProbe>("RaysPerProbe", PropertyType::Int32)
+                    .WithRange(16.0f, 1024.0f, 16.0f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::UpdateFraction>("UpdateFraction", PropertyType::Float)
+                    .WithRange(0.01f, 1.0f, 0.01f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::MaxProbesPerFrame>("MaxProbesPerFrame", PropertyType::Int32)
+                    .WithRange(1.0f, 512.0f, 1.0f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::Hysteresis>("Hysteresis", PropertyType::Float)
+                    .WithRange(0.0f, 0.99f, 0.01f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::ViewBias>("ViewBias", PropertyType::Float)
+                    .WithRange(0.0f, 2.0f, 0.01f),
+                MakeProperty<DDGIProbeGridComponent, &DDGIProbeGridComponent::NormalBias>("NormalBias", PropertyType::Float)
+                    .WithRange(0.0f, 2.0f, 0.01f)
+            };
+            RegisterReflectedCodec<DDGIProbeGridComponent>(codecs, std::move(desc));
+        }
+
+        // 11. SkyboxComponent (Tier 1 Pure Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "SkyboxComponent";
+            desc.DisplayName = "Skybox";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<SkyboxComponent, &SkyboxComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::EnvironmentLighting>("EnvironmentLighting", PropertyType::Bool),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::Type>("SkyboxType", PropertyType::Int32)
+                    .WithRange(0.0f, 1.0f, 1.0f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::HDRPath>("HDRPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Texture"),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::Intensity>("Intensity", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::Exposure>("Exposure", PropertyType::Float)
+                    .WithRange(0.01f, 16.0f, 0.05f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::EnvironmentRotation>("EnvironmentRotation", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::ZenithColor>("ZenithColor", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::HorizonColor>("HorizonColor", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::GroundColor>("GroundColor", PropertyType::Color3),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::SunSize>("SunSize", PropertyType::Float)
+                    .WithRange(0.001f, 0.5f, 0.001f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::SunGlow>("SunGlow", PropertyType::Float)
+                    .WithRange(0.0f, 2.0f, 0.01f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::Turbidity>("Turbidity", PropertyType::Float)
+                    .WithRange(0.1f, 10.0f, 0.05f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::SyncWithSun>("SyncWithSun", PropertyType::Bool),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::CustomAzimuth>("CustomAzimuth", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::CustomElevation>("CustomElevation", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(-90.0f, 90.0f, 0.5f),
+                MakeProperty<SkyboxComponent, &SkyboxComponent::HemisphereAmbient>("HemisphereAmbient", PropertyType::Bool)
+            };
+            RegisterReflectedCodec<SkyboxComponent>(codecs, std::move(desc));
+        }
+
+        // 12. CameraComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "CameraComponent";
+            desc.DisplayName = "Camera";
+            desc.Category = "Camera";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<CameraComponent, &CameraComponent::Projection>("Projection", PropertyType::Enum)
+                    .WithEnumNames({ "Perspective", "Orthographic" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            return static_cast<CameraProjectionType>(v) == CameraProjectionType::Orthographic ? "Orthographic" : "Perspective";
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>((s == "Orthographic" || s == "1")
+                                ? CameraProjectionType::Orthographic : CameraProjectionType::Perspective);
+                            return true;
+                        }),
+                MakeProperty<CameraComponent, &CameraComponent::Primary>("Primary", PropertyType::Bool),
+                MakeProperty<CameraComponent, &CameraComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<CameraComponent, &CameraComponent::FOV>("FOV", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(5.0f, 165.0f, 0.5f),
+                MakeProperty<CameraComponent, &CameraComponent::OrthoSize>("OrthoSize", PropertyType::Float)
+                    .WithRange(0.05f, 10000.0f, 0.1f),
+                MakeProperty<CameraComponent, &CameraComponent::NearClip>("NearClip", PropertyType::Float)
+                    .WithRange(0.001f, 100.0f, 0.01f),
+                MakeProperty<CameraComponent, &CameraComponent::FarClip>("FarClip", PropertyType::Float)
+                    .WithRange(0.1f, 100000.0f, 1.0f),
+                MakeProperty<CameraComponent, &CameraComponent::AspectMode>("AspectMode", PropertyType::Enum)
+                    .WithEnumNames({ "MatchViewport", "FixedAspect" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            return static_cast<CameraAspectMode>(v) == CameraAspectMode::FixedAspect ? "FixedAspect" : "MatchViewport";
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>((s == "FixedAspect" || s == "1")
+                                ? CameraAspectMode::FixedAspect : CameraAspectMode::MatchViewport);
+                            return true;
+                        }),
+                MakeProperty<CameraComponent, &CameraComponent::FixedAspectRatio>("FixedAspectRatio", PropertyType::Float)
+                    .WithRange(0.05f, 20.0f, 0.01f),
+                MakeProperty<CameraComponent, &CameraComponent::CullingMask>("CullingMask", PropertyType::Bitmask),
+                MakeProperty<CameraComponent, &CameraComponent::ViewportRect>("ViewportRect", PropertyType::Vec4),
+                MakeProperty<CameraComponent, &CameraComponent::ClearMode>("ClearMode", PropertyType::Enum)
+                    .WithEnumNames({ "ClearColorAndDepth", "ClearDepthOnly", "DontClear" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            switch (static_cast<CameraClearMode>(v)) {
+                                case CameraClearMode::ClearDepthOnly: return "ClearDepthOnly";
+                                case CameraClearMode::DontClear:      return "DontClear";
+                                default:                              return "ClearColorAndDepth";
+                            }
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "ClearDepthOnly" || s == "1") out = static_cast<uint64_t>(CameraClearMode::ClearDepthOnly);
+                            else if (s == "DontClear" || s == "2") out = static_cast<uint64_t>(CameraClearMode::DontClear);
+                            else out = static_cast<uint64_t>(CameraClearMode::ClearColorAndDepth);
+                            return true;
+                        }),
+                MakeProperty<CameraComponent, &CameraComponent::TargetTextureId>("TargetTextureId", PropertyType::String),
+                MakeProperty<CameraComponent, &CameraComponent::TargetTextureWidth>("TargetTextureWidth", PropertyType::UInt32)
+                    .WithRange(16.0f, 4096.0f, 16.0f),
+                MakeProperty<CameraComponent, &CameraComponent::TargetTextureHeight>("TargetTextureHeight", PropertyType::UInt32)
+                    .WithRange(16.0f, 4096.0f, 16.0f),
+                MakeProperty<CameraComponent, &CameraComponent::BlendTime>("BlendTime", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<CameraComponent, &CameraComponent::BlendCurve>("BlendCurve", PropertyType::Enum)
+                    .WithEnumNames({ "Linear", "SmoothStep", "EaseInOut" })
+                    .WithEnumCodec(
+                        [](uint64_t v) -> std::string {
+                            switch (static_cast<CameraBlendCurve>(v)) {
+                                case CameraBlendCurve::Linear:    return "Linear";
+                                case CameraBlendCurve::EaseInOut: return "EaseInOut";
+                                default:                          return "SmoothStep";
+                            }
+                        },
+                        [](std::string_view s, uint64_t& out) -> bool {
+                            if (s == "Linear" || s == "0") out = static_cast<uint64_t>(CameraBlendCurve::Linear);
+                            else if (s == "EaseInOut" || s == "2") out = static_cast<uint64_t>(CameraBlendCurve::EaseInOut);
+                            else out = static_cast<uint64_t>(CameraBlendCurve::SmoothStep);
+                            return true;
+                        }),
+                MakeProperty<CameraComponent, &CameraComponent::OverridePostProcess>("OverridePostProcess", PropertyType::Bool),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideExposure>(
+                    "PostProcess.OverrideExposure", PropertyType::Bool).WithYamlKey("OverrideExposure").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::Exposure>(
+                    "PostProcess.Exposure", PropertyType::Float).WithYamlKey("Exposure").WithCategory("PostProcess").WithRange(0.01f, 32.0f, 0.05f),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideToneMappingMode>(
+                    "PostProcess.OverrideToneMappingMode", PropertyType::Bool).WithYamlKey("OverrideToneMappingMode").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::ToneMappingMode>(
+                    "PostProcess.ToneMappingMode", PropertyType::Int32).WithYamlKey("ToneMappingMode").WithCategory("PostProcess").WithRange(0.0f, 3.0f, 1.0f),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideBloomIntensity>(
+                    "PostProcess.OverrideBloomIntensity", PropertyType::Bool).WithYamlKey("OverrideBloomIntensity").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::BloomIntensity>(
+                    "PostProcess.BloomIntensity", PropertyType::Float).WithYamlKey("BloomIntensity").WithCategory("PostProcess").WithRange(0.0f, 10.0f, 0.05f),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideBloomThreshold>(
+                    "PostProcess.OverrideBloomThreshold", PropertyType::Bool).WithYamlKey("OverrideBloomThreshold").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::BloomThreshold>(
+                    "PostProcess.BloomThreshold", PropertyType::Float).WithYamlKey("BloomThreshold").WithCategory("PostProcess").WithRange(0.0f, 32.0f, 0.05f),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideBloomTint>(
+                    "PostProcess.OverrideBloomTint", PropertyType::Bool).WithYamlKey("OverrideBloomTint").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::BloomTint>(
+                    "PostProcess.BloomTint", PropertyType::Color3).WithYamlKey("BloomTint").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideGamma>(
+                    "PostProcess.OverrideGamma", PropertyType::Bool).WithYamlKey("OverrideGamma").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::Gamma>(
+                    "PostProcess.Gamma", PropertyType::Float).WithYamlKey("Gamma").WithCategory("PostProcess").WithRange(0.5f, 4.0f, 0.05f),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::OverrideWhitePoint>(
+                    "PostProcess.OverrideWhitePoint", PropertyType::Bool).WithYamlKey("OverrideWhitePoint").WithCategory("PostProcess"),
+                MakeSubProperty<CameraComponent, &CameraComponent::PostProcess, &CameraPostProcessOverrides::WhitePoint>(
+                    "PostProcess.WhitePoint", PropertyType::Float).WithYamlKey("WhitePoint").WithCategory("PostProcess").WithRange(0.1f, 64.0f, 0.1f)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<CameraComponent*>(component);
+                c.TargetTextureWidth = std::max<uint32_t>(16u, c.TargetTextureWidth);
+                c.TargetTextureHeight = std::max<uint32_t>(16u, c.TargetTextureHeight);
+                c.BlendTime = std::max(0.0f, c.BlendTime);
+            };
+            RegisterReflectedCodec<CameraComponent>(codecs, std::move(desc));
+        }
+
+        // 13. SpringArmComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "SpringArmComponent";
+            desc.DisplayName = "Spring Arm";
+            desc.Category = "Camera";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<SpringArmComponent, &SpringArmComponent::TargetLength>("TargetLength", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::MinLength>("MinLength", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::ProbeRadius>("ProbeRadius", PropertyType::Float)
+                    .WithRange(0.01f, 50.0f, 0.01f),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::TargetOffset>("TargetOffset", PropertyType::Vec3),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::SocketOffset>("SocketOffset", PropertyType::Vec3),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::PositionLagSpeed>("PositionLagSpeed", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.5f),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::RotationLagSpeed>("RotationLagSpeed", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.5f),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::CollisionLayerMask>("CollisionLayerMask", PropertyType::Bitmask),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::DoCollisionTest>("DoCollisionTest", PropertyType::Bool),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::UsePawnControlRotation>("UsePawnControlRotation", PropertyType::Bool),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::InheritPitch>("InheritPitch", PropertyType::Bool),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::InheritYaw>("InheritYaw", PropertyType::Bool),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::InheritRoll>("InheritRoll", PropertyType::Bool),
+                MakeProperty<SpringArmComponent, &SpringArmComponent::ExtendRate>("ExtendRate", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.1f)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& arm = *static_cast<SpringArmComponent*>(component);
+                arm.TargetLength = std::max(0.0f, arm.TargetLength);
+                arm.EffectiveLength = arm.TargetLength;
+                arm.MinLength = std::max(0.0f, arm.MinLength);
+                arm.ProbeRadius = std::clamp(arm.ProbeRadius, 0.01f, 50.0f);
+                arm.PositionLagSpeed = std::max(0.0f, arm.PositionLagSpeed);
+                arm.RotationLagSpeed = std::max(0.0f, arm.RotationLagSpeed);
+                arm.ExtendRate = std::max(0.0f, arm.ExtendRate);
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<SpringArmComponent*>(dstComponent);
                 copy.EffectiveLength = copy.TargetLength;
                 copy.SmoothedWorldOrigin = glm::vec3(0.0f);
                 copy.SmoothedWorldRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
                 copy.HasSmoothedState = false;
-                ctx.DstRegistry.emplace_or_replace<SpringArmComponent>(ctx.DstEntity, copy);
-            });
+            };
+            RegisterReflectedCodec<SpringArmComponent>(codecs, std::move(desc));
+        }
 
-        // 14. CameraFollowComponent
-        RegisterSimpleTreeCodec<CameraFollowComponent>(
-            codecs, "CameraFollowComponent",
-            [](const ComponentWriteContext&, const CameraFollowComponent& f, ComponentPropertyTree& out) {
-                out.Properties["FollowTarget"] = PropertyValue::FromUInt64(static_cast<u64>(f.FollowTarget));
-                out.Properties["LookAtTarget"] = PropertyValue::FromUInt64(static_cast<u64>(f.LookAtTarget));
-                out.Properties["Offset"] = PropertyValue::FromVec3(f.Offset);
-                out.Properties["LookAtOffset"] = PropertyValue::FromVec3(f.LookAtOffset);
-                out.Properties["DeadzoneExtents"] = PropertyValue::FromVec3(f.DeadzoneExtents);
-                out.Properties["FollowDamping"] = PropertyValue::FromFloat(f.FollowDamping);
-                out.Properties["LookAtDamping"] = PropertyValue::FromFloat(f.LookAtDamping);
-                out.Properties["OffsetInTargetSpace"] = PropertyValue::FromBool(f.OffsetInTargetSpace);
-            },
-            [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, CameraFollowComponent& f) {
-                if (const auto* p = FindProp(tree, "FollowTarget")) {
-                    f.FollowTarget = UUID(p->AsUInt64(0));
-                    RemapOptionalUUID(f.FollowTarget, ctx.EntityUUIDMap, ctx.Registry);
-                }
-                if (const auto* p = FindProp(tree, "LookAtTarget")) {
-                    f.LookAtTarget = UUID(p->AsUInt64(0));
-                    RemapOptionalUUID(f.LookAtTarget, ctx.EntityUUIDMap, ctx.Registry);
-                }
-                if (const auto* p = FindProp(tree, "Offset")) f.Offset = p->AsVec3(f.Offset);
-                if (const auto* p = FindProp(tree, "LookAtOffset")) f.LookAtOffset = p->AsVec3(f.LookAtOffset);
-                if (const auto* p = FindProp(tree, "DeadzoneExtents")) f.DeadzoneExtents = p->AsVec3(f.DeadzoneExtents);
-                if (const auto* p = FindProp(tree, "FollowDamping")) f.FollowDamping = std::max(0.0f, p->AsFloat(f.FollowDamping));
-                if (const auto* p = FindProp(tree, "LookAtDamping")) f.LookAtDamping = std::max(0.0f, p->AsFloat(f.LookAtDamping));
-                if (const auto* p = FindProp(tree, "OffsetInTargetSpace")) f.OffsetInTargetSpace = p->AsBool(f.OffsetInTargetSpace);
-            },
-            [](const CameraFollowComponent& f, std::ostream& out) { detail::WriteCameraFollowComponent(out, f); },
-            [](const std::string& trimmed, CameraFollowComponent& f) { detail::ReadCameraFollowComponentLine(trimmed, f); },
-            [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<CameraFollowComponent>(ctx.SrcEntity);
-                RemapEntityUUID(copy.FollowTarget, ctx);
-                RemapEntityUUID(copy.LookAtTarget, ctx);
+        // 14. CameraFollowComponent (Tier 2 Hooked Reflected with EntityRef FollowTarget & LookAtTarget)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "CameraFollowComponent";
+            desc.DisplayName = "Camera Follow";
+            desc.Category = "Camera";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::FollowTarget>("FollowTarget", PropertyType::EntityUUID,
+                    kDefaultPropertyFlags | PropertyFlags::EntityRef),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::LookAtTarget>("LookAtTarget", PropertyType::EntityUUID,
+                    kDefaultPropertyFlags | PropertyFlags::EntityRef),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::Offset>("Offset", PropertyType::Vec3),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::LookAtOffset>("LookAtOffset", PropertyType::Vec3),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::DeadzoneExtents>("DeadzoneExtents", PropertyType::Vec3),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::FollowDamping>("FollowDamping", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.25f),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::LookAtDamping>("LookAtDamping", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.25f),
+                MakeProperty<CameraFollowComponent, &CameraFollowComponent::OffsetInTargetSpace>("OffsetInTargetSpace", PropertyType::Bool)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& f = *static_cast<CameraFollowComponent*>(component);
+                f.FollowDamping = std::max(0.0f, f.FollowDamping);
+                f.LookAtDamping = std::max(0.0f, f.LookAtDamping);
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<CameraFollowComponent*>(dstComponent);
                 copy.CurrentFocusPoint = glm::vec3(0.0f);
                 copy.HasFocusState = false;
-                ctx.DstRegistry.emplace_or_replace<CameraFollowComponent>(ctx.DstEntity, copy);
-            });
+            };
+            RegisterReflectedCodec<CameraFollowComponent>(codecs, std::move(desc));
+        }
 
-        // 15. CameraShakeComponent
-        RegisterSimpleTreeCodec<CameraShakeComponent>(
-            codecs, "CameraShakeComponent",
-            [](const ComponentWriteContext&, const CameraShakeComponent& s, ComponentPropertyTree& out) {
-                out.Properties["Trauma"] = PropertyValue::FromFloat(s.Trauma);
-                out.Properties["DecayRate"] = PropertyValue::FromFloat(s.DecayRate);
-                out.Properties["Frequency"] = PropertyValue::FromFloat(s.Frequency);
-                out.Properties["MaxTranslation"] = PropertyValue::FromFloat(s.MaxTranslation);
-                out.Properties["MaxRotationDeg"] = PropertyValue::FromFloat(s.MaxRotationDeg);
-                out.Properties["MaxFovDelta"] = PropertyValue::FromFloat(s.MaxFovDelta);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, CameraShakeComponent& s) {
-                if (const auto* p = FindProp(tree, "Trauma")) s.Trauma = std::clamp(p->AsFloat(s.Trauma), 0.0f, 1.0f);
-                if (const auto* p = FindProp(tree, "DecayRate")) s.DecayRate = std::max(0.0f, p->AsFloat(s.DecayRate));
-                if (const auto* p = FindProp(tree, "Frequency")) s.Frequency = std::max(0.1f, p->AsFloat(s.Frequency));
-                if (const auto* p = FindProp(tree, "MaxTranslation")) s.MaxTranslation = std::max(0.0f, p->AsFloat(s.MaxTranslation));
-                if (const auto* p = FindProp(tree, "MaxRotationDeg")) s.MaxRotationDeg = std::max(0.0f, p->AsFloat(s.MaxRotationDeg));
-                if (const auto* p = FindProp(tree, "MaxFovDelta")) s.MaxFovDelta = p->AsFloat(s.MaxFovDelta);
-            },
-            [](const CameraShakeComponent& s, std::ostream& out) { detail::WriteCameraShakeComponent(out, s); },
-            [](const std::string& trimmed, CameraShakeComponent& s) { detail::ReadCameraShakeComponentLine(trimmed, s); },
-            [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<CameraShakeComponent>(ctx.SrcEntity);
+        // 15. CameraShakeComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "CameraShakeComponent";
+            desc.DisplayName = "Camera Shake";
+            desc.Category = "Camera";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::Trauma>("Trauma", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::DecayRate>("DecayRate", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::Frequency>("Frequency", PropertyType::Float)
+                    .WithRange(0.1f, 100.0f, 0.5f),
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::MaxTranslation>("MaxTranslation", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::MaxRotationDeg>("MaxRotationDeg", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 45.0f, 0.25f),
+                MakeProperty<CameraShakeComponent, &CameraShakeComponent::MaxFovDelta>("MaxFovDelta", PropertyType::Float)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& s = *static_cast<CameraShakeComponent*>(component);
+                s.Trauma = std::clamp(s.Trauma, 0.0f, 1.0f);
+                s.DecayRate = std::max(0.0f, s.DecayRate);
+                s.Frequency = std::max(0.1f, s.Frequency);
+                s.MaxTranslation = std::max(0.0f, s.MaxTranslation);
+                s.MaxRotationDeg = std::max(0.0f, s.MaxRotationDeg);
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<CameraShakeComponent*>(dstComponent);
                 copy.Phase = 0.0f;
                 copy.CurrentOffset = glm::vec3(0.0f);
                 copy.CurrentRotationDeg = glm::vec3(0.0f);
                 copy.CurrentFovDelta = 0.0f;
-                ctx.DstRegistry.emplace_or_replace<CameraShakeComponent>(ctx.DstEntity, copy);
-            });
+            };
+            RegisterReflectedCodec<CameraShakeComponent>(codecs, std::move(desc));
+        }
 
         // 16. RigidBody3D
         {
@@ -1913,130 +1811,67 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 19. AudioListenerComponent
-        RegisterSimpleTreeCodec<AudioListenerComponent>(
-            codecs, "AudioListenerComponent",
-            [](const ComponentWriteContext&, const AudioListenerComponent& c, ComponentPropertyTree& out) {
-                out.Properties["Active"] = PropertyValue::FromBool(c.Active);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, AudioListenerComponent& c) {
-                if (const auto* p = FindProp(tree, "Active")) c.Active = p->AsBool(c.Active);
-            },
-            [](const AudioListenerComponent& c, std::ostream& out) {
-                out << "    AudioListenerComponent:\n      Active: " << (c.Active ? "true" : "false") << "\n";
-            },
-            [](const std::string& trimmed, AudioListenerComponent& c) {
-                if (trimmed.rfind("Active:", 0) == 0) c.Active = (CodecYaml::Trim(trimmed.substr(7)) == "true");
-            });
+        // 19. AudioListenerComponent (Tier 1 Pure Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "AudioListenerComponent";
+            desc.DisplayName = "Audio Listener";
+            desc.Category = "Audio";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<AudioListenerComponent, &AudioListenerComponent::Active>("Active", PropertyType::Bool)
+            };
+            RegisterReflectedCodec<AudioListenerComponent>(codecs, std::move(desc));
+        }
 
-        // 20. AudioSourceComponent
-        RegisterSimpleTreeCodec<AudioSourceComponent>(
-            codecs, "AudioSourceComponent",
-            [](const ComponentWriteContext&, const AudioSourceComponent& c, ComponentPropertyTree& out) {
-                out.Properties["AssetPath"] = PropertyValue::FromString(c.AssetPath);
-                out.Properties["Volume"] = PropertyValue::FromFloat(c.Volume);
-                out.Properties["Pitch"] = PropertyValue::FromFloat(c.Pitch);
-                out.Properties["Loop"] = PropertyValue::FromBool(c.Loop);
-                out.Properties["PlayOnAwake"] = PropertyValue::FromBool(c.PlayOnAwake);
-                out.Properties["Spatialized"] = PropertyValue::FromBool(c.Spatialized);
-                out.Properties["AttenuationModel"] = PropertyValue::FromInt(static_cast<int>(c.Attenuation));
-                out.Properties["MinDistance"] = PropertyValue::FromFloat(c.MinDistance);
-                out.Properties["MaxDistance"] = PropertyValue::FromFloat(c.MaxDistance);
-                out.Properties["RollOff"] = PropertyValue::FromFloat(c.RollOff);
-                out.Properties["InnerAngle"] = PropertyValue::FromFloat(c.InnerAngle);
-                out.Properties["OuterAngle"] = PropertyValue::FromFloat(c.OuterAngle);
-                out.Properties["OuterGain"] = PropertyValue::FromFloat(c.OuterGain);
-                out.Properties["DopplerFactor"] = PropertyValue::FromFloat(c.DopplerFactor);
-                out.Properties["OcclusionEnabled"] = PropertyValue::FromBool(c.OcclusionEnabled);
-                out.Properties["OcclusionGain"] = PropertyValue::FromFloat(c.OcclusionGain);
-                out.Properties["OcclusionSmoothing"] = PropertyValue::FromFloat(c.OcclusionSmoothing);
-                out.Properties["OcclusionLayerMask"] = PropertyValue::FromUInt64(c.OcclusionLayerMask);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, AudioSourceComponent& c) {
-                if (const auto* p = FindProp(tree, "AssetPath")) c.AssetPath = p->AsString();
-                if (const auto* p = FindProp(tree, "Volume")) c.Volume = p->AsFloat(c.Volume);
-                if (const auto* p = FindProp(tree, "Pitch")) c.Pitch = p->AsFloat(c.Pitch);
-                if (const auto* p = FindProp(tree, "Loop")) c.Loop = p->AsBool(c.Loop);
-                if (const auto* p = FindProp(tree, "PlayOnAwake")) c.PlayOnAwake = p->AsBool(c.PlayOnAwake);
-                if (const auto* p = FindProp(tree, "Spatialized")) c.Spatialized = p->AsBool(c.Spatialized);
-                if (const auto* p = FindProp(tree, "AttenuationModel")) c.Attenuation = static_cast<AttenuationModel>(p->AsInt(static_cast<int>(c.Attenuation)));
-                if (const auto* p = FindProp(tree, "MinDistance")) c.MinDistance = p->AsFloat(c.MinDistance);
-                if (const auto* p = FindProp(tree, "MaxDistance")) c.MaxDistance = p->AsFloat(c.MaxDistance);
-                if (const auto* p = FindProp(tree, "RollOff")) c.RollOff = p->AsFloat(c.RollOff);
-                if (const auto* p = FindProp(tree, "InnerAngle")) c.InnerAngle = p->AsFloat(c.InnerAngle);
-                if (const auto* p = FindProp(tree, "OuterAngle")) c.OuterAngle = p->AsFloat(c.OuterAngle);
-                if (const auto* p = FindProp(tree, "OuterGain")) c.OuterGain = p->AsFloat(c.OuterGain);
-                if (const auto* p = FindProp(tree, "DopplerFactor")) c.DopplerFactor = p->AsFloat(c.DopplerFactor);
-                if (const auto* p = FindProp(tree, "OcclusionEnabled")) c.OcclusionEnabled = p->AsBool(c.OcclusionEnabled);
-                if (const auto* p = FindProp(tree, "OcclusionGain")) c.OcclusionGain = p->AsFloat(c.OcclusionGain);
-                if (const auto* p = FindProp(tree, "OcclusionSmoothing")) c.OcclusionSmoothing = p->AsFloat(c.OcclusionSmoothing);
-                if (const auto* p = FindProp(tree, "OcclusionLayerMask")) c.OcclusionLayerMask = static_cast<uint32_t>(p->AsUInt64(c.OcclusionLayerMask));
-            },
-            [](const AudioSourceComponent& asc, std::ostream& out) {
-                out << "    AudioSourceComponent:\n";
-                out << "      AssetPath: " << asc.AssetPath << "\n";
-                out << "      Volume: " << asc.Volume << "\n";
-                out << "      Pitch: " << asc.Pitch << "\n";
-                out << "      Loop: " << (asc.Loop ? "true" : "false") << "\n";
-                out << "      PlayOnAwake: " << (asc.PlayOnAwake ? "true" : "false") << "\n";
-                out << "      Spatialized: " << (asc.Spatialized ? "true" : "false") << "\n";
-                out << "      AttenuationModel: " << static_cast<int>(asc.Attenuation) << "\n";
-                out << "      MinDistance: " << asc.MinDistance << "\n";
-                out << "      MaxDistance: " << asc.MaxDistance << "\n";
-                out << "      RollOff: " << asc.RollOff << "\n";
-                out << "      InnerAngle: " << asc.InnerAngle << "\n";
-                out << "      OuterAngle: " << asc.OuterAngle << "\n";
-                out << "      OuterGain: " << asc.OuterGain << "\n";
-                out << "      DopplerFactor: " << asc.DopplerFactor << "\n";
-                out << "      OcclusionEnabled: " << (asc.OcclusionEnabled ? "true" : "false") << "\n";
-                out << "      OcclusionGain: " << asc.OcclusionGain << "\n";
-                out << "      OcclusionSmoothing: " << asc.OcclusionSmoothing << "\n";
-                out << "      OcclusionLayerMask: " << asc.OcclusionLayerMask << "\n";
-            },
-            [](const std::string& trimmed, AudioSourceComponent& asc) {
-                try {
-                    if (trimmed.rfind("AssetPath:", 0) == 0) asc.AssetPath = CodecYaml::Trim(trimmed.substr(10));
-                    else if (trimmed.rfind("Volume:", 0) == 0) asc.Volume = std::stof(CodecYaml::Trim(trimmed.substr(7)));
-                    else if (trimmed.rfind("Pitch:", 0) == 0) asc.Pitch = std::stof(CodecYaml::Trim(trimmed.substr(6)));
-                    else if (trimmed.rfind("Loop:", 0) == 0) asc.Loop = (CodecYaml::Trim(trimmed.substr(5)) == "true");
-                    else if (trimmed.rfind("PlayOnAwake:", 0) == 0) asc.PlayOnAwake = (CodecYaml::Trim(trimmed.substr(12)) == "true");
-                    else if (trimmed.rfind("Spatialized:", 0) == 0) asc.Spatialized = (CodecYaml::Trim(trimmed.substr(12)) == "true");
-                    else if (trimmed.rfind("AttenuationModel:", 0) == 0) asc.Attenuation = static_cast<AttenuationModel>(std::stoi(CodecYaml::Trim(trimmed.substr(17))));
-                    else if (trimmed.rfind("MinDistance:", 0) == 0) asc.MinDistance = std::stof(CodecYaml::Trim(trimmed.substr(12)));
-                    else if (trimmed.rfind("MaxDistance:", 0) == 0) asc.MaxDistance = std::stof(CodecYaml::Trim(trimmed.substr(12)));
-                    else if (trimmed.rfind("RollOff:", 0) == 0) asc.RollOff = std::stof(CodecYaml::Trim(trimmed.substr(8)));
-                    else if (trimmed.rfind("InnerAngle:", 0) == 0) asc.InnerAngle = std::stof(CodecYaml::Trim(trimmed.substr(11)));
-                    else if (trimmed.rfind("OuterAngle:", 0) == 0) asc.OuterAngle = std::stof(CodecYaml::Trim(trimmed.substr(11)));
-                    else if (trimmed.rfind("OuterGain:", 0) == 0) asc.OuterGain = std::stof(CodecYaml::Trim(trimmed.substr(10)));
-                    else if (trimmed.rfind("DopplerFactor:", 0) == 0) asc.DopplerFactor = std::stof(CodecYaml::Trim(trimmed.substr(14)));
-                    else if (trimmed.rfind("OcclusionEnabled:", 0) == 0) asc.OcclusionEnabled = (CodecYaml::Trim(trimmed.substr(17)) == "true");
-                    else if (trimmed.rfind("OcclusionGain:", 0) == 0) asc.OcclusionGain = std::stof(CodecYaml::Trim(trimmed.substr(14)));
-                    else if (trimmed.rfind("OcclusionSmoothing:", 0) == 0) asc.OcclusionSmoothing = std::stof(CodecYaml::Trim(trimmed.substr(19)));
-                    else if (trimmed.rfind("OcclusionLayerMask:", 0) == 0) asc.OcclusionLayerMask = static_cast<uint32_t>(std::stoull(CodecYaml::Trim(trimmed.substr(19))));
-                } catch (...) {}
-            },
-            [](const ComponentCopyContext& ctx) {
-                const auto& srcAsc = ctx.SrcRegistry.get<AudioSourceComponent>(ctx.SrcEntity);
-                auto& dstAsc = ctx.DstRegistry.emplace_or_replace<AudioSourceComponent>(ctx.DstEntity);
-                dstAsc.AssetPath = srcAsc.AssetPath;
-                dstAsc.Volume = srcAsc.Volume;
-                dstAsc.Pitch = srcAsc.Pitch;
-                dstAsc.Loop = srcAsc.Loop;
-                dstAsc.PlayOnAwake = srcAsc.PlayOnAwake;
-                dstAsc.Spatialized = srcAsc.Spatialized;
-                dstAsc.Attenuation = srcAsc.Attenuation;
-                dstAsc.MinDistance = srcAsc.MinDistance;
-                dstAsc.MaxDistance = srcAsc.MaxDistance;
-                dstAsc.RollOff = srcAsc.RollOff;
-                dstAsc.InnerAngle = srcAsc.InnerAngle;
-                dstAsc.OuterAngle = srcAsc.OuterAngle;
-                dstAsc.OuterGain = srcAsc.OuterGain;
-                dstAsc.DopplerFactor = srcAsc.DopplerFactor;
-                dstAsc.OcclusionEnabled = srcAsc.OcclusionEnabled;
-                dstAsc.OcclusionGain = srcAsc.OcclusionGain;
-                dstAsc.OcclusionSmoothing = srcAsc.OcclusionSmoothing;
-                dstAsc.OcclusionLayerMask = srcAsc.OcclusionLayerMask;
-            });
+        // 20. AudioSourceComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "AudioSourceComponent";
+            desc.DisplayName = "Audio Source";
+            desc.Category = "Audio";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::AssetPath>("AssetPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Audio"),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::Volume>("Volume", PropertyType::Float)
+                    .WithRange(0.0f, 4.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::Pitch>("Pitch", PropertyType::Float)
+                    .WithRange(0.1f, 4.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::Loop>("Loop", PropertyType::Bool),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::PlayOnAwake>("PlayOnAwake", PropertyType::Bool),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::Spatialized>("Spatialized", PropertyType::Bool),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::Attenuation>("AttenuationModel", PropertyType::Int32)
+                    .WithRange(0.0f, 3.0f, 1.0f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::MinDistance>("MinDistance", PropertyType::Float)
+                    .WithRange(0.01f, 500.0f, 0.1f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::MaxDistance>("MaxDistance", PropertyType::Float)
+                    .WithRange(0.1f, 5000.0f, 0.5f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::RollOff>("RollOff", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::InnerAngle>("InnerAngle", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 1.0f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OuterAngle>("OuterAngle", PropertyType::Float,
+                    kDefaultPropertyFlags | PropertyFlags::AngleDegrees).WithRange(0.0f, 360.0f, 1.0f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OuterGain>("OuterGain", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::DopplerFactor>("DopplerFactor", PropertyType::Float)
+                    .WithRange(0.0f, 5.0f, 0.05f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionEnabled>("OcclusionEnabled", PropertyType::Bool),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionGain>("OcclusionGain", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionSmoothing>("OcclusionSmoothing", PropertyType::Float)
+                    .WithRange(0.1f, 60.0f, 0.25f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionLayerMask>("OcclusionLayerMask", PropertyType::Bitmask)
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& dst = *static_cast<AudioSourceComponent*>(dstComponent);
+                dst.IsOccluded = false;
+                dst.CurrentOcclusionFactor = 1.0f;
+                dst.Source.reset();
+            };
+            RegisterReflectedCodec<AudioSourceComponent>(codecs, std::move(desc));
+        }
 
         // 21. SkeletalMeshComponent
         RegisterSimpleTreeCodec<SkeletalMeshComponent>(
