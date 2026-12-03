@@ -1,4 +1,5 @@
 #include <Kite/Scene.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
 #include <Kite/SceneSignificance.hpp>
@@ -911,6 +912,16 @@ namespace Kite {
     }
 
     static void PublishSimulationProfilerTelemetry(const Scene& scene, const PhysicsScene* ps) {
+        {
+            const auto& reg = scene.GetRegistry();
+            uint64_t ecsBytes = 0ull;
+            for (auto&& [id, pool] : reg.storage()) {
+                (void)id;
+                ecsBytes += static_cast<uint64_t>(pool.size()) * 64ull;
+            }
+            ecsBytes += static_cast<uint64_t>(scene.GetTransformHistoryCount()) * sizeof(glm::mat4) * 2ull;
+            MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::SceneECS, ecsBytes);
+        }
 #if KITE_ENABLE_PROFILER
         if (!ProfilerSession::IsEnabledFast()) {
             return;
@@ -929,6 +940,7 @@ namespace Kite {
         if (ps) {
             const auto& pt = ps->GetLastStepTelemetry();
             const auto& settings = ps->GetSettings();
+            const auto tempStats = ps->GetTempAllocatorStats();
             ProfilerPhysicsTelemetrySnapshot snap{};
             snap.LastUpdateErrorFlags = pt.LastUpdateErrorFlags;
             snap.TotalSteps = pt.TotalSteps;
@@ -942,12 +954,14 @@ namespace Kite {
             snap.BodyCapacity = settings.MaxBodies;
             snap.MaxBodyPairs = settings.MaxBodyPairs;
             snap.MaxContactConstraints = settings.MaxContactConstraints;
-            snap.ActiveBroadPhaseQueries = 0u;
+            snap.ActiveBroadPhaseQueries = ps->GetActiveBroadPhaseQueryCount();
+            snap.TempAllocatorCurrentBytes = tempStats.CurrentBytes;
+            snap.TempAllocatorPeakBytes = tempStats.PeakBytes;
+            snap.TempAllocatorMallocFallbackCount = tempStats.MallocFallbackCount;
             snap.Valid = true;
             prof.AttachPhysicsTelemetry(frameIdx, snap);
         }
 #else
-        (void)scene;
         (void)ps;
 #endif
     }

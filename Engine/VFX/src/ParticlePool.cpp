@@ -1,9 +1,165 @@
 #include <Kite/ParticlePool.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 
 namespace Kite {
 
     ParticlePool::ParticlePool(uint32_t capacity) {
         Allocate(capacity);
+    }
+
+    ParticlePool::~ParticlePool() {
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+            m_TrackedMemoryBytes = 0;
+        }
+    }
+
+    ParticlePool::ParticlePool(const ParticlePool& other)
+        : m_Capacity(other.m_Capacity),
+          m_ActiveCount(other.m_ActiveCount),
+          m_NextParticleUID(other.m_NextParticleUID),
+          m_TrackedMemoryBytes(0),
+          m_Positions(other.m_Positions),
+          m_Velocities(other.m_Velocities),
+          m_Accelerations(other.m_Accelerations),
+          m_Colors(other.m_Colors),
+          m_Sizes(other.m_Sizes),
+          m_Rotations(other.m_Rotations),
+          m_AngularVelocities(other.m_AngularVelocities),
+          m_Ages(other.m_Ages),
+          m_Lifetimes(other.m_Lifetimes),
+          m_UVOffsetScales(other.m_UVOffsetScales),
+          m_UVSubFrames(other.m_UVSubFrames),
+          m_StartColors(other.m_StartColors),
+          m_EndColors(other.m_EndColors),
+          m_ColorMultipliers(other.m_ColorMultipliers),
+          m_StartSizes(other.m_StartSizes),
+          m_EndSizes(other.m_EndSizes),
+          m_CustomFlags(other.m_CustomFlags),
+          m_ParticleUIDs(other.m_ParticleUIDs),
+          m_RandomFractions(other.m_RandomFractions),
+          m_CustomData(other.m_CustomData),
+          m_Scale3D(other.m_Scale3D),
+          m_Orientations3D(other.m_Orientations3D),
+          m_AngularVelocities3D(other.m_AngularVelocities3D),
+          m_Has3DTransforms(other.m_Has3DTransforms) {
+        m_TrackedMemoryBytes = GetMemoryUsageBytes();
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+        }
+    }
+
+    ParticlePool& ParticlePool::operator=(const ParticlePool& other) {
+        if (this == &other) return *this;
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+            m_TrackedMemoryBytes = 0;
+        }
+        m_Capacity = other.m_Capacity;
+        m_ActiveCount = other.m_ActiveCount;
+        m_NextParticleUID = other.m_NextParticleUID;
+        m_Positions = other.m_Positions;
+        m_Velocities = other.m_Velocities;
+        m_Accelerations = other.m_Accelerations;
+        m_Colors = other.m_Colors;
+        m_Sizes = other.m_Sizes;
+        m_Rotations = other.m_Rotations;
+        m_AngularVelocities = other.m_AngularVelocities;
+        m_Ages = other.m_Ages;
+        m_Lifetimes = other.m_Lifetimes;
+        m_UVOffsetScales = other.m_UVOffsetScales;
+        m_UVSubFrames = other.m_UVSubFrames;
+        m_StartColors = other.m_StartColors;
+        m_EndColors = other.m_EndColors;
+        m_ColorMultipliers = other.m_ColorMultipliers;
+        m_StartSizes = other.m_StartSizes;
+        m_EndSizes = other.m_EndSizes;
+        m_CustomFlags = other.m_CustomFlags;
+        m_ParticleUIDs = other.m_ParticleUIDs;
+        m_RandomFractions = other.m_RandomFractions;
+        m_CustomData = other.m_CustomData;
+        m_Scale3D = other.m_Scale3D;
+        m_Orientations3D = other.m_Orientations3D;
+        m_AngularVelocities3D = other.m_AngularVelocities3D;
+        m_Has3DTransforms = other.m_Has3DTransforms;
+        m_TrackedMemoryBytes = GetMemoryUsageBytes();
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+        }
+        return *this;
+    }
+
+    ParticlePool::ParticlePool(ParticlePool&& other) noexcept
+        : m_Capacity(other.m_Capacity),
+          m_ActiveCount(other.m_ActiveCount),
+          m_NextParticleUID(other.m_NextParticleUID),
+          m_TrackedMemoryBytes(other.m_TrackedMemoryBytes),
+          m_Positions(std::move(other.m_Positions)),
+          m_Velocities(std::move(other.m_Velocities)),
+          m_Accelerations(std::move(other.m_Accelerations)),
+          m_Colors(std::move(other.m_Colors)),
+          m_Sizes(std::move(other.m_Sizes)),
+          m_Rotations(std::move(other.m_Rotations)),
+          m_AngularVelocities(std::move(other.m_AngularVelocities)),
+          m_Ages(std::move(other.m_Ages)),
+          m_Lifetimes(std::move(other.m_Lifetimes)),
+          m_UVOffsetScales(std::move(other.m_UVOffsetScales)),
+          m_UVSubFrames(std::move(other.m_UVSubFrames)),
+          m_StartColors(std::move(other.m_StartColors)),
+          m_EndColors(std::move(other.m_EndColors)),
+          m_ColorMultipliers(std::move(other.m_ColorMultipliers)),
+          m_StartSizes(std::move(other.m_StartSizes)),
+          m_EndSizes(std::move(other.m_EndSizes)),
+          m_CustomFlags(std::move(other.m_CustomFlags)),
+          m_ParticleUIDs(std::move(other.m_ParticleUIDs)),
+          m_RandomFractions(std::move(other.m_RandomFractions)),
+          m_CustomData(std::move(other.m_CustomData)),
+          m_Scale3D(std::move(other.m_Scale3D)),
+          m_Orientations3D(std::move(other.m_Orientations3D)),
+          m_AngularVelocities3D(std::move(other.m_AngularVelocities3D)),
+          m_Has3DTransforms(std::move(other.m_Has3DTransforms)) {
+        other.m_TrackedMemoryBytes = 0;
+        other.m_Capacity = 0;
+        other.m_ActiveCount = 0;
+    }
+
+    ParticlePool& ParticlePool::operator=(ParticlePool&& other) noexcept {
+        if (this == &other) return *this;
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+        }
+        m_Capacity = other.m_Capacity;
+        m_ActiveCount = other.m_ActiveCount;
+        m_NextParticleUID = other.m_NextParticleUID;
+        m_TrackedMemoryBytes = other.m_TrackedMemoryBytes;
+        m_Positions = std::move(other.m_Positions);
+        m_Velocities = std::move(other.m_Velocities);
+        m_Accelerations = std::move(other.m_Accelerations);
+        m_Colors = std::move(other.m_Colors);
+        m_Sizes = std::move(other.m_Sizes);
+        m_Rotations = std::move(other.m_Rotations);
+        m_AngularVelocities = std::move(other.m_AngularVelocities);
+        m_Ages = std::move(other.m_Ages);
+        m_Lifetimes = std::move(other.m_Lifetimes);
+        m_UVOffsetScales = std::move(other.m_UVOffsetScales);
+        m_UVSubFrames = std::move(other.m_UVSubFrames);
+        m_StartColors = std::move(other.m_StartColors);
+        m_EndColors = std::move(other.m_EndColors);
+        m_ColorMultipliers = std::move(other.m_ColorMultipliers);
+        m_StartSizes = std::move(other.m_StartSizes);
+        m_EndSizes = std::move(other.m_EndSizes);
+        m_CustomFlags = std::move(other.m_CustomFlags);
+        m_ParticleUIDs = std::move(other.m_ParticleUIDs);
+        m_RandomFractions = std::move(other.m_RandomFractions);
+        m_CustomData = std::move(other.m_CustomData);
+        m_Scale3D = std::move(other.m_Scale3D);
+        m_Orientations3D = std::move(other.m_Orientations3D);
+        m_AngularVelocities3D = std::move(other.m_AngularVelocities3D);
+        m_Has3DTransforms = std::move(other.m_Has3DTransforms);
+        other.m_TrackedMemoryBytes = 0;
+        other.m_Capacity = 0;
+        other.m_ActiveCount = 0;
+        return *this;
     }
 
     void ParticlePool::Allocate(uint32_t capacity) {
@@ -35,6 +191,18 @@ namespace Kite {
         m_Orientations3D.resize(capacity, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         m_AngularVelocities3D.resize(capacity, glm::vec3(0.0f));
         m_Has3DTransforms.resize(capacity, 0u);
+
+        const uint64_t newBytes = GetMemoryUsageBytes();
+        if (newBytes != m_TrackedMemoryBytes) {
+            auto& memReg = MemoryTelemetryRegistry::Get();
+            if (m_TrackedMemoryBytes > 0) {
+                memReg.RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+            }
+            if (newBytes > 0) {
+                memReg.RecordAlloc(MemoryDomain::VFXPools, newBytes);
+            }
+            m_TrackedMemoryBytes = newBytes;
+        }
     }
 
     void ParticlePool::Reset() {

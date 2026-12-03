@@ -199,6 +199,7 @@ namespace Kite::RHI {
         nri::Descriptor* m_SRV = nullptr;
         nri::Descriptor* m_UAV = nullptr;
         bool m_OwnsMemory = false;
+        uint64_t m_AllocatedMemoryBytes = 0;
         void* m_MappedData = nullptr;
         uint64_t m_MappedOffset = 0;
         uint64_t m_MappedSize = 0;

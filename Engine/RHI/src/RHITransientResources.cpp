@@ -1,6 +1,7 @@
 #include <Kite/RHI/RHITransientResources.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 
 namespace Kite::RHI {
     RHITransientView MakeTransientView(const RHITexture& texture) {
@@ -140,10 +141,23 @@ namespace Kite::RHI {
             if (ScopedRHIFault::Invoke("AllocateTransientMemory", [&] {
                 return core.AllocateMemory(*device.GetNRIDevice(), allocation, block.Native);
             }) != nri::Result::SUCCESS || !block.Native) return false;
+            const uint64_t allocSize = allocation.size;
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::RHI_MemoryBlocks, allocSize);
             auto* native = block.Native;
             auto lease = device.GetResources().Publish(RHIResourceKind::Memory, "Transient block", {native},
-                [core, native] { core.FreeMemory(native); });
-            if (!lease.IsLive()) { core.FreeMemory(block.Native); return false; }
+                [core, native, allocSize] {
+                    core.FreeMemory(native);
+                    if (allocSize > 0) {
+                        MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_MemoryBlocks, allocSize);
+                    }
+                });
+            if (!lease.IsLive()) {
+                core.FreeMemory(block.Native);
+                if (allocSize > 0) {
+                    MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_MemoryBlocks, allocSize);
+                }
+                return false;
+            }
             candidate->MemoryBlocks.push_back(std::move(lease));
             candidate->AllocatedBytes += allocation.size;
         }

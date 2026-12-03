@@ -27,11 +27,13 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/SceneLighting.hpp>
@@ -2566,6 +2568,17 @@ namespace Kite {
             m_LastPresentedPickHeight = height;
             m_LastPresentedPickDeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
             m_HasLastPresentedPickWorld = true;
+        }
+        if (!captureActive && !planarActive && view.Kind == RenderViewKind::Main) {
+            auto& memReg = MemoryTelemetryRegistry::Get();
+            const RHI::RHIVideoMemoryInfo vram = RHI::RHIMemoryManager::QueryVRAMInfo(RHI::RHIMemoryLocation::Device);
+            memReg.SetVRAMInfo(vram.UsageBytes, vram.BudgetBytes, vram.BudgetBytes > 0ull);
+            const auto transientDiag = GetTransientDiagnostics();
+            memReg.SetGauge(MemoryDomain::RHITransientUnaliased, transientDiag.NativeRequestedBytes);
+            memReg.SetGauge(MemoryDomain::RHITransientAliased, transientDiag.AllocatedBackingBytes);
+            if (m_GeometryArena) {
+                memReg.SetGauge(MemoryDomain::UnifiedGeometryArena, m_GeometryArena->GetStats().CapacityBytes);
+            }
         }
         if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];

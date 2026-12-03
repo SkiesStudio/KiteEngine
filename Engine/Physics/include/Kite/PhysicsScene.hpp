@@ -34,6 +34,8 @@ namespace Kite {
 
     using BodyID = JPH::BodyID;
 
+    class TrackedTempAllocator;
+
     struct PhysicsSettings {
         u32 MaxBodies = 10240;
         u32 NumBodyMutexes = 0;
@@ -65,6 +67,13 @@ namespace Kite {
         f32 LastStepTimeMs = 0.0f;
         u32 LastActiveBodies = 0;
         u32 LastTotalBodies = 0;
+    };
+
+    struct PhysicsTempAllocatorStats {
+        u64 CurrentBytes = 0;
+        u64 PeakBytes = 0;
+        u64 CapacityBytes = 0;
+        u64 MallocFallbackCount = 0;
     };
 
     struct PhysicsDebugPrimitiveLine {
@@ -717,6 +726,8 @@ namespace Kite {
         // Scene statistics & step telemetry
         KITE_API u32 GetNumBodies() const;
         KITE_API u32 GetNumActiveBodies() const;
+        KITE_API u32 GetActiveBroadPhaseQueryCount() const;
+        KITE_API PhysicsTempAllocatorStats GetTempAllocatorStats() const;
         u64 GetCookedShapeRestoreCount() const { return m_CookedShapeRestores.load(std::memory_order_relaxed); }
         const PhysicsStepTelemetry& GetLastStepTelemetry() const { return m_StepTelemetry; }
         void ResetStepTelemetry() {
@@ -769,8 +780,8 @@ namespace Kite {
         JobSystemEnkiTS* GetJobSystem() { return m_JobSystem.get(); }
         const JobSystemEnkiTS* GetJobSystem() const { return m_JobSystem.get(); }
 
-        JPH::TempAllocator* GetTempAllocator() { return m_TempAllocator.get(); }
-        const JPH::TempAllocator* GetTempAllocator() const { return m_TempAllocator.get(); }
+        KITE_API JPH::TempAllocator* GetTempAllocator();
+        KITE_API const JPH::TempAllocator* GetTempAllocator() const;
 
         std::weak_ptr<std::atomic<bool>> GetAliveToken() const { return m_AliveToken; }
         u32 AllocateCollisionGroupID() { return m_NextCollisionGroupID.fetch_add(1u, std::memory_order_relaxed); }
@@ -827,7 +838,7 @@ namespace Kite {
         PhysicsSettings m_Settings;
 
         // Jolt physics memory & unified job system
-        std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> m_TempAllocator;
+        std::unique_ptr<TrackedTempAllocator> m_TempAllocator;
         std::unique_ptr<JobSystemEnkiTS> m_JobSystem;
 
         // Broadphase and collision filters
@@ -848,6 +859,7 @@ namespace Kite {
         std::shared_ptr<std::atomic<bool>> m_AliveToken = std::make_shared<std::atomic<bool>>(true);
         std::atomic<u32> m_NextCollisionGroupID{ 100000u };
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };
+        mutable std::atomic<u32> m_ActiveBroadPhaseQueries{ 0 };
         mutable PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};
         mutable std::mutex m_DebugDrawMutex;

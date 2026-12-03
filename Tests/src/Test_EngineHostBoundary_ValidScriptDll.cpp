@@ -5,6 +5,7 @@
 #include <Kite/Input.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/Profiler.hpp>
 
 #include <atomic>
 
@@ -62,6 +63,7 @@ extern "C" {
     KITE_SCRIPT_API void KiteTest_ProbeHostBoundary(KiteBoundaryProbeResult* outResult) {
         if (!outResult) return;
 
+        KITE_PROFILE_SCOPE("ScriptDll::CrossDllProbeScope");
         KITE_INFO("BoundaryDllProbe: HelloFromScriptDll");
 
         outResult->JobScheduler = Kite::JobSystem::GetScheduler();

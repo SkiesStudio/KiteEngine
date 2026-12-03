@@ -1,6 +1,7 @@
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <limits>
@@ -17,6 +18,7 @@ namespace Kite::RHI {
         , m_Texture(other.m_Texture)
         , m_Memory(other.m_Memory)
         , m_OwnsMemory(other.m_OwnsMemory)
+        , m_AllocatedMemoryBytes(other.m_AllocatedMemoryBytes)
         , m_SRV(other.m_SRV)
         , m_RTV(other.m_RTV)
         , m_DSV(other.m_DSV)
@@ -26,6 +28,7 @@ namespace Kite::RHI {
         other.m_Texture = nullptr;
         other.m_Memory = nullptr;
         other.m_OwnsMemory = false;
+        other.m_AllocatedMemoryBytes = 0;
         other.m_SRV = nullptr;
         other.m_RTV = nullptr;
         other.m_DSV = nullptr;
@@ -42,6 +45,7 @@ namespace Kite::RHI {
             m_Texture = other.m_Texture;
             m_Memory = other.m_Memory;
             m_OwnsMemory = other.m_OwnsMemory;
+            m_AllocatedMemoryBytes = other.m_AllocatedMemoryBytes;
             m_SRV = other.m_SRV;
             m_RTV = other.m_RTV;
             m_DSV = other.m_DSV;
@@ -51,6 +55,7 @@ namespace Kite::RHI {
             other.m_Texture = nullptr;
             other.m_Memory = nullptr;
             other.m_OwnsMemory = false;
+            other.m_AllocatedMemoryBytes = 0;
             other.m_SRV = nullptr;
             other.m_RTV = nullptr;
             other.m_DSV = nullptr;
@@ -173,6 +178,8 @@ namespace Kite::RHI {
             allocation.allowMultisampleTextures = desc.SampleCount > 1;
             res = ScopedRHIFault::Invoke("AllocateTextureMemory", [&] { return core.AllocateMemory(*dev, allocation, m_Memory); });
             if (res != nri::Result::SUCCESS || !m_Memory) return false;
+            m_AllocatedMemoryBytes = allocation.size;
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::RHI_Textures, allocation.size);
         }
         nri::BindTextureMemoryDesc binding{m_Texture, m_Memory, offset};
         res = ScopedRHIFault::Invoke("BindTextureMemory", [&] { return core.BindTextureMemory(&binding, 1); });
@@ -299,13 +306,14 @@ namespace Kite::RHI {
         auto mipSRVs = m_MipSRVs;
         auto mipUAVs = m_MipUAVs;
         auto texture = m_Texture; auto ownedMemory = m_OwnsMemory ? m_Memory : nullptr;
+        const uint64_t allocatedBytes = m_OwnsMemory ? m_AllocatedMemoryBytes : 0ull;
         std::vector<RHIResourceLease> dependencies;
         if (borrowedMemory) {
             auto lease = rhiDevice.GetResources().AcquireNative(borrowedMemory);
             if (lease.IsLive()) dependencies.push_back(std::move(lease));
         }
         m_Lease = rhiDevice.GetResources().Publish(RHIResourceKind::Texture, desc.DebugName, {texture, srv, rtv, dsv, uav},
-            [functions, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, ownedMemory] {
+            [functions, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, ownedMemory, allocatedBytes] {
                 for (nri::Descriptor* view : mipSRVs) {
                     if (view && view != srv) functions.DestroyDescriptor(view);
                 }
@@ -317,7 +325,12 @@ namespace Kite::RHI {
                 if (dsv) functions.DestroyDescriptor(dsv);
                 if (uav) functions.DestroyDescriptor(uav);
                 functions.DestroyTexture(texture);
-                if (ownedMemory) functions.FreeMemory(ownedMemory);
+                if (ownedMemory) {
+                    functions.FreeMemory(ownedMemory);
+                    if (allocatedBytes > 0) {
+                        MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_Textures, allocatedBytes);
+                    }
+                }
             }, std::move(dependencies));
         auto& resources = rhiDevice.GetResources();
         const auto planes = desc.Format == RHITextureFormat::D24_UNORM_S8_UINT ? nri::PlaneBits::DEPTH | nri::PlaneBits::STENCIL :
@@ -349,6 +362,7 @@ namespace Kite::RHI {
         snapshot.m_Desc = m_Desc; snapshot.m_Lease = m_Lease;
         snapshot.m_Texture = m_Texture; snapshot.m_Memory = m_Memory;
         snapshot.m_OwnsMemory = m_OwnsMemory;
+        snapshot.m_AllocatedMemoryBytes = m_AllocatedMemoryBytes;
         snapshot.m_SRV = m_SRV; snapshot.m_RTV = m_RTV; snapshot.m_DSV = m_DSV; snapshot.m_UAV = m_UAV;
         snapshot.m_MipSRVs = m_MipSRVs; snapshot.m_MipUAVs = m_MipUAVs;
         return snapshot;
@@ -356,14 +370,15 @@ namespace Kite::RHI {
 
     void RHITexture::Shutdown() {
         auto& device = RHIDevice::Get();
+        auto texture = m_Texture; auto memory = m_OwnsMemory ? m_Memory : nullptr;
+        const uint64_t allocatedBytes = m_OwnsMemory ? m_AllocatedMemoryBytes : 0ull;
         if (m_Lease) m_Lease.Reset();
         else if (device.IsNativeReady()) {
             const auto core = device.GetNRICore();
             auto srv = m_SRV, rtv = m_RTV, dsv = m_DSV, uav = m_UAV;
             auto mipSRVs = std::move(m_MipSRVs);
             auto mipUAVs = std::move(m_MipUAVs);
-            auto texture = m_Texture; auto memory = m_OwnsMemory ? m_Memory : nullptr;
-            device.ReleaseNative([core, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, memory] {
+            device.ReleaseNative([core, srv, rtv, dsv, uav, mipSRVs, mipUAVs, texture, memory, allocatedBytes] {
                 for (nri::Descriptor* view : mipSRVs) {
                     if (view && view != srv) core.DestroyDescriptor(view);
                 }
@@ -375,7 +390,12 @@ namespace Kite::RHI {
                 if (dsv) core.DestroyDescriptor(dsv);
                 if (uav) core.DestroyDescriptor(uav);
                 if (texture) core.DestroyTexture(texture);
-                if (memory) core.FreeMemory(memory);
+                if (memory) {
+                    core.FreeMemory(memory);
+                    if (allocatedBytes > 0) {
+                        MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_Textures, allocatedBytes);
+                    }
+                }
             });
         }
         m_MipSRVs.clear();
@@ -384,6 +404,7 @@ namespace Kite::RHI {
         m_Texture = nullptr;
         m_Memory = nullptr;
         m_OwnsMemory = false;
+        m_AllocatedMemoryBytes = 0;
         m_Desc = {};
     }
 

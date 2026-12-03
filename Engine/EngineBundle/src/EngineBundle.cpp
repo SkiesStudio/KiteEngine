@@ -3,6 +3,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/PhysicsMaterial.hpp>
@@ -133,6 +134,16 @@ namespace Kite {
             },
             { "Log" });
 
+        RegisterIfMissing("MemoryTelemetryRegistry",
+            []() -> bool {
+                (void)MemoryTelemetryRegistry::Get();
+                return true;
+            },
+            []() {
+                MemoryTelemetryRegistry::Get().Shutdown();
+            },
+            { "Log" });
+
         RegisterIfMissing("RHIDevice",
             []() -> bool {
                 (void)RHI::RHIDevice::Get();
@@ -143,7 +154,7 @@ namespace Kite {
                     RHI::RHIDevice::Get().Shutdown();
                 }
             },
-            { "Log", "JobSystem" });
+            { "Log", "MemoryTelemetryRegistry", "JobSystem" });
 
         RegisterIfMissing("RHIShaderCompiler",
             []() -> bool {

@@ -1,0 +1,325 @@
+#include <Kite/Profiler.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/ParticlePool.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+extern bool VerifyProfilerMacrosDisabledTU();
+
+namespace {
+
+    bool Check(bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    std::string ReadTextFile(const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in.is_open()) {
+            return {};
+        }
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    bool TestDisabledOverhead(Kite::ProfilerSession& prof) {
+        bool ok = true;
+        prof.SetEnabled(false);
+        ok &= Check(!Kite::ProfilerSession::IsEnabledFast(), "ProfilerSession::IsEnabledFast() must be false after SetEnabled(false)");
+
+        volatile uint64_t sink = 0;
+        // Warm instruction cache before timing loop.
+        for (int i = 0; i < 1000; ++i) {
+            KITE_PROFILE_SCOPE("WarmDisabledScope");
+            sink += static_cast<uint64_t>(i);
+        }
+
+        constexpr int kIterations = 200000;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kIterations; ++i) {
+            KITE_PROFILE_SCOPE("DisabledBenchmarkScope");
+            sink += static_cast<uint64_t>(i & 1);
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const double totalNs = std::chrono::duration<double, std::nano>(t1 - t0).count();
+        const double nsPerCall = totalNs / static_cast<double>(kIterations);
+        std::cout << "  Disabled KITE_PROFILE_SCOPE avg: " << nsPerCall << " ns/call (sink=" << sink << ")\n";
+
+#if defined(NDEBUG)
+        ok &= Check(nsPerCall < 50.0, "Disabled KITE_PROFILE_SCOPE average must be < 50 ns in Release");
+#else
+        ok &= Check(nsPerCall < 500.0, "Disabled KITE_PROFILE_SCOPE average must remain bounded in Debug");
+#endif
+        return ok;
+    }
+
+    bool TestMultithreadedRingsAndHistory(Kite::ProfilerSession& prof) {
+        bool ok = true;
+        prof.ClearHistory();
+        prof.SetPaused(false);
+        prof.SetEnabled(true);
+        prof.SetThreadName("ProfilerTestMain");
+
+        // Exercise thread-safe InternName across concurrent worker threads and job dispatch.
+        std::vector<std::thread> workers;
+        std::atomic<int> ready{ 0 };
+        std::atomic<bool> go{ false };
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([&, t]() {
+                prof.SetThreadName("ProfilerWorker-" + std::to_string(t));
+                ready.fetch_add(1, std::memory_order_relaxed);
+                while (!go.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                for (int i = 0; i < 200; ++i) {
+                    const char* interned = prof.InternName("DynamicWorker::Scope_" + std::to_string(i % 16));
+                    prof.EmitScopeBegin(interned, prof.InternName("Worker"));
+                    KITE_PROFILE_COUNTER("WorkerCounter", static_cast<double>(i));
+                    prof.EmitScopeEnd();
+                }
+            });
+        }
+
+        prof.BeginFrame(1000ull);
+        go.store(true, std::memory_order_release);
+        for (auto& w : workers) {
+            w.join();
+        }
+        {
+            KITE_PROFILE_SCOPE("TestMain::FrameWork");
+            std::atomic<int> jobRan{ 0 };
+            auto job = Kite::JobSystem::Dispatch([&jobRan]() {
+                KITE_PROFILE_SCOPE_CAT("EnkiWorker::Task", "JobSystem");
+                jobRan.fetch_add(1, std::memory_order_relaxed);
+            });
+            job.Wait();
+            ok &= Check(jobRan.load() == 1, "enkiTS dispatched task with KITE_PROFILE_SCOPE_CAT must execute");
+        }
+        prof.EndFrame();
+
+        // Exercise 240-frame ring rollover keyed by monotonic ProfilerFrameIndex.
+        for (uint64_t f = 1001ull; f <= 1300ull; ++f) {
+            prof.BeginFrame(f);
+            {
+                KITE_PROFILE_SCOPE("RingRolloverFrame");
+            }
+            prof.EndFrame();
+        }
+
+        Kite::ProfilerFrameRecord evicted{};
+        ok &= Check(!prof.GetFrameByIndex(1000ull, evicted), "Old frame outside 240-frame history must be evicted");
+
+        Kite::ProfilerFrameRecord latest{};
+        ok &= Check(prof.GetFrameByIndex(1300ull, latest), "Latest frame must be retrievable by exact FrameIndex");
+        ok &= Check(!latest.Scopes.empty(), "Latest frame must contain captured scopes");
+
+        // Exercise late GPU timing join, delta simulation phase ingestion, and all 17 physics telemetry fields.
+        Kite::ProfilerGPUTimingFrame gpuFrame{};
+        gpuFrame.FrameIndex = 1295ull;
+        gpuFrame.TotalGPUTimeMs = 4.25;
+        gpuFrame.Valid = true;
+        Kite::ProfilerGPUTimingPass passSample{};
+        passSample.Name = "ForwardOpaque";
+        passSample.Group = "Opaque";
+        passSample.CPUTimeMs = 0.85;
+        passSample.GPUTimeMs = 2.75;
+        passSample.DrawCalls = 128u;
+        passSample.IndirectDrawCalls = 4u;
+        passSample.Dispatches = 0u;
+        passSample.TrianglesSubmitted = 12000ull;
+        passSample.GPUValid = true;
+        gpuFrame.Passes.push_back(std::move(passSample));
+        ok &= Check(prof.AttachGPUTimingFrame(gpuFrame), "AttachGPUTimingFrame must join matching FrameIndex 1295");
+
+        Kite::ProfilerSimulationPhaseCumulative cumBefore[2]{};
+        cumBefore[0] = { "FrameScript", 10ull, 1000000ull };
+        cumBefore[1] = { "FixedTick", 10ull, 2000000ull };
+        prof.IngestSimulationPhases(1299ull, cumBefore, 2);
+
+        Kite::ProfilerSimulationPhaseCumulative cumAfter[2]{};
+        cumAfter[0] = { "FrameScript", 12ull, 2500000ull };
+        cumAfter[1] = { "FixedTick", 11ull, 3000000ull };
+        prof.IngestSimulationPhases(1300ull, cumAfter, 2);
+
+        // Verify caller cumulative counters were never mutated/reset.
+        ok &= Check(cumAfter[0].Invocations == 12ull && cumAfter[0].TotalNanoseconds == 2500000ull,
+                    "IngestSimulationPhases must never reset caller cumulative counters");
+
+        Kite::ProfilerPhysicsTelemetrySnapshot phys{};
+        phys.LastUpdateErrorFlags = 1u;
+        phys.TotalSteps = 42ull;
+        phys.ManifoldCacheFullCount = 1ull;
+        phys.BodyPairCacheFullCount = 2ull;
+        phys.ContactConstraintsFullCount = 3ull;
+        phys.CookedShapeRestores = 4ull;
+        phys.LastStepTimeMs = 1.75f;
+        phys.LastActiveBodies = 11u;
+        phys.LastTotalBodies = 25u;
+        phys.BodyCapacity = 10240u;
+        phys.MaxBodyPairs = 10240u;
+        phys.MaxContactConstraints = 10240u;
+        phys.ActiveBroadPhaseQueries = 3u;
+        phys.TempAllocatorCurrentBytes = 1024ull;
+        phys.TempAllocatorPeakBytes = 4096ull;
+        phys.TempAllocatorMallocFallbackCount = 1ull;
+        phys.Valid = true;
+        prof.AttachPhysicsTelemetry(1300ull, phys);
+
+        Kite::ProfilerFrameRecord joined1295{};
+        ok &= Check(prof.GetFrameByIndex(1295ull, joined1295) && joined1295.HasGPUTiming &&
+                    std::abs(joined1295.GPUTiming.TotalGPUTimeMs - 4.25) < 1e-4,
+                    "Joined GPU timing must appear on FrameIndex 1295");
+
+        Kite::ProfilerFrameRecord frame1300{};
+        ok &= Check(prof.GetFrameByIndex(1300ull, frame1300), "FrameIndex 1300 must remain available");
+        ok &= Check(frame1300.SimulationPhases.size() == 2 &&
+                    frame1300.SimulationPhases[0].DeltaInvocations == 2ull &&
+                    std::abs(frame1300.SimulationPhases[0].DeltaMilliseconds - 1.5) < 1e-3,
+                    "SimulationPhase delta ingestion must record exact increment between frames");
+        ok &= Check(frame1300.PhysicsTelemetry.Valid &&
+                    frame1300.PhysicsTelemetry.TotalSteps == 42ull &&
+                    frame1300.PhysicsTelemetry.ActiveBroadPhaseQueries == 3u &&
+                    frame1300.PhysicsTelemetry.TempAllocatorPeakBytes == 4096ull &&
+                    frame1300.PhysicsTelemetry.TempAllocatorMallocFallbackCount == 1ull,
+                    "AttachPhysicsTelemetry must preserve all M27 + TempAllocator telemetry fields");
+
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteEngine" / "ProfilerCoreTests";
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
+        std::filesystem::create_directories(tempDir, ec);
+
+        const auto tracePath = tempDir / "trace.json";
+        const auto summaryPath = tempDir / "summary.json";
+        ok &= Check(prof.ExportChromeTraceJson(tracePath), "ExportChromeTraceJson must succeed");
+        ok &= Check(prof.ExportSummaryJson(summaryPath), "ExportSummaryJson must succeed");
+
+        const std::string traceJson = ReadTextFile(tracePath);
+        const std::string summaryJson = ReadTextFile(summaryPath);
+        ok &= Check(traceJson.find("\"traceEvents\"") != std::string::npos &&
+                    traceJson.find("RingRolloverFrame") != std::string::npos,
+                    "Chrome Trace JSON must contain traceEvents and recorded scope names");
+        ok &= Check(summaryJson.find("\"schemaVersion\": 1") != std::string::npos &&
+                    summaryJson.find("\"cpuMs\"") != std::string::npos &&
+                    summaryJson.find("\"gpuMs\"") != std::string::npos &&
+                    summaryJson.find("\"p50\"") != std::string::npos &&
+                    summaryJson.find("\"p99\"") != std::string::npos &&
+                    summaryJson.find("\"vram\"") != std::string::npos &&
+                    summaryJson.find("\"transientAliasingRatio\"") != std::string::npos,
+                    "Summary JSON must contain schemaVersion 1, cpuMs/gpuMs percentiles, and vram/aliasing fields");
+
+        std::filesystem::remove_all(tempDir, ec);
+        prof.SetEnabled(false);
+        return ok;
+    }
+
+    bool TestMemoryTelemetryDomainsAndHooks() {
+        bool ok = true;
+        auto& memReg = Kite::MemoryTelemetryRegistry::Get();
+        memReg.ResetForTests();
+
+        const uint32_t customDom = memReg.RegisterCustomDomain("TestGameModule::Entities", Kite::MemoryDomainKind::PhysicalBacking);
+        ok &= Check(customDom != UINT32_MAX, "RegisterCustomDomain must succeed");
+
+        memReg.RecordAlloc(Kite::MemoryDomain::Core, 1024ull);
+        memReg.RecordAlloc(customDom, 2048ull);
+        memReg.SetGauge(Kite::MemoryDomain::UnifiedGeometryArena, 999999ull);
+        memReg.SetVRAMInfo(123456ull, 987654ull, true);
+
+        auto snap = memReg.GetSnapshot();
+        ok &= Check(snap.TotalPhysicalBytes == 3072ull,
+                    "TotalPhysicalBytes must sum PhysicalBacking domains only and exclude LogicalBreakdown");
+        ok &= Check(snap.TotalLogicalBytes == 999999ull,
+                    "TotalLogicalBytes must sum LogicalBreakdown domains");
+        ok &= Check(snap.VRAMQueryValid && snap.VRAMUsageBytes == 123456ull && snap.VRAMBudgetBytes == 987654ull,
+                    "VRAM info must round-trip cleanly");
+
+        memReg.RecordFree(Kite::MemoryDomain::Core, 1024ull);
+        memReg.RecordFree(customDom, 2048ull);
+
+        // Verify real TrackedTempAllocator + ParticlePool + PoseEvalScratch reporting and teardown.
+        {
+            Kite::PhysicsSettings psSettings{};
+            psSettings.TempAllocatorSizeMB = 1u;
+            Kite::PhysicsScene physicsScene(psSettings);
+            const auto afterPhysCtor = memReg.GetDomainStats(Kite::MemoryDomain::PhysicsTempAllocator);
+            ok &= Check(afterPhysCtor.CurrentBytes == 1024ull * 1024ull,
+                        "PhysicsScene ctor must account fixed TrackedTempAllocator capacity");
+
+            auto* tempAlloc = physicsScene.GetTempAllocator();
+            ok &= Check(tempAlloc != nullptr, "GetTempAllocator must be non-null");
+            void* huge = tempAlloc->Allocate(2u * 1024u * 1024u);
+            const auto statsFallback = physicsScene.GetTempAllocatorStats();
+            ok &= Check(statsFallback.MallocFallbackCount == 1ull &&
+                        statsFallback.PeakBytes >= 2ull * 1024ull * 1024ull,
+                        "TrackedTempAllocator must count malloc fallback and peak bytes on overflow");
+            tempAlloc->Free(huge, 2u * 1024u * 1024u);
+            ok &= Check(physicsScene.GetTempAllocatorStats().CurrentBytes == 0ull,
+                        "TrackedTempAllocator CurrentBytes must return to 0 after Free");
+        }
+        ok &= Check(memReg.GetDomainStats(Kite::MemoryDomain::PhysicsTempAllocator).CurrentBytes == 0ull,
+                    "PhysicsTempAllocator live bytes must return to 0 on PhysicsScene destruction");
+
+        {
+            Kite::ParticlePool pool(256u);
+            const uint64_t expectedPoolBytes = pool.GetMemoryUsageBytes();
+            ok &= Check(expectedPoolBytes > 0ull &&
+                        memReg.GetDomainStats(Kite::MemoryDomain::VFXPools).CurrentBytes == expectedPoolBytes,
+                        "ParticlePool must report backing bytes to MemoryDomain::VFXPools");
+        }
+        ok &= Check(memReg.GetDomainStats(Kite::MemoryDomain::VFXPools).CurrentBytes == 0ull,
+                    "VFXPools live bytes must return to 0 after ParticlePool destruction");
+
+        {
+            Kite::PoseEvalScratch scratch;
+            scratch.EnsureCapacity(2u, 32u, 4u, 8u);
+            ok &= Check(scratch.TrackedMemoryBytes > 0ull &&
+                        memReg.GetDomainStats(Kite::MemoryDomain::AnimationScratch).CurrentBytes == scratch.TrackedMemoryBytes,
+                        "PoseEvalScratch::EnsureCapacity must report bytes to MemoryDomain::AnimationScratch");
+        }
+        ok &= Check(memReg.GetDomainStats(Kite::MemoryDomain::AnimationScratch).CurrentBytes == 0ull,
+                    "AnimationScratch live bytes must return to 0 after PoseEvalScratch destruction");
+
+        memReg.ResetForTests();
+        return ok;
+    }
+
+} // namespace
+
+int main() {
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
+    auto& prof = Kite::ProfilerSession::Get();
+
+    bool ok = true;
+    ok &= Check(VerifyProfilerMacrosDisabledTU(), "KITE_ENABLE_PROFILER=0 TU macros must compile and succeed");
+    ok &= TestDisabledOverhead(prof);
+    ok &= TestMultithreadedRingsAndHistory(prof);
+    ok &= TestMemoryTelemetryDomainsAndHooks();
+
+    prof.Shutdown();
+    Kite::MemoryTelemetryRegistry::Get().Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
+
+    if (!ok) {
+        std::cerr << "KiteProfilerCoreTests: FAIL\n";
+        return 1;
+    }
+    std::cout << "KiteProfilerCoreTests: PASS\n";
+    return 0;
+}

@@ -169,11 +169,11 @@
   - Add `KITE_ENABLE_PROFILER` option; implement `Profiler.hpp/.cpp`, SPSC `ThreadProfileRing` (`8,192` POD slots, `< 50 ns` disabled), thread-safe `ProfilerSession::InternName(std::string_view)` pool in `KiteEngine.dll` (`std::shared_mutex`/cold lock + per-call-site `std::atomic<const char*>`), `enkiTS` `profilerCallbacks`, `KITE_PROFILE_FRAME`, and register `ProfilerSession` in `EngineSubsystemRegistry` strictly after `JobSystem`.
 - [x] **M24-D1.2 (`C24-02`) — `240`-Frame Ring, Phase Delta Ingestion & Dual JSON Exporters:**
   - Implement `240`-frame `ProfilerFrameRingBuffer` keyed by `ProfilerFrameIndex`, `AttachGPUTimingFrame`, delta `SimulationPhaseTimings` (never clearing cumulative counters) + M27 `PhysicsStepTelemetry`, `SceneScriptBridge` scopes, `ExportChromeTraceJson`, and `ExportSummaryJson` (for M30 `C30-03`).
-- [ ] **M24-D2.1 (`C24-03`) — `MemoryTelemetryRegistry`, RHI `m_OwnsMemory` & Transient Aliasing:**
+- [x] **M24-D2.1 (`C24-03`) — `MemoryTelemetryRegistry`, RHI `m_OwnsMemory` & Transient Aliasing:**
   - Separate `PhysicalBacking` vs `LogicalBreakdown` + `RegisterCustomDomain`; hook `RHIBuffer`/`RHITexture` (`m_OwnsMemory == true`), `RHI_MemoryBlocks`, `QueryVRAMInfo()`, and `RHISceneRenderer::GetTransientDiagnostics()` (never `ProbeAliasing()` per-frame).
-- [ ] **M24-D2.2 (`C24-03`) — `TrackedTempAllocator` & Subsystem Memory Hooks:**
+- [x] **M24-D2.2 (`C24-03`) — `TrackedTempAllocator` & Subsystem Memory Hooks:**
   - Wrap Jolt temp allocator in `TrackedTempAllocator` (`CurrentBytes`, `PeakBytes`, `MallocFallbackCount`) + `SceneECS`, `PoseEvalScratch`, `ParticlePool`/`VFXInstancePool` hooks.
-- [ ] **M24-D2.3 (`C24-01`..`C24-03`) — `KiteProfilerCoreTests`, `-DKITE_ENABLE_PROFILER=0` TU & Wave 3 Gate:**
+- [x] **M24-D2.3 (`C24-01`..`C24-03`) — `KiteProfilerCoreTests`, `-DKITE_ENABLE_PROFILER=0` TU & Wave 3 Gate:**
   - Add `Tests/src/Test_ProfilerCore.cpp` + `Test_ProfilerDisabledTU.cpp`; extend `KiteEngineHostBoundaryTests` with cross-DLL `KITE_PROFILE_SCOPE` + post-`FreeLibrary` `ExportChromeTraceJson()` UAF proof; extend `verify_runtime_export.py` to assert zero `KiteEngine.dll`/`glfw3.dll`/`ProfilerSession` symbol leaks.
   - **Wave 3 Gate:** Pass `KiteProfilerCoreTests`, `KiteEngineHostBoundaryTests`, `ArchitectureBoundaryChecks`, and full `verify_runtime_export.py` in Debug & Release.
 

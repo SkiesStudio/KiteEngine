@@ -182,8 +182,17 @@ namespace Kite {
         std::vector<uint8_t> ActiveOps;
         uint32_t LastActiveOpCount = 0;
         uint32_t LastPrunedOpCount = 0;
+        uint64_t TrackedMemoryBytes = 0;
 
-        void EnsureCapacity(uint32_t regCount, uint32_t boneCount, uint32_t curveCount, size_t opCount);
+        PoseEvalScratch() = default;
+        KITE_API ~PoseEvalScratch();
+        KITE_API PoseEvalScratch(const PoseEvalScratch& other);
+        KITE_API PoseEvalScratch& operator=(const PoseEvalScratch& other);
+        KITE_API PoseEvalScratch(PoseEvalScratch&& other) noexcept;
+        KITE_API PoseEvalScratch& operator=(PoseEvalScratch&& other) noexcept;
+
+        KITE_API uint64_t GetMemoryUsageBytes() const noexcept;
+        KITE_API void EnsureCapacity(uint32_t regCount, uint32_t boneCount, uint32_t curveCount, size_t opCount);
     };
 
     struct AnimatorStateSnapshot {

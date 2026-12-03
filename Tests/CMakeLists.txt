@@ -82,3 +82,26 @@ add_test(
     COMMAND KiteRenderDiagnosticsTests
 )
 set_tests_properties(KiteRenderDiagnosticsTests PROPERTIES LABELS "diagnostics;cpu" TIMEOUT 120)
+
+add_executable(KiteProfilerCoreTests
+    src/Test_ProfilerCore.cpp
+    src/Test_ProfilerDisabledTU.cpp
+)
+set_source_files_properties(src/Test_ProfilerDisabledTU.cpp PROPERTIES
+    COMPILE_DEFINITIONS "KITE_ENABLE_PROFILER=0"
+)
+target_link_libraries(KiteProfilerCoreTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteProfilerCoreTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteProfilerCoreTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteProfilerCoreTests
+    COMMAND KiteProfilerCoreTests
+)
+set_tests_properties(KiteProfilerCoreTests PROPERTIES LABELS "profiler;cpu" TIMEOUT 120)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/VFXSchemaTypes.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -21,6 +22,11 @@ namespace Kite {
     class VFXInstancePool {
     public:
         VFXInstancePool() = default;
+        KITE_API ~VFXInstancePool();
+        KITE_API VFXInstancePool(const VFXInstancePool& other);
+        KITE_API VFXInstancePool& operator=(const VFXInstancePool& other);
+        KITE_API VFXInstancePool(VFXInstancePool&& other) noexcept;
+        KITE_API VFXInstancePool& operator=(VFXInstancePool&& other) noexcept;
 
         void SetMaxActiveInstances(uint32_t maxActive) { m_MaxActiveInstances = std::max(1u, maxActive); }
         uint32_t GetMaxActiveInstances() const { return m_MaxActiveInstances; }
@@ -28,9 +34,9 @@ namespace Kite {
         void SetMaxIdlePerAsset(uint32_t maxIdle) { m_MaxIdlePerAsset = maxIdle; }
         uint32_t GetMaxIdlePerAsset() const { return m_MaxIdlePerAsset; }
 
-        void Clear();
+        KITE_API void Clear();
 
-        bool Acquire(
+        KITE_API bool Acquire(
             uint64_t assetKey,
             int32_t priority,
             const glm::vec3& worldPos,
@@ -55,6 +61,7 @@ namespace Kite {
         uint64_t GetRecycleCount() const { return m_RecycleCount; }
 
     private:
+        void SyncMemoryTelemetry();
         uint32_t NextGeneration(uint32_t slotIdx);
         void PushIdleSlot(uint32_t slotIdx, uint64_t assetKey);
 
@@ -65,6 +72,7 @@ namespace Kite {
         uint64_t m_DroppedAdmissions = 0ull;
         uint64_t m_EvictedCount = 0ull;
         uint64_t m_RecycleCount = 0ull;
+        uint64_t m_TrackedMemoryBytes = 0ull;
 
         std::vector<VFXPooledSlotInfo> m_Slots;
         std::unordered_map<uint64_t, std::vector<uint32_t>> m_IdleByAsset;

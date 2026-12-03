@@ -1,5 +1,6 @@
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 
 #include <cstring>
 #include <Kite/RHI/RHIFaultInjection.hpp>
@@ -101,6 +102,7 @@ namespace Kite::RHI {
             m_SRV = std::exchange(other.m_SRV, nullptr);
             m_UAV = std::exchange(other.m_UAV, nullptr);
             m_OwnsMemory = std::exchange(other.m_OwnsMemory, false);
+            m_AllocatedMemoryBytes = std::exchange(other.m_AllocatedMemoryBytes, 0ull);
             m_MappedData = std::exchange(other.m_MappedData, nullptr);
             m_MappedOffset = std::exchange(other.m_MappedOffset, 0);
             m_MappedSize = std::exchange(other.m_MappedSize, 0);
@@ -181,6 +183,8 @@ namespace Kite::RHI {
             allocation.size = memory.size; allocation.type = memory.type;
             result = ScopedRHIFault::Invoke("AllocateBufferMemory", [&] { return core.AllocateMemory(*native, allocation, m_Memory); });
             if (result != nri::Result::SUCCESS || !m_Memory) return false;
+            m_AllocatedMemoryBytes = allocation.size;
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::RHI_Buffers, allocation.size);
         }
         nri::BindBufferMemoryDesc binding{m_Buffer, m_Memory, memoryOffset};
         result = ScopedRHIFault::Invoke("BindBufferMemory", [&] { return core.BindBufferMemory(&binding, 1); });
@@ -230,16 +234,22 @@ namespace Kite::RHI {
         const auto core = device.GetNRICore();
         auto cbv = m_CBV; auto srv = m_SRV; auto uav = m_UAV;
         auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
+        const uint64_t allocatedBytes = m_OwnsMemory ? m_AllocatedMemoryBytes : 0ull;
         m_Mapping = std::make_shared<bool>(false);
         auto mapping = m_Mapping;
         m_Lease = device.GetResources().Publish(RHIResourceKind::Buffer, m_Desc.DebugName, {buffer, cbv, srv, uav},
-            [core, cbv, srv, uav, buffer, memory, mapping] {
+            [core, cbv, srv, uav, buffer, memory, allocatedBytes, mapping] {
                 if (*mapping) core.UnmapBuffer(*buffer);
                 if (cbv) core.DestroyDescriptor(cbv);
                 if (srv) core.DestroyDescriptor(srv);
                 if (uav) core.DestroyDescriptor(uav);
                 core.DestroyBuffer(buffer);
-                if (memory) core.FreeMemory(memory);
+                if (memory) {
+                    core.FreeMemory(memory);
+                    if (allocatedBytes > 0) {
+                        MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_Buffers, allocatedBytes);
+                    }
+                }
             }, std::move(dependencies));
         const auto host = m_Desc.MemoryLocation == RHIMemoryLocation::HostReadback ? nri::AccessBits::HOST_READ :
             m_Desc.MemoryLocation == RHIMemoryLocation::Device ? nri::AccessBits::NONE : nri::AccessBits::HOST_WRITE;
@@ -253,22 +263,28 @@ namespace Kite::RHI {
 
     void RHIBuffer::Shutdown() {
         auto& device = RHIDevice::Get();
+        auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
+        const uint64_t allocatedBytes = m_OwnsMemory ? m_AllocatedMemoryBytes : 0ull;
         if (m_Lease) m_Lease.Reset();
         else if (device.IsNativeReady()) {
             Unmap();
             const auto core = device.GetNRICore();
             auto cbv = m_CBV; auto srv = m_SRV; auto uav = m_UAV;
-            auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
-            device.ReleaseNative([core, cbv, srv, uav, buffer, memory] {
+            device.ReleaseNative([core, cbv, srv, uav, buffer, memory, allocatedBytes] {
                 if (cbv) core.DestroyDescriptor(cbv);
                 if (srv) core.DestroyDescriptor(srv);
                 if (uav) core.DestroyDescriptor(uav);
                 if (buffer) core.DestroyBuffer(buffer);
-                if (memory) core.FreeMemory(memory);
+                if (memory) {
+                    core.FreeMemory(memory);
+                    if (allocatedBytes > 0) {
+                        MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_Buffers, allocatedBytes);
+                    }
+                }
             });
         }
         m_CBV = nullptr; m_SRV = nullptr; m_UAV = nullptr; m_Buffer = nullptr; m_Memory = nullptr;
-        m_OwnsMemory = false; m_MappedData = nullptr;
+        m_OwnsMemory = false; m_AllocatedMemoryBytes = 0; m_MappedData = nullptr;
         m_Mapping.reset();
         m_MappedOffset = m_MappedSize = 0;
         m_Desc = {};

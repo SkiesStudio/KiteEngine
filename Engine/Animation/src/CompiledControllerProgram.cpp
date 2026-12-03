@@ -1,4 +1,5 @@
 #include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -172,6 +173,94 @@ namespace Kite {
     // PoseEvalScratch & CompiledControllerProgram
     // =========================================================================
 
+    PoseEvalScratch::~PoseEvalScratch() {
+        if (TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+            TrackedMemoryBytes = 0;
+        }
+    }
+
+    PoseEvalScratch::PoseEvalScratch(const PoseEvalScratch& other)
+        : Registers(other.Registers),
+          BlendPoses(other.BlendPoses),
+          BlendCurves(other.BlendCurves),
+          ScratchGlobals(other.ScratchGlobals),
+          ActiveOps(other.ActiveOps),
+          LastActiveOpCount(other.LastActiveOpCount),
+          LastPrunedOpCount(other.LastPrunedOpCount),
+          TrackedMemoryBytes(0) {
+        TrackedMemoryBytes = GetMemoryUsageBytes();
+        if (TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+        }
+    }
+
+    PoseEvalScratch& PoseEvalScratch::operator=(const PoseEvalScratch& other) {
+        if (this == &other) return *this;
+        if (TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+            TrackedMemoryBytes = 0;
+        }
+        Registers = other.Registers;
+        BlendPoses = other.BlendPoses;
+        BlendCurves = other.BlendCurves;
+        ScratchGlobals = other.ScratchGlobals;
+        ActiveOps = other.ActiveOps;
+        LastActiveOpCount = other.LastActiveOpCount;
+        LastPrunedOpCount = other.LastPrunedOpCount;
+        TrackedMemoryBytes = GetMemoryUsageBytes();
+        if (TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+        }
+        return *this;
+    }
+
+    PoseEvalScratch::PoseEvalScratch(PoseEvalScratch&& other) noexcept
+        : Registers(std::move(other.Registers)),
+          BlendPoses(std::move(other.BlendPoses)),
+          BlendCurves(std::move(other.BlendCurves)),
+          ScratchGlobals(std::move(other.ScratchGlobals)),
+          ActiveOps(std::move(other.ActiveOps)),
+          LastActiveOpCount(other.LastActiveOpCount),
+          LastPrunedOpCount(other.LastPrunedOpCount),
+          TrackedMemoryBytes(other.TrackedMemoryBytes) {
+        other.TrackedMemoryBytes = 0;
+    }
+
+    PoseEvalScratch& PoseEvalScratch::operator=(PoseEvalScratch&& other) noexcept {
+        if (this == &other) return *this;
+        if (TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+        }
+        Registers = std::move(other.Registers);
+        BlendPoses = std::move(other.BlendPoses);
+        BlendCurves = std::move(other.BlendCurves);
+        ScratchGlobals = std::move(other.ScratchGlobals);
+        ActiveOps = std::move(other.ActiveOps);
+        LastActiveOpCount = other.LastActiveOpCount;
+        LastPrunedOpCount = other.LastPrunedOpCount;
+        TrackedMemoryBytes = other.TrackedMemoryBytes;
+        other.TrackedMemoryBytes = 0;
+        return *this;
+    }
+
+    uint64_t PoseEvalScratch::GetMemoryUsageBytes() const noexcept {
+        uint64_t bytes = static_cast<uint64_t>(Registers.capacity()) * sizeof(PoseRegister);
+        for (const auto& reg : Registers) {
+            bytes += static_cast<uint64_t>(reg.Pose.GetBoneCount()) * 48ull;
+            bytes += static_cast<uint64_t>(reg.Curves.capacity()) * sizeof(float);
+        }
+        for (const auto& pose : BlendPoses) {
+            bytes += static_cast<uint64_t>(pose.GetBoneCount()) * 48ull;
+        }
+        for (const auto& curves : BlendCurves) {
+            bytes += static_cast<uint64_t>(curves.capacity()) * sizeof(float);
+        }
+        bytes += static_cast<uint64_t>(ScratchGlobals.capacity()) * sizeof(glm::mat4);
+        bytes += static_cast<uint64_t>(ActiveOps.capacity()) * sizeof(uint8_t);
+        return bytes;
+    }
+
     void PoseEvalScratch::EnsureCapacity(uint32_t regCount, uint32_t boneCount, uint32_t curveCount, size_t opCount) {
         const uint32_t neededRegs = std::max<uint32_t>(1u, regCount);
         if (Registers.size() < neededRegs) {
@@ -191,6 +280,18 @@ namespace Kite {
         }
         ScratchGlobals.resize(boneCount, glm::mat4(1.0f));
         ActiveOps.resize(opCount, 0);
+
+        const uint64_t updatedBytes = GetMemoryUsageBytes();
+        if (updatedBytes != TrackedMemoryBytes) {
+            auto& memReg = MemoryTelemetryRegistry::Get();
+            if (TrackedMemoryBytes > 0) {
+                memReg.RecordFree(MemoryDomain::AnimationScratch, TrackedMemoryBytes);
+            }
+            if (updatedBytes > 0) {
+                memReg.RecordAlloc(MemoryDomain::AnimationScratch, updatedBytes);
+            }
+            TrackedMemoryBytes = updatedBytes;
+        }
     }
 
     int32_t CompiledControllerProgram::FindParameterIndex(const std::string& nameOrId) const {

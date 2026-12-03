@@ -174,6 +174,7 @@ def main():
             assert not re.search(r"KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_rule.group(0), re.I)
         linkmap = product_build / "Runtime" / configuration / "KiteRuntime.map"
         symbols = linkmap.read_text(encoding="utf-8", errors="replace")
+        assert "ProfilerSession" not in symbols, f"{case}: ProfilerSession symbol leaked into static KiteRuntime.map"
         for module in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
             symbol = "kite_static_" + module.encode().hex() + "_start"
             assert (symbol in symbols) == (module in selected_modules), (case, module)
@@ -182,7 +183,7 @@ def main():
         text = run(case + "-packaged-preflight", [player, "--check-content"], exported, timeout=60)
         assert "Compiled Runtime content preflight passed" in text
         imported = run(case + "-imports", [dumpbin, "/dependents", player], exported)
-        assert not re.search(r"Kite\w*\.dll|Mover_\w+\.dll|Vehicle\w+\.dll|Spline\w+\.dll|Terrain\w+\.dll|imgui", imported, re.I)
+        assert not re.search(r"Kite\w*\.dll|glfw3\.dll|Mover_\w+\.dll|Vehicle\w+\.dll|Spline\w+\.dll|Terrain\w+\.dll|imgui", imported, re.I)
         # Detached cwd and package lookup prove the source checkout is not an asset fallback.
         for backend in ("dx12", "vulkan"):
             text = run(case + "-" + backend, [player, "--rhi=" + backend, "--no-fallback", "--frames=5"], exported, timeout=120)

@@ -312,6 +312,7 @@ namespace Kite::RHI {
         nri::Texture* m_Texture = nullptr;
         nri::Memory* m_Memory = nullptr;
         bool m_OwnsMemory = false;
+        uint64_t m_AllocatedMemoryBytes = 0;
         nri::Descriptor* m_SRV = nullptr;
         nri::Descriptor* m_RTV = nullptr;
         nri::Descriptor* m_DSV = nullptr;

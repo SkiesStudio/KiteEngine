@@ -1,6 +1,7 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/KiteJoltMaterial.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PhysicsShapeSerializer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
@@ -57,6 +58,95 @@
 
 namespace Kite {
 
+    namespace {
+        void UpdateMaxAtomicU64(std::atomic<u64>& target, u64 candidate) noexcept {
+            u64 prev = target.load(std::memory_order_relaxed);
+            while (candidate > prev &&
+                   !target.compare_exchange_weak(prev, candidate, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            }
+        }
+
+        struct ScopedQueryGuard {
+            std::atomic<u32>& Counter;
+            explicit ScopedQueryGuard(std::atomic<u32>& counter) noexcept : Counter(counter) {
+                Counter.fetch_add(1u, std::memory_order_relaxed);
+            }
+            ~ScopedQueryGuard() {
+                Counter.fetch_sub(1u, std::memory_order_relaxed);
+            }
+        };
+    }
+
+    class TrackedTempAllocator final : public JPH::TempAllocator {
+    public:
+        explicit TrackedTempAllocator(JPH::uint inSize)
+            : m_Fixed(inSize), m_CapacityBytes(static_cast<u64>(inSize)) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::PhysicsTempAllocator, m_CapacityBytes);
+        }
+
+        ~TrackedTempAllocator() override {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::PhysicsTempAllocator, m_CapacityBytes);
+        }
+
+        void* Allocate(JPH::uint inSize) override {
+            if (inSize == 0) {
+                return nullptr;
+            }
+            void* ptr = nullptr;
+            if (m_Fixed.CanAllocate(inSize)) {
+                ptr = m_Fixed.Allocate(inSize);
+            } else {
+                ptr = m_Fallback.Allocate(inSize);
+                if (ptr != nullptr) {
+                    m_MallocFallbackCount.fetch_add(1ull, std::memory_order_relaxed);
+                    MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::PhysicsTempAllocator, inSize);
+                }
+            }
+            if (ptr != nullptr) {
+                const u64 after = m_CurrentBytes.fetch_add(inSize, std::memory_order_relaxed) + inSize;
+                UpdateMaxAtomicU64(m_PeakBytes, after);
+            }
+            return ptr;
+        }
+
+        void Free(void* inAddress, JPH::uint inSize) override {
+            if (inAddress == nullptr) {
+                JPH_ASSERT(inSize == 0);
+                return;
+            }
+            if (m_Fixed.OwnsMemory(inAddress)) {
+                m_Fixed.Free(inAddress, inSize);
+            } else {
+                m_Fallback.Free(inAddress, inSize);
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::PhysicsTempAllocator, inSize);
+            }
+            u64 cur = m_CurrentBytes.load(std::memory_order_relaxed);
+            for (;;) {
+                const u64 next = (cur >= inSize) ? (cur - inSize) : 0ull;
+                if (m_CurrentBytes.compare_exchange_weak(cur, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+                    break;
+                }
+            }
+        }
+
+        PhysicsTempAllocatorStats GetStats() const noexcept {
+            PhysicsTempAllocatorStats s{};
+            s.CurrentBytes = m_CurrentBytes.load(std::memory_order_relaxed);
+            s.PeakBytes = m_PeakBytes.load(std::memory_order_relaxed);
+            s.CapacityBytes = m_CapacityBytes;
+            s.MallocFallbackCount = m_MallocFallbackCount.load(std::memory_order_relaxed);
+            return s;
+        }
+
+    private:
+        JPH::TempAllocatorImpl m_Fixed;
+        JPH::TempAllocatorMalloc m_Fallback;
+        u64 m_CapacityBytes = 0;
+        std::atomic<u64> m_CurrentBytes{ 0 };
+        std::atomic<u64> m_PeakBytes{ 0 };
+        std::atomic<u64> m_MallocFallbackCount{ 0 };
+    };
+
     struct PhysicsScene::ConstraintStorage {
         struct Slot {
             JPH::Ref<JPH::TwoBodyConstraint> Constraint;
@@ -89,7 +179,7 @@ namespace Kite {
             ? static_cast<size_t>(settings.TempAllocatorSizeMB) * 1024ull * 1024ull
             : 1024ull;
         m_TempAllocator =
-            std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(static_cast<JPH::uint>(initialTempBytes));
+            std::make_unique<TrackedTempAllocator>(static_cast<JPH::uint>(initialTempBytes));
 
         // 2. Initialize multithreaded job system bridged to Kite::JobSystem (enkiTS)
         m_JobSystem = std::make_unique<JobSystemEnkiTS>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
@@ -2210,6 +2300,22 @@ namespace Kite {
         return m_PhysicsSystem.GetNumActiveBodies(JPH::EBodyType::RigidBody);
     }
 
+    u32 PhysicsScene::GetActiveBroadPhaseQueryCount() const {
+        return m_ActiveBroadPhaseQueries.load(std::memory_order_acquire);
+    }
+
+    PhysicsTempAllocatorStats PhysicsScene::GetTempAllocatorStats() const {
+        return m_TempAllocator ? m_TempAllocator->GetStats() : PhysicsTempAllocatorStats{};
+    }
+
+    JPH::TempAllocator* PhysicsScene::GetTempAllocator() {
+        return m_TempAllocator.get();
+    }
+
+    const JPH::TempAllocator* PhysicsScene::GetTempAllocator() const {
+        return m_TempAllocator.get();
+    }
+
     void PhysicsScene::SetGravity(const glm::vec3 &gravity) {
         m_Settings.Gravity = gravity;
         m_PhysicsSystem.SetGravity(JPH::Vec3(gravity.x, gravity.y, gravity.z));
@@ -3266,6 +3372,7 @@ namespace Kite {
                                f32 maxDistance,
                                RayCastHit& outHit,
                                const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         glm::vec3 normDir(0.0f);
         JPH::RRayCast ray;
         JPH::RayCastSettings raySettings;
@@ -3290,6 +3397,7 @@ namespace Kite {
                                   f32 maxDistance,
                                   std::vector<RayCastHit>& outHits,
                                   const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         glm::vec3 normDir(0.0f);
         JPH::RRayCast ray;
@@ -3318,6 +3426,7 @@ namespace Kite {
                                   const glm::vec3& direction,
                                   f32 maxDistance,
                                   const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         glm::vec3 normDir(0.0f);
         JPH::RRayCast ray;
         JPH::RayCastSettings raySettings;
@@ -3354,6 +3463,7 @@ namespace Kite {
                                   f32 maxDistance,
                                   RayCastHit& outHit,
                                   const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
         if (!PrepareCastShapeInputs(origin, direction, maxDistance, filter, normDir, settings)) return false;
@@ -3374,6 +3484,7 @@ namespace Kite {
                                      f32 maxDistance,
                                      std::vector<RayCastHit>& outHits,
                                      const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
@@ -3400,6 +3511,7 @@ namespace Kite {
                                f32 maxDistance,
                                RayCastHit& outHit,
                                const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
         if (!PrepareCastShapeInputs(center, direction, maxDistance, filter, normDir, settings)) return false;
@@ -3421,6 +3533,7 @@ namespace Kite {
                                   f32 maxDistance,
                                   std::vector<RayCastHit>& outHits,
                                   const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
@@ -3448,6 +3561,7 @@ namespace Kite {
                                    f32 maxDistance,
                                    RayCastHit& outHit,
                                    const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
         if (!PrepareCastShapeInputs(center, direction, maxDistance, filter, normDir, settings)) return false;
@@ -3470,6 +3584,7 @@ namespace Kite {
                                       f32 maxDistance,
                                       std::vector<RayCastHit>& outHits,
                                       const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         glm::vec3 normDir(0.0f);
         JPH::ShapeCastSettings settings;
@@ -3512,6 +3627,7 @@ namespace Kite {
                                      f32 radius,
                                      std::vector<PhysicsOverlapHit>& outHits,
                                      const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         if (!std::isfinite(radius) || radius <= 0.0f) return false;
         const float clampedRadius = std::clamp(radius, 0.005f, 100.0f);
@@ -3525,6 +3641,7 @@ namespace Kite {
                                   const glm::quat& orientation,
                                   std::vector<PhysicsOverlapHit>& outHits,
                                   const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         const auto boxShape = MakeQueryBoxShape(halfExtents);
         if (!boxShape) return false;
@@ -3537,6 +3654,7 @@ namespace Kite {
                                       const glm::quat& orientation,
                                       std::vector<PhysicsOverlapHit>& outHits,
                                       const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         const auto capsuleShape = MakeQueryCapsuleShape(radius, halfHeight);
         if (!capsuleShape) return false;
@@ -3546,6 +3664,7 @@ namespace Kite {
     bool PhysicsScene::CollidePoint(const glm::vec3& point,
                                     std::vector<PhysicsOverlapHit>& outHits,
                                     const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         outHits.clear();
         if (!IsFiniteVec3Local(point)) return false;
 
@@ -3584,6 +3703,7 @@ namespace Kite {
                                     f32 maxDistance,
                                     RayCastHit& outHit,
                                     const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
         if (!IsFiniteVec3Local(point) || !std::isfinite(maxDistance) || maxDistance < 0.0f) return false;
 
         constexpr float kProbeRadius = 0.001f;

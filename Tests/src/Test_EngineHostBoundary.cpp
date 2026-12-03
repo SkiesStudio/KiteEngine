@@ -8,6 +8,7 @@
 #include <Kite/Input.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/EngineSubsystems.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -132,6 +133,14 @@ int main() {
         auto probeFn = reinterpret_cast<ProbeFn>(GetProcAddress(loadedHandle, "KiteTest_ProbeHostBoundary"));
         ok &= Check(probeFn != nullptr, "KiteTest_ProbeHostBoundary export missing");
         if (probeFn) {
+#if KITE_ENABLE_PROFILER
+            auto& prof = Kite::ProfilerSession::Get();
+            prof.ClearHistory();
+            prof.SetPaused(false);
+            prof.SetEnabled(true);
+            prof.BeginFrame(777ull);
+#endif
+
             KiteBoundaryProbeResult probe{};
             probeFn(&probe);
 
@@ -197,8 +206,27 @@ int main() {
         reloadMgr.UnregisterScene(scene.get());
     }
 
-    // 5. Clean teardown of script boundary state
+    // 5. Clean teardown of script boundary state + cross-DLL profiler string interning UAF proof (M24-D2.3)
     reloadMgr.Shutdown();
+#if KITE_ENABLE_PROFILER
+    {
+        auto& prof = Kite::ProfilerSession::Get();
+        prof.EndFrame();
+#ifdef _WIN32
+        ok &= Check(GetModuleHandleW(L"KiteScripts.dll") == nullptr,
+                    "KiteScripts.dll must be completely unmapped before post-FreeLibrary ExportChromeTraceJson");
+#endif
+        const std::filesystem::path uafTracePath = tempRoot / "cross_dll_uaf_proof.json";
+        ok &= Check(prof.ExportChromeTraceJson(uafTracePath),
+                    "ExportChromeTraceJson after unloading script DLL must succeed without UAF");
+        std::ifstream traceIn(uafTracePath, std::ios::binary);
+        const std::string traceContent((std::istreambuf_iterator<char>(traceIn)), std::istreambuf_iterator<char>());
+        ok &= Check(traceContent.find("ScriptDll::CrossDllProbeScope") != std::string::npos,
+                    "Exported trace after FreeLibrary must retain interned cross-DLL scope name in KiteEngine.dll heap");
+        prof.SetEnabled(false);
+        prof.ClearHistory();
+    }
+#endif
     Kite::Input::SetInputContext(nullptr);
     Kite::Input::SetGameplayInputBlocked(false);
     Kite::PhysicsEngine::Shutdown();
@@ -340,6 +368,9 @@ int main() {
 #endif
         ok &= Check(indexOf("Log") >= 0 && indexOf("Log") < indexOf("JobSystem"),
                     "Log must initialize before JobSystem");
+        ok &= Check(indexOf("MemoryTelemetryRegistry") >= 0 &&
+                    indexOf("MemoryTelemetryRegistry") < indexOf("RHIDevice"),
+                    "MemoryTelemetryRegistry must initialize before RHIDevice");
         ok &= Check(indexOf("JobSystem") < indexOf("RHIDevice"),
                     "JobSystem must initialize before RHIDevice");
         ok &= Check(indexOf("RHIDevice") < indexOf("RenderService") &&

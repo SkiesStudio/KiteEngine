@@ -1,8 +1,100 @@
 #include <Kite/VFXInstancePool.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <limits>
 
 namespace Kite {
+
+    VFXInstancePool::~VFXInstancePool() {
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+            m_TrackedMemoryBytes = 0;
+        }
+    }
+
+    VFXInstancePool::VFXInstancePool(const VFXInstancePool& other)
+        : m_MaxActiveInstances(other.m_MaxActiveInstances),
+          m_MaxIdlePerAsset(other.m_MaxIdlePerAsset),
+          m_ActiveCount(other.m_ActiveCount),
+          m_NextAcquireSeq(other.m_NextAcquireSeq),
+          m_DroppedAdmissions(other.m_DroppedAdmissions),
+          m_EvictedCount(other.m_EvictedCount),
+          m_RecycleCount(other.m_RecycleCount),
+          m_TrackedMemoryBytes(0),
+          m_Slots(other.m_Slots),
+          m_IdleByAsset(other.m_IdleByAsset),
+          m_FreeUntypedSlots(other.m_FreeUntypedSlots) {
+        SyncMemoryTelemetry();
+    }
+
+    VFXInstancePool& VFXInstancePool::operator=(const VFXInstancePool& other) {
+        if (this == &other) return *this;
+        m_MaxActiveInstances = other.m_MaxActiveInstances;
+        m_MaxIdlePerAsset = other.m_MaxIdlePerAsset;
+        m_ActiveCount = other.m_ActiveCount;
+        m_NextAcquireSeq = other.m_NextAcquireSeq;
+        m_DroppedAdmissions = other.m_DroppedAdmissions;
+        m_EvictedCount = other.m_EvictedCount;
+        m_RecycleCount = other.m_RecycleCount;
+        m_Slots = other.m_Slots;
+        m_IdleByAsset = other.m_IdleByAsset;
+        m_FreeUntypedSlots = other.m_FreeUntypedSlots;
+        SyncMemoryTelemetry();
+        return *this;
+    }
+
+    VFXInstancePool::VFXInstancePool(VFXInstancePool&& other) noexcept
+        : m_MaxActiveInstances(other.m_MaxActiveInstances),
+          m_MaxIdlePerAsset(other.m_MaxIdlePerAsset),
+          m_ActiveCount(other.m_ActiveCount),
+          m_NextAcquireSeq(other.m_NextAcquireSeq),
+          m_DroppedAdmissions(other.m_DroppedAdmissions),
+          m_EvictedCount(other.m_EvictedCount),
+          m_RecycleCount(other.m_RecycleCount),
+          m_TrackedMemoryBytes(other.m_TrackedMemoryBytes),
+          m_Slots(std::move(other.m_Slots)),
+          m_IdleByAsset(std::move(other.m_IdleByAsset)),
+          m_FreeUntypedSlots(std::move(other.m_FreeUntypedSlots)) {
+        other.m_TrackedMemoryBytes = 0;
+        other.m_ActiveCount = 0;
+    }
+
+    VFXInstancePool& VFXInstancePool::operator=(VFXInstancePool&& other) noexcept {
+        if (this == &other) return *this;
+        if (m_TrackedMemoryBytes > 0) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+        }
+        m_MaxActiveInstances = other.m_MaxActiveInstances;
+        m_MaxIdlePerAsset = other.m_MaxIdlePerAsset;
+        m_ActiveCount = other.m_ActiveCount;
+        m_NextAcquireSeq = other.m_NextAcquireSeq;
+        m_DroppedAdmissions = other.m_DroppedAdmissions;
+        m_EvictedCount = other.m_EvictedCount;
+        m_RecycleCount = other.m_RecycleCount;
+        m_TrackedMemoryBytes = other.m_TrackedMemoryBytes;
+        m_Slots = std::move(other.m_Slots);
+        m_IdleByAsset = std::move(other.m_IdleByAsset);
+        m_FreeUntypedSlots = std::move(other.m_FreeUntypedSlots);
+        other.m_TrackedMemoryBytes = 0;
+        other.m_ActiveCount = 0;
+        return *this;
+    }
+
+    void VFXInstancePool::SyncMemoryTelemetry() {
+        const uint64_t bytes =
+            static_cast<uint64_t>(m_Slots.capacity()) * sizeof(VFXPooledSlotInfo) +
+            static_cast<uint64_t>(m_FreeUntypedSlots.capacity()) * sizeof(uint32_t);
+        if (bytes != m_TrackedMemoryBytes) {
+            auto& memReg = MemoryTelemetryRegistry::Get();
+            if (m_TrackedMemoryBytes > 0) {
+                memReg.RecordFree(MemoryDomain::VFXPools, m_TrackedMemoryBytes);
+            }
+            if (bytes > 0) {
+                memReg.RecordAlloc(MemoryDomain::VFXPools, bytes);
+            }
+            m_TrackedMemoryBytes = bytes;
+        }
+    }
 
     void VFXInstancePool::Clear() {
         m_Slots.clear();
@@ -13,6 +105,7 @@ namespace Kite {
         m_DroppedAdmissions = 0ull;
         m_EvictedCount = 0ull;
         m_RecycleCount = 0ull;
+        SyncMemoryTelemetry();
     }
 
     uint32_t VFXInstancePool::NextGeneration(uint32_t slotIdx) {
@@ -159,6 +252,7 @@ namespace Kite {
         info.Evictable = evictable;
         info.AcquireSeq = m_NextAcquireSeq++;
         ++m_ActiveCount;
+        SyncMemoryTelemetry();
 
         outHandle = info.Handle;
         return true;

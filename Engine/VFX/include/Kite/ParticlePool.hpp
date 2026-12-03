@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/VFXCommon.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <vector>
@@ -35,11 +36,15 @@ namespace Kite {
     public:
         static constexpr uint32_t INVALID_INDEX = 0xFFFFFFFF;
 
-        explicit ParticlePool(uint32_t capacity = 10000);
-        ~ParticlePool() = default;
+        KITE_API explicit ParticlePool(uint32_t capacity = 10000);
+        KITE_API ~ParticlePool();
+        KITE_API ParticlePool(const ParticlePool& other);
+        KITE_API ParticlePool& operator=(const ParticlePool& other);
+        KITE_API ParticlePool(ParticlePool&& other) noexcept;
+        KITE_API ParticlePool& operator=(ParticlePool&& other) noexcept;
 
-        void Allocate(uint32_t capacity);
-        void Reset();
+        KITE_API void Allocate(uint32_t capacity);
+        KITE_API void Reset();
 
         // Spawns a particle into the pool. Returns index, or INVALID_INDEX if full.
         uint32_t Spawn(const ParticleSpawnData& data);
@@ -51,7 +56,7 @@ namespace Kite {
         uint32_t GetCapacity() const { return m_Capacity; }
         bool IsFull() const { return m_ActiveCount >= m_Capacity; }
         bool IsEmpty() const { return m_ActiveCount == 0; }
-        uint64_t GetMemoryUsageBytes() const;
+        KITE_API uint64_t GetMemoryUsageBytes() const;
 
         // Contiguous SoA data buffers for cache-friendly SIMD operations & GPU streaming
         std::vector<glm::vec3>& GetPositions() { return m_Positions; }
@@ -131,6 +136,7 @@ namespace Kite {
         uint32_t m_Capacity = 0;
         uint32_t m_ActiveCount = 0;
         uint32_t m_NextParticleUID = 1;
+        uint64_t m_TrackedMemoryBytes = 0;
 
         // SoA contiguous vectors pre-allocated to m_Capacity
         std::vector<glm::vec3> m_Positions;
