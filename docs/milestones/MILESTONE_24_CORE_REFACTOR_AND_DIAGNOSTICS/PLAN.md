@@ -165,9 +165,9 @@
 
 ### Phase 53.3 — Lock-Free SPSC CPU Scoped Profiler & `MemoryTelemetryRegistry` (`Wave 3`)
 
-- [ ] **M24-D1.1 (`C24-01`) — Lock-Free SPSC Thread Rings, `InternName` Pool, `enkiTS` Hooks & Subsystem Teardown:**
+- [x] **M24-D1.1 (`C24-01`) — Lock-Free SPSC Thread Rings, `InternName` Pool, `enkiTS` Hooks & Subsystem Teardown:**
   - Add `KITE_ENABLE_PROFILER` option; implement `Profiler.hpp/.cpp`, SPSC `ThreadProfileRing` (`8,192` POD slots, `< 50 ns` disabled), thread-safe `ProfilerSession::InternName(std::string_view)` pool in `KiteEngine.dll` (`std::shared_mutex`/cold lock + per-call-site `std::atomic<const char*>`), `enkiTS` `profilerCallbacks`, `KITE_PROFILE_FRAME`, and register `ProfilerSession` in `EngineSubsystemRegistry` strictly after `JobSystem`.
-- [ ] **M24-D1.2 (`C24-02`) — `240`-Frame Ring, Phase Delta Ingestion & Dual JSON Exporters:**
+- [x] **M24-D1.2 (`C24-02`) — `240`-Frame Ring, Phase Delta Ingestion & Dual JSON Exporters:**
   - Implement `240`-frame `ProfilerFrameRingBuffer` keyed by `ProfilerFrameIndex`, `AttachGPUTimingFrame`, delta `SimulationPhaseTimings` (never clearing cumulative counters) + M27 `PhysicsStepTelemetry`, `SceneScriptBridge` scopes, `ExportChromeTraceJson`, and `ExportSummaryJson` (for M30 `C30-03`).
 - [ ] **M24-D2.1 (`C24-03`) — `MemoryTelemetryRegistry`, RHI `m_OwnsMemory` & Transient Aliasing:**
   - Separate `PhysicalBacking` vs `LogicalBreakdown` + `RegisterCustomDomain`; hook `RHIBuffer`/`RHITexture` (`m_OwnsMemory == true`), `RHI_MemoryBlocks`, `QueryVRAMInfo()`, and `RHISceneRenderer::GetTransientDiagnostics()` (never `ProbeAliasing()` per-frame).

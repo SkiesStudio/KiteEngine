@@ -1,6 +1,7 @@
 add_library(KiteCore OBJECT
     src/Log.cpp
     src/EngineSubsystem.cpp
+    src/Profiler.cpp
     src/FileSystem.cpp
     src/BlockText.cpp
     src/UUID.cpp

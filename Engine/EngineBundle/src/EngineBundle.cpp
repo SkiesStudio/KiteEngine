@@ -3,6 +3,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/AnimationResources.hpp>
@@ -74,6 +75,31 @@ namespace Kite {
             },
             {});
 
+#if KITE_ENABLE_PROFILER
+        RegisterIfMissing("ProfilerSession",
+            []() -> bool {
+                (void)ProfilerSession::Get();
+                return true;
+            },
+            []() {
+                ProfilerSession::Get().Shutdown();
+            },
+            { "Log" });
+
+        RegisterIfMissing("JobSystem",
+            []() -> bool {
+                if (!JobSystem::IsInitialized()) {
+                    JobSystem::Init();
+                }
+                return true;
+            },
+            []() {
+                if (JobSystem::IsInitialized() && JobSystem::IsMainThread()) {
+                    JobSystem::Shutdown();
+                }
+            },
+            { "Log", "ProfilerSession" });
+#else
         RegisterIfMissing("JobSystem",
             []() -> bool {
                 if (!JobSystem::IsInitialized()) {
@@ -87,6 +113,7 @@ namespace Kite {
                 }
             },
             { "Log" });
+#endif
 
         RegisterIfMissing("ComponentCodecRegistry",
             []() -> bool {

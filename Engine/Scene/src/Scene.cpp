@@ -1,4 +1,5 @@
 #include <Kite/Scene.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
 #include <Kite/SceneSignificance.hpp>
 #include <Kite/SceneScheduler.hpp>
@@ -710,6 +711,7 @@ namespace Kite {
 
     void Scene::ExecuteFrameScriptPhase(Timestep dt) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::FrameScripts", "Simulation");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::FrameScripts));
         RecordPhase(SimulationPhase::FrameScripts);
         SceneScriptBridge::OnUpdate(*this, dt);
@@ -719,6 +721,7 @@ namespace Kite {
 
     void Scene::ExecuteFixedControlsPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::FixedControls", "Simulation");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::FixedControls));
         m_ExtensionFixedDelta = fixedDt.GetSeconds();
         RecordPhase(SimulationPhase::FixedControls);
@@ -769,6 +772,7 @@ namespace Kite {
 
     void Scene::ExecutePhysicsPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::Physics", "Physics");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::Physics));
         RecordPhase(SimulationPhase::Physics);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
@@ -779,6 +783,7 @@ namespace Kite {
 
     void Scene::ExecutePostStepSyncPhase(PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::PostStepSync", "Simulation");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::PostStepSync));
         RecordPhase(SimulationPhase::PostStepSync);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
@@ -795,6 +800,7 @@ namespace Kite {
 
     void Scene::ExecuteAnimationVFXPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::AnimationVFX", "Simulation");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::AnimationVFX));
         RecordPhase(SimulationPhase::AnimationVFX);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
@@ -806,6 +812,7 @@ namespace Kite {
 
     void Scene::ExecuteLatePresentationPhase(Timestep dt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        KITE_PROFILE_SCOPE_CAT("Scene::LatePresentation", "Simulation");
         const PhaseTimer timer(GetPhaseTiming(SimulationPhase::LatePresentation));
         RecordPhase(SimulationPhase::LatePresentation);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
@@ -903,6 +910,48 @@ namespace Kite {
         OnRuntimeStop(m_RuntimePhysicsScene); m_SimulationFaulted = true; return false;
     }
 
+    static void PublishSimulationProfilerTelemetry(const Scene& scene, const PhysicsScene* ps) {
+#if KITE_ENABLE_PROFILER
+        if (!ProfilerSession::IsEnabledFast()) {
+            return;
+        }
+        auto& prof = ProfilerSession::Get();
+        const uint64_t frameIdx = prof.GetCurrentFrameIndex();
+        const auto& timings = scene.GetPhaseTimings();
+        std::array<ProfilerSimulationPhaseCumulative, std::tuple_size_v<SimulationPhaseTimings>> cumulative{};
+        for (size_t i = 0; i < timings.size(); ++i) {
+            cumulative[i].Name = SimulationPhaseToString(static_cast<SimulationPhase>(i));
+            cumulative[i].Invocations = timings[i].Invocations;
+            cumulative[i].TotalNanoseconds = timings[i].TotalNanoseconds;
+        }
+        prof.IngestSimulationPhases(frameIdx, cumulative.data(), cumulative.size());
+
+        if (ps) {
+            const auto& pt = ps->GetLastStepTelemetry();
+            const auto& settings = ps->GetSettings();
+            ProfilerPhysicsTelemetrySnapshot snap{};
+            snap.LastUpdateErrorFlags = pt.LastUpdateErrorFlags;
+            snap.TotalSteps = pt.TotalSteps;
+            snap.ManifoldCacheFullCount = pt.ManifoldCacheFullCount;
+            snap.BodyPairCacheFullCount = pt.BodyPairCacheFullCount;
+            snap.ContactConstraintsFullCount = pt.ContactConstraintsFullCount;
+            snap.CookedShapeRestores = pt.CookedShapeRestores;
+            snap.LastStepTimeMs = pt.LastStepTimeMs;
+            snap.LastActiveBodies = pt.LastActiveBodies;
+            snap.LastTotalBodies = pt.LastTotalBodies;
+            snap.BodyCapacity = settings.MaxBodies;
+            snap.MaxBodyPairs = settings.MaxBodyPairs;
+            snap.MaxContactConstraints = settings.MaxContactConstraints;
+            snap.ActiveBroadPhaseQueries = 0u;
+            snap.Valid = true;
+            prof.AttachPhysicsTelemetry(frameIdx, snap);
+        }
+#else
+        (void)scene;
+        (void)ps;
+#endif
+    }
+
     void Scene::StepSimulation(Timestep dt, PhysicsScene* physicsScene) {
         if (!CanMutate()) return;
         if (physicsScene) m_RuntimePhysicsScene = physicsScene;
@@ -911,6 +960,7 @@ namespace Kite {
         ExecuteFrameScriptPhase(dt);
         ExecuteFixedTick(dt, ps);
         ExecuteLatePresentationPhase(dt, ps);
+        PublishSimulationProfilerTelemetry(*this, ps);
     }
 
     void Scene::OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene) {
@@ -921,6 +971,7 @@ namespace Kite {
         ExecuteFrameScriptPhase(ts);
         ExecuteFixedTickInternal(ts, ps, false);
         ExecuteLatePresentationPhase(ts, ps);
+        PublishSimulationProfilerTelemetry(*this, ps);
     }
 
     void Scene::OnRuntimeStop(PhysicsScene* physicsScene) {

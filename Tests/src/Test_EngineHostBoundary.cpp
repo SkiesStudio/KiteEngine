@@ -332,6 +332,12 @@ int main() {
             return -1;
         };
         ok &= Check(!coreOrder.empty(), "RegisterCoreEngineSubsystems must produce valid acyclic DAG");
+#if KITE_ENABLE_PROFILER
+        ok &= Check(indexOf("ProfilerSession") >= 0 &&
+                    indexOf("Log") < indexOf("ProfilerSession") &&
+                    indexOf("ProfilerSession") < indexOf("JobSystem"),
+                    "ProfilerSession must initialize after Log and before JobSystem");
+#endif
         ok &= Check(indexOf("Log") >= 0 && indexOf("Log") < indexOf("JobSystem"),
                     "Log must initialize before JobSystem");
         ok &= Check(indexOf("JobSystem") < indexOf("RHIDevice"),
@@ -359,6 +365,13 @@ int main() {
                     shutdownIndexOf("RHIDevice") < shutdownIndexOf("JobSystem") &&
                     shutdownIndexOf("JobSystem") < shutdownIndexOf("Log"),
                     "Core ShutdownAll must tear down RenderService -> RHIDevice -> JobSystem -> Log");
+#if KITE_ENABLE_PROFILER
+        ok &= Check(shutdownIndexOf("JobSystem") >= 0 &&
+                    shutdownIndexOf("ProfilerSession") >= 0 &&
+                    shutdownIndexOf("JobSystem") < shutdownIndexOf("ProfilerSession") &&
+                    shutdownIndexOf("ProfilerSession") < shutdownIndexOf("Log"),
+                    "ProfilerSession must shut down strictly after JobSystem and before Log");
+#endif
         reg.ResetForTests();
     }
 

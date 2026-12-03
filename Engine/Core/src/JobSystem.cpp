@@ -1,5 +1,6 @@
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/Profiler.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -212,7 +213,31 @@ namespace Kite {
         auto data = std::make_shared<JobSystemData>();
         data->TotalThreads = totalThreads;
         data->DedicatedWorkerThreads = dedicatedWorkers;
-        data->Scheduler.Initialize(totalThreads);
+        enki::TaskSchedulerConfig schedulerConfig{};
+        schedulerConfig.numTaskThreadsToCreate = dedicatedWorkers;
+#if KITE_ENABLE_PROFILER
+        schedulerConfig.profilerCallbacks.threadStart = [](uint32_t threadNum) {
+            if (threadNum != 0u) {
+                const std::string name = "enkiTS Worker #" + std::to_string(threadNum);
+                KITE_PROFILE_THREAD(name);
+            }
+        };
+        schedulerConfig.profilerCallbacks.waitForTaskCompleteStart = [](uint32_t) {
+            if (::Kite::ProfilerSession::IsEnabledFast()) {
+                static std::atomic<const char*> s_Name{ nullptr };
+                static std::atomic<const char*> s_Cat{ nullptr };
+                const char* n = ::Kite::Detail::ResolveInternedLiteral(s_Name, "enkiTS::WaitForTask");
+                const char* c = ::Kite::Detail::ResolveInternedLiteral(s_Cat, "JobSystem");
+                ::Kite::ProfilerSession::Get().EmitScopeBegin(n, c);
+            }
+        };
+        schedulerConfig.profilerCallbacks.waitForTaskCompleteStop = [](uint32_t) {
+            if (::Kite::ProfilerSession::IsEnabledFast()) {
+                ::Kite::ProfilerSession::Get().EmitScopeEnd();
+            }
+        };
+#endif
+        data->Scheduler.Initialize(schedulerConfig);
         data->State.store(JobSystemState::Running, std::memory_order_release);
 
         s_Data = data;

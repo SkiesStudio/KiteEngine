@@ -1,4 +1,5 @@
 #include <Kite/SceneScriptBridge.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/Entity.hpp>
@@ -395,7 +396,19 @@ namespace Kite {
                 if (runtime && runtimeScene && runtimeScene->IsSimulationDormant(ref.EntityHandle)) continue;
                 auto* slot = ResolveSlot(registry, ref);
                 if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, runtime)) continue;
-                if (auto* instance = slot->GetInstance()) (instance->*callback)(ts);
+                if (auto* instance = slot->GetInstance()) {
+#if KITE_ENABLE_PROFILER
+                    const char* scriptCat = nullptr;
+                    const char* scriptName = nullptr;
+                    if (::Kite::ProfilerSession::IsEnabledFast()) {
+                        static std::atomic<const char*> s_ScriptsCat{ nullptr };
+                        scriptCat = ::Kite::Detail::ResolveInternedLiteral(s_ScriptsCat, "Scripts");
+                        scriptName = ::Kite::ProfilerSession::Get().InternName(slot->ScriptName);
+                    }
+                    ::Kite::ScopedProfileZone scriptZone(scriptName, scriptCat);
+#endif
+                    (instance->*callback)(ts);
+                }
             }
         }
 
@@ -453,14 +466,17 @@ namespace Kite {
     }
 
     void SceneScriptBridge::OnUpdate(SceneData& scene, Timestep ts) {
+        KITE_PROFILE_SCOPE_CAT("SceneScriptBridge::OnUpdate", "Scripts");
         DispatchPhase(scene, ts, &ScriptableEntity::OnUpdate);
     }
 
     void SceneScriptBridge::OnFixedUpdate(SceneData& scene, Timestep ts) {
+        KITE_PROFILE_SCOPE_CAT("SceneScriptBridge::OnFixedUpdate", "Scripts");
         DispatchPhase(scene, ts, &ScriptableEntity::OnFixedUpdate);
     }
 
     void SceneScriptBridge::OnLateUpdate(SceneData& scene, Timestep ts) {
+        KITE_PROFILE_SCOPE_CAT("SceneScriptBridge::OnLateUpdate", "Scripts");
         DispatchPhase(scene, ts, &ScriptableEntity::OnLateUpdate);
     }
 

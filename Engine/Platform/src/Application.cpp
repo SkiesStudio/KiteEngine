@@ -3,6 +3,7 @@
 #include <Kite/Input.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
+#include <Kite/Profiler.hpp>
 #include <GLFW/glfw3.h>
 #include <stdexcept>
 
@@ -21,6 +22,7 @@ namespace Kite {
 
         // 2. Initialize unified Job System
         JobSystem::Init();
+        KITE_PROFILE_THREAD("MainThread");
 
         // 3. Create platform window
         WindowProps props;
@@ -156,8 +158,12 @@ namespace Kite {
         uint32_t frames = 0;
         while (m_Running && !m_Window->ShouldClose() && (!frameLimit || frames < frameLimit)) {
             ++m_ProfilerFrameIndex;
+            KITE_PROFILE_FRAME(m_ProfilerFrameIndex);
             Input::SetMouseScrollY(0.0f);
-            m_Window->PollEvents();
+            {
+                KITE_PROFILE_SCOPE_CAT("Window::PollEvents", "Platform");
+                m_Window->PollEvents();
+            }
             JobSystem::RunPinnedTasks();
             JobSystem::PumpMainThreadCompletions();
 
@@ -166,27 +172,52 @@ namespace Kite {
             m_LastFrameTime = time;
 
             // Update registered application services
-            for (auto& service : m_Services) {
-                service->OnUpdate(ts);
+            {
+                KITE_PROFILE_SCOPE_CAT("Application::ServicesOnUpdate", "Engine");
+                for (auto& service : m_Services) {
+                    service->OnUpdate(ts);
+                }
             }
 
             // Update layers
-            for (auto& layer : m_LayerStack) {
-                layer->OnUpdate(ts);
+            {
+                KITE_PROFILE_SCOPE_CAT("Application::LayersOnUpdate", "Engine");
+                for (auto& layer : m_LayerStack) {
+                    layer->OnUpdate(ts);
+                }
             }
 
             // Render UI overlay if present
             if (m_UIContext) {
+                KITE_PROFILE_SCOPE_CAT("Application::ImGuiRender", "UI");
                 m_UIContext->Begin();
                 for (auto& layer : m_LayerStack) {
                     layer->OnImGuiRender();
                 }
                 m_UIContext->End();
-                if (!m_UIContext->IsOperational()) { m_Running = false; return false; }
+                if (!m_UIContext->IsOperational()) {
+#if KITE_ENABLE_PROFILER
+                    ProfilerSession::Get().EndFrame();
+#endif
+                    m_Running = false;
+                    return false;
+                }
             }
 
-            if (m_RenderContext && !m_RenderContext->Present(*m_Window)) { m_Running = false; return false; }
+            if (m_RenderContext) {
+                KITE_PROFILE_SCOPE_CAT("Application::Present", "Render");
+                if (!m_RenderContext->Present(*m_Window)) {
+#if KITE_ENABLE_PROFILER
+                    ProfilerSession::Get().EndFrame();
+#endif
+                    m_Running = false;
+                    return false;
+                }
+            }
 
+#if KITE_ENABLE_PROFILER
+            ProfilerSession::Get().EndFrame();
+#endif
             ++m_CompletedFrames;
             ++frames;
         }
