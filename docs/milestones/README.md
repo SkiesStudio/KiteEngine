@@ -26,7 +26,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 
 | Previous milestone or requirement family | Current owner |
 | --- | --- |
-| Former M25 Visual Diagnostics (`C25-00A..E`, `C25-01..07`, Phase 54) & `M25-01..03` | **M24 RHI-Only Core Refactor & Visual Diagnostics** (`C24-00A..E`, `C24-01..07`, Phases `53.0`–`53.3`) |
+| Former M25 Visual Diagnostics (`C25-00A..E`, `C25-01..07`, Phase 54) & `M25-01..03` | **M24 RHI-Only Core Refactor & Visual Diagnostics** (`C24-00A..E`, `C24-01..07`, Phases `53.0`–`53.5`) |
 | Former M26 Component Reflection, Editor/UI Split & Batch `PluginServices` (`C26-01..09`, Phase 55) | **M25 Component Property Reflection, Editor/UI Split & Data-Oriented `PluginServices`** (`C25-01..09`, Phases `54.0`–`54.3`) |
 | Former M28 Production Nanite Virtual Geometry (`C28-01..18`, Phase 57) | **M26 Production Nanite Virtual Geometry** (`C26-01..18`, Phases `55.0`–`55.5`; `M27 Physics` remains completed at `09bf7f75`, Phase 56) |
 | Former M24 Advanced Scene Rendering (`M24-01..03`, `C24-01..09`, Phase 53) | **M28 Advanced Scene Rendering** (`M28-01..03`, `C28-01..09`, Phases `57.0`–`57.3`) — runs cleanly atop `M26` Nanite's two-stage `VisMaterialEvaluate` + `VisDeferredLighting` |

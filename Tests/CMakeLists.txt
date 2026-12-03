@@ -11,6 +11,6 @@ set_tests_properties(ArchitectureBoundaryChecks PROPERTIES LABELS "architecture;
 
 # Future M24+ native test suites link solely Kite::Engine (+ Level-5 siblings
 # where applicable) and stage runtime DLLs via kite_stage_runtime_dlls():
-#   - KiteEngineHostBoundaryTests  (M24-A1.5, extended M24-B2.3)
-#   - KiteProfilerCoreTests        (M24-B2.3)
-#   - KiteRenderDiagnosticsTests   (M24-A3.3, extended M24-C1.2 / C2.1 / C3.2)
+#   - KiteEngineHostBoundaryTests  (M24-B2.3, extended M24-D2.3)
+#   - KiteProfilerCoreTests        (M24-D2.3)
+#   - KiteRenderDiagnosticsTests   (M24-C3.3, extended M24-E1.2 / E2.1 / F1.2)
