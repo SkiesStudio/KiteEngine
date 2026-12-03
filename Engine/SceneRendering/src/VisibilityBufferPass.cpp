@@ -1495,7 +1495,11 @@ namespace Kite {
             }
             const uint32_t batchStart = static_cast<uint32_t>(i);
             const uint32_t batchCount = static_cast<uint32_t>(end - i);
-            const uint32_t pushConsts[4] = { batchStart, batchCount, 0u, 0u };
+            const uint32_t packedViewport = (viewportWidth & 0xFFFFu) | ((viewportHeight & 0xFFFFu) << 16u);
+            const uint32_t shaderCull = (cull == CullMode::Back) ? 1u :
+                                        (cull == CullMode::Front) ? 2u : 0u;
+            const uint32_t packedCull = shaderCull | (rev ? 4u : 0u);
+            const uint32_t pushConsts[4] = { batchStart, batchCount, packedViewport, packedCull };
             commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
             const uint32_t taskGroups = (batchCount + 31u) / 32u;
             commands.DrawMeshTasks(taskGroups, 1u, 1u);
@@ -1541,7 +1545,11 @@ namespace Kite {
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, space8Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
-        const uint32_t pushConsts[4] = { 0u, useIndirectList ? kVisMeshModeIndirectList : 0u, 0u, 0u };
+        const uint32_t packedViewport = (viewportWidth & 0xFFFFu) | ((viewportHeight & 0xFFFFu) << 16u);
+        const uint32_t shaderCull = (cullMode == CullMode::Back) ? 1u :
+                                    (cullMode == CullMode::Front) ? 2u : 0u;
+        const uint32_t packedCull = shaderCull | (reverseWinding ? 4u : 0u);
+        const uint32_t pushConsts[4] = { 0u, useIndirectList ? kVisMeshModeIndirectList : 0u, packedViewport, packedCull };
         commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
         commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });

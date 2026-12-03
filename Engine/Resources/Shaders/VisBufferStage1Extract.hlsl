@@ -23,7 +23,7 @@ struct VisDrawRecord {
     uint GeometryGeneration;
 };
 
-Texture2D<uint2>                  g_VisBuffer      : register(t0, space8);
+Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
 ByteAddressBuffer                 g_GeometryArena  : register(t3, space8);
 StructuredBuffer<GPUInstanceData> g_Instances      : register(t4, space8);
 StructuredBuffer<VisDrawRecord>   g_VisDrawRecords : register(t5, space8);
@@ -93,17 +93,19 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     }
 
     int2 px = int2(dtid.xy);
-    uint2 visID = g_VisBuffer.Load(int3(px, 0));
-    if (visID.x == 0u || (visID.x - 1u) >= u_DimsAndCount.z) {
+    uint packedVisID = g_VisBuffer.Load(int3(px, 0));
+    uint visDrawPlus1 = packedVisID >> 7u;
+    uint visPrimID = packedVisID & 0x7Fu;
+    if (visDrawPlus1 == 0u || (visDrawPlus1 - 1u) >= u_DimsAndCount.z) {
         out_ReceiverGeometricNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
         out_ReceiverLayerMask[px] = 0u;
         return;
     }
 
-    VisDrawRecord rec = g_VisDrawRecords[visID.x - 1u];
+    VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
 
-    uint iByte0 = (rec.BaseIndex + visID.y * 3u) * 4u;
+    uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
     uint3 triIdx = g_GeometryArena.Load3(iByte0);
     ArenaVertex v0 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.x));
     ArenaVertex v1 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.y));

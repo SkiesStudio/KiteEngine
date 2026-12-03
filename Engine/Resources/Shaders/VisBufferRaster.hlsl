@@ -77,12 +77,12 @@ VSOutput VSIndirectMain(VSIndirectInput input) {
 }
 
 struct PSOutput {
-    uint2 VisID : SV_Target0;
+    uint VisID : SV_Target0;
 };
 
 PSOutput PSMain(VSOutput input, uint primitiveID : SV_PrimitiveID) {
     PSOutput o;
-    // DrawID == 0 is reserved for cleared background; encode as drawRecordIndex + 1.
-    o.VisID = uint2(input.DrawRecordIndex + 1u, primitiveID);
+    // DrawID == 0 is reserved for cleared background; pack 25-bit draw/cluster ID + 7-bit local triangle ID (< 128).
+    o.VisID = ((input.DrawRecordIndex + 1u) << 7u) | (primitiveID & 0x7Fu);
     return o;
 }

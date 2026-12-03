@@ -8,10 +8,31 @@
 
 namespace Kite {
 
-    inline constexpr RHI::RHITextureFormat kVisBufferFormat = RHI::RHITextureFormat::RG32_UINT;
+    inline constexpr RHI::RHITextureFormat kVisBufferFormat = RHI::RHITextureFormat::R32_UINT;
     inline constexpr uint32_t kVisBufferClearDrawID         = 0u;
     inline constexpr uint32_t kVisBufferMaxDrawRecords      = 65536u;
     inline constexpr uint32_t kVisMeshModeIndirectList      = 0x80000000u;
+    inline constexpr uint32_t kVisBufferMaxVerticesPerCluster      = 64u;
+    inline constexpr uint32_t kVisBufferMaxTrianglesPerCluster     = 126u;
+    inline constexpr uint32_t kVisBufferMaxDiscreteChunkTriangles  = 21u;
+    inline constexpr uint32_t kVisBufferTriBits                    = 7u;
+    inline constexpr uint32_t kVisBufferTriMask                    = (1u << kVisBufferTriBits) - 1u;
+
+    inline constexpr uint32_t EncodeVisBufferID32(uint32_t clusterOrDrawIndex, uint32_t localTriIndex) {
+        return ((clusterOrDrawIndex + 1u) << kVisBufferTriBits) | (localTriIndex & kVisBufferTriMask);
+    }
+
+    inline constexpr bool DecodeVisBufferID32(uint32_t packedVisID, uint32_t& outClusterOrDrawIndex, uint32_t& outLocalTriIndex) {
+        const uint32_t drawPlus1 = packedVisID >> kVisBufferTriBits;
+        if (drawPlus1 == 0u) {
+            outClusterOrDrawIndex = 0u;
+            outLocalTriIndex = 0u;
+            return false;
+        }
+        outClusterOrDrawIndex = drawPlus1 - 1u;
+        outLocalTriIndex = packedVisID & kVisBufferTriMask;
+        return true;
+    }
 
     inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck         = 1u << 0;
     inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs    = 1u << 1;

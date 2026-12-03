@@ -61,6 +61,8 @@ groupshared uint                gs_EmitMode; // 0=exhausted, 1=DAG, 2=DiscreteFa
 groupshared uint                gs_LocalCap;
 groupshared int                 gs_BaseVertex;
 groupshared uint                gs_SelectedDiscreteLOD;
+groupshared uint4               gs_DiscreteSlice;
+groupshared uint                gs_DiscreteChunkCount;
 
 bool TryReserveGlobalSlots(uint count, out uint outBase) {
     outBase = 0u;
@@ -354,14 +356,30 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             if (filterSubmesh && filterSlot > 0u) {
                 gs_EmitMode = 0u;
             } else {
+                const uint lod = SelectDiscreteLODLane0(gs_Inst);
+                uint4 sl = uint4(gs_Inst.PrimaryGeometryAndMatGen.x,
+                                 gs_Inst.PrimaryGeometryAndMatGen.y,
+                                 asuint(gs_BaseVertex),
+                                 0u);
+                if (gs_Inst.ArenaOffsets.w + 64u <= u_Cut.FlagsAndArena.y) {
+                    uint4 loaded = KiteLoadGeometryLODSlice(g_GeometryArena, gs_Inst.ArenaOffsets.w, lod);
+                    if (loaded.y > 0u) {
+                        sl = loaded;
+                    }
+                }
+                const uint totalTris = sl.y / 3u;
+                const uint chunkCount = (totalTris + 20u) / 21u; // <= 21 tris/chunk -> <= 63 non-indexed verts (< 64v / < 128t invariant)
                 uint baseSlot = 0u;
-                if (TryReserveGlobalSlots(1u, baseSlot)) {
+                if (chunkCount > 0u && TryReserveGlobalSlots(chunkCount, baseSlot)) {
                     gs_ReservedBase = baseSlot;
                     gs_EmitMode = 2u;
-                    gs_SelectedDiscreteLOD = SelectDiscreteLODLane0(gs_Inst);
+                    gs_SelectedDiscreteLOD = lod;
+                    gs_DiscreteSlice = sl;
+                    gs_DiscreteChunkCount = chunkCount;
                     InterlockedAdd(g_OutIndirectCounts[3], 1u);
                 } else {
                     gs_EmitMode = 0u;
+                    gs_DiscreteChunkCount = 0u;
                     InterlockedAdd(g_OutIndirectCounts[8], 1u);
                 }
             }
@@ -381,25 +399,25 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
     GroupMemoryBarrierWithGroupSync();
 
     if (gs_EmitMode == 2u) {
-        if (gtid == 0u) {
-            uint4 sl = uint4(gs_Inst.PrimaryGeometryAndMatGen.x,
-                             gs_Inst.PrimaryGeometryAndMatGen.y,
-                             asuint(gs_BaseVertex),
-                             0u);
-            if (gs_Inst.ArenaOffsets.w + 64u <= u_Cut.FlagsAndArena.y) {
-                uint4 loaded = KiteLoadGeometryLODSlice(g_GeometryArena, gs_Inst.ArenaOffsets.w, gs_SelectedDiscreteLOD);
-                if (loaded.y > 0u) {
-                    sl = loaded;
-                }
+        const uint4 sl = gs_DiscreteSlice;
+        const uint totalTris = sl.y / 3u;
+        const int bv = asint(sl.z);
+        const uint gen = KitePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, gs_SelectedDiscreteLOD, KITE_CDAG_INVALID_INDEX);
+
+        for (uint c = gtid; c < gs_DiscreteChunkCount; c += 64u) {
+            const uint firstTri = c * 21u;
+            const uint chunkTris = min(21u, totalTris - firstTri);
+            const uint chunkBaseIndex = sl.x + firstTri * 3u;
+            const uint chunkIndexCount = chunkTris * 3u;
+            const uint slot = gs_ReservedBase + c;
+            if (chunkTris == 0u || slot >= u_Cut.Budgets.y) {
+                continue;
             }
-            uint slot = gs_ReservedBase;
-            int bv = asint(sl.z);
-            uint gen = KitePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, gs_SelectedDiscreteLOD, KITE_CDAG_INVALID_INDEX);
 
             DrawIndexedCommand cmd;
-            cmd.indexNum = sl.y;
+            cmd.indexNum = chunkIndexCount;
             cmd.instanceNum = 1u;
-            cmd.baseIndex = sl.x;
+            cmd.baseIndex = chunkBaseIndex;
             cmd.baseVertex = bv;
             cmd.baseInstance = slot;
             g_OutIndirectArgs[slot] = cmd;
@@ -408,7 +426,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             VisDrawRecord vr;
             vr.InstanceIndex = gs_Input.InstanceIndex;
             vr.ClusterIndex = KITE_CDAG_INVALID_INDEX;
-            vr.BaseIndex = sl.x;
+            vr.BaseIndex = chunkBaseIndex;
             vr.BaseVertex = bv;
             vr.MaterialIndex = gs_Input.MaterialIndex;
             vr.MaterialFlags = gs_Input.MaterialFlags;
@@ -419,8 +437,8 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             GPUSelectedCluster sc;
             sc.InstanceIndex = gs_Input.InstanceIndex;
             sc.ClusterIndex = KITE_CDAG_INVALID_INDEX;
-            sc.FirstIndex = sl.x;
-            sc.IndexCount = sl.y;
+            sc.FirstIndex = chunkBaseIndex;
+            sc.IndexCount = chunkIndexCount;
             sc.BaseVertex = bv;
             sc.MaterialIndex = gs_Input.MaterialIndex;
             sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;

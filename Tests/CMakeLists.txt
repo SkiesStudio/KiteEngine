@@ -200,3 +200,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26Int64AtomicProbesTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 180)
+
+add_executable(KiteM26MeshShaderAndVisIDTests
+    src/Test_M26MeshShaderAndVisID.cpp
+)
+target_link_libraries(KiteM26MeshShaderAndVisIDTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM26MeshShaderAndVisIDTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26MeshShaderAndVisIDTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26MeshShaderAndVisIDTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26MeshShaderAndVisIDTests
+    COMMAND KiteM26MeshShaderAndVisIDTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26MeshShaderAndVisIDTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 180)

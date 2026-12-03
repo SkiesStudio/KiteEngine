@@ -4,8 +4,8 @@
 struct VisRasterPushConstants {
     uint DrawRecordIndex;
     uint ModeFlags;
-    uint PartitionMask;
-    uint Reserved;
+    uint PackedViewport; // low 16 bits = Width, high 16 bits = Height
+    uint PackedCullState; // bits 0..1 = CullMode (0=None,1=Back,2=Front), bit 2 = ReverseWinding
 };
 
 #if defined(__spirv__)
@@ -29,20 +29,17 @@ StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, sp
 StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
 
 #define KITE_VIS_MESH_MODE_INDIRECT_LIST 0x80000000u
-#define KITE_MESH_CLUSTERS_PER_TASK 32u
-#define KITE_MESH_CHUNK_TRIS        64u
-#define KITE_MESH_CHUNK_VERTS       192u
+#define KITE_MESH_CLUSTERS_PER_TASK      32u
+#define KITE_MESH_MAX_VERTS              64u
+#define KITE_MESH_MAX_TRIS               126u
+#define KITE_MESH_HASH_SLOTS             128u
 
 struct MeshTaskPayload {
-    uint BaseSelectedIdx;
     uint ClusterCount;
-    uint ChunkPrefix[KITE_MESH_CLUSTERS_PER_TASK];
-    uint ChunkTotal[KITE_MESH_CLUSTERS_PER_TASK];
     uint OrigClusterIdx[KITE_MESH_CLUSTERS_PER_TASK];
 };
 
 groupshared MeshTaskPayload s_Payload;
-groupshared uint gs_LaneChunks[KITE_MESH_CLUSTERS_PER_TASK];
 
 [numthreads(KITE_MESH_CLUSTERS_PER_TASK, 1, 1)]
 void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
@@ -57,112 +54,215 @@ void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         ? min(KITE_MESH_CLUSTERS_PER_TASK, totalEnd - baseCluster)
         : 0u;
 
-    uint chunks = 0u;
-    uint origIdx = 0u;
     if (gtid < validCount) {
-        origIdx = useIndirectList ? g_VisibleClusterIndices[baseCluster + gtid] : (baseCluster + gtid);
-        GPUSelectedCluster sc = g_SelectedClusters[origIdx];
-        uint triCount = sc.IndexCount / 3u;
-        chunks = (triCount + (KITE_MESH_CHUNK_TRIS - 1u)) / KITE_MESH_CHUNK_TRIS;
+        s_Payload.OrigClusterIdx[gtid] = useIndirectList ? g_VisibleClusterIndices[baseCluster + gtid] : (baseCluster + gtid);
+    } else if (gtid < KITE_MESH_CLUSTERS_PER_TASK) {
+        s_Payload.OrigClusterIdx[gtid] = 0u;
     }
-    gs_LaneChunks[gtid] = chunks;
-    s_Payload.OrigClusterIdx[gtid] = origIdx;
-    GroupMemoryBarrierWithGroupSync();
-
     if (gtid == 0u) {
-        s_Payload.BaseSelectedIdx = baseCluster;
         s_Payload.ClusterCount = validCount;
-        uint running = 0u;
-        [unroll]
-        for (uint i = 0u; i < KITE_MESH_CLUSTERS_PER_TASK; ++i) {
-            uint c = (i < validCount) ? gs_LaneChunks[i] : 0u;
-            s_Payload.ChunkPrefix[i] = running;
-            running += c;
-            s_Payload.ChunkTotal[i] = running;
-        }
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint totalChunks = (validCount > 0u) ? s_Payload.ChunkTotal[validCount - 1u] : 0u;
-    DispatchMesh(totalChunks, 1u, 1u, s_Payload);
+    // Cluster-only invariant: every emitted cluster has <= 64 unique vertices & <= 126 triangles -> 1 mesh workgroup per cluster.
+    DispatchMesh(validCount, 1u, 1u, s_Payload);
 }
 
 struct MeshVertexOut {
     float4 PositionCS : SV_Position;
-    nointerpolation uint2 VisID : TEXCOORD0;
 };
 
-groupshared uint gs_LocalClusterSlot;
+struct MeshPrimOut {
+    nointerpolation uint VisID : TEXCOORD0;
+};
+
+groupshared uint   gs_HashKey[KITE_MESH_HASH_SLOTS];
+groupshared uint   gs_HashVal[KITE_MESH_HASH_SLOTS];
+groupshared uint   gs_UniqueVertGlobalIdx[KITE_MESH_MAX_VERTS];
+groupshared uint   gs_UniqueVertCount;
+groupshared uint   gs_OverflowFallback;
+groupshared uint3  gs_TriLocalIndices[KITE_MESH_MAX_TRIS];
+groupshared float4 gs_ClipPos[KITE_MESH_MAX_VERTS];
+groupshared uint   gs_VisibleTriCount;
+groupshared uint3  gs_SurvivingTris[KITE_MESH_MAX_TRIS];
+groupshared uint   gs_SurvivingTriID[KITE_MESH_MAX_TRIS];
+
+uint InsertUniqueVertex(uint globalVertIdx) {
+    uint h = (globalVertIdx * 2654435761u) & (KITE_MESH_HASH_SLOTS - 1u);
+    [loop]
+    for (uint step = 0u; step < KITE_MESH_HASH_SLOTS; ++step) {
+        uint slot = (h + step) & (KITE_MESH_HASH_SLOTS - 1u);
+        uint prev = 0xFFFFFFFFu;
+        InterlockedCompareExchange(gs_HashKey[slot], 0xFFFFFFFFu, globalVertIdx, prev);
+        if (prev == 0xFFFFFFFFu || prev == globalVertIdx) {
+            return slot;
+        }
+    }
+    return 0u;
+}
+
+uint LookupLocalVertex(uint globalVertIdx) {
+    uint h = (globalVertIdx * 2654435761u) & (KITE_MESH_HASH_SLOTS - 1u);
+    [loop]
+    for (uint step = 0u; step < KITE_MESH_HASH_SLOTS; ++step) {
+        uint slot = (h + step) & (KITE_MESH_HASH_SLOTS - 1u);
+        if (gs_HashKey[slot] == globalVertIdx) {
+            uint localV = gs_HashVal[slot];
+            return (localV < KITE_MESH_MAX_VERTS) ? localV : 0u;
+        }
+    }
+    return 0u;
+}
+
+bool CullClusterTriangle(float4 c0, float4 c1, float4 c2, float2 viewportSize, uint cullMode, bool reverseWinding) {
+    // Near/far/sides trivial clip frustum reject (works cleanly even when w differs across vertices)
+    if (c0.w <= 0.0 && c1.w <= 0.0 && c2.w <= 0.0) return true;
+    if (c0.x < -c0.w && c1.x < -c1.w && c2.x < -c2.w) return true;
+    if (c0.x >  c0.w && c1.x >  c1.w && c2.x >  c2.w) return true;
+    if (c0.y < -c0.w && c1.y < -c1.w && c2.y < -c2.w) return true;
+    if (c0.y >  c0.w && c1.y >  c1.w && c2.y >  c2.w) return true;
+    if (c0.z <  0.0  && c1.z <  0.0  && c2.z <  0.0)  return true;
+    if (c0.z >  c0.w && c1.z >  c1.w && c2.z >  c2.w) return true;
+
+    // Only evaluate screen-space winding / sub-pixel tests when strictly in front of camera
+    if (c0.w > 0.0 && c1.w > 0.0 && c2.w > 0.0) {
+        float2 ndc0 = c0.xy / c0.w;
+        float2 ndc1 = c1.xy / c1.w;
+        float2 ndc2 = c2.xy / c2.w;
+
+        float2 e1 = ndc1 - ndc0;
+        float2 e2 = ndc2 - ndc0;
+        float det = e1.x * e2.y - e1.y * e2.x;
+        float signedArea = reverseWinding ? -det : det;
+
+        if (abs(signedArea) <= 1e-12) {
+            return true; // Degenerate zero-area triangle
+        }
+        if (cullMode == 1u && signedArea <= 0.0) {
+            return true; // Backface culled (FrontCounterClockwise = !reverseWinding)
+        }
+        if (cullMode == 2u && signedArea >= 0.0) {
+            return true; // Frontface culled
+        }
+
+        // Conservative top-left pixel-center AABB sub-pixel cull (with 1/256 px sub-pixel snap guard)
+        if (viewportSize.x > 0.0 && viewportSize.y > 0.0) {
+            float2 px0 = float2(ndc0.x * 0.5 + 0.5, 0.5 - ndc0.y * 0.5) * viewportSize;
+            float2 px1 = float2(ndc1.x * 0.5 + 0.5, 0.5 - ndc1.y * 0.5) * viewportSize;
+            float2 px2 = float2(ndc2.x * 0.5 + 0.5, 0.5 - ndc2.y * 0.5) * viewportSize;
+            float2 bbMin = min(px0, min(px1, px2)) - float2(0.5 + (1.0 / 256.0), 0.5 + (1.0 / 256.0));
+            float2 bbMax = max(px0, max(px1, px2)) - float2(0.5 - (1.0 / 256.0), 0.5 - (1.0 / 256.0));
+            if (any(ceil(bbMin) > floor(bbMax))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 [outputtopology("triangle")]
-[numthreads(KITE_MESH_CHUNK_TRIS, 1, 1)]
+[numthreads(128, 1, 1)]
 void MSMain(
     in payload MeshTaskPayload p,
     uint gtid : SV_GroupThreadID,
     uint3 gid : SV_GroupID,
-    out vertices MeshVertexOut outVerts[KITE_MESH_CHUNK_VERTS],
-    out indices uint3 outTris[KITE_MESH_CHUNK_TRIS])
+    out vertices MeshVertexOut outVerts[KITE_MESH_MAX_VERTS],
+    out indices uint3 outTris[KITE_MESH_MAX_TRIS],
+    out primitives MeshPrimOut outPrims[KITE_MESH_MAX_TRIS])
 {
+    gs_HashKey[gtid] = 0xFFFFFFFFu;
+    gs_HashVal[gtid] = 0xFFFFFFFFu;
     if (gtid == 0u) {
-        gs_LocalClusterSlot = 0xFFFFFFFFu;
+        gs_UniqueVertCount = 0u;
+        gs_OverflowFallback = 0u;
+        gs_VisibleTriCount = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (gtid < p.ClusterCount && gid.x >= p.ChunkPrefix[gtid] && gid.x < p.ChunkTotal[gtid]) {
-        gs_LocalClusterSlot = gtid;
+    uint selectedIdx = (gid.x < p.ClusterCount) ? p.OrigClusterIdx[gid.x] : 0u;
+    GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
+    uint triCount = (gid.x < p.ClusterCount) ? min(sc.IndexCount / 3u, KITE_MESH_MAX_TRIS) : 0u;
+
+    uint3 triGlobalVerts = uint3(0u, 0u, 0u);
+    if (gtid < triCount) {
+        uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
+        uint3 triIdx = g_GeometryArena.Load3(idxByte);
+        triGlobalVerts = uint3(
+            uint(max(0, sc.BaseVertex + int(triIdx.x))),
+            uint(max(0, sc.BaseVertex + int(triIdx.y))),
+            uint(max(0, sc.BaseVertex + int(triIdx.z))));
+        InsertUniqueVertex(triGlobalVerts.x);
+        InsertUniqueVertex(triGlobalVerts.y);
+        InsertUniqueVertex(triGlobalVerts.z);
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint localSlot = gs_LocalClusterSlot;
-    uint selectedIdx = 0u;
-    uint chunkFirstTri = 0u;
-    uint chunkTriCount = 0u;
-    GPUSelectedCluster sc = (GPUSelectedCluster)0;
-
-    if (localSlot < p.ClusterCount) {
-        selectedIdx = p.OrigClusterIdx[localSlot];
-        sc = g_SelectedClusters[selectedIdx];
-        uint totalTris = sc.IndexCount / 3u;
-        uint localChunk = gid.x - p.ChunkPrefix[localSlot];
-        chunkFirstTri = localChunk * KITE_MESH_CHUNK_TRIS;
-        if (chunkFirstTri < totalTris) {
-            chunkTriCount = min(KITE_MESH_CHUNK_TRIS, totalTris - chunkFirstTri);
+    if (gs_HashKey[gtid] != 0xFFFFFFFFu) {
+        uint localV = 0u;
+        InterlockedAdd(gs_UniqueVertCount, 1u, localV);
+        if (localV < KITE_MESH_MAX_VERTS) {
+            gs_HashVal[gtid] = localV;
+            gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
+        } else {
+            gs_OverflowFallback = 1u;
         }
     }
+    GroupMemoryBarrierWithGroupSync();
 
-    SetMeshOutputCounts(chunkTriCount * 3u, chunkTriCount);
-    if (gtid >= chunkTriCount) {
-        return;
+    uint uniqueVertCount = min(gs_UniqueVertCount, KITE_MESH_MAX_VERTS);
+    if (gtid < triCount) {
+        gs_TriLocalIndices[gtid] = uint3(
+            LookupLocalVertex(triGlobalVerts.x),
+            LookupLocalVertex(triGlobalVerts.y),
+            LookupLocalVertex(triGlobalVerts.z));
     }
 
-    uint globalTri = chunkFirstTri + gtid;
-    uint idxByte = (sc.FirstIndex + globalTri * 3u) * 4u;
-    uint3 triIdx = g_GeometryArena.Load3(idxByte);
-
+    // Transform each unique vertex in the cluster EXACTLY ONCE
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
-    int baseVert = sc.BaseVertex;
-
-    [unroll]
-    for (uint k = 0u; k < 3u; ++k) {
-        int vIdx = baseVert + int(triIdx[k]);
-        uint posByte = uint(vIdx) * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
+    if (gtid < uniqueVertCount) {
+        uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
         float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
         float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
-        MeshVertexOut v;
-        v.PositionCS = mul(u_ViewProjection, worldPos);
-        v.VisID = uint2(selectedIdx + 1u, globalTri);
-        outVerts[gtid * 3u + k] = v;
+        gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
     }
+    GroupMemoryBarrierWithGroupSync();
 
-    outTris[gtid] = uint3(gtid * 3u + 0u, gtid * 3u + 1u, gtid * 3u + 2u);
+    float2 viewportSize = float2(
+        float(u_VisRasterPush.PackedViewport & 0xFFFFu),
+        float((u_VisRasterPush.PackedViewport >> 16u) & 0xFFFFu));
+    uint cullMode = u_VisRasterPush.PackedCullState & 3u;
+    bool reverseWinding = (u_VisRasterPush.PackedCullState & 4u) != 0u;
+
+    if (gtid < triCount && gs_OverflowFallback == 0u) {
+        uint3 l = gs_TriLocalIndices[gtid];
+        if (!CullClusterTriangle(gs_ClipPos[l.x], gs_ClipPos[l.y], gs_ClipPos[l.z], viewportSize, cullMode, reverseWinding)) {
+            uint outT = 0u;
+            InterlockedAdd(gs_VisibleTriCount, 1u, outT);
+            if (outT < KITE_MESH_MAX_TRIS) {
+                gs_SurvivingTris[outT] = l;
+                gs_SurvivingTriID[outT] = gtid;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint outTCount = min(gs_VisibleTriCount, KITE_MESH_MAX_TRIS);
+    uint outVCount = (outTCount > 0u) ? uniqueVertCount : 0u;
+    SetMeshOutputCounts(outVCount, outTCount);
+
+    if (gtid < outVCount) {
+        MeshVertexOut mv;
+        mv.PositionCS = gs_ClipPos[gtid];
+        outVerts[gtid] = mv;
+    }
+    if (gtid < outTCount) {
+        outTris[gtid] = gs_SurvivingTris[gtid];
+        MeshPrimOut mp;
+        mp.VisID = ((selectedIdx + 1u) << 7u) | (gs_SurvivingTriID[gtid] & 0x7Fu);
+        outPrims[gtid] = mp;
+    }
 }
 
-struct PSOutput {
-    uint2 VisID : SV_Target0;
-};
-
-PSOutput PSMain(MeshVertexOut input) {
-    PSOutput o;
-    o.VisID = input.VisID;
-    return o;
+uint PSMain(MeshVertexOut input, MeshPrimOut prim) : SV_Target0 {
+    return prim.VisID;
 }

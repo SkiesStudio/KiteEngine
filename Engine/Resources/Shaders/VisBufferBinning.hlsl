@@ -36,7 +36,7 @@ RWTexture2D<float4>                out_ReflectionEnvironment  : register(u11, sp
 #endif
 RWTexture2D<float4>                out_ReflectionResponse     : register(u12, space2);
 
-Texture2D<uint2>                   g_VisBuffer                : register(t0, space8);
+Texture2D<uint>                    g_VisBuffer                : register(t0, space8);
 
 struct VisDrawRecord {
     uint InstanceIndex;
@@ -103,11 +103,12 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     bool isEmptyPixel = false;
 
     if (inBounds) {
-        uint2 visID = g_VisBuffer.Load(int3(px, 0));
-        if (visID.x == 0u) {
+        uint packedVisID = g_VisBuffer.Load(int3(px, 0));
+        uint visDrawPlus1 = packedVisID >> 7u;
+        if (visDrawPlus1 == 0u) {
             isEmptyPixel = true;
         } else {
-            uint drawIdx = visID.x - 1u;
+            uint drawIdx = visDrawPlus1 - 1u;
             if (drawIdx >= u_Bin.DrawRecordCount) {
                 InterlockedAdd(gs_InvalidCount, 1u);
             } else {

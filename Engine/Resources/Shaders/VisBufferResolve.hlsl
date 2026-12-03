@@ -188,7 +188,7 @@ struct VisDrawRecord {
     uint GeometryGeneration;
 };
 
-Texture2D<uint2>                  g_VisBuffer          : register(t0, space8);
+Texture2D<uint>                   g_VisBuffer          : register(t0, space8);
 Texture2D<float>                  g_SceneDepth         : register(t1, space8);
 Texture2D<uint>                   g_PrevCorrespondence : register(t2, space8);
 ByteAddressBuffer                 g_GeometryArena      : register(t3, space8);
@@ -570,16 +570,18 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     bool depthOwnerCheck = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u;
     bool writeReflection = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS) != 0u;
 
-    uint2 visID = uint2(0u, 0u);
+    uint packedVisID = 0u;
     if (inBounds) {
-        visID = g_VisBuffer.Load(int3(px, 0));
+        packedVisID = g_VisBuffer.Load(int3(px, 0));
     }
-    bool validVis = inBounds && (visID.x != 0u) && ((visID.x - 1u) < u_ResolveConfigParams.x);
+    uint visDrawPlus1 = packedVisID >> 7u;
+    uint visPrimID = packedVisID & 0x7Fu;
+    bool validVis = inBounds && (visDrawPlus1 != 0u) && ((visDrawPlus1 - 1u) < u_ResolveConfigParams.x);
 
     VisDrawRecord rec = (VisDrawRecord)0;
     GPUBindlessMaterialRecord mat = (GPUBindlessMaterialRecord)0;
     if (validVis) {
-        rec = g_VisDrawRecords[visID.x - 1u];
+        rec = g_VisDrawRecords[visDrawPlus1 - 1u];
         mat = g_BindlessMaterials[rec.MaterialIndex];
     }
 
@@ -613,7 +615,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     if (!inBounds) {
         return;
     }
-    if (visID.x == 0u) {
+    if (visDrawPlus1 == 0u) {
         if (writeScratchMask) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
         } else if (!depthOwnerCheck) {
@@ -632,8 +634,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         return;
     }
 
-    uint drawIdx = visID.x - 1u;
-    uint primID = visID.y;
+    uint drawIdx = visDrawPlus1 - 1u;
+    uint primID = visPrimID;
     if (drawIdx >= u_ResolveConfigParams.x) {
         return;
     }
