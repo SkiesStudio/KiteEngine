@@ -36,7 +36,7 @@ Extend `BackendFeature` ([`RenderBackendPolicy.hpp`](../../../Engine/Renderer/in
 All M29 passes strictly preserve the M23/M28/M26 **`space0`..`space9` register space table** and remain `<= 64` DWORDs (`ValidateM23PipelineRootSignature` enforced in CTest):
 - **`space0`:** Per-pass VSM light/clipmap CBVs, `VSMFilterConstants`, and compute skinning push constants (`<= 24` DWORDs).
 - **`space2`:** Pass-local VSM UAV/SRVs (`VSMPageTable`, `VSMPhysicalShadowPages` `R32_UINT`, `VSMDirtyFlagPyramid`, `VSMMarkPages` atomic mask, `VSMClusterQueue`) and transient deformed skeletal vertex/bounds UAVs during `ComputeSkinningArena`.
-- **`space3` & `space4`:** Untouched by M29 raster stages; `VisDeferredLighting` binds M29's read-only `VSMPageTable` & `VSMPhysicalShadowPages` alongside M23 fallback CSM/Local Atlas SRVs (`t8`/`t9, space2` or dedicated VSM range within existing `space2` SRV budget, `0` collisions with M28 `t9..t15, space4` or `u5..u6, space2`).
+- **`space3` & `space4`:** Untouched by M29 raster stages; `VisDeferredLighting` binds M29's read-only `VSMPageTable` & `VSMPhysicalShadowPages` alongside M23 fallback CSM/Local Atlas SRVs (`t8`/`t9, space2` or dedicated VSM range within existing `space2` SRV budget, `0` collisions with M28 `t9..t15, space4` or `u11..u12, space2`).
 - **`space8` & `space9`:** Reuses M26's `GPUInstanceData`, `FixedSlotPagePool` (`VPAG` pages), `ClusterBVHNodes`, `VisBuffer`, and persistent `RHIBindlessRegistry` (`Cutout` / `WPO` shadow alpha-testing).
 
 ---
