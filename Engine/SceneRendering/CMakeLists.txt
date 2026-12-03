@@ -12,6 +12,10 @@ add_library(KiteSceneRendering OBJECT
     src/RHISceneRendererPasses.cpp
     src/Passes/EnvironmentCoordinator.cpp
     src/Passes/CaptureCoordinator.cpp
+    src/Passes/CaptureCoordinator_Stamps.cpp
+    src/Passes/CaptureCoordinator_Prefilter.cpp
+    src/Passes/CaptureCoordinator_DynamicProbes.cpp
+    src/Passes/CaptureCoordinator_Planar.cpp
     src/Passes/ForwardOpaquePass.cpp
     src/Passes/TransparentAndRefractionPass.cpp
     src/Passes/VFXSimulationPass.cpp
