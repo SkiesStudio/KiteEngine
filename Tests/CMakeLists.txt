@@ -66,6 +66,10 @@ endif()
 
 add_executable(KiteRenderDiagnosticsTests
     src/Test_RenderDiagnostics.cpp
+    src/Test_ProfilerPanelHeaderGuard.cpp
+)
+target_include_directories(KiteRenderDiagnosticsTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/Engine/UI/include
 )
 target_link_libraries(KiteRenderDiagnosticsTests PRIVATE
     Kite::Engine

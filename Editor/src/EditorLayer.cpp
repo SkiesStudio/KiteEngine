@@ -2871,7 +2871,7 @@ void EditorLayer::OnImGuiRender() {
                 ImGui::EndMenu();
             }
             ImGui::MenuItem("Plugins", nullptr, &m_ShowPluginsPanel);
-            ImGui::MenuItem("Performance & Debug", nullptr, &m_ShowTelemetry);
+            ImGui::MenuItem("Profiler & Diagnostics", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);
             if (m_RHIViewport && m_RHIViewport->IsValid()) {
                 bool isHDR = m_RHIViewport->IsHDR();
@@ -3047,7 +3047,7 @@ void EditorLayer::OnImGuiRender() {
         ImGui::DockBuilderDockWindow("Project", dock_bottom);
         ImGui::DockBuilderDockWindow("Console", dock_bottom);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
-        ImGui::DockBuilderDockWindow("Performance & Debug", dock_right);
+        ImGui::DockBuilderDockWindow("Profiler & Diagnostics", dock_right);
 
         ImGui::DockBuilderFinish(dockspaceID);
     }
@@ -4024,7 +4024,7 @@ void EditorLayer::OnImGuiRender() {
     }
     ImGui::BeginDisabled(WorkFrozen());
 
-    // 11. Performance & Telemetry Panel
+    // 11. Profiler & Diagnostics Panel (M24-E2)
     if (!materialWorkspaceActive && m_ShowTelemetry) {
         const Kite::PhysicsStepTelemetry stepStats = m_PhysicsScene
             ? m_PhysicsScene->GetLastStepTelemetry()
@@ -4032,19 +4032,16 @@ void EditorLayer::OnImGuiRender() {
         const Kite::PhysicsShapeCacheStats cacheStats = m_PhysicsScene
             ? m_PhysicsScene->GetShapeCacheStats()
             : Kite::PhysicsShapeCacheStats{};
+        const Kite::PhysicsTempAllocatorStats tempStats = m_PhysicsScene
+            ? m_PhysicsScene->GetTempAllocatorStats()
+            : Kite::PhysicsTempAllocatorStats{};
 
-        Kite::TelemetryData telemetry{
+        Kite::ProfilerTelemetryData telemetry{
             .DeltaTime = m_LastDeltaTime,
             .FPS = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f,
             .CameraPosition = m_CameraController->GetCamera().GetPosition(),
             .CameraRotation = m_CameraController->GetCamera().GetRotation(),
             .HasPhysics = (m_PhysicsScene != nullptr),
-            .BoxPosition = glm::vec3(0.0f),
-            .BoxVelocity = glm::vec3(0.0f),
-            .IsBoxActive = false,
-            .SpherePosition = glm::vec3(0.0f),
-            .SphereVelocity = glm::vec3(0.0f),
-            .IsSphereActive = false,
             .TotalBodies = m_PhysicsScene ? m_PhysicsScene->GetNumBodies() : 0,
             .ActiveBodies = m_PhysicsScene ? m_PhysicsScene->GetNumActiveBodies() : 0,
             .PhysicsStepTimeMs = stepStats.LastStepTimeMs,
@@ -4062,6 +4059,11 @@ void EditorLayer::OnImGuiRender() {
                                     (!m_PhysicsScene || m_PhysicsScene->GetSettings().DeterministicSimulation),
             .PhysicsDoublePrecision = Kite::PhysicsScene::IsDoublePrecisionEnabled(),
             .PhysicsDebugToolsEnabled = Kite::PhysicsScene::IsDebugToolsEnabled(),
+            .PhysicsActiveBroadPhaseQueries = m_PhysicsScene ? m_PhysicsScene->GetActiveBroadPhaseQueryCount() : 0,
+            .PhysicsTempAllocatorCurrentBytes = tempStats.CurrentBytes,
+            .PhysicsTempAllocatorPeakBytes = tempStats.PeakBytes,
+            .PhysicsTempAllocatorCapacityBytes = tempStats.CapacityBytes,
+            .PhysicsTempAllocatorMallocFallbackCount = tempStats.MallocFallbackCount,
             .ShowPhysicsWireframe = m_ShowPhysicsDebug,
             .DrawBoundingBoxes = m_PhysicsDrawSettings.DrawBoundingBoxes,
             .DrawVelocity = m_PhysicsDrawSettings.DrawVelocity,
@@ -4074,12 +4076,10 @@ void EditorLayer::OnImGuiRender() {
             .DrawContacts = m_PhysicsDrawSettings.DrawContacts,
             .DrawQueryDebug = m_PhysicsDrawSettings.DrawQueryDebug,
             .DrawCollidersSelectedOnly = m_PhysicsDrawSettings.DrawCollidersSelectedOnly,
-            .DebugLineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount(),
-            .IsChaseCamera = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay)
+            .DebugLineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount()
         };
 
-
-        m_DebugPanel.OnImGuiRender(telemetry, &m_ShowTelemetry);
+        m_ProfilerPanel.OnImGuiRender(telemetry, &m_ShowTelemetry);
 
         m_ShowPhysicsDebug = telemetry.ShowPhysicsWireframe;
         m_PhysicsDrawSettings.DrawBoundingBoxes = telemetry.DrawBoundingBoxes;

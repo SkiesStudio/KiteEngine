@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+extern bool VerifyProfilerPanelHeaderIsJoltFree();
+
 namespace {
 
     template<typename T, typename = void>
@@ -191,6 +193,10 @@ int main() {
                     after.GPUPercentiles.P99 <= after.GPUPercentiles.Max,
                     "GPU percentile window must skip Unavailable GPU frames cleanly");
     }
+
+    // 6. ProfilerPanel.hpp must remain strictly free of Jolt & ImGui headers (M24-E2.1)
+    ok &= Check(VerifyProfilerPanelHeaderIsJoltFree(),
+                "ProfilerPanel.hpp must compile cleanly with zero Jolt or ImGui transitive includes");
 
     if (!ok) {
         std::cerr << "KiteRenderDiagnosticsTests: FAIL\n";

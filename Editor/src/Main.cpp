@@ -16,6 +16,7 @@
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/Profiler.hpp>
 #include "EditorLayer.hpp"
 #include "VisualCapture.hpp"
 #include <exception>
@@ -144,6 +145,7 @@ int EditorMain(int argc, char** argv) {
     bool emptyProject = false;
     bool verifyEmptyStartup = false;
     bool verifyStartup = false;
+    bool verifyProfilerPanel = false;
     bool verifySimulation = false;
     bool verifyPluginWorkflow = false;
     bool verifyPluginRecovery = false;
@@ -173,6 +175,7 @@ int EditorMain(int argc, char** argv) {
         }
         else if (argument == "--verify-empty-startup") verifyEmptyStartup = true;
         else if (argument == "--verify-startup") verifyStartup = true;
+        else if (argument == "--verify-profiler-panel") { verifyProfilerPanel = true; verifyStartup = true; }
         else if (argument == "--verify-simulation") verifySimulation = true;
         else if (argument == "--verify-plugin-workflow") verifyPluginWorkflow = true;
         else if (argument == "--verify-plugin-recovery") { verifyPluginRecovery = true; verifyStartup = true; }
@@ -435,15 +438,23 @@ int EditorMain(int argc, char** argv) {
             productReady = true;
             if (!startupRejection.empty() && !startupRejected) throw std::runtime_error("Startup rejection probe did not reach the requested operation");
             if (verifyEmptyStartup || verifyStartup) {
+                if (verifyProfilerPanel) {
+#if KITE_ENABLE_PROFILER
+                    Kite::ProfilerSession::Get().SetPaused(false);
+                    Kite::ProfilerSession::Get().SetEnabled(true);
+#endif
+                    editorLayer->SetTelemetryVisible(true);
+                }
                 // Check after the Editor's UI each frame: panels may mutate the scene.
                 struct StartupVerifier final : Kite::Layer {
                     std::shared_ptr<EditorLayer> Editor;
                     unsigned Frames = 0;
                     bool RequireEmpty;
                     bool RequireRecovery;
+                    bool RequireProfiler;
                     std::filesystem::path ExpectedProjectDirectory = Kite::Project::GetProjectDirectory();
-                    StartupVerifier(std::shared_ptr<EditorLayer> editor, bool requireEmpty, bool requireRecovery)
-                        : Editor(std::move(editor)), RequireEmpty(requireEmpty), RequireRecovery(requireRecovery) {}
+                    StartupVerifier(std::shared_ptr<EditorLayer> editor, bool requireEmpty, bool requireRecovery, bool requireProfiler)
+                        : Editor(std::move(editor)), RequireEmpty(requireEmpty), RequireRecovery(requireRecovery), RequireProfiler(requireProfiler) {}
                     void OnImGuiRender() override {
                         if (Kite::Project::GetProjectDirectory() != ExpectedProjectDirectory)
                             throw std::runtime_error("Editor startup project changed unexpectedly");
@@ -453,10 +464,30 @@ int EditorMain(int argc, char** argv) {
                             throw std::runtime_error("Editor empty startup verification failed after UI frame");
                         if (RequireRecovery && (!Editor->GetPluginSession() || !Editor->GetPluginSession()->IsSafeMode() || Editor->GetPluginSession()->HasNativeModules()))
                             throw std::runtime_error("Plugin recovery startup did not disable native modules");
+                        if (RequireProfiler) {
+                            constexpr Kite::ProfilerPanelTab kTabs[] = {
+                                Kite::ProfilerPanelTab::CPUFlamegraph,
+                                Kite::ProfilerPanelTab::GPUPasses,
+                                Kite::ProfilerPanelTab::MemoryVRAM,
+                                Kite::ProfilerPanelTab::PhysicsDiagnostics,
+                                Kite::ProfilerPanelTab::CPUFlamegraph
+                            };
+                            Editor->SetProfilerPanelTab(kTabs[std::min<unsigned>(Frames, 4u)]);
+                        }
                         if (++Frames == 5) {
                             if (Editor->GetFailedViewCount() != 0 || Editor->GetSuccessfulViewCount() == 0)
                                 throw std::runtime_error("Editor startup verification failed: scene views were not rendered successfully");
-                            if (RequireEmpty)
+                            if (RequireProfiler) {
+                                const auto renderDiag = Kite::RenderService::Get().GetLastFrameDiagnostics();
+                                if (renderDiag.Passes.empty())
+                                    throw std::runtime_error("ProfilerPanel verification failed: Main frame RenderDiagnostics passes empty");
+#if KITE_ENABLE_PROFILER
+                                if (Kite::ProfilerSession::Get().GetRecentFrames().empty())
+                                    throw std::runtime_error("ProfilerPanel verification failed: ProfilerSession history empty");
+                                Kite::ProfilerSession::Get().SetEnabled(false);
+#endif
+                                KITE_INFO("ProfilerPanel verification: PASS ({0} render passes across 4 tabs)", renderDiag.Passes.size());
+                            } else if (RequireEmpty)
                                 KITE_INFO("Editor empty startup verification: PASS (0 entities, 0 assets, no start scene; 5 UI frames)");
                             else
                                 KITE_INFO("Editor startup verification: PASS (project '{0}', {1} entities; 5 UI frames)",
@@ -466,7 +497,7 @@ int EditorMain(int argc, char** argv) {
                     }
                 };
                 if (verifyEmptyStartup && !requestedProject.empty()) throw std::runtime_error("Empty startup verification requires an untitled project");
-                app->PushLayer(std::make_shared<StartupVerifier>(editorLayer, verifyEmptyStartup, verifyPluginRecovery));
+                app->PushLayer(std::make_shared<StartupVerifier>(editorLayer, verifyEmptyStartup, verifyPluginRecovery, verifyProfilerPanel));
             }
             if (verifyPluginWorkflow) { editorLayer->VerifyPluginWorkflow(); app->Close(); }
             else if (verifySimulation) editorLayer->VerifySimulationContract();

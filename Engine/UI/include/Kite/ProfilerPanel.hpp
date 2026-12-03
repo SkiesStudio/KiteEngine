@@ -1,29 +1,28 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
+#include <cstdint>
+#include <string>
 
 namespace Kite {
 
-    struct TelemetryData {
+    enum class ProfilerPanelTab : uint8_t {
+        CPUFlamegraph = 0,
+        GPUPasses = 1,
+        MemoryVRAM = 2,
+        PhysicsDiagnostics = 3
+    };
+
+    struct ProfilerTelemetryData {
         f32 DeltaTime = 0.0f;
         f32 FPS = 0.0f;
         glm::vec3 CameraPosition{ 0.0f };
         glm::vec3 CameraRotation{ 0.0f };
 
-        // Physics telemetry
+        // Physics telemetry (zero Jolt headers; all 17 M27 fields + TempAllocator + BroadPhase)
         bool HasPhysics = false;
-        glm::vec3 BoxPosition{ 0.0f };
-        glm::vec3 BoxVelocity{ 0.0f };
-        bool IsBoxActive = false;
-
-        glm::vec3 SpherePosition{ 0.0f };
-        glm::vec3 SphereVelocity{ 0.0f };
-        bool IsSphereActive = false;
-
         u32 TotalBodies = 0;
         u32 ActiveBodies = 0;
-
-        // Physics Profiler telemetry (Zero Jolt headers)
         f32 PhysicsStepTimeMs = 0.0f;
         u64 PhysicsTotalSteps = 0;
         u64 PhysicsManifoldCacheFullCount = 0;
@@ -39,7 +38,13 @@ namespace Kite {
         bool PhysicsDoublePrecision = false;
         bool PhysicsDebugToolsEnabled = true;
 
-        // Physics debug visualization settings
+        u32 PhysicsActiveBroadPhaseQueries = 0;
+        u64 PhysicsTempAllocatorCurrentBytes = 0;
+        u64 PhysicsTempAllocatorPeakBytes = 0;
+        u64 PhysicsTempAllocatorCapacityBytes = 0;
+        u64 PhysicsTempAllocatorMallocFallbackCount = 0;
+
+        // Physics debug visualization toggles (shared until Wave 5 toolbar also mirrors them)
         bool ShowPhysicsWireframe = false;
         bool DrawBoundingBoxes = false;
         bool DrawVelocity = false;
@@ -53,15 +58,22 @@ namespace Kite {
         bool DrawQueryDebug = true;
         bool DrawCollidersSelectedOnly = false;
         u32 DebugLineCount = 0;
-
-        bool IsChaseCamera = false;
     };
 
-    class DebugPanel {
+    class ProfilerPanel {
     public:
-        DebugPanel() = default;
+        ProfilerPanel() = default;
 
-        void OnImGuiRender(TelemetryData& telemetry, bool* p_open = nullptr);
+        void OnImGuiRender(ProfilerTelemetryData& telemetry, bool* p_open = nullptr);
+        void SetActiveTab(ProfilerPanelTab tab) { m_RequestedTab = static_cast<int>(tab); }
+
+    private:
+        uint64_t m_SelectedFrameIndex = 0;
+        bool m_GroupGPUPasses = true;
+        char m_ScopeFilter[128] = {};
+        int m_RequestedTab = -1;
+        std::string m_LastExportMessage;
+        bool m_LastExportOk = true;
     };
 
-}
+} // namespace Kite

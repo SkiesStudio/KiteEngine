@@ -8,7 +8,7 @@ add_library(KiteUI STATIC
     src/ImGuiLayer.cpp
     src/EditorTheme.cpp
     src/EditorWidgets.cpp
-    src/DebugPanel.cpp
+    src/ProfilerPanel.cpp
     src/ConsolePanel.cpp
     src/SceneHierarchyPanel.cpp
     src/EntityInspector.cpp

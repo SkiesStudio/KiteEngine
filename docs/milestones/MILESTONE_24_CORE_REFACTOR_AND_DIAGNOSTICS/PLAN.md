@@ -183,11 +183,11 @@
   - Connect `IRenderGraphPassObserver` in `RHISceneRendererPasses.cpp` to record CPU ms, `RHICommandCounters` deltas, and NRI timestamps (`512` queries) across D3D12 & Vulkan; join `ConsumeReadyGPUTimestamps()` via exact `ProfilerFrameIndex` into `ResolvedGPUFrameIndex` and `ProfilerSession::Get().AttachGPUTimingFrame(...)`.
 - [x] **M24-E1.2 (`C24-04`, `C24-05`) — Extended `RenderDiagnostics` & `C30-03` Percentiles:**
   - Extend `RenderDiagnostics.hpp` with `Group`, `IndirectDrawCalls`, `TrianglesSubmitted`/`Rendered`, `ResolvedGPUFrameIndex`, VRAM, aliasing, and `120`-frame `p50`–`max` stats published via `RenderService::GetLastFrameDiagnostics()`; verify in `KiteRenderDiagnosticsTests`.
-- [ ] **M24-E2.1 (`C24-06`) — `ProfilerPanel` Timeline, Capture Controls & Jolt-Free Boundary:**
+- [x] **M24-E2.1 (`C24-06`) — `ProfilerPanel` Timeline, Capture Controls & Jolt-Free Boundary:**
   - Retire ONLY the 7 legacy M01 fixture fields, replace `DebugPanel.*` with `ProfilerPanel.*`, validate `#if defined(JPH_NAMESPACE_BEGIN)` guard on `ProfilerPanel.hpp` inside `KiteRenderDiagnosticsTests`, build 240-frame timeline + JSON export actions.
-- [ ] **M24-E2.2 (`C24-06`) — CPU Flamegraph & Grouped GPU Pass Table:**
+- [x] **M24-E2.2 (`C24-06`) — CPU Flamegraph & Grouped GPU Pass Table:**
   - Implement CPU Flamegraph/Table (Main, `enkiTS`, `KiteScripts.dll`, async threads, `DroppedEvents`) and Grouped GPU Pass Table via `RenderService::GetLastFrameDiagnostics()` (`Group`, CPU/GPU ms, Validity, Draws, Indirect, Dispatches, Tris, `ResolvedGPUFrameIndex`, `EffectiveRouteReport`).
-- [ ] **M24-E2.3 (`C24-06`) — Memory/M22/M27 Physics Telemetry Tab & Wave 4 Gate:**
+- [x] **M24-E2.3 (`C24-06`) — Memory/M22/M27 Physics Telemetry Tab & Wave 4 Gate:**
   - Implement Memory/M22/M27 Physics tab with **all 17 M27 Physics telemetry fields + `TrackedTempAllocator` + Pool Health alerts**.
   - **Wave 4 Gate:** Pass `KiteEditor` ProfilerPanel smoke, `KiteRenderDiagnosticsTests`, and `ArchitectureBoundaryChecks` in Debug & Release.
 

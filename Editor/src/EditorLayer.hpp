@@ -3,7 +3,7 @@
 #include <Kite/Layer.hpp>
 #include <Kite/PerspectiveCameraController.hpp>
 #include <Kite/Skybox.hpp>
-#include <Kite/DebugPanel.hpp>
+#include <Kite/ProfilerPanel.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ConsolePanel.hpp>
 #include <Kite/ContentBrowserPanel.hpp>
@@ -125,6 +125,7 @@ public:
     void RequestFocusWindow(const std::string& title) { m_PendingFocusWindow = title; }
     void RequestInspectorScroll(float fraction) { m_PendingInspectorScroll = fraction; }
     void SetTelemetryVisible(bool visible) { m_ShowTelemetry = visible; }
+    void SetProfilerPanelTab(Kite::ProfilerPanelTab tab) { m_ProfilerPanel.SetActiveTab(tab); }
     void GetConsoleCounts(size_t& outInfos, size_t& outWarnings, size_t& outErrors) const { m_ConsolePanel.GetMessageCounts(outInfos, outWarnings, outErrors); }
 
     // Viewport 2D UI Edit Mode & Grid Snapping (Phase 34 Step 7.3)
@@ -305,7 +306,7 @@ private:
     Kite::ContentBrowserPanel m_ContentBrowserPanel;
     Kite::AssetPreviewPanel m_AssetPreviewPanel;
     Kite::PrefabStudioPanel m_PrefabStudioPanel;
-    Kite::DebugPanel m_DebugPanel;
+    Kite::ProfilerPanel m_ProfilerPanel;
     Kite::UIPalettePanel m_UIPalettePanel;
     Kite::RectTransformGizmo m_Viewport2DGizmo;
     Kite::HLSLStudioPanel m_HLSLStudioPanel;
