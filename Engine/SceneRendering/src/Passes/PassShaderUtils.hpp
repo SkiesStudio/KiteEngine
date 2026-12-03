@@ -135,14 +135,8 @@ namespace Kite::Passes {
 
         bool BeginPass(std::string_view passName) {
             if (!m_Context || !m_Context->Graph || !m_Context->Commands) return false;
-            if (m_Context->TimestampSink) m_Context->TimestampSink->OnEndGraphPass();
-            if (m_Context->View && m_Context->View->Diagnostics().IsPassActive()) {
-                m_Context->View->Diagnostics().EndPass();
-            }
             m_ActivePass = std::string(passName);
             if (m_Context->Graph->BeginPass(passName, *m_Context->Commands)) {
-                if (m_Context->TimestampSink) m_Context->TimestampSink->OnBeginGraphPass(passName);
-                if (m_Context->View) m_Context->View->Diagnostics().BeginPass(m_ActivePass);
                 return true;
             }
             if (m_Context->View) {

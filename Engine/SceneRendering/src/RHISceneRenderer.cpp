@@ -28,6 +28,7 @@
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
@@ -478,7 +479,10 @@ namespace Kite {
             slot.Pending = false;
             slot.Completion = {};
             slot.Context = nullptr;
-            slot.PassNames.clear();
+            slot.Passes.clear();
+            slot.VRAMCommittedBytes = 0;
+            slot.VRAMBudgetBytes = 0;
+            slot.TransientAliasingRatio = 1.0f;
             slot.QueryCount = 0;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
@@ -1083,7 +1087,7 @@ namespace Kite {
             GPUTimingFrame result;
             result.ProfilerFrameIndex = slot.ProfilerFrameIndex;
             result.Completion = slot.Completion;
-            result.Passes.reserve(slot.PassNames.size());
+            result.Passes.reserve(slot.Passes.size());
             const auto frequency = m_Device->GetCapabilities().TimestampFrequencyHz;
             auto* values = slot.Readback.IsValid() && frequency
                 ? static_cast<const uint64_t*>(slot.Readback.Map()) : nullptr;
@@ -1094,24 +1098,58 @@ namespace Kite {
             if (values && slot.QueryCount >= 2) {
                 result.Milliseconds = duration(values[0], values[1]);
                 result.Validity = result.Milliseconds > 0.0 ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown;
-                for (size_t index = 0; index < slot.PassNames.size(); ++index) {
-                    const uint32_t query = 2 + static_cast<uint32_t>(index) * 2;
+                for (const auto& meta : slot.Passes) {
+                    if (!meta.HasQuery) {
+                        result.Passes.push_back({meta.Name, 0.0, DiagnosticValidity::Unavailable});
+                        continue;
+                    }
                     const bool measured = result.Validity == DiagnosticValidity::Valid &&
-                        query + 1 < slot.QueryCount &&
-                        values[query] >= values[0] && values[query + 1] <= values[1] &&
-                        values[query + 1] >= values[query];
-                    result.Passes.push_back({slot.PassNames[index],
-                        measured ? duration(values[query], values[query + 1]) : 0.0,
+                        meta.EndQuery < slot.QueryCount &&
+                        values[meta.StartQuery] >= values[0] &&
+                        values[meta.EndQuery] <= values[1] &&
+                        values[meta.EndQuery] >= values[meta.StartQuery];
+                    result.Passes.push_back({meta.Name,
+                        measured ? duration(values[meta.StartQuery], values[meta.EndQuery]) : 0.0,
                         measured ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown});
                 }
                 slot.Readback.Unmap();
             } else {
                 result.Validity = DiagnosticValidity::Invalid;
-                for (const auto& name : slot.PassNames)
-                    result.Passes.push_back({name, 0.0, DiagnosticValidity::Invalid});
+                for (const auto& meta : slot.Passes) {
+                    result.Passes.push_back({meta.Name, 0.0, DiagnosticValidity::Invalid});
+                }
             }
-            if (slot.Context)
-                slot.Context->Diagnostics().SetFrameGPUTime(result.Milliseconds, result.Validity);
+            if (slot.Context) {
+                slot.Context->Diagnostics().SetFrameGPUTime(result.Milliseconds, result.Validity, slot.ProfilerFrameIndex);
+            }
+#if KITE_ENABLE_PROFILER
+            if (ProfilerSession::IsEnabledFast() && slot.ProfilerFrameIndex != 0) {
+                ProfilerGPUTimingFrame profFrame{};
+                profFrame.FrameIndex = slot.ProfilerFrameIndex;
+                profFrame.TotalGPUTimeMs = result.Milliseconds;
+                profFrame.Valid = (result.Validity == DiagnosticValidity::Valid);
+                profFrame.VRAMCommittedBytes = slot.VRAMCommittedBytes;
+                profFrame.VRAMBudgetBytes = slot.VRAMBudgetBytes;
+                profFrame.TransientAliasingRatio = slot.TransientAliasingRatio;
+                profFrame.Passes.reserve(slot.Passes.size());
+                for (size_t index = 0; index < slot.Passes.size(); ++index) {
+                    const auto& meta = slot.Passes[index];
+                    const auto& timing = result.Passes[index];
+                    ProfilerGPUTimingPass profPass{};
+                    profPass.Name = meta.Name;
+                    profPass.Group = meta.Group;
+                    profPass.CPUTimeMs = meta.CPUTimeMs;
+                    profPass.GPUTimeMs = timing.Milliseconds;
+                    profPass.DrawCalls = meta.DrawCalls;
+                    profPass.IndirectDrawCalls = meta.IndirectDrawCalls;
+                    profPass.Dispatches = meta.Dispatches;
+                    profPass.TrianglesSubmitted = meta.TrianglesSubmitted;
+                    profPass.GPUValid = (timing.Validity == DiagnosticValidity::Valid);
+                    profFrame.Passes.push_back(std::move(profPass));
+                }
+                ProfilerSession::Get().AttachGPUTimingFrame(profFrame);
+            }
+#endif
             if (!hasNewResult || result.Completion.Value > newest.Completion.Value) {
                 newest = std::move(result);
                 hasNewResult = true;
@@ -1121,7 +1159,10 @@ namespace Kite {
             slot.Completion = {};
             slot.Context = nullptr;
             slot.QueryCount = 0;
-            slot.PassNames.clear();
+            slot.Passes.clear();
+            slot.VRAMCommittedBytes = 0;
+            slot.VRAMBudgetBytes = 0;
+            slot.TransientAliasingRatio = 1.0f;
         }
         if (hasNewResult) {
             m_LastGPUTimestampMilliseconds = newest.Validity == DiagnosticValidity::Valid ? newest.Milliseconds : 0.0;
@@ -1137,7 +1178,10 @@ namespace Kite {
             auto& slot = m_GPUTimestampSlots[index];
             if (slot.Pending || !slot.Pool || !slot.Readback.IsValid()) continue;
             slot.ProfilerFrameIndex = profilerFrameIndex;
-            slot.PassNames.clear();
+            slot.Passes.clear();
+            slot.VRAMCommittedBytes = 0;
+            slot.VRAMBudgetBytes = 0;
+            slot.TransientAliasingRatio = 1.0f;
             slot.QueryCount = 2;
             m_Device->GetNRICore().ResetQueries(*slot.Pool, 0, MaxGPUTimestampQueries);
             m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, 0);
@@ -1148,26 +1192,50 @@ namespace Kite {
         ActiveViewContext().Diagnostics().SetFrameGPUTime(0.0, DiagnosticValidity::Unknown);
     }
 
-    void RHISceneRenderer::EndGPUTimestampPass() {
-        if (m_ActiveGPUTimestampSlot == static_cast<size_t>(-1) || m_ActivePassEndQuery == UINT32_MAX) return;
+    void RHISceneRenderer::EndGPUTimestampPass(double cpuMs,
+                                               uint32_t drawCalls,
+                                               uint32_t indirectDrawCalls,
+                                               uint32_t dispatches,
+                                               uint64_t trianglesSubmitted,
+                                               uint64_t primitivesSubmitted) {
+        if (m_ActiveGPUTimestampSlot == static_cast<size_t>(-1)) {
+            m_ActivePassEndQuery = UINT32_MAX;
+            return;
+        }
         auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
-        m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, m_ActivePassEndQuery);
-        m_ActivePassEndQuery = UINT32_MAX;
+        if (!slot.Passes.empty()) {
+            auto& activeMeta = slot.Passes.back();
+            activeMeta.CPUTimeMs = cpuMs;
+            activeMeta.DrawCalls = drawCalls;
+            activeMeta.IndirectDrawCalls = indirectDrawCalls;
+            activeMeta.Dispatches = dispatches;
+            activeMeta.TrianglesSubmitted = trianglesSubmitted;
+            activeMeta.PrimitivesSubmitted = primitivesSubmitted;
+        }
+        if (m_ActivePassEndQuery != UINT32_MAX) {
+            m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, m_ActivePassEndQuery);
+            m_ActivePassEndQuery = UINT32_MAX;
+        }
     }
 
     void RHISceneRenderer::BeginGPUTimestampPass(std::string_view name) {
-        EndGPUTimestampPass();
         if (m_ActiveGPUTimestampSlot == static_cast<size_t>(-1)) return;
         auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
-        if (slot.QueryCount + 2 > MaxGPUTimestampQueries) {
-            slot.PassNames.emplace_back(name);
-            return;
+        GPUTimestampPassMeta meta{};
+        meta.Name = std::string(name);
+        meta.Group = ClassifyRenderPassGroup(name);
+        if (slot.QueryCount + 2 <= MaxGPUTimestampQueries) {
+            meta.HasQuery = true;
+            meta.StartQuery = slot.QueryCount;
+            meta.EndQuery = slot.QueryCount + 1;
+            slot.QueryCount += 2;
+            m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, meta.StartQuery);
+            m_ActivePassEndQuery = meta.EndQuery;
+        } else {
+            meta.HasQuery = false;
+            m_ActivePassEndQuery = UINT32_MAX;
         }
-        const uint32_t start = slot.QueryCount;
-        slot.QueryCount += 2;
-        slot.PassNames.emplace_back(name);
-        m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, start);
-        m_ActivePassEndQuery = start + 1;
+        slot.Passes.push_back(std::move(meta));
     }
 
     void RHISceneRenderer::RenderScene(const std::shared_ptr<Scene>& scene,

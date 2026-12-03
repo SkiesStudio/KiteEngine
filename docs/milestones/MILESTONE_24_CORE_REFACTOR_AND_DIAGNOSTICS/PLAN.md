@@ -179,9 +179,9 @@
 
 ### Phase 53.4 — Pass-Agnostic RHI GPU Pass Timings, Extended `RenderDiagnostics` & `ProfilerPanel` (`Wave 4`)
 
-- [ ] **M24-E1.1 (`C24-04`) — `RenderGraph` Observer GPU/CPU Timings & `FrameIndex` Join:**
+- [x] **M24-E1.1 (`C24-04`) — `RenderGraph` Observer GPU/CPU Timings & `FrameIndex` Join:**
   - Connect `IRenderGraphPassObserver` in `RHISceneRendererPasses.cpp` to record CPU ms, `RHICommandCounters` deltas, and NRI timestamps (`512` queries) across D3D12 & Vulkan; join `ConsumeReadyGPUTimestamps()` via exact `ProfilerFrameIndex` into `ResolvedGPUFrameIndex` and `ProfilerSession::Get().AttachGPUTimingFrame(...)`.
-- [ ] **M24-E1.2 (`C24-04`, `C24-05`) — Extended `RenderDiagnostics` & `C30-03` Percentiles:**
+- [x] **M24-E1.2 (`C24-04`, `C24-05`) — Extended `RenderDiagnostics` & `C30-03` Percentiles:**
   - Extend `RenderDiagnostics.hpp` with `Group`, `IndirectDrawCalls`, `TrianglesSubmitted`/`Rendered`, `ResolvedGPUFrameIndex`, VRAM, aliasing, and `120`-frame `p50`–`max` stats published via `RenderService::GetLastFrameDiagnostics()`; verify in `KiteRenderDiagnosticsTests`.
 - [ ] **M24-E2.1 (`C24-06`) — `ProfilerPanel` Timeline, Capture Controls & Jolt-Free Boundary:**
   - Retire ONLY the 7 legacy M01 fixture fields, replace `DebugPanel.*` with `ProfilerPanel.*`, validate `#if defined(JPH_NAMESPACE_BEGIN)` guard on `ProfilerPanel.hpp` inside `KiteRenderDiagnosticsTests`, build 240-frame timeline + JSON export actions.

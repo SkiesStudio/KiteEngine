@@ -2,35 +2,133 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace Kite {
+
+    namespace {
+        bool ContainsInsensitive(std::string_view haystack, std::string_view needle) {
+            if (needle.empty() || haystack.size() < needle.size()) {
+                return false;
+            }
+            const auto it = std::search(
+                haystack.begin(), haystack.end(),
+                needle.begin(), needle.end(),
+                [](char a, char b) {
+                    return std::tolower(static_cast<unsigned char>(a)) ==
+                           std::tolower(static_cast<unsigned char>(b));
+                });
+            return it != haystack.end();
+        }
+
+        PercentileStats ComputePercentiles(const std::vector<double>& samples) {
+            PercentileStats stats{};
+            if (samples.empty()) {
+                return stats;
+            }
+            std::vector<double> sorted = samples;
+            std::sort(sorted.begin(), sorted.end());
+            const size_t n = sorted.size();
+            auto atPct = [&](double pct) -> double {
+                const size_t raw = static_cast<size_t>(std::ceil(pct * static_cast<double>(n)));
+                const size_t idx = (raw > 0) ? std::min(n - 1, raw - 1) : 0;
+                return sorted[idx];
+            };
+            const double sum = std::accumulate(sorted.begin(), sorted.end(), 0.0);
+            stats.P50 = atPct(0.50);
+            stats.P95 = atPct(0.95);
+            stats.P99 = atPct(0.99);
+            stats.Max = sorted.back();
+            stats.Avg = sum / static_cast<double>(n);
+            stats.SampleCount = static_cast<uint32_t>(n);
+            return stats;
+        }
+    } // namespace
+
+    std::string ClassifyRenderPassGroup(std::string_view passName) {
+        if (ContainsInsensitive(passName, "Shadow")) return "Shadow";
+        if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "HiZ") ||
+            ContainsInsensitive(passName, "Cluster") || ContainsInsensitive(passName, "Cull") ||
+            ContainsInsensitive(passName, "Instance")) {
+            return "Visibility";
+        }
+        if (ContainsInsensitive(passName, "Decal")) return "Decal";
+        if (ContainsInsensitive(passName, "DDGI") || ContainsInsensitive(passName, "Froxel") ||
+            ContainsInsensitive(passName, "Fog") || ContainsInsensitive(passName, "GI")) {
+            return "GI";
+        }
+        if (ContainsInsensitive(passName, "SSR") || ContainsInsensitive(passName, "Reflection") ||
+            ContainsInsensitive(passName, "Planar") || ContainsInsensitive(passName, "IBL")) {
+            return "Reflection";
+        }
+        if (ContainsInsensitive(passName, "Light") || ContainsInsensitive(passName, "GTAO") ||
+            ContainsInsensitive(passName, "SSAO")) {
+            return "Lighting";
+        }
+        if (ContainsInsensitive(passName, "Transparent") || ContainsInsensitive(passName, "Refraction") ||
+            ContainsInsensitive(passName, "Subsurface")) {
+            return "Transparent";
+        }
+        if (ContainsInsensitive(passName, "VFX") || ContainsInsensitive(passName, "Particle")) {
+            return "VFX";
+        }
+        if (ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
+            return "Debug";
+        }
+        if (ContainsInsensitive(passName, "Forward") || ContainsInsensitive(passName, "Geometry") ||
+            ContainsInsensitive(passName, "Depth") || ContainsInsensitive(passName, "Opaque") ||
+            ContainsInsensitive(passName, "Receiver") || ContainsInsensitive(passName, "GBuffer")) {
+            return "Geometry";
+        }
+        if (ContainsInsensitive(passName, "Post") || ContainsInsensitive(passName, "Tone") ||
+            ContainsInsensitive(passName, "Bloom") || ContainsInsensitive(passName, "FXAA") ||
+            ContainsInsensitive(passName, "TAA") || ContainsInsensitive(passName, "Skybox") ||
+            ContainsInsensitive(passName, "Resolve") || ContainsInsensitive(passName, "Reactive") ||
+            ContainsInsensitive(passName, "Export")) {
+            return "PostProcess";
+        }
+        return "Other";
+    }
+
     void RenderDiagnostics::BeginFrame(uint64_t frameIndex, uint64_t targetGeneration) {
         const auto previousGPUValidity = m_Frame.GPUValidity;
         const double previousGPUTime = m_Frame.GPUTimeMilliseconds;
+        const uint64_t previousResolvedGPUFrame = m_Frame.ResolvedGPUFrameIndex;
+        const PercentileStats previousCPUPct = m_Frame.CPUPercentiles;
+        const PercentileStats previousGPUPct = m_Frame.GPUPercentiles;
         m_Frame = {};
         m_Frame.FrameIndex = frameIndex;
+        m_Frame.ResolvedGPUFrameIndex = previousResolvedGPUFrame;
         m_Frame.TargetGeneration = targetGeneration;
         // Timestamp readback completes one submission later. Carry the
         // previous submission's result into the new frame instead of losing
         // it when the frame-local pass list is reset.
         m_Frame.GPUValidity = previousGPUValidity;
         m_Frame.GPUTimeMilliseconds = previousGPUTime;
+        m_Frame.CPUPercentiles = previousCPUPct;
+        m_Frame.GPUPercentiles = previousGPUPct;
         m_ActivePass = static_cast<size_t>(-1);
     }
 
-    RenderPassDiagnostic& RenderDiagnostics::BeginPass(const std::string& name) {
+    RenderPassDiagnostic& RenderDiagnostics::BeginPass(const std::string& name, std::string group) {
         m_Frame.Passes.push_back({});
         m_ActivePass = m_Frame.Passes.size() - 1;
         auto& pass = m_Frame.Passes.back();
         pass.Name = name;
+        pass.Group = group.empty() ? ClassifyRenderPassGroup(name) : std::move(group);
         pass.Status = DiagnosticStatus::NotRun;
         return pass;
     }
 
     void RenderDiagnostics::EndPass(DiagnosticStatus status, double cpuMilliseconds, double gpuMilliseconds,
                                     DiagnosticValidity gpuValidity, uint32_t drawCalls, uint32_t dispatches,
-                                    std::string reason) {
+                                    std::string reason, uint32_t indirectDrawCalls,
+                                    uint64_t trianglesSubmitted, uint64_t primitivesSubmitted,
+                                    uint64_t trianglesRendered) {
         if (m_ActivePass == static_cast<size_t>(-1) || m_ActivePass >= m_Frame.Passes.size()) return;
         auto& pass = m_Frame.Passes[m_ActivePass];
         pass.Status = status;
@@ -38,20 +136,88 @@ namespace Kite {
         pass.GPUTimeMilliseconds = gpuMilliseconds;
         pass.GPUValidity = gpuValidity;
         pass.DrawCalls = drawCalls;
+        pass.IndirectDrawCalls = indirectDrawCalls;
         pass.Dispatches = dispatches;
+        pass.TrianglesSubmitted = trianglesSubmitted;
+        pass.TrianglesRendered = trianglesRendered;
+        pass.PrimitivesSubmitted = primitivesSubmitted;
         pass.Reason = std::move(reason);
         m_ActivePass = static_cast<size_t>(-1);
     }
 
-    void RenderDiagnostics::SetFrameGPUTime(double milliseconds, DiagnosticValidity validity) {
+    void RenderDiagnostics::SetFrameGPUTime(double milliseconds, DiagnosticValidity validity, uint64_t resolvedGPUFrameIndex) {
         m_Frame.GPUTimeMilliseconds = validity == DiagnosticValidity::Valid ? milliseconds : 0.0;
         m_Frame.GPUValidity = validity;
+        if (resolvedGPUFrameIndex != 0) {
+            m_Frame.ResolvedGPUFrameIndex = resolvedGPUFrameIndex;
+        }
     }
+
+    bool RenderDiagnostics::ApplyResolvedPassGPUTime(std::string_view passName, double gpuMilliseconds, DiagnosticValidity validity) {
+        for (auto& pass : m_Frame.Passes) {
+            if (pass.Name == passName && pass.GPUValidity == DiagnosticValidity::Unknown) {
+                pass.GPUTimeMilliseconds = (validity == DiagnosticValidity::Valid) ? gpuMilliseconds : 0.0;
+                pass.GPUValidity = validity;
+                return true;
+            }
+        }
+        return false;
+    }
+
     void RenderDiagnostics::AddFallback(std::string reason) { m_Frame.Fallbacks.push_back(std::move(reason)); }
     void RenderDiagnostics::AddError(std::string reason) { m_Frame.Errors.push_back(std::move(reason)); }
-    void RenderDiagnostics::SetCounters(uint32_t drawCalls, uint32_t dispatches) {
+    void RenderDiagnostics::SetCounters(uint32_t drawCalls,
+                                        uint32_t dispatches,
+                                        uint32_t indirectDrawCalls,
+                                        uint64_t trianglesSubmitted,
+                                        uint64_t primitivesSubmitted,
+                                        uint64_t trianglesRendered) {
         m_Frame.DrawCalls = drawCalls;
         m_Frame.Dispatches = dispatches;
+        m_Frame.IndirectDrawCalls = indirectDrawCalls;
+        m_Frame.TotalTrianglesSubmitted = trianglesSubmitted;
+        m_Frame.TotalPrimitivesSubmitted = primitivesSubmitted;
+        m_Frame.TotalTrianglesRendered = trianglesRendered;
+    }
+
+    void RenderDiagnostics::SetMemoryTelemetry(uint64_t vramCommitted,
+                                               uint64_t vramBudget,
+                                               bool vramValid,
+                                               uint64_t transientUnaliased,
+                                               uint64_t transientAliased) {
+        m_Frame.VRAMCommittedBytes = vramCommitted;
+        m_Frame.VRAMBudgetBytes = vramBudget;
+        m_Frame.VRAMQueryValid = vramValid;
+        m_Frame.TransientUnaliasedBytes = transientUnaliased;
+        m_Frame.TransientAliasedBytes = transientAliased;
+        m_Frame.TransientAliasingRatio = (transientAliased > 0ull)
+            ? static_cast<float>(static_cast<double>(transientUnaliased) / static_cast<double>(transientAliased))
+            : 1.0f;
+    }
+
+    void RenderDiagnostics::RecordFrameTimingHistory(double cpuMilliseconds, double gpuMilliseconds, DiagnosticValidity gpuValidity) {
+        m_Frame.TotalCPUTimeMilliseconds = cpuMilliseconds;
+        m_CPUHistory.push_back(cpuMilliseconds);
+        if (m_CPUHistory.size() > PercentileHistoryCapacity) {
+            m_CPUHistory.erase(m_CPUHistory.begin(),
+                               m_CPUHistory.begin() + static_cast<ptrdiff_t>(m_CPUHistory.size() - PercentileHistoryCapacity));
+        }
+        if (gpuValidity == DiagnosticValidity::Valid && gpuMilliseconds >= 0.0) {
+            m_GPUHistory.push_back(gpuMilliseconds);
+            if (m_GPUHistory.size() > PercentileHistoryCapacity) {
+                m_GPUHistory.erase(m_GPUHistory.begin(),
+                                   m_GPUHistory.begin() + static_cast<ptrdiff_t>(m_GPUHistory.size() - PercentileHistoryCapacity));
+            }
+        }
+        m_Frame.CPUPercentiles = ComputePercentiles(m_CPUHistory);
+        m_Frame.GPUPercentiles = ComputePercentiles(m_GPUHistory);
+    }
+
+    void RenderDiagnostics::ResetHistory() {
+        m_CPUHistory.clear();
+        m_GPUHistory.clear();
+        m_Frame.CPUPercentiles = {};
+        m_Frame.GPUPercentiles = {};
     }
     void RenderDiagnostics::AddMaterial(uint32_t entityID, const ResolvedSurface& surface) {
         m_Frame.Materials.push_back({entityID, surface.Generation, surface.ShaderGeneration,

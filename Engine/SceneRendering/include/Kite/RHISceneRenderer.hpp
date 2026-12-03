@@ -560,7 +560,12 @@ namespace Kite {
         void ConsumeReadyGPUTimestamps();
         void BeginGPUTimestampFrame(uint64_t profilerFrameIndex = 0);
         void BeginGPUTimestampPass(std::string_view name);
-        void EndGPUTimestampPass();
+        void EndGPUTimestampPass(double cpuMs = 0.0,
+                                 uint32_t drawCalls = 0,
+                                 uint32_t indirectDrawCalls = 0,
+                                 uint32_t dispatches = 0,
+                                 uint64_t trianglesSubmitted = 0,
+                                 uint64_t primitivesSubmitted = 0);
 
         ViewContext& ActiveViewContext();
         const ViewContext& ActiveViewContext() const;
@@ -644,13 +649,30 @@ namespace Kite {
         bool m_SimulateBindlessTierZeroForTest = false;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
+        struct GPUTimestampPassMeta {
+            std::string Name;
+            std::string Group;
+            double CPUTimeMs = 0.0;
+            uint32_t DrawCalls = 0;
+            uint32_t IndirectDrawCalls = 0;
+            uint32_t Dispatches = 0;
+            uint64_t TrianglesSubmitted = 0;
+            uint64_t PrimitivesSubmitted = 0;
+            bool HasQuery = false;
+            uint32_t StartQuery = 0;
+            uint32_t EndQuery = 0;
+        };
+
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;
             RHI::RHIBuffer Readback;
             uint64_t ProfilerFrameIndex = 0;
             RHI::RHICompletionToken Completion;
             ViewContext* Context = nullptr;
-            std::vector<std::string> PassNames;
+            std::vector<GPUTimestampPassMeta> Passes;
+            uint64_t VRAMCommittedBytes = 0;
+            uint64_t VRAMBudgetBytes = 0;
+            float TransientAliasingRatio = 1.0f;
             uint32_t QueryCount = 0;
             bool Pending = false;
         };

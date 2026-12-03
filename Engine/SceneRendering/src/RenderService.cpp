@@ -423,11 +423,6 @@ namespace Kite {
                 const auto& diagnostic=m_RHIRenderer->GetCascadedShadows().GetDiagnostic();
                 return finish(fail(diagnostic.empty()?"View preparation, recording or submission failed":diagnostic));
             }
-            if (request.Kind == RenderViewKind::Main) {
-                RenderFrameDiagnostics snapshot = m_RHIRenderer->GetDiagnostics().GetFrame();
-                std::lock_guard<std::mutex> diagLock(m_DiagnosticsMutex);
-                m_PublishedMainDiagnostics = std::move(snapshot);
-            }
             const auto& effectiveRoute = m_RHIRenderer->GetLastEffectiveViewRoute();
             result.Success = true; result.CompletionToken = m_RHIRenderer->GetLastCompletion();
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
@@ -437,6 +432,12 @@ namespace Kite {
                 effectiveRoute.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
                     ? ReflectionProbeStorageMode::Octahedral
                     : ReflectionProbeStorageMode::Cubemap);
+            if (request.Kind == RenderViewKind::Main) {
+                RenderFrameDiagnostics snapshot = m_RHIRenderer->GetDiagnostics().GetFrame();
+                snapshot.EffectiveRoute = result.EffectiveRoute;
+                std::lock_guard<std::mutex> diagLock(m_DiagnosticsMutex);
+                m_PublishedMainDiagnostics = std::move(snapshot);
+            }
             result.Fallbacks = m_RHIRenderer->GetDiagnostics().GetFrame().Fallbacks;
             for (const auto& rd : effectiveRoute.Diagnostics) {
                 appendUnique(result.Fallbacks, rd);

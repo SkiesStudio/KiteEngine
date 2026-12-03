@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Kite {
@@ -20,14 +22,30 @@ namespace Kite {
     enum class DiagnosticStatus : uint8_t { NotRun, Success, Fallback, Failed };
     enum class DiagnosticValidity : uint8_t { Unknown, Valid, Unavailable, Invalid };
 
+    struct PercentileStats {
+        double P50 = 0.0;
+        double P95 = 0.0;
+        double P99 = 0.0;
+        double Max = 0.0;
+        double Avg = 0.0;
+        uint32_t SampleCount = 0;
+    };
+
+    KITE_API std::string ClassifyRenderPassGroup(std::string_view passName);
+
     struct RenderPassDiagnostic {
         std::string Name;
+        std::string Group;
         DiagnosticStatus Status = DiagnosticStatus::NotRun;
         DiagnosticValidity GPUValidity = DiagnosticValidity::Unknown;
         double CPUTimeMilliseconds = 0.0;
         double GPUTimeMilliseconds = 0.0;
         uint32_t DrawCalls = 0;
+        uint32_t IndirectDrawCalls = 0;
         uint32_t Dispatches = 0;
+        uint64_t TrianglesSubmitted = 0;
+        uint64_t TrianglesRendered = 0;
+        uint64_t PrimitivesSubmitted = 0;
         std::string Reason;
     };
 
@@ -75,12 +93,26 @@ namespace Kite {
 
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
+        uint64_t ResolvedGPUFrameIndex = 0;
         uint64_t TargetGeneration = 0;
         uint64_t MaterialGeneration = 0;
         DiagnosticValidity GPUValidity = DiagnosticValidity::Unknown;
+        double TotalCPUTimeMilliseconds = 0.0;
         double GPUTimeMilliseconds = 0.0;
         uint32_t DrawCalls = 0;
+        uint32_t IndirectDrawCalls = 0;
         uint32_t Dispatches = 0;
+        uint64_t TotalTrianglesSubmitted = 0;
+        uint64_t TotalTrianglesRendered = 0;
+        uint64_t TotalPrimitivesSubmitted = 0;
+        uint64_t VRAMCommittedBytes = 0;
+        uint64_t VRAMBudgetBytes = 0;
+        bool VRAMQueryValid = false;
+        uint64_t TransientUnaliasedBytes = 0;
+        uint64_t TransientAliasedBytes = 0;
+        float TransientAliasingRatio = 1.0f;
+        PercentileStats CPUPercentiles{};
+        PercentileStats GPUPercentiles{};
         std::vector<RenderPassDiagnostic> Passes;
         std::vector<MaterialSurfaceDiagnostic> Materials;
         std::vector<std::string> Fallbacks;
@@ -92,20 +124,39 @@ namespace Kite {
 
     class RenderDiagnostics {
     public:
-        void BeginFrame(uint64_t frameIndex, uint64_t targetGeneration = 0);
-        RenderPassDiagnostic& BeginPass(const std::string& name);
-        void EndPass(DiagnosticStatus status = DiagnosticStatus::Success,
-                     double cpuMilliseconds = 0.0,
-                     double gpuMilliseconds = 0.0,
-                     DiagnosticValidity gpuValidity = DiagnosticValidity::Unknown,
-                     uint32_t drawCalls = 0,
-                     uint32_t dispatches = 0,
-                     std::string reason = {});
-        void SetFrameGPUTime(double milliseconds, DiagnosticValidity validity);
-        void AddFallback(std::string reason);
-        void AddError(std::string reason);
-        void SetCounters(uint32_t drawCalls, uint32_t dispatches);
-        void AddMaterial(uint32_t entityID, const ResolvedSurface& surface);
+        static constexpr size_t PercentileHistoryCapacity = 120;
+
+        KITE_API void BeginFrame(uint64_t frameIndex, uint64_t targetGeneration = 0);
+        KITE_API RenderPassDiagnostic& BeginPass(const std::string& name, std::string group = {});
+        KITE_API void EndPass(DiagnosticStatus status = DiagnosticStatus::Success,
+                              double cpuMilliseconds = 0.0,
+                              double gpuMilliseconds = 0.0,
+                              DiagnosticValidity gpuValidity = DiagnosticValidity::Unknown,
+                              uint32_t drawCalls = 0,
+                              uint32_t dispatches = 0,
+                              std::string reason = {},
+                              uint32_t indirectDrawCalls = 0,
+                              uint64_t trianglesSubmitted = 0,
+                              uint64_t primitivesSubmitted = 0,
+                              uint64_t trianglesRendered = 0);
+        KITE_API void SetFrameGPUTime(double milliseconds, DiagnosticValidity validity, uint64_t resolvedGPUFrameIndex = 0);
+        KITE_API bool ApplyResolvedPassGPUTime(std::string_view passName, double gpuMilliseconds, DiagnosticValidity validity);
+        KITE_API void AddFallback(std::string reason);
+        KITE_API void AddError(std::string reason);
+        KITE_API void SetCounters(uint32_t drawCalls,
+                                  uint32_t dispatches,
+                                  uint32_t indirectDrawCalls = 0,
+                                  uint64_t trianglesSubmitted = 0,
+                                  uint64_t primitivesSubmitted = 0,
+                                  uint64_t trianglesRendered = 0);
+        KITE_API void SetMemoryTelemetry(uint64_t vramCommitted,
+                                         uint64_t vramBudget,
+                                         bool vramValid,
+                                         uint64_t transientUnaliased,
+                                         uint64_t transientAliased);
+        KITE_API void RecordFrameTimingHistory(double cpuMilliseconds, double gpuMilliseconds, DiagnosticValidity gpuValidity);
+        KITE_API void ResetHistory();
+        KITE_API void AddMaterial(uint32_t entityID, const ResolvedSurface& surface);
         void SetMaterialGeneration(uint64_t generation) { m_Frame.MaterialGeneration = generation; }
         void SetFrameIndex(uint64_t frameIndex) { m_Frame.FrameIndex = frameIndex; }
         void SetTargetGeneration(uint64_t generation) { m_Frame.TargetGeneration = generation; }
@@ -121,5 +172,7 @@ namespace Kite {
     private:
         RenderFrameDiagnostics m_Frame;
         size_t m_ActivePass = static_cast<size_t>(-1);
+        std::vector<double> m_CPUHistory;
+        std::vector<double> m_GPUHistory;
     };
 }

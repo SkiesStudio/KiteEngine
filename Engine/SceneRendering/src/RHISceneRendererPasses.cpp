@@ -39,6 +39,7 @@
 #include <Kite/SceneLighting.hpp>
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 
 namespace Kite {
@@ -69,26 +70,73 @@ namespace Kite {
             return key;
         }
 
-        class RendererTimestampSink final : public IRenderPassTimestampSink {
+        class RendererGraphPassObserver final : public IRenderGraphPassObserver {
         public:
             using BeginFn = void(*)(void*, std::string_view);
-            using EndFn = void(*)(void*);
+            using EndFn = void(*)(void*, double, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t);
 
-            RendererTimestampSink(void* ctx, BeginFn beginFn, EndFn endFn)
-                : m_Ctx(ctx), m_BeginFn(beginFn), m_EndFn(endFn) {}
+            RendererGraphPassObserver(void* ctx, ViewContext* viewCtx, bool recordTimestamps,
+                                      BeginFn beginFn, EndFn endFn)
+                : m_Ctx(ctx),
+                  m_ViewCtx(viewCtx),
+                  m_RecordTimestamps(recordTimestamps),
+                  m_BeginFn(beginFn),
+                  m_EndFn(endFn) {}
 
-            void OnBeginGraphPass(std::string_view passName) override {
-                if (m_BeginFn) m_BeginFn(m_Ctx, passName);
+            void OnPassBegin(std::string_view passName, const RHI::RHICommandBuffer& commands) override {
+                m_PassStartTime = std::chrono::steady_clock::now();
+                m_StartCounters = commands.GetCounters();
+                if (m_ViewCtx) {
+                    m_ViewCtx->Diagnostics().BeginPass(std::string(passName));
+                }
+                if (m_RecordTimestamps && m_BeginFn) {
+                    m_BeginFn(m_Ctx, passName);
+                }
             }
 
-            void OnEndGraphPass() override {
-                if (m_EndFn) m_EndFn(m_Ctx);
+            void OnPassEnd(std::string_view /*passName*/, const RHI::RHICommandBuffer& commands) override {
+                const double cpuMs = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - m_PassStartTime).count();
+                const auto& endCounters = commands.GetCounters();
+                const auto deltaU32 = [](uint32_t endVal, uint32_t startVal) -> uint32_t {
+                    return (endVal >= startVal) ? (endVal - startVal) : 0u;
+                };
+                const auto deltaU64 = [](uint64_t endVal, uint64_t startVal) -> uint64_t {
+                    return (endVal >= startVal) ? (endVal - startVal) : 0ull;
+                };
+                const uint32_t drawCalls = deltaU32(endCounters.DrawCalls, m_StartCounters.DrawCalls);
+                const uint32_t indirectDraws = deltaU32(endCounters.IndirectDrawCalls, m_StartCounters.IndirectDrawCalls);
+                const uint32_t dispatches = deltaU32(endCounters.Dispatches, m_StartCounters.Dispatches);
+                const uint64_t trianglesSub = deltaU64(endCounters.TrianglesSubmitted, m_StartCounters.TrianglesSubmitted);
+                const uint64_t primitivesSub = deltaU64(endCounters.PrimitivesSubmitted, m_StartCounters.PrimitivesSubmitted);
+
+                if (m_RecordTimestamps && m_EndFn) {
+                    m_EndFn(m_Ctx, cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
+                }
+                if (m_ViewCtx && m_ViewCtx->Diagnostics().IsPassActive()) {
+                    m_ViewCtx->Diagnostics().EndPass(
+                        DiagnosticStatus::Success,
+                        cpuMs,
+                        0.0,
+                        DiagnosticValidity::Unknown,
+                        drawCalls,
+                        dispatches,
+                        {},
+                        indirectDraws,
+                        trianglesSub,
+                        primitivesSub,
+                        0ull);
+                }
             }
 
         private:
             void* m_Ctx = nullptr;
+            ViewContext* m_ViewCtx = nullptr;
+            bool m_RecordTimestamps = false;
             BeginFn m_BeginFn = nullptr;
             EndFn m_EndFn = nullptr;
+            std::chrono::steady_clock::time_point m_PassStartTime{};
+            RHI::RHICommandCounters m_StartCounters{};
         };
     } // namespace
 
@@ -103,6 +151,7 @@ namespace Kite {
         ] = inputs;
 
         ViewContext& viewCtx = ActiveViewContext();
+        const auto viewCpuStart = std::chrono::steady_clock::now();
         if (!viewCtx.IsFrameActive()) {
             KITE_CORE_ERROR("Cannot record view passes without an active ViewContext frame");
             return false;
@@ -2278,11 +2327,6 @@ namespace Kite {
         m_PassScheduler.AddBorrowed(*m_ReflectionCapturePass);
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ExportStage());
 
-        RendererTimestampSink tsSink(
-            this,
-            [](void* ctx, std::string_view passName) { static_cast<RHISceneRenderer*>(ctx)->BeginGPUTimestampPass(passName); },
-            [](void* ctx) { static_cast<RHISceneRenderer*>(ctx)->EndGPUTimestampPass(); });
-
         RenderPassContext passContext;
         passContext.World = &world;
         passContext.Camera = &camera;
@@ -2291,7 +2335,7 @@ namespace Kite {
         passContext.Graph = &graph;
         passContext.Commands = &Commands();
         passContext.Capabilities = capabilities;
-        passContext.TimestampSink = &tsSink;
+        passContext.TimestampSink = nullptr;
 
         if (useVisibilityBuffer) {
             using M23Pass = M23GraphContract::M23PassKind;
@@ -2332,7 +2376,29 @@ namespace Kite {
             }
         }
 
-        const auto frameResult = m_PassScheduler.Execute(passContext, true);
+        RendererGraphPassObserver graphObserver(
+            this,
+            &viewCtx,
+            m_ActiveGPUTimestampSlot != static_cast<size_t>(-1),
+            [](void* ctx, std::string_view passName) {
+                static_cast<RHISceneRenderer*>(ctx)->BeginGPUTimestampPass(passName);
+            },
+            [](void* ctx, double cpuMs, uint32_t drawCalls, uint32_t indirectDraws,
+               uint32_t dispatches, uint64_t trianglesSub, uint64_t primitivesSub) {
+                static_cast<RHISceneRenderer*>(ctx)->EndGPUTimestampPass(
+                    cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
+            });
+        const auto frameResult = [&]() {
+            graph.SetPassObserver(&graphObserver);
+            struct ClearObserverGuard {
+                RenderGraph& Graph;
+                ~ClearObserverGuard() {
+                    Graph.EndRecording();
+                    Graph.SetPassObserver(nullptr);
+                }
+            } clearObserver{graph};
+            return m_PassScheduler.Execute(passContext, true);
+        }();
         if (!frameResult) {
             m_ForwardOpaquePass->MarkFrameSubmitted({});
             if (viewCtx.Diagnostics().IsPassActive()) {
@@ -2572,22 +2638,63 @@ namespace Kite {
         if (!captureActive && !planarActive && view.Kind == RenderViewKind::Main) {
             auto& memReg = MemoryTelemetryRegistry::Get();
             const RHI::RHIVideoMemoryInfo vram = RHI::RHIMemoryManager::QueryVRAMInfo(RHI::RHIMemoryLocation::Device);
-            memReg.SetVRAMInfo(vram.UsageBytes, vram.BudgetBytes, vram.BudgetBytes > 0ull);
+            const bool vramValid = vram.BudgetBytes > 0ull;
+            memReg.SetVRAMInfo(vram.UsageBytes, vram.BudgetBytes, vramValid);
             const auto transientDiag = GetTransientDiagnostics();
             memReg.SetGauge(MemoryDomain::RHITransientUnaliased, transientDiag.NativeRequestedBytes);
             memReg.SetGauge(MemoryDomain::RHITransientAliased, transientDiag.AllocatedBackingBytes);
             if (m_GeometryArena) {
                 memReg.SetGauge(MemoryDomain::UnifiedGeometryArena, m_GeometryArena->GetStats().CapacityBytes);
             }
-        }
-        if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
+
+            viewCtx.Diagnostics().SetMemoryTelemetry(
+                vram.UsageBytes,
+                vram.BudgetBytes,
+                vramValid,
+                transientDiag.NativeRequestedBytes,
+                transientDiag.AllocatedBackingBytes);
+
+            if (m_LastGPUTimingFrame.ProfilerFrameIndex != 0 ||
+                m_LastGPUTimingFrame.Validity != DiagnosticValidity::Unknown) {
+                viewCtx.Diagnostics().SetFrameGPUTime(
+                    m_LastGPUTimingFrame.Milliseconds,
+                    m_LastGPUTimingFrame.Validity,
+                    m_LastGPUTimingFrame.ProfilerFrameIndex);
+                for (const auto& gpuPass : m_LastGPUTimingFrame.Passes) {
+                    viewCtx.Diagnostics().ApplyResolvedPassGPUTime(
+                        gpuPass.Name, gpuPass.Milliseconds, gpuPass.Validity);
+                }
+            }
+
+            const double totalViewCpuMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - viewCpuStart).count();
+            viewCtx.Diagnostics().RecordFrameTimingHistory(
+                totalViewCpuMs, m_LastGPUTimingFrame.Milliseconds, m_LastGPUTimingFrame.Validity);
+
+            if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
+                auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
+                slot.VRAMCommittedBytes = vram.UsageBytes;
+                slot.VRAMBudgetBytes = vram.BudgetBytes;
+                slot.TransientAliasingRatio = viewCtx.Diagnostics().GetFrame().TransientAliasingRatio;
+                slot.Completion = m_LastCompletion;
+                slot.Context = &viewCtx;
+                slot.Pending = true;
+            }
+        } else if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
             slot.Completion = m_LastCompletion;
             slot.Context = &viewCtx;
             slot.Pending = true;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
-        viewCtx.Diagnostics().SetCounters(m_LastDrawCallCount, fs.DispatchCount);
+        const auto& cmdCounters = Commands().GetCounters();
+        viewCtx.Diagnostics().SetCounters(
+            std::max(m_LastDrawCallCount, cmdCounters.DrawCalls),
+            std::max(fs.DispatchCount, cmdCounters.Dispatches),
+            cmdCounters.IndirectDrawCalls,
+            cmdCounters.TrianglesSubmitted,
+            cmdCounters.PrimitivesSubmitted,
+            0ull);
         return m_LastRenderSucceeded;
     }
 }

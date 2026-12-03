@@ -648,9 +648,9 @@ namespace Kite::Passes {
         if (!m_Recorder.BeginPass("Export")) {
             return RenderPassResult::Failed("Export: begin pass failed");
         }
+        context.Graph->EndRecording();
         const auto& ts = m_Binding->Timestamps;
         if (ts.Pool && ts.Readback && ts.Device) {
-            if (context.TimestampSink) context.TimestampSink->OnEndGraphPass();
             auto& core = ts.Device->GetNRICore();
             core.CmdEndQuery(*context.Commands->GetNative(), *ts.Pool, 1);
             context.Commands->TransitionBuffer(ts.Readback->GetNative(), RHIAccess::None, RHIAccess::CopyDest);
@@ -663,9 +663,6 @@ namespace Kite::Passes {
         }
         if (!context.Graph->IsComplete()) {
             return RenderPassResult::Failed("Export: graph incomplete");
-        }
-        if (context.View && context.View->Diagnostics().IsPassActive()) {
-            context.View->Diagnostics().EndPass();
         }
         return {};
     }

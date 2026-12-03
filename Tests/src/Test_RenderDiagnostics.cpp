@@ -5,6 +5,7 @@
 #include <Kite/ViewRequest.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -122,6 +123,73 @@ int main() {
         dispatch.ProfilerFrameIndex = req.ProfilerFrameIndex;
         ok &= Check(ov.ProfilerFrameIndex == 42ull && dispatch.ProfilerFrameIndex == 42ull,
                     "ProfilerFrameIndex must propagate cleanly across view dispatch structs");
+    }
+
+    // 5. Pass group classification, extended RenderDiagnostics fields & 120-frame percentiles (M24-E1.2)
+    {
+        ok &= Check(Kite::ClassifyRenderPassGroup("ShadowPass") == "Shadow", "ShadowPass -> Shadow");
+        ok &= Check(Kite::ClassifyRenderPassGroup("HiZBuild") == "Visibility", "HiZBuild -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("ClusterLightCull") == "Visibility", "ClusterLightCull -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("ForwardOpaque") == "Geometry", "ForwardOpaque -> Geometry");
+        ok &= Check(Kite::ClassifyRenderPassGroup("GTAOPass") == "Lighting", "GTAOPass -> Lighting");
+        ok &= Check(Kite::ClassifyRenderPassGroup("DDGIUpdate") == "GI", "DDGIUpdate -> GI");
+        ok &= Check(Kite::ClassifyRenderPassGroup("PlanarReflection") == "Reflection", "PlanarReflection -> Reflection");
+        ok &= Check(Kite::ClassifyRenderPassGroup("DecalProject") == "Decal", "DecalProject -> Decal");
+        ok &= Check(Kite::ClassifyRenderPassGroup("TransparentAndRefraction") == "Transparent", "TransparentAndRefraction -> Transparent");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VFXSimulation") == "VFX", "VFXSimulation -> VFX");
+        ok &= Check(Kite::ClassifyRenderPassGroup("PostProcess") == "PostProcess", "PostProcess -> PostProcess");
+        ok &= Check(Kite::ClassifyRenderPassGroup("PhysicsDebugOverlay") == "Debug", "PhysicsDebugOverlay -> Debug");
+        ok &= Check(Kite::ClassifyRenderPassGroup("CustomUnknownStage") == "Other", "CustomUnknownStage -> Other");
+
+        Kite::RenderDiagnostics diag;
+        diag.BeginFrame(100ull, 3ull);
+        auto& pass0 = diag.BeginPass("ForwardOpaque");
+        ok &= Check(pass0.Group == "Geometry", "BeginPass must auto-classify pass group");
+        diag.EndPass(Kite::DiagnosticStatus::Success, 1.25, 0.0, Kite::DiagnosticValidity::Unknown,
+                     42u, 0u, {}, 7u, 15000ull, 15000ull, 12000ull);
+        ok &= Check(diag.ApplyResolvedPassGPUTime("ForwardOpaque", 2.5, Kite::DiagnosticValidity::Valid),
+                    "ApplyResolvedPassGPUTime must update matching pass");
+
+        diag.SetFrameGPUTime(3.75, Kite::DiagnosticValidity::Valid, 98ull);
+        diag.SetCounters(42u, 3u, 7u, 15000ull, 15000ull, 12000ull);
+        diag.SetMemoryTelemetry(100000ull, 200000ull, true, 512ull * 1024ull, 128ull * 1024ull);
+
+        const auto& f = diag.GetFrame();
+        ok &= Check(f.Passes.size() == 1 &&
+                    f.Passes[0].IndirectDrawCalls == 7u &&
+                    f.Passes[0].TrianglesSubmitted == 15000ull &&
+                    f.Passes[0].TrianglesRendered == 12000ull &&
+                    f.Passes[0].PrimitivesSubmitted == 15000ull &&
+                    f.Passes[0].GPUValidity == Kite::DiagnosticValidity::Valid &&
+                    std::abs(f.Passes[0].GPUTimeMilliseconds - 2.5) < 1e-6,
+                    "Extended pass telemetry fields must populate cleanly");
+        ok &= Check(f.ResolvedGPUFrameIndex == 98ull &&
+                    f.VRAMCommittedBytes == 100000ull &&
+                    f.VRAMBudgetBytes == 200000ull &&
+                    f.VRAMQueryValid &&
+                    std::abs(f.TransientAliasingRatio - 4.0f) < 1e-4f,
+                    "Extended frame VRAM, aliasing ratio, and ResolvedGPUFrameIndex must populate cleanly");
+
+        // 150-frame rollover + skipping Unavailable GPU frames in 120-frame percentile window
+        for (uint64_t i = 1; i <= 150; ++i) {
+            diag.BeginFrame(200ull + i, 3ull);
+            const auto gpuVal = (i % 5 == 0) ? Kite::DiagnosticValidity::Unavailable : Kite::DiagnosticValidity::Valid;
+            diag.RecordFrameTimingHistory(static_cast<double>(i), static_cast<double>(i) * 0.5, gpuVal);
+        }
+        const auto& after = diag.GetFrame();
+        ok &= Check(after.ResolvedGPUFrameIndex == 98ull && after.GPUValidity == Kite::DiagnosticValidity::Valid,
+                    "BeginFrame must preserve ResolvedGPUFrameIndex and GPUValidity across frames");
+        ok &= Check(after.CPUPercentiles.SampleCount == 120u &&
+                    std::abs(after.CPUPercentiles.Max - 150.0) < 1e-6 &&
+                    after.CPUPercentiles.P50 <= after.CPUPercentiles.P95 &&
+                    after.CPUPercentiles.P95 <= after.CPUPercentiles.P99 &&
+                    after.CPUPercentiles.P99 <= after.CPUPercentiles.Max,
+                    "CPU 120-frame percentile rollover must track latest 120 samples monotonically");
+        ok &= Check(after.GPUPercentiles.SampleCount == 120u &&
+                    std::abs(after.GPUPercentiles.Max - 74.5) < 1e-6 &&
+                    after.GPUPercentiles.P50 <= after.GPUPercentiles.P99 &&
+                    after.GPUPercentiles.P99 <= after.GPUPercentiles.Max,
+                    "GPU percentile window must skip Unavailable GPU frames cleanly");
     }
 
     if (!ok) {
