@@ -59,7 +59,7 @@ Any NRI modification under this clause must be recorded in the implementing comm
 | [RHICommandBuffer.cpp](../../Engine/RHI/src/RHICommandBuffer.cpp) reports submission success/failure | Callers must consume the result and publish completion/state only on success |
 | [ImGuiLayer](../../Engine/UI/src/ImGuiLayer.cpp) and [RHISwapChain](../../Engine/RHI/src/RHISwapChain.cpp) have presentation responsibilities | Choose one owner; UI records into that frame rather than managing a second presentation loop |
 | [RHI CMake](../../Engine/RHI/CMakeLists.txt) includes EnTT streaming in low-level RHI | Move ECS extraction/streaming adapter above native RHI |
-| [Canvas2D::EndCanvas](../../Engine/UI/src/UI2D/Canvas2D.cpp) updates batch statistics without native submission | Require actual Runtime UI adapter output, not reported DrawCalls |
+| [Canvas2D::EndCanvas](../../Engine/UI2D/src/Canvas2D.cpp) updates batch statistics without native submission | Require actual Runtime UI adapter output, not reported DrawCalls |
 
 These are source observations; new device-loss, allocation or rendering failures
 were not reproduced during this planning task. Historical P41/VFX evidence stays

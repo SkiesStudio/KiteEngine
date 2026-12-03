@@ -205,7 +205,7 @@ The table below reflects the exact layer assignment and `allowed_target_links` d
 | **Level 2** | `Animation` | `Engine/Animation` | `Kite::Core`, `Kite::Asset`, `KiteMeshOptimizer` | Pure CPU; forbids GPU, `Physics`, `Scene`, `entt/`, `Jolt/` |
 | **Level 2** | `VFX` | `Engine/VFX` | `Kite::Core`, `Kite::Asset` | Pure CPU; forbids GPU, `Physics`, `Scene`, `entt/`, `Jolt/` |
 | **Level 2** | `Project` | `Engine/Project` | `Kite::Core` | Project manifest only |
-| **Level 2** | `UI2D` | `Engine/UI/src/UI2D` *(headers in `Engine/UI/include/Kite/UI`, build file in `Engine/UI2D`)* | `Kite::Core`, `Kite::Platform`, `Kite::Renderer`, `Kite::RHI` | In-game UI runtime; strictly forbids `imgui.h`, `Jolt/`, `UI`, `Scene` |
+| **Level 2** | `UI2D` | `Engine/UI2D` *(headers `Engine/UI2D/include/Kite/UI`, sources `Engine/UI2D/src`)* | `Kite::Core`, `Kite::Platform`, `Kite::Renderer`, `Kite::RHI` | In-game UI runtime; strictly forbids `imgui.h`, `Jolt/`, `UI`, `Scene` |
 | **Level 2** | `Plugin` | `Engine/Plugin` | `Kite::Core` | Base plugin descriptors only |
 | **Level 2** | `PluginRuntime` | `Engine/PluginRuntime` | `Kite::Plugin`, `Kite::PluginSDK`, `dl` | Dynamic/static plugin lifecycle host |
 | **Level 2** | `PluginSDK` | `Engine/PluginSDK` | `Kite::PluginSDK`, `Kite::RuntimeHost` | Pure opaque C-ABI gateway; forbids `Core`, `entt/`, `Jolt/`, `GLFW/`, `imgui.h` |

@@ -63,7 +63,7 @@ target_include_directories(KiteEngine
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/Animation/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/VFX/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/Project/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/UI/include>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/UI2D/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/MaterialGraphCompiler/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/Plugin/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include>

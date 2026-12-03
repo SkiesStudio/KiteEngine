@@ -27,7 +27,7 @@
     "Animation": "Engine/Animation",
     "VFX": "Engine/VFX",
     "Project": "Engine/Project",
-    "UI2D": "Engine/UI/src/UI2D",
+    "UI2D": "Engine/UI2D",
     "UI": "Engine/UI",
     "Scene": "Engine/Scene",
     "ScriptTooling": "Engine/ScriptTooling",
@@ -919,7 +919,6 @@
   ],
   "baseline_allowances": [],
   "path_module_overrides": {
-    "Engine/UI/include/Kite/UI": "UI2D",
     "Editor/src/Scripts": "Scripts"
   },
   "forbidden_vendor_includes": {
