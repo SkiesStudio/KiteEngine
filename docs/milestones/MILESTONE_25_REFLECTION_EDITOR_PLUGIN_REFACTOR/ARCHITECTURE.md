@@ -1,8 +1,8 @@
-# Milestone 26 — Component Property Reflection, Editor/UI Decomposition & Data-Oriented `PluginServices` Architecture
+# Milestone 25 — Component Property Reflection, Editor/UI Decomposition & Data-Oriented `PluginServices` Architecture
 
-**Status:** Proposed (`Phase 55.0`–`55.3` — `3` Release Waves / `6` Batches `M26-A0`..`M26-C2` / `14` Atomic Checkpoints `M26-A0.1`..`M26-C2.2`, covering `9` Canonical Requirements `C26-01`..`C26-09`).
+**Status:** Proposed (`Phase 54.0`–`54.3` — `3` Release Waves / `6` Batches `M25-A0`..`M25-C2` / `14` Atomic Checkpoints `M25-A0.1`..`M25-C2.2`, covering `9` Canonical Requirements `C25-01`..`C25-09`).
 
-**Baseline:** Post-[Milestone 25](../MILESTONE_25_VISUAL_DIAGNOSTICS/PLAN.md) codebase (`100%` RHI-native D3D12/Vulkan, `OBJECT` -> `Kite::Engine` dual-mode build, `IDxcIncludeHandler` shader VFS, `EngineSubsystemRegistry` DAG, lock-free SPSC `ProfilerSession`, `MemoryTelemetryRegistry`, and `ProfilerPanel`). Key baseline hotspots targeted by M26:
+**Baseline:** Post-[Milestone 24](../MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/PLAN.md) codebase (`100%` RHI-native D3D12/Vulkan, `OBJECT` -> `Kite::Engine` dual-mode build, `IDxcIncludeHandler` shader VFS, `EngineSubsystemRegistry` DAG, lock-free SPSC `ProfilerSession`, `MemoryTelemetryRegistry`, and `ProfilerPanel`). Key baseline hotspots targeted by M25:
 - [`Engine/SceneData/include/Kite/ComponentCodec.hpp`](../../../Engine/SceneData/include/Kite/ComponentCodec.hpp) (`ComponentPropertyTree`, `IComponentCodec`, `PropertyComponentCodec`, `ComponentCodecRegistry`).
 - [`Engine/Scene/src/SceneComponentCodecs.cpp`](../../../Engine/Scene/src/SceneComponentCodecs.cpp) (`3,374` lines of repetitive per-component YAML/PropertyTree/copy boilerplate).
 - [`Engine/Scene/src/PrefabComposer.cpp`](../../../Engine/Scene/src/PrefabComposer.cpp) (`1,939` lines of property-path diff & prefab override logic).
@@ -11,35 +11,35 @@
 - Large studio/render files: [`Engine/UI/src/AnimationStudioPanel.cpp`](../../../Engine/UI/src/AnimationStudioPanel.cpp) (`6,807` lines), [`Engine/UI/src/VFXEditorPanel.cpp`](../../../Engine/UI/src/VFXEditorPanel.cpp) (`3,108` lines), [`Engine/UI/src/MaterialGraphStudioPanel.cpp`](../../../Engine/UI/src/MaterialGraphStudioPanel.cpp) (`2,532` lines), and [`Engine/SceneRendering/src/Passes/CaptureCoordinator.cpp`](../../../Engine/SceneRendering/src/Passes/CaptureCoordinator.cpp) (`3,191` lines).
 - [`Engine/PluginServices/src/PluginServices.cpp`](../../../Engine/PluginServices/src/PluginServices.cpp) (`910` lines; per-entity `std::map<std::string, std::shared_ptr<Payload>>` + per-phase `Snapshot()` vector alloc + `std::sort`) and [`Engine/PluginSDK/include/Kite/PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) / [`RuntimeHost.cpp`](../../../Engine/PluginSDK/src/RuntimeHost.cpp) (chatty per-entity C-ABI calls).
 
-**Scheduling & Handoffs:** Executes **immediately after M25** and **ahead of M28 Nanite, M24 Advanced Scene Rendering, M29 Virtual Shadow Maps, [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), [M31 Navigation](../MILESTONE_31_NAVIGATION/PLAN.md), and [M32 Wind](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md)** so every future component (`DecalVolume`, `NavMeshVolume`, `WindZone`, etc.), Studio Panel, and `Plugins/AI` / `Plugins/Weather` module inherits single-source-of-truth reflection, modular Editor services, and zero-allocation Batch C-ABI plugins.
+**Scheduling & Handoffs:** Executes **immediately after M24** and **ahead of M26 Nanite, M28 Advanced Scene Rendering, M29 Virtual Shadow Maps, [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), [M31 Navigation](../MILESTONE_31_NAVIGATION/PLAN.md), and [M32 Wind](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md)** so every future component (`DecalVolume`, `NavMeshVolume`, `WindZone`, etc.), Studio Panel, and `Plugins/AI` / `Plugins/Weather` module inherits single-source-of-truth reflection, modular Editor services, and zero-allocation Batch C-ABI plugins.
 **Execution Plan:** [`PLAN.md`](PLAN.md).
 
 ---
 
 ## 1. Architectural Vision & Concrete Baseline Debt Resolved
 
-M26 eliminates KiteEngine's remaining structural scalability debt across three cohesive fronts without breaking Shipping static builds, Script ABI v5, or opaque C-ABI plugin isolation:
+M25 eliminates KiteEngine's remaining structural scalability debt across three cohesive fronts without breaking Shipping static builds, Script ABI v5, or opaque C-ABI plugin isolation:
 
-1. **Single-Source-of-Truth Static Component Property Reflection (`C26-01`..`C26-03`):**
+1. **Single-Source-of-Truth Static Component Property Reflection (`C25-01`..`C25-03`):**
    - *Baseline debt:* Every new ECS component must be authored 4 times by hand: struct definition, YAML/PropertyTree/copy codec in `SceneComponentCodecs.cpp` (`3,374` lines), prefab diff/override rules in `PrefabComposer.cpp` (`1,939` lines), and ImGui drawing + undo snapshots in `EntityInspector.cpp` (`4,299` lines).
-   - *M26 Wave 0 Resolution:* Layer a lightweight, zero-RTTI **Static Property Reflection** schema (`Engine/SceneData/include/Kite/PropertyReflection.hpp`: `TypeDescriptor`, `PropertyMeta`, `PropertyType`, `PropertyFlags`, `ReflectionRegistry`) directly atop `ComponentPropertyTree` (`ComponentCodec.hpp`). Introduce `ReflectedComponentCodec<T>` to auto-generate `HasComponent`, `CopyComponent` (with `UUIDMap` entity-ref remapping), `RemoveComponent`, `WritePropertyTree`, `ReadPropertyTree`, `WriteYamlSection`, and `ReadYamlLines`, preserving custom migration/validation hooks where needed.
+   - *M25 Wave 0 Resolution:* Layer a lightweight, zero-RTTI **Static Property Reflection** schema (`Engine/SceneData/include/Kite/PropertyReflection.hpp`: `TypeDescriptor`, `PropertyMeta`, `PropertyType`, `PropertyFlags`, `ReflectionRegistry`) directly atop `ComponentPropertyTree` (`ComponentCodec.hpp`). Introduce `ReflectedComponentCodec<T>` to auto-generate `HasComponent`, `CopyComponent` (with `UUIDMap` entity-ref remapping), `RemoveComponent`, `WritePropertyTree`, `ReadPropertyTree`, `WriteYamlSection`, and `ReadYamlLines`, preserving custom migration/validation hooks where needed.
 
-2. **UI Reflection & Modular Decomposition of Editor/Studio God-Files (`C26-04`..`C26-06`):**
+2. **UI Reflection & Modular Decomposition of Editor/Studio God-Files (`C25-04`..`C25-06`):**
    - *Baseline debt:* `EditorLayer.cpp` (`6,771` lines), `AnimationStudioPanel.cpp` (`6,807` lines), `EntityInspector.cpp` (`4,299` lines), `CaptureCoordinator.cpp` (`3,191` lines), `VFXEditorPanel.cpp` (`3,108` lines), and `MaterialGraphStudioPanel.cpp` (`2,532` lines) inflate incremental link/compile cycles and couple unrelated concerns.
-   - *M26 Wave 1 Resolution:*
+   - *M25 Wave 1 Resolution:*
      - Build `ReflectedPropertyDrawer` + `ComponentInspectorRegistry` (`Engine/UI`) consuming `TypeDescriptor` metadata (with undo/prefab-override badges baked in), reducing `EntityInspector.cpp` to `< 1,000` lines + focused custom drawers (Material, Script, Physics, Animation).
      - Split `EditorLayer` into single-responsibility services under `Editor/src/Services/` (`EditorSession`, `ViewportController`, `PlayModeController`, `SelectionService`, `EditorMenuBar`, `EditorShortcuts`), reducing `EditorLayer.cpp` to `< 1,200` lines.
      - Split `AnimationStudioPanel`, `VFXEditorPanel`, `MaterialGraphStudioPanel`, and `CaptureCoordinator` into clean State / Viewport / Graph-or-Timeline / Inspector translation units while preserving exact ImGui behavior.
 
-3. **Data-Oriented `PluginServices` & Batch C-ABI (`C26-07`..`C26-09`):**
+3. **Data-Oriented `PluginServices` & Batch C-ABI (`C25-07`..`C25-09`):**
    - *Baseline debt:* [`PluginServices.cpp`](../../../Engine/PluginServices/src/PluginServices.cpp#L68-L328) stores `std::map<std::string, std::shared_ptr<Payload>>` per entity and calls `Snapshot()` + `std::sort` on every `ExtensionPhase` (`Frame`, `Fixed`, `Late`), causing per-frame heap allocations, atomic ref-count churn, and tree lookups; meanwhile plugins like `Spline` call `services->DebugLine(...)` and `GetTransform(...)` one entity/segment at a time.
-   - *M26 Wave 2 Resolution:* Replace per-entity `std::map` + per-phase `Snapshot()` with dense contiguous arrays grouped by `NativeType` and a dirty-flagged cached execution order (**0 steady-state heap allocations and 0 sorts per phase**). Extend [`PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) & [`RuntimeHost.cpp`](../../../Engine/PluginSDK/src/RuntimeHost.cpp) with backwards-compatible Batch C-ABI functions (`UpdateBatch`, `BatchGetTransforms`, `BatchSetTransforms`, `SubmitDebugLines`), preserving Godot GDExtension-style opaque C-ABI safety and Shipping static compilation.
+   - *M25 Wave 2 Resolution:* Replace per-entity `std::map` + per-phase `Snapshot()` with dense contiguous arrays grouped by `NativeType` and a dirty-flagged cached execution order (**0 steady-state heap allocations and 0 sorts per phase**). Extend [`PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) & [`RuntimeHost.cpp`](../../../Engine/PluginSDK/src/RuntimeHost.cpp) with backwards-compatible Batch C-ABI functions (`UpdateBatch`, `BatchGetTransforms`, `BatchSetTransforms`, `SubmitDebugLines`), preserving Godot GDExtension-style opaque C-ABI safety and Shipping static compilation.
 
 ---
 
 ## 2. Layered Module Ownership & Boundary Rules
 
-| Layer | Module(s) | Owns in M26 | Must Exclude |
+| Layer | Module(s) | Owns in M25 | Must Exclude |
 |---|---|---|---|
 | **Level 0** | `SceneData` (`OBJECT`) | `PropertyReflection.hpp/.cpp` (`TypeDescriptor`, `PropertyMeta`, `PropertyType`, `PropertyFlags`, `ReflectionRegistry`) layered cleanly atop `ComponentPropertyTree` (`ComponentCodec.hpp`). | `Scene`, `Physics`, `UI`, `Editor`, `<imgui.h>`, `<Jolt/*>` |
 | **Level 3** | `Scene` (`OBJECT`) | `ReflectedComponentCodec<T>`, declarative `TypeDescriptor` registrations in `SceneComponentCodecs.cpp`, reflection-driven `PrefabComposer.cpp` property-path diff/override helpers. | `UI`, `Editor`, `<imgui.h>`, `SceneRendering` |
@@ -77,7 +77,7 @@ flowchart TB
 
 ## 4. Detailed Subsystem Contracts (`4.1`–`4.3`)
 
-### 4.1 `PropertyReflection.hpp`, `ReflectedComponentCodec<T>` & `PrefabComposer` (`C26-01`–`C26-03`)
+### 4.1 `PropertyReflection.hpp`, `ReflectedComponentCodec<T>` & `PrefabComposer` (`C25-01`–`C25-03`)
 - **Zero-RTTI POD Descriptor Model (`Engine/SceneData/include/Kite/PropertyReflection.hpp`):**
   - `enum class PropertyType : uint8_t { Bool, Int32, UInt32, UInt64, Float, Vec2, Vec3, Vec4, Quat, Color3, Color4, String, AssetUUID, EntityUUID, Enum, SubStruct };`
   - `enum class PropertyFlags : uint32_t { None = 0, Serialized = 1 << 0, Editable = 1 << 1, PrefabOverridable = 1 << 2, EntityRef = 1 << 3, AssetRef = 1 << 4, ReadOnly = 1 << 5, AngleDegrees = 1 << 6, Normalized = 1 << 7 };`
@@ -87,7 +87,7 @@ flowchart TB
   - Reads `TypeDescriptor` to implement `IComponentCodec`: serializes/deserializes YAML & `ComponentPropertyTree` identically to existing `.kitescene` / `.kiteasset` format, remaps `PropertyFlags::EntityRef` fields via `ComponentCopyContext::UUIDMap` during prefab instantiation/cloning, and runs `PostDeserializeClampFn` to preserve every existing numeric invariant.
   - Simplifies `PrefabComposer.cpp` override resolution to iterate `TypeDescriptor::Properties` rather than hand-coding per-component field switches.
 
-### 4.2 Reflected Inspector & Modular Editor/Studio/Renderer Decomposition (`C26-04`–`C26-06`)
+### 4.2 Reflected Inspector & Modular Editor/Studio/Renderer Decomposition (`C25-04`–`C25-06`)
 - **`ReflectedPropertyDrawer` & `ComponentInspectorRegistry` (`Engine/UI`):**
   - Draws standard `PropertyType` fields uniformly (`DragFloat*`, `SliderFloat` when bounded, `ColorEdit*`, `Combo` for enums, `Entity` picker for `EntityRef`, `Asset` picker for `AssetRef`), integrates `SceneTransactionHistory` undo grouping and Prefab Override bolding/revert menu once in one place.
   - Complex domain editors (`Material`, `ScriptStack`, `PhysicsJoint`/`Ragdoll`, `AnimationController`) register dedicated `ICustomComponentInspector` overrides on `ComponentInspectorRegistry`.
@@ -99,7 +99,7 @@ flowchart TB
   - `VFXEditorPanel` & `MaterialGraphStudioPanel` -> clean State / Viewport / NodeGraph / Inspector TUs.
   - `SceneRendering/src/Passes/CaptureCoordinator.cpp` -> split by capture domain (Environment/Cubemap, Planar Reflection, Thumbnail/Preview) without altering `RenderService.hpp` public contracts.
 
-### 4.3 Data-Oriented `PluginServices` & Batch C-ABI (`C26-07`–`C26-09`)
+### 4.3 Data-Oriented `PluginServices` & Batch C-ABI (`C25-07`–`C25-09`)
 - **Dense Storage & Cached Execution Order (`Engine/PluginServices/src/PluginServices.cpp`):**
   - Store active plugin component payloads in dense contiguous buckets keyed by `NativeType` (tracked via dense index map per `(Entity, TypeId)` with swap-and-pop removal) instead of per-entity `std::map<std::string, std::shared_ptr<Payload>>`.
   - Maintain a pre-sorted execution cache ordered by `(Owner, TypeId, Entity)` rebuilt **only** when `m_OrderDirty` is set (component attach/remove or plugin owner admit/rollback) — guaranteeing **zero `std::vector` allocations and zero `std::sort` calls during steady-state `Frame`/`Fixed`/`Late` phases**.

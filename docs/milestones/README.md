@@ -13,10 +13,10 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
-| M24 Advanced Scene Rendering (Probes, Decals & Route Unification) | 53 | [Plan](MILESTONE_24_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
-| M25 RHI-Only Core Refactor, Visual Diagnostics, Profiling & Unified Debug Draw | 54 | [Plan](MILESTONE_25_VISUAL_DIAGNOSTICS/PLAN.md) | [Architecture](MILESTONE_25_VISUAL_DIAGNOSTICS/ARCHITECTURE.md) |
-| M26 Component Property Reflection, Editor/UI Split & Data-Oriented `PluginServices` | 55 | [Plan](MILESTONE_26_REFLECTION_EDITOR_PLUGIN_REFACTOR/PLAN.md) | [Architecture](MILESTONE_26_REFLECTION_EDITOR_PLUGIN_REFACTOR/ARCHITECTURE.md) |
-| M28 Production Nanite Virtual Geometry | 57 | [Plan](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
+| M24 RHI-Only Core Refactor, Visual Diagnostics, Profiling & Unified Debug Draw | 53 | [Plan](MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/PLAN.md) | [Architecture](MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/ARCHITECTURE.md) |
+| M25 Component Property Reflection, Editor/UI Split & Data-Oriented `PluginServices` | 54 | [Plan](MILESTONE_25_REFLECTION_EDITOR_PLUGIN_REFACTOR/PLAN.md) | [Architecture](MILESTONE_25_REFLECTION_EDITOR_PLUGIN_REFACTOR/ARCHITECTURE.md) |
+| M26 Production Nanite Virtual Geometry | 55 | [Plan](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
+| M28 Advanced Scene Rendering (Probes, Decals & Route Unification) | 57 | [Plan](MILESTONE_28_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_28_SCENE_RENDERING/ARCHITECTURE.md) |
 | M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite | 58 | [Plan](MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) | [Architecture](MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) |
 | M30 Performance Profiling, Parity & Master Rollout | 59 | [Plan](MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M31 Navigation System & `Plugins/AI` Foundation *(Post-M30 Rollout)* | 60 | [Plan](MILESTONE_31_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
@@ -26,6 +26,10 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 
 | Previous milestone or requirement family | Current owner |
 | --- | --- |
-| Former M20 / M26 Performance Rollout (`C20-01..06`, `C26-01..06`, Phase 55) | **M30 Performance and Rollout** (`C30-01..06`, Phase 59) — shifted after M25–M29; **M26** now owns Component Property Reflection, Editor/UI Decomposition & Data-Oriented `PluginServices` (`C26-01..09`, Phase 55) |
+| Former M25 Visual Diagnostics (`C25-00A..E`, `C25-01..07`, Phase 54) & `M25-01..03` | **M24 RHI-Only Core Refactor & Visual Diagnostics** (`C24-00A..E`, `C24-01..07`, Phases `53.0`–`53.3`) |
+| Former M26 Component Reflection, Editor/UI Split & Batch `PluginServices` (`C26-01..09`, Phase 55) | **M25 Component Property Reflection, Editor/UI Split & Data-Oriented `PluginServices`** (`C25-01..09`, Phases `54.0`–`54.3`) |
+| Former M28 Production Nanite Virtual Geometry (`C28-01..18`, Phase 57) | **M26 Production Nanite Virtual Geometry** (`C26-01..18`, Phases `55.0`–`55.5`; `M27 Physics` remains completed at `09bf7f75`, Phase 56) |
+| Former M24 Advanced Scene Rendering (`M24-01..03`, `C24-01..09`, Phase 53) | **M28 Advanced Scene Rendering** (`M28-01..03`, `C28-01..09`, Phases `57.0`–`57.3`) — runs cleanly atop `M26` Nanite's two-stage `VisMaterialEvaluate` + `VisDeferredLighting` |
+| Former M20 / M26 Performance Rollout (`C20-01..06`, `C26-01..06`, Phase 55) | **M30 Performance and Rollout** (`C30-01..06`, Phase 59) |
 | Former M28 Waves 5–6 (`C28-14..17` — Virtual Shadow Maps & Compute Skeletal Nanite) | **M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite** (`C29-01..14`, Phase 58) |
-| Former M25 `M25-05..08` (Navigation System, later M30) & `M25-04` (`WindField`, later M31) | **M31 Navigation System** (`C31-01..10`, Phase 60) & **M32 Unified Wind & Environment** (`C32-01..06`, Phase 61) — separated from **M25 RHI-Only Core Refactor & Visual Diagnostics** (`C25-00A..E`, `C25-01..07`, Phases `54.0`–`54.3`) |
+| Former M25 `M25-05..08` (Navigation System, later M30) & `M25-04` (`WindField`, later M31) | **M31 Navigation System** (`C31-01..10`, Phase 60) & **M32 Unified Wind & Environment** (`C32-01..06`, Phase 61) |

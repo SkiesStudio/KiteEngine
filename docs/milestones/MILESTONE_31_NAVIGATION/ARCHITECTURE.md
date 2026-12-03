@@ -1,8 +1,8 @@
 # Milestone 31 — Navigation System & `Plugins/AI` Foundation Architecture
 
 **Status:** Proposed (`Phase 60.0`–`60.3` — `3` Release Waves / `6` Batches `M31-A0`..`M31-C2` / `12` Atomic Checkpoints `M31-A0.1`..`M31-C2.2`, covering `10` Canonical Requirements `C31-01`..`C31-10`, mapped from historical `M25-05`..`M25-08`).  
-**Baseline:** Post-M21/M22/M25/M26/M27/M28/M30 codebase — M21 `SectionedBinaryContainer` (`KTDC` v3) + `DerivedCacheStore` + `KTPK` v2 + `Engine/Cooker`, M22 `SimulationScale`/`Dormancy`/`SceneScheduler`/`SDK::SimulationScaleServiceId = 3`, M25 `Kite::Engine` (`OBJECT` bundle) + `KITE_PROFILE_*` + `MemoryTelemetryRegistry` + `ViewportDebugDrawSettings`, M26 `PropertyReflection` (`ReflectedComponentCodec`) + dense Batch C-ABI `PluginServices`, M27 `PhysicsHandles` + `SurfaceTagId` + `CharacterControllerComponent` + `SDK::PhysicsServiceId = 4`, and `Plugins/Terrain` (`TerrainRuntime` dynamic SDK plugin DLL via `SDK::RuntimeServices`).  
-**Scheduling & Handoffs:** Scheduled **post-M28 and post-M30 Performance Rollout** in Era 5 alongside the plugin ecosystem, providing `Engine/Navigation` (`Level 1` `OBJECT` module bundled in `Kite::Engine`) and `SDK::NavigationServiceId = 5` directly for **`Plugins/AI`** while consuming M25's profiler/debug-draw, M26's property reflection/Batch C-ABI, and M27's physics/surface contracts.  
+**Baseline:** Post-M21/M22/M24/M25/M27/M26/M30 codebase — M21 `SectionedBinaryContainer` (`KTDC` v3) + `DerivedCacheStore` + `KTPK` v2 + `Engine/Cooker`, M22 `SimulationScale`/`Dormancy`/`SceneScheduler`/`SDK::SimulationScaleServiceId = 3`, M24 `Kite::Engine` (`OBJECT` bundle) + `KITE_PROFILE_*` + `MemoryTelemetryRegistry` + `ViewportDebugDrawSettings`, M25 `PropertyReflection` (`ReflectedComponentCodec`) + dense Batch C-ABI `PluginServices`, M27 `PhysicsHandles` + `SurfaceTagId` + `CharacterControllerComponent` + `SDK::PhysicsServiceId = 4`, and `Plugins/Terrain` (`TerrainRuntime` dynamic SDK plugin DLL via `SDK::RuntimeServices`).  
+**Scheduling & Handoffs:** Scheduled **post-M26 and post-M30 Performance Rollout** in Era 5 alongside the plugin ecosystem, providing `Engine/Navigation` (`Level 1` `OBJECT` module bundled in `Kite::Engine`) and `SDK::NavigationServiceId = 5` directly for **`Plugins/AI`** while consuming M24's profiler/debug-draw, M25's property reflection/Batch C-ABI, and M27's physics/surface contracts.  
 **Execution Plan:** [`PLAN.md`](PLAN.md).
 
 ---
@@ -24,7 +24,7 @@ Moving Navigation into its own post-rollout milestone alongside `Plugins/AI` res
 
 3. **C-ABI Plugin Walkable Geometry Provider on `SDK::NavigationServiceId = 5` (`C31-04`, `C31-08`):**
    - Production `TerrainRuntime` ([`Plugins/Terrain/CMakeLists.txt`](../../../Plugins/Terrain/CMakeLists.txt#L1-L12), [`TerrainPluginRuntime.cpp`](../../../Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp#L54-L65)) is a **dynamic SDK Plugin DLL** that only communicates through `Kite::SDK`.
-   - `SDK::NavigationService` (`NavigationServiceId = 5`, `SDK::Version == 1`) exposes owner-scoped C-ABI POD registration **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** so `TerrainRuntime` (and future procedural/spline plugins) supply heightfield triangles and `SurfaceTagId`s across the DLL boundary without reverse links, while `Plugins/AI` leverages M26's Batch C-ABI for high-count crowd agents.
+   - `SDK::NavigationService` (`NavigationServiceId = 5`, `SDK::Version == 1`) exposes owner-scoped C-ABI POD registration **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** so `TerrainRuntime` (and future procedural/spline plugins) supply heightfield triangles and `SurfaceTagId`s across the DLL boundary without reverse links, while `Plugins/AI` leverages M25's Batch C-ABI for high-count crowd agents.
 
 4. **Closed-Loop `CharacterController` Steering & `PawnControlInput` Arbitration (`C31-06`, `C31-07`):**
    - [`CharacterControllerComponent`](../../../Engine/Scene/include/Kite/AnimationComponents.hpp) derives velocity as `MoveDirection * (IsRunning ? RunSpeed : WalkSpeed)` and [`SceneCharacterBridge::OnFixedUpdate`](../../../Engine/Scene/src/SceneCharacterBridge.cpp) overwrites `MoveDirection` when `PawnControlInputComponent` is present.
@@ -36,11 +36,11 @@ Moving Navigation into its own post-rollout milestone alongside `Plugins/AI` res
 
 | Layer | Module(s) | Owns in M31 | Must Exclude |
 |---|---|---|---|
-| **Level 0** | `Core`, `SceneData` (`OBJECT`) | Reuses `SectionedBinaryContainer` (`KTDC`), `KiteLZ4`, `OperationOwner`, `JobSystem`, M25 `Profiler` & `MemoryTelemetryRegistry`, M26 `PropertyReflection`, and `SceneDataDocument`. | `Recast.h`, `Detour*.h`, `Scene`, `Editor` |
+| **Level 0** | `Core`, `SceneData` (`OBJECT`) | Reuses `SectionedBinaryContainer` (`KTDC`), `KiteLZ4`, `OperationOwner`, `JobSystem`, M24 `Profiler` & `MemoryTelemetryRegistry`, M25 `PropertyReflection`, and `SceneDataDocument`. | `Recast.h`, `Detour*.h`, `Scene`, `Editor` |
 | **Level 1** | `Navigation` (`Engine/Navigation` `OBJECT`) | Pure-CPU `NavAgentProfile`, `NavAreaId`, `NavQueryFilter`, `NavGeometryInput` + `ComputeNavGeometryHash`, deterministic async `Recast`/`DetourTileCache` tile baker (`NavMeshBaker`), `NavMeshTileCache` (LZ4 via `Core`), `NavigationWorld` (`dtNavMesh`, `dtTileCache`, `dtNavMeshQuery` pool, `dtCrowd`), debug poly extraction. | `Scene`, `Physics`, `Renderer`, `RHI`, `Cooker`, `UI`, `Editor`, `Terrain` |
 | **Level 2** | `Asset` (`OBJECT`) | `AssetKind::NavMesh` / `AssetType::NavMesh` (`.kitenav`), `NavMeshAsset` metadata & dependency enumeration. | `Scene`, `<imgui.h>`, `Editor` |
-| **Level 3** | `Scene` (`OBJECT`) | `NavigationComponents.hpp` (`NavMeshVolume`, `NavModifierVolume`, `NavAgent`, `NavObstacle`, `NavLink`), `CharacterControllerComponent::DesiredSpeedOverride`, `SceneNavigationBridge` (`FixedControls` steering + `SyncAgentsFromPhysics` + M22 dormancy + `SceneEventBus`), M26 `TypeDescriptor` + `ReflectedComponentCodec`, non-virtual `ScriptableEntity` Nav helpers (`ABI v5`). | Direct `Plugins/Terrain` includes, `<imgui.h>`, `Editor`, `RHISceneRenderer.hpp` |
-| **Level 5** | `PluginSDK`, `PluginServices`, `Plugins/Terrain`, `Cooker`, `KiteCooker`, `UI`, `Editor`, `Runtime`, `Scripts` | **`PluginSDK`:** POD `SDK::NavigationServiceId = 5` (`SDK::Version == 1`) + `RegisterWalkableGeometryProvider`. **`PluginServices` & `Plugins/Terrain`:** Owner/thread/scene-validated service + Terrain heightfield provider. **`Cooker` (`links Kite::Engine`):** `NavigationCooker` (`KTDC` `NAVM` `.kitenav`) + `AssetLinter` `N001`–`N004`. **`UI` & `Editor`:** `NavMeshBakerPanel` + NavMesh channels in M25's `ViewportDebugDrawSettings` (`RenderWorld::DebugLines`). **`Runtime`:** Strict VFS `.kitenav` loading with zero runtime Recast bake. | `Recast.h` / `Detour*.h` banned in `UI`, `Scripts`, `Runtime`, `PluginSDK`; `Cooker` excludes `Scene` and `Terrain` |
+| **Level 3** | `Scene` (`OBJECT`) | `NavigationComponents.hpp` (`NavMeshVolume`, `NavModifierVolume`, `NavAgent`, `NavObstacle`, `NavLink`), `CharacterControllerComponent::DesiredSpeedOverride`, `SceneNavigationBridge` (`FixedControls` steering + `SyncAgentsFromPhysics` + M22 dormancy + `SceneEventBus`), M25 `TypeDescriptor` + `ReflectedComponentCodec`, non-virtual `ScriptableEntity` Nav helpers (`ABI v5`). | Direct `Plugins/Terrain` includes, `<imgui.h>`, `Editor`, `RHISceneRenderer.hpp` |
+| **Level 5** | `PluginSDK`, `PluginServices`, `Plugins/Terrain`, `Cooker`, `KiteCooker`, `UI`, `Editor`, `Runtime`, `Scripts` | **`PluginSDK`:** POD `SDK::NavigationServiceId = 5` (`SDK::Version == 1`) + `RegisterWalkableGeometryProvider`. **`PluginServices` & `Plugins/Terrain`:** Owner/thread/scene-validated service + Terrain heightfield provider. **`Cooker` (`links Kite::Engine`):** `NavigationCooker` (`KTDC` `NAVM` `.kitenav`) + `AssetLinter` `N001`–`N004`. **`UI` & `Editor`:** `NavMeshBakerPanel` + NavMesh channels in M24's `ViewportDebugDrawSettings` (`RenderWorld::DebugLines`). **`Runtime`:** Strict VFS `.kitenav` loading with zero runtime Recast bake. | `Recast.h` / `Detour*.h` banned in `UI`, `Scripts`, `Runtime`, `PluginSDK`; `Cooker` excludes `Scene` and `Terrain` |
 
 ---
 
@@ -61,8 +61,8 @@ flowchart LR
         NavMod -->|"FixedControls: DesiredVelocity -> DesiredSpeedOverride"| CharCtrl["CharacterController (Jolt)"]
         CharCtrl -->|"PostStepSync: SyncAgentsFromPhysics"| NavMod
         M22Scale["M22 Dormancy / SceneScheduler"] -->|"Suspend / Throttle Agents"| Bridge
-        NavMod -->|"SDK::NavigationServiceId = 5 (M26 Batch C-ABI)"| AIPlugin["Plugins/AI & ScriptableEntity (ABI v5)"]
-        NavMod -->|"M25 Overlay Channel"| DebugLines["RenderWorld::DebugLines"]
+        NavMod -->|"SDK::NavigationServiceId = 5 (M25 Batch C-ABI)"| AIPlugin["Plugins/AI & ScriptableEntity (ABI v5)"]
+        NavMod -->|"M24 Overlay Channel"| DebugLines["RenderWorld::DebugLines"]
     end
 ```
 
@@ -99,7 +99,7 @@ flowchart LR
 
 ### 4.3 ECS Components, `SceneNavigationBridge`, Closed-Loop Steering & SDK (`C31-06`–`C31-09`)
 
-- **ECS Components (`Engine/Scene/include/Kite/NavigationComponents.hpp` — zero Recast/Detour headers; M26 `TypeDescriptor` + `ReflectedComponentCodec` + Prefabs + Undo/Redo + Reflected Inspector):**
+- **ECS Components (`Engine/Scene/include/Kite/NavigationComponents.hpp` — zero Recast/Detour headers; M25 `TypeDescriptor` + `ReflectedComponentCodec` + Prefabs + Undo/Redo + Reflected Inspector):**
   - `NavMeshVolumeComponent`, `NavModifierVolumeComponent`, `NavAgentComponent` (adding `bool YieldToPawnInput = true;`, `float RepathDeviationThreshold = 0.75f;`), `NavObstacleComponent`, `NavLinkComponent`.
   - Extend `CharacterControllerComponent` with `float DesiredSpeedOverride = -1.0f;` (`< 0` uses `IsRunning ? RunSpeed : WalkSpeed`).
 - **Fixed-Tick Execution (`Scene::ExecuteFixedControlsPhase` & `ExecutePostStepSyncPhase`):**
@@ -109,12 +109,12 @@ flowchart LR
 - **M22 Simulation Scale Integration:** Entities entering `SimulationTier::Dormant` detach from `dtCrowd` (`O(1)` suspension) and re-attach + repath on wake; `Near`/`Far` tiers throttle repath frequency via `SceneScheduler`.
 - **ABI-Safe Scripting & `Plugins/AI` SDK Contracts:**
   - Non-virtual `ScriptableEntity` helpers (`FindNavPath`, `RaycastNavMesh`, `SampleNavMeshPoint`, `SetNavDestination`, `StopNavAgent`, `GetNavAgentState`) preserving `KITE_SCRIPT_ABI_VERSION == 5`.
-  - Versioned **`SDK::NavigationServiceId = 5`** (`struct NavigationService`, `SDK::Version == 1` preserved): `FindPath`, `Raycast`, `FindNearestPoint`, `FindRandomPoint`, `SetAgentDestination`, `StopAgent`, `GetAgentState`, plus owner-scoped **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** for `Plugins/Terrain` and other domain plugins (integrated with M26 Batch C-ABI).
+  - Versioned **`SDK::NavigationServiceId = 5`** (`struct NavigationService`, `SDK::Version == 1` preserved): `FindPath`, `Raycast`, `FindNearestPoint`, `FindRandomPoint`, `SetAgentDestination`, `StopAgent`, `GetAgentState`, plus owner-scoped **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** for `Plugins/Terrain` and other domain plugins (integrated with M25 Batch C-ABI).
 
-### 4.4 Editor `NavMeshBakerPanel` & M25 Overlay Integration (`C31-10`)
+### 4.4 Editor `NavMeshBakerPanel` & M24 Overlay Integration (`C31-10`)
 
-- **NavMesh Baker UI (`NavMeshBakerPanel` / `EntityInspector`):** Edit `NavAgentProfile` list, `GeometrySourceMask`, area cost presets; trigger async `Bake NavMesh` (live progress bar + Cancel via `OperationOwner`), `Rebuild Dirty Tiles`, `Clear`, tile/poly/TileCache RAM readouts (feeding M25 `MemoryTelemetryRegistry` `NavigationTiles`), and `Stale Bake` alert.
-- **Viewport Overlay:** Registers NavMesh channels (`NavMeshPolys`, `NavMeshTileBorders`, `NavMeshObstacles`, `NavOffMeshLinks`, `NavAgentPaths`) with M25's `ViewportDebugDrawSettings` rendering uniformly via `RenderWorld::DebugLines`.
+- **NavMesh Baker UI (`NavMeshBakerPanel` / `EntityInspector`):** Edit `NavAgentProfile` list, `GeometrySourceMask`, area cost presets; trigger async `Bake NavMesh` (live progress bar + Cancel via `OperationOwner`), `Rebuild Dirty Tiles`, `Clear`, tile/poly/TileCache RAM readouts (feeding M24 `MemoryTelemetryRegistry` `NavigationTiles`), and `Stale Bake` alert.
+- **Viewport Overlay:** Registers NavMesh channels (`NavMeshPolys`, `NavMeshTileBorders`, `NavMeshObstacles`, `NavOffMeshLinks`, `NavAgentPaths`) with M24's `ViewportDebugDrawSettings` rendering uniformly via `RenderWorld::DebugLines`.
 
 ---
 

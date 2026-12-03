@@ -1,6 +1,6 @@
 # NRI Integration and Normalization Contract
 
-> **Execution:** follow [OPT-00..11](../ROADMAP.md). This document is a
+> **Execution:** follow [OPT-00..11](../../ROADMAP.md). This document is a
 > technical contract, not a separate phase queue. Old Phase/G labels and
 > source-audit baselines are retained for traceability. Early Vehicle retirement
 > is delivered; acceptance and new plugin implementation remain open.
@@ -9,12 +9,7 @@ Date: **2026-11-04**. Engine planning baseline:
 **cb200d373550b6dd4f7e12d483a161012d863a27**.
 Status: **design only; no native integration change or vendor upgrade implemented**.
 
-This specializes the existing [rendering architecture](RHI_PRIMARY_RENDERER_ARCHITECTURE.md)
-and [P41 packages](RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md) for the
-[architecture-first master plan](ARCHITECTURE_FOUNDATION_MASTER_PLAN.md).
-NR-01..12 below are contract rules mapped to P41 work, **not twelve additional
-implementation packages**. Reuse [EJ ownership](ENTT_ENKITS_REFACTOR_PLAN.md) and
-[plugin lifecycle](PLUGIN_SYSTEM_ARCHITECTURE.md) rather than new parallel services.
+This specializes the historical P41 rendering architecture, P41 packages, EJ ownership, and plugin lifecycle contracts (archived in Git) for the architecture-first master plan. NR-01..12 below are contract rules mapped to P41 work, **not twelve additional implementation packages**.
 
 ## 1. Pin and scope
 
@@ -42,9 +37,9 @@ layers; KiteEngine must own resource state, frame lifetime and product policy.
 The [upstream project](https://github.com/NVIDIA-RTX/NRI) provides the same general
 boundary, but the pinned local headers are authoritative for implemented calls.
 
-### 1.1 Authorized Bounded Local NRI Patch for M28 (`R64_UINT` & Granular Int64 Atomics)
+### 1.1 Authorized Bounded Local NRI Patch for M26 (`R64_UINT` & Granular Int64 Atomics)
 
-User decision (**2026-12-02**): while an unrequested upstream vendor upgrade remains prohibited, [Milestone 28](../milestones/MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md#22-authorized-bounded-thirdpartynri-patch--rhi-capability-probes) (`M28-A0.2`) authorizes a minimal, source-tracked local patch inside `ThirdParty/NRI` solely to expose native 64-bit integer image atomics cleanly across D3D12 (`SM 6.6`) and Vulkan `1.3` (note: an `RWByteAddressBuffer` tile-swizzled fallback remains functional without NRI edits, and **Milestone 29 requires zero additional `ThirdParty/NRI` changes** because VSM uses native `nri::Format::R32_UINT`):
+User decision (**2026-12-02**): while an unrequested upstream vendor upgrade remains prohibited, [Milestone 26](../milestones/MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md#22-authorized-bounded-thirdpartynri-patch--rhi-capability-probes) (`M26-A0.2`) authorizes a minimal, source-tracked local patch inside `ThirdParty/NRI` solely to expose native 64-bit integer image atomics cleanly across D3D12 (`SM 6.6`) and Vulkan `1.3` (note: an `RWByteAddressBuffer` tile-swizzled fallback remains functional without NRI edits, and **Milestone 29 requires zero additional `ThirdParty/NRI` changes** because VSM uses native `nri::Format::R32_UINT`):
 
 1. **Append-only `nri::Format::R64_UINT`:** Append `R64_UINT` at the end of `NriEnum(Format, uint8_t, ...)` in `NRIDescs.h` (after `D32_SFLOAT_S8_UINT`, before `MAX_NUM` — zero enum index shifts), append to `g_dxgiFormats` (`{DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT}`) and `g_formatProps` in `SharedExternal.hpp`, map `VK_FORMAT_R64_UINT = 110` (`SharedExternal.hpp:866`), and append to `g_Formats` in `ConversionVK.hpp` and `ConversionMetal.hpp`.
 2. **Vulkan `VK_EXT_shader_image_atomic_int64` & `GetFormatSupport`:** Enable `VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME` and chain `VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT` in `DeviceVK.hpp`, clearing `STORAGE_TEXTURE_ATOMICS` for `Format::R64_UINT` in `DeviceVK::GetFormatSupport()` when `!atomicsImageI64`.
@@ -355,7 +350,7 @@ triangle or one preview rendered successfully.
 
 ## 15. First implementation checkpoints and planning limits
 
-Follow the [optimization roadmap](../ROADMAP.md): P41-00 captures the baseline
+Follow the [optimization roadmap](../../ROADMAP.md): P41-00 captures the baseline
 in OPT-01; P41-01 begins device readiness in OPT-04 after the safety/Core/data
 phases, followed by P41-02/03 transactional creation/error behavior. Build one
 real primitive/resource fixture before migrating every consumer. Preserve old
