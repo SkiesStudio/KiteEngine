@@ -1,4 +1,6 @@
 #include <Kite/Application.hpp>
+#include <Kite/EngineSubsystem.hpp>
+#include <Kite/EngineSubsystems.hpp>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/Log.hpp>
@@ -218,6 +220,11 @@ int RuntimeMain(int argc, char** argv) {
                 return false;
             }
         })) throw std::runtime_error("No requested backend could initialize the Runtime");
+        Kite::RegisterCoreEngineSubsystems();
+        std::string subsystemInitError;
+        if (!Kite::EngineSubsystemRegistry::Get().InitAll(&subsystemInitError)) {
+            throw std::runtime_error(subsystemInitError);
+        }
         KITE_INFO("Runtime render context: Native sampled presentation ({0})",
             Kite::RHI::RHITypeToString(Kite::RHI::RHISwitcher::GetActiveBackend()));
         if (verifySimulation) layer->VerifySimulationContract();

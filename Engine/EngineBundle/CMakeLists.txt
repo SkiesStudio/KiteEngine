@@ -51,6 +51,7 @@ target_link_libraries(KiteEngine
 
 target_include_directories(KiteEngine
     PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/EngineBundle/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/Core/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/SceneData/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/Engine/Platform/include>

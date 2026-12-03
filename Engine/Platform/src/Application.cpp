@@ -1,4 +1,5 @@
 #include <Kite/Application.hpp>
+#include <Kite/EngineSubsystem.hpp>
 #include <Kite/Input.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
@@ -89,10 +90,12 @@ namespace Kite {
             m_Specification.RendererShutdownCallback();
         }
 
-        KITE_CORE_INFO("Application::~Application -> [5/6] Shutdown JobSystem");
-        JobSystem::Shutdown();
-
+        KITE_CORE_INFO("Application::~Application -> [5/6] Shutdown Subsystems & JobSystem");
         KITE_CORE_INFO("Application::~Application -> [6/6] Complete ('{0}' shut down)", m_Specification.Name);
+        EngineSubsystemRegistry::Get().ShutdownAll();
+        if (JobSystem::IsInitialized()) {
+            JobSystem::Shutdown();
+        }
         s_Instance = nullptr;
     }
 

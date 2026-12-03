@@ -2,6 +2,9 @@
 #include "EditorStartupConfig.hpp"
 #include "EditorPreferences.hpp"
 #include <Kite/Application.hpp>
+#include <Kite/EngineSubsystem.hpp>
+#include <Kite/EngineSubsystems.hpp>
+#include <Kite/ScriptCompiler.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/ProjectCooker.hpp>
@@ -383,6 +386,26 @@ int EditorMain(int argc, char** argv) {
                 KITE_ERROR("No requested backend could initialize the complete Editor");
                 return 1;
             }
+            Kite::RegisterCoreEngineSubsystems();
+            {
+                class EditorScriptCompilerSubsystem final : public Kite::IEngineSubsystem {
+                public:
+                    std::string_view GetName() const override { return "ScriptCompiler"; }
+                    bool OnInit() override { (void)Kite::ScriptCompiler::Get(); return true; }
+                    void OnShutdown() override {
+                        Kite::ScriptCompiler::Get().Cancel();
+                        Kite::ScriptCompiler::Get().WaitForCompletion();
+                    }
+                };
+                Kite::EngineSubsystemRegistry::Get().Register(
+                    std::make_shared<EditorScriptCompilerSubsystem>(),
+                    { "Log", "JobSystem", "ScriptHotReloadManager" });
+            }
+            std::string subsystemInitError;
+            if (!Kite::EngineSubsystemRegistry::Get().InitAll(&subsystemInitError)) {
+                KITE_ERROR("Engine subsystem initialization failed: {0}", subsystemInitError);
+                return 1;
+            }
             if (restarting) {
                 const auto* session = editorLayer->GetPluginSession();
                 if (!session || session->GetStatus() != Kite::PluginProjectSession::Status::Active ||
@@ -456,12 +479,12 @@ int EditorMain(int argc, char** argv) {
             KITE_INFO("Main: Application run loop completed, now destroying app object...");
         }
 
-        KITE_INFO("Main: Application destroyed, now checking RHIDevice::Shutdown...");
         if (Kite::RHI::RHIDevice::Get().IsInitialized()) {
             Kite::RHIMeshRegistry::Get().Shutdown();
             Kite::RHI::RHIDevice::Get().Shutdown();
         }
-        KITE_INFO("Main: Kite Editor exited cleanly!");
+        fprintf(stdout, "Main: Kite Editor exited cleanly!\n");
+        fflush(stdout);
     } catch (const std::exception& e) {
         KITE_CRITICAL("Unhandled C++ Exception: {0}", e.what());
         fprintf(stderr, "[FATAL] Unhandled C++ Exception: %s\n", e.what());
