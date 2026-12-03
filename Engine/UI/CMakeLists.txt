@@ -22,9 +22,14 @@ add_library(KiteUI STATIC
     src/AssetPreviewPanel.cpp
     src/PrefabStudioPanel.cpp
     src/VFXEditorPanel.cpp
+    src/VFXEditorPanel_Viewport.cpp
+    src/VFXEditorPanel_Inspector.cpp
+    src/VFXEditorPanel_NodeGraph.cpp
     src/CurveEditorWidget.cpp
     src/NodeCanvasWidget.cpp
     src/MaterialGraphStudioPanel.cpp
+    src/MaterialGraphStudioPanel_GraphInspector.cpp
+    src/MaterialGraphStudioPanel_Viewport.cpp
     src/AnimationStudioPanel.cpp
     src/AnimationStudioState.cpp
     src/AnimationStudioPreview.cpp
