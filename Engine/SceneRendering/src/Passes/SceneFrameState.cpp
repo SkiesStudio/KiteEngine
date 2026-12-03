@@ -85,6 +85,7 @@ namespace Kite::Passes {
         ctx.DecalDBufferRoughMetalSRV = (UseDecals && DecalDBufferRoughMetal && DecalDBufferRoughMetal->IsValid())
             ? DecalDBufferRoughMetal->GetSRV() : nullptr;
         ctx.ActiveReflectionProbePrefilters = EnvCoordinator->GetActiveProbePrefilters();
+        ctx.ActiveReflectionProbeOctahedrals = EnvCoordinator->GetActiveProbeOctahedrals();
         ctx.IrradianceSRV = EnvCoordinator->ActiveIrradiance() ? EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
         ctx.PrefilterSRV = EnvCoordinator->ActivePrefilter() ? EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
         ctx.BrdfLUTSRV = EnvCoordinator->ActiveBRDF() ? EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;

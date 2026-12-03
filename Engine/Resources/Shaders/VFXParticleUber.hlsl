@@ -194,12 +194,9 @@ PSInput VSMain(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
     output.ViewPos = viewPos.xyz;
 
     float3 forward = normalize(cross(worldRight, worldUp));
-    float2 d = (quadUV - float2(0.5, 0.5)) * 2.0;
-    float r2 = dot(d, d);
-    float3 sphereNormalLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
     output.Tangent = worldRight;
     output.Bitangent = worldUp;
-    output.Normal = normalize(worldRight * sphereNormalLocal.x + worldUp * sphereNormalLocal.y + forward * sphereNormalLocal.z);
+    output.Normal = forward;
 
     output.Position = mul(u_Projection, viewPos);
     return output;
@@ -352,6 +349,20 @@ float ApplyParticleDistanceFade(PSInput input, VFXEmitterHeader hdr, float alpha
     return alpha;
 }
 
+float3 ResolveParticleSurfaceNormal(PSInput input) {
+    float nLenSq = dot(input.Normal, input.Normal);
+    float3 baseN = (nLenSq > 1e-12) ? (input.Normal * rsqrt(nLenSq)) : float3(0.0, 0.0, 1.0);
+    if ((u_VFXRenderFlags & 16384u) != 0u) {
+        float2 d = (input.QuadCoord - float2(0.5, 0.5)) * 2.0;
+        float r2 = dot(d, d);
+        float3 sphereLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
+        float3 n = input.Tangent * sphereLocal.x + input.Bitangent * sphereLocal.y + baseN * sphereLocal.z;
+        float sLenSq = dot(n, n);
+        return (sLenSq > 1e-12) ? (n * rsqrt(sLenSq)) : baseN;
+    }
+    return baseN;
+}
+
 float3 DecodeParticleNormal(float2 rg, float strength) {
     float2 xy = rg * 2.0 - 1.0;
     float z = sqrt(saturate(1.0 - dot(xy, xy)));
@@ -364,7 +375,7 @@ float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 base
         return baseColor;
     }
 
-    float3 N = normalize(input.Normal);
+    float3 N = ResolveParticleSurfaceNormal(input);
     if ((u_VFXRenderFlags & 4u) != 0u) {
         float str = max(0.0, hdr.LightingAndStretch.z);
         float3 normalTex = DecodeParticleNormal(
@@ -578,7 +589,7 @@ float4 PSNormal(PSInput input) : SV_Target0 {
             discard;
         }
     }
-    float3 N = normalize(input.Normal);
+    float3 N = ResolveParticleSurfaceNormal(input);
     if ((u_VFXRenderFlags & 4u) != 0u) {
         float str = max(0.0, hdr.LightingAndStretch.z);
         float3 normalTex = DecodeParticleNormal(
@@ -607,7 +618,7 @@ Stage1VFXReceiverOutput PSReceiverPrep(PSInput input) {
         }
     }
     float3 N = dot(input.Normal, input.Normal) > 1e-12
-        ? normalize(input.Normal)
+        ? ResolveParticleSurfaceNormal(input)
         : float3(0.0, 1.0, 0.0);
     Stage1VFXReceiverOutput outPrep;
     outPrep.GeometricNormal = float4(N, 1.0);

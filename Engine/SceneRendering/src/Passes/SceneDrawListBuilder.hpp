@@ -234,6 +234,7 @@ namespace Kite::Passes {
         nri::Descriptor* DecalDBufferNormalSRV = nullptr;
         nri::Descriptor* DecalDBufferRoughMetalSRV = nullptr;
         std::span<const std::shared_ptr<RHI::RHITexture>> ActiveReflectionProbePrefilters{};
+        std::span<const std::shared_ptr<RHI::RHITexture>> ActiveReflectionProbeOctahedrals{};
         nri::Descriptor* IrradianceSRV = nullptr;
         nri::Descriptor* PrefilterSRV = nullptr;
         nri::Descriptor* BrdfLUTSRV = nullptr;

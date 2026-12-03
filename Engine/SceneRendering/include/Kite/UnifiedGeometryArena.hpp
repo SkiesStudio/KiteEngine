@@ -168,6 +168,7 @@ namespace Kite {
         ArenaGeometryHandle AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
                                           RHI::RHICommandBuffer* activeCmd = nullptr);
         bool IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
+        bool HasMeshletsForMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
 
         /// Retires a tracked asset's resident blocks behind inFlightToken.
         void RetireAsset(uint64_t assetKey, RHI::RHICompletionToken inFlightToken = {});

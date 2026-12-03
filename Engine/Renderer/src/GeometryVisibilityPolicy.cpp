@@ -1,4 +1,5 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RenderDiagnostics.hpp>
 #include <algorithm>
 #include <array>
 #include <sstream>
@@ -526,12 +527,39 @@ namespace Kite {
         return policy;
     }
 
+    EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
+                                                 std::string probeStorageSummary) {
+        EffectiveRouteReport report{};
+        report.EffectiveGeometryRoute = GeometryRouteName(route.GeometryRoute);
+        report.EffectiveIndirectCountMode = IndirectCountModeName(route.IndirectCountMode);
+        report.EffectiveLightingRoute = ClusterLightingRouteName(route.LightingRoute);
+        report.EffectiveMaterialRoute = MaterialBindingRouteName(route.MaterialRoute);
+        report.EffectiveSkinningRoute = EffectiveSkinningRouteName(route.SkinningRoute);
+        report.EffectiveRayTracingMode = RayTracingModeName(route.RayTracingMode);
+        report.EffectiveProbeStorageMode = ProbeStorageModeName(route.ProbeStorageMode);
+        report.EffectiveDecalRoute = DecalRouteName(route.DecalRoute);
+        report.ProbeStorageSummary = probeStorageSummary.empty()
+            ? std::string(ProbeStorageModeName(route.ProbeStorageMode))
+            : std::move(probeStorageSummary);
+        report.Summary = route.ToSummaryString();
+        report.GeometryReason = route.GeometryReason;
+        report.IndirectCountReason = route.IndirectCountReason;
+        report.LightingReason = route.LightingReason;
+        report.MaterialReason = route.MaterialReason;
+        report.SkinningReason = route.SkinningReason;
+        report.RayTracingReason = route.RayTracingReason;
+        report.ProbeStorageReason = route.ProbeStorageReason;
+        report.DecalRouteReason = route.DecalRouteReason;
+        return report;
+    }
+
     MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
                                                                         SurfaceType surface,
                                                                         bool isSkeletal,
                                                                         bool isCustomHLSL,
                                                                         bool isMaterialGraph,
-                                                                        bool isSupportedBindlessGraph) {
+                                                                        bool isSupportedBindlessGraph,
+                                                                        bool isSubsurface) {
         if (!route.VisibilityBufferActive) {
             return MaterialVisibilityEligibility::FallbackForwardViewKind;
         }
@@ -543,6 +571,9 @@ namespace Kite {
         }
         if (surface == SurfaceType::Transparent || surface == SurfaceType::Additive) {
             return MaterialVisibilityEligibility::FallbackForwardTransparent;
+        }
+        if (isSubsurface) {
+            return MaterialVisibilityEligibility::FallbackForwardSubsurface;
         }
         if (isCustomHLSL && !isMaterialGraph) {
             return MaterialVisibilityEligibility::FallbackForwardCustomHLSL;

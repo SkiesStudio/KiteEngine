@@ -130,6 +130,7 @@ namespace Kite {
         VFXDrawFlag_FarFadeEnabled       = 1u << 5,
         VFXDrawFlag_SoftParticles        = 1u << 6,
         VFXDrawFlag_SoftDepthAvailable   = 1u << 13,
+        VFXDrawFlag_IsBillboard          = 1u << 14,
     };
 
     inline uint16_t VFXFloatToHalf(float value) {

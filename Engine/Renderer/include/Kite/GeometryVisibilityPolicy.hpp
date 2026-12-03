@@ -135,8 +135,11 @@ namespace Kite {
         FallbackForwardSkeletal,
         FallbackForwardCustomHLSL,
         FallbackForwardMultisample,
-        FallbackForwardViewKind
+        FallbackForwardViewKind,
+        FallbackForwardSubsurface
     };
+
+    struct EffectiveRouteReport;
 
     const char* GeometryRouteName(EffectiveGeometryRoute route);
     const char* IndirectCountModeName(EffectiveIndirectCountMode mode);
@@ -200,12 +203,16 @@ namespace Kite {
     DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
                                                              DecalRayTracingRayKind rayKind);
 
+    EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
+                                                 std::string probeStorageSummary = {});
+
     MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
                                                                         SurfaceType surface,
                                                                         bool isSkeletal,
                                                                         bool isCustomHLSL,
                                                                         bool isMaterialGraph,
-                                                                        bool isSupportedBindlessGraph);
+                                                                        bool isSupportedBindlessGraph,
+                                                                        bool isSubsurface = false);
 
     // =========================================================================
     // M23 RenderGraph Resource & Hybrid Ordering Contracts (C23-18.1)

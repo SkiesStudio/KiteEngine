@@ -1410,7 +1410,15 @@ namespace Kite::Passes {
                                         else if (address.RegisterIndex == 6) descriptor = ctx.AreaLightLTC ? ctx.AreaLightLTC->GetSRV() : nullptr;
                                         else if (address.RegisterIndex == 7) descriptor = ctx.UseDDGI ? ctx.DDGIIrradianceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                                         else if (address.RegisterIndex == 8) descriptor = ctx.UseDDGI ? ctx.DDGIDistanceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex >= 9 && address.RegisterIndex <= 12) descriptor = RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex >= 9 && address.RegisterIndex <= 12) {
+                                            const uint32_t probeIdx = address.RegisterIndex - 9u;
+                                            const auto& octTex = probeIdx < ctx.ActiveReflectionProbeOctahedrals.size()
+                                                ? ctx.ActiveReflectionProbeOctahedrals[probeIdx]
+                                                : std::shared_ptr<RHI::RHITexture>{};
+                                            auto resolvedOct = (octTex && octTex->IsValid() && !ctx.FeedbackFilter.IsFeedbackTexture(*octTex))
+                                                ? octTex : std::shared_ptr<RHI::RHITexture>{};
+                                            descriptor = resolvedOct ? resolvedOct->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                        }
                                         else if (address.RegisterIndex == 13) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferBaseColorSRV) ? ctx.DecalDBufferBaseColorSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex == 14) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferNormalSRV) ? ctx.DecalDBufferNormalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex == 15) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferRoughMetalSRV) ? ctx.DecalDBufferRoughMetalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();

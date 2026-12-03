@@ -417,18 +417,7 @@ namespace Kite {
             if (!item.empty() && std::find(dst.begin(), dst.end(), item) == dst.end()) dst.push_back(item);
         };
         auto makeRouteReport = [](const EffectiveViewRouteDecision& route) {
-            EffectiveRouteReport report;
-            report.EffectiveGeometryRoute = GeometryRouteName(route.GeometryRoute);
-            report.EffectiveIndirectCountMode = IndirectCountModeName(route.IndirectCountMode);
-            report.EffectiveLightingRoute = ClusterLightingRouteName(route.LightingRoute);
-            report.EffectiveMaterialRoute = MaterialBindingRouteName(route.MaterialRoute);
-            report.EffectiveSkinningRoute = EffectiveSkinningRouteName(route.SkinningRoute);
-            report.EffectiveRayTracingMode = RayTracingModeName(route.RayTracingMode);
-            report.EffectiveProbeStorageMode = ProbeStorageModeName(route.ProbeStorageMode);
-            report.EffectiveDecalRoute = DecalRouteName(route.DecalRoute);
-            report.ProbeStorageSummary = ProbeStorageModeName(route.ProbeStorageMode);
-            report.Summary = route.ToSummaryString();
-            return report;
+            return BuildEffectiveRouteReport(route);
         };
         auto finish = [&](RenderResult out) {
             m_LastRenderResult = out;
@@ -542,16 +531,17 @@ namespace Kite {
                 const auto& diagnostic=m_RHIRenderer->GetCascadedShadows().GetDiagnostic();
                 return finish(fail(diagnostic.empty()?"View preparation, recording or submission failed":diagnostic));
             }
+            const auto& effectiveRoute = m_RHIRenderer->GetLastEffectiveViewRoute();
             result.Success = true; result.CompletionToken = m_RHIRenderer->GetLastCompletion();
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
             result.ResolvedSettings = settings;
-            result.EffectiveRoute = makeRouteReport(routeDecision);
+            result.EffectiveRoute = makeRouteReport(effectiveRoute);
             result.EffectiveRoute.ProbeStorageSummary = m_RHIRenderer->GetActiveProbeStorageSummary(
-                routeDecision.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
+                effectiveRoute.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
                     ? ReflectionProbeStorageMode::Octahedral
                     : ReflectionProbeStorageMode::Cubemap);
             result.Fallbacks = m_RHIRenderer->GetDiagnostics().GetFrame().Fallbacks;
-            for (const auto& rd : routeDecision.Diagnostics) {
+            for (const auto& rd : effectiveRoute.Diagnostics) {
                 appendUnique(result.Fallbacks, rd);
             }
             bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;

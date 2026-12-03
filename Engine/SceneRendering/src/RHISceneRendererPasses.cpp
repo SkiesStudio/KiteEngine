@@ -265,11 +265,23 @@ namespace Kite {
         }
 
         const bool decalsRequestedForView = settings.EnableDecals && !activeDecalIndices.empty();
+        const bool explicitVisRequested =
+            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader);
+        bool earlyHasAdmittedMeshlets = false;
+        if (m_GeometryArena && m_GeometryArena->IsValid()) {
+            for (const auto& meshInst : world.Meshes) {
+                if (m_GeometryArena->HasMeshletsForMeshView(meshInst.NativeView)) {
+                    earlyHasAdmittedMeshlets = true;
+                    break;
+                }
+            }
+        }
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||
              decalsRequestedForView ||
-             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
-             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader)) {
+             explicitVisRequested ||
+             (settings.GeometryRouteMode == GeometryVisibilityMode::Auto && earlyHasAdmittedMeshlets))) {
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
             if (!bindlessReg.IsInitialized() ||
                 bindlessReg.GetMaterialHeapBuffer().GetHandle().Epoch != m_Device->GetEpoch()) {
@@ -290,9 +302,7 @@ namespace Kite {
         earlyRouteInput.EffectiveMSAASamples = activeSampleCount;
         earlyRouteInput.HasDepth = (sceneDepthTexture != nullptr);
         earlyRouteInput.IsSubCapture = captureActive || planarActive;
-        earlyRouteInput.HasAdmittedMeshletProducts =
-            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
-             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader);
+        earlyRouteInput.HasAdmittedMeshletProducts = explicitVisRequested || earlyHasAdmittedMeshlets;
         earlyRouteInput.HasSkeletalMeshes = !world.Skins.empty();
         earlyRouteInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         earlyRouteInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
@@ -1681,25 +1691,38 @@ namespace Kite {
             }
         } instanceSliceGuard{ m_InstanceStream.get(), instanceSlice, false };
 
-        if (m_Device && (settings.EnableBindlessMaterials ||
-                         settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
-                         settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader)) {
+        bool worldHasAdmittedMeshlets = false;
+        if (m_GeometryArena && m_GeometryArena->IsValid() && fs.InstanceSlice.Valid) {
+            for (const auto& geo : fs.InstanceSlice.WorldMeshArenaHandles) {
+                if (geo.Valid &&
+                    ((geo.HasMeshlets && geo.MeshletCount > 0u) ||
+                     (geo.HasHierarchy && geo.HierarchyByteSize > 0ull))) {
+                    worldHasAdmittedMeshlets = true;
+                    break;
+                }
+            }
+        }
+
+        if (m_Device && !m_SimulateBindlessTierZeroForTest &&
+            (settings.EnableBindlessMaterials ||
+             explicitVisRequested ||
+             (settings.GeometryRouteMode == GeometryVisibilityMode::Auto && worldHasAdmittedMeshlets))) {
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
             if (!bindlessReg.IsInitialized() ||
                 bindlessReg.GetMaterialHeapBuffer().GetHandle().Epoch != m_Device->GetEpoch()) {
                 bindlessReg.InitWithDesc({});
             }
         }
-        fs.EnableBindlessMaterials = settings.EnableBindlessMaterials && RHI::RHIBindlessRegistry::Get().IsInitialized();
+        fs.EnableBindlessMaterials = settings.EnableBindlessMaterials &&
+            !m_SimulateBindlessTierZeroForTest &&
+            RHI::RHIBindlessRegistry::Get().IsInitialized();
 
         ViewRoutePolicyInput routeInput{};
         routeInput.ViewKind = view.Kind;
         routeInput.EffectiveMSAASamples = activeSampleCount;
         routeInput.HasDepth = (sceneDepthTexture != nullptr);
         routeInput.IsSubCapture = captureActive || planarActive;
-        routeInput.HasAdmittedMeshletProducts =
-            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
-             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader);
+        routeInput.HasAdmittedMeshletProducts = explicitVisRequested || worldHasAdmittedMeshlets;
         routeInput.HasSkeletalMeshes = !world.Skins.empty();
         routeInput.HasDeformedVertexArena = false;
         routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
@@ -1732,12 +1755,12 @@ namespace Kite {
         viewCtx.Diagnostics().SetDecalDiagnostic(std::move(decalDiag));
 
         bool useVisibilityBuffer = m_LastEffectiveViewRoute.VisibilityBufferActive &&
-            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+            (settings.GeometryRouteMode == GeometryVisibilityMode::Auto ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
             !captureActive && !planarActive && activeSampleCount == 1 &&
             sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
             viewportPixelRect.IsFullTarget(width, height) &&
-            !useSSS &&
             m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
             fs.GeometryArena && fs.GeometryArena->IsValid() && fs.InstanceSlice.Valid;
         if (m_LastEffectiveViewRoute.VisibilityBufferActive && !useVisibilityBuffer) {
@@ -1752,6 +1775,12 @@ namespace Kite {
             m_LastEffectiveViewRoute.SharedDepthForwardArbitrationRequired = !world.Skins.empty() || !world.Meshes.empty();
         }
         fs.ClearStage1Targets = useDecals && !useVisibilityBuffer;
+        viewCtx.Diagnostics().SetEffectiveRoute(BuildEffectiveRouteReport(
+            m_LastEffectiveViewRoute,
+            GetActiveProbeStorageSummary(
+                m_LastEffectiveViewRoute.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
+                    ? ReflectionProbeStorageMode::Octahedral
+                    : ReflectionProbeStorageMode::Cubemap)));
 
         const uint64_t visViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
         if (m_VisibilityBufferScenePass && (!useVisibilityBuffer || view.CameraCut)) {
@@ -2499,6 +2528,12 @@ namespace Kite {
             fs.DrawList.Stats.OpaqueBatchCount,
             fs.DrawList.Stats.OpaqueInstancedDrawsSaved};
 
+        viewCtx.Diagnostics().SetEffectiveRoute(BuildEffectiveRouteReport(
+            m_LastEffectiveViewRoute,
+            GetActiveProbeStorageSummary(
+                m_LastEffectiveViewRoute.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
+                    ? ReflectionProbeStorageMode::Octahedral
+                    : ReflectionProbeStorageMode::Cubemap)));
         if (m_CaptureCoordinator->GetPlanarSession().Active) {
             m_CaptureCoordinator->GetPlanarLastCompletion() = viewCtx.GetCompletion();
             m_CaptureCoordinator->GetPlanarRenderSucceeded() = static_cast<bool>(m_CaptureCoordinator->GetPlanarLastCompletion());

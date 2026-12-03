@@ -49,6 +49,7 @@ namespace Kite::Passes {
             if (batch.FarFadeEnabled) flags |= VFXDrawFlag_FarFadeEnabled;
             if (softEnabled && batch.SoftnessDistance > 0.0f) flags |= VFXDrawFlag_SoftParticles;
             if (softDepthAvailable) flags |= VFXDrawFlag_SoftDepthAvailable;
+            if (batch.GeometryMode == VFXGeometryMode::Billboard) flags |= VFXDrawFlag_IsBillboard;
             flags |= (static_cast<uint32_t>(batch.ShadingModel) & 3u) << 7u;
             flags |= (static_cast<uint32_t>(batch.BlendMode) & 7u) << 9u;
             return flags;
@@ -1534,6 +1535,7 @@ namespace Kite::Passes {
 
                     const auto& layoutDesc = *modeAutoLayout;
                     const auto& probePrefilters = fs.EnvCoordinator->GetActiveProbePrefilters();
+                    const auto& probeOctahedrals = fs.EnvCoordinator->GetActiveProbeOctahedrals();
                     for (size_t setIndex = 0; setIndex < layoutDesc.DescriptorSets.size() && ok; ++setIndex) {
                         auto* set = activeSlot.GraphDescriptorPool.AllocateDescriptorSet(
                             *gres.Layout, static_cast<uint32_t>(setIndex));
@@ -1604,7 +1606,12 @@ namespace Kite::Passes {
                                         desc = (fs.UseDDGI && fs.DDGIDistTex && fs.DDGIDistTex->IsValid())
                                             ? fs.DDGIDistTex->GetSRV() : whiteTex->GetSRV();
                                     } else if (address.RegisterIndex >= 9u && address.RegisterIndex <= 12u) {
-                                        desc = blackTex->GetSRV();
+                                        const uint32_t probeIdx = address.RegisterIndex - 9u;
+                                        const auto& octTex = probeIdx < probeOctahedrals.size()
+                                            ? probeOctahedrals[probeIdx] : std::shared_ptr<RHI::RHITexture>{};
+                                        auto resolvedOct = (octTex && octTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*octTex))
+                                            ? octTex : std::shared_ptr<RHI::RHITexture>{};
+                                        desc = resolvedOct ? resolvedOct->GetSRV() : blackTex->GetSRV();
                                     } else if (address.RegisterIndex >= 13u && address.RegisterIndex <= 15u) {
                                         desc = transparentBlackTex->GetSRV();
                                     } else if (address.RegisterIndex >= 2u && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
@@ -1938,6 +1945,13 @@ namespace Kite::Passes {
                 if (probeTex && probeTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*probeTex) &&
                     !graph.DeclareRead(targetPassName, probeTex->GetSRV())) {
                     outError = "VFXTranslucentPass: failed to declare graph probe reads";
+                    return false;
+                }
+            }
+            for (const auto& octTex : fs.EnvCoordinator->GetActiveProbeOctahedrals()) {
+                if (octTex && octTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*octTex) &&
+                    !graph.DeclareRead(targetPassName, octTex->GetSRV())) {
+                    outError = "VFXTranslucentPass: failed to declare graph octahedral probe reads";
                     return false;
                 }
             }

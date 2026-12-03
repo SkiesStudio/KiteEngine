@@ -54,6 +54,14 @@ namespace Kite {
         std::string EffectiveDecalRoute;
         std::string ProbeStorageSummary;
         std::string Summary;
+        std::string GeometryReason;
+        std::string IndirectCountReason;
+        std::string LightingReason;
+        std::string MaterialReason;
+        std::string SkinningReason;
+        std::string RayTracingReason;
+        std::string ProbeStorageReason;
+        std::string DecalRouteReason;
     };
 
     struct RenderDecalDiagnostic {

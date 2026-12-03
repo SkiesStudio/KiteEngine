@@ -515,9 +515,10 @@ namespace Kite::Passes {
         uint32_t skeletalCount = 0u;
 
         for (auto& item : fs.DrawList.OpaqueQueue) {
+            const bool itemIsSSS = fs.UseSSS && item.Surface.SubsurfaceEnabled && item.Surface.SubsurfaceRadius > 0.0f;
             const auto elig = ClassifyMaterialVisibilityEligibility(
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
-                item.UseCustomShader, item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph, false);
+                item.UseCustomShader, item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph, false, itemIsSSS);
             if (elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;

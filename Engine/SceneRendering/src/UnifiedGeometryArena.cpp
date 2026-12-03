@@ -1122,6 +1122,16 @@ namespace Kite {
         return it != m_CachedMeshes.end() && it->second.DeviceEpoch == m_DeviceEpoch && it->second.Valid;
     }
 
+    bool UnifiedGeometryArena::HasMeshletsForMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const {
+        if (!IsValid() || !meshView || !meshView->IsValid()) return false;
+        const MeshCacheKey key = MakeCacheKey(*meshView);
+        const auto it = m_CachedMeshes.find(key);
+        return it != m_CachedMeshes.end() && it->second.DeviceEpoch == m_DeviceEpoch &&
+               it->second.Valid &&
+               ((it->second.HasMeshlets && it->second.MeshletCount > 0u) ||
+                (it->second.HasHierarchy && it->second.HierarchyByteSize > 0ull));
+    }
+
     void UnifiedGeometryArena::RetireAsset(uint64_t assetKey, RHI::RHICompletionToken inFlightToken) {
         const auto it = m_ActiveAssets.find(assetKey);
         if (it == m_ActiveAssets.end()) return;

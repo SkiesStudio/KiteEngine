@@ -2352,6 +2352,27 @@ foreach(backend dx12 vulkan)
     set_tests_properties(M24DecalBuffer_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 300)
 endforeach()
 
+add_executable(KiteM24RouteUnificationTests EXCLUDE_FROM_ALL rendering/Test_M24RouteUnificationTests.cpp)
+target_include_directories(KiteM24RouteUnificationTests PRIVATE rendering)
+target_link_libraries(KiteM24RouteUnificationTests PRIVATE
+    Kite::SceneRendering Kite::Scene Kite::MaterialGraphCompiler Kite::Asset Kite::Renderer Kite::RHI Kite::Core KiteRenderContractOracles glad glfw)
+target_compile_definitions(KiteM24RouteUnificationTests PRIVATE KITE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET KiteM24RouteUnificationTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:KiteM24RouteUnificationTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:KiteM24RouteUnificationTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(KiteM24RouteUnificationTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KiteM24RouteUnificationTests)
+add_test(NAME M24RouteUnificationCPU COMMAND $<TARGET_FILE:KiteM24RouteUnificationTests> cpu)
+set_tests_properties(M24RouteUnificationCPU PROPERTIES LABELS "renderer;rhi;cpu;m24" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME M24RouteUnification_${backend} COMMAND $<TARGET_FILE:KiteM24RouteUnificationTests> ${backend})
+    set_tests_properties(M24RouteUnification_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 600)
+endforeach()
+
 add_executable(KitePhysicsParityAndLifecycleTests EXCLUDE_FROM_ALL src/Test_PhysicsParityAndLifecycle.cpp)
 target_link_libraries(KitePhysicsParityAndLifecycleTests PRIVATE
     Kite::Core Kite::Project Kite::Asset Kite::SceneData Kite::Scene Kite::Physics)

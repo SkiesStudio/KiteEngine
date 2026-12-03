@@ -289,6 +289,8 @@ void KiteSetGraphSurfaceContext(PSInput input) {
 uint KiteResolveGraphSurfaceType(MaterialSurface surface) {
 #ifdef KITE_MATERIAL_GRAPH_SURFACE
     return surface.SurfaceType;
+#elif defined(KITE_STAGE1_RECEIVER_PREP)
+    return 0u;
 #else
     return uint(max(u_GraphRefractionFrame.w + 0.5, 0.0));
 #endif
@@ -326,7 +328,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
 
     float3 cameraForward = mul((float3x3)u_FogInvView, float3(0.0, 0.0, -1.0));
     float fogViewDepth = dot(input.WorldPos - u_CameraPosition.xyz, cameraForward);
-#if !defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)
+#if (!defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)) && !defined(KITE_STAGE1_RECEIVER_PREP)
     const bool hasRefractionBackground = (effectiveSurfaceType == 2u && u_GraphRefractionFrame.z > 0.5 &&
         (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0));
 #else
@@ -353,7 +355,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
     ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
-#if !defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)
+#if (!defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)) && !defined(KITE_STAGE1_RECEIVER_PREP)
     if (hasRefractionBackground) {
         eval = KiteEvaluateScreenRefraction(
             eval, input.Position, input.WorldPos, view, normal, fogViewDepth,
@@ -512,10 +514,7 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     output.WorldPos = worldPos;
 
     float3 forward = KiteSafeNormal(cross(worldRight, worldUp), -camFwd);
-    float2 d = (quadUV - float2(0.5, 0.5)) * 2.0;
-    float r2 = dot(d, d);
-    float3 sphereNormalLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
-    output.Normal = KiteSafeNormal(worldRight * sphereNormalLocal.x + worldUp * sphereNormalLocal.y + forward * sphereNormalLocal.z, forward);
+    output.Normal = forward;
     output.Tangent = float4(worldRight, 1.0);
     output.TexCoord = uv0;
 
@@ -658,8 +657,21 @@ PSInput VSMainParticleMesh(ParticleMeshVSInput input, uint instanceID : SV_Insta
 }
 #endif
 
-void KiteSetParticleGraphContext(PSInput input) {
+float3 KiteResolveParticleVertexNormal(PSInput input) {
     float3 geomNormal = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+    if ((u_VFXRenderFlags & 16384u) != 0u) {
+        float2 d = (input.ParticleAux.zw - float2(0.5, 0.5)) * 2.0;
+        float r2 = dot(d, d);
+        float3 baseN, baseT, baseB;
+        KiteComputeOrthonormalTBN(geomNormal, input.Tangent, baseN, baseT, baseB);
+        float3 sphereLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
+        return KiteSafeNormal(baseT * sphereLocal.x + baseB * sphereLocal.y + baseN * sphereLocal.z, baseN);
+    }
+    return geomNormal;
+}
+
+void KiteSetParticleGraphContext(PSInput input) {
+    float3 geomNormal = KiteResolveParticleVertexNormal(input);
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
     float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, geomNormal);
     g_KiteGraphWorldNormal = geomNormal;
@@ -759,7 +771,7 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
     if (lightingEnabled && shadingModel == 1u) {
         shadedRGB = KiteEvaluateParticleVolumetricWrap(input, hdr, surface);
     } else if (lightingEnabled && shadingModel == 2u) {
-        float3 normal = KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+        float3 normal = KiteEvaluateWorldNormalFromTBN(KiteResolveParticleVertexNormal(input), input.Tangent, surface.Normal);
         float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
         float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
         if (dot(normal, view) < 0.0) {
@@ -855,6 +867,6 @@ float4 PSParticleNormalMain(PSInput input) : SV_Target0 {
             discard;
         }
     }
-    return float4(KiteEvaluateWorldNormal(input, surface), 1.0);
+    return float4(KiteEvaluateWorldNormalFromTBN(KiteResolveParticleVertexNormal(input), input.Tangent, surface.Normal), 1.0);
 }
 #endif
