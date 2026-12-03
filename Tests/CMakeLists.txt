@@ -177,3 +177,26 @@ add_test(
     COMMAND KiteM26ContractAndPolicyTests
 )
 set_tests_properties(KiteM26ContractAndPolicyTests PROPERTIES LABELS "m26;nanite;gpu" TIMEOUT 300)
+
+add_executable(KiteM26Int64AtomicProbesTests
+    src/Test_M26Int64AtomicProbes.cpp
+)
+target_link_libraries(KiteM26Int64AtomicProbesTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM26Int64AtomicProbesTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26Int64AtomicProbesTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26Int64AtomicProbesTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26Int64AtomicProbesTests
+    COMMAND KiteM26Int64AtomicProbesTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26Int64AtomicProbesTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 180)

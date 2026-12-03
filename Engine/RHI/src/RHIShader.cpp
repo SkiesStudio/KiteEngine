@@ -208,6 +208,7 @@ namespace Kite::RHI {
             uint32_t WidthBits = 0;
             uint32_t Dim = 0;
             uint32_t Sampled = 0;
+            uint32_t ImageFormat = 0;
             uint32_t StorageClass = 0;
             std::vector<uint32_t> Members;
         };
@@ -219,6 +220,7 @@ namespace Kite::RHI {
         std::unordered_map<uint32_t, std::string> names;
         std::unordered_map<uint32_t, uint32_t> sets, bindings, arrayStrides;
         std::unordered_set<uint32_t> bufferBlocks;
+        std::unordered_set<uint32_t> nonWritable;
         std::unordered_map<uint32_t, uint32_t> uintConsts;
         std::unordered_map<uint32_t, SpirvTypeInfo> types;
         std::unordered_map<uint32_t, SpirvVar> vars;
@@ -242,8 +244,10 @@ namespace Kite::RHI {
                 else if (dec == 34 && wc >= 4) sets[id] = words[idx + 3];
                 else if (dec == 6 && wc >= 4) arrayStrides[id] = words[idx + 3];
                 else if (dec == 3) bufferBlocks.insert(id);
-            } else if (op == 72 && wc >= 5) { // OpMemberDecorate
-                if (words[idx + 3] == 35) memberOff[{words[idx + 1], words[idx + 2]}] = words[idx + 4];
+                else if (dec == 24) nonWritable.insert(id); // DecorationNonWritable
+            } else if (op == 72 && wc >= 4) { // OpMemberDecorate
+                if (words[idx + 3] == 35 && wc >= 5) memberOff[{words[idx + 1], words[idx + 2]}] = words[idx + 4];
+                else if (words[idx + 3] == 24) nonWritable.insert(words[idx + 1]); // Struct member NonWritable -> read-only buffer
             } else if (op == 21 && wc >= 4) { // OpTypeInt
                 types[words[idx + 1]] = { op, 0, 0, words[idx + 2] };
             } else if (op == 22 && wc >= 3) { // OpTypeFloat
@@ -253,7 +257,12 @@ namespace Kite::RHI {
             } else if (op == 24 && wc >= 4) { // OpTypeMatrix
                 types[words[idx + 1]] = { op, words[idx + 2], words[idx + 3] };
             } else if (op == 25 && wc >= 9) { // OpTypeImage
-                SpirvTypeInfo info{}; info.Opcode = op; info.Dim = words[idx + 3]; info.Sampled = words[idx + 7];
+                SpirvTypeInfo info{};
+                info.Opcode = op;
+                info.ElemType = words[idx + 2];
+                info.Dim = words[idx + 3];
+                info.Sampled = words[idx + 7];
+                info.ImageFormat = words[idx + 8]; // 40 = R64ui, 35 = R32ui, etc.
                 types[words[idx + 1]] = info;
             } else if (op == 26 && wc >= 2) { // OpTypeSampler
                 types[words[idx + 1]] = { op };
@@ -327,7 +336,8 @@ namespace Kite::RHI {
             } else if (var.StorageClass == 2u && !bufferBlocks.contains(baseTypeId)) {
                 resType = RHIResourceType::ConstantBuffer;
             } else if (var.StorageClass == 12u || (var.StorageClass == 2u && bufferBlocks.contains(baseTypeId))) {
-                resType = RHIResourceType::StructuredBuffer;
+                const bool isReadOnly = nonWritable.contains(varId) || nonWritable.contains(baseTypeId);
+                resType = isReadOnly ? RHIResourceType::StructuredBuffer : RHIResourceType::StorageBuffer;
             }
             if (resType == RHIResourceType::Unknown) continue;
             // Undo DXC -fvk-s-shift 128 applied during SPIR-V compilation so BindPoint stays in HLSL register space.
@@ -623,6 +633,13 @@ namespace Kite::RHI {
 
             if (desc.Stage == RHIShaderStage::Task || desc.Stage == RHIShaderStage::Mesh) {
                 wargs.push_back(L"-fspv-extension=SPV_EXT_mesh_shader");
+            }
+            {
+                unsigned smMajor = 6, smMinor = 0;
+                if (sscanf_s(desc.ShaderModel.c_str(), "%u_%u", &smMajor, &smMinor) == 2 &&
+                    (smMajor > 6 || (smMajor == 6 && smMinor >= 6))) {
+                    wargs.push_back(L"-fspv-extension=SPV_EXT_shader_image_int64");
+                }
             }
 
             // Preprocessor defines for Vulkan/SPIR-V
@@ -1875,8 +1892,16 @@ namespace Kite::RHI {
         wargs.push_back(ToWide(desc.EntryPoint));
         wargs.push_back(L"-T");
         wargs.push_back(ToWide(GetProfileTarget(desc.Stage, desc.ShaderModel)));
+        if (!desc.HLSLVersion.empty()) {
+            wargs.push_back(L"-HV");
+            wargs.push_back(ToWide(desc.HLSLVersion));
+        }
         wargs.push_back(L"-O0");
         wargs.push_back(L"-Zpc");
+        wargs.push_back(L"-D");
+        wargs.push_back(L"__directx__=1");
+        wargs.push_back(L"-D");
+        wargs.push_back(L"_DX12=1");
 
         for (const auto& macro : desc.Macros) {
             std::wstring def = ToWide(macro.Name);

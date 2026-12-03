@@ -76,6 +76,7 @@ namespace Kite {
             RHI::RHIShaderStage Stage;
             std::vector<RHI::RHIShaderMacro> Macros{};
             const char* ShaderModel = "6_0";
+            bool OptionalSM66Fallback = false;
         };
 
         struct EngineShaderFileSpec {
@@ -301,6 +302,10 @@ namespace Kite {
                 } },
                 { "DecalClearCorrespondenceCS.hlsl", {
                     { "CSClearCorrespondence", S::Compute }
+                } },
+                { "CSClearVisBuffer64.hlsl", {
+                    { "CSClearVisBuffer64", S::Compute, {}, "6_6", true },
+                    { "CSClearVisBuffer64", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
                 } }
             };
         }
@@ -530,6 +535,12 @@ namespace Kite {
                         desc.IncludeDirs = loaded.IncludeDirs;
                         const std::string label = std::string(fileSpec.Filename) + ":" + entrySpec.EntryPoint;
                         if (!compileAndCollect(desc, label, &result.EngineShadersCompiled)) {
+                            if (entrySpec.OptionalSM66Fallback) {
+                                KITE_CORE_WARN("ShaderPrewarmer: Optional SM {} entry '{}' skipped (fallback path available): {}",
+                                               entrySpec.ShaderModel, label, result.ErrorMessage);
+                                result.ErrorMessage.clear();
+                                continue;
+                            }
                             return result;
                         }
                     }

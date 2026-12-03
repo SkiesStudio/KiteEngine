@@ -20,22 +20,22 @@ namespace Kite::RHI {
     class RHIPipelineLayout {
     public:
         RHIPipelineLayout() = default;
-        ~RHIPipelineLayout();
+        KITE_API ~RHIPipelineLayout();
 
         RHIPipelineLayout(const RHIPipelineLayout&) = delete;
         RHIPipelineLayout& operator=(const RHIPipelineLayout&) = delete;
 
-        RHIPipelineLayout(RHIPipelineLayout&& other) noexcept;
-        RHIPipelineLayout& operator=(RHIPipelineLayout&& other) noexcept;
+        KITE_API RHIPipelineLayout(RHIPipelineLayout&& other) noexcept;
+        KITE_API RHIPipelineLayout& operator=(RHIPipelineLayout&& other) noexcept;
 
         // Initialize layout directly from native NRI description
-        bool Init(const nri::PipelineLayoutDesc& desc);
+        KITE_API bool Init(const nri::PipelineLayoutDesc& desc);
 
         // Initialize layout from reflection auto-generated layout
-        bool Init(const RHIAutoPipelineLayout& autoLayout);
+        KITE_API bool Init(const RHIAutoPipelineLayout& autoLayout);
 
         // Release layout resource from GPU
-        void Shutdown();
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Layout && m_Lease.IsLive(); }
         nri::PipelineLayout* GetNative() const { return IsValid() ? m_Layout : nullptr; }
@@ -196,10 +196,10 @@ namespace Kite::RHI {
         RHIPipelineCache& operator=(const RHIPipelineCache&) = delete;
 
         // Query or compile a Graphics Pipeline State Object
-        nri::Pipeline* GetOrCreateGraphicsPipeline(const RHIGraphicsPipelineDesc& desc);
+        KITE_API nri::Pipeline* GetOrCreateGraphicsPipeline(const RHIGraphicsPipelineDesc& desc);
 
         // Query or compile a Compute Pipeline State Object
-        nri::Pipeline* GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc);
+        KITE_API nri::Pipeline* GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc);
 
         // Check if a pipeline with the given 64-bit hash is currently cached
         bool Contains(uint64_t hash) const;

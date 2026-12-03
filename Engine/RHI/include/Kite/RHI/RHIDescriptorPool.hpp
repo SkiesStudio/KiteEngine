@@ -39,49 +39,49 @@ namespace Kite::RHI {
     class RHIDescriptorPool {
     public:
         RHIDescriptorPool() = default;
-        ~RHIDescriptorPool();
+        KITE_API ~RHIDescriptorPool();
 
         RHIDescriptorPool(const RHIDescriptorPool&) = delete;
         RHIDescriptorPool& operator=(const RHIDescriptorPool&) = delete;
 
-        RHIDescriptorPool(RHIDescriptorPool&& other) noexcept;
-        RHIDescriptorPool& operator=(RHIDescriptorPool&& other) noexcept;
+        KITE_API RHIDescriptorPool(RHIDescriptorPool&& other) noexcept;
+        KITE_API RHIDescriptorPool& operator=(RHIDescriptorPool&& other) noexcept;
 
-        bool Init(const RHIDescriptorPoolDesc& desc = RHIDescriptorPoolDesc());
-        void Shutdown();
+        KITE_API bool Init(const RHIDescriptorPoolDesc& desc = RHIDescriptorPoolDesc());
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Pool && m_Lease.IsLive(); }
-        bool IsInUse() const;
+        KITE_API bool IsInUse() const;
         nri::DescriptorPool* GetNative() const { return IsValid() ? m_Pool : nullptr; }
         RHIResourceLease AcquireLease() const { return m_Lease; }
         const RHIDescriptorPoolDesc& GetDesc() const { return m_Desc; }
         uint32_t GetAllocatedSetCount() const { return m_AllocatedSets; }
 
         // Allocate a single descriptor set for a given layout & set index
-        nri::DescriptorSet* AllocateDescriptorSet(const RHIPipelineLayout& layout, uint32_t setIndex, uint32_t variableNum = 0);
+        KITE_API nri::DescriptorSet* AllocateDescriptorSet(const RHIPipelineLayout& layout, uint32_t setIndex, uint32_t variableNum = 0);
 
         // Allocate multiple descriptor sets
-        std::vector<nri::DescriptorSet*> AllocateDescriptorSets(const RHIPipelineLayout& layout, uint32_t setIndex, uint32_t count, uint32_t variableNum = 0);
+        KITE_API std::vector<nri::DescriptorSet*> AllocateDescriptorSets(const RHIPipelineLayout& layout, uint32_t setIndex, uint32_t count, uint32_t variableNum = 0);
 
         // Update texture range within a descriptor set
-        bool UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
-        bool UpdateTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
-        bool UpdateStorageTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* uav);
+        KITE_API bool UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
+        KITE_API bool UpdateTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
+        KITE_API bool UpdateStorageTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* uav);
 
         // Update sampler range within a descriptor set
-        bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers);
-        bool UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler);
+        KITE_API bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers);
+        KITE_API bool UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler);
 
         // Update structured/storage buffer descriptor range within a descriptor set
-        bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
-        bool UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
+        KITE_API bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
+        KITE_API bool UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
 
         // Publish a fresh arena; outstanding leases retain the old descriptor sets.
-        void Reset();
+        KITE_API void Reset();
 
         // Command Buffer binding helpers
-        void Bind(nri::CommandBuffer* cmdBuffer);
-        static void BindDescriptorSet(nri::CommandBuffer* cmdBuffer, uint32_t setIndex, nri::DescriptorSet* set, nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS);
+        KITE_API void Bind(nri::CommandBuffer* cmdBuffer);
+        KITE_API static void BindDescriptorSet(nri::CommandBuffer* cmdBuffer, uint32_t setIndex, nri::DescriptorSet* set, nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS);
 
     private:
         RHIDescriptorPoolDesc m_Desc;
