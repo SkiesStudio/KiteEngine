@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIResource.hpp>
@@ -12,6 +13,13 @@
 namespace Kite {
     namespace RHI { class RHICommandBuffer; }
 
+    class IRenderGraphPassObserver {
+    public:
+        virtual ~IRenderGraphPassObserver() = default;
+        virtual void OnPassBegin(std::string_view passName, const RHI::RHICommandBuffer& commands) = 0;
+        virtual void OnPassEnd(std::string_view passName, const RHI::RHICommandBuffer& commands) = 0;
+    };
+
     // A sequential, whole-texture graph. Resources are borrowed, never allocated
     // here; recording pins their exact generations until queue completion. The
     // command journal owns first-use/native state across views and submissions.
@@ -20,8 +28,8 @@ namespace Kite {
         RenderGraph() = default;
         RenderGraph(const RenderGraph&) = delete;
         RenderGraph& operator=(const RenderGraph&) = delete;
-        ~RenderGraph();
-        void Reset();
+        KITE_API ~RenderGraph();
+        KITE_API void Reset();
         using Resource = uint32_t;
         enum class Access { Read, Write, ReadWrite };
         enum class Load { None, Load, Clear, Discard };
@@ -34,9 +42,9 @@ namespace Kite {
             Store StoreOp = Store::Preserve;
         };
 
-        Resource Import(std::string name, nri::Texture* texture, bool contentsDefined = false);
-        void AddPass(std::string name, std::vector<Use> uses,
-                     std::vector<std::string> dependencies = {});
+        KITE_API Resource Import(std::string name, nri::Texture* texture, bool contentsDefined = false);
+        KITE_API void AddPass(std::string name, std::vector<Use> uses,
+                              std::vector<std::string> dependencies = {});
         // Prepare may add exact immutable external inputs before Compile. Record
         // only consumes them; binding never expands the declared resource set.
         void SetBackendPolicy(const RenderBackendPolicy* policy) { m_BackendPolicy = policy; }
@@ -47,8 +55,9 @@ namespace Kite {
             std::string resourceName = {});
         // When strictPhysicalResources is true, every resource used by a pass
         // must already have a native texture and live generation lease.
-        bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
-        bool BeginPass(std::string_view name, RHI::RHICommandBuffer& commands);
+        KITE_API bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
+        KITE_API bool BeginPass(std::string_view name, RHI::RHICommandBuffer& commands);
+        void SetPassObserver(IRenderGraphPassObserver* observer) { m_PassObserver = observer; }
         // Validate and retain a descriptor's actual transitive inputs against
         // the compiled pass. This never adds inputs or injects a late barrier.
         bool DeclareDescriptorRead(const void* descriptor, RHI::RHICommandBuffer& commands);
@@ -57,7 +66,7 @@ namespace Kite {
                                                     const std::vector<RHI::RHIResourceLayout>& layouts,
                                                     RHI::RHICommandBuffer& commands)>;
         void SetPrePassAliasHook(PrePassAliasHook hook) { m_PrePassAliasHook = std::move(hook); }
-        void EndRecording();
+        KITE_API void EndRecording();
         bool IsComplete() const { return m_Compiled && m_NextPass == m_Passes.size(); }
         const std::string& GetError() const { return m_Error; }
         const std::vector<uint32_t>& GetDependencies(uint32_t pass) const { return m_Passes.at(pass).Dependencies; }
@@ -85,6 +94,9 @@ namespace Kite {
         std::vector<Texture> m_Textures;
         std::vector<Pass> m_Passes;
         PrePassAliasHook m_PrePassAliasHook;
+        IRenderGraphPassObserver* m_PassObserver = nullptr;
+        const RHI::RHICommandBuffer* m_ActiveCommands = nullptr;
+        bool m_PassOpen = false;
         std::string m_Error;
         size_t m_NextPass = 0;
         bool m_Compiled = false;

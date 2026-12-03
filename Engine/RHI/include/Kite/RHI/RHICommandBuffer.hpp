@@ -19,6 +19,14 @@ namespace Kite::RHI {
     class RHIBuffer;
     struct RHIStreamedBuffer;
 
+    struct RHICommandCounters {
+        uint32_t DrawCalls = 0;
+        uint32_t IndirectDrawCalls = 0;
+        uint32_t Dispatches = 0;
+        uint64_t TrianglesSubmitted = 0;
+        uint64_t PrimitivesSubmitted = 0;
+    };
+
     class RHICommandBuffer {
     public:
         RHICommandBuffer() = default;
@@ -143,6 +151,8 @@ namespace Kite::RHI {
         bool IsValid() const { return m_CommandBuffer && m_Lease.IsLive(); }
         bool IsRecording() const { return IsValid() && m_IsRecording && RHIDevice::Get().GetResources().IsRecording(m_CommandBuffer); }
         bool IsExecutable() const { return IsValid() && m_IsExecutable && RHIDevice::Get().GetResources().IsExecutable(m_CommandBuffer); }
+        const RHICommandCounters& GetCounters() const { return m_Counters; }
+        void ResetCounters() { m_Counters = {}; }
         RHIResourceLease AcquireLease() const { return m_Lease; }
         KITE_API bool KeepAlive(const RHIResourceLease& resource);
         // Retain the transitive resources referenced by a descriptor set and
@@ -165,6 +175,7 @@ namespace Kite::RHI {
         bool m_IsRecording = false;
         bool m_IsExecutable = false;
         bool m_NeedsRecreation = false;
+        RHICommandCounters m_Counters{};
     };
 
 }

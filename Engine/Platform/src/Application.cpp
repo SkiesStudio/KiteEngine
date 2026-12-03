@@ -155,6 +155,7 @@ namespace Kite {
     bool Application::Run(uint32_t frameLimit) {
         uint32_t frames = 0;
         while (m_Running && !m_Window->ShouldClose() && (!frameLimit || frames < frameLimit)) {
+            ++m_ProfilerFrameIndex;
             Input::SetMouseScrollY(0.0f);
             m_Window->PollEvents();
             JobSystem::RunPinnedTasks();

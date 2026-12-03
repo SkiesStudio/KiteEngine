@@ -4,8 +4,9 @@
 #include <Kite/ViewRequest.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/ReflectionService.hpp>
 #include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderRollout.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
@@ -20,9 +21,16 @@
 
 namespace Kite {
 
+    class RHISceneRenderer;
     struct MaterialGraphDocument;
     struct MaterialGraphReadyGeneration;
     struct VFXReadyGeneration;
+
+    namespace RHI {
+        class RHIPipelineLayout;
+        class RHIMesh;
+        class RHITexture;
+    }
 
     enum class RenderServiceState {
         Stopped,
@@ -135,6 +143,8 @@ namespace Kite {
         std::unordered_map<std::string, std::shared_ptr<RHI::RHIMesh>> m_NativeSourceMeshes;
         std::unique_ptr<RHISceneRenderer> m_RHIRenderer;
         std::shared_ptr<RHI::RHIViewTargets> m_DefaultMainTargets;
+        mutable std::mutex m_DiagnosticsMutex;
+        RenderFrameDiagnostics m_PublishedMainDiagnostics{};
         RenderResult m_LastRenderResult{};
         RenderQualityBudgetReport m_LastBudgetReport{};
     };

@@ -103,7 +103,8 @@ namespace Kite::Passes {
                            std::span<RHI::RHITexture* const> levels,
                            HiZReductionMode mode,
                            std::string_view passPrefix,
-                           uint32_t& dispatchCount);
+                           uint32_t& dispatchCount,
+                           PassRecorder* recorder = nullptr);
         void DeclareVisualization(RenderGraph& graph, const HiZVisualizationResources& resources) const;
         bool RecordVisualization(RHI::RHICommandBuffer& commands,
                                  const HiZVisualizationInputs& inputs,

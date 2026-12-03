@@ -155,11 +155,11 @@
   - Promote `Application::RegisterService` (`Application.cpp:90-120`) into Level-0 `EngineSubsystemRegistry` (`Engine/Core`) with `Application` calling `ShutdownAll()`, registering L0–L4 singletons via layer-legal `Engine/EngineBundle` bootstrap (`RegisterCoreEngineSubsystems()`) and Level-5 `ScriptCompiler` via `Editor` (`Log`, `JobSystem`, `ProfilerSession`, `MemoryTelemetryRegistry`, `ComponentCodecRegistry`, `RHIDevice`, `RHIBindlessRegistry`, `RHIPipelineCache`, `RHIShaderCompiler`, `RHISlangCompiler`, `SurfaceTagRegistry`, `RuntimeRenderTargetRegistry`, `AnimationResourceCache`, `ScriptHotReloadManager`, `RHIMeshRegistry`, `RenderService`).
 - [x] **M24-C2.2 (`C24-00C`, `C24-00D`) — Shader VFS, Shipping `.kiteshader` Parity & Subsystem Lifecycle Verification:**
   - Verify Shader VFS include hashing, zero CMake reconfigure on `.hlsli` edits, deterministic reverse teardown in `KiteEngineHostBoundaryTests`, and Shipping `.kiteshader` lookup parity via `verify_runtime_export.py --cases empty --configuration Release`.
-- [ ] **M24-C3.1 (`C24-00E`) — Decouple `RenderService.hpp`, Mutex Snapshot & RHI Debug Line Count:**
+- [x] **M24-C3.1 (`C24-00E`) — Decouple `RenderService.hpp`, Mutex Snapshot & RHI Debug Line Count:**
   - Forward-declare `RHISceneRenderer` in `RenderService.hpp`, add `m_DiagnosticsMutex` + `m_PublishedMainDiagnostics`, and wire `RHISceneRenderer::GetPhysicsDebugLineCount()`.
-- [ ] **M24-C3.2 (`C24-00E`) — Monotonic `ProfilerFrameIndex`, Multi-View Isolation & `512` Query Budget:**
+- [x] **M24-C3.2 (`C24-00E`) — Monotonic `ProfilerFrameIndex`, Multi-View Isolation & `512` Query Budget:**
   - Propagate `ProfilerFrameIndex` (`Application` -> `EditorLayer` & `RuntimeLayer` -> `ViewRequest`), gate diagnostics & timestamp slots to `RenderViewKind::Main && !isSubCapture`, and raise `MaxGPUTimestampQueries` to **`512`**.
-- [ ] **M24-C3.3 (`C24-00E`) — `RHICommandCounters`, `IRenderGraphPassObserver`, Bypass Cleanup & Wave 2 Gate:**
+- [x] **M24-C3.3 (`C24-00E`) — `RHICommandCounters`, `IRenderGraphPassObserver`, Bypass Cleanup & Wave 2 Gate:**
   - Add `RHICommandCounters` in `RHICommandBuffer`, invoke `IRenderGraphPassObserver` strictly in `RenderGraph::BeginPass`/`EndRecording`, remove `HiZGenerationPass.cpp:372` & `VisibilityBufferScenePass.cpp:851,1092` bypasses (across all 84 `BeginPass` sites), and create `Tests/src/Test_RenderDiagnostics.cpp` (`KiteRenderDiagnosticsTests`).
   - **Wave 2 Gate:** Pass `KiteEngineHostBoundaryTests`, `KiteRenderDiagnosticsTests`, and `ArchitectureBoundaryChecks` in Debug & Release before starting Wave 3.
 

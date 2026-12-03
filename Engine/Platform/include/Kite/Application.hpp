@@ -48,6 +48,7 @@ namespace Kite {
         // Run the main game loop
         KITE_API bool Run(uint32_t frameLimit = 0);
         uint64_t GetCompletedFrameCount() const { return m_CompletedFrames; }
+        uint64_t GetProfilerFrameIndex() const { return m_ProfilerFrameIndex; }
 
         // Request graceful shutdown
         KITE_API void Close();
@@ -92,6 +93,7 @@ namespace Kite {
 
         bool m_Running = true;
         uint64_t m_CompletedFrames = 0;
+        uint64_t m_ProfilerFrameIndex = 0;
         f32 m_LastFrameTime = 0.0f;
 
         static Application* s_Instance;

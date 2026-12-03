@@ -556,6 +556,7 @@ namespace Kite {
             dispatch.IsGameplayView = true;
             dispatch.TransformsCurrent = true;
             dispatch.DeltaTime = ts.GetSeconds();
+            dispatch.ProfilerFrameIndex = Application::Get().GetProfilerFrameIndex();
             if (m_FixedStepDelta > 0.0f) dispatch.DeltaTime = m_FixedStepDelta;
             dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
             dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);

@@ -348,7 +348,8 @@ namespace Kite::Passes {
                                           std::span<RHITexture* const> levels,
                                           HiZReductionMode mode,
                                           std::string_view passPrefix,
-                                          uint32_t& dispatchCount) {
+                                          uint32_t& dispatchCount,
+                                          PassRecorder* recorder) {
         const uint32_t levelCount = static_cast<uint32_t>(levels.size());
         if (!IsInitialized() || !depthSource || !depthSource->IsValid() ||
             levelCount == 0 || levelCount > RHIViewTargets::MaxHiZLevels) {
@@ -369,7 +370,11 @@ namespace Kite::Passes {
         }
 
         for (uint32_t level = 0; level < levelCount; ++level) {
-            if (!graph.BeginPass(std::string(passPrefix) + std::to_string(level), commands)) return false;
+            const std::string levelPassName = std::string(passPrefix) + std::to_string(level);
+            const bool begun = recorder
+                ? recorder->BeginPass(levelPassName)
+                : graph.BeginPass(levelPassName, commands);
+            if (!begun) return false;
             RHITexture* source = (level == 0u) ? depthSource : levels[level - 1u];
             RHITexture* destination = levels[level];
             if (!source || !destination || !source->IsValid() || !destination->IsValid()) return false;

@@ -63,3 +63,22 @@ if(KITE_BUILD_SHARED_ENGINE)
     )
     set_tests_properties(KiteEngineHostBoundaryTests PROPERTIES LABELS "boundary;cpu" TIMEOUT 120)
 endif()
+
+add_executable(KiteRenderDiagnosticsTests
+    src/Test_RenderDiagnostics.cpp
+)
+target_link_libraries(KiteRenderDiagnosticsTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteRenderDiagnosticsTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteRenderDiagnosticsTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteRenderDiagnosticsTests
+    COMMAND KiteRenderDiagnosticsTests
+)
+set_tests_properties(KiteRenderDiagnosticsTests PROPERTIES LABELS "diagnostics;cpu" TIMEOUT 120)

@@ -848,7 +848,7 @@ namespace Kite::Passes {
         for (uint32_t c = 0u; c < 3u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
-            if (!context.Graph->BeginPass(passName, *context.Commands)) {
+            if (!m_Recorder.BeginPass(passName)) {
                 return RenderPassResult::Failed("VisBufferPhase1Cull: BeginPass failed: " + context.Graph->GetError());
             }
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
@@ -1023,11 +1023,12 @@ namespace Kite::Passes {
         }
         auto& b = *m_Owner->m_Binding;
         auto& viewRes = *m_Owner->m_ActiveViewRes;
+        m_Recorder.SetContext(&context);
         uint32_t localDispatch = 0u;
         uint32_t& dispRef = b.FrameState ? b.FrameState->DispatchCount : localDispatch;
         if (!m_Owner->m_Cullers[m_Owner->m_HiZBuilderIdx].RecordCurrentMaxHiZ(
                 *context.Commands, *context.Graph, b.DepthTextureWrapper,
-                viewRes.OcclusionHiZ, dispRef, "VisHiZMax")) {
+                viewRes.OcclusionHiZ, dispRef, "VisHiZMax", &m_Recorder)) {
             return RenderPassResult::Failed("VisBufferHiZMax: RecordCurrentMaxHiZ failed");
         }
         m_Owner->m_LastUsedTwoPhaseHiZ = m_Owner->m_HasEligibleDraws;
@@ -1089,7 +1090,7 @@ namespace Kite::Passes {
         for (uint32_t c = 0u; c < 3u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
-            if (!context.Graph->BeginPass(passName, *context.Commands)) {
+            if (!m_Recorder.BeginPass(passName)) {
                 return RenderPassResult::Failed("VisBufferPhase2Retest: BeginPass failed: " + context.Graph->GetError());
             }
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;

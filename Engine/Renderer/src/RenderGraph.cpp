@@ -10,11 +10,19 @@ namespace Kite {
     void RenderGraph::Reset() {
         EndRecording();
         m_BackendPolicy = nullptr;
+        m_PassObserver = nullptr;
+        m_ActiveCommands = nullptr;
+        m_PassOpen = false;
         m_Textures.clear(); m_Passes.clear(); m_Error.clear();
         m_NextPass = m_ActivePass = 0;
         m_Compiled = m_Sealed = false;
     }
     void RenderGraph::EndRecording() {
+        if (m_PassOpen && m_PassObserver && m_ActiveCommands && m_ActivePass < m_Passes.size()) {
+            m_PassObserver->OnPassEnd(m_Passes[m_ActivePass].Name, *m_ActiveCommands);
+        }
+        m_PassOpen = false;
+        m_ActiveCommands = nullptr;
         if (m_Commands && !IsComplete()) Fail("Incomplete graph recording cannot become executable");
         if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
         m_Commands = nullptr;
@@ -264,6 +272,10 @@ namespace Kite {
     bool RenderGraph::BeginPass(std::string_view name, RHI::RHICommandBuffer& commands) {
         if (!m_Compiled || m_NextPass >= m_Passes.size() || m_Passes[m_NextPass].Name != name)
             return Fail("Pass recording differs from compiled order: " + std::string(name));
+        if (m_PassOpen && m_PassObserver && m_ActiveCommands && m_ActivePass < m_Passes.size()) {
+            m_PassObserver->OnPassEnd(m_Passes[m_ActivePass].Name, *m_ActiveCommands);
+        }
+        m_PassOpen = false;
         const auto commandLease = commands.AcquireLease();
         if (m_CommandLease && m_CommandLease.GetHandle() != commandLease.GetHandle())
             return Fail(std::string(name) + ": graph recording cannot switch command generations");
@@ -325,6 +337,11 @@ namespace Kite {
                 return Fail(std::string(name) + ": pre-pass barrier recording failed");
         }
         ++m_NextPass;
+        m_ActiveCommands = &commands;
+        m_PassOpen = true;
+        if (m_PassObserver) {
+            m_PassObserver->OnPassBegin(m_Passes[m_ActivePass].Name, commands);
+        }
         return true;
     }
 

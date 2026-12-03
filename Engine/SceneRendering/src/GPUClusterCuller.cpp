@@ -948,11 +948,12 @@ namespace Kite {
                                                RHI::RHITexture* phase1Depth,
                                                ConservativeHiZPyramid& pyramid,
                                                uint32_t& dispatchCount,
-                                               std::string_view passPrefix) {
+                                               std::string_view passPrefix,
+                                               Passes::PassRecorder* recorder) {
         if (!m_HiZPass || !m_HiZPass->IsInitialized() || !phase1Depth || !pyramid.IsValid()) return false;
         const auto ptrs = pyramid.GetCurrentLevelPtrs();
         return m_HiZPass->RecordPyramid(commands, graph, phase1Depth, ptrs,
-                                        Passes::HiZReductionMode::MaxFarthest, passPrefix, dispatchCount);
+                                        Passes::HiZReductionMode::MaxFarthest, passPrefix, dispatchCount, recorder);
     }
 
     bool GPUClusterCuller::RecordMinHiZ(RHI::RHICommandBuffer& commands,
@@ -960,10 +961,11 @@ namespace Kite {
                                         RHI::RHITexture* depthSource,
                                         std::span<RHI::RHITexture* const> levels,
                                         uint32_t& dispatchCount,
-                                        std::string_view passPrefix) {
+                                        std::string_view passPrefix,
+                                        Passes::PassRecorder* recorder) {
         if (!m_HiZPass || !m_HiZPass->IsInitialized() || !depthSource || levels.empty()) return false;
         return m_HiZPass->RecordPyramid(commands, graph, depthSource, levels,
-                                        Passes::HiZReductionMode::MinNearest, passPrefix, dispatchCount);
+                                        Passes::HiZReductionMode::MinNearest, passPrefix, dispatchCount, recorder);
     }
 
     bool GPUClusterCuller::BindPhase2LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot) const {

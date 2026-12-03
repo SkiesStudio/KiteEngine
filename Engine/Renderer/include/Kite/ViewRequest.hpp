@@ -90,6 +90,7 @@ namespace Kite {
         bool CameraCut = false; // Set on the first request after a discontinuous camera change.
         bool TransformsCurrent = false; // Caller already ran Scene::UpdateWorldTransforms for this tick.
         float DeltaTime = 1.0f / 60.0f; // Real frame delta time in seconds for frame-rate invariant post passes.
+        uint64_t ProfilerFrameIndex = 0;
         std::optional<RenderWorld::SceneIdentity> ReflectionCaptureSource;
     };
 
@@ -104,6 +105,7 @@ namespace Kite {
         glm::vec4 ViewportRect{ 0.0f, 0.0f, 1.0f, 1.0f };
         ViewClearMode ClearMode = ViewClearMode::ClearColorAndDepth;
         uint64_t ViewInstanceKey = 0;
+        uint64_t ProfilerFrameIndex = 0;
         std::string SkipTargetTextureId;
     };
 

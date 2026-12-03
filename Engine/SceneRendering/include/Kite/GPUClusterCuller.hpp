@@ -28,6 +28,7 @@ namespace Kite {
     namespace Passes {
         enum class HiZReductionMode : uint8_t;
         class HiZGenerationPass;
+        class PassRecorder;
     }
 
     inline constexpr uint32_t kGPUClusterCullEnableFrustum     = 1u << 0;
@@ -224,14 +225,16 @@ namespace Kite {
                                  RHI::RHITexture* phase1Depth,
                                  ConservativeHiZPyramid& pyramid,
                                  uint32_t& dispatchCount,
-                                 std::string_view passPrefix = "HiZMax");
+                                 std::string_view passPrefix = "HiZMax",
+                                 Passes::PassRecorder* recorder = nullptr);
 
         bool RecordMinHiZ(RHI::RHICommandBuffer& commands,
                           RenderGraph& graph,
                           RHI::RHITexture* depthSource,
                           std::span<RHI::RHITexture* const> levels,
                           uint32_t& dispatchCount,
-                          std::string_view passPrefix = "HiZMin");
+                          std::string_view passPrefix = "HiZMin",
+                          Passes::PassRecorder* recorder = nullptr);
 
         bool RecordPhase2Retest(RHI::RHICommandBuffer& commands);
         bool BindPhase2LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;

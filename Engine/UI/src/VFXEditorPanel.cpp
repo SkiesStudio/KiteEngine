@@ -9,6 +9,7 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
 #include <Kite/RenderService.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RHI/RHIDevice.hpp>

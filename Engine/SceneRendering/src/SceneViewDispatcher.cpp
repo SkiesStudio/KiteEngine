@@ -93,6 +93,7 @@ namespace Kite {
         mainReq.CameraCut = params.ForceMainCameraCut || (!params.MainCameraOverride && directorCut);
         mainReq.TransformsCurrent = params.TransformsCurrent;
         mainReq.DeltaTime = params.DeltaTime;
+        mainReq.ProfilerFrameIndex = params.ProfilerFrameIndex;
 
         mainResult = renderService.RenderView(scene, mainReq);
         if (!mainResult.Success) {

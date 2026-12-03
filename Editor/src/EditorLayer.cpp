@@ -1891,6 +1891,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     dispatch.IsGameplayView = (m_SceneState == SceneState::Play);
     dispatch.TransformsCurrent = true;
     dispatch.DeltaTime = ts.GetSeconds();
+    dispatch.ProfilerFrameIndex = Kite::Application::Get().GetProfilerFrameIndex();
     dispatch.MainCameraOverride = usingPilotOverride
         ? &pilotOverrideCamera
         : (usingEditorCamera ? &m_CameraController->GetCamera() : nullptr);

@@ -237,6 +237,7 @@ namespace Kite {
             DiagnosticValidity Validity = DiagnosticValidity::Unknown;
         };
         struct GPUTimingFrame {
+            uint64_t ProfilerFrameIndex = 0;
             RHI::RHICompletionToken Completion;
             double Milliseconds = 0.0;
             DiagnosticValidity Validity = DiagnosticValidity::Unknown;
@@ -513,6 +514,7 @@ namespace Kite {
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
+        uint32_t GetPhysicsDebugLineCount() const;
 
         // GPU Integer Object ID Picker
         RHIObjectPicker* GetObjectPicker() const { return m_ObjectPicker.get(); }
@@ -556,7 +558,7 @@ namespace Kite {
         }
 
         void ConsumeReadyGPUTimestamps();
-        void BeginGPUTimestampFrame();
+        void BeginGPUTimestampFrame(uint64_t profilerFrameIndex = 0);
         void BeginGPUTimestampPass(std::string_view name);
         void EndGPUTimestampPass();
 
@@ -565,7 +567,7 @@ namespace Kite {
         RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
 
         static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Count) - 1;
-        static constexpr uint32_t MaxGPUTimestampQueries = 128;
+        static constexpr uint32_t MaxGPUTimestampQueries = 512;
 
         RHI::RHIDevice* m_Device = nullptr;
         const RenderViewOverrides* m_ActiveViewOverrides = nullptr;
@@ -645,6 +647,7 @@ namespace Kite {
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;
             RHI::RHIBuffer Readback;
+            uint64_t ProfilerFrameIndex = 0;
             RHI::RHICompletionToken Completion;
             ViewContext* Context = nullptr;
             std::vector<std::string> PassNames;

@@ -21,6 +21,7 @@ namespace Kite::RHI {
         , m_IsRecording(other.m_IsRecording)
         , m_IsExecutable(other.m_IsExecutable)
         , m_NeedsRecreation(other.m_NeedsRecreation)
+        , m_Counters(other.m_Counters)
     {
         other.m_CommandBuffer = nullptr;
         other.m_CommandAllocator = nullptr;
@@ -28,6 +29,7 @@ namespace Kite::RHI {
         other.m_IsRecording = false;
         other.m_IsExecutable = false;
         other.m_NeedsRecreation = false;
+        other.m_Counters = {};
     }
 
     RHICommandBuffer& RHICommandBuffer::operator=(RHICommandBuffer&& other) noexcept {
@@ -40,6 +42,7 @@ namespace Kite::RHI {
             m_IsRecording = other.m_IsRecording;
             m_IsExecutable = other.m_IsExecutable;
             m_NeedsRecreation = other.m_NeedsRecreation;
+            m_Counters = other.m_Counters;
 
             other.m_CommandBuffer = nullptr;
             other.m_CommandAllocator = nullptr;
@@ -47,6 +50,7 @@ namespace Kite::RHI {
             other.m_IsRecording = false;
             other.m_IsExecutable = false;
             other.m_NeedsRecreation = false;
+            other.m_Counters = {};
         }
         return *this;
     }
@@ -110,12 +114,14 @@ namespace Kite::RHI {
         }
         m_CommandBuffer = nullptr; m_CommandAllocator = nullptr;
         m_OwnsAllocator = m_IsRecording = m_IsExecutable = m_NeedsRecreation = false;
+        m_Counters = {};
     }
 
     bool RHICommandBuffer::Begin(nri::DescriptorPool* descriptorPool) {
         if (!IsValid() || m_IsRecording || !RHIDevice::Get().CanSubmit()) return false;
         if (!RHIDevice::Get().GetResources().BeginRecording(m_CommandBuffer)) return false;
         m_IsExecutable = false;
+        m_Counters = {};
 
         auto& rhiDevice = RHIDevice::Get();
         const auto& core = rhiDevice.GetNRICore();
@@ -465,6 +471,11 @@ namespace Kite::RHI {
     void RHICommandBuffer::Draw(const nri::DrawDesc& drawDesc) {
         if (!CanRecord()) return;
         RHIDevice::Get().GetNRICore().CmdDraw(*m_CommandBuffer, drawDesc);
+        ++m_Counters.DrawCalls;
+        const uint64_t instances = drawDesc.instanceNum > 0u ? static_cast<uint64_t>(drawDesc.instanceNum) : 1ull;
+        const uint64_t primitives = static_cast<uint64_t>(drawDesc.vertexNum / 3u) * instances;
+        m_Counters.TrianglesSubmitted += primitives;
+        m_Counters.PrimitivesSubmitted += primitives;
     }
 
     void RHICommandBuffer::Draw(uint32_t vertexNum, uint32_t instanceNum, uint32_t baseVertex, uint32_t baseInstance) {
@@ -479,6 +490,11 @@ namespace Kite::RHI {
     void RHICommandBuffer::DrawIndexed(const nri::DrawIndexedDesc& drawIndexedDesc) {
         if (!CanRecord()) return;
         RHIDevice::Get().GetNRICore().CmdDrawIndexed(*m_CommandBuffer, drawIndexedDesc);
+        ++m_Counters.DrawCalls;
+        const uint64_t instances = drawIndexedDesc.instanceNum > 0u ? static_cast<uint64_t>(drawIndexedDesc.instanceNum) : 1ull;
+        const uint64_t primitives = static_cast<uint64_t>(drawIndexedDesc.indexNum / 3u) * instances;
+        m_Counters.TrianglesSubmitted += primitives;
+        m_Counters.PrimitivesSubmitted += primitives;
     }
 
     void RHICommandBuffer::DrawIndexed(uint32_t indexNum, uint32_t instanceNum, uint32_t baseIndex, int32_t baseVertex, uint32_t baseInstance) {
@@ -494,6 +510,7 @@ namespace Kite::RHI {
     void RHICommandBuffer::Dispatch(const nri::DispatchDesc& dispatchDesc) {
         if (!CanRecord()) return;
         RHIDevice::Get().GetNRICore().CmdDispatch(*m_CommandBuffer, dispatchDesc);
+        ++m_Counters.Dispatches;
     }
 
     void RHICommandBuffer::Dispatch(uint32_t x, uint32_t y, uint32_t z) {
@@ -514,6 +531,8 @@ namespace Kite::RHI {
         const auto& core = rhiDevice.GetNRICore();
         if (core.CmdDrawIndirect) {
             core.CmdDrawIndirect(*m_CommandBuffer, buffer, offset, drawNum, stride, countBuffer, countBufferOffset);
+            ++m_Counters.DrawCalls;
+            ++m_Counters.IndirectDrawCalls;
         }
     }
 
@@ -537,6 +556,8 @@ namespace Kite::RHI {
         const auto& core = rhiDevice.GetNRICore();
         if (core.CmdDrawIndexedIndirect) {
             core.CmdDrawIndexedIndirect(*m_CommandBuffer, buffer, offset, drawNum, stride, countBuffer, countBufferOffset);
+            ++m_Counters.DrawCalls;
+            ++m_Counters.IndirectDrawCalls;
         }
     }
 
@@ -559,6 +580,7 @@ namespace Kite::RHI {
         const auto& core = rhiDevice.GetNRICore();
         if (core.CmdDispatchIndirect) {
             core.CmdDispatchIndirect(*m_CommandBuffer, buffer, offset);
+            ++m_Counters.Dispatches;
         }
     }
 
@@ -585,6 +607,7 @@ namespace Kite::RHI {
         if (static_cast<uint64_t>(x) * y > maxGroups / z) return false;
 
         device.GetNRIMeshShader().CmdDrawMeshTasks(*m_CommandBuffer, { x, y, z });
+        ++m_Counters.DrawCalls;
         return true;
     }
 
@@ -650,6 +673,8 @@ namespace Kite::RHI {
         if (!core.CmdDrawIndirect) return false;
         core.CmdDrawIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
                              countBuffer ? countBuffer->GetNative() : nullptr, countOffset);
+        ++m_Counters.DrawCalls;
+        ++m_Counters.IndirectDrawCalls;
         return true;
     }
 
@@ -665,6 +690,8 @@ namespace Kite::RHI {
         if (!core.CmdDrawIndexedIndirect) return false;
         core.CmdDrawIndexedIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
                                     countBuffer ? countBuffer->GetNative() : nullptr, countOffset);
+        ++m_Counters.DrawCalls;
+        ++m_Counters.IndirectDrawCalls;
         return true;
     }
 
@@ -681,6 +708,8 @@ namespace Kite::RHI {
         const auto& meshShader = rhiDevice.GetNRIMeshShader();
         meshShader.CmdDrawMeshTasksIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
                                             countBuffer ? countBuffer->GetNative() : nullptr, countOffset);
+        ++m_Counters.DrawCalls;
+        ++m_Counters.IndirectDrawCalls;
         return true;
     }
 
@@ -698,6 +727,7 @@ namespace Kite::RHI {
         const auto& core = rhiDevice.GetNRICore();
         if (!core.CmdDispatchIndirect) return false;
         core.CmdDispatchIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset);
+        ++m_Counters.Dispatches;
         return true;
     }
 

@@ -35,6 +35,7 @@ namespace Kite {
         bool ForceMainCameraCut = false;
         const std::vector<RenderDebugLine>* MainExtraDebugLines = nullptr;
         bool RenderTargetTexturesOnlyWhenActive = false;
+        uint64_t ProfilerFrameIndex = 0;
     };
 
     /**

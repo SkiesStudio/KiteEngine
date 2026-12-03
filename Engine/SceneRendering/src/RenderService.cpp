@@ -1,4 +1,5 @@
 #include <Kite/RenderService.hpp>
+#include <Kite/RHISceneRenderer.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include "Passes/SubsurfaceScatteringPass.hpp"
@@ -109,6 +110,10 @@ namespace Kite {
         m_RHIRenderer.reset();
         m_LastRenderResult = {};
         m_LastBudgetReport = {};
+        {
+            std::lock_guard<std::mutex> diagLock(m_DiagnosticsMutex);
+            m_PublishedMainDiagnostics = {};
+        }
         m_Initialized.store(false, std::memory_order_release); m_Epoch = 0;
         {
             std::lock_guard lock(m_OwnerMutex);
@@ -253,6 +258,7 @@ namespace Kite {
         overrides.ViewportRect = request.ViewportRect;
         overrides.ClearMode = request.ClearMode;
         overrides.ViewInstanceKey = request.ViewInstanceKey;
+        overrides.ProfilerFrameIndex = request.ProfilerFrameIndex;
         overrides.SkipTargetTextureId = !request.SkipTargetTextureId.empty()
             ? RuntimeRenderTargetRegistry::NormalizeTargetId(request.SkipTargetTextureId)
             : sourceWorld.SkipTargetTextureId;
@@ -417,6 +423,11 @@ namespace Kite {
                 const auto& diagnostic=m_RHIRenderer->GetCascadedShadows().GetDiagnostic();
                 return finish(fail(diagnostic.empty()?"View preparation, recording or submission failed":diagnostic));
             }
+            if (request.Kind == RenderViewKind::Main) {
+                RenderFrameDiagnostics snapshot = m_RHIRenderer->GetDiagnostics().GetFrame();
+                std::lock_guard<std::mutex> diagLock(m_DiagnosticsMutex);
+                m_PublishedMainDiagnostics = std::move(snapshot);
+            }
             const auto& effectiveRoute = m_RHIRenderer->GetLastEffectiveViewRoute();
             result.Success = true; result.CompletionToken = m_RHIRenderer->GetLastCompletion();
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
@@ -506,15 +517,15 @@ namespace Kite {
     }
 
     RenderFrameDiagnostics RenderService::GetLastFrameDiagnostics() const {
-        if (!m_LastRenderResult.Success) return {};
-        return m_RHIRenderer ? m_RHIRenderer->GetDiagnostics().GetFrame() : RenderFrameDiagnostics{};
+        std::lock_guard<std::mutex> diagLock(m_DiagnosticsMutex);
+        return m_PublishedMainDiagnostics;
     }
 
     void RenderService::SetViewportSize(uint32_t, uint32_t) {
     }
 
     uint32_t RenderService::GetPhysicsDebugLineCount() const {
-        return 0;
+        return m_RHIRenderer ? m_RHIRenderer->GetPhysicsDebugLineCount() : 0u;
     }
 
     bool RenderService::CanPickEntity() const {

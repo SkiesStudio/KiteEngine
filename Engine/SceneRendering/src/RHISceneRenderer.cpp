@@ -1047,6 +1047,12 @@ namespace Kite {
             m_LastDecalDispatchWidth, m_LastDecalDispatchHeight, outTileCounts, outTileIndices, outTelemetry);
     }
 
+    uint32_t RHISceneRenderer::GetPhysicsDebugLineCount() const {
+        static_assert(MaxGPUTimestampQueries == 512,
+                      "M24-C3.2: MaxGPUTimestampQueries must be 512 (255 pass pairs per frame slot)");
+        return m_PhysicsDebugRenderer ? (m_PhysicsDebugRenderer->GetPreparedVertexCount() / 2u) : 0u;
+    }
+
     const RHI::RHITexture* RHISceneRenderer::GetLastOpaqueSceneNormalTexture() const {
         return m_LastOpaqueSceneNormal;
     }
@@ -1075,6 +1081,7 @@ namespace Kite {
         for (auto& slot : m_GPUTimestampSlots) {
             if (!slot.Pending || m_Device->GetResources().IsInUse(slot.Readback.AcquireLease())) continue;
             GPUTimingFrame result;
+            result.ProfilerFrameIndex = slot.ProfilerFrameIndex;
             result.Completion = slot.Completion;
             result.Passes.reserve(slot.PassNames.size());
             const auto frequency = m_Device->GetCapabilities().TimestampFrequencyHz;
@@ -1110,6 +1117,7 @@ namespace Kite {
                 hasNewResult = true;
             }
             slot.Pending = false;
+            slot.ProfilerFrameIndex = 0;
             slot.Completion = {};
             slot.Context = nullptr;
             slot.QueryCount = 0;
@@ -1121,13 +1129,14 @@ namespace Kite {
         }
     }
 
-    void RHISceneRenderer::BeginGPUTimestampFrame() {
+    void RHISceneRenderer::BeginGPUTimestampFrame(uint64_t profilerFrameIndex) {
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
         m_ActivePassEndQuery = UINT32_MAX;
         for (size_t attempt = 0; attempt < m_GPUTimestampSlots.size(); ++attempt) {
             const auto index = (m_NextGPUTimestampSlot + attempt) % m_GPUTimestampSlots.size();
             auto& slot = m_GPUTimestampSlots[index];
             if (slot.Pending || !slot.Pool || !slot.Readback.IsValid()) continue;
+            slot.ProfilerFrameIndex = profilerFrameIndex;
             slot.PassNames.clear();
             slot.QueryCount = 2;
             m_Device->GetNRICore().ResetQueries(*slot.Pool, 0, MaxGPUTimestampQueries);
@@ -1587,7 +1596,11 @@ namespace Kite {
             KITE_CORE_ERROR("View frame acquisition failed");
             return;
         }
-        if (!isSubCapture) {
+        const uint64_t profilerFrameIndex = (overrides && overrides->ProfilerFrameIndex != 0)
+            ? overrides->ProfilerFrameIndex
+            : viewCtx.GetFrameIndex();
+        viewCtx.Diagnostics().SetFrameIndex(profilerFrameIndex);
+        if (!isSubCapture && viewKind == RenderViewKind::Main) {
             ConsumeReadyGPUTimestamps();
         }
         for (const auto& fallback : backendPolicy.CollectFallbacks(requestedSettings)) {
@@ -1631,8 +1644,8 @@ namespace Kite {
             }
         } rollback{*this, *m_CaptureCoordinator, viewCtx};
 
-        if (!isSubCapture) {
-            BeginGPUTimestampFrame();
+        if (!isSubCapture && viewKind == RenderViewKind::Main) {
+            BeginGPUTimestampFrame(profilerFrameIndex);
         } else {
             m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
             m_ActivePassEndQuery = UINT32_MAX;
