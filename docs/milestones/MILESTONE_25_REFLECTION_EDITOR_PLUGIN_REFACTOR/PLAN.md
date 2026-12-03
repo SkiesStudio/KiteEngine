@@ -72,15 +72,15 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C25-01` | Level-0 `PropertyReflection.hpp` (`TypeDescriptor`, `PropertyMeta`, `KITE_API ReflectionRegistry`) atop `ComponentPropertyTree` | `M25-A0.1`, `M25-A0.2`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests`, `ArchitectureBoundaryChecks` | Pending |
-| `C25-02` | Level-0 `ReflectedComponentCodec<T>` + Tier 1/2/3 migration of L0 `ComponentCodec.cpp` & L3 `SceneComponentCodecs.cpp` | `M25-A0.2`..`M25-A0.4`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests` | Pending |
-| `C25-03` | Reflection-driven `PrefabComposer::IsEntityRefProperty()` (`EntityRef` lookup) & `SceneTransactionHistory` parity | `M25-A0.4`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests` | Pending |
-| `C25-04` | `InspectorDrawContext` + `ReflectedPropertyDrawer` + `ComponentInspectorRegistry` shrinking `EntityInspector.cpp` (`4,538` -> `< 1,000` lines) | `M25-B1.1`, `M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Pending |
-| `C25-05` | Pure-mechanical decomposition of `EditorLayer.cpp` (`6,805` -> `< 1,200` lines) into `Editor/src/Services/*` | `M25-B1.2`, `M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Pending |
-| `C25-06` | Pure-mechanical decomposition (`<= 1,200` lines/TU) of `AnimationStudioPanel` (`6,756`), `VFXEditorPanel` (`3,006`), `MaterialGraphStudioPanel` (`2,488`), `CaptureCoordinator` (`3,817`) | `M25-B2.1`..`M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Pending |
-| `C25-07` | SoA dense type-bucketed `PluginServices` + dirty-flagged cached bucket order (`0` allocs / `0` sorts, $O(k)$ `Destroy`) | `M25-C1.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests` | Pending |
-| `C25-08` | `StructSize`-tiered Batch C-ABI (`UpdateBatch`, `BatchGetTransforms`, `BatchSetTransforms`, `BatchGetLinearVelocities`, `SubmitDebugLines`) + `kComponentTypeV1Size` fallback | `M25-C1.2`, `M25-C2.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests`, `verify_runtime_export.py` | Pending |
-| `C25-09` | Migrate `Spline`, `Terrain`, `Vehicle` onto Batch C-ABI (`0` steady-state allocs, `>= 3.0x` at `N=5,000`, Shipping parity) | `M25-C2.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests`, `verify_runtime_export.py` | Pending |
+| `C25-01` | Level-0 `PropertyReflection.hpp` (`TypeDescriptor`, `PropertyMeta`, `KITE_API ReflectionRegistry`) atop `ComponentPropertyTree` | `M25-A0.1`, `M25-A0.2`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests`, `ArchitectureBoundaryChecks` | Verified |
+| `C25-02` | Level-0 `ReflectedComponentCodec<T>` + Tier 1/2/3 migration of L0 `ComponentCodec.cpp` & L3 `SceneComponentCodecs.cpp` | `M25-A0.2`..`M25-A0.4`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests` | Verified |
+| `C25-03` | Reflection-driven `PrefabComposer::IsEntityRefProperty()` (`EntityRef` lookup) & `SceneTransactionHistory` parity | `M25-A0.4`, `M25-A1.1` | §4.1 | `ReflectionAndSerializationTests` | Verified |
+| `C25-04` | `InspectorDrawContext` + `ReflectedPropertyDrawer` + `ComponentInspectorRegistry` shrinking `EntityInspector.cpp` (`4,538` -> `< 1,000` lines) | `M25-B1.1`, `M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Verified |
+| `C25-05` | Pure-mechanical decomposition of `EditorLayer.cpp` (`6,805` -> `< 1,200` lines) into `Editor/src/Services/*` | `M25-B1.2`, `M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Verified |
+| `C25-06` | Pure-mechanical decomposition (`<= 1,200` lines/TU) of `AnimationStudioPanel` (`6,756`), `VFXEditorPanel` (`3,006`), `MaterialGraphStudioPanel` (`2,488`), `CaptureCoordinator` (`3,817`) | `M25-B2.1`..`M25-B2.4` | §4.2 | `KiteEditor` build & smoke, `ArchitectureBoundaryChecks` | Verified |
+| `C25-07` | SoA dense type-bucketed `PluginServices` + dirty-flagged cached bucket order (`0` allocs / `0` sorts, $O(k)$ `Destroy`) | `M25-C1.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests` | Verified |
+| `C25-08` | `StructSize`-tiered Batch C-ABI (`UpdateBatch`, `BatchGetTransforms`, `BatchSetTransforms`, `BatchGetLinearVelocities`, `SubmitDebugLines`) + `kComponentTypeV1Size` fallback | `M25-C1.2`, `M25-C2.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests`, `verify_runtime_export.py` | Verified |
+| `C25-09` | Migrate `Spline`, `Terrain`, `Vehicle` onto Batch C-ABI (`0` steady-state allocs, `>= 3.0x` at `N=5,000`, Shipping parity) | `M25-C2.1`, `M25-C2.2` | §4.3 | `PluginBatchPerformanceTests`, `verify_runtime_export.py` | Verified |
 
 ---
 

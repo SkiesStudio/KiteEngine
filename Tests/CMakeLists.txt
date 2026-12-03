@@ -131,3 +131,30 @@ add_test(
     COMMAND KiteReflectionAndSerializationTests
 )
 set_tests_properties(ReflectionAndSerializationTests PROPERTIES LABELS "reflection;serialization;cpu" TIMEOUT 120)
+
+add_executable(KitePluginBatchTests
+    src/Test_PluginBatchPerformance.cpp
+)
+target_link_libraries(KitePluginBatchTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KitePluginBatchTests)
+    add_custom_command(TARGET KitePluginBatchTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KitePluginBatchTests>"
+        VERBATIM
+    )
+endif()
+if(MSVC)
+    target_compile_options(KitePluginBatchTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME PluginBatchPerformanceTests
+    COMMAND KitePluginBatchTests
+)
+set_tests_properties(PluginBatchPerformanceTests PROPERTIES LABELS "plugins;performance;cpu" TIMEOUT 180)
