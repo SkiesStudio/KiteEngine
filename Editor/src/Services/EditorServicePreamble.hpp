@@ -1,0 +1,72 @@
+#pragma once
+
+#include <Kite/RenderService.hpp>
+#include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include "EditorLayer.hpp"
+#include "RuntimeBuildConfig.hpp"
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/RectTransformGizmo.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+
+#ifdef _WIN32
+    #ifndef NOMINMAX
+    #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <shellapi.h>
+#endif
+
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <functional>

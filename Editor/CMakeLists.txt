@@ -1,6 +1,16 @@
 add_executable(KiteEditor
     src/Main.cpp
     src/EditorLayer.cpp
+    src/Services/EditorSession.cpp
+    src/Services/EditorModals.cpp
+    src/Services/PlayModeController.cpp
+    src/Services/EditorShortcuts.cpp
+    src/Services/EditorMenuBar.cpp
+    src/Services/SelectionService.cpp
+    src/Services/ViewportController.cpp
+    src/Services/ViewportSceneWindow.cpp
+    src/Services/ViewportGizmos.cpp
+    src/Services/EditorWorkspaceTabs.cpp
     src/EditorPreferences.cpp
     src/VisualCapture.cpp
     src/RuntimeBuild.cpp

@@ -139,6 +139,11 @@ public:
     bool Is2DViewMode() const;
 
 private:
+    void HandleEditorShortcuts(Kite::Timestep ts);
+    void TickPlayMode(Kite::Timestep ts);
+    void UpdateSceneViewportRender(Kite::Timestep ts);
+    void RenderMainMenuBar();
+    void RenderSceneViewportWindow();
     void ResetSimulation();
     void RenderToolbar(float yPos);
     void RenderWorkspaceTabBar(float yPos, float height);
