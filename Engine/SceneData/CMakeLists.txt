@@ -2,6 +2,7 @@ add_library(KiteSceneData OBJECT
     src/SceneData.cpp
     src/SceneExtension.cpp
     src/ExtensionDocument.cpp
+    src/PropertyReflection.cpp
     src/ComponentCodec.cpp
     src/SceneComponentCodec.cpp
     src/Entity.cpp

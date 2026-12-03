@@ -6,6 +6,7 @@
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/ComponentCodec.hpp>
+#include <Kite/PropertyReflection.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/AnimationResources.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
@@ -116,13 +117,15 @@ namespace Kite {
             { "Log" });
 #endif
 
+        ReflectionRegistry::RegisterSubsystem();
+
         RegisterIfMissing("ComponentCodecRegistry",
             []() -> bool {
                 (void)ComponentCodecRegistry::Get();
                 return true;
             },
             []() {},
-            { "Log" });
+            { "Log", "ReflectionRegistry" });
 
         RegisterIfMissing("RHIShaderLibrary",
             []() -> bool {
