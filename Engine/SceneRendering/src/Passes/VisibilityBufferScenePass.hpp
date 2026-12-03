@@ -290,6 +290,8 @@ namespace Kite::Passes {
         bool WasLastTwoPhaseHiZUsed() const { return m_LastUsedTwoPhaseHiZ; }
         uint32_t GetLastDAGCandidateCount() const { return m_LastDAGInputCount; }
         uint32_t GetLastActiveCullMask() const { return m_LastActiveCullMask; }
+        size_t GetCachedMaterialCount() const { return m_ActiveCachedMaterials; }
+        size_t GetCachedTextureCount() const { return m_TextureCache.size(); }
         const VisibilityBufferPass& GetPass() const { return m_Pass; }
 
         const RHI::RHITexture* GetLastVisBufferTexture() const { return m_LastVisBufferTex; }
@@ -299,10 +301,25 @@ namespace Kite::Passes {
         const RHI::RHITexture* GetLastCorrespondenceTexture() const { return m_LastCorrTex; }
 
     private:
+        struct CachedTextureEntry {
+            RHI::BindlessResourceHandle Handle{};
+            nri::Descriptor* SRV = nullptr;
+            uint64_t SlotAndGen = 0ull;
+            uint64_t LastUsedFrame = 0ull;
+        };
+
+        struct CachedMaterialEntry {
+            RHI::GPUBindlessMaterialRecord Record{};
+            RHI::BindlessResourceHandle Handle{};
+            uint64_t LastUsedFrame = 0ull;
+        };
+
         bool EnsureCullerInitialized(uint32_t cullIdx);
         VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
+        void ClearBindlessCaches(RHI::RHICompletionToken retirementToken, bool registryAlive);
+        void PruneBindlessCaches(RHI::RHIBindlessRegistry& reg, uint32_t reserveSlots);
 
         VisibilityBufferPass m_Pass;
         GPUClusterDAGSelector m_DAGSelector;
@@ -310,7 +327,12 @@ namespace Kite::Passes {
         std::unordered_map<uint64_t, ViewVisibilityResources> m_ViewResources;
         std::optional<VisibilityBufferSceneBinding> m_Binding;
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
-        std::vector<RHI::BindlessResourceHandle> m_FrameMaterialHandles;
+        std::unordered_map<const RHI::RHITexture*, CachedTextureEntry> m_TextureCache;
+        std::unordered_map<uint64_t, std::vector<CachedMaterialEntry>> m_MaterialCache;
+        std::vector<RHI::BindlessResourceHandle> m_PendingMaterialRetirements;
+        size_t m_ActiveCachedMaterials = 0u;
+        uint64_t m_BindlessInitGeneration = 0ull;
+        uint64_t m_CacheFrameCounter = 0ull;
         VisResolveDispatchInputs m_PreparedResolveInputs{};
         bool m_FramePrepared = false;
         bool m_HasEligibleDraws = false;

@@ -111,6 +111,7 @@ namespace Kite {
         glm::mat4 PrevWorldTransform{ 1.0f };
         bool HasMotionHistory = false;
         RenderMaterialData Material;
+        std::vector<RenderMaterialData> SubmeshMaterials;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         bool CastsShadows = true;
         bool Selected = false;

@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -155,25 +156,25 @@ namespace Kite {
 
     class RHISceneRenderer {
     public:
-        RHISceneRenderer();
-        ~RHISceneRenderer();
+        KITE_API RHISceneRenderer();
+        KITE_API ~RHISceneRenderer();
 
         RHISceneRenderer(const RHISceneRenderer&) = delete;
         RHISceneRenderer& operator=(const RHISceneRenderer&) = delete;
 
         // Initialize shader compilation, pipeline layouts, and graphics pipelines
-        bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get(), bool enablePhysicsDebug = true);
+        KITE_API bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get(), bool enablePhysicsDebug = true);
 
         // Release GPU pipelines, shaders, and command buffers
-        void Shutdown();
+        KITE_API void Shutdown();
 
         // Selectively reload passes and cached PSOs impacted by modified shaders
-        bool ReloadShaders(const std::vector<std::string>& modifiedShaders);
+        KITE_API bool ReloadShaders(const std::vector<std::string>& modifiedShaders);
 
         bool IsInitialized() const { return m_Initialized; }
 
         // Render entire 3D scene into offscreen RHITexture color & depth targets
-        void RenderScene(const std::shared_ptr<Scene>& scene,
+        KITE_API void RenderScene(const std::shared_ptr<Scene>& scene,
                          const PerspectiveCamera& camera,
                          RHI::RHITexture* colorTarget,
                          RHI::RHITexture* depthTarget = nullptr,
@@ -182,7 +183,7 @@ namespace Kite {
                          std::shared_ptr<RHI::RHIViewTargets> viewTargets = {});
 
         // Render entire 3D scene into specific render targets (Headless tests / custom FBO)
-        void RenderScene(const std::shared_ptr<Scene>& scene,
+        KITE_API void RenderScene(const std::shared_ptr<Scene>& scene,
                          const PerspectiveCamera& camera,
                          nri::Texture* colorTarget,
                          nri::Descriptor* colorRTV,
@@ -194,7 +195,7 @@ namespace Kite {
                          std::shared_ptr<RHI::RHIViewTargets> viewTargets = {});
 
         // Render an immutable RenderWorld snapshot into offscreen RHITexture targets
-        void RenderWorldView(const RenderWorld& world,
+        KITE_API void RenderWorldView(const RenderWorld& world,
                              const PerspectiveCamera& camera,
                              RHI::RHITexture* colorTarget,
                              RHI::RHITexture* depthTarget = nullptr,
@@ -207,7 +208,7 @@ namespace Kite {
                              const RenderViewOverrides* overrides = nullptr);
 
         // Render an immutable RenderWorld snapshot into specific native render targets
-        void RenderWorldView(const RenderWorld& world,
+        KITE_API void RenderWorldView(const RenderWorld& world,
                              const PerspectiveCamera& camera,
                              nri::Texture* colorTarget,
                              nri::Descriptor* colorRTV,
@@ -386,14 +387,14 @@ namespace Kite {
         const ClusterLightCuller* GetClusterLightCuller() const { return m_ClusterLightCuller.get(); }
         const EffectiveViewRouteDecision& GetLastEffectiveViewRoute() const { return m_LastEffectiveViewRoute; }
         const ReceiverSurfaceStats& GetLastReceiverSurfaceStats() const { return m_LastReceiverSurfaceStats; }
-        uint32_t GetLastCameraGPUIndirectBatchCount() const;
-        uint32_t GetLastCameraGPUIndirectCandidateCount() const;
-        bool WasLastVisibilityBinnedResolveUsed() const;
-        bool WasLastVisibilityTwoPhaseHiZUsed() const;
-        uint32_t GetLastVisibilityDAGCandidateCount() const;
-        bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
-        bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
-        const RHI::RHITexture* GetLastVisBufferTexture() const;
+        KITE_API uint32_t GetLastCameraGPUIndirectBatchCount() const;
+        KITE_API uint32_t GetLastCameraGPUIndirectCandidateCount() const;
+        KITE_API bool WasLastVisibilityBinnedResolveUsed() const;
+        KITE_API bool WasLastVisibilityTwoPhaseHiZUsed() const;
+        KITE_API uint32_t GetLastVisibilityDAGCandidateCount() const;
+        KITE_API bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
+        KITE_API bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
+        KITE_API const RHI::RHITexture* GetLastVisBufferTexture() const;
         const RHI::RHITexture* GetLastReceiverNormalTexture() const;
         const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
         const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;

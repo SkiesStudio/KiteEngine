@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
@@ -25,7 +26,8 @@ namespace Kite::RHI {
     inline constexpr uint32_t kBindlessMaxTextures2D        = 2048u;
     inline constexpr uint32_t kBindlessMaxTexturesCube      = 64u;
     inline constexpr uint32_t kBindlessMaxSamplers          = 16u;
-    inline constexpr uint32_t kBindlessDefaultMaxMaterials  = 1024u;
+    inline constexpr uint32_t kBindlessDefaultMaxMaterials  = 8192u;
+    inline constexpr uint32_t kBindlessMaxMaterials         = 16384u;
 
     enum class BindlessResourceDomain : uint8_t {
         Texture2D = 0,
@@ -83,6 +85,7 @@ namespace Kite::RHI {
         uint32_t ActiveTextures2D = 0u;
         uint32_t ActiveTexturesCube = 0u;
         uint32_t ActiveMaterials = 0u;
+        uint64_t MaterialHeapUploads = 0ull;
     };
 
     struct RHIBindlessDesc {
@@ -98,65 +101,66 @@ namespace Kite::RHI {
     // =========================================================================
     class RHIBindlessRegistry {
     public:
-        static RHIBindlessRegistry& Get();
+        KITE_API static RHIBindlessRegistry& Get();
 
         RHIBindlessRegistry() = default;
-        ~RHIBindlessRegistry();
+        KITE_API ~RHIBindlessRegistry();
 
         RHIBindlessRegistry(const RHIBindlessRegistry&) = delete;
         RHIBindlessRegistry& operator=(const RHIBindlessRegistry&) = delete;
 
-        static BindlessTierBudget EvaluateTierBudget(const RHIDeviceCapabilities& caps,
-                                                     uint32_t requestedTex2D = kBindlessMaxTextures2D,
-                                                     uint32_t requestedCube = kBindlessMaxTexturesCube,
-                                                     uint32_t requestedMaterials = kBindlessDefaultMaxMaterials,
-                                                     bool forceDowngradeToTier1 = false);
+        KITE_API static BindlessTierBudget EvaluateTierBudget(const RHIDeviceCapabilities& caps,
+                                                              uint32_t requestedTex2D = kBindlessMaxTextures2D,
+                                                              uint32_t requestedCube = kBindlessMaxTexturesCube,
+                                                              uint32_t requestedMaterials = kBindlessDefaultMaxMaterials,
+                                                              bool forceDowngradeToTier1 = false);
 
-        static void FillSpace9DescriptorRanges(const BindlessTierBudget& budget,
-                                               std::array<nri::DescriptorRangeDesc, 4>& outRanges,
-                                               nri::StageBits stageBits = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER);
+        KITE_API static void FillSpace9DescriptorRanges(const BindlessTierBudget& budget,
+                                                        std::array<nri::DescriptorRangeDesc, 4>& outRanges,
+                                                        nri::StageBits stageBits = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER);
 
         // Initialize bindless table with maximum texture capacity
-        bool Init(uint32_t maxTextures = kBindlessMaxTextures2D);
-        bool InitWithDesc(const RHIBindlessDesc& desc);
-        void Shutdown();
+        KITE_API bool Init(uint32_t maxTextures = kBindlessMaxTextures2D);
+        KITE_API bool InitWithDesc(const RHIBindlessDesc& desc);
+        KITE_API void Shutdown();
 
         bool IsInitialized() const { return m_Initialized && m_Pool.IsValid() && m_Layout.IsValid(); }
         uint32_t GetCapacity() const { return m_Capacity; }
-        uint32_t GetRegisteredCount() const;
+        KITE_API uint32_t GetRegisteredCount() const;
         const BindlessTierBudget& GetTierBudget() const { return m_Budget; }
         uint64_t GetInitGeneration() const { return m_InitGeneration; }
-        BindlessRegistryDiagnostics GetDiagnostics() const;
+        bool IsMaterialHeapDirty() const { return m_MaterialHeapDirty; }
+        KITE_API BindlessRegistryDiagnostics GetDiagnostics() const;
 
         static constexpr uint32_t MaxMaterialGraphTexturesForTier(uint32_t tier) {
             return tier >= 2u ? 8u : (tier == 1u ? 4u : 0u);
         }
 
         // Legacy 2D texture registration (returns bindless index or FallbackWhiteIndex on failure)
-        uint32_t RegisterTexture(nri::Descriptor* srv);
-        uint32_t RegisterTexture(const RHITexture& texture);
-        bool UnregisterTexture(uint32_t index);
+        KITE_API uint32_t RegisterTexture(nri::Descriptor* srv);
+        KITE_API uint32_t RegisterTexture(const RHITexture& texture);
+        KITE_API bool UnregisterTexture(uint32_t index);
 
         // Generation-safe typed resource registration (`C23-09.2`)
-        BindlessResourceHandle RegisterTextureHandle(nri::Descriptor* srv);
-        BindlessResourceHandle RegisterTextureHandle(const RHITexture& texture);
-        uint32_t ResolveTexture2DIndex(BindlessResourceHandle handle);
-        bool UnregisterTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+        KITE_API BindlessResourceHandle RegisterTextureHandle(nri::Descriptor* srv);
+        KITE_API BindlessResourceHandle RegisterTextureHandle(const RHITexture& texture);
+        KITE_API uint32_t ResolveTexture2DIndex(BindlessResourceHandle handle);
+        KITE_API bool UnregisterTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
 
-        BindlessResourceHandle RegisterCubeTexture(const RHITexture& texture);
-        BindlessResourceHandle RegisterCubeTexture(nri::Descriptor* srv);
-        uint32_t ResolveCubeTextureIndex(BindlessResourceHandle handle);
-        bool UnregisterCubeTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+        KITE_API BindlessResourceHandle RegisterCubeTexture(const RHITexture& texture);
+        KITE_API BindlessResourceHandle RegisterCubeTexture(nri::Descriptor* srv);
+        KITE_API uint32_t ResolveCubeTextureIndex(BindlessResourceHandle handle);
+        KITE_API bool UnregisterCubeTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
 
-        BindlessResourceHandle RegisterMaterialRecord(const GPUBindlessMaterialRecord& record);
-        bool UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record);
-        uint32_t ResolveMaterialIndex(BindlessResourceHandle handle);
-        bool UnregisterMaterialRecord(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
-        bool FlushMaterialHeap();
+        KITE_API BindlessResourceHandle RegisterMaterialRecord(const GPUBindlessMaterialRecord& record);
+        KITE_API bool UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record);
+        KITE_API uint32_t ResolveMaterialIndex(BindlessResourceHandle handle);
+        KITE_API bool UnregisterMaterialRecord(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+        KITE_API bool FlushMaterialHeap();
 
-        void ReclaimRetiredSlots();
-        bool PopulateSpace9DescriptorSet(RHIDescriptorPool& targetPool, nri::DescriptorSet* targetSet);
-        std::vector<nri::Descriptor*> CollectActiveTextureSRVs() const;
+        KITE_API void ReclaimRetiredSlots();
+        KITE_API bool PopulateSpace9DescriptorSet(RHIDescriptorPool& targetPool, nri::DescriptorSet* targetSet);
+        KITE_API std::vector<nri::Descriptor*> CollectActiveTextureSRVs() const;
 
         // Access underlying descriptor resources
         nri::DescriptorSet* GetDescriptorSet() const { return IsInitialized() ? m_DescriptorSet : nullptr; }
@@ -184,8 +188,8 @@ namespace Kite::RHI {
         uint32_t GetFallbackBlackIndex() const { return FallbackBlackIndex; }
 
         // Command Buffer binding helpers
-        void Bind(nri::CommandBuffer* cmdBuffer, uint32_t setIndex = 0);
-        void BindCompute(nri::CommandBuffer* cmdBuffer, uint32_t setIndex = 0);
+        KITE_API void Bind(nri::CommandBuffer* cmdBuffer, uint32_t setIndex = 0);
+        KITE_API void BindCompute(nri::CommandBuffer* cmdBuffer, uint32_t setIndex = 0);
 
     private:
         struct TextureSlot {

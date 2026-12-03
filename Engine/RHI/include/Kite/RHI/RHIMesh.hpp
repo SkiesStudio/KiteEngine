@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
@@ -57,22 +58,24 @@ namespace Kite::RHI {
     class RHIMeshView {
     public:
         bool IsValid() const { return m_Vertices.IsLive() && m_Indices.IsLive() && m_IndexCount>0; }
-        void Bind(RHICommandBuffer& commands) const;
-        void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
-        void DrawLOD(RHICommandBuffer& commands, uint32_t lodIndex, uint32_t instances = 1) const;
+        KITE_API void Bind(RHICommandBuffer& commands) const;
+        KITE_API void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
+        KITE_API void DrawLOD(RHICommandBuffer& commands, uint32_t lodIndex, uint32_t instances = 1) const;
+        KITE_API void DrawSubmesh(RHICommandBuffer& commands, uint32_t submeshIndex, uint32_t instances = 1) const;
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
-        uint32_t GetTotalVertexCount() const;
-        uint32_t GetTotalIndexCount() const;
+        KITE_API uint32_t GetTotalVertexCount() const;
+        KITE_API uint32_t GetTotalIndexCount() const;
         nri::Buffer* GetVertexBufferNative() const { return m_VertexBuffer; }
         nri::Buffer* GetIndexBufferNative() const { return m_IndexBuffer; }
         RHIResourceLease AcquireVertexLease() const { return m_Vertices; }
         RHIResourceLease AcquireIndexLease() const { return m_Indices; }
-        uint32_t GetLODIndexCount(uint32_t lodIndex) const;
+        KITE_API uint32_t GetLODIndexCount(uint32_t lodIndex) const;
         uint32_t GetLODCount() const { return m_LODSlices.empty() ? (m_IndexCount > 0u ? 1u : 0u) : static_cast<uint32_t>(m_LODSlices.size()); }
         const std::vector<RHIMeshLODSlice>& GetLODSlices() const { return m_LODSlices; }
-        const RHIMeshLODSlice& GetLODSlice(uint32_t lodIndex) const;
+        KITE_API const RHIMeshLODSlice& GetLODSlice(uint32_t lodIndex) const;
         size_t GetSubmeshCount() const { return m_SubmeshCount; }
+        const std::vector<RHISubmesh>& GetSubmeshes() const { return m_Submeshes; }
         const glm::vec3& GetBoundingMin() const {return m_BoundingMin;}
         const glm::vec3& GetBoundingMax() const {return m_BoundingMax;}
         RHIResourceHandle GetVertexHandle() const {return m_Vertices.GetHandle();}
@@ -91,6 +94,7 @@ namespace Kite::RHI {
         uint32_t m_VertexCount = 0;
         uint32_t m_IndexCount = 0;
         size_t m_SubmeshCount = 0;
+        std::vector<RHISubmesh> m_Submeshes;
         std::vector<RHIMeshLODSlice> m_LODSlices;
         glm::vec3 m_BoundingMin{0},m_BoundingMax{0};
     };
@@ -98,31 +102,31 @@ namespace Kite::RHI {
     class RHIMesh {
     public:
         RHIMesh() = default;
-        ~RHIMesh();
+        KITE_API ~RHIMesh();
 
         RHIMesh(const RHIMesh&) = delete;
         RHIMesh& operator=(const RHIMesh&) = delete;
 
-        RHIMesh(RHIMesh&& other) noexcept;
-        RHIMesh& operator=(RHIMesh&& other) noexcept;
+        KITE_API RHIMesh(RHIMesh&& other) noexcept;
+        KITE_API RHIMesh& operator=(RHIMesh&& other) noexcept;
 
         // Synchronous VRAM allocation & upload (via HostUpload / DeviceUpload)
-        bool Init(const std::vector<RHIVertex3D>& vertices, const std::vector<uint32_t>& indices, const std::string& debugName = "");
-        bool InitWithLODs(const std::vector<RHIMeshLODLevelInput>& levels, const std::string& debugName = "");
+        KITE_API bool Init(const std::vector<RHIVertex3D>& vertices, const std::vector<uint32_t>& indices, const std::string& debugName = "");
+        KITE_API bool InitWithLODs(const std::vector<RHIMeshLODLevelInput>& levels, const std::string& debugName = "");
 
         // Asynchronous Staging Upload to Device-local VRAM via RHIStreamer ring buffer
-        bool StreamUpload(RHIStreamer& streamer, RHICommandBuffer& cmdBuffer,
+        KITE_API bool StreamUpload(RHIStreamer& streamer, RHICommandBuffer& cmdBuffer,
                           const std::vector<RHIVertex3D>& vertices, const std::vector<uint32_t>& indices,
                           const std::string& debugName = "");
 
-        void Shutdown();
-        std::shared_ptr<const RHIMeshView> CaptureView() const;
+        KITE_API void Shutdown();
+        KITE_API std::shared_ptr<const RHIMeshView> CaptureView() const;
 
         // GPU Command Recording helpers
-        void Bind(RHICommandBuffer& cmdBuffer) const;
-        void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
-        void DrawLOD(RHICommandBuffer& cmdBuffer, uint32_t lodIndex, uint32_t instanceCount = 1) const;
-        void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
+        KITE_API void Bind(RHICommandBuffer& cmdBuffer) const;
+        KITE_API void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
+        KITE_API void DrawLOD(RHICommandBuffer& cmdBuffer, uint32_t lodIndex, uint32_t instanceCount = 1) const;
+        KITE_API void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
 
         bool IsValid() const { return m_VertexBuffer.IsValid() && m_IndexBuffer.IsValid() && m_IndexCount > 0; }
 
@@ -162,18 +166,18 @@ namespace Kite::RHI {
                                               const std::vector<glm::vec4>& splatWeights, std::vector<RHIVertex3D>& outVertices, std::vector<uint32_t>& outIndices);
 
         // --- Convenient Factory Constructors (Synchronous Init) ---
-        static std::shared_ptr<RHIMesh> CreateCube(float size = 1.0f);
-        static std::shared_ptr<RHIMesh> CreateSphere(float radius = 1.0f, uint32_t stacks = 24, uint32_t sectors = 32);
-        static std::shared_ptr<RHIMesh> CreateCylinder(float radius = 1.0f, float height = 2.0f, uint32_t segments = 32);
-        static std::shared_ptr<RHIMesh> CreateCone(float radius = 1.0f, float height = 2.0f, uint32_t segments = 32);
-        static std::shared_ptr<RHIMesh> CreatePlane(float sizeX = 1.0f, float sizeZ = 1.0f, uint32_t resX = 1, uint32_t resZ = 1);
-        static std::shared_ptr<RHIMesh> CreateFromRaw(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
+        KITE_API static std::shared_ptr<RHIMesh> CreateCube(float size = 1.0f);
+        KITE_API static std::shared_ptr<RHIMesh> CreateSphere(float radius = 1.0f, uint32_t stacks = 24, uint32_t sectors = 32);
+        KITE_API static std::shared_ptr<RHIMesh> CreateCylinder(float radius = 1.0f, float height = 2.0f, uint32_t segments = 32);
+        KITE_API static std::shared_ptr<RHIMesh> CreateCone(float radius = 1.0f, float height = 2.0f, uint32_t segments = 32);
+        KITE_API static std::shared_ptr<RHIMesh> CreatePlane(float sizeX = 1.0f, float sizeZ = 1.0f, uint32_t resX = 1, uint32_t resZ = 1);
+        KITE_API static std::shared_ptr<RHIMesh> CreateFromRaw(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                       const std::vector<glm::vec3>& normals = {}, const std::vector<glm::vec2>& uvs = {},
                                                       const glm::vec4& color = glm::vec4(1.0f), const std::string& name = "");
-        static std::shared_ptr<RHIMesh> CreateFromRawWithLODs(const std::vector<RHIRawMeshLODInput>& levels,
+        KITE_API static std::shared_ptr<RHIMesh> CreateFromRawWithLODs(const std::vector<RHIRawMeshLODInput>& levels,
                                                               const glm::vec4& color = glm::vec4(1.0f), const std::string& name = "",
                                                               float creaseAngleDegrees = 45.0f);
-        static std::shared_ptr<RHIMesh> CreateFromKiteMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
+        KITE_API static std::shared_ptr<RHIMesh> CreateFromKiteMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                            const glm::vec4& color = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f), const std::string& name = "",
                                                            float creaseAngleDegrees = 45.0f);
         static std::shared_ptr<RHIMesh> CreateTerrainHeightfield(uint32_t resX, uint32_t resZ, const std::vector<float>& heights,

@@ -1825,6 +1825,9 @@ namespace Kite {
         if (useVisibilityBuffer) {
             m_LastEffectiveViewRoute.SharedDepthForwardArbitrationRequired = !world.Skins.empty() || !world.Meshes.empty();
         }
+        fs.DeferOpaqueBatchPrep = useVisibilityBuffer;
+        fs.OpaqueBatchesPrepared = false;
+        fs.OpaqueBatchPrepCount = 0u;
         fs.ClearStage1Targets = useDecals && !useVisibilityBuffer;
         viewCtx.Diagnostics().SetEffectiveRoute(BuildEffectiveRouteReport(
             m_LastEffectiveViewRoute,

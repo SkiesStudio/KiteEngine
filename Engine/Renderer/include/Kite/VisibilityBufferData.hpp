@@ -27,6 +27,7 @@ namespace Kite {
         uint32_t SkeletalForwardDrawCount = 0u;
         uint32_t MaterialGraphBindlessDrawCount = 0u;
         uint32_t MaterialGraphFixedFallbackCount = 0u;
+        uint32_t OpaqueBatchPrepCount = 0u;
         uint64_t VisBufferBytes = 0ull;
         uint64_t ReceiverTargetBytes = 0ull;
         uint32_t ActiveRouteEpoch = 0u;

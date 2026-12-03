@@ -122,6 +122,9 @@ namespace Kite::Passes {
         bool UseTAA = false;
         bool UseDecals = false;
         bool ClearStage1Targets = false;
+        bool DeferOpaqueBatchPrep = false;
+        bool OpaqueBatchesPrepared = false;
+        uint32_t OpaqueBatchPrepCount = 0u;
         RHI::RHITexture* Stage1ReceiverGeomNormal = nullptr;
         RHI::RHITexture* Stage1ReceiverLayerMask = nullptr;
         RenderGraph::Resource Stage1ReceiverGeomNormalRes = UINT32_MAX;

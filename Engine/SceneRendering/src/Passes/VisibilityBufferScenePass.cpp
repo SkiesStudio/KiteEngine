@@ -25,6 +25,22 @@ namespace Kite::Passes {
             if (idx == 2u) return CullMode::Front;
             return CullMode::None;
         }
+
+        uint64_t HashBindlessMaterialContent(const GPUBindlessMaterialRecord& rec) {
+            // Hash first 124 bytes (excluding TextureIndices1AndMeta.w which carries slot generation).
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&rec);
+            uint64_t h = 14695981039346656037ull;
+            for (size_t i = 0u; i < 124u; ++i) {
+                h ^= bytes[i];
+                h *= 1099511628211ull;
+            }
+            return h;
+        }
+
+        bool BindlessMaterialContentEquals(const GPUBindlessMaterialRecord& a,
+                                           const GPUBindlessMaterialRecord& b) {
+            return std::memcmp(&a, &b, 124u) == 0;
+        }
     } // namespace
 
     VisibilityBufferScenePass::VisibilityBufferScenePass()
@@ -173,14 +189,83 @@ namespace Kite::Passes {
         return pso;
     }
 
-    void VisibilityBufferScenePass::Shutdown() {
-        if (!m_FrameMaterialHandles.empty() && RHIBindlessRegistry::Get().IsInitialized()) {
+    void VisibilityBufferScenePass::ClearBindlessCaches(RHICompletionToken retirementToken, bool registryAlive) {
+        if (registryAlive) {
             auto& reg = RHIBindlessRegistry::Get();
-            for (const auto& h : m_FrameMaterialHandles) {
-                reg.UnregisterMaterialRecord(h, {});
+            if (reg.IsInitialized() && reg.GetInitGeneration() == m_BindlessInitGeneration) {
+                for (auto& [hash, bucket] : m_MaterialCache) {
+                    (void)hash;
+                    for (const auto& entry : bucket) {
+                        if (entry.Handle.IsValid() && entry.Handle.Index >= 1u) {
+                            reg.UnregisterMaterialRecord(entry.Handle, retirementToken);
+                        }
+                    }
+                }
+                for (auto& [texPtr, entry] : m_TextureCache) {
+                    (void)texPtr;
+                    if (entry.Handle.IsValid() && entry.Handle.Index >= 4u) {
+                        reg.UnregisterTextureDeferred(entry.Handle, retirementToken);
+                    }
+                }
+                for (const auto& h : m_PendingMaterialRetirements) {
+                    if (h.IsValid() && h.Index >= 1u) {
+                        reg.UnregisterMaterialRecord(h, retirementToken);
+                    }
+                }
             }
         }
-        m_FrameMaterialHandles.clear();
+        m_MaterialCache.clear();
+        m_TextureCache.clear();
+        m_PendingMaterialRetirements.clear();
+        m_ActiveCachedMaterials = 0u;
+        m_BindlessInitGeneration = 0ull;
+    }
+
+    void VisibilityBufferScenePass::PruneBindlessCaches(RHIBindlessRegistry& reg, uint32_t reserveSlots) {
+        const uint32_t maxMats = reg.GetTierBudget().MaxMaterials;
+        const size_t softLimit = (maxMats > reserveSlots + 64u) ? static_cast<size_t>(maxMats - reserveSlots) : 32u;
+        if (m_ActiveCachedMaterials > softLimit) {
+            for (auto mapIt = m_MaterialCache.begin(); mapIt != m_MaterialCache.end(); ) {
+                auto& bucket = mapIt->second;
+                for (auto it = bucket.begin(); it != bucket.end(); ) {
+                    if (m_CacheFrameCounter > it->LastUsedFrame &&
+                        (m_CacheFrameCounter - it->LastUsedFrame) >= 120ull) {
+                        if (it->Handle.IsValid() && it->Handle.Index >= 1u) {
+                            m_PendingMaterialRetirements.push_back(it->Handle);
+                        }
+                        if (m_ActiveCachedMaterials > 0u) --m_ActiveCachedMaterials;
+                        it = bucket.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                if (bucket.empty()) {
+                    mapIt = m_MaterialCache.erase(mapIt);
+                } else {
+                    ++mapIt;
+                }
+            }
+        }
+
+        const uint32_t maxTex = reg.GetTierBudget().MaxTextures2D;
+        const size_t texSoftLimit = (maxTex > 64u) ? static_cast<size_t>(maxTex - 32u) : 16u;
+        if (m_TextureCache.size() > texSoftLimit) {
+            for (auto it = m_TextureCache.begin(); it != m_TextureCache.end(); ) {
+                if (m_CacheFrameCounter > it->second.LastUsedFrame &&
+                    (m_CacheFrameCounter - it->second.LastUsedFrame) >= 120ull) {
+                    if (it->second.Handle.IsValid() && it->second.Handle.Index >= 4u) {
+                        reg.UnregisterTextureDeferred(it->second.Handle, {});
+                    }
+                    it = m_TextureCache.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+
+    void VisibilityBufferScenePass::Shutdown() {
+        ClearBindlessCaches({}, true);
         m_ViewResources.clear();
         m_Binding.reset();
         m_ActiveViewRes = nullptr;
@@ -301,13 +386,14 @@ namespace Kite::Passes {
                 culler.StampCompletion({});
             }
         }
-        if (!m_FrameMaterialHandles.empty() && RHIBindlessRegistry::Get().IsInitialized()) {
+        if (!m_PendingMaterialRetirements.empty() && RHIBindlessRegistry::Get().IsInitialized() &&
+            RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
-            for (const auto& h : m_FrameMaterialHandles) {
+            for (const auto& h : m_PendingMaterialRetirements) {
                 reg.UnregisterMaterialRecord(h, {});
             }
         }
-        m_FrameMaterialHandles.clear();
+        m_PendingMaterialRetirements.clear();
         m_Binding.reset();
         m_ActiveViewRes = nullptr;
         m_FramePrepared = false;
@@ -499,15 +585,36 @@ namespace Kite::Passes {
             }
         }
         reg.ReclaimRetiredSlots();
+        if (m_Owner->m_BindlessInitGeneration != reg.GetInitGeneration()) {
+            m_Owner->ClearBindlessCaches({}, false);
+            m_Owner->m_BindlessInitGeneration = reg.GetInitGeneration();
+        }
+        ++m_Owner->m_CacheFrameCounter;
+        m_Owner->PruneBindlessCaches(reg, 64u);
 
-        m_Owner->m_FrameMaterialHandles.clear();
         m_Owner->m_UseMeshShaderForFrame = false;
         m_Owner->m_HasEligibleDraws = false;
         m_Owner->m_ActiveCullMask = 0u;
 
+        std::vector<uint8_t> isMultiSubmeshInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
+        std::vector<uint32_t> firstSubmeshForInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), UINT32_MAX);
+        for (const auto& item : fs.DrawList.OpaqueQueue) {
+            if (item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshToInstanceIndex.size()) continue;
+            const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
+            if (instIdx >= fs.InstanceSlice.InstanceCount) continue;
+            if (item.SubmeshIndex > 0u) {
+                isMultiSubmeshInstance[instIdx] = 1u;
+            }
+            if (firstSubmeshForInstance[instIdx] == UINT32_MAX) {
+                firstSubmeshForInstance[instIdx] = item.SubmeshIndex;
+            } else if (firstSubmeshForInstance[instIdx] != item.SubmeshIndex) {
+                isMultiSubmeshInstance[instIdx] = 1u;
+            }
+        }
+
         std::vector<DAGInstanceInput> dagInputs;
-        std::vector<uint8_t> seenInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
-        std::vector<uint8_t> queuedInstanceHandled(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
+        std::unordered_map<uint64_t, uint8_t> seenInstanceSubmesh;
+        seenInstanceSubmesh.reserve(fs.DrawList.OpaqueQueue.size());
         const uint32_t maxInstances = m_Owner->m_DAGSelector.GetMaxInstances();
 
         uint32_t eligibleCount = 0u;
@@ -544,15 +651,18 @@ namespace Kite::Passes {
                 ++fallbackCount;
                 continue;
             }
-            if (seenInstance[instIdx] != 0u) {
-                if (queuedInstanceHandled[instIdx] != 0u) {
+            const uint64_t submeshKey = (static_cast<uint64_t>(instIdx) << 32u) |
+                                        (static_cast<uint64_t>(item.SubmeshIndex & 0xFFFFu) << 16u) |
+                                        static_cast<uint64_t>(item.LODIndex & 0xFFFFu);
+            if (auto seenIt = seenInstanceSubmesh.find(submeshKey); seenIt != seenInstanceSubmesh.end()) {
+                if (seenIt->second != 0u) {
                     item.HandledByVisibilityBuffer = true;
                 } else {
                     ++fallbackCount;
                 }
                 continue;
             }
-            seenInstance[instIdx] = 1u;
+            seenInstanceSubmesh.emplace(submeshKey, 0u);
 
             uint32_t drawIndexCount = geo.IndexCount;
             const auto& slices = item.Mesh->GetLODSlices();
@@ -573,8 +683,24 @@ namespace Kite::Passes {
                 const size_t idx = static_cast<size_t>(slot);
                 if ((surf.TextureFlags & (1u << idx)) != 0u &&
                     idx < surf.Textures.size() && surf.Textures[idx].Native && surf.Textures[idx].Native->IsValid()) {
-                    const auto h = reg.RegisterTextureHandle(*surf.Textures[idx].Native);
+                    const RHITexture* tex = surf.Textures[idx].Native.get();
+                    const auto texH = tex->GetHandle();
+                    const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                                static_cast<uint64_t>(texH.Generation);
+                    auto cacheIt = m_Owner->m_TextureCache.find(tex);
+                    if (cacheIt != m_Owner->m_TextureCache.end() &&
+                        cacheIt->second.SRV == tex->GetSRV() &&
+                        cacheIt->second.SlotAndGen == slotAndGen &&
+                        cacheIt->second.Handle.IsValid()) {
+                        cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                        texFlags |= flagBit;
+                        return cacheIt->second.Handle.Index;
+                    }
+                    const auto h = reg.RegisterTextureHandle(*tex);
                     if (h.IsValid()) {
+                        m_Owner->m_TextureCache[tex] = {
+                            h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
+                        };
                         texFlags |= flagBit;
                         return h.Index;
                     }
@@ -623,12 +749,27 @@ namespace Kite::Passes {
                 1u
             };
 
-            const auto matHandle = reg.RegisterMaterialRecord(matRec);
-            if (!matHandle.IsValid()) {
-                ++fallbackCount;
-                continue;
+            const uint64_t matHash = HashBindlessMaterialContent(matRec);
+            BindlessResourceHandle matHandle{};
+            auto& bucket = m_Owner->m_MaterialCache[matHash];
+            for (auto& cached : bucket) {
+                if (cached.Handle.IsValid() && BindlessMaterialContentEquals(cached.Record, matRec)) {
+                    cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                    matHandle = cached.Handle;
+                    break;
+                }
             }
-            m_Owner->m_FrameMaterialHandles.push_back(matHandle);
+            if (!matHandle.IsValid()) {
+                matHandle = reg.RegisterMaterialRecord(matRec);
+                if (!matHandle.IsValid()) {
+                    ++fallbackCount;
+                    continue;
+                }
+                if (matHandle.Index >= 1u) {
+                    bucket.push_back({ matRec, matHandle, m_Owner->m_CacheFrameCounter });
+                    ++m_Owner->m_ActiveCachedMaterials;
+                }
+            }
 
             DAGInstanceInput dagIn{};
             dagIn.InstanceIndex = instIdx;
@@ -636,17 +777,26 @@ namespace Kite::Passes {
             dagIn.MaterialFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
             dagIn.PartitionBase = 1u + static_cast<uint32_t>(dagInputs.size());
             dagIn.Reserved0 = 0x80000000u | (item.LODIndex & 0xFFu);
+            dagIn.Reserved1 = (isMultiSubmeshInstance[instIdx] != 0u)
+                ? (0x80000000u | (item.SubmeshIndex & 0x7FFFFFFFu))
+                : 0u;
             dagInputs.push_back(dagIn);
 
             m_Owner->m_ActiveCullMask |= (1u << cullIdx);
-            queuedInstanceHandled[instIdx] = 1u;
+            seenInstanceSubmesh[submeshKey] = 1u;
             item.HandledByVisibilityBuffer = true;
             ++eligibleCount;
         }
 
-        if (eligibleCount > 0u &&
-            !fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
-            return RenderPassResult::Failed("VisBufferDAGSelect: PrepareOpaqueBatches rebuild failed");
+        if (!fs.OpaqueBatchesPrepared || eligibleCount > 0u) {
+            if (eligibleCount > 0u) {
+                SceneDrawListBuilder::SortOpaqueQueue(fs.DrawList);
+            }
+            if (!fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: PrepareOpaqueBatches failed");
+            }
+            fs.OpaqueBatchesPrepared = true;
+            ++fs.OpaqueBatchPrepCount;
         }
 
         if (!reg.FlushMaterialHeap()) {
@@ -759,6 +909,7 @@ namespace Kite::Passes {
         stats.SkeletalForwardDrawCount = skeletalCount;
         stats.MaterialGraphBindlessDrawCount = fs.BindlessGraphDrawCount;
         stats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount;
+        stats.OpaqueBatchPrepCount = fs.OpaqueBatchPrepCount;
         stats.VisBufferBytes = visBytes;
         stats.ReceiverTargetBytes = recBytes;
         stats.ActiveRouteEpoch = viewRes.ActiveRouteEpoch + 1u;
@@ -1643,13 +1794,14 @@ namespace Kite::Passes {
         if (m_CompositeRing.IsValid()) {
             m_CompositeRing.StampActiveCompletion(token);
         }
-        if (!m_FrameMaterialHandles.empty() && RHIBindlessRegistry::Get().IsInitialized()) {
+        if (!m_PendingMaterialRetirements.empty() && RHIBindlessRegistry::Get().IsInitialized() &&
+            RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
-            for (const auto& h : m_FrameMaterialHandles) {
+            for (const auto& h : m_PendingMaterialRetirements) {
                 reg.UnregisterMaterialRecord(h, token);
             }
         }
-        m_FrameMaterialHandles.clear();
+        m_PendingMaterialRetirements.clear();
         m_Binding.reset();
         m_FramePrepared = false;
         m_HasEligibleDraws = false;

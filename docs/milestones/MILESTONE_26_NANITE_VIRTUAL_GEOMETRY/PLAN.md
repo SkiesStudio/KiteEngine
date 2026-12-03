@@ -91,7 +91,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 ## 3. Granular Phase Checklists (`Phase 55.0`–`55.5`)
 
 ### Phase 55.0 — Fast-Path Foundations, NRI Int64 Patch & Shared-Vertex Mesh Shaders (`Wave 0`)
-- [ ] **M26-A0.1 (`C26-01`) — Persistent Bindless Material Cache, Single-Pass Opaque Batch Prep & Multi-Material Support:**
+- [x] **M26-A0.1 (`C26-01`) — Persistent Bindless Material Cache, Single-Pass Opaque Batch Prep & Multi-Material Support:**
   - Replace per-frame `RegisterMaterialRecord` / `FlushMaterialHeap` / `UnregisterMaterialRecord` loops in [`VisibilityBufferScenePass.cpp`](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp) with a persistent generation-tracked material cache updated only when materials are created, modified, or destroyed (`RHICompletionToken` retirement).
   - Raise `RHIBindlessDesc::MaxMaterials` to `>= 8192` and update `RHIBindlessRegistry::EvaluateTierBudget` ([`RHIBindless.cpp`](../../../Engine/RHI/src/RHIBindless.cpp)) for both Tier 1 & Tier 2 (updating M23 tier tests), classify `HandledByVisibilityBuffer` *before* `SceneFrameState` builds Forward opaque batches once (removing duplicate `PrepareOpaqueBatches` without double-drawing), and add multi-material submesh instance support (lifting `seenInstance`).
   - **Acceptance:** Isolated `VisibilityBufferScenePass` / `VisBufferDAGSelect` CPU `p50` drops below `1.5 ms` on M23's `LayeredOverdraw48Lights` fixture with `0` bindless leaks over `1,000` frames and identical rendered output.
@@ -186,7 +186,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 
 | Req ID | Requirement Summary | Owning Checkpoints | Architecture Section | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C26-01` | Persistent bindless material cache (`MaxMaterials = 8192` Tier 1/2), multi-material submesh support & single-pass opaque batch prep (`< 1.5 ms` isolated CPU) | `M26-A0.1` | §4.1 | `KiteM26ContractAndPolicyTests`, `KiteM23AcceptanceAndScorecardTests` | Pending |
+| `C26-01` | Persistent bindless material cache (`MaxMaterials = 8192` Tier 1/2), multi-material submesh support & single-pass opaque batch prep (`< 1.5 ms` isolated CPU) | `M26-A0.1` | §4.1 | `KiteM26ContractAndPolicyTests`, `KiteM23AcceptanceAndScorecardTests` | Done (Debug Verified) |
 | `C26-02` | Bounded `ThirdParty/NRI` `R64_UINT`/int64 atomic patch, granular RHI probes, SM `6_6` compile/prewarm, `RenderBackendPolicy`, & `<= 64`-DWORD Root Sig + M28 `u11..u12` ABI parity | `M26-A0.2a`, `M26-A0.2b` | §2.2, §2.3 | `KiteM26ContractAndPolicyTests`, `ArchitectureBoundaryChecks` | Pending |
 | `C26-03` | Single-workgroup shared-vertex Mesh Shader (`<= 64` verts / `<= 126` tris), per-triangle culling, cluster-only `<= 128`-tri invariant, & unified 32-bit `R32_UINT` `packedVisID` | `M26-A1.1` | §4.2 | `KiteMeshShaderVisibilityTests`, `KiteM23HybridVisibilityIntegrationTests` | Pending |
 | `C26-04` | Two-stage deferred VisBuffer resolve (`VisMaterialEvaluate` + `VisDeferredLighting`) with `RenderTransientGraph` extended GBuffer (`U9_Materials` parity), Forward-pixel skip, & M28 `u11..u12` slot preservation | `M26-B1.1a`, `M26-B1.1b` | §4.3 | `KiteM26ResolveAndMaterialsTests`, `KiteM23AcceptanceAndScorecardTests` | Pending |

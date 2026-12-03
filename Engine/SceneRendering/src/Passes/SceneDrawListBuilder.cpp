@@ -399,7 +399,7 @@ namespace Kite::Passes {
             if (std::abs(a.LODDitherParams.x) > 0.5f || std::abs(b.LODDitherParams.x) > 0.5f) return false;
             if (a.RenderQueue != b.RenderQueue || a.SurfaceType != b.SurfaceType ||
                 a.CullMode != b.CullMode || a.DepthWrite != b.DepthWrite ||
-                a.DecalReceiverMask != b.DecalReceiverMask) {
+                a.DecalReceiverMask != b.DecalReceiverMask || a.SubmeshIndex != b.SubmeshIndex) {
                 return false;
             }
             if (a.SubsurfaceObjectKey != 0.0f || b.SubsurfaceObjectKey != 0.0f) return false;
@@ -674,23 +674,12 @@ namespace Kite::Passes {
 
             m_MaterialDiagnostics[meshInst.EntityID] = "";
             glm::mat4 worldMat = meshInst.WorldTransform;
-            DrawItem item;
-            item.WorldMeshIndex = static_cast<uint32_t>(meshIdx);
-            item.DiagnosticEntity = entityID;
-            if (useSSS && nextSubsurfaceKey < (1u << 22) - 1u) {
-                item.SubsurfaceObjectKey = static_cast<float>(++nextSubsurfaceKey);
-            }
-            item.StableUUID = meshInst.StableUUID;
-            item.Mesh = mesh;
-            item.DecalReceiverMask = meshInst.DecalReceiverMask;
-            item.PushConsts.Model = worldMat;
-            if (!resolveItemMaterial(meshInst.EntityID, meshInst.Material, worldMat, false, item)) {
-                return false;
-            }
+            const size_t submeshMatCount = meshInst.SubmeshMaterials.empty() ? 1u : meshInst.SubmeshMaterials.size();
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
-            item.DistanceSq = glm::dot(diff, diff);
+            const float distSq = glm::dot(diff, diff);
 
             std::optional<LODSelectionResult> staticSelection;
+            uint32_t selectedLOD = 0u;
             if (mesh->GetLODCount() > 1u) {
                 const auto& slices = mesh->GetLODSlices();
                 const uint32_t count = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
@@ -704,58 +693,83 @@ namespace Kite::Passes {
                     std::span<const LODLevelMetrics>(metrics.data(), count),
                     mesh->GetGeometryGeneration(), camera, sceneConstants.Projection,
                     viewW, viewH, deltaTime);
-                item.LODIndex = staticSelection->PrimaryLOD;
+                selectedLOD = staticSelection->PrimaryLOD;
             }
+            const bool frustumVisible = FrustumIntersectsBounds(frustumVP, worldMat, mesh->GetBoundingMin(), mesh->GetBoundingMax());
+            const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
+                ? static_cast<float>(++nextSubsurfaceKey)
+                : 0.0f;
 
-            const bool isTransparent = (item.SurfaceType == Kite::SurfaceType::Transparent ||
-                                        item.SurfaceType == Kite::SurfaceType::Additive);
-            if (isTransparent) {
-                ++outList.Stats.TotalTransparentCandidates;
-            } else {
-                ++outList.Stats.TotalOpaqueCandidates;
-            }
+            for (size_t subIdx = 0u; subIdx < submeshMatCount; ++subIdx) {
+                const RenderMaterialData& subMat = meshInst.SubmeshMaterials.empty()
+                    ? meshInst.Material
+                    : meshInst.SubmeshMaterials[subIdx];
 
-            if (!FrustumIntersectsBounds(frustumVP, worldMat, mesh->GetBoundingMin(), mesh->GetBoundingMax())) {
+                DrawItem item;
+                item.WorldMeshIndex = static_cast<uint32_t>(meshIdx);
+                item.SubmeshIndex = static_cast<uint32_t>(subIdx);
+                item.DiagnosticEntity = entityID;
+                item.SubsurfaceObjectKey = actorSubsurfaceKey;
+                item.StableUUID = meshInst.StableUUID;
+                item.Mesh = mesh;
+                item.LODIndex = selectedLOD;
+                item.DecalReceiverMask = meshInst.DecalReceiverMask;
+                item.PushConsts.Model = worldMat;
+                if (!resolveItemMaterial(meshInst.EntityID, subMat, worldMat, false, item)) {
+                    return false;
+                }
+                item.DistanceSq = distSq;
+
+                const bool isTransparent = (item.SurfaceType == Kite::SurfaceType::Transparent ||
+                                            item.SurfaceType == Kite::SurfaceType::Additive);
                 if (isTransparent) {
-                    ++outList.Stats.CulledTransparentCount;
+                    ++outList.Stats.TotalTransparentCandidates;
                 } else {
-                    ++outList.Stats.CulledOpaqueCount;
+                    ++outList.Stats.TotalOpaqueCandidates;
                 }
-                if (!isTransparent && retainCulledForDDGI) {
-                    outList.CulledMaterialRecords.push_back({entityID, false, item.UseCustomShader, item.Surface, item.TextureRequests});
-                    outList.DDGIOpaqueCulledQueue.push_back(std::move(item));
-                } else {
-                    outList.CulledMaterialRecords.push_back({entityID, isTransparent, item.UseCustomShader, std::move(item.Surface), std::move(item.TextureRequests)});
-                }
-                continue;
-            }
 
-            std::optional<DrawItem> outgoingCompanion;
-            if (staticSelection.has_value() && staticSelection->IsTransitioning && lodPolicy.EnableTemporalDither) {
-                const bool allowComplementaryDither = !item.UseCustomShader &&
-                    (!isTransparent || lodPolicy.BlendedPolicy == BlendedLODTransitionPolicy::ComplementaryScreenDither);
-                if (allowComplementaryDither) {
-                    const float temporalPhase = viewCtx.GetCurrentLODTemporalPhase();
-                    const float seedF = static_cast<float>(staticSelection->TransitionSeed & 255u);
-                    item.LODDitherParams = glm::vec4(1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
-                    DrawItem companion = item;
-                    companion.LODIndex = staticSelection->OutgoingLOD;
-                    companion.LODDitherParams = glm::vec4(-1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
-                    outgoingCompanion = std::move(companion);
-                } else {
-                    item.LODIndex = (staticSelection->TransitionProgress >= 0.5f)
-                        ? staticSelection->PrimaryLOD
-                        : staticSelection->OutgoingLOD;
-                    item.LODDitherParams = glm::vec4(0.0f);
+                if (!frustumVisible) {
+                    if (isTransparent) {
+                        ++outList.Stats.CulledTransparentCount;
+                    } else {
+                        ++outList.Stats.CulledOpaqueCount;
+                    }
+                    if (!isTransparent && retainCulledForDDGI) {
+                        outList.CulledMaterialRecords.push_back({entityID, false, item.UseCustomShader, item.Surface, item.TextureRequests});
+                        outList.DDGIOpaqueCulledQueue.push_back(std::move(item));
+                    } else {
+                        outList.CulledMaterialRecords.push_back({entityID, isTransparent, item.UseCustomShader, std::move(item.Surface), std::move(item.TextureRequests)});
+                    }
+                    continue;
                 }
-            }
 
-            if (isTransparent) {
-                outList.TransparentQueue.push_back(std::move(item));
-                if (outgoingCompanion) outList.TransparentQueue.push_back(std::move(*outgoingCompanion));
-            } else {
-                outList.OpaqueQueue.push_back(std::move(item));
-                if (outgoingCompanion) outList.OpaqueQueue.push_back(std::move(*outgoingCompanion));
+                std::optional<DrawItem> outgoingCompanion;
+                if (staticSelection.has_value() && staticSelection->IsTransitioning && lodPolicy.EnableTemporalDither) {
+                    const bool allowComplementaryDither = !item.UseCustomShader &&
+                        (!isTransparent || lodPolicy.BlendedPolicy == BlendedLODTransitionPolicy::ComplementaryScreenDither);
+                    if (allowComplementaryDither) {
+                        const float temporalPhase = viewCtx.GetCurrentLODTemporalPhase();
+                        const float seedF = static_cast<float>(staticSelection->TransitionSeed & 255u);
+                        item.LODDitherParams = glm::vec4(1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
+                        DrawItem companion = item;
+                        companion.LODIndex = staticSelection->OutgoingLOD;
+                        companion.LODDitherParams = glm::vec4(-1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
+                        outgoingCompanion = std::move(companion);
+                    } else {
+                        item.LODIndex = (staticSelection->TransitionProgress >= 0.5f)
+                            ? staticSelection->PrimaryLOD
+                            : staticSelection->OutgoingLOD;
+                        item.LODDitherParams = glm::vec4(0.0f);
+                    }
+                }
+
+                if (isTransparent) {
+                    outList.TransparentQueue.push_back(std::move(item));
+                    if (outgoingCompanion) outList.TransparentQueue.push_back(std::move(*outgoingCompanion));
+                } else {
+                    outList.OpaqueQueue.push_back(std::move(item));
+                    if (outgoingCompanion) outList.OpaqueQueue.push_back(std::move(*outgoingCompanion));
+                }
             }
         }
 
@@ -912,6 +926,7 @@ namespace Kite::Passes {
 
     void SceneDrawListBuilder::SortOpaqueQueue(SceneDrawList& list) {
         std::sort(list.OpaqueQueue.begin(), list.OpaqueQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (a.HandledByVisibilityBuffer != b.HandledByVisibilityBuffer) return !a.HandledByVisibilityBuffer;
             if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
             if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
             if (a.IsSkinned != b.IsSkinned) return !a.IsSkinned;
@@ -961,6 +976,10 @@ namespace Kite::Passes {
         uint32_t batchBufferSlot = 0;
         while (i < total) {
             const auto& first = list.OpaqueQueue[i];
+            if (first.HandledByVisibilityBuffer || first.HandledByGPUIndirect) {
+                ++i;
+                continue;
+            }
             size_t end = i + 1;
             while (end < total && CanShareInstanceBatch(first, list.OpaqueQueue[end], static_cast<uint32_t>(end - i))) {
                 ++end;
@@ -1802,8 +1821,14 @@ namespace Kite::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->DrawLOD(commands, item.LODIndex);
-                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                if (!item.Mesh->GetSubmeshes().empty() && item.SubmeshIndex < item.Mesh->GetSubmeshes().size() &&
+                    (item.SubmeshIndex > 0u || item.Mesh->GetSubmeshCount() > 1u)) {
+                    item.Mesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                    ioDrawCallCount += 1u;
+                } else {
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
+                    ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                }
             }
 
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *state.ForwardPipelineLayout);
@@ -1843,8 +1868,14 @@ namespace Kite::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->DrawLOD(commands, item.LODIndex);
-                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                if (!item.Mesh->GetSubmeshes().empty() && item.SubmeshIndex < item.Mesh->GetSubmeshes().size() &&
+                    (item.SubmeshIndex > 0u || item.Mesh->GetSubmeshCount() > 1u)) {
+                    item.Mesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                    ioDrawCallCount += 1u;
+                } else {
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
+                    ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                }
             }
         }
         if (!commands.IsRecording()) return false;
@@ -1955,10 +1986,18 @@ namespace Kite::Passes {
                     tracker.Mesh = item.Mesh.get();
                     tracker.SkinnedMesh = nullptr;
                 }
-                item.Mesh->DrawLOD(commands, item.LODIndex, instanceCount);
-                if (!commands.IsRecording()) return false;
-                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-                ioRenderedEntityCount += instanceCount;
+                if (!item.Mesh->GetSubmeshes().empty() && item.SubmeshIndex < item.Mesh->GetSubmeshes().size() &&
+                    (item.SubmeshIndex > 0u || item.Mesh->GetSubmeshCount() > 1u)) {
+                    item.Mesh->DrawSubmesh(commands, item.SubmeshIndex, instanceCount);
+                    if (!commands.IsRecording()) return false;
+                    ioDrawCallCount += 1u;
+                    ioRenderedEntityCount += instanceCount;
+                } else {
+                    item.Mesh->DrawLOD(commands, item.LODIndex, instanceCount);
+                    if (!commands.IsRecording()) return false;
+                    ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                    ioRenderedEntityCount += instanceCount;
+                }
             }
             return true;
         };
@@ -1993,8 +2032,14 @@ namespace Kite::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->DrawLOD(commands, item.LODIndex);
-                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                if (!item.Mesh->GetSubmeshes().empty() && item.SubmeshIndex < item.Mesh->GetSubmeshes().size() &&
+                    (item.SubmeshIndex > 0u || item.Mesh->GetSubmeshCount() > 1u)) {
+                    item.Mesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                    ioDrawCallCount += 1u;
+                } else {
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
+                    ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                }
             }
             if (!commands.IsRecording()) return false;
             ++ioRenderedEntityCount;

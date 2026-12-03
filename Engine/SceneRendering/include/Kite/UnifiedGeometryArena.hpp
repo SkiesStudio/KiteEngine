@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/StaticMeshlet.hpp>
@@ -140,33 +141,33 @@ namespace Kite {
         static constexpr uint64_t kArenaAlignmentBytes = 64ull; // Matches sizeof(RHI::RHIVertex3D)
 
         UnifiedGeometryArena() = default;
-        ~UnifiedGeometryArena();
+        KITE_API ~UnifiedGeometryArena();
 
         UnifiedGeometryArena(const UnifiedGeometryArena&) = delete;
         UnifiedGeometryArena& operator=(const UnifiedGeometryArena&) = delete;
 
-        bool Init(const UnifiedGeometryArenaDesc& desc = {});
-        void Shutdown();
+        KITE_API bool Init(const UnifiedGeometryArenaDesc& desc = {});
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Initialized && m_Buffer.IsValid(); }
         uint64_t GetDeviceEpoch() const { return m_DeviceEpoch; }
         uint64_t GetArenaGeneration() const { return m_ArenaGeneration; }
 
         /// Dynamically updates effective device, staging, and optional-product memory budgets.
-        void SetMemoryBudgets(uint64_t deviceBudgetBytes,
-                              uint64_t stagingBudgetBytes,
-                              uint64_t optionalProductBudgetBytes = 0ull);
-        uint64_t GetEffectiveDeviceBudgetBytes() const;
+        KITE_API void SetMemoryBudgets(uint64_t deviceBudgetBytes,
+                                       uint64_t stagingBudgetBytes,
+                                       uint64_t optionalProductBudgetBytes = 0ull);
+        KITE_API uint64_t GetEffectiveDeviceBudgetBytes() const;
         uint64_t GetStagingBudgetBytes() const { return m_Desc.StagingBudgetBytes; }
 
         /// Admits a full asset generation (preflighted fallback first, then optional meshlets/hierarchy).
-        ArenaGeometryHandle AdmitAssetGeneration(const AssetGeometryAdmissionRequest& request,
-                                                 RHI::RHICommandBuffer* activeCmd = nullptr,
-                                                 AssetAdmissionReport* outReport = nullptr);
+        KITE_API ArenaGeometryHandle AdmitAssetGeneration(const AssetGeometryAdmissionRequest& request,
+                                                          RHI::RHICommandBuffer* activeCmd = nullptr,
+                                                          AssetAdmissionReport* outReport = nullptr);
 
         /// Admits (or returns cached) immutable RHIMeshView vertex, index, and LOD descriptor blocks.
-        ArenaGeometryHandle AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
-                                          RHI::RHICommandBuffer* activeCmd = nullptr);
+        KITE_API ArenaGeometryHandle AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
+                                                   RHI::RHICommandBuffer* activeCmd = nullptr);
         bool IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
         bool HasMeshletsForMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
 

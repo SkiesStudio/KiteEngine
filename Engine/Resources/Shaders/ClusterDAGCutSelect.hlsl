@@ -122,12 +122,20 @@ void ResetActiveToRootsLane0(uint hierOff, uint nodeCount, uint rootCount, uint 
         gs_ActiveWords[w] = 0u;
     }
     gs_ActiveCount = 0u;
+    bool filterBySlot = (gs_Input.Reserved1 & 0x80000000u) != 0u;
+    uint filterSlot = gs_Input.Reserved1 & 0x7FFFFFFFu;
     for (uint r = 0u; r < rootCount; ++r) {
         uint ni = g_GeometryArena.Load(hierOff + rootListByteOffset + r * 4u);
         if (ni >= nodeCount) {
             gs_UseDiscreteFallback = 1u;
             InterlockedAdd(g_OutIndirectCounts[4], 1u);
             return;
+        }
+        if (filterBySlot) {
+            GPUClusterDAGNode rn = KiteLoadDAGNode(g_GeometryArena, hierOff, gs_Header.NodesByteOffset, ni);
+            if (rn.IndexRangeAndMeta.w != filterSlot) {
+                continue;
+            }
         }
         gs_ActiveWords[ni >> 5u] |= (1u << (ni & 31u));
         gs_ActiveCount += 1u;
@@ -314,38 +322,48 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         }
 
         if (gs_UseDiscreteFallback == 0u) {
-            uint baseSlot = 0u;
-            if (TryReserveGlobalSlots(gs_ActiveCount, baseSlot)) {
-                gs_ReservedBase = baseSlot;
-                gs_EmitMode = 1u;
+            if (gs_ActiveCount == 0u) {
+                gs_EmitMode = 0u;
             } else {
-                InterlockedAdd(g_OutIndirectCounts[7], 1u);
-                if (TryReserveGlobalSlots(gs_Header.RootNodeCount, baseSlot)) {
-                    ResetActiveToRootsLane0(
-                        gs_Inst.ClusterAndReserved.y,
-                        gs_Header.NodeCount,
-                        gs_Header.RootNodeCount,
-                        gs_Header.RootListByteOffset);
-                    gs_CoarserCut = 1u;
+                uint baseSlot = 0u;
+                if (TryReserveGlobalSlots(gs_ActiveCount, baseSlot)) {
                     gs_ReservedBase = baseSlot;
                     gs_EmitMode = 1u;
-                    InterlockedAdd(g_OutIndirectCounts[5], 1u);
                 } else {
-                    gs_UseDiscreteFallback = 1u;
+                    InterlockedAdd(g_OutIndirectCounts[7], 1u);
+                    if (TryReserveGlobalSlots(gs_Header.RootNodeCount, baseSlot)) {
+                        ResetActiveToRootsLane0(
+                            gs_Inst.ClusterAndReserved.y,
+                            gs_Header.NodeCount,
+                            gs_Header.RootNodeCount,
+                            gs_Header.RootListByteOffset);
+                        gs_CoarserCut = 1u;
+                        gs_ReservedBase = baseSlot;
+                        gs_EmitMode = (gs_ActiveCount > 0u) ? 1u : 0u;
+                        InterlockedAdd(g_OutIndirectCounts[5], 1u);
+                    } else {
+                        gs_UseDiscreteFallback = 1u;
+                    }
                 }
             }
         }
 
         if (gs_UseDiscreteFallback != 0u) {
-            uint baseSlot = 0u;
-            if (TryReserveGlobalSlots(1u, baseSlot)) {
-                gs_ReservedBase = baseSlot;
-                gs_EmitMode = 2u;
-                gs_SelectedDiscreteLOD = SelectDiscreteLODLane0(gs_Inst);
-                InterlockedAdd(g_OutIndirectCounts[3], 1u);
-            } else {
+            bool filterSubmesh = (gs_Input.Reserved1 & 0x80000000u) != 0u;
+            uint filterSlot = gs_Input.Reserved1 & 0x7FFFFFFFu;
+            if (filterSubmesh && filterSlot > 0u) {
                 gs_EmitMode = 0u;
-                InterlockedAdd(g_OutIndirectCounts[8], 1u);
+            } else {
+                uint baseSlot = 0u;
+                if (TryReserveGlobalSlots(1u, baseSlot)) {
+                    gs_ReservedBase = baseSlot;
+                    gs_EmitMode = 2u;
+                    gs_SelectedDiscreteLOD = SelectDiscreteLODLane0(gs_Inst);
+                    InterlockedAdd(g_OutIndirectCounts[3], 1u);
+                } else {
+                    gs_EmitMode = 0u;
+                    InterlockedAdd(g_OutIndirectCounts[8], 1u);
+                }
             }
         }
 

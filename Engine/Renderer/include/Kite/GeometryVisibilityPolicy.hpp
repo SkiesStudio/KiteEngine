@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderGraph.hpp>
@@ -39,7 +40,7 @@ namespace Kite {
         const char* KeyBindings = "";
     };
 
-    const ShaderRegisterSpaceInfo& GetShaderRegisterSpaceInfo(ShaderRegisterSpace space);
+    KITE_API const ShaderRegisterSpaceInfo& GetShaderRegisterSpaceInfo(ShaderRegisterSpace space);
 
     enum class M23PipelineFamily : uint8_t {
         ForwardPlusOpaque = 0,
@@ -61,10 +62,10 @@ namespace Kite {
         std::string Diagnostic;
     };
 
-    uint32_t GetAllowedRegisterSpaceMask(M23PipelineFamily family);
-    RootSignatureValidationResult ValidateM23PipelineRootSignature(const RHI::RHIAutoPipelineLayout& layout,
-                                                                   M23PipelineFamily family);
-    RHI::RHIAutoPipelineLayout BuildReferenceM23PipelineLayout(M23PipelineFamily family);
+    KITE_API uint32_t GetAllowedRegisterSpaceMask(M23PipelineFamily family);
+    KITE_API RootSignatureValidationResult ValidateM23PipelineRootSignature(const RHI::RHIAutoPipelineLayout& layout,
+                                                                            M23PipelineFamily family);
+    KITE_API RHI::RHIAutoPipelineLayout BuildReferenceM23PipelineLayout(M23PipelineFamily family);
 
     // =========================================================================
     // Effective-View, Skeletal, Material, and RT Route Policy (C23-11.1)

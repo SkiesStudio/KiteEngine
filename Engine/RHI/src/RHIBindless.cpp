@@ -34,7 +34,9 @@ namespace Kite::RHI {
         if (effectiveTier <= 1u) {
             out.MaxTextures2D = std::clamp(requestedTex2D, 256u, 512u);
             out.MaxTexturesCube = std::clamp(requestedCube, 8u, 32u);
-            out.MaxMaterials = std::clamp(requestedMaterials, 64u, 256u);
+            // g_BindlessMaterials binds via a single t0, space9 StructuredBuffer descriptor;
+            // allow >= 8192 material records across both Tier 1 and Tier 2 (`M26-A0.1`).
+            out.MaxMaterials = std::clamp(requestedMaterials, 64u, kBindlessMaxMaterials);
             out.MaxSamplers = kBindlessMaxSamplers;
             out.Diagnostic = forceDowngradeToTier1
                 ? "BINDLESS_TIER1_DOWNGRADE: forced Tier-1 descriptor budget active."
@@ -42,7 +44,7 @@ namespace Kite::RHI {
         } else {
             out.MaxTextures2D = std::clamp(requestedTex2D, 256u, kBindlessMaxTextures2D);
             out.MaxTexturesCube = std::clamp(requestedCube, 8u, kBindlessMaxTexturesCube);
-            out.MaxMaterials = std::clamp(requestedMaterials, 64u, kBindlessDefaultMaxMaterials);
+            out.MaxMaterials = std::clamp(requestedMaterials, 64u, kBindlessMaxMaterials);
             out.MaxSamplers = kBindlessMaxSamplers;
             out.Diagnostic = "BINDLESS_TIER2_READY: full space9 typed bindless tables active.";
         }
@@ -113,7 +115,7 @@ namespace Kite::RHI {
             m_Budget.MaxTextures2D = std::clamp(desc.MaxTextures2D, 256u, kBindlessMaxTextures2D);
             m_Budget.MaxTexturesCube = std::clamp(desc.MaxTexturesCube, 8u, kBindlessMaxTexturesCube);
             m_Budget.MaxSamplers = kBindlessMaxSamplers;
-            m_Budget.MaxMaterials = std::clamp(desc.MaxMaterials, 64u, kBindlessDefaultMaxMaterials);
+            m_Budget.MaxMaterials = std::clamp(desc.MaxMaterials, 64u, kBindlessMaxMaterials);
         }
         m_Capacity = m_Budget.MaxTextures2D;
 
@@ -578,6 +580,7 @@ namespace Kite::RHI {
             return false;
         }
         m_MaterialHeapDirty = false;
+        ++m_Diagnostics.MaterialHeapUploads;
         return true;
     }
 

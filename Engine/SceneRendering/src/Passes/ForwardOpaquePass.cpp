@@ -1783,6 +1783,14 @@ namespace Kite::Passes {
                 ? "PreOpaqueReceiverPrep: scene queue preparation failed"
                 : fs.QueuesPrepareError);
         }
+        if (!fs.OpaqueBatchesPrepared && fs.DrawListBuilder && context.View) {
+            SceneDrawListBuilder::SortOpaqueQueue(fs.DrawList);
+            if (!fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
+                return RenderPassResult::Failed("PreOpaqueReceiverPrep: opaque batch preparation failed");
+            }
+            fs.OpaqueBatchesPrepared = true;
+            ++fs.OpaqueBatchPrepCount;
+        }
         if (!m_Owner->DeclareForwardSceneReads(*context.Graph, "PreOpaqueReceiverPrep", fs)) {
             return RenderPassResult::Failed("PreOpaqueReceiverPrep: forward resource declaration failed");
         }
@@ -1993,6 +2001,14 @@ namespace Kite::Passes {
             return RenderPassResult::Failed(fs.QueuesPrepareError.empty()
                 ? "OpaqueAndSky: scene queue preparation failed"
                 : fs.QueuesPrepareError);
+        }
+        if (!fs.OpaqueBatchesPrepared && fs.DrawListBuilder && context.View) {
+            SceneDrawListBuilder::SortOpaqueQueue(fs.DrawList);
+            if (!fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
+                return RenderPassResult::Failed("OpaqueAndSky: opaque batch preparation failed");
+            }
+            fs.OpaqueBatchesPrepared = true;
+            ++fs.OpaqueBatchPrepCount;
         }
         auto& graph = *context.Graph;
         if (!DeclareForwardSceneReads(graph, "OpaqueAndSky", fs)) {

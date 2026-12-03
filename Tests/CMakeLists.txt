@@ -158,3 +158,22 @@ add_test(
     COMMAND KitePluginBatchTests
 )
 set_tests_properties(PluginBatchPerformanceTests PROPERTIES LABELS "plugins;performance;cpu" TIMEOUT 180)
+
+add_executable(KiteM26ContractAndPolicyTests
+    src/Test_M26ContractAndPolicy.cpp
+)
+target_link_libraries(KiteM26ContractAndPolicyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26ContractAndPolicyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26ContractAndPolicyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26ContractAndPolicyTests
+    COMMAND KiteM26ContractAndPolicyTests
+)
+set_tests_properties(KiteM26ContractAndPolicyTests PROPERTIES LABELS "m26;nanite;gpu" TIMEOUT 300)

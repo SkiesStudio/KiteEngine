@@ -144,9 +144,15 @@ namespace Kite::Passes {
             return false;
         }
         SceneDrawListBuilder::SortOpaqueQueue(DrawList);
-        if (!DrawListBuilder->PrepareOpaqueBatches(*ViewCtx, DrawList)) {
-            QueuesPrepareError = "instance batch preparation failed";
-            return false;
+        if (!DeferOpaqueBatchPrep) {
+            if (!DrawListBuilder->PrepareOpaqueBatches(*ViewCtx, DrawList)) {
+                QueuesPrepareError = "instance batch preparation failed";
+                return false;
+            }
+            OpaqueBatchesPrepared = true;
+            ++OpaqueBatchPrepCount;
+        } else {
+            OpaqueBatchesPrepared = false;
         }
         if (AllowCaptureTransparent) {
             if (!DrawListBuilder->PrepareQueueResources(graph, "Transparent", DrawList.TransparentQueue, CopyRefraction, prepareCtx, *ViewCtx, &prepError)) {

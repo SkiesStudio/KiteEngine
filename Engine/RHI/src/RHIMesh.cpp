@@ -11,6 +11,7 @@ namespace Kite::RHI {
         view->m_VertexBuffer=m_VertexBuffer.GetNative();view->m_IndexBuffer=m_IndexBuffer.GetNative();
         view->m_VertexCount=m_VertexCount;
         view->m_IndexCount=m_IndexCount;view->m_SubmeshCount=m_Submeshes.size();
+        view->m_Submeshes=m_Submeshes;
         view->m_LODSlices=m_LODSlices;
         if (view->m_LODSlices.empty() && m_IndexCount > 0u) {
             RHIMeshLODSlice slice{};
@@ -41,6 +42,12 @@ namespace Kite::RHI {
             return;
         }
         commands.DrawIndexed(slice.IndexCount, instances, slice.IndexOffset, static_cast<int32_t>(slice.VertexOffset), 0);
+    }
+    void RHIMeshView::DrawSubmesh(RHICommandBuffer& commands, uint32_t submeshIndex, uint32_t instances) const {
+        if (!IsValid() || submeshIndex >= m_Submeshes.size()) return;
+        const auto& sub = m_Submeshes[submeshIndex];
+        if (sub.IndexCount == 0u) return;
+        commands.DrawIndexed(sub.IndexCount, instances, sub.IndexOffset, static_cast<int32_t>(sub.VertexOffset), 0);
     }
     uint32_t RHIMeshView::GetLODIndexCount(uint32_t lodIndex) const {
         if (m_LODSlices.empty()) return m_IndexCount;
