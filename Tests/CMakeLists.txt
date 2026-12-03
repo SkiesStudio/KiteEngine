@@ -109,3 +109,25 @@ add_test(
     COMMAND KiteProfilerCoreTests
 )
 set_tests_properties(KiteProfilerCoreTests PROPERTIES LABELS "profiler;cpu" TIMEOUT 120)
+
+add_executable(KiteReflectionAndSerializationTests
+    src/Test_PropertyReflection.cpp
+)
+target_link_libraries(KiteReflectionAndSerializationTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteReflectionAndSerializationTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteReflectionAndSerializationTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteReflectionAndSerializationTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME ReflectionAndSerializationTests
+    COMMAND KiteReflectionAndSerializationTests
+)
+set_tests_properties(ReflectionAndSerializationTests PROPERTIES LABELS "reflection;serialization;cpu" TIMEOUT 120)
