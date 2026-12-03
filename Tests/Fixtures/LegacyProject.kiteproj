@@ -1,6 +1,0 @@
-# Kite Engine Project Configuration File
-Project:
-  Name: Kite Project
-  StartScene: scenes/CarTest.kitescene
-  AssetDirectory: Assets
-  RHIBackend: Vulkan

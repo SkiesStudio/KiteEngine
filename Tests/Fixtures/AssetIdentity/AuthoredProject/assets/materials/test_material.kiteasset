@@ -1,5 +1,0 @@
-# KiteFileIdentity: 1 100000000000000002
-Material {
-    name: "TestMaterial"
-    roughness: 0.5
-}

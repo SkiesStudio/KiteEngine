@@ -2,27 +2,27 @@
 
 - **Status:** Proposed — execution starts only at the explicitly released wave, batch, or checkpoint range.
 - **Execution Structure:** **5 Release Waves / 10 Batches (`M29-A0`..`M29-E2`) / 16 Atomic Checkpoints (`M29-A0.1` → `M29-E2.2`)** across Phases `58.0`–`58.4`, covering all **14 canonical requirements (`C29-01`..`C29-14`)**.
-- **Baseline:** Post-M28 ([Nanite Virtual Geometry](../MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/PLAN.md): quantized `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` + `VPAG` streaming, `R64_UINT` / 64-bit `InterlockedMin` SW raster, `R32_UINT` `packedVisID`, and two-stage `VisMaterialEvaluate` + `VisDeferredLighting`) and compatible with [M24 Advanced Scene Rendering](../MILESTONE_24_SCENE_RENDERING/PLAN.md).
+- **Baseline:** Post-M26 ([Nanite Virtual Geometry](../MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md): quantized `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` + `VPAG` streaming, `R64_UINT` / 64-bit `InterlockedMin` SW raster, `R32_UINT` `packedVisID`, and two-stage `VisMaterialEvaluate` + `VisDeferredLighting`) and compatible with [M28 Advanced Scene Rendering](../MILESTONE_28_SCENE_RENDERING/PLAN.md).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
-- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 
 ## 1. Executive Summary, Scope, Non-Goals & Cross-Milestone Handoffs
 
-Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Compute-Deformed Skeletal Nanite** directly atop M28's virtualized geometry and two-stage Visibility Buffer architecture:
+Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Compute-Deformed Skeletal Nanite** directly atop M26's virtualized geometry and two-stage Visibility Buffer architecture:
 
 1. **Wave 0 (`M29-A0`–`A1`, Phase `58.0`) — VSM ABI, Toroidal Clipmaps & Depth-Driven `VSMMarkPages`:** Freeze `VirtualShadowMapData.hpp`, `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, and `<= 64`-DWORD Root Signatures; allocate `16K × 16K` virtual shadow page tables (`128 × 128` pages) backed by a bounded `4K × 4K` `R32_UINT` physical page pool (`1,024` physical pages = `64 MB`); implement toroidal page-aligned directional clipmaps and priority-tiered `VSMMarkPages` reading `SceneDepth`.
 2. **Wave 1 (`M29-B1`–`B2`, Phase `58.1`) — Page Caching, Dirty Flag Pyramid & Multi-View Cluster-DAG Shadow Raster:** Implement static/dynamic physical page LRU caching, selective invalidation (toroidal scroll strips, M22 `SceneTransformHistory` moved bounds, WPO/skeletal bounds, `VPAG` page upgrades), hierarchical dirty-page flag pyramid, Multi-Pass `DispatchIndirect` VSM shadow culling (+ `VPAG` page feedback), and hybrid 32-bit `InterlockedMin` Standard-Z SW + HW Cluster-DAG tile shadow rasterization (including `Cutout` and `WPO`).
 3. **Wave 2 (`M29-C1`–`C2`, Phase `58.2`) — Receiver-Plane Bias, Soft `R32_UINT` Shadow Filtering & Parity Gate:** Implement receiver-plane + normal-offset bias and virtual-space soft shadow filtering (`PCF`/`PCSS`/`SMRT` over `R32_UINT` physical pages) wired into `VisDeferredLighting`, `ForwardPBR`, and `MaterialSurface` with clean M23 CSM/Local Atlas fallback; validate `>= 90%` static & toroidal moving-camera cache hit, local-light overflow safety, and `0` RHI validation errors (`KiteM29VSMTests`).
 4. **Wave 3 (`M29-D1`–`D2`, Phase `58.3`) — Opt-In Compute-Deformed Skeletal Nanite (`ComputeDeformedArenaVisBuffer`):** Implement `ComputeSkinningArena` (`VisBufferSkeletalSkin.hlsl`) writing frame-ringed `TransientDeformedArena` (`RHICompletionToken` lifetime), conservative per-cluster AABB/bounding-sphere refits, and dynamic bone-scale error scaling; integrate `kClusterFlagDeformedArena` across HW/SW VisBuffer, `VisMaterialEvaluate` (temporal motion vectors), and VSM shadow rasterization while keeping standard rigs on `space6` Forward+.
-5. **Wave 4 (`M29-E1`–`E2`, Phase `58.4`) — VSM/Skeletal Diagnostics, `AssetLinter` `G005`–`G006` & Integrated Scorecard:** Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + Editor controls, add Cooker `AssetLinter` `G005`–`G006`, execute the `10M+`-triangle + VSM + Skeletal Nanite multi-backend Debug/Release scorecard (`KiteM29ScorecardTests`), verify OpenGL `4.5` compatibility and `verify_runtime_export.py` (`KTPK` v2), and archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`.
+5. **Wave 4 (`M29-E1`–`E2`, Phase `58.4`) — VSM/Skeletal Diagnostics, `AssetLinter` `G005`–`G006` & Integrated Scorecard:** Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + Editor controls, add Cooker `AssetLinter` `G005`–`G006`, execute the `10M+`-triangle + VSM + Skeletal Nanite multi-backend Debug/Release scorecard (`KiteM29ScorecardTests`), verify `CPUForward` compatibility fallback and `verify_runtime_export.py` (`KTPK` v2), and archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`.
 
-**Non-Goals:** Hardware Ray Traced shadows (`RT-01`..`RT-09`) remain owned by deferred [M16 Ray Tracing](../MILESTONE_16_RAY_TRACING/PLAN.md); changing M28's static `FixedSlotPagePool` format or breaking M24 DBuffer/Octahedral slots is out of scope.
+**Non-Goals:** Hardware Ray Traced shadows (`RT-01`..`RT-09`) remain owned by deferred M16 Ray Tracing *(archived in Git)*; changing M26's static `FixedSlotPagePool` format or breaking M28 DBuffer/Octahedral slots is out of scope.
 
 **Cross-Milestone Handoffs:**
-- Consumes M28 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`).
-- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M25 Profiler and [M26 Performance Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).
+- Consumes M26 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`).
+- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M24 Profiler and [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md).
 
 ---
 
@@ -32,9 +32,9 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
-| **M29-A0.1** | `C29-01` | `VirtualShadowMapData.hpp`, `RenderBackendPolicy.hpp/.cpp`, `GeometryVisibilityPolicy.cpp`, `Tests/` | Freeze `VirtualShadowMapData.hpp` structs/constants (`16K × 16K` virtual pages, `128 × 128` tile size, `4K × 4K` physical `R32_UINT` pool = `1,024` pages), add `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, verify `<= 64`-DWORD Root Signatures and zero collision with M24/M28 register spaces (`KiteM29ContractAndPolicyTests`). |
+| **M29-A0.1** | `C29-01` | `VirtualShadowMapData.hpp`, `RenderBackendPolicy.hpp/.cpp`, `GeometryVisibilityPolicy.cpp`, `Tests/` | Freeze `VirtualShadowMapData.hpp` structs/constants (`16K × 16K` virtual pages, `128 × 128` tile size, `4K × 4K` physical `R32_UINT` pool = `1,024` pages), add `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, verify `<= 64`-DWORD Root Signatures and zero collision with M28/M26 register spaces (`KiteM29ContractAndPolicyTests`). |
 | **M29-A1.1** | `C29-02` | `VirtualShadowMapManager.*`, `VSMClipmapLayout.cpp` | Implement virtual page table allocation (`128 × 128` entries per directional clipmap / local light), bounded `4K × 4K` `R32_UINT` physical page pool, and toroidal page-aligned light-space snapping math (`ClipmapPageOffset`) so camera translation shifts page coordinates modularly without full invalidation. |
-| **M29-A1.2** | `C29-02` | `VSMMarkPages.hlsl`, `VirtualShadowMapManager.*` | Implement compute `VSMMarkPages` reading M28 `SceneDepth` (`D32_FLOAT`), projecting visible surface pixels into directional clipmaps + active local spot/point lights, marking `VSMPageRequested` atomically, and enforcing priority-tiered pool allocation with safe coarser-tier degradation on saturation. |
+| **M29-A1.2** | `C29-02` | `VSMMarkPages.hlsl`, `VirtualShadowMapManager.*` | Implement compute `VSMMarkPages` reading M26 `SceneDepth` (`D32_FLOAT`), projecting visible surface pixels into directional clipmaps + active local spot/point lights, marking `VSMPageRequested` atomically, and enforcing priority-tiered pool allocation with safe coarser-tier degradation on saturation. |
 
 ### Wave 1 — Page Caching, Dirty Flag Pyramid & Multi-View Cluster-DAG Shadow Raster (`M29-B1.1`..`M29-B2.2`)
 
@@ -42,7 +42,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 |---|---|---|---|
 | **M29-B1.1** | `C29-03` | `VSMPageCache.*`, `VirtualShadowMapManager.*`, `SceneExtraction.cpp` | Implement physical page LRU allocator, toroidal perimeter strip invalidation, selective dynamic invalidation from M22 `SceneTransformHistory` bounds / `WPO` / `VPAG` page upgrades / light snaps, and dirty tile clearing to `0x3F800000u` (`asuint(1.0f)` Standard-Z). |
 | **M29-B1.2** | `C29-03` | `VSMDirtyPyramid.hlsl`, `VSMPageCache.*` | Build the 7-level hierarchical dirty-page flag pyramid (`128×128` -> `1×1`) over `(Requested && Dirty)` pages so BVH nodes/clusters projecting solely onto clean or unrequested pages cull in `O(1)`. |
-| **M29-B2.1** | `C29-04` | `VSMClusterCull.hlsl`, `VirtualShadowMapManager.*`, `VirtualGeometryStreamer.*` | Reuse M28's deadlock-free Multi-Pass `DispatchIndirect` BVH traversal across active VSM views (`VSMViewDescriptors`), testing against light frusta + `VSMDirtyFlagPyramid`, emitting `VPAG` `PageRequests` on unstreamed casters and classifying dirty shadow clusters into `VSMSWQueue` & `VSMHWQueue`. |
+| **M29-B2.1** | `C29-04` | `VSMClusterCull.hlsl`, `VirtualShadowMapManager.*`, `VirtualGeometryStreamer.*` | Reuse M26's deadlock-free Multi-Pass `DispatchIndirect` BVH traversal across active VSM views (`VSMViewDescriptors`), testing against light frusta + `VSMDirtyFlagPyramid`, emitting `VPAG` `PageRequests` on unstreamed casters and classifying dirty shadow clusters into `VSMSWQueue` & `VSMHWQueue`. |
 | **M29-B2.2** | `C29-04` | `VSMClusterRasterSW.hlsl`, `VSMClusterRasterHW.hlsl`, `VirtualShadowMapManager.*` | Implement 32-bit Standard-Z **`InterlockedMin(asuint(depth))`** Compute SW shadow rasterizer for micro-clusters into physical `128×128` `R32_UINT` tiles + HW shadow rasterizer (`MeshShader`/`IndexedIndirect`) for large, `Cutout`, and `WPO` shadow casters. |
 
 ### Wave 2 — Receiver-Plane Bias, Soft `R32_UINT` Filtering & Parity Gate (`M29-C1.1`..`M29-C2.1`)
@@ -58,7 +58,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
 | **M29-D1.1** | `C29-07` | `ComputeSkinningArena.*`, `VisBufferSkeletalSkin.hlsl`, `AnimationComponents.hpp`, `SceneComponentCodecs.cpp` | Add pure-CPU `SkeletalMeshComponent::EnableNaniteDeformation` opt-in + codec round-trip; implement frame-ringed `TransientDeformedArena` (`RHICompletionToken` lifetime, isolated from static `VPAG` pool), compute skinning (`g_SkinBonePalette` `space6`) for `t` and `t-1`, conservative cluster AABB/sphere refit, and dynamic bone-scale error scaling. |
-| **M29-D1.2** | `C29-08` | `VisBufferMeshShader.hlsl`, `VisBufferSWRaster.hlsl`, `VisMaterialEvaluate.hlsl`, `VSMClusterCull.hlsl`, `VisibilityBufferScenePass.cpp` | Route `kClusterFlagDeformedArena` opt-in rigs into M28 HW/SW VisBuffer raster, `VisMaterialEvaluate` (accurate temporal motion vectors), and M29 VSM shadow rasterization while keeping normal rigs on `space6` Forward+. |
+| **M29-D1.2** | `C29-08` | `VisBufferMeshShader.hlsl`, `VisBufferSWRaster.hlsl`, `VisMaterialEvaluate.hlsl`, `VSMClusterCull.hlsl`, `VisibilityBufferScenePass.cpp` | Route `kClusterFlagDeformedArena` opt-in rigs into M26 HW/SW VisBuffer raster, `VisMaterialEvaluate` (accurate temporal motion vectors), and M29 VSM shadow rasterization while keeping normal rigs on `space6` Forward+. |
 | **M29-D2.1** | `C29-07`, `C29-08` | `Tests/` (`KiteM29SkeletalNaniteTests`, `KiteSkinnedRenderingTests`) | Verify high-poly deformed skeletal meshes with non-uniform bone scaling write valid 32-bit `packedVisID`, accurate temporal motion vectors, and crisp VSM shadows without bind-pose mismatch, cracks, or `space6` regression (`0` validation errors on D3D12 & Vulkan). |
 
 ### Wave 4 — VSM/Skeletal Diagnostics, `AssetLinter` `G005`–`G006` & Integrated Scorecard (`M29-E1.1`..`M29-E2.2`)
@@ -66,8 +66,8 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
 | **M29-E1.1** | `C29-09`, `C29-10`, `C29-11` | `NaniteVisualizePass.*`, `AssetLinter.cpp`, `EntityInspector.cpp`, `DebugPanel.cpp`, `RenderDiagnostics.hpp` | Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + Editor Inspector/Viewport controls & `RenderDiagnostics` telemetry; add Cooker `AssetLinter` rules `G005`–`G006`; verify via `KiteM29DiagnosticsAndLintTests` & headless GPU captures. |
-| **M29-E2.1** | `C29-12`, `C29-13` | `Tests/` (`KiteM29ScorecardTests`), `verify_runtime_export.py` | Execute `KiteM29ScorecardTests` (`10M+` source triangles + directional/local VSM + opt-in skeletal Nanite across `1,000` frames D3D12 & Vulkan Release + Debug sanity), M23 CSM/Local Atlas downgrade check, OpenGL `4.5` compatibility, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations). |
-| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and final M26 rollout handoff. |
+| **M29-E2.1** | `C29-12`, `C29-13` | `Tests/` (`KiteM29ScorecardTests`), `verify_runtime_export.py` | Execute `KiteM29ScorecardTests` (`10M+` source triangles + directional/local VSM + opt-in skeletal Nanite across `1,000` frames D3D12 & Vulkan Release + Debug sanity), M23 CSM/Local Atlas downgrade check, `CPUForward` compatibility fallback, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations). |
+| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and final M30 rollout handoff. |
 
 ---
 
@@ -76,7 +76,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 ### Phase 58.0 — VSM ABI, Toroidal Clipmaps & Depth-Driven `VSMMarkPages` (`Wave 0`)
 - [ ] **M29-A0.1 (`C29-01`) — Freeze `VirtualShadowMapData.hpp`, `BackendFeature` & Root Signature Contract:**
   - Define byte-locked VSM virtual page table, toroidal clipmap descriptor, and local-light page metadata; add `VirtualShadowMaps` and `ComputeSkeletalNanite` to `BackendFeature`.
-  - **Acceptance:** `KiteM29ContractAndPolicyTests` (`ValidateM23PipelineRootSignature`) verifies `<= 64`-DWORD Root Signatures and zero collision with M24/M28 register spaces.
+  - **Acceptance:** `KiteM29ContractAndPolicyTests` (`ValidateM23PipelineRootSignature`) verifies `<= 64`-DWORD Root Signatures and zero collision with M28/M26 register spaces.
 - [ ] **M29-A1.1 (`C29-02`) — `16K × 16K` Virtual Page Tables, Bounded `4K × 4K` Physical Pool & Toroidal Clipmaps:**
   - Allocate `128 × 128` virtual page tables and bounded `4,096 × 4,096` `R32_UINT` physical page pool (`1,024` tiles); implement page-aligned light snapping and toroidal wraparound offsets.
   - **Acceptance:** Unit tests verify deterministic toroidal coordinate wrapping and bounded physical page accounting across multi-kilometer camera translations.
@@ -92,7 +92,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
   - Build a 7-level `(Requested && Dirty)` flag mip pyramid enabling `O(1)` subtree/cluster rejection against clean or unrequested VSM pages.
   - **Acceptance:** Clean static pages produce `0` redundant shadow cluster raster dispatches.
 - [ ] **M29-B2.1 (`C29-04`) — Multi-View Cluster-DAG Shadow Culling (`VSMClusterCull.hlsl`):**
-  - Run M28's Multi-Pass `DispatchIndirect` BVH culling against active VSM light views and `VSMDirtyFlagPyramid`, emitting `VPAG` streaming requests for missing finer shadow LODs and splitting `VSMSWQueue` / `VSMHWQueue`.
+  - Run M26's Multi-Pass `DispatchIndirect` BVH culling against active VSM light views and `VSMDirtyFlagPyramid`, emitting `VPAG` streaming requests for missing finer shadow LODs and splitting `VSMSWQueue` / `VSMHWQueue`.
   - **Acceptance:** Zero queue corruption across multi-view directional + local shadow culling; resident coarse ancestors cover any in-flight `VPAG` shadow pages.
 - [ ] **M29-B2.2 (`C29-04`) — 32-Bit `InterlockedMin` Compute SW + HW Cluster-DAG Shadow Rasterizer:**
   - Rasterize micro-clusters via `InterlockedMin(asuint(depth))` into physical `128 × 128` `R32_UINT` tiles and larger/`Cutout`/`WPO` clusters via HW shadow rasterizer.
@@ -125,10 +125,10 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
   - Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`), Editor controls, `RenderDiagnostics` telemetry, and Cooker lint rules `G005`–`G006`.
   - **Acceptance:** `KiteM29DiagnosticsAndLintTests` + headless GPU captures verify all view modes and lint diagnostics.
 - [ ] **M29-E2.1 (`C29-12`, `C29-13`) — `10M+`-Triangle + VSM + Skeletal Nanite Multi-Backend Scorecard (`KiteM29ScorecardTests`):**
-  - Execute `1,000`-frame D3D12 & Vulkan Release + Debug sanity scorecard (`10M+` triangles + active directional/local VSM + opt-in skeletal Nanite), M23 CSM fallback check, OpenGL `4.5` compatibility, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations).
+  - Execute `1,000`-frame D3D12 & Vulkan Release + Debug sanity scorecard (`10M+` triangles + active directional/local VSM + opt-in skeletal Nanite), M23 CSM fallback check, `CPUForward` compatibility fallback, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations).
   - **Acceptance:** Zero RHI validation errors, non-positive steady-state memory delta, and verified VSM cache/frame-time targets.
 - [ ] **M29-E2.2 (`C29-14`) — Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`:**
-  - Record final commit ledger, `C29-01`..`C29-14` traceability audit, and handoff into M26 Performance & Master Rollout.
+  - Record final commit ledger, `C29-01`..`C29-14` traceability audit, and handoff into M30 Performance & Master Rollout.
 
 ---
 
@@ -148,7 +148,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 | `C29-10` | Inspector VSM/Skeletal controls & `RenderDiagnostics` VSM cache/pool/deformed-arena telemetry | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests` | Pending |
 | `C29-11` | Cooker `AssetLinter` rules `G005`–`G006` enforcing VSM physical budget & opt-in skeletal Nanite deformed arena requirements | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests`, `KiteCookerLintTests` | Pending |
 | `C29-12` | Integrated `10M+`-triangle + VSM + Skeletal Nanite 1,000-frame Debug & Release multi-backend scorecard | `M29-E2.1` | §4 | `KiteM29ScorecardTests` | Pending |
-| `C29-13` | OpenGL `4.5` / M23 fallback parity, packaged `KTPK` v2 export parity (`verify_runtime_export.py`), & `check_architecture.py` (`0` allowances) | `M29-E2.1` | §1.1, §4 | `verify_runtime_export.py`, `ArchitectureBoundaryChecks` | Pending |
+| `C29-13` | `CPUForward` / M23 fallback parity, packaged `KTPK` v2 export parity (`verify_runtime_export.py`), & `check_architecture.py` (`0` allowances) | `M29-E2.1` | §1.1, §4 | `verify_runtime_export.py`, `ArchitectureBoundaryChecks` | Pending |
 | `C29-14` | Archived `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md` with full `C29-01`..`C29-14` audit | `M29-E2.2` | §1–§4 | `M29_CLOSURE_REPORT.md` | Pending |
 
 ---
@@ -158,18 +158,18 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 ### 5.1 Required Target Test Suites
 
 - **CPU Unit Suites:** `KiteM29ContractAndPolicyTests`, `KiteM29DiagnosticsAndLintTests`, plus existing `KiteCookerLintTests`, `ArchitectureBoundaryChecks`, `SceneCodecUnitTests`, `PrefabVariantUnitTests`, `SceneUndoUnitTests`.
-- **Native GPU & Packaged Parity Suites (`D3D12` & `Vulkan`, Debug & Release):** `KiteM29VSMTests`, `KiteM29SkeletalNaniteTests`, `KiteSkinnedRenderingTests`, `KiteM28RasterAndCullTests`, `KiteM28StreamingTests`, `KiteShaderPrewarmTests`, `KitePackagedProductTests`.
+- **Native GPU & Packaged Parity Suites (`D3D12` & `Vulkan`, Debug & Release):** `KiteM29VSMTests`, `KiteM29SkeletalNaniteTests`, `KiteSkinnedRenderingTests`, `KiteM26RasterAndCullTests`, `KiteM26StreamingTests`, `KiteShaderPrewarmTests`, `KitePackagedProductTests`.
 - **Consolidated `10M+`-Triangle VSM & Skeletal Scorecard (`KiteM29ScorecardTests` -> `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`):**
-  - Evaluates `>= 10,000,000` source triangles + directional/local VSM + opt-in skeletal Nanite at `1080p` and `1440p` across `Full M28+M29 (Nanite + VSM + Skeletal)`, `M28 Nanite + M23 CSM/Local`, and OpenGL `4.5` (`CPUForward`) on D3D12 and Vulkan (`1,000` measured frames, `0` RHI validation errors, `>= 90%` VSM cache reuse, bounded physical pool usage, and non-positive steady-state memory delta).
+  - Evaluates `>= 10,000,000` source triangles + directional/local VSM + opt-in skeletal Nanite at `1080p` and `1440p` across `Full M26+M29 (Nanite + VSM + Skeletal)`, `M26 Nanite + M23 CSM/Local`, and `CPUForward` compatibility on D3D12 and Vulkan (`1,000` measured frames, `0` RHI validation errors, `>= 90%` VSM cache reuse, bounded physical pool usage, and non-positive steady-state memory delta).
 
 ### 5.2 Mandatory Watchdog Verification Commands
 
 ```powershell
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/check_architecture.py --root .
 python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- cmake --build build --config Debug --parallel 16
-python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- ctest --test-dir build -C Debug -R "^(M29|KiteM29|M28|KiteM28|KiteSkinned|Architecture|KiteCookerLint).*" --output-on-failure
+python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- ctest --test-dir build -C Debug -R "^(M29|KiteM29|M26|KiteM26|KiteSkinned|Architecture|KiteCookerLint).*" --output-on-failure
 python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- cmake --build build --config Release --parallel 16
-python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- ctest --test-dir build -C Release -R "^(M29|KiteM29|M28|KiteM28|KiteSkinned|Architecture|KiteCookerLint).*" --output-on-failure
+python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- ctest --test-dir build -C Release -R "^(M29|KiteM29|M26|KiteM26|KiteSkinned|Architecture|KiteCookerLint).*" --output-on-failure
 python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env -- python scripts/verify_runtime_export.py --configuration Release --output build/agent-runs/m29-export build/Editor/Release/KiteEditor.exe
 ```
 

@@ -1,9 +1,0 @@
-# KiteFileIdentity: 1 100000000000000003
-Scene: TestScene
-Entities:
-  - Entity: 500000000000000001
-    TagComponent:
-      Tag: AuthoredMaterial
-    MaterialComponent:
-      MaterialHandle: 100000000000000002
-      AssetPath: materials/test_material.kiteasset
