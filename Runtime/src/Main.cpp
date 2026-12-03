@@ -3,7 +3,6 @@
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/RHI/RHISwitcher.hpp>
 #include <Kite/RHI/RHIPresentationContext.hpp>
@@ -190,13 +189,7 @@ int RuntimeMain(int argc, char** argv) {
             .Width = 1280,
             .Height = 720,
             .VSync = true,
-            .Maximized = true,
-            .RendererInitCallback = [](void* proc) {
-                return Kite::RenderCommand::Init(reinterpret_cast<Kite::GLProcAddressFn>(proc));
-            },
-            .ViewportResizeCallback = [](Kite::u32 width, Kite::u32 height) {
-                Kite::RenderCommand::SetViewport(0, 0, width, height);
-            }
+            .Maximized = true
         };
 
         Kite::ImageTextureCache::SetSourceResolver(Kite::LoadImageSource);
@@ -215,10 +208,8 @@ int RuntimeMain(int argc, char** argv) {
                 if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
                 if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
                 app->PushLayer(layer);
-                if (api != Kite::GraphicsAPI::OpenGL) {
-                    auto presenter=std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow());
-                    nativePresenter=presenter.get();app->SetRenderContext(std::move(presenter));
-                }
+                auto presenter=std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow());
+                nativePresenter=presenter.get();app->SetRenderContext(std::move(presenter));
                 return true;
             } catch (const std::exception& error) {
                 KITE_ERROR("Runtime backend candidate failed: {0}", error.what());
@@ -227,7 +218,8 @@ int RuntimeMain(int argc, char** argv) {
                 return false;
             }
         })) throw std::runtime_error("No requested backend could initialize the Runtime");
-        KITE_INFO("Runtime render context: {0}", app->GetWindow().GetGraphicsBackend()==Kite::GraphicsAPI::OpenGL ? "OpenGL window" : "Native sampled presentation");
+        KITE_INFO("Runtime render context: Native sampled presentation ({0})",
+            Kite::RHI::RHITypeToString(Kite::RHI::RHISwitcher::GetActiveBackend()));
         if (verifySimulation) layer->VerifySimulationContract();
         else if (!app->Run(frameLimit)) throw std::runtime_error("Runtime rendering or presentation failed");
         if(!verifySimulation&&nativePresenter) {

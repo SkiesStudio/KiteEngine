@@ -345,8 +345,7 @@ namespace Kite {
             return false;
         }
 
-        if (device.GetBackend() != RHIType::OpenGL &&
-            device.GetCapabilities().HasPlacedResourcePrimitives &&
+        if (device.GetCapabilities().HasPlacedResourcePrimitives &&
             device.GetCapabilities().HasResourceAliasingFeature &&
             !device.GetCapabilities().SupportsTransientResourceAliasing &&
             device.CanSubmit()) {

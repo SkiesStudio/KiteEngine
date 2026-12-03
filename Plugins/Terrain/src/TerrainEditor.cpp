@@ -19,9 +19,9 @@ namespace Kite::Terrain {
             TerrainMesh::BuildAllChunksParallel(tc.Data, tc.Chunks);
             TerrainMesh::UploadAllChunksGPU(tc.Chunks);
         } else {
-            tc.CombinedVAO = TerrainMesh::BuildCombinedVAO(tc.Data);
+            tc.CombinedMesh = TerrainMesh::BuildCombinedRHIMesh(tc.Data);
             if (entity && entity.HasComponent<MeshInstance3D>()) {
-                entity.GetComponent<MeshInstance3D>().VAO = tc.CombinedVAO;
+                entity.GetComponent<MeshInstance3D>().RHIMeshAsset = tc.CombinedMesh;
             }
         }
 
@@ -148,9 +148,9 @@ namespace Kite::Terrain {
                             auto& sc = splineView.get<Kite::Spline::SplineComponent>(splineEntity);
                             TerrainSplineCarver::SnapSplineToTerrain(sc, data);
                             auto mesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
-                            sc.TrackVAO = Kite::Spline::TrackGenerator::BuildVAO(mesh);
+                            sc.TrackMesh = Kite::Spline::TrackGenerator::BuildRHIMesh(mesh);
                             if (scene->GetRegistry().any_of<MeshInstance3D>(splineEntity)) {
-                                scene->GetRegistry().get<MeshInstance3D>(splineEntity).VAO = sc.TrackVAO;
+                                scene->GetRegistry().get<MeshInstance3D>(splineEntity).RHIMeshAsset = sc.TrackMesh;
                             }
                         }
                     }

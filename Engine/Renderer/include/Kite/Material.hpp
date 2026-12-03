@@ -1,9 +1,7 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/ShaderPropertyReflection.hpp>
-#include <Kite/Shader.hpp>
 #include <Kite/RHI/RHIMaterialConstants.hpp>
 #include <glm/glm.hpp>
 #include <string>
@@ -36,37 +34,35 @@ namespace Kite {
         void SetTextureMode(TextureMode mode) { m_TextureMode = mode; }
 
         const std::string& GetORMPath() const { return m_ORMPath; }
-        const std::shared_ptr<Texture2D>& GetORMMap() const { return m_ORMMap; }
-        bool UseORMMap() const { return m_UseORMMap && (m_ORMMap != nullptr); }
+        bool UseORMMap() const { return m_UseORMMap && !m_ORMPath.empty(); }
         bool IsORMMapEnabled() const { return m_UseORMMap; }
         void SetUseORMMap(bool use) { m_UseORMMap = use; }
-        void SetORMTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetORMPath(const std::string& path);
         void ClearORMTexture();
 
         const std::string& GetClearcoatPath() const { return m_ClearcoatPath; }
-        const std::shared_ptr<Texture2D>& GetClearcoatMap() const { return m_ClearcoatMap; }
+        bool UseClearcoatMap() const { return m_UseClearcoatMap && !m_ClearcoatPath.empty(); }
         bool IsClearcoatMapEnabled() const { return m_UseClearcoatMap; }
-        void SetUseClearcoatMap(bool value) { m_UseClearcoatMap=value; }
-        void SetClearcoatTexture(const std::shared_ptr<Texture2D>& texture,const std::string& path="") { m_ClearcoatMap=texture; m_ClearcoatPath=path; m_UseClearcoatMap=!path.empty(); }
+        void SetUseClearcoatMap(bool value) { m_UseClearcoatMap = value; }
+        void SetClearcoatPath(const std::string& path) { m_ClearcoatPath = path; m_UseClearcoatMap = !path.empty(); }
 
         const std::string& GetAnisotropyFlowPath() const { return m_AnisotropyFlowPath; }
-        const std::shared_ptr<Texture2D>& GetAnisotropyFlowMap() const { return m_AnisotropyFlowMap; }
+        bool UseAnisotropyFlowMap() const { return m_UseAnisotropyFlowMap && !m_AnisotropyFlowPath.empty(); }
         bool IsAnisotropyFlowMapEnabled() const { return m_UseAnisotropyFlowMap; }
-        void SetUseAnisotropyFlowMap(bool value) { m_UseAnisotropyFlowMap=value; }
-        void SetAnisotropyFlowTexture(const std::shared_ptr<Texture2D>& texture,const std::string& path="") { m_AnisotropyFlowMap=texture; m_AnisotropyFlowPath=path; m_UseAnisotropyFlowMap=!path.empty(); }
+        void SetUseAnisotropyFlowMap(bool value) { m_UseAnisotropyFlowMap = value; }
+        void SetAnisotropyFlowPath(const std::string& path) { m_AnisotropyFlowPath = path; m_UseAnisotropyFlowMap = !path.empty(); }
 
         const std::string& GetDetailNormalPath() const { return m_DetailNormalPath; }
-        const std::shared_ptr<Texture2D>& GetDetailNormalMap() const { return m_DetailNormalMap; }
+        bool UseDetailNormalMap() const { return m_UseDetailNormalMap && !m_DetailNormalPath.empty(); }
         bool IsDetailNormalMapEnabled() const { return m_UseDetailNormalMap; }
-        void SetUseDetailNormalMap(bool value) { m_UseDetailNormalMap=value; }
-        void SetDetailNormalTexture(const std::shared_ptr<Texture2D>& texture,const std::string& path="") { m_DetailNormalMap=texture; m_DetailNormalPath=path; m_UseDetailNormalMap=!path.empty(); }
+        void SetUseDetailNormalMap(bool value) { m_UseDetailNormalMap = value; }
+        void SetDetailNormalPath(const std::string& path) { m_DetailNormalPath = path; m_UseDetailNormalMap = !path.empty(); }
 
         const std::string& GetDetailMaskPath() const { return m_DetailMaskPath; }
-        const std::shared_ptr<Texture2D>& GetDetailMaskMap() const { return m_DetailMaskMap; }
+        bool UseDetailMaskMap() const { return m_UseDetailMaskMap && !m_DetailMaskPath.empty(); }
         bool IsDetailMaskMapEnabled() const { return m_UseDetailMaskMap; }
-        void SetUseDetailMaskMap(bool value) { m_UseDetailMaskMap=value; }
-        void SetDetailMaskTexture(const std::shared_ptr<Texture2D>& texture,const std::string& path="") { m_DetailMaskMap=texture; m_DetailMaskPath=path; m_UseDetailMaskMap=!path.empty(); }
+        void SetUseDetailMaskMap(bool value) { m_UseDetailMaskMap = value; }
+        void SetDetailMaskPath(const std::string& path) { m_DetailMaskPath = path; m_UseDetailMaskMap = !path.empty(); }
 
         float GetDetailNormalStrength() const { return m_DetailNormalStrength; }
         void SetDetailNormalStrength(float value) {
@@ -284,38 +280,30 @@ namespace Kite {
 
         // Texture Slots
         const std::string& GetAlbedoPath() const { return m_AlbedoPath; }
-        const std::shared_ptr<Texture2D>& GetAlbedoMap() const { return m_AlbedoMap; }
-        bool UseAlbedoMap() const { return m_UseAlbedoMap && (m_AlbedoMap != nullptr); }
+        bool UseAlbedoMap() const { return m_UseAlbedoMap && !m_AlbedoPath.empty(); }
         bool IsAlbedoMapEnabled() const { return m_UseAlbedoMap; }
         void SetUseAlbedoMap(bool use) { m_UseAlbedoMap = use; }
-        void SetAlbedoTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetAlbedoPath(const std::string& path);
         void ClearAlbedoTexture();
 
         const std::string& GetNormalPath() const { return m_NormalPath; }
-        const std::shared_ptr<Texture2D>& GetNormalMap() const { return m_NormalMap; }
-        bool UseNormalMap() const { return m_UseNormalMap && (m_NormalMap != nullptr); }
+        bool UseNormalMap() const { return m_UseNormalMap && !m_NormalPath.empty(); }
         bool IsNormalMapEnabled() const { return m_UseNormalMap; }
         void SetUseNormalMap(bool use) { m_UseNormalMap = use; }
-        void SetNormalTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetNormalPath(const std::string& path);
         void ClearNormalTexture();
 
         const std::string& GetRoughnessPath() const { return m_RoughnessPath; }
-        const std::shared_ptr<Texture2D>& GetRoughnessMap() const { return m_RoughnessMap; }
-        bool UseRoughnessMap() const { return m_UseRoughnessMap && (m_RoughnessMap != nullptr); }
+        bool UseRoughnessMap() const { return m_UseRoughnessMap && !m_RoughnessPath.empty(); }
         bool IsRoughnessMapEnabled() const { return m_UseRoughnessMap; }
         void SetUseRoughnessMap(bool use) { m_UseRoughnessMap = use; }
-        void SetRoughnessTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetRoughnessPath(const std::string& path);
         void ClearRoughnessTexture();
 
         const std::string& GetMetallicPath() const { return m_MetallicPath; }
-        const std::shared_ptr<Texture2D>& GetMetallicMap() const { return m_MetallicMap; }
-        bool UseMetallicMap() const { return m_UseMetallicMap && (m_MetallicMap != nullptr); }
+        bool UseMetallicMap() const { return m_UseMetallicMap && !m_MetallicPath.empty(); }
         bool IsMetallicMapEnabled() const { return m_UseMetallicMap; }
         void SetUseMetallicMap(bool use) { m_UseMetallicMap = use; }
-        void SetMetallicTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetMetallicPath(const std::string& path);
         void ClearMetallicTexture();
 
@@ -326,20 +314,16 @@ namespace Kite {
                 ao, MaterialParameterBounds::MinAO, MaterialParameterBounds::MaxAO, MaterialParameterBounds::DefaultAO);
         }
         const std::string& GetAOPath() const { return m_AOPath; }
-        const std::shared_ptr<Texture2D>& GetAOMap() const { return m_AOMap; }
-        bool UseAOMap() const { return m_UseAOMap && (m_AOMap != nullptr); }
+        bool UseAOMap() const { return m_UseAOMap && !m_AOPath.empty(); }
         bool IsAOMapEnabled() const { return m_UseAOMap; }
         void SetUseAOMap(bool use) { m_UseAOMap = use; }
-        void SetAOTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetAOPath(const std::string& path);
         void ClearAOTexture();
 
         const std::string& GetEmissivePath() const { return m_EmissivePath; }
-        const std::shared_ptr<Texture2D>& GetEmissiveMap() const { return m_EmissiveMap; }
-        bool UseEmissiveMap() const { return m_UseEmissiveMap && (m_EmissiveMap != nullptr); }
+        bool UseEmissiveMap() const { return m_UseEmissiveMap && !m_EmissivePath.empty(); }
         bool IsEmissiveMapEnabled() const { return m_UseEmissiveMap; }
         void SetUseEmissiveMap(bool use) { m_UseEmissiveMap = use; }
-        void SetEmissiveTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path = "");
         void SetEmissivePath(const std::string& path);
         void ClearEmissiveTexture();
 
@@ -362,11 +346,6 @@ namespace Kite {
         void SetPresetTaillightLED();
         void SetPresetGlass();
         void SetPresetFoliage();
-
-        // GPU Shader Binding
-        void Bind(Shader& shader, uint32_t slotAlbedo = 0, uint32_t slotNormal = 2, uint32_t slotRoughness = 3, uint32_t slotMetallic = 4) const;
-        static void BindDefault(Shader& shader, const glm::vec4& color1 = glm::vec4(1.0f), const glm::vec4& color2 = glm::vec4(0.8f),
-                                uint32_t slotAlbedo = 0, uint32_t slotNormal = 2, uint32_t slotRoughness = 3, uint32_t slotMetallic = 4);
 
         // Serialization
         bool Save(const std::filesystem::path& filepath) const;
@@ -426,44 +405,33 @@ namespace Kite {
 
         TextureMode m_TextureMode = TextureMode::SeparateMaps;
         std::string m_ClearcoatPath;
-        std::shared_ptr<Texture2D> m_ClearcoatMap;
-        bool m_UseClearcoatMap=false;
+        bool m_UseClearcoatMap = false;
         std::string m_AnisotropyFlowPath;
-        std::shared_ptr<Texture2D> m_AnisotropyFlowMap;
-        bool m_UseAnisotropyFlowMap=false;
+        bool m_UseAnisotropyFlowMap = false;
         std::string m_DetailNormalPath;
-        std::shared_ptr<Texture2D> m_DetailNormalMap;
-        bool m_UseDetailNormalMap=false;
+        bool m_UseDetailNormalMap = false;
         std::string m_DetailMaskPath;
-        std::shared_ptr<Texture2D> m_DetailMaskMap;
-        bool m_UseDetailMaskMap=false;
+        bool m_UseDetailMaskMap = false;
         std::string m_ORMPath;
-        std::shared_ptr<Texture2D> m_ORMMap;
         bool m_UseORMMap = false;
 
         std::string m_AlbedoPath;
-        std::shared_ptr<Texture2D> m_AlbedoMap;
         bool m_UseAlbedoMap = false;
 
         std::string m_NormalPath;
-        std::shared_ptr<Texture2D> m_NormalMap;
         bool m_UseNormalMap = false;
 
         std::string m_RoughnessPath;
-        std::shared_ptr<Texture2D> m_RoughnessMap;
         bool m_UseRoughnessMap = false;
 
         std::string m_MetallicPath;
-        std::shared_ptr<Texture2D> m_MetallicMap;
         bool m_UseMetallicMap = false;
 
         float m_AOStrength = 1.0f;
         std::string m_AOPath;
-        std::shared_ptr<Texture2D> m_AOMap;
         bool m_UseAOMap = false;
 
         std::string m_EmissivePath;
-        std::shared_ptr<Texture2D> m_EmissiveMap;
         bool m_UseEmissiveMap = false;
     };
 

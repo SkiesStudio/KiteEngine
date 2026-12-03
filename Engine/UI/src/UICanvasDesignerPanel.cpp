@@ -10,7 +10,6 @@
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/Window.hpp>
 
 #include <imgui.h>
@@ -143,7 +142,6 @@ namespace Kite {
             m_RHIPreview->Shutdown();
             m_RHIPreview.reset();
         }
-        m_GLPreviewFBO.reset();
         m_Canvas.Shutdown();
     }
 
@@ -621,9 +619,9 @@ namespace Kite {
         m_PreviewInstance->EvaluateBindings(m_MockContext);
         m_PreviewInstance->UpdateLayout(mapping);
 
-        // Skip GPU render target creation in pure-CPU headless unit tests where no RHI/GL context is active
+        // Skip GPU render target creation in pure-CPU headless unit tests where no RHI device is active
         auto& device = RHI::RHIDevice::Get();
-        if (!device.IsNativeReady() && !Window::HasActiveContext()) {
+        if (!device.IsNativeReady()) {
             return;
         }
 
@@ -633,7 +631,7 @@ namespace Kite {
         m_PreviewInstance->Render(m_Canvas);
         m_Canvas.EndCanvas();
 
-        if (device.IsNativeReady() && m_ImGuiLayer) {
+        if (m_ImGuiLayer) {
             if (!m_RHIPreview || !m_RHIPreview->IsValid()) {
                 m_RHIPreview = std::make_unique<RHIViewportDescriptor>();
                 RHIViewportDesc desc;
@@ -658,21 +656,6 @@ namespace Kite {
                         static_cast<ImTextureID>(static_cast<uintptr_t>(m_RHIPreview->GetImTextureID())),
                         ImVec2(minX, minY), ImVec2(maxX, maxY),
                         ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
-                }
-            }
-        } else if (Window::HasActiveContext()) {
-            if (!m_GLPreviewFBO || m_GLPreviewFBO->GetWidth() != width || m_GLPreviewFBO->GetHeight() != height) {
-                m_GLPreviewFBO = Framebuffer::Create({ width, height, 1, false });
-            }
-            if (m_GLPreviewFBO) {
-                m_GLPreviewFBO->Bind();
-                const bool submitted = m_Canvas.Submit(nullptr, true, glm::vec4(0.0f));
-                m_GLPreviewFBO->Unbind();
-                if (submitted) {
-                    drawList->AddImage(
-                        static_cast<ImTextureID>(static_cast<uintptr_t>(m_GLPreviewFBO->GetColorAttachmentRendererID())),
-                        ImVec2(minX, minY), ImVec2(maxX, maxY),
-                        ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
                 }
             }
         }

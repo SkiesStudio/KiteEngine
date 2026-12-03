@@ -13,7 +13,6 @@
 #include <Kite/DDGIShaderConstants.hpp>
 #include <Kite/ScenePassConstants.hpp>
 #include <Kite/PerspectiveCamera.hpp>
-#include <Kite/SceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RHICascadedShadows.hpp>

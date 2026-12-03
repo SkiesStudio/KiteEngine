@@ -1,6 +1,5 @@
 # Graphics consumers of Physics; the simulation target has no dependency on this adapter.
 add_library(KitePhysicsDebug STATIC
-    src/PhysicsDebugRenderer.cpp
     src/RHIPhysicsDebugRenderer.cpp
 )
 add_library(Kite::PhysicsDebug ALIAS KitePhysicsDebug)

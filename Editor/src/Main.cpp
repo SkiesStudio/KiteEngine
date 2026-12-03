@@ -11,7 +11,6 @@
 #include <Kite/RHI/RHISwitcher.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include "EditorLayer.hpp"
@@ -274,7 +273,7 @@ int EditorMain(int argc, char** argv) {
         std::string(KITE_EDITOR_DEFAULT_PROJECT).size() != 0)
         KITE_WARN("Configured development project is unavailable; opening an empty project: {0}", KITE_EDITOR_DEFAULT_PROJECT);
 
-    // Parse RHI Switcher command line flags (--rhi=dx12, --rhi=vulkan, --rhi=opengl)
+    // Parse RHI Switcher command line flags (--rhi=dx12, --rhi=vulkan)
     Kite::RHI::RHIBackendConfig rhiConfig = Kite::RHI::RHISwitcher::ParseCommandLine(argc, argv);
 
     // If no explicit CLI backend was provided, inspect Project configuration
@@ -290,7 +289,7 @@ int EditorMain(int argc, char** argv) {
                 } else if (b == "Vulkan" || b == "vulkan" || b == "vk") {
                     rhiConfig.PreferredBackend = Kite::RHI::RHIType::Vulkan;
                 } else if (b == "OpenGL" || b == "opengl" || b == "gl") {
-                    rhiConfig.PreferredBackend = Kite::RHI::RHIType::OpenGL;
+                    KITE_WARN("Project config specifies retired OpenGL backend; using Direct3D12/Vulkan instead.");
                 }
             }
         }
@@ -343,13 +342,7 @@ int EditorMain(int argc, char** argv) {
             .Height = 720,
             .VSync = Kite::EditorPreferences::LoadVSync(),
             .Maximized = true,
-            .GraphicsBackend = activeAPI,
-            .RendererInitCallback = [](void* proc) {
-                return Kite::RenderCommand::Init(reinterpret_cast<Kite::GLProcAddressFn>(proc));
-            },
-            .ViewportResizeCallback = [](Kite::u32 width, Kite::u32 height) {
-                Kite::RenderCommand::SetViewport(0, 0, width, height);
-            }
+            .GraphicsBackend = activeAPI
         };
 
         {

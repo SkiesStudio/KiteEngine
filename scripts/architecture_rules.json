@@ -11,8 +11,7 @@
         "Scripts"
       ],
       "forbidden_spellings": [
-        "Kite/RHISceneRenderer.hpp",
-        "Kite/SceneRenderer.hpp"
+        "Kite/RHISceneRenderer.hpp"
       ],
       "reason": "product and script callers must use RenderService rather than concrete backend renderer headers"
     }
@@ -117,9 +116,7 @@
     "Renderer": [
       "Kite::Core",
       "Kite::Platform",
-      "Kite::RHI",
-      "glad",
-      "KiteBCnDecode"
+      "Kite::RHI"
     ],
     "Audio": [
       "Kite::Core"
@@ -202,7 +199,6 @@
       "Kite::VFX",
       "Kite::RHI",
       "glfw",
-      "glad",
       "d3d12",
       "dxgi",
       "d3dcompiler",
@@ -947,7 +943,6 @@
   "forbidden_vendor_includes": {
     "Core": [
       "GLFW/",
-      "glad/",
       "imgui.h",
       "Jolt/",
       "NRI",
@@ -956,7 +951,6 @@
     ],
     "SceneData": [
       "GLFW/",
-      "glad/",
       "imgui.h",
       "Jolt/",
       "NRI",
@@ -976,14 +970,12 @@
     ],
     "Physics": [
       "GLFW/",
-      "glad/",
       "imgui.h",
       "NRI",
       "NRD"
     ],
     "Animation": [
       "GLFW/",
-      "glad/",
       "imgui.h",
       "NRI",
       "NRD",
@@ -993,7 +985,6 @@
     ],
     "VFX": [
       "GLFW/",
-      "glad/",
       "imgui.h",
       "NRI",
       "NRD",
@@ -1040,7 +1031,6 @@
       "entt/",
       "Jolt/",
       "GLFW/",
-      "glad/",
       "imgui.h"
     ],
     "PluginServices": [
@@ -1055,13 +1045,11 @@
     "Cooker": [
       "imgui.h",
       "ImGuizmo.h",
-      "glad/",
       "GLFW/"
     ],
     "KiteCooker": [
       "imgui.h",
       "ImGuizmo.h",
-      "glad/",
       "GLFW/",
       "NRI",
       "NRD"
@@ -1069,7 +1057,6 @@
     "MaterialGraphCompiler": [
       "imgui.h",
       "ImGuizmo.h",
-      "glad/",
       "GLFW/",
       "Jolt/",
       "entt/"
@@ -1082,7 +1069,6 @@
     "ThirdParty/entt/src/entt": "entt/",
     "ThirdParty/JoltPhysics/Jolt": "Jolt/",
     "ThirdParty/glfw/include/GLFW": "GLFW/",
-    "ThirdParty/glad/include/glad": "glad/",
     "ThirdParty/imgui": "imgui.h/",
     "ThirdParty/NRI": "NRI/"
   },

@@ -2,11 +2,6 @@
 #include "EditorPreferences.hpp"
 #include <Kite/Layer.hpp>
 #include <Kite/PerspectiveCameraController.hpp>
-#include <Kite/Shader.hpp>
-#include <Kite/Buffer.hpp>
-#include <Kite/VertexArray.hpp>
-#include <Kite/Framebuffer.hpp>
-#include <Kite/ShadowMap.hpp>
 #include <Kite/Skybox.hpp>
 #include <Kite/DebugPanel.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
@@ -23,13 +18,10 @@
 #include <Kite/AnimationStudioPanel.hpp>
 #include <Kite/SkeletalMeshImporter.hpp>
 #include <Kite/PhysicsScene.hpp>
-#include <Kite/PhysicsDebugRenderer.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/Entity.hpp>
-#include <Kite/PrimitiveMesh.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/ScriptCompiler.hpp>
 #include <Kite/ScriptHotReloadManager.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
@@ -152,7 +144,7 @@ private:
     void ClearRHIViewport();
     void SyncProjectScriptEnvironment();
     bool IsCursorLocked() const;
-    void RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget, const std::shared_ptr<Kite::Framebuffer>& glTarget);
+    void RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget);
     void StartPilotingCamera(Kite::Entity entity);
     void StopPilotingCamera();
     bool IsPilotingCamera() const;
@@ -235,8 +227,7 @@ private:
     std::filesystem::path m_CurrentScenePath;
     std::filesystem::path m_CurrentProjectPath;
 
-    // Viewport & Offscreen Framebuffer (OpenGL) / RHI Viewport Descriptor (D3D12/Vulkan)
-    std::shared_ptr<Kite::Framebuffer> m_Framebuffer;
+    // RHI Viewport Descriptor (Direct3D 12 / Vulkan)
     std::unique_ptr<Kite::RHIViewportDescriptor> m_RHIViewport;
     Kite::u32 m_ViewportWidth = 1280;
     Kite::u32 m_ViewportHeight = 720;
@@ -286,7 +277,6 @@ private:
     float m_CameraPiPAspect = 16.0f / 9.0f;
     ImVec4 m_CameraPiPRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     std::unique_ptr<Kite::RHIViewportDescriptor> m_CameraPiPRHIViewport;
-    std::shared_ptr<Kite::Framebuffer> m_CameraPiPFramebuffer;
 
     // Viewport 2D UI Edit Mode & Grid Snapping (Phase 34 Step 7.3)
     bool m_UI2DSnapEnabled = false;
@@ -305,12 +295,7 @@ private:
     std::shared_ptr<Kite::Scene> m_EditorScene;  // Pristine Edit Mode Scene
     std::shared_ptr<Kite::Scene> m_RuntimeScene; // Ephemeral Simulation Scene
 
-    // Primitive Meshes & Shaders
-    std::shared_ptr<Kite::VertexArray> m_CubeMesh;
-    std::shared_ptr<Kite::VertexArray> m_SphereMesh;
-    std::shared_ptr<Kite::VertexArray> m_CylinderMesh;
-    std::shared_ptr<Kite::VertexArray> m_ConeMesh;
-    std::shared_ptr<Kite::VertexArray> m_PlaneMesh;
+    // Serializer Context
     Kite::SceneSerializerContext m_SerializerContext;
 
     // Editor Panels
@@ -515,7 +500,7 @@ private:
 
     // Project Settings & Graphics RHI Switching (Phase 33 Step 6)
     bool m_ShowProjectSettingsModal = false;
-    int m_SelectedRHIBackendIndex = 0; // 0 = Direct3D 12, 1 = Vulkan 1.3, 2 = OpenGL 4.5
+    int m_SelectedRHIBackendIndex = 0; // 0 = Direct3D 12, 1 = Vulkan 1.3
     bool m_RHIRequiresRestart = false;
 
     void RenderProjectSettingsModal();

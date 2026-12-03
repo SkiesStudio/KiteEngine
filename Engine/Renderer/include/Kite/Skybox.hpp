@@ -1,11 +1,6 @@
 #pragma once
 #include <Kite/Types.hpp>
-#include <Kite/VertexArray.hpp>
-#include <Kite/Shader.hpp>
-#include <Kite/Cubemap.hpp>
-#include <Kite/Texture2D.hpp>
 #include <glm/glm.hpp>
-#include <memory>
 #include <string>
 
 namespace Kite {
@@ -32,47 +27,6 @@ namespace Kite {
         float EnvironmentRotation = 0.0f;                 // Authored HDRI rotation around world +Y (degrees)
         int ToneMappingMode = 0;                          // 0: ACES, 1: Reinhard, 2: Uncharted 2, 3: Linear
         float Gamma = 2.2f;                               // Display gamma exponent
-    };
-
-    class Skybox {
-    public:
-        explicit Skybox(const SkyboxSpecification& spec = {});
-        ~Skybox() = default;
-
-        void Render(const glm::mat4& viewMatrix, const glm::mat4& projectionMatrix);
-
-        void LoadHDR(const std::string& filepath);
-        void SetMode(SkyboxMode mode) { m_Spec.Mode = mode; }
-        SkyboxMode GetMode() const { return m_Spec.Mode; }
-
-        void SetSunDirection(const glm::vec3& dir) { m_Spec.SunDirection = glm::normalize(dir); }
-        void SetSunColor(const glm::vec3& color) { m_Spec.SunColor = color; }
-        void SetExposure(float exposure) { m_Spec.Exposure = exposure; }
-        void SetToneMapping(int mode, float gamma) { m_Spec.ToneMappingMode = mode; m_Spec.Gamma = gamma; }
-        void SetHDRIntensity(float intensity) { m_Spec.HDRIntensity = intensity; }
-
-        SkyboxSpecification& GetSpecification() { return m_Spec; }
-        const SkyboxSpecification& GetSpecification() const { return m_Spec; }
-
-        Shader* GetShader() const { return m_Shader.get(); }
-        std::shared_ptr<VertexArray> GetVAO() const { return m_CubeVAO; }
-
-        // IBL Resources for PBR reflections
-        std::shared_ptr<Cubemap> GetEnvironmentCubemap() const { return m_EnvironmentCubemap; }
-        std::shared_ptr<Cubemap> GetIrradianceMap() const { return m_IrradianceMap; }
-        std::shared_ptr<Cubemap> GetPrefilterMap() const { return m_PrefilterMap; }
-        std::shared_ptr<Texture2D> GetBRDFLUT() const { return m_BRDFLUT; }
-
-    private:
-        SkyboxSpecification m_Spec;
-        std::shared_ptr<VertexArray> m_CubeVAO;
-        std::unique_ptr<Shader> m_Shader;
-        std::unique_ptr<Shader> m_CubemapShader;
-
-        std::shared_ptr<Cubemap> m_EnvironmentCubemap;
-        std::shared_ptr<Cubemap> m_IrradianceMap;
-        std::shared_ptr<Cubemap> m_PrefilterMap;
-        std::shared_ptr<Texture2D> m_BRDFLUT;
     };
 
 }

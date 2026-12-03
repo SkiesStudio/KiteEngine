@@ -203,7 +203,7 @@ namespace Kite {
             if (ext == ".physmat") return CookTargetKind::PhysicsMaterial;
             if (ext == ".kitephys") return CookTargetKind::CookedPhysicsShape;
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
-            if (ext == ".hlsl" || ext == ".hlsli" || ext == ".vert" || ext == ".frag") return CookTargetKind::Shader;
+            if (ext == ".hlsl" || ext == ".hlsli") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
             if (IsRawDCCExtension(ext)) return CookTargetKind::RawImportSource;
             if (IsAudioExtension(ext)) return CookTargetKind::Audio;

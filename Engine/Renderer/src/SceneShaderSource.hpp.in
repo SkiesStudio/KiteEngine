@@ -1,5 +1,0 @@
-#pragma once
-namespace Kite::BuiltinSceneSource {
-inline constexpr char Vertex[]=R"KITESCENE(@KITE_SCENE_VERTEX@)KITESCENE";
-inline constexpr char Fragment[]=R"KITESCENE(@KITE_SCENE_FRAGMENT@)KITESCENE";
-}

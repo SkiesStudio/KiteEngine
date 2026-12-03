@@ -2,8 +2,6 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
-#include <Kite/VertexArray.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/FileSystem.hpp>
@@ -30,7 +28,6 @@ namespace Kite {
     struct MeshInstance3D {
         // Immutable imported geometry cache; authored identity remains AssetPath.
         std::shared_ptr<const KiteMeshSource> Source;
-        std::shared_ptr<VertexArray> VAO;
         std::string AssetPath;
         std::shared_ptr<RHI::RHIMesh> RHIMeshAsset = nullptr; // Multi-backend RHI Mesh (Direct3D 12 / Vulkan)
         std::shared_ptr<RHI::RHIMaterial> RHIMaterialAsset = nullptr; // Multi-backend RHI PBR Material
@@ -44,10 +41,10 @@ namespace Kite {
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
 
         MeshInstance3D() = default;
-        MeshInstance3D(const std::shared_ptr<VertexArray>& vao, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
-            : VAO(vao), PatternMode(patternMode), TileScale(tileScale), Color1(c1), Color2(c2) {}
-        MeshInstance3D(const std::shared_ptr<VertexArray>& vao, const std::string& assetPath, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
-            : VAO(vao), AssetPath(assetPath), PatternMode(patternMode), TileScale(tileScale), Color1(c1), Color2(c2) {}
+        MeshInstance3D(int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
+            : PatternMode(patternMode), TileScale(tileScale), Color1(c1), Color2(c2) {}
+        MeshInstance3D(const std::string& assetPath, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
+            : AssetPath(assetPath), PatternMode(patternMode), TileScale(tileScale), Color1(c1), Color2(c2) {}
         MeshInstance3D(const std::shared_ptr<RHI::RHIMesh>& rhiMesh, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
             : RHIMeshAsset(rhiMesh), PatternMode(patternMode), TileScale(tileScale), Color1(c1), Color2(c2) {}
         MeshInstance3D(const std::shared_ptr<RHI::RHIMesh>& rhiMesh, const std::string& assetPath, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
@@ -88,19 +85,14 @@ namespace Kite {
         // Texture Mode (Separate Maps vs Packed ORM)
         Kite::TextureMode TextureMode = Kite::TextureMode::SeparateMaps;
         std::string ORMPath;
-        std::shared_ptr<Texture2D> ORMMap;
         bool UseORMMap = false;
         std::string ClearcoatPath;
-        std::shared_ptr<Texture2D> ClearcoatMap;
         bool UseClearcoatMap=false;
         std::string AnisotropyFlowPath;
-        std::shared_ptr<Texture2D> AnisotropyFlowMap;
         bool UseAnisotropyFlowMap=false;
         std::string DetailNormalPath;
-        std::shared_ptr<Texture2D> DetailNormalMap;
         bool UseDetailNormalMap=false;
         std::string DetailMaskPath;
-        std::shared_ptr<Texture2D> DetailMaskMap;
         bool UseDetailMaskMap=false;
         float DetailNormalStrength = 1.0f;
         glm::vec2 DetailUVScale = {1.0f,1.0f};
@@ -128,32 +120,26 @@ namespace Kite {
 
         // Local instance properties (active when MaterialHandle == 0 or when editing local values)
         std::string AlbedoPath;
-        std::shared_ptr<Texture2D> AlbedoMap;
         bool UseAlbedoMap = false;
         glm::vec4 AlbedoColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 
         std::string NormalPath;
-        std::shared_ptr<Texture2D> NormalMap;
         bool UseNormalMap = false;
         float NormalStrength = 1.0f;
 
         std::string RoughnessPath;
-        std::shared_ptr<Texture2D> RoughnessMap;
         bool UseRoughnessMap = false;
         float Roughness = 0.5f;
 
         std::string MetallicPath;
-        std::shared_ptr<Texture2D> MetallicMap;
         bool UseMetallicMap = false;
         float Metallic = 0.0f;
 
         std::string AOPath;
-        std::shared_ptr<Texture2D> AOMap;
         bool UseAOMap = false;
         float AOStrength = 1.0f;
 
         std::string EmissivePath;
-        std::shared_ptr<Texture2D> EmissiveMap;
         bool UseEmissiveMap = false;
 
         glm::vec3 EmissionColor{ 0.0f, 0.0f, 0.0f };
@@ -203,20 +189,15 @@ namespace Kite {
             if (!MaterialAsset) return;
             TextureMode = MaterialAsset->GetTextureMode();
             ORMPath = MaterialAsset->GetORMPath();
-            ORMMap = MaterialAsset->GetORMMap();
             UseORMMap = MaterialAsset->IsORMMapEnabled();
-            ClearcoatPath=MaterialAsset->GetClearcoatPath();
-            ClearcoatMap=MaterialAsset->GetClearcoatMap();
-            UseClearcoatMap=MaterialAsset->IsClearcoatMapEnabled();
-            AnisotropyFlowPath=MaterialAsset->GetAnisotropyFlowPath();
-            AnisotropyFlowMap=MaterialAsset->GetAnisotropyFlowMap();
-            UseAnisotropyFlowMap=MaterialAsset->IsAnisotropyFlowMapEnabled();
-            DetailNormalPath=MaterialAsset->GetDetailNormalPath();
-            DetailNormalMap=MaterialAsset->GetDetailNormalMap();
-            UseDetailNormalMap=MaterialAsset->IsDetailNormalMapEnabled();
-            DetailMaskPath=MaterialAsset->GetDetailMaskPath();
-            DetailMaskMap=MaterialAsset->GetDetailMaskMap();
-            UseDetailMaskMap=MaterialAsset->IsDetailMaskMapEnabled();
+            ClearcoatPath = MaterialAsset->GetClearcoatPath();
+            UseClearcoatMap = MaterialAsset->IsClearcoatMapEnabled();
+            AnisotropyFlowPath = MaterialAsset->GetAnisotropyFlowPath();
+            UseAnisotropyFlowMap = MaterialAsset->IsAnisotropyFlowMapEnabled();
+            DetailNormalPath = MaterialAsset->GetDetailNormalPath();
+            UseDetailNormalMap = MaterialAsset->IsDetailNormalMapEnabled();
+            DetailMaskPath = MaterialAsset->GetDetailMaskPath();
+            UseDetailMaskMap = MaterialAsset->IsDetailMaskMapEnabled();
             DetailNormalStrength = MaterialParameterBounds::ClampFinite(
                 MaterialAsset->GetDetailNormalStrength(), MaterialParameterBounds::MinDetailNormalStrength,
                 MaterialParameterBounds::MaxDetailNormalStrength, MaterialParameterBounds::DefaultDetailNormalStrength);
@@ -264,11 +245,9 @@ namespace Kite {
                 MaterialParameterBounds::MaxDispersion, 0.0f);
             AlbedoColor = MaterialParameterBounds::SanitizeAlbedo(MaterialAsset->GetAlbedoColor());
             AlbedoPath = MaterialAsset->GetAlbedoPath();
-            AlbedoMap = MaterialAsset->GetAlbedoMap();
             UseAlbedoMap = MaterialAsset->IsAlbedoMapEnabled();
 
             NormalPath = MaterialAsset->GetNormalPath();
-            NormalMap = MaterialAsset->GetNormalMap();
             UseNormalMap = MaterialAsset->IsNormalMapEnabled();
             NormalStrength = MaterialParameterBounds::ClampFinite(
                 MaterialAsset->GetNormalStrength(), MaterialParameterBounds::MinNormalStrength,
@@ -278,25 +257,21 @@ namespace Kite {
                 MaterialAsset->GetRoughness(), 0.0f, MaterialParameterBounds::MaxRoughness,
                 MaterialParameterBounds::DefaultRoughness);
             RoughnessPath = MaterialAsset->GetRoughnessPath();
-            RoughnessMap = MaterialAsset->GetRoughnessMap();
             UseRoughnessMap = MaterialAsset->IsRoughnessMapEnabled();
 
             Metallic = MaterialParameterBounds::ClampFinite(
                 MaterialAsset->GetMetallic(), MaterialParameterBounds::MinMetallic,
                 MaterialParameterBounds::MaxMetallic, MaterialParameterBounds::DefaultMetallic);
             MetallicPath = MaterialAsset->GetMetallicPath();
-            MetallicMap = MaterialAsset->GetMetallicMap();
             UseMetallicMap = MaterialAsset->IsMetallicMapEnabled();
 
             AOStrength = MaterialParameterBounds::ClampFinite(
                 MaterialAsset->GetAO(), MaterialParameterBounds::MinAO,
                 MaterialParameterBounds::MaxAO, MaterialParameterBounds::DefaultAO);
             AOPath = MaterialAsset->GetAOPath();
-            AOMap = MaterialAsset->GetAOMap();
             UseAOMap = MaterialAsset->IsAOMapEnabled();
 
             EmissivePath = MaterialAsset->GetEmissivePath();
-            EmissiveMap = MaterialAsset->GetEmissiveMap();
             UseEmissiveMap = MaterialAsset->IsEmissiveMapEnabled();
 
             EmissionColor = MaterialParameterBounds::ClampMinVec3(MaterialAsset->GetEmissionColor(), 0.0f);
@@ -407,15 +382,15 @@ namespace Kite {
         void SyncToAsset() {
             if (!MaterialAsset) return;
             MaterialAsset->SetTextureMode(TextureMode);
-            MaterialAsset->SetORMTexture(ORMMap, ORMPath);
+            MaterialAsset->SetORMPath(ORMPath);
             MaterialAsset->SetUseORMMap(UseORMMap);
-            MaterialAsset->SetClearcoatTexture(ClearcoatMap,ClearcoatPath);
+            MaterialAsset->SetClearcoatPath(ClearcoatPath);
             MaterialAsset->SetUseClearcoatMap(UseClearcoatMap);
-            MaterialAsset->SetAnisotropyFlowTexture(AnisotropyFlowMap,AnisotropyFlowPath);
+            MaterialAsset->SetAnisotropyFlowPath(AnisotropyFlowPath);
             MaterialAsset->SetUseAnisotropyFlowMap(UseAnisotropyFlowMap);
-            MaterialAsset->SetDetailNormalTexture(DetailNormalMap,DetailNormalPath);
+            MaterialAsset->SetDetailNormalPath(DetailNormalPath);
             MaterialAsset->SetUseDetailNormalMap(UseDetailNormalMap);
-            MaterialAsset->SetDetailMaskTexture(DetailMaskMap,DetailMaskPath);
+            MaterialAsset->SetDetailMaskPath(DetailMaskPath);
             MaterialAsset->SetUseDetailMaskMap(UseDetailMaskMap);
             MaterialAsset->SetDetailNormalStrength(DetailNormalStrength);
             MaterialAsset->SetDetailUVScale(DetailUVScale);
@@ -451,26 +426,26 @@ namespace Kite {
             MaterialAsset->SetCustomProperties(CustomProperties);
 
             MaterialAsset->SetAlbedoColor(AlbedoColor);
-            MaterialAsset->SetAlbedoTexture(AlbedoMap, AlbedoPath);
+            MaterialAsset->SetAlbedoPath(AlbedoPath);
             MaterialAsset->SetUseAlbedoMap(UseAlbedoMap);
 
-            MaterialAsset->SetNormalTexture(NormalMap, NormalPath);
+            MaterialAsset->SetNormalPath(NormalPath);
             MaterialAsset->SetUseNormalMap(UseNormalMap);
             MaterialAsset->SetNormalStrength(NormalStrength);
 
             MaterialAsset->SetRoughness(Roughness);
-            MaterialAsset->SetRoughnessTexture(RoughnessMap, RoughnessPath);
+            MaterialAsset->SetRoughnessPath(RoughnessPath);
             MaterialAsset->SetUseRoughnessMap(UseRoughnessMap);
 
             MaterialAsset->SetMetallic(Metallic);
-            MaterialAsset->SetMetallicTexture(MetallicMap, MetallicPath);
+            MaterialAsset->SetMetallicPath(MetallicPath);
             MaterialAsset->SetUseMetallicMap(UseMetallicMap);
 
             MaterialAsset->SetAO(AOStrength);
-            MaterialAsset->SetAOTexture(AOMap, AOPath);
+            MaterialAsset->SetAOPath(AOPath);
             MaterialAsset->SetUseAOMap(UseAOMap);
 
-            MaterialAsset->SetEmissiveTexture(EmissiveMap, EmissivePath);
+            MaterialAsset->SetEmissivePath(EmissivePath);
             MaterialAsset->SetUseEmissiveMap(UseEmissiveMap);
 
             MaterialAsset->SetEmissionColor(EmissionColor);
@@ -517,88 +492,29 @@ namespace Kite {
         const glm::vec2& GetUVTiling() const { return MaterialAsset ? MaterialAsset->GetUVTiling() : UVScale; }
         const glm::vec2& GetUVOffset() const { return MaterialAsset ? MaterialAsset->GetUVOffset() : UVOffset; }
 
-        void Bind(Shader& shader, uint32_t slotAlbedo = 0, uint32_t slotNormal = 2, uint32_t slotRoughness = 3, uint32_t slotMetallic = 4) const {
-            if (HasAsset()) {
-                MaterialAsset->Bind(shader, slotAlbedo, slotNormal, slotRoughness, slotMetallic);
-                return;
-            }
-
-            if (UseAlbedoMap && AlbedoMap && AlbedoMap->IsLoaded()) {
-                AlbedoMap->Bind(slotAlbedo);
-                shader.SetInt("u_UseAlbedoMap", 1);
-            } else {
-                Texture2D::GetWhiteTexture()->Bind(slotAlbedo);
-                shader.SetInt("u_UseAlbedoMap", 0);
-            }
-
-            if (UseNormalMap && NormalMap && NormalMap->IsLoaded()) {
-                NormalMap->Bind(slotNormal);
-                shader.SetInt("u_UseNormalMap", 1);
-            } else {
-                Texture2D::GetFlatNormalTexture()->Bind(slotNormal);
-                shader.SetInt("u_UseNormalMap", 0);
-            }
-
-            if (UseRoughnessMap && RoughnessMap && RoughnessMap->IsLoaded()) {
-                RoughnessMap->Bind(slotRoughness);
-                shader.SetInt("u_UseRoughnessMap", 1);
-            } else {
-                Texture2D::GetDefaultRoughnessTexture()->Bind(slotRoughness);
-                shader.SetInt("u_UseRoughnessMap", 0);
-            }
-
-            if (UseMetallicMap && MetallicMap && MetallicMap->IsLoaded()) {
-                MetallicMap->Bind(slotMetallic);
-                shader.SetInt("u_UseMetallicMap", 1);
-            } else {
-                Texture2D::GetBlackTexture()->Bind(slotMetallic);
-                shader.SetInt("u_UseMetallicMap", 0);
-            }
-
-            shader.SetFloat2("u_UVScale", UVScale);
-            shader.SetFloat2("u_UVOffset", UVOffset);
-            shader.SetFloat("u_Roughness", Roughness);
-            shader.SetFloat("u_Metallic", Metallic);
-            shader.SetFloat("u_NormalStrength", NormalStrength);
-            shader.SetFloat3("u_EmissionColor", EmissionColor);
-            shader.SetFloat("u_EmissionIntensity", EmissionIntensity);
-            shader.SetFloat4("u_Color1", AlbedoColor);
-            shader.SetInt("u_SurfaceType", static_cast<int>(SurfaceType));
-            shader.SetFloat("u_AlphaCutoff", AlphaCutoff);
-        }
-
         void ResetTextures() {
-            DetailMaskPath.clear(); DetailMaskMap.reset(); UseDetailMaskMap=false;
-
-            DetailNormalPath.clear(); DetailNormalMap.reset(); UseDetailNormalMap=false;
-
-            AnisotropyFlowPath.clear(); AnisotropyFlowMap.reset(); UseAnisotropyFlowMap=false;
-
-            ClearcoatPath.clear(); ClearcoatMap.reset(); UseClearcoatMap=false;
+            DetailMaskPath.clear(); UseDetailMaskMap = false;
+            DetailNormalPath.clear(); UseDetailNormalMap = false;
+            AnisotropyFlowPath.clear(); UseAnisotropyFlowMap = false;
+            ClearcoatPath.clear(); UseClearcoatMap = false;
 
             AlbedoPath.clear();
-            AlbedoMap = nullptr;
             UseAlbedoMap = false;
 
             NormalPath.clear();
-            NormalMap = nullptr;
             UseNormalMap = false;
 
             RoughnessPath.clear();
-            RoughnessMap = nullptr;
             UseRoughnessMap = false;
 
             MetallicPath.clear();
-            MetallicMap = nullptr;
             UseMetallicMap = false;
 
             AOPath.clear();
-            AOMap = nullptr;
             UseAOMap = false;
             AOStrength = 1.0f;
 
             EmissivePath.clear();
-            EmissiveMap = nullptr;
             UseEmissiveMap = false;
 
             SurfaceType = SurfaceType::Opaque;
@@ -771,92 +687,43 @@ namespace Kite {
 
         void SetORMMap(const std::string& path) {
             ORMPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                ORMMap = Texture2D::Create(resolved.string());
-                UseORMMap = (ORMMap && ORMMap->IsLoaded());
-            } else {
-                ORMMap = nullptr;
-                UseORMMap = false;
-            }
+            UseORMMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetAlbedo(const std::string& path) {
             AlbedoPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                AlbedoMap = Texture2D::Create(resolved.string());
-                UseAlbedoMap = (AlbedoMap && AlbedoMap->IsLoaded());
-            } else {
-                AlbedoMap = nullptr;
-                UseAlbedoMap = false;
-            }
+            UseAlbedoMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetNormal(const std::string& path) {
             NormalPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                NormalMap = Texture2D::Create(resolved.string());
-                UseNormalMap = (NormalMap && NormalMap->IsLoaded());
-            } else {
-                NormalMap = nullptr;
-                UseNormalMap = false;
-            }
+            UseNormalMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetRoughnessMap(const std::string& path) {
             RoughnessPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                RoughnessMap = Texture2D::Create(resolved.string());
-                UseRoughnessMap = (RoughnessMap && RoughnessMap->IsLoaded());
-            } else {
-                RoughnessMap = nullptr;
-                UseRoughnessMap = false;
-            }
+            UseRoughnessMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetMetallicMap(const std::string& path) {
             MetallicPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                MetallicMap = Texture2D::Create(resolved.string());
-                UseMetallicMap = (MetallicMap && MetallicMap->IsLoaded());
-            } else {
-                MetallicMap = nullptr;
-                UseMetallicMap = false;
-            }
+            UseMetallicMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetAOMap(const std::string& path) {
             AOPath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                AOMap = Texture2D::Create(resolved.string());
-                UseAOMap = (AOMap && AOMap->IsLoaded());
-            } else {
-                AOMap = nullptr;
-                UseAOMap = false;
-            }
+            UseAOMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
 
         void SetEmissiveMap(const std::string& path) {
             EmissivePath = path;
-            if (!path.empty()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                EmissiveMap = Texture2D::Create(resolved.string());
-                UseEmissiveMap = (EmissiveMap && EmissiveMap->IsLoaded());
-            } else {
-                EmissiveMap = nullptr;
-                UseEmissiveMap = false;
-            }
+            UseEmissiveMap = !path.empty();
             if (HasAsset()) SyncToAsset();
         }
     };

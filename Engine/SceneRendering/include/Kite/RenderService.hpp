@@ -4,7 +4,6 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/RHISceneRenderer.hpp>
-#include <Kite/SceneRenderer.hpp>
 #include <Kite/RenderCapabilities.hpp>
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderRollout.hpp>
@@ -55,8 +54,7 @@ namespace Kite {
     };
 
     // Central rendering coordinator.
-    // Orchestrates views, handles renderer selection (modern RHI vs OpenGL compatibility),
-    // and returns structured RenderResult.
+    // Orchestrates RHI views and returns structured RenderResult.
     class RenderService {
     public:
         static RenderService& Get();
@@ -122,29 +120,20 @@ namespace Kite {
     private:
         RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
                                         const std::shared_ptr<const void>& materialGraphOverride = {});
-        struct ResolvedGLMaterialEntry {
-            std::shared_ptr<const Material> Resolved;
-        };
         static uint64_t PackState(RenderServiceState state, uint64_t epoch);
         static RenderStateSnapshot UnpackState(uint64_t packed);
         void SetState(RenderServiceState state);
         std::atomic<bool> m_Initialized{false};
         mutable std::atomic<uint64_t> m_StateSnapshot{0};
         uint64_t m_Epoch = 0;
-        void* m_GLContext = nullptr;
         mutable std::mutex m_OwnerMutex;
         std::thread::id m_Owner;
         RenderProductRollout m_ProductRollout = EvaluateRenderProductRollout({});
         std::shared_ptr<int> m_Lifetime = std::make_shared<int>(0);
-        std::unordered_map<std::string, std::shared_ptr<VertexArray>> m_GLMeshes;
-        std::unordered_map<uint64_t, ResolvedGLMaterialEntry> m_ResolvedGLMaterials;
         std::unordered_map<std::string, std::shared_ptr<RHI::RHIMesh>> m_NativeSourceMeshes;
         std::unique_ptr<RHISceneRenderer> m_RHIRenderer;
-        std::unique_ptr<SceneRenderer> m_GLRenderer;
         std::shared_ptr<RHI::RHIViewTargets> m_DefaultMainTargets;
         RenderResult m_LastRenderResult{};
-        RenderDiagnostics m_GLDiagnostics;
-        uint64_t m_GLFrameIndex = 0;
         RenderQualityBudgetReport m_LastBudgetReport{};
     };
 

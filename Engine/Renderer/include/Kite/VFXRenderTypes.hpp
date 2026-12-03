@@ -313,11 +313,6 @@ namespace Kite {
 
         VFXMaterialSettings Material;
         bool MaterialResolved = false;
-
-        // OpenGL compatibility cache only (never touches native RHI)
-        bool GLTexturesResolved = false;
-        std::shared_ptr<class Texture2D> GLTexture;
-        std::shared_ptr<class Texture2D> GLNormal;
     };
 
     struct alignas(16) VFXGpuParticleState {

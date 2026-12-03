@@ -21,9 +21,6 @@ namespace Kite {
         s_PathUUIDResolver = std::move(resolver);
     }
 
-    static std::unordered_map<std::string, std::shared_ptr<Texture2D>> s_TextureCacheByPath;
-    static std::unordered_map<UUID, std::shared_ptr<Texture2D>> s_TextureCacheByUUID;
-
     static std::unordered_map<std::string, std::shared_ptr<Material>> s_MaterialCacheByPath;
     static std::unordered_map<UUID, std::shared_ptr<Material>> s_MaterialCacheByUUID;
 
@@ -39,122 +36,6 @@ namespace Kite {
         auto resolved = FileSystem::ResolveAssetPath(path);
         if (FileSystem::Exists(resolved)) return resolved;
         return path;
-    }
-
-    static void AttachMaterialTextures(const std::shared_ptr<Material>& material) {
-        if (!material) return;
-
-        if (!material->GetClearcoatPath().empty()) {
-            bool enabled = material->IsClearcoatMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetClearcoatPath());
-            material->SetClearcoatTexture(texture, material->GetClearcoatPath());
-            material->SetUseClearcoatMap(enabled);
-        }
-        if (!material->GetAnisotropyFlowPath().empty()) {
-            bool enabled = material->IsAnisotropyFlowMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetAnisotropyFlowPath());
-            material->SetAnisotropyFlowTexture(texture, material->GetAnisotropyFlowPath());
-            material->SetUseAnisotropyFlowMap(enabled);
-        }
-        if (!material->GetDetailNormalPath().empty()) {
-            bool enabled = material->IsDetailNormalMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetDetailNormalPath());
-            material->SetDetailNormalTexture(texture, material->GetDetailNormalPath());
-            material->SetUseDetailNormalMap(enabled);
-        }
-        if (!material->GetDetailMaskPath().empty()) {
-            bool enabled = material->IsDetailMaskMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetDetailMaskPath());
-            material->SetDetailMaskTexture(texture, material->GetDetailMaskPath());
-            material->SetUseDetailMaskMap(enabled);
-        }
-        if (!material->GetAlbedoPath().empty()) {
-            bool enabled = material->IsAlbedoMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetAlbedoPath());
-            material->SetAlbedoTexture(texture, material->GetAlbedoPath());
-            material->SetUseAlbedoMap(enabled);
-        }
-        if (!material->GetNormalPath().empty()) {
-            bool enabled = material->IsNormalMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetNormalPath());
-            material->SetNormalTexture(texture, material->GetNormalPath());
-            material->SetUseNormalMap(enabled);
-        }
-        if (!material->GetRoughnessPath().empty()) {
-            bool enabled = material->IsRoughnessMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetRoughnessPath());
-            material->SetRoughnessTexture(texture, material->GetRoughnessPath());
-            material->SetUseRoughnessMap(enabled);
-        }
-        if (!material->GetMetallicPath().empty()) {
-            bool enabled = material->IsMetallicMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetMetallicPath());
-            material->SetMetallicTexture(texture, material->GetMetallicPath());
-            material->SetUseMetallicMap(enabled);
-        }
-        if (!material->GetAOPath().empty()) {
-            bool enabled = material->IsAOMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetAOPath());
-            material->SetAOTexture(texture, material->GetAOPath());
-            material->SetUseAOMap(enabled);
-        }
-        if (!material->GetEmissivePath().empty()) {
-            bool enabled = material->IsEmissiveMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetEmissivePath());
-            material->SetEmissiveTexture(texture, material->GetEmissivePath());
-            material->SetUseEmissiveMap(enabled);
-        }
-        if (!material->GetORMPath().empty()) {
-            bool enabled = material->IsORMMapEnabled();
-            auto texture = MaterialCache::GetTexture(material->GetORMPath());
-            material->SetORMTexture(texture, material->GetORMPath());
-            material->SetUseORMMap(enabled);
-        }
-    }
-
-    std::shared_ptr<Texture2D> MaterialCache::GetTexture(const std::filesystem::path& path) {
-        if (path.empty()) return nullptr;
-        std::lock_guard lock(s_CacheMutex);
-        const auto resolved = ResolvePath(path);
-        const auto key = std::to_string(FileSystem::GetSourceGeneration()) + ":" + NormalizePathKey(resolved);
-        const auto prior = s_TextureCacheByPath.find(key);
-        UUID identity = 0;
-        if (path.extension() == ".kiteasset" && s_PathUUIDResolver) {
-            identity = s_PathUUIDResolver(path);
-            if (identity == 0) { s_TextureCacheByPath.erase(key); return nullptr; }
-        }
-        auto texture = Texture2D::Create(resolved.string());
-        if (texture && texture->IsLoaded()) {
-            s_TextureCacheByPath[key] = texture;
-            uint64_t id = 0;
-            if (FileSystem::ReadFileIdentity(resolved, id) && id) identity = UUID(id);
-            if (identity != 0) s_TextureCacheByUUID[identity] = texture;
-            return texture;
-        }
-        return prior != s_TextureCacheByPath.end() && prior->second && prior->second->IsLoaded() ? prior->second : nullptr;
-    }
-
-    std::shared_ptr<Texture2D> MaterialCache::GetTexture(UUID uuid) {
-        if (uuid == 0) return nullptr;
-        std::lock_guard lock(s_CacheMutex);
-
-        if (s_UUIDPathResolver && s_UUIDPathResolver(uuid).empty()) {
-            s_TextureCacheByUUID.erase(uuid);
-            return nullptr;
-        }
-
-        if (s_UUIDPathResolver) {
-            auto path = s_UUIDPathResolver(uuid);
-            if (!path.empty()) return GetTexture(path);
-        }
-        auto cached = s_TextureCacheByUUID.find(uuid);
-        return cached != s_TextureCacheByUUID.end() && cached->second && cached->second->IsLoaded() ? cached->second : nullptr;
-    }
-
-    void MaterialCache::ClearTextureCache() {
-        std::lock_guard lock(s_CacheMutex);
-        s_TextureCacheByPath.clear();
-        s_TextureCacheByUUID.clear();
     }
 
     std::shared_ptr<const Material> MaterialCache::FindLoadedMaterial(const std::filesystem::path& path) {
@@ -223,7 +104,6 @@ namespace Kite {
         auto mat = std::make_shared<Material>();
         if (mat->Load(resolved)) {
             if (identity != 0) mat->SetHandle(identity);
-            AttachMaterialTextures(mat);
 
             s_MaterialCacheByPath[key] = mat;
             std::string resolvedKey = NormalizePathKey(resolved);
@@ -293,7 +173,6 @@ namespace Kite {
             auto replacement = std::make_shared<Material>(*material);
             if (replacement->Load(resolved)) {
                 if (uuid != 0) replacement->SetHandle(uuid);
-                AttachMaterialTextures(replacement);
                 *material = std::move(*replacement);
             }
         }
@@ -399,7 +278,6 @@ namespace Kite {
     }
 
     void MaterialCache::ClearAll() {
-        ClearTextureCache();
         ClearMaterialCache();
         ClearRHIMaterialCache();
     }

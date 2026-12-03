@@ -1,7 +1,5 @@
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
-#include <Kite/Window.hpp>
-#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cctype>
 
@@ -153,67 +151,11 @@ namespace Kite {
         return color;
     }
 
-    std::shared_ptr<Framebuffer> RuntimeRenderTargetRegistry::AcquireGL(
-        std::string_view rawId, uint32_t width, uint32_t height) {
-        const std::string id = NormalizeTargetId(rawId);
-        if (id.empty() || width == 0 || height == 0 || !Window::HasActiveContext()) return {};
-        void* ctx = glfwGetCurrentContext();
-        const uint64_t gen = Window::GetContextGeneration();
-        if (!ctx) return {};
-
-        std::lock_guard lock(m_Mutex);
-        auto it = m_GLTargets.find(id);
-        if (it != m_GLTargets.end()) {
-            auto& entry = it->second;
-            if (entry.Context == ctx && entry.ContextGeneration == gen && entry.FBO) {
-                if (entry.FBO->GetWidth() != width || entry.FBO->GetHeight() != height) {
-                    entry.FBO->Resize(width, height);
-                }
-                return entry.FBO;
-            }
-            m_GLTargets.erase(it);
-        }
-
-        FramebufferSpecification spec;
-        spec.Width = width;
-        spec.Height = height;
-        spec.Samples = 1;
-        spec.SwapChainTarget = false;
-        auto fbo = Framebuffer::Create(spec);
-        if (!fbo || fbo->GetColorAttachmentRendererID() == 0) return {};
-        m_GLTargets.emplace(id, GLEntry{ fbo, ctx, gen });
-        return fbo;
-    }
-
-    std::shared_ptr<Framebuffer> RuntimeRenderTargetRegistry::FindGL(std::string_view rawId) const {
-        const std::string id = NormalizeTargetId(rawId);
-        if (id.empty() || !Window::HasActiveContext()) return {};
-        void* ctx = glfwGetCurrentContext();
-        const uint64_t gen = Window::GetContextGeneration();
-        if (!ctx) return {};
-
-        std::lock_guard lock(m_Mutex);
-        const auto it = m_GLTargets.find(id);
-        if (it == m_GLTargets.end()) return {};
-        if (it->second.Context != ctx || it->second.ContextGeneration != gen) return {};
-        return it->second.FBO;
-    }
-
-    u32 RuntimeRenderTargetRegistry::FindGLColorRendererID(
-        std::string_view rawId, u32* outW, u32* outH) const {
-        const auto fbo = FindGL(rawId);
-        if (!fbo) return 0;
-        if (outW) *outW = fbo->GetWidth();
-        if (outH) *outH = fbo->GetHeight();
-        return fbo->GetColorAttachmentRendererID();
-    }
-
     void RuntimeRenderTargetRegistry::Release(std::string_view rawId) {
         const std::string id = NormalizeTargetId(rawId);
         if (id.empty()) return;
         std::lock_guard lock(m_Mutex);
         m_NativeTargets.erase(id);
-        m_GLTargets.erase(id);
     }
 
     void RuntimeRenderTargetRegistry::ReleaseAllNative() {
@@ -223,15 +165,9 @@ namespace Kite {
         m_RegisteredCloseEpoch = 0;
     }
 
-    void RuntimeRenderTargetRegistry::ReleaseAllGL() {
-        std::lock_guard lock(m_Mutex);
-        m_GLTargets.clear();
-    }
-
     void RuntimeRenderTargetRegistry::ReleaseAll() {
         std::lock_guard lock(m_Mutex);
         m_NativeTargets.clear();
-        m_GLTargets.clear();
         m_NativeDeviceEpoch = 0;
         m_RegisteredCloseEpoch = 0;
     }
@@ -241,19 +177,11 @@ namespace Kite {
         std::erase_if(m_NativeTargets, [&](const auto& kv) {
             return activeNormalizedIds.find(kv.first) == activeNormalizedIds.end();
         });
-        std::erase_if(m_GLTargets, [&](const auto& kv) {
-            return activeNormalizedIds.find(kv.first) == activeNormalizedIds.end();
-        });
     }
 
     size_t RuntimeRenderTargetRegistry::GetNativeTargetCount() const {
         std::lock_guard lock(m_Mutex);
         return m_NativeTargets.size();
-    }
-
-    size_t RuntimeRenderTargetRegistry::GetGLTargetCount() const {
-        std::lock_guard lock(m_Mutex);
-        return m_GLTargets.size();
     }
 
 }

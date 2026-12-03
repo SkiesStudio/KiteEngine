@@ -219,33 +219,22 @@ namespace Kite::RHI {
             tryOrder.push_back(RHIType::Direct3D12);
             if (desc.AllowFallback) {
                 tryOrder.push_back(RHIType::Vulkan);
-                tryOrder.push_back(RHIType::OpenGL);
             }
         } else if (desc.PreferredBackend == RHIType::Vulkan) {
             tryOrder.push_back(RHIType::Vulkan);
             if (desc.AllowFallback) {
                 tryOrder.push_back(RHIType::Direct3D12);
-                tryOrder.push_back(RHIType::OpenGL);
             }
-        } else if (desc.PreferredBackend == RHIType::OpenGL) {
-            tryOrder.push_back(RHIType::OpenGL);
         } else {
             // None or unspecified default
             tryOrder = { RHIType::Direct3D12 };
             if (desc.AllowFallback) {
                 tryOrder.push_back(RHIType::Vulkan);
-                tryOrder.push_back(RHIType::OpenGL);
             }
         }
 
         bool success = false;
         for (RHIType backend : tryOrder) {
-            if (backend == RHIType::OpenGL) {
-                InitOpenGLFallback();
-                success = true;
-                break;
-            }
-
             KITE_CORE_INFO("Attempting to initialize RHI backend: {0}...", RHITypeToString(backend));
             if (TryInitNRI(backend, desc, selectedAdapter)) {
                 success = true;
@@ -374,50 +363,6 @@ namespace Kite::RHI {
         m_Capabilities.TimestampFrequencyHz = deviceDesc.other.timestampFrequencyHz;
         PopulateCapabilities();
         return true;
-    }
-
-    void RHIDevice::InitOpenGLFallback() {
-        m_Capabilities = {};
-        m_Capabilities.ActiveBackend = RHIType::OpenGL;
-        m_Capabilities.AdapterName = !m_Adapters.empty() ? m_Adapters[0].Name : "OpenGL 4.5 Core Compatibility";
-        m_Capabilities.DedicatedVideoMemory = !m_Adapters.empty() ? m_Adapters[0].DedicatedVideoMemory : (2ULL << 30);
-
-        // Baseline OpenGL 4.5 capabilities
-        m_Capabilities.IsSoftwareAdapter = false;
-        m_Capabilities.IsHeadless = m_Desc.Headless;
-        m_Capabilities.RequiresOwnerThreadForNativeOperations = true;
-        m_Capabilities.SupportsRenderWorkerOwnership = false;
-        m_Capabilities.SupportsParallelCommandRecording = false;
-        m_Capabilities.SupportsPlacedResources = false;
-        m_Capabilities.SupportsTransientResourceAliasing = false;
-        m_Capabilities.HasPlacedResourcePrimitives = false;
-        m_Capabilities.HasResourceAliasingFeature = false;
-        m_Capabilities.IsRayTracingSupported = false;
-        m_Capabilities.RayTracingTier = 0;
-        m_Capabilities.IsMeshShaderSupported = false;
-        m_Capabilities.IsBindlessSupported = false;
-        m_Capabilities.BindlessTier = 0;
-        m_Capabilities.IsConservativeRasterSupported = false;
-        m_Capabilities.ConservativeRasterTier = 0;
-        m_Capabilities.IsEnhancedBarriersSupported = false;
-        m_Capabilities.IsDescriptorHeapSupported = false;
-        m_Capabilities.SupportsComputeShaders = false;
-        m_Capabilities.SupportsStorageTextures = false;
-        m_Capabilities.SupportsTimestampQueries = false;
-        m_Capabilities.SupportsDescriptorSets = false;
-        m_Capabilities.SupportsHDRFormats = false;
-        m_Capabilities.SupportsMSAATargets = false;
-        m_Capabilities.SupportsPipelineCache = false;
-        m_Capabilities.SupportsPipelineCacheControl = false;
-
-        m_Capabilities.MaxTextureDimension2D = 16384;
-        m_Capabilities.MaxComputeWorkGroupInvocations = 1024;
-        m_Capabilities.MaxComputeSharedMemorySize = 32768;
-
-        KITE_CORE_WARN("==================================================");
-        KITE_CORE_WARN(" RHI Active Backend: OpenGL 4.5 (Legacy Fallback)");
-        KITE_CORE_WARN(" Modern features (Ray Tracing, Mesh Shaders) are unavailable.");
-        KITE_CORE_WARN("==================================================");
     }
 
     void RHIDevice::PopulateCapabilities() {

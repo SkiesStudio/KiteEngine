@@ -1687,9 +1687,8 @@ namespace Kite {
                         ImVec2 thumbMin = ImVec2(cardMin.x + 3.0f + offX, cardMin.y + 3.0f + offY);
                         ImVec2 thumbMax = ImVec2(thumbMin.x + drawW, thumbMin.y + drawH);
 
-                        bool isRHI = (m_ImGuiLayer && m_ImGuiLayer->GetBackendType() != ImGuiBackendType::OpenGL);
-                        ImVec2 uv0 = isRHI ? ImVec2(0.0f, 0.0f) : ImVec2(0.0f, 1.0f);
-                        ImVec2 uv1 = isRHI ? ImVec2(1.0f, 1.0f) : ImVec2(1.0f, 0.0f);
+                        ImVec2 uv0(0.0f, 0.0f);
+                        ImVec2 uv1(1.0f, 1.0f);
 
                         drawList->AddImage(
                             (ImTextureID)(intptr_t)thumbTex,
@@ -1777,10 +1776,7 @@ namespace Kite {
                         ImGui::BeginTooltip();
 
                         if (thumbTex != 0) {
-                            bool isRHI = (m_ImGuiLayer && m_ImGuiLayer->GetBackendType() != ImGuiBackendType::OpenGL);
-                            ImVec2 tipUV0 = isRHI ? ImVec2(0.0f, 0.0f) : ImVec2(0.0f, 1.0f);
-                            ImVec2 tipUV1 = isRHI ? ImVec2(1.0f, 1.0f) : ImVec2(1.0f, 0.0f);
-                            ImGui::Image((ImTextureID)(intptr_t)thumbTex, ImVec2(140.0f, 140.0f), tipUV0, tipUV1);
+                            ImGui::Image((ImTextureID)(intptr_t)thumbTex, ImVec2(140.0f, 140.0f), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
                             ImGui::Spacing();
                         }
 

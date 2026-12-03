@@ -14,7 +14,7 @@ namespace Kite {
         bool InvalidCapture(const RenderWorkerFrame& frame) {
             return frame.CaptureRgba8 && (frame.Request.Kind != RenderViewKind::Main ||
                 frame.Request.PhysicsScene || frame.Request.ColorTarget || frame.Request.DepthTarget ||
-                frame.Request.GLTargetFBO || frame.Request.ViewTargets || !frame.Request.Width || !frame.Request.Height ||
+                frame.Request.ViewTargets || !frame.Request.Width || !frame.Request.Height ||
                 uint64_t(frame.Request.Width) * frame.Request.Height > RenderWorkerMaxCaptureBytes / 4);
         }
     }
@@ -126,7 +126,7 @@ namespace Kite {
     bool RenderWorker::Submit(RenderWorkerFrame frame) {
         std::lock_guard lock(m_Mutex);
         if (frame.Request.PhysicsScene || frame.Request.ColorTarget || frame.Request.DepthTarget ||
-            frame.Request.GLTargetFBO || frame.Request.ViewTargets || InvalidCapture(frame)) {
+            frame.Request.ViewTargets || InvalidCapture(frame)) {
             ++m_RejectedFrames;
             if (m_LastError.empty()) m_LastError = InvalidCapture(frame) ? "CPU image export requires a worker-owned main view within the RGBA8 byte limit" :
                 "worker frames require worker-created offscreen targets; external targets and PhysicsScene are rejected";

@@ -9,15 +9,13 @@ namespace Kite::RHI {
     enum class RHIType {
         None = 0,
         Direct3D12,
-        Vulkan,
-        OpenGL // Legacy fallback
+        Vulkan
     };
 
     inline const char* RHITypeToString(RHIType type) {
         switch (type) {
             case RHIType::Direct3D12: return "Direct3D 12";
             case RHIType::Vulkan:     return "Vulkan 1.3";
-            case RHIType::OpenGL:     return "OpenGL 4.5";
             default:                  return "None";
         }
     }
@@ -28,9 +26,6 @@ namespace Kite::RHI {
         }
         if (str == "vk" || str == "vulkan" || str == "Vulkan" || str == "Vulkan 1.3") {
             return RHIType::Vulkan;
-        }
-        if (str == "gl" || str == "opengl" || str == "OpenGL" || str == "OpenGL 4.5") {
-            return RHIType::OpenGL;
         }
         return RHIType::None;
     }

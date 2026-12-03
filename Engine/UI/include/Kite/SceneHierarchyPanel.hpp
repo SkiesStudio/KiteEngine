@@ -20,12 +20,10 @@
 
 namespace Kite {
 
-    class VertexArray;
     class AssetPreviewPanel;
     class AudioSource;
     class UINode;
     class ImGuiLayer;
-    class Texture2D;
     struct UICanvasComponent;
     namespace RHI { class RHITexture; }
 
@@ -43,13 +41,6 @@ namespace Kite {
 
         void SetContext(Scene* scene, PhysicsScene* physicsScene = nullptr);
         void SetLayerNames(const std::array<std::string, 32>& layerNames) { m_LayerNames = layerNames; }
-        void SetMeshes(
-            std::shared_ptr<VertexArray> cube,
-            std::shared_ptr<VertexArray> sphere,
-            std::shared_ptr<VertexArray> cylinder,
-            std::shared_ptr<VertexArray> cone,
-            std::shared_ptr<VertexArray> plane
-        );
 
         void SetAssetPreviewPanel(AssetPreviewPanel* panel) { m_AssetPreviewPanel = panel; }
         void SetActiveRenderSettings(const SceneRenderSettings& settings) {
@@ -161,7 +152,6 @@ namespace Kite {
         uint32_t m_LoadedTextureHeight = 0;
         uint32_t m_LoadedTextureChannels = 0;
         uint64_t m_TexturePreviewImGuiID = 0;
-        std::shared_ptr<Texture2D> m_GLTexturePreview;
         std::shared_ptr<RHI::RHITexture> m_RHITexturePreview;
 
         char m_SearchFilter[64] = "";
@@ -186,11 +176,6 @@ namespace Kite {
         bool m_InspectorWidgetTxOpen = false;
         UUID m_InspectorWidgetEntityUUID{ 0 };
 
-        std::shared_ptr<VertexArray> m_CubeMesh;
-        std::shared_ptr<VertexArray> m_SphereMesh;
-        std::shared_ptr<VertexArray> m_CylinderMesh;
-        std::shared_ptr<VertexArray> m_ConeMesh;
-        std::shared_ptr<VertexArray> m_PlaneMesh;
         SceneRenderSettings m_ActiveRenderSettings;
         bool m_HasActiveRenderSettings = false;
         std::array<std::string, 32> m_LayerNames = []() {

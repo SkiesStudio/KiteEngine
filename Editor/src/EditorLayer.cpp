@@ -10,7 +10,6 @@
 #include <Kite/ProjectRenderSettingsSync.hpp>
 #include <Kite/Application.hpp>
 #include <Kite/Input.hpp>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
@@ -27,7 +26,6 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraphSession.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 #include <Kite/SceneExtraction.hpp>
@@ -101,26 +99,11 @@ void EditorLayer::OnAttach() {
     if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
 
 
-    // 4. Primitive Mesh Data (for legacy OpenGL SceneRenderer)
-    if (window.GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL) {
-        m_CubeMesh = Kite::PrimitiveMesh::CreateCube();
-        m_SphereMesh = Kite::PrimitiveMesh::CreateSphere(64, 128);
-        m_CylinderMesh = Kite::PrimitiveMesh::CreateCylinder(32);
-        m_ConeMesh = Kite::PrimitiveMesh::CreateCone(32);
-        m_PlaneMesh = Kite::PrimitiveMesh::CreatePlane();
-
-
-    }
-    // 5. Offscreen Viewport Target (Framebuffer for OpenGL, RHIViewportDescriptor for D3D12/Vulkan)
+    // 4. Offscreen RHI Viewport Target (Direct3D 12 / Vulkan)
     m_ViewportWidth = window.GetWidth();
     m_ViewportHeight = window.GetHeight();
 
-    if (window.GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL) {
-        Kite::FramebufferSpecification fbSpec;
-        fbSpec.Width = m_ViewportWidth;
-        fbSpec.Height = m_ViewportHeight;
-        m_Framebuffer = Kite::Framebuffer::Create(fbSpec);
-    } else {
+    {
         auto* uiContext = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
         if (uiContext) {
             m_RHIViewport = std::make_unique<Kite::RHIViewportDescriptor>();
@@ -132,7 +115,6 @@ void EditorLayer::OnAttach() {
             vpDesc.DepthFormat = Kite::RHI::RHITextureFormat::D32_FLOAT;
             vpDesc.DebugName = "EditorMainViewport";
             if (!m_RHIViewport->Init(uiContext, vpDesc)) throw std::runtime_error("Editor viewport initialization failed");
-
 
             ClearRHIViewport();
         }
@@ -151,11 +133,10 @@ void EditorLayer::OnAttach() {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
-    m_SceneHierarchyPanel.SetMeshes(m_CubeMesh, m_SphereMesh, m_CylinderMesh, m_ConeMesh, m_PlaneMesh);
     m_SceneHierarchyPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     Kite::AssetManager::Init(Kite::FileSystem::GetAssetDirectory());
     m_ContentBrowserPanel.SetRootPath(Kite::FileSystem::GetAssetDirectory());
-    m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
+    m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
     auto* imguiLayer = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
     m_ImGuiLayer = imguiLayer;
     m_AssetPreviewPanel.InitRHI(imguiLayer);
@@ -205,12 +186,7 @@ void EditorLayer::OnAttach() {
         }
     });
 
-    // Setup Serializer Context for meshes & scripts
-    m_SerializerContext.CubeMesh = m_CubeMesh;
-    m_SerializerContext.SphereMesh = m_SphereMesh;
-    m_SerializerContext.CylinderMesh = m_CylinderMesh;
-    m_SerializerContext.ConeMesh = m_ConeMesh;
-    m_SerializerContext.PlaneMesh = m_PlaneMesh;
+    // Setup Serializer Context for scripts
     m_SerializerContext.ScriptBinder = [](Kite::Entity entity, const std::string& scriptName) {
         if (!entity.HasComponent<Kite::ScriptStackComponent>()) {
             entity.AddComponent<Kite::ScriptStackComponent>(scriptName);
@@ -312,15 +288,14 @@ void EditorLayer::OnAttach() {
                         ct.Rotation = part.LocalRotation;
 
                         auto partFullPath = kitePath.parent_path() / part.RelativePath;
-                        auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                        childEntity.AddComponent<Kite::MeshInstance3D>(
-                            partVao ? partVao : m_CubeMesh,
+                        auto& mc = childEntity.AddComponent<Kite::MeshInstance3D>(
                             Kite::PathToUtf8(partFullPath),
                             part.LoadedMesh.SourceData.PatternMode,
                             part.LoadedMesh.SourceData.TileScale,
                             part.LoadedMesh.SourceData.ColorPrimary,
                             part.LoadedMesh.SourceData.ColorSecondary
                         );
+                        mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
 
                         childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
                         rootHierarchy.Children.push_back((entt::entity)childEntity);
@@ -331,15 +306,14 @@ void EditorLayer::OnAttach() {
                     std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
                     auto newEnt = m_Scene->CreateEntity(entityTag);
                     newEnt.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                    newEnt.AddComponent<Kite::MeshInstance3D>(
-                        partVao ? partVao : m_CubeMesh,
+                    auto& mc = newEnt.AddComponent<Kite::MeshInstance3D>(
                         Kite::PathToUtf8(kitePath),
                         part.LoadedMesh.SourceData.PatternMode,
                         part.LoadedMesh.SourceData.TileScale,
                         part.LoadedMesh.SourceData.ColorPrimary,
                         part.LoadedMesh.SourceData.ColorSecondary
                     );
+                    mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
                     m_SceneHierarchyPanel.SetSelectedEntity(newEnt);
                 }
             }
@@ -405,8 +379,9 @@ void EditorLayer::OnAttach() {
     m_PluginsPanel.SetRefreshCallback([this] { RefreshPluginPanel(); });
     m_PluginsPanel.SetAppliedCallback([this] { RefreshPluginPanel(); });
     m_PluginsPanel.SetRestartCallback([this]() {
-        const char* backendFlags[] = { "dx12", "vulkan", "opengl" };
-        RestartEditorWithBackend(backendFlags[m_SelectedRHIBackendIndex]);
+        const char* backendFlags[] = { "dx12", "vulkan" };
+        const int idx = std::clamp(m_SelectedRHIBackendIndex, 0, 1);
+        RestartEditorWithBackend(backendFlags[idx]);
     });
     m_PluginsPanel.SetActiveProject(Kite::Project::GetActive(), m_CurrentProjectPath);
 
@@ -497,7 +472,7 @@ void EditorLayer::OnDetach() {
     m_SceneHierarchyPanel.StopAudioPreview();
     m_SceneHierarchyPanel.SetContext(nullptr, nullptr);
     m_UIPalettePanel.SetContext(nullptr);
-    m_AssetPreviewPanel.SetSceneContext(nullptr, nullptr, nullptr, nullptr);
+    m_AssetPreviewPanel.SetSceneContext(nullptr, nullptr, nullptr);
     m_PrefabStudioPanel.SetSceneContext(nullptr, nullptr, nullptr);
     m_AssetPreviewPanel.ShutdownPreview();
     m_PrefabStudioPanel.ShutdownPreview();
@@ -534,25 +509,18 @@ void EditorLayer::OnDetach() {
         m_CameraPiPRHIViewport->Shutdown();
         m_CameraPiPRHIViewport.reset();
     }
-    m_CameraPiPFramebuffer.reset();
     if (m_RHIViewport) {
         m_RHIViewport->Shutdown();
         m_RHIViewport.reset();
     }
     Kite::RenderService::Get().Shutdown();
-    m_Framebuffer.reset();
     if (m_PluginSession) { m_PluginSession->Shutdown(); m_PluginSession.reset(); }
 
     KITE_INFO("EditorLayer::OnDetach -> [11/14] Shutdown PhysicsScene");
     m_PhysicsScene.reset();
 
-    KITE_INFO("EditorLayer::OnDetach -> [12/14] Reset camera and primitive meshes");
+    KITE_INFO("EditorLayer::OnDetach -> [12/14] Reset camera");
     m_CameraController.reset();
-    m_CubeMesh.reset();
-    m_SphereMesh.reset();
-    m_CylinderMesh.reset();
-    m_ConeMesh.reset();
-    m_PlaneMesh.reset();
 
     KITE_INFO("EditorLayer::OnDetach -> [13/14] Complete!");
 }
@@ -636,12 +604,12 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
 
                 auto entity = m_Scene->CreateEntity(stem);
                 entity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                auto vao = Kite::CreateVertexArrayFromMeshSource(loaded.SourceData);
-                entity.AddComponent<Kite::MeshInstance3D>(
-                    vao, Kite::PathToUtf8(destKitePath),
+                auto& mc = entity.AddComponent<Kite::MeshInstance3D>(
+                    Kite::PathToUtf8(destKitePath),
                     loaded.SourceData.PatternMode, loaded.SourceData.TileScale,
                     loaded.SourceData.ColorPrimary, loaded.SourceData.ColorSecondary
                 );
+                mc.Source = std::make_shared<Kite::KiteMeshSource>(loaded.SourceData);
 
                 m_SceneHierarchyPanel.SetSelectedEntity(entity);
             }
@@ -844,7 +812,8 @@ void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
         if (!mc.AssetPath.empty() && std::filesystem::exists(mc.AssetPath)) {
             auto loaded = Kite::AssetSerializer::LoadMesh(mc.AssetPath);
             if (loaded.Success) {
-                mc.VAO = Kite::CreateVertexArrayFromMeshSource(loaded.SourceData);
+                mc.Source = std::make_shared<Kite::KiteMeshSource>(loaded.SourceData);
+                mc.RHIMeshAsset.reset();
                 mc.PatternMode = loaded.SourceData.PatternMode;
                 mc.TileScale = loaded.SourceData.TileScale;
                 mc.Color1 = loaded.SourceData.ColorPrimary;
@@ -1026,7 +995,7 @@ void EditorLayer::NewScene() {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
-    m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
+    m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
     m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
     PropagateSceneContextToWorkspaceTabs();
     m_CompileNotificationMessage = "Created new empty scene";
@@ -1109,7 +1078,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
         m_UIPalettePanel.SetContext(m_Scene.get());
-        m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
+        m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
         m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
         PropagateSceneContextToWorkspaceTabs();
 
@@ -1249,7 +1218,7 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
         auto project = std::make_shared<Kite::Project>(); Kite::ProjectSerializer serializer(project);
         if (!serializer.Deserialize(target)) return;
         auto backend = project->GetConfig().RHIBackend;
-        LaunchProjectRestart(target, backend == "Vulkan" ? "vulkan" : backend == "OpenGL" ? "opengl" : "dx12");
+        LaunchProjectRestart(target, backend == "Vulkan" ? "vulkan" : "dx12");
         return;
     }
 
@@ -1868,7 +1837,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     m_ActiveCameraIsSceneCamera = !usingEditorCamera && hasDirectorCam;
 
     // ----------------------------------------------------
-    // Multi-Pass Scene Rendering (OpenGL vs Direct3D 12 / Vulkan)
+    // Multi-Pass RHI Scene Rendering (Direct3D 12 / Vulkan)
     // ----------------------------------------------------
     Kite::SceneRenderSettings renderSettings;
     const auto authoredFog = Kite::ExtractVolumetricFog(*m_Scene);
@@ -2010,7 +1979,9 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
         dispatch.MainDepthTarget = m_RHIViewport->GetDepthTexture();
         dispatch.MainViewTargets = m_RHIViewport->GetTargets();
     } else {
-        dispatch.MainGLTargetFBO = m_Framebuffer;
+        ++m_FailedViewCount;
+        KITE_ERROR("Editor view failed: RHI viewport target unavailable");
+        return;
     }
     const auto result = Kite::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
     if (m_PhysicsScene) {
@@ -2032,10 +2003,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
 
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
             const glm::vec2 targetSize(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
-            RenderSceneCanvasUI(targetSize, m_RHIViewport->GetColorTexture(), nullptr);
-        } else if (m_Framebuffer) {
-            const glm::vec2 targetSize(static_cast<float>(m_Framebuffer->GetWidth()), static_cast<float>(m_Framebuffer->GetHeight()));
-            RenderSceneCanvasUI(targetSize, nullptr, m_Framebuffer);
+            RenderSceneCanvasUI(targetSize, m_RHIViewport->GetColorTexture());
         }
 
         RenderSelectedCameraPiP(renderSettings, authoredFog ? &*authoredFog : nullptr,
@@ -2045,9 +2013,8 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
 
 }
 
-void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget,
-                                      const std::shared_ptr<Kite::Framebuffer>& glTarget) {
-    if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f) return;
+void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget) {
+    if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f || !rhiTarget) return;
 
     bool isCanvasEntitySelected = false;
     auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
@@ -2066,16 +2033,8 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RH
         return;
     }
 
-    if (rhiTarget) {
-        if (!m_EditorCanvas.Submit(rhiTarget, false)) {
-            KITE_ERROR("Editor GPU Canvas2D submission failed");
-        }
-    } else if (glTarget) {
-        glTarget->Bind();
-        if (!m_EditorCanvas.Submit(nullptr, false)) {
-            KITE_ERROR("Editor OpenGL Canvas2D submission failed");
-        }
-        glTarget->Unbind();
+    if (!m_EditorCanvas.Submit(rhiTarget, false)) {
+        KITE_ERROR("Editor GPU Canvas2D submission failed");
     }
 }
 
@@ -2515,9 +2474,7 @@ void EditorLayer::RenderFXPopup() {
         presetSelected = true;
     }
     fxTooltip("Select Low/Medium/High/Ultra render tier; individual overrides switch preset to Custom.");
-    const auto fxPolicy = Kite::RHI::RHIDevice::Get().IsNativeReady()
-        ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
-        : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
+    const auto fxPolicy = Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities());
     const auto fxBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
     ImGui::TextDisabled("Budget: %s", fxBudget.Summary.c_str());
     ImGui::Separator();
@@ -2645,9 +2602,7 @@ void EditorLayer::RenderFXPopup() {
         SyncEditorRenderSettingsToProject();
     }
     {
-        const auto policy = Kite::RHI::RHIDevice::Get().IsNativeReady()
-            ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
-            : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
+        const auto policy = Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities());
         auto fallbacks = policy.CollectFallbacks(m_LastRenderSettings);
         for (const auto& extra : m_LastMainViewFallbacks) {
             if (std::find(fallbacks.begin(), fallbacks.end(), extra) == fallbacks.end()) {
@@ -2981,16 +2936,11 @@ void EditorLayer::OnImGuiRender() {
         }
 
         // Right-aligned Project & Graphics API pill inside Menu Bar
-        const char* rhiShort = "OpenGL 4.5";
-        ImVec4 rhiBadgeCol = Kite::EditorTheme::CatShader;
-        if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
-                rhiShort = "Vulkan 1.3";
-                rhiBadgeCol = Kite::EditorTheme::CatMaterial;
-            } else {
-                rhiShort = "Direct3D 12";
-                rhiBadgeCol = Kite::EditorTheme::AccentBlue;
-            }
+        const char* rhiShort = "Direct3D 12";
+        ImVec4 rhiBadgeCol = Kite::EditorTheme::AccentBlue;
+        if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
+            rhiShort = "Vulkan 1.3";
+            rhiBadgeCol = Kite::EditorTheme::CatMaterial;
         }
         std::string projName = m_CurrentProjectPath.empty() ? "Sandbox" : Kite::PathToUtf8(m_CurrentProjectPath.stem());
         const float badgeEstimate = ImGui::CalcTextSize(projName.c_str()).x + ImGui::CalcTextSize(rhiShort).x + 42.0f;
@@ -3116,9 +3066,6 @@ void EditorLayer::OnImGuiRender() {
          m_ViewportHeight != static_cast<Kite::u32>(viewportSize.y))) {
         m_ViewportWidth = static_cast<Kite::u32>(viewportSize.x);
         m_ViewportHeight = static_cast<Kite::u32>(viewportSize.y);
-        if (m_Framebuffer) {
-            m_Framebuffer->Resize(m_ViewportWidth, m_ViewportHeight);
-        }
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
             m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
             ClearRHIViewport();
@@ -3132,11 +3079,8 @@ void EditorLayer::OnImGuiRender() {
         glm::vec2 uv1 = m_RHIViewport->GetUV1();
         ImGui::Image((ImTextureID)(intptr_t)m_RHIViewport->GetImTextureID(),
                      viewportSize, ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
-    } else if (m_Framebuffer) {
-        uint32_t textureID = m_Framebuffer->GetColorAttachmentRendererID();
-        // Flip UV coordinates vertically for OpenGL
-        ImGui::Image(reinterpret_cast<void*>(static_cast<intptr_t>(textureID)),
-                     viewportSize, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    } else {
+        ImGui::Dummy(viewportSize);
     }
 
     ImVec2 viewportMin = ImGui::GetItemRectMin();
@@ -3298,15 +3242,14 @@ void EditorLayer::OnImGuiRender() {
                             ct.Rotation = part.LocalRotation;
 
                             auto partFullPath = assetPath.parent_path() / part.RelativePath;
-                            auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                            childEntity.AddComponent<Kite::MeshInstance3D>(
-                                partVao ? partVao : m_CubeMesh,
+                            auto& mc = childEntity.AddComponent<Kite::MeshInstance3D>(
                                 Kite::PathToUtf8(partFullPath),
                                 part.LoadedMesh.SourceData.PatternMode,
                                 part.LoadedMesh.SourceData.TileScale,
                                 part.LoadedMesh.SourceData.ColorPrimary,
                                 part.LoadedMesh.SourceData.ColorSecondary
                             );
+                            mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
 
                             childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
                             rootHierarchy.Children.push_back((entt::entity)childEntity);
@@ -3321,15 +3264,14 @@ void EditorLayer::OnImGuiRender() {
                         auto entity = m_Scene->CreateEntity(entityTag);
                         entity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
 
-                        auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                        entity.AddComponent<Kite::MeshInstance3D>(
-                            partVao ? partVao : m_CubeMesh,
+                        auto& mc = entity.AddComponent<Kite::MeshInstance3D>(
                             Kite::PathToUtf8(assetPath),
                             part.LoadedMesh.SourceData.PatternMode,
                             part.LoadedMesh.SourceData.TileScale,
                             part.LoadedMesh.SourceData.ColorPrimary,
                             part.LoadedMesh.SourceData.ColorSecondary
                         );
+                        mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
 
                         m_SceneHierarchyPanel.SetSelectedEntity(entity);
                         KITE_INFO("Instantiated 3D model '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
@@ -3605,10 +3547,7 @@ void EditorLayer::OnImGuiRender() {
     ImGuizmo::SetRect(viewportMin.x, viewportMin.y, viewportBounds.x, viewportBounds.y);
 
     const glm::mat4& cameraView = m_CameraController->GetCamera().GetViewMatrix();
-    bool isOpenGL = (Kite::Application::Get().GetWindow().GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL);
-    const glm::mat4& cameraProj = isOpenGL
-                                ? m_CameraController->GetCamera().GetProjectionMatrix()
-                                : m_CameraController->GetCamera().GetProjectionMatrixZO();
+    const glm::mat4& cameraProj = m_CameraController->GetCamera().GetProjectionMatrixZO();
 
     // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode & while piloting selected)
     if (m_SceneState != SceneState::Play && !Is2DViewMode()) {
@@ -3936,7 +3875,7 @@ void EditorLayer::OnImGuiRender() {
                             glm::vec3 boxMax(0.5f);
 
                             // Give Plane mesh a small thickness in Y so it's easy to click
-                            if (candidate.GetComponent<Kite::MeshInstance3D>().VAO == m_PlaneMesh) {
+                            if (candidate.GetComponent<Kite::MeshInstance3D>().AssetPath == "builtin://plane") {
                                 boxMin.y = -0.05f;
                                 boxMax.y = 0.05f;
                             }
@@ -3996,8 +3935,6 @@ void EditorLayer::OnImGuiRender() {
         glm::vec2 targetSize(std::max(1.0f, viewportBounds.x), std::max(1.0f, viewportBounds.y));
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
             targetSize = glm::vec2(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
-        } else if (m_Framebuffer) {
-            targetSize = glm::vec2(static_cast<float>(m_Framebuffer->GetWidth()), static_cast<float>(m_Framebuffer->GetHeight()));
         }
 
         const bool allowKeyboardNav = m_ViewportFocused && !ImGui::GetIO().WantTextInput;
@@ -4228,13 +4165,9 @@ void EditorLayer::RenderStatusBar() {
 
         const float fps = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f;
         const float ms = m_LastDeltaTime * 1000.0f;
-        const char* rhiName = "OpenGL 4.5";
-        if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
-                rhiName = "Vulkan 1.3";
-            } else {
-                rhiName = "Direct3D 12";
-            }
+        const char* rhiName = "Direct3D 12";
+        if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
+            rhiName = "Vulkan 1.3";
         }
 
         const std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Kite::PathToUtf8(m_CurrentScenePath.filename());
@@ -5261,8 +5194,6 @@ void EditorLayer::RenderProjectSettingsModal() {
             const std::string& currentRHI = proj->GetConfig().RHIBackend;
             if (currentRHI == "Vulkan" || currentRHI == "vulkan" || currentRHI == "vk") {
                 m_SelectedRHIBackendIndex = 1;
-            } else if (currentRHI == "OpenGL" || currentRHI == "opengl" || currentRHI == "gl") {
-                m_SelectedRHIBackendIndex = 2;
             } else {
                 m_SelectedRHIBackendIndex = 0; // Direct3D 12
             }
@@ -5319,7 +5250,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             auto activeBackend = Kite::RHI::RHISwitcher::GetActiveBackend();
             std::string activeName = (activeBackend != Kite::RHI::RHIType::None)
                 ? Kite::RHI::RHITypeToString(activeBackend)
-                : "OpenGL 4.5 Core (Legacy)";
+                : "Unavailable";
             ImGui::BulletText("Active Running Backend: %s", activeName.c_str());
             const auto rollout = Kite::RenderService::Get().GetProductRollout();
             ImGui::BulletText("Product render owner: Synchronous | Native recording: Serial | Scene allocation: Persistent");
@@ -5339,13 +5270,13 @@ void EditorLayer::RenderProjectSettingsModal() {
             const char* backendItems[] = {
                 "Direct3D 12 (D3D12) [Native Windows / Ray Tracing / Mesh Shaders]",
 #if defined(KITE_HAS_VULKAN)
-                "Vulkan 1.3 (VK) [Modern Cross-Platform / High Efficiency]",
+                "Vulkan 1.3 (VK) [Modern Cross-Platform / High Efficiency]"
 #else
-                "Vulkan 1.3 (VK) [Headless RHI / Editor UI requires Vulkan SDK]",
+                "Vulkan 1.3 (VK) [Headless RHI / Editor UI requires Vulkan SDK]"
 #endif
-                "OpenGL 4.5 (Core) [Universal Compatibility / Legacy Pipeline]"
             };
 
+            m_SelectedRHIBackendIndex = std::clamp(m_SelectedRHIBackendIndex, 0, 1);
             int prevIndex = m_SelectedRHIBackendIndex;
             if (ImGui::Combo("Preferred RHI Backend", &m_SelectedRHIBackendIndex, backendItems, IM_ARRAYSIZE(backendItems))) {
                 if (m_SelectedRHIBackendIndex != prevIndex) {
@@ -5353,8 +5284,8 @@ void EditorLayer::RenderProjectSettingsModal() {
                 }
             }
 
-            const char* backendKeys[] = { "Direct3D12", "Vulkan", "OpenGL" };
-            const char* backendFlags[] = { "dx12", "vulkan", "opengl" };
+            const char* backendKeys[] = { "Direct3D12", "Vulkan" };
+            const char* backendFlags[] = { "dx12", "vulkan" };
             config.RHIBackend = backendKeys[m_SelectedRHIBackendIndex];
 
 #if !defined(KITE_HAS_VULKAN)
@@ -5387,9 +5318,7 @@ void EditorLayer::RenderProjectSettingsModal() {
                     ApplyRenderFXOverride(fx);
                     changed = true;
                 }
-                const auto projPolicy = Kite::RHI::RHIDevice::Get().IsNativeReady()
-                    ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
-                    : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
+                const auto projPolicy = Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities());
                 const auto projBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &projPolicy);
                 ImGui::TextDisabled("Tier Budget: %s", projBudget.Summary.c_str());
 
@@ -6300,15 +6229,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
         req.DepthTarget = m_CameraPiPRHIViewport->GetDepthTexture();
         req.ViewTargets = m_CameraPiPRHIViewport->GetTargets();
     } else {
-        if (!m_CameraPiPFramebuffer ||
-            m_CameraPiPFramebuffer->GetWidth() != pipW ||
-            m_CameraPiPFramebuffer->GetHeight() != pipH) {
-            Kite::FramebufferSpecification fbSpec;
-            fbSpec.Width = pipW;
-            fbSpec.Height = pipH;
-            m_CameraPiPFramebuffer = Kite::Framebuffer::Create(fbSpec);
-        }
-        req.GLTargetFBO = m_CameraPiPFramebuffer;
+        return;
     }
 
     const auto res = Kite::RenderService::Get().RenderView(*m_Scene, req);
@@ -6365,10 +6286,6 @@ void EditorLayer::RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2
                 const glm::vec2 uv1 = m_CameraPiPRHIViewport->GetUV1();
                 ImGui::Image((ImTextureID)(intptr_t)m_CameraPiPRHIViewport->GetImTextureID(),
                              ImVec2(previewW, previewH), ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
-            } else if (m_CameraPiPFramebuffer) {
-                const uint32_t texID = m_CameraPiPFramebuffer->GetColorAttachmentRendererID();
-                ImGui::Image(reinterpret_cast<void*>(static_cast<intptr_t>(texID)),
-                             ImVec2(previewW, previewH), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
             }
         }
         ImGui::EndGroup();

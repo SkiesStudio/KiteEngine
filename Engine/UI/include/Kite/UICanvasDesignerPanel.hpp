@@ -22,7 +22,6 @@ namespace Kite {
 
     class ImGuiLayer;
     class RHIViewportDescriptor;
-    class Framebuffer;
 
     class UICanvasDesignerPanel {
     public:
@@ -138,7 +137,6 @@ namespace Kite {
         Canvas2D m_Canvas;
         ImGuiLayer* m_ImGuiLayer = nullptr;
         std::unique_ptr<RHIViewportDescriptor> m_RHIPreview;
-        std::shared_ptr<Framebuffer> m_GLPreviewFBO;
 
         // Viewport simulation presets and interaction modes
         int m_ResolutionPreset = 0; // 0: Ref 16:9, 1: 4K UHD, 2: 720p HD, 3: 21:9 Ultrawide, 4: Portrait 720x1280, 5: Fit

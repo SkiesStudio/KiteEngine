@@ -12,21 +12,16 @@
 #include <Kite/RenderService.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ViewRequest.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Extensions/NRIHelper.h>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/FileSystem.hpp>
-#include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -55,28 +50,13 @@ namespace Kite {
         m_GuiThumbnails.erase(key);
         std::vector<uint64_t> handles;
         std::vector<std::shared_ptr<RHI::RHITexture>> textures;
-        std::vector<std::shared_ptr<Texture2D>> loaded;
-        std::vector<u32> generated;
         if (auto it = m_ThumbnailCache.find(key); it != m_ThumbnailCache.end()) {
             handles.push_back(it->second);
-            if (auto id = std::find(m_GeneratedTextures.begin(), m_GeneratedTextures.end(), it->second);
-                id != m_GeneratedTextures.end()) {
-                generated.push_back(*id);
-                m_GeneratedTextures.erase(id);
-            }
             m_ThumbnailCache.erase(it);
         }
         if (auto it = m_RHIThumbnails.find(key); it != m_RHIThumbnails.end()) {
             textures.push_back(std::move(it->second));
             m_RHIThumbnails.erase(it);
-        }
-        if (auto it = m_LoadedTextures.find(key); it != m_LoadedTextures.end()) {
-            loaded.push_back(std::move(it->second));
-            m_LoadedTextures.erase(it);
-        }
-        if (auto it = m_GLThumbnails.find(key); it != m_GLThumbnails.end()) {
-            auto retired = std::move(it->second); m_GLThumbnails.erase(it);
-            if (m_DeferredRelease) m_DeferredRelease([retired] {});
         }
         m_ThumbnailDimensions.erase(key);
         m_MetaCache.erase(key);
@@ -88,7 +68,7 @@ namespace Kite {
             m_PendingQueue.erase(qIt);
         }
 
-        RetireTextures(std::move(handles), std::move(textures), std::move(loaded), std::move(generated));
+        RetireTextures(std::move(handles), std::move(textures));
     }
 
     void AssetThumbnailManager::Invalidate(const std::filesystem::path& path) {
@@ -103,34 +83,24 @@ namespace Kite {
         m_DeferredRelease = layer ? layer->GetDeferredReleaser() : GuiDeferredReleaser{};
     }
 
-    void AssetThumbnailManager::RetireTextures(std::vector<uint64_t> handles,
-            std::vector<std::shared_ptr<RHI::RHITexture>> textures,
-            std::vector<std::shared_ptr<Texture2D>> loaded, std::vector<u32> generated) {
-        // Native registrations retain complete payload generations themselves.
-        if (loaded.empty() && generated.empty()) return;
-        auto release = [loaded = std::move(loaded), generated = std::move(generated)] {
-            if (Window::HasActiveContext()) for (auto id : generated) if (id) glDeleteTextures(1, &id);
-        };
-        if (m_DeferredRelease) m_DeferredRelease(std::move(release)); else release();
+    void AssetThumbnailManager::RetireTextures(std::vector<uint64_t> /*handles*/,
+            std::vector<std::shared_ptr<RHI::RHITexture>> textures) {
+        if (textures.empty()) return;
+        auto release = [textures = std::move(textures)] {};
+        if (m_DeferredRelease) m_DeferredRelease(std::move(release));
     }
 
     void AssetThumbnailManager::Clear() {
-        auto framebuffers = std::move(m_GLThumbnails); m_GLThumbnails.clear();
-        if (m_DeferredRelease && !framebuffers.empty()) m_DeferredRelease([framebuffers = std::move(framebuffers)] {});
         m_GuiThumbnails.clear();
         std::vector<uint64_t> handles;
         std::vector<std::shared_ptr<RHI::RHITexture>> textures;
-        std::vector<std::shared_ptr<Texture2D>> loaded;
         for (const auto& entry : m_ThumbnailCache) if (entry.second) handles.push_back(entry.second);
         for (auto& entry : m_RHIThumbnails) textures.push_back(std::move(entry.second));
-        for (auto& entry : m_LoadedTextures) loaded.push_back(std::move(entry.second));
-        RetireTextures(std::move(handles), std::move(textures), std::move(loaded), std::move(m_GeneratedTextures));
-        m_GeneratedTextures.clear();
+        RetireTextures(std::move(handles), std::move(textures));
         m_ThumbnailCache.clear();
         m_ThumbnailDimensions.clear();
         m_RHIThumbnails.clear();
         m_MetaCache.clear();
-        m_LoadedTextures.clear();
         m_AssetRevisions.clear();
         m_SourceDependencies.clear();
         m_PendingQueue.clear();
@@ -207,37 +177,22 @@ namespace Kite {
 
         if (!imagePath.empty()) {
             const auto source = LoadImageSource(imagePath, {});
-            if (RHI::RHIDevice::Get().IsNativeReady()) {
-                auto texture = ImageTextureCache::GetNative(source);
-                if (!texture) return 0;
-                auto old = m_RHIThumbnails.find(key); auto registration = m_GuiThumbnails.find(key);
-                if (old != m_RHIThumbnails.end() && old->second == texture && registration != m_GuiThumbnails.end() && registration->second.IsValid()) return registration->second.GetID();
-                auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
-                if (!token.IsValid()) return 0;
-                const auto id = token.GetID();
-                m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
-                m_AssetRevisions[key] = GetRevision(path);
-                m_GuiThumbnails[key] = std::move(token); m_RHIThumbnails[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
-            }
-            // Match OpenGL bottom-up FBO orientation so UV (0,1)..(1,0) displays upright in Content Browser
-            TextureSpecification spec; spec.FlipVertically = true; spec.GenerateMipmaps = false;
-            spec.WrapS = spec.WrapT = TextureWrap::ClampToEdge;
-            auto texture = ImageTextureCache::GetGL(source, spec);
+            if (!RHI::RHIDevice::Get().IsNativeReady()) return 0;
+            auto texture = ImageTextureCache::GetNative(source);
             if (!texture) return 0;
-            auto previous = m_LoadedTextures.find(key);
-            if (previous != m_LoadedTextures.end() && previous->second != texture) {
-                auto retired = std::move(previous->second);
-                if (m_DeferredRelease) m_DeferredRelease([retired] {});
-            }
-            const auto id = texture->GetRendererID();
+            auto old = m_RHIThumbnails.find(key); auto registration = m_GuiThumbnails.find(key);
+            if (old != m_RHIThumbnails.end() && old->second == texture && registration != m_GuiThumbnails.end() && registration->second.IsValid()) return registration->second.GetID();
+            auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
+            if (!token.IsValid()) return 0;
+            const auto id = token.GetID();
             m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
             m_AssetRevisions[key] = GetRevision(path);
-            m_LoadedTextures[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
+            m_GuiThumbnails[key] = std::move(token); m_RHIThumbnails[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
         }
 
 
         // 3. 3D Meshes & Assemblies
-        if (!RHI::RHIDevice::Get().IsNativeReady() && !Window::HasActiveContext()) {
+        if (!RHI::RHIDevice::Get().IsNativeReady()) {
             return 0;
         }
 
@@ -258,7 +213,7 @@ namespace Kite {
     }
 
     void AssetThumbnailManager::OnUpdate() {
-        if ((!RHI::RHIDevice::Get().IsNativeReady() && !Window::HasActiveContext()) || m_PendingQueue.empty()) return;
+        if (!RHI::RHIDevice::Get().IsNativeReady() || m_PendingQueue.empty()) return;
 
         size_t count = 0;
         while (!m_PendingQueue.empty() && count < m_MaxGenerationsPerFrame) {
@@ -384,26 +339,17 @@ namespace Kite {
         request.Camera = PerspectiveCamera(45,1,0.01f,distance*6);
         request.Camera.SetViewMatrix(glm::lookAt(position,glm::vec3(0),glm::vec3(0,1,0)),position);
         const auto cacheKey = PathToUtf8(path.lexically_normal());
-        if (RHI::RHIDevice::Get().IsNativeReady()) {
-            auto targets = std::make_shared<RHI::RHIViewTargets>();
-            RHI::RHIViewTargetDesc desc; desc.Width = desc.Height = m_ThumbnailResolution;
-            if (!targets->Configure(desc)) return false;
-            request.ViewTargets = targets;
-            if (!RenderService::Get().RenderView(world,request).Success) return false;
-            auto* color = targets->Get(RHI::RHIViewTarget::Color);
-            auto lease = m_TextureRegistrar ? m_TextureRegistrar(*color) : GuiTextureLease{};
-            if (!lease.IsValid()) return false;
-            outTexHandle = lease.GetID(); m_GuiThumbnails[cacheKey] = std::move(lease);
-            m_RHIThumbnails[cacheKey] = std::shared_ptr<RHI::RHITexture>(targets,color);
-        } else {
-            if (!Window::HasActiveContext()) return false;
-            FramebufferSpecification spec; spec.Width = spec.Height = m_ThumbnailResolution;
-            auto framebuffer = Framebuffer::Create(spec); request.GLTargetFBO = framebuffer;
-            if (!RenderService::Get().RenderView(world,request).Success) return false;
-            outTexHandle = framebuffer->GetColorAttachmentRendererID();
-            if (!outTexHandle) return false;
-            m_GLThumbnails[cacheKey] = std::move(framebuffer);
-        }
+        if (!RHI::RHIDevice::Get().IsNativeReady()) return false;
+        auto targets = std::make_shared<RHI::RHIViewTargets>();
+        RHI::RHIViewTargetDesc desc; desc.Width = desc.Height = m_ThumbnailResolution;
+        if (!targets->Configure(desc)) return false;
+        request.ViewTargets = targets;
+        if (!RenderService::Get().RenderView(world,request).Success) return false;
+        auto* color = targets->Get(RHI::RHIViewTarget::Color);
+        auto lease = m_TextureRegistrar ? m_TextureRegistrar(*color) : GuiTextureLease{};
+        if (!lease.IsValid()) return false;
+        outTexHandle = lease.GetID(); m_GuiThumbnails[cacheKey] = std::move(lease);
+        m_RHIThumbnails[cacheKey] = std::shared_ptr<RHI::RHITexture>(targets,color);
         m_ThumbnailDimensions[cacheKey] = {m_ThumbnailResolution,m_ThumbnailResolution};
         return true;
     }

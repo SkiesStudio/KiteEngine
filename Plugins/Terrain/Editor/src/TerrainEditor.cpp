@@ -128,9 +128,9 @@ namespace Kite::Terrain {
                             auto& sc = splineView.get<Kite::Spline::SplineComponent>(splineEntity);
                             TerrainSplineCarver::SnapSplineToTerrain(sc, data);
                             auto mesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
-                            sc.TrackVAO = Kite::Spline::TrackGenerator::BuildVAO(mesh);
+                            sc.TrackMesh = Kite::Spline::TrackGenerator::BuildRHIMesh(mesh);
                             if (scene->GetRegistry().any_of<MeshInstance3D>(splineEntity)) {
-                                scene->GetRegistry().get<MeshInstance3D>(splineEntity).VAO = sc.TrackVAO;
+                                scene->GetRegistry().get<MeshInstance3D>(splineEntity).RHIMeshAsset = sc.TrackMesh;
                             }
                         }
                     }

@@ -3,7 +3,6 @@
 #include <Kite/Types.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/PrefabSerializer.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
@@ -71,7 +70,6 @@ namespace Kite {
 
         void InitRHI(ImGuiLayer* layer);
         RHIViewportDescriptor* GetRHIViewport() { return &m_RHIViewport; }
-        const std::shared_ptr<Framebuffer>& GetGLFramebuffer() const { return m_Framebuffer; }
         void RenderPreviewViewport(float width, float height) { RenderPreview(width, height); }
 
     private:
@@ -107,7 +105,6 @@ namespace Kite {
         RHIViewportDescriptor m_RHIViewport;
         ImGuiLayer* m_ImGuiLayer = nullptr;
         GuiDeferredReleaser m_DeferredRelease;
-        std::shared_ptr<Framebuffer> m_Framebuffer;
         u32 m_ViewportWidth = 480;
         u32 m_ViewportHeight = 360;
 

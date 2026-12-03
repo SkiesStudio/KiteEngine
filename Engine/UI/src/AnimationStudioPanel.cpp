@@ -16,7 +16,6 @@
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -567,12 +566,6 @@ namespace {
             desc.DebugName = "AnimationStudioPreviewViewport";
             m_PreviewRHIViewport->Init(m_ImGuiLayer, desc);
         }
-        if (Window::HasActiveContext() && !RHI::RHIDevice::Get().IsNativeReady() && !m_PreviewFramebuffer) {
-            FramebufferSpecification spec;
-            spec.Width = std::max(1u, m_PreviewWidth);
-            spec.Height = std::max(1u, m_PreviewHeight);
-            m_PreviewFramebuffer = Framebuffer::Create(spec);
-        }
         m_PreviewSceneDirty = true;
     }
 
@@ -597,11 +590,6 @@ namespace {
             m_SourcePreviewRHIViewport.reset();
         }
         m_SourceHeadlessPreviewTargets.reset();
-        if (m_SourcePreviewFramebuffer) {
-            auto release = [fbo = std::move(m_SourcePreviewFramebuffer)] {};
-            if (m_DeferredRelease) m_DeferredRelease(std::move(release));
-            else release();
-        }
         m_SourcePreviewProgram.reset();
         m_SourcePreviewAnimator.reset();
         m_SourcePreviewSceneDirty = true;
@@ -610,8 +598,7 @@ namespace {
     bool AnimationStudioPanel::IsSourcePreviewAllocated() const noexcept {
         return m_SourcePreviewScene != nullptr ||
                m_SourcePreviewRHIViewport != nullptr ||
-               m_SourceHeadlessPreviewTargets != nullptr ||
-               m_SourcePreviewFramebuffer != nullptr;
+               m_SourceHeadlessPreviewTargets != nullptr;
     }
 
     void AnimationStudioPanel::ShutdownPreviewScene() {
@@ -643,11 +630,6 @@ namespace {
             m_PreviewRHIViewport.reset();
         }
         m_HeadlessPreviewTargets.reset();
-        if (m_PreviewFramebuffer) {
-            auto release = [fbo = std::move(m_PreviewFramebuffer)] {};
-            if (m_DeferredRelease) m_DeferredRelease(std::move(release));
-            else release();
-        }
         m_ImGuiLayer = nullptr;
         m_DeferredRelease = {};
     }
@@ -2081,15 +2063,6 @@ namespace {
                     m_HeadlessPreviewTargets, m_PreviewWidth, m_PreviewHeight, settings,
                     authoredFog ? &*authoredFog : nullptr, authoredDDGI ? &*authoredDDGI : nullptr);
             }
-        } else if (Window::HasActiveContext()) {
-            if (!m_PreviewFramebuffer ||
-                m_PreviewFramebuffer->GetSpecification().Width != m_PreviewWidth ||
-                m_PreviewFramebuffer->GetSpecification().Height != m_PreviewHeight) {
-                FramebufferSpecification spec;
-                spec.Width = m_PreviewWidth;
-                spec.Height = m_PreviewHeight;
-                m_PreviewFramebuffer = Framebuffer::Create(spec);
-            }
         }
     }
 
@@ -2116,15 +2089,6 @@ namespace {
                 const auto settings = BuildStudioPreviewSettings(m_HostRenderSettings, m_HasHostRenderSettings, m_MatchSceneRenderPolicy, m_Wireframe);
                 ConfigureHeadlessPreviewTargets(
                     m_SourceHeadlessPreviewTargets, m_SourcePreviewWidth, m_SourcePreviewHeight, settings, nullptr, nullptr);
-            }
-        } else if (Window::HasActiveContext()) {
-            if (!m_SourcePreviewFramebuffer ||
-                m_SourcePreviewFramebuffer->GetSpecification().Width != m_SourcePreviewWidth ||
-                m_SourcePreviewFramebuffer->GetSpecification().Height != m_SourcePreviewHeight) {
-                FramebufferSpecification spec;
-                spec.Width = m_SourcePreviewWidth;
-                spec.Height = m_SourcePreviewHeight;
-                m_SourcePreviewFramebuffer = Framebuffer::Create(spec);
             }
         }
     }
@@ -2282,8 +2246,6 @@ namespace {
                 m_PreviewDiagnostic = "Animation preview RHI target unavailable";
                 return false;
             }
-        } else if (m_PreviewFramebuffer) {
-            request.GLTargetFBO = m_PreviewFramebuffer;
         } else {
             m_PreviewDiagnostic = "No GPU rendering context available";
             return false;
@@ -2343,8 +2305,6 @@ namespace {
             } else {
                 return false;
             }
-        } else if (m_SourcePreviewFramebuffer) {
-            request.GLTargetFBO = m_SourcePreviewFramebuffer;
         } else {
             return false;
         }
@@ -5084,15 +5044,8 @@ namespace {
                 SetPreviewSize(static_cast<uint32_t>(viewSize.x), static_cast<uint32_t>(viewSize.y));
                 RenderPreviewToTarget();
 
-                bool drawn = false;
                 if (RHI::RHIDevice::Get().IsNativeReady() && m_PreviewRHIViewport && m_PreviewRHIViewport->GetImTextureID()) {
                     ImGui::Image((ImTextureID)m_PreviewRHIViewport->GetImTextureID(), viewSize);
-                    drawn = true;
-                } else if (m_PreviewFramebuffer) {
-                    ImTextureID texID = (ImTextureID)(intptr_t)m_PreviewFramebuffer->GetColorAttachmentRendererID();
-                    if (m_DeferredRelease) m_DeferredRelease([owner = m_PreviewFramebuffer] {});
-                    ImGui::Image(texID, viewSize, ImVec2(0, 1), ImVec2(1, 0));
-                    drawn = true;
                 } else {
                     ImGui::Dummy(viewSize);
                 }
@@ -6812,10 +6765,6 @@ namespace {
                 if (RHI::RHIDevice::Get().IsNativeReady() &&
                     m_SourcePreviewRHIViewport && m_SourcePreviewRHIViewport->GetImTextureID()) {
                     ImGui::Image((ImTextureID)m_SourcePreviewRHIViewport->GetImTextureID(), viewSize);
-                } else if (m_SourcePreviewFramebuffer) {
-                    ImTextureID texID = (ImTextureID)(intptr_t)m_SourcePreviewFramebuffer->GetColorAttachmentRendererID();
-                    if (m_DeferredRelease) m_DeferredRelease([owner = m_SourcePreviewFramebuffer] {});
-                    ImGui::Image(texID, viewSize, ImVec2(0, 1), ImVec2(1, 0));
                 } else {
                     ImGui::Dummy(viewSize);
                 }

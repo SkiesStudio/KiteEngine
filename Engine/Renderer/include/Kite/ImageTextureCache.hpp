@@ -1,6 +1,5 @@
 #pragma once
 #include <Kite/DecodedImage.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <functional>
 namespace Kite {
@@ -13,9 +12,6 @@ namespace Kite {
         static ImageSourceData Resolve(const std::filesystem::path& path, const ImageDecodeOptions& options);
         static std::shared_ptr<RHI::RHITexture> GetNative(const ImageSourceData& source);
         static RHI::RHITextureFormat ToRHIFormat(CookedPixelFormat fmt);
-        static std::shared_ptr<Texture2D> GetGL(const ImageSourceData& source, const TextureSpecification& specification = {});
-        static void SetForceGLSoftwareBCnDecode(bool force);
-        static bool GetForceGLSoftwareBCnDecode();
         static void Clear();
     };
 }

@@ -343,13 +343,7 @@ namespace Kite {
             auto cb = MakeBaseCallbacks<MeshInstance3D>("MeshInstance3D", { "MeshComponent" });
             cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
                 const auto& mc = ctx.Registry.get<MeshInstance3D>(ctx.Entity);
-                std::string assetPath = mc.AssetPath;
-                if (assetPath.empty() && ctx.IncludeRuntimeQueries) {
-                    if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->BuiltinMeshes) {
-                        assetPath = IdentifyBuiltinMesh(mc.VAO, *uctx->BuiltinMeshes);
-                    }
-                }
-                out.Properties["AssetPath"] = PropertyValue::FromString(assetPath);
+                out.Properties["AssetPath"] = PropertyValue::FromString(mc.AssetPath);
                 out.Properties["PatternMode"] = PropertyValue::FromInt(mc.PatternMode);
                 out.Properties["TileScale"] = PropertyValue::FromFloat(mc.TileScale);
                 out.Properties["Color1"] = PropertyValue::FromVec4(mc.Color1);

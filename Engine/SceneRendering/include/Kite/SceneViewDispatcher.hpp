@@ -13,7 +13,6 @@ namespace Kite {
 
     class Scene;
     class PhysicsScene;
-    class Framebuffer;
 
     namespace RHI {
         class RHITexture;
@@ -28,7 +27,6 @@ namespace Kite {
         RHI::RHITexture* MainColorTarget = nullptr;
         RHI::RHITexture* MainDepthTarget = nullptr;
         std::shared_ptr<RHI::RHIViewTargets> MainViewTargets;
-        std::shared_ptr<Framebuffer> MainGLTargetFBO;
         bool IsGameplayView = true;
         bool TransformsCurrent = true;
         float DeltaTime = 1.0f / 60.0f;

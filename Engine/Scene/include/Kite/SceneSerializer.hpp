@@ -2,7 +2,6 @@
 #include <Kite/Types.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/PhysicsScene.hpp>
-#include <Kite/VertexArray.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 
 #include <filesystem>
@@ -14,7 +13,7 @@
 
 namespace Kite {
 
-    struct SceneSerializerContext : BuiltinMeshResources {
+    struct SceneSerializerContext {
         std::function<void(Entity, const std::string&)> ScriptBinder;
         std::function<void(Entity, std::ostream&)> CustomEntitySerializer;
         std::function<bool(Entity, const std::string&, const std::vector<std::string>&)> CustomSectionDeserializer;

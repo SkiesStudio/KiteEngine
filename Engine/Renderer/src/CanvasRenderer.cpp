@@ -2,8 +2,6 @@
 #include <Kite/CanvasRenderPacket.hpp>
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
-#include <Kite/Shader.hpp>
-#include <Kite/Window.hpp>
 #include <Kite/RHI/RHIDescriptorRing.hpp>
 #include <Kite/RHI/RHIFrameContext.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -12,8 +10,6 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/Log.hpp>
 #include "CanvasShaderSource.hpp"
-#include <glad/glad.h>
-#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -31,7 +27,6 @@ namespace Kite {
         };
 
         uint64_t Epoch = 0;
-        void* Context = nullptr;
         RHIFrameContext Frame;
         RHIPipelineLayout Layout;
         RHISampler Sampler;
@@ -40,16 +35,8 @@ namespace Kite {
         size_t ActiveBufferSlot = 0;
         RHIDescriptorRing DescriptorRing;
         std::vector<std::shared_ptr<RHITexture>> Images;
-        std::unique_ptr<Shader> GLShader;
-        GLuint VAO = 0, VBO = 0, IBO = 0;
 
-        ~Storage() {
-            if (Context && Window::HasActiveContext() && glfwGetCurrentContext() == Context) {
-                if (VAO) glDeleteVertexArrays(1, &VAO);
-                if (VBO) glDeleteBuffers(1, &VBO);
-                if (IBO) glDeleteBuffers(1, &IBO);
-            }
-        }
+        ~Storage() = default;
 
         bool InitNative() {
             auto& device = RHIDevice::Get();
@@ -378,166 +365,7 @@ namespace Kite {
             return { true, draws };
         }
 
-        // OpenGL fallback path with matching run-length batching and straight-alpha parity
-        if (!Window::HasActiveContext() || target) return {};
-        struct RestoreGL {
-            GLint VAO = 0, Program = 0, ArrayBuffer = 0, ActiveTexture = 0, Texture0 = 0, ActiveTexture2D = 0, Sampler0 = 0;
-            GLint Viewport[4]{}, Scissor[4]{}, SrcRGB = 0, DstRGB = 0, SrcAlpha = 0, DstAlpha = 0, EqRGB = 0, EqAlpha = 0;
-            GLfloat ClearColor[4]{};
-            GLboolean ColorMask[4]{};
-            bool Depth, Blend, ScissorEnabled, Cull, Stencil, SRGB;
-            RestoreGL() {
-                glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &VAO);
-                glGetIntegerv(GL_CURRENT_PROGRAM, &Program);
-                glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &ArrayBuffer);
-                glGetIntegerv(GL_ACTIVE_TEXTURE, &ActiveTexture);
-                glGetIntegerv(GL_TEXTURE_BINDING_2D, &ActiveTexture2D);
-                glActiveTexture(GL_TEXTURE0);
-                glGetIntegerv(GL_TEXTURE_BINDING_2D, &Texture0);
-                glGetIntegeri_v(GL_SAMPLER_BINDING, 0, &Sampler0);
-                glActiveTexture(ActiveTexture);
-                glGetIntegerv(GL_VIEWPORT, Viewport);
-                glGetIntegerv(GL_SCISSOR_BOX, Scissor);
-                glGetIntegerv(GL_BLEND_SRC_RGB, &SrcRGB);
-                glGetIntegerv(GL_BLEND_DST_RGB, &DstRGB);
-                glGetIntegerv(GL_BLEND_SRC_ALPHA, &SrcAlpha);
-                glGetIntegerv(GL_BLEND_DST_ALPHA, &DstAlpha);
-                glGetIntegerv(GL_BLEND_EQUATION_RGB, &EqRGB);
-                glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &EqAlpha);
-                glGetFloatv(GL_COLOR_CLEAR_VALUE, ClearColor);
-                glGetBooleanv(GL_COLOR_WRITEMASK, ColorMask);
-                Depth = glIsEnabled(GL_DEPTH_TEST);
-                Blend = glIsEnabled(GL_BLEND);
-                ScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
-                Cull = glIsEnabled(GL_CULL_FACE);
-                Stencil = glIsEnabled(GL_STENCIL_TEST);
-                SRGB = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-            }
-            ~RestoreGL() {
-                glBindVertexArray(VAO);
-                glUseProgram(Program);
-                glBindBuffer(GL_ARRAY_BUFFER, ArrayBuffer);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, Texture0);
-                glBindSampler(0, Sampler0);
-                glActiveTexture(ActiveTexture);
-                glBindTexture(GL_TEXTURE_2D, ActiveTexture2D);
-                glViewport(Viewport[0], Viewport[1], Viewport[2], Viewport[3]);
-                glScissor(Scissor[0], Scissor[1], Scissor[2], Scissor[3]);
-                glBlendFuncSeparate(SrcRGB, DstRGB, SrcAlpha, DstAlpha);
-                glBlendEquationSeparate(EqRGB, EqAlpha);
-                glClearColor(ClearColor[0], ClearColor[1], ClearColor[2], ClearColor[3]);
-                glColorMask(ColorMask[0], ColorMask[1], ColorMask[2], ColorMask[3]);
-                auto restore = [](GLenum flag, bool enabled) { if (enabled) glEnable(flag); else glDisable(flag); };
-                restore(GL_DEPTH_TEST, Depth);
-                restore(GL_BLEND, Blend);
-                restore(GL_SCISSOR_TEST, ScissorEnabled);
-                restore(GL_CULL_FACE, Cull);
-                restore(GL_STENCIL_TEST, Stencil);
-                restore(GL_FRAMEBUFFER_SRGB, SRGB);
-            }
-        } restore;
-
-        if (clearTarget) {
-            glDisable(GL_SCISSOR_TEST);
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
-            glClear(GL_COLOR_BUFFER_BIT);
-        }
-        if (batches.empty()) return { true, 0 };
-
-        auto* context = glfwGetCurrentContext();
-        if (!storage || storage->Context != context) {
-            auto candidate = std::make_unique<Storage>();
-            candidate->Context = context;
-            candidate->GLShader = std::make_unique<Shader>(CanvasShaders::Vertex, CanvasShaders::Fragment);
-            if (!candidate->GLShader->GetRendererID()) return {};
-            glCreateVertexArrays(1, &candidate->VAO);
-            glCreateBuffers(1, &candidate->VBO);
-            glCreateBuffers(1, &candidate->IBO);
-            storage = std::move(candidate);
-        }
-        auto& state = *storage;
-
-        std::vector<std::shared_ptr<Texture2D>> glImages{ Texture2D::GetWhiteTexture() };
-        TextureSpecification specification;
-        specification.FlipVertically = false;
-        specification.GenerateMipmaps = false;
-        for (const auto& source : images) {
-            auto image = ImageTextureCache::GetGL(source, specification);
-            if (!image) return {};
-            glImages.push_back(std::move(image));
-        }
-
-        std::vector<u32> runtimeGLIds;
-        runtimeGLIds.reserve(runtimeTargets.size());
-        for (const auto& rtId : runtimeTargets) {
-            const u32 glId = RuntimeRenderTargetRegistry::Get().FindGLColorRendererID(rtId);
-            runtimeGLIds.push_back(glId ? glId : Texture2D::GetWhiteTexture()->GetRendererID());
-        }
-
-        glBindVertexArray(state.VAO);
-        glBindBuffer(GL_ARRAY_BUFFER, state.VBO);
-        glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(CanvasVertex), vertices.data(), GL_STREAM_DRAW);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, state.IBO);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint32_t), indices.data(), GL_STREAM_DRAW);
-        const GLint sizes[] = { 2, 2, 4, 4, 2, 1, 1, 2, 1, 1 };
-        const size_t offsets[] = { 0, 8, 16, 32, 48, 56, 60, 64, 72, 76 };
-        for (GLuint a = 0; a < 10; ++a) {
-            glEnableVertexAttribArray(a);
-            if (a >= 8) {
-                glVertexAttribIPointer(a, 1, GL_UNSIGNED_INT, sizeof(CanvasVertex), reinterpret_cast<void*>(offsets[a]));
-            } else {
-                glVertexAttribPointer(a, sizes[a], GL_FLOAT, GL_FALSE, sizeof(CanvasVertex), reinterpret_cast<void*>(offsets[a]));
-            }
-        }
-
-        state.GLShader->Bind();
-        state.GLShader->SetFloat2("viewport", extent);
-        state.GLShader->SetInt("image", 0);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        glEnable(GL_BLEND);
-        glEnable(GL_SCISSOR_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glBindSampler(0, 0);
-        glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glViewport(0, 0, width, height);
-
-        uint32_t draws = 0;
-        uint32_t boundTexIndex = std::numeric_limits<uint32_t>::max();
-        for (const auto& batch : batches) {
-            if (batch.ScissorRect.z <= 0.0f || batch.ScissorRect.w <= 0.0f || batch.IndexCount == 0) continue;
-            if (boundTexIndex != batch.TextureIndex) {
-                if (batch.TextureIndex & kCanvasRuntimeTargetFlag) {
-                    const uint32_t rtIdx = batch.TextureIndex & ~kCanvasRuntimeTargetFlag;
-                    if (rtIdx >= runtimeGLIds.size()) continue;
-                    glActiveTexture(GL_TEXTURE0);
-                    glBindTexture(GL_TEXTURE_2D, runtimeGLIds[rtIdx]);
-                } else {
-                    if (batch.TextureIndex >= glImages.size()) continue;
-                    glImages[batch.TextureIndex]->Bind(0);
-                }
-                boundTexIndex = batch.TextureIndex;
-            }
-            glScissor(
-                static_cast<int>(batch.ScissorRect.x),
-                static_cast<int>(height - batch.ScissorRect.y - batch.ScissorRect.w),
-                static_cast<int>(batch.ScissorRect.z),
-                static_cast<int>(batch.ScissorRect.w)
-            );
-            glDrawElements(
-                GL_TRIANGLES,
-                static_cast<GLsizei>(batch.IndexCount),
-                GL_UNSIGNED_INT,
-                reinterpret_cast<void*>(static_cast<uintptr_t>(batch.IndexStart) * sizeof(uint32_t))
-            );
-            ++draws;
-        }
-        return { true, draws };
+        return {};
     }
 
     CanvasSubmission CanvasRenderer::Submit(const CanvasDrawData& canvas, RHITexture* target) {

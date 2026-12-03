@@ -1,6 +1,5 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneVFXSystem.hpp>
-#include <Kite/GLSkeletalMeshAdapter.hpp>
 #include <Kite/LocalShadowMap.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
@@ -22,11 +21,8 @@
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/SceneMeshResourceResolver.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/SceneAnimationSystem.hpp>
 #include <Kite/AssetSerializer.hpp>
-#include <Kite/ImageSource.hpp>
-#include <Kite/ImageTextureCache.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
 #include <Kite/RHI/RHISkinnedMesh.hpp>
@@ -78,11 +74,7 @@ namespace Kite {
             }
         }
 
-        void MixTexture(MaterialHash128& h, const std::shared_ptr<Texture2D>& tex, const std::string& path, bool enabled) {
-            const uintptr_t ptr = reinterpret_cast<uintptr_t>(tex.get());
-            const uint32_t id = tex ? tex->GetRendererID() : 0u;
-            MixBytes(h, ptr);
-            MixBytes(h, id);
+        void MixTexture(MaterialHash128& h, const std::string& path, bool enabled) {
             MixBytes(h, enabled);
             MixString(h, path);
         }
@@ -163,17 +155,17 @@ namespace Kite {
                 MixString(h, m.GetName());
                 MixString(h, m.GetFilePath().generic_string());
                 MixBytes(h, m.GetTextureMode());
-                MixTexture(h, m.GetORMMap(), m.GetORMPath(), m.IsORMMapEnabled());
-                MixTexture(h, m.GetClearcoatMap(), m.GetClearcoatPath(), m.IsClearcoatMapEnabled());
-                MixTexture(h, m.GetAnisotropyFlowMap(), m.GetAnisotropyFlowPath(), m.IsAnisotropyFlowMapEnabled());
-                MixTexture(h, m.GetDetailNormalMap(), m.GetDetailNormalPath(), m.IsDetailNormalMapEnabled());
-                MixTexture(h, m.GetDetailMaskMap(), m.GetDetailMaskPath(), m.IsDetailMaskMapEnabled());
-                MixTexture(h, m.GetAlbedoMap(), m.GetAlbedoPath(), m.IsAlbedoMapEnabled());
-                MixTexture(h, m.GetNormalMap(), m.GetNormalPath(), m.IsNormalMapEnabled());
-                MixTexture(h, m.GetRoughnessMap(), m.GetRoughnessPath(), m.IsRoughnessMapEnabled());
-                MixTexture(h, m.GetMetallicMap(), m.GetMetallicPath(), m.IsMetallicMapEnabled());
-                MixTexture(h, m.GetAOMap(), m.GetAOPath(), m.IsAOMapEnabled());
-                MixTexture(h, m.GetEmissiveMap(), m.GetEmissivePath(), m.IsEmissiveMapEnabled());
+                MixTexture(h, m.GetORMPath(), m.IsORMMapEnabled());
+                MixTexture(h, m.GetClearcoatPath(), m.IsClearcoatMapEnabled());
+                MixTexture(h, m.GetAnisotropyFlowPath(), m.IsAnisotropyFlowMapEnabled());
+                MixTexture(h, m.GetDetailNormalPath(), m.IsDetailNormalMapEnabled());
+                MixTexture(h, m.GetDetailMaskPath(), m.IsDetailMaskMapEnabled());
+                MixTexture(h, m.GetAlbedoPath(), m.IsAlbedoMapEnabled());
+                MixTexture(h, m.GetNormalPath(), m.IsNormalMapEnabled());
+                MixTexture(h, m.GetRoughnessPath(), m.IsRoughnessMapEnabled());
+                MixTexture(h, m.GetMetallicPath(), m.IsMetallicMapEnabled());
+                MixTexture(h, m.GetAOPath(), m.IsAOMapEnabled());
+                MixTexture(h, m.GetEmissivePath(), m.IsEmissiveMapEnabled());
                 MixBytes(h, m.GetDetailNormalStrength());
                 MixBytes(h, m.GetDetailUVScale());
                 MixBytes(h, m.GetDetailUVOffset());
@@ -216,17 +208,17 @@ namespace Kite {
                 MixProperties(h, m.GetCustomProperties());
             } else {
                 MixBytes(h, comp.TextureMode);
-                MixTexture(h, comp.ORMMap, comp.ORMPath, comp.UseORMMap);
-                MixTexture(h, comp.ClearcoatMap, comp.ClearcoatPath, comp.UseClearcoatMap);
-                MixTexture(h, comp.AnisotropyFlowMap, comp.AnisotropyFlowPath, comp.UseAnisotropyFlowMap);
-                MixTexture(h, comp.DetailNormalMap, comp.DetailNormalPath, comp.UseDetailNormalMap);
-                MixTexture(h, comp.DetailMaskMap, comp.DetailMaskPath, comp.UseDetailMaskMap);
-                MixTexture(h, comp.AlbedoMap, comp.AlbedoPath, comp.UseAlbedoMap);
-                MixTexture(h, comp.NormalMap, comp.NormalPath, comp.UseNormalMap);
-                MixTexture(h, comp.RoughnessMap, comp.RoughnessPath, comp.UseRoughnessMap);
-                MixTexture(h, comp.MetallicMap, comp.MetallicPath, comp.UseMetallicMap);
-                MixTexture(h, comp.AOMap, comp.AOPath, comp.UseAOMap);
-                MixTexture(h, comp.EmissiveMap, comp.EmissivePath, comp.UseEmissiveMap);
+                MixTexture(h, comp.ORMPath, comp.UseORMMap);
+                MixTexture(h, comp.ClearcoatPath, comp.UseClearcoatMap);
+                MixTexture(h, comp.AnisotropyFlowPath, comp.UseAnisotropyFlowMap);
+                MixTexture(h, comp.DetailNormalPath, comp.UseDetailNormalMap);
+                MixTexture(h, comp.DetailMaskPath, comp.UseDetailMaskMap);
+                MixTexture(h, comp.AlbedoPath, comp.UseAlbedoMap);
+                MixTexture(h, comp.NormalPath, comp.UseNormalMap);
+                MixTexture(h, comp.RoughnessPath, comp.UseRoughnessMap);
+                MixTexture(h, comp.MetallicPath, comp.UseMetallicMap);
+                MixTexture(h, comp.AOPath, comp.UseAOMap);
+                MixTexture(h, comp.EmissivePath, comp.UseEmissiveMap);
                 MixBytes(h, comp.DetailNormalStrength);
                 MixBytes(h, comp.DetailUVScale);
                 MixBytes(h, comp.DetailUVOffset);
@@ -419,7 +411,7 @@ namespace Kite {
         for (const auto entity : view) {
             if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& mc = view.get<MeshInstance3D>(entity);
-            if (mc.AssetPath.empty() && !mc.VAO && !mc.RHIMeshAsset && !mc.Source) continue;
+            if (mc.AssetPath.empty() && !mc.RHIMeshAsset && !mc.Source) continue;
             if (registry.all_of<MaterialComponent>(entity)) {
                 const auto& mat = registry.get<MaterialComponent>(entity);
                 const SurfaceType surf = (mat.HasAsset() && mat.MaterialAsset)
@@ -502,10 +494,6 @@ namespace Kite {
             auto material = std::make_shared<Material>();
             return material->Load(FileSystem::ResolveAssetPath(path), false) ? material : nullptr;
         });
-        if (resources.MaterialPath.empty()) {
-            if (batch.GLTexture && resources.UseTexture) batch.Material.UseTexture = true;
-            if (batch.GLNormal && resources.UseNormalMap) batch.Material.UseNormalMap = true;
-        }
         batch.BlendMode = batch.Material.BlendMode;
         batch.ShadingModel = batch.Material.ShadingModel;
         batch.LightingEnabled = batch.Material.LightingEnabled;
@@ -775,10 +763,10 @@ namespace Kite {
                 continue;
             }
             MeshInstance3D candidate;
-            candidate.AssetPath = instance.MeshURI; candidate.VAO = instance.GLMesh; candidate.RHIMeshAsset = instance.NativeMesh;
+            candidate.AssetPath = instance.MeshURI; candidate.RHIMeshAsset = instance.NativeMesh;
             candidate.Source = instance.Source;
             if (!ResolveMeshResources(candidate)) { world.ErrorMessage = "Cannot resolve mesh: " + instance.MeshURI; return false; }
-            instance.GLMesh = candidate.VAO; instance.NativeMesh = candidate.RHIMeshAsset;
+            instance.NativeMesh = candidate.RHIMeshAsset;
             if(instance.NativeMesh)instance.NativeView=instance.NativeMesh->CaptureView();
         }
         for (auto& skin : world.Skins) {
@@ -873,8 +861,6 @@ namespace Kite {
                         }
                     }
                 }
-            } else if (sourceMesh && !skin.GLMesh) {
-                skin.GLMesh = AcquireGLSkeletalMeshVAO(sourceMesh, targetLOD);
             }
         }
         for (auto& batch : world.VFX.Batches) {
@@ -908,21 +894,6 @@ namespace Kite {
                 if (batch.HeaderIndex < world.VFX.EmitterHeaders.size()) {
                     world.VFX.EmitterHeaders[batch.HeaderIndex] = hdr;
                 }
-            }
-            if (!RHI::RHIDevice::Get().IsNativeReady() && !batch.GLTexturesResolved) {
-                auto load = [](const std::string& path, bool srgb) {
-                    TextureSpecification specification;
-                    specification.FlipVertically = false;
-                    specification.sRGB = srgb;
-                    ImageDecodeOptions options;
-                    options.SRGB = srgb;
-                    return ImageTextureCache::GetGL(LoadImageSource(path, options), specification);
-                };
-                if (!batch.Material.UseTexture) batch.GLTexture.reset();
-                else if (!batch.Material.TexturePath.empty()) batch.GLTexture = load(batch.Material.TexturePath, true);
-                if (!batch.Material.UseNormalMap) batch.GLNormal.reset();
-                else if (!batch.Material.NormalMapPath.empty()) batch.GLNormal = load(batch.Material.NormalMapPath, false);
-                batch.GLTexturesResolved = true;
             }
             if (RHI::RHIDevice::Get().IsNativeReady() &&
                 batch.GeometryMode == VFXGeometryMode::Mesh &&
@@ -1429,7 +1400,7 @@ namespace Kite {
             const auto& mc = meshView.get<MeshInstance3D>(entity);
             // An empty component has no geometry assignment. It must not abort
             // otherwise valid meshes; nonempty missing references still fail.
-            if(mc.AssetPath.empty()&&!mc.VAO&&!mc.RHIMeshAsset&&!mc.Source)continue;
+            if(mc.AssetPath.empty()&&!mc.RHIMeshAsset&&!mc.Source)continue;
             RenderMeshInstance rmi;
             rmi.EntityID = static_cast<uint32_t>(entity);
             if (registry.all_of<IDComponent>(entity)) {
@@ -1443,7 +1414,6 @@ namespace Kite {
 
             rmi.MeshURI = mc.AssetPath;
             rmi.BuiltinId = ParseBuiltinMesh(mc.AssetPath);
-            rmi.GLMesh = mc.VAO;
             rmi.NativeMesh = mc.RHIMeshAsset;
             if(rmi.NativeMesh)rmi.NativeView=rmi.NativeMesh->CaptureView();
             rmi.Source = mc.Source;
@@ -1841,8 +1811,6 @@ namespace Kite {
             batch.NormalMapPath = resources.NormalMapPath;
             batch.UseTexture = resources.UseTexture;
             batch.UseNormalMap = resources.UseNormalMap;
-            batch.GLTexture = stack.Texture;
-            batch.GLNormal = stack.NormalMap;
 
             batch.Position = transform.Translation;
             batch.Rotation = transform.Rotation;
@@ -2086,16 +2054,13 @@ namespace Kite {
         return world;
     }
 
-    bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI, bool forOpenGL) {
+    bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI) {
         if (!world.ErrorMessage.empty()) return true;
         for (const auto& mesh : world.Meshes) {
             if (forNativeRHI) {
                 if (!mesh.NativeMesh || !mesh.NativeMesh->IsValid() || !mesh.NativeView || !mesh.NativeView->IsValid()) {
                     if (!mesh.MeshURI.empty() || mesh.BuiltinId || mesh.Source) return true;
                 }
-            }
-            if (forOpenGL) {
-                if (!mesh.GLMesh && (!mesh.MeshURI.empty() || mesh.BuiltinId || mesh.Source)) return true;
             }
         }
         for (const auto& skin : world.Skins) {
@@ -2114,14 +2079,10 @@ namespace Kite {
                     }
                 }
             }
-            if (forOpenGL && !skin.GLMesh && skin.SourceSkinnedMesh) {
-                return true;
-            }
         }
         for (const auto& batch : world.VFX.Batches) {
             if (batch.ParticleCount == 0) continue;
             if (!batch.MaterialResolved) return true;
-            if (forOpenGL && !batch.GLTexturesResolved) return true;
         }
         return false;
     }

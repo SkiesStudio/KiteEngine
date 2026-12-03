@@ -509,7 +509,7 @@ namespace Kite {
             }
 
             std::string writeError;
-            SceneCodecUserContext userCtx{ context, physicsScene, false, &writeError };
+            SceneCodecUserContext userCtx{ physicsScene, false, &writeError };
             ComponentWriteContext writeCtx{ registry, handle, &userCtx, true };
             for (const auto& reg : codecs) {
                 if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
@@ -1013,7 +1013,7 @@ namespace Kite {
         const bool enableDeltaPersistence = !effectiveDoc->SourcePath.empty() && !sourceAssetRef.empty();
 
         auto& registry = targetScene->GetRegistry();
-        SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
+        SceneCodecUserContext userCtx{ physicsScene, false, nullptr };
 
         for (size_t i = 0; i < flatNodes.size(); ++i) {
             const PrefabNode* node = flatNodes[i];
@@ -1080,7 +1080,7 @@ namespace Kite {
                 }
             }
             if (entity.HasComponent<MeshInstance3D>()) {
-                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>(), context);
+                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>());
             }
             if (entity.HasComponent<MaterialComponent>()) {
                 auto& mat = entity.GetComponent<MaterialComponent>();

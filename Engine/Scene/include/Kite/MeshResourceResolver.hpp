@@ -8,22 +8,14 @@
 
 namespace Kite {
     class Scene;
-    class VertexArray;
     struct MeshInstance3D;
     struct KiteMeshSource;
     struct CollisionShape3D;
 
     uint64_t MeshSourceRevision(const KiteMeshSource& source);
 
-    struct BuiltinMeshResources {
-        std::shared_ptr<VertexArray> CubeMesh, SphereMesh, CylinderMesh, ConeMesh, PlaneMesh;
-        std::shared_ptr<VertexArray> Get(BuiltinMeshId id) const;
-    };
-
-    std::string IdentifyBuiltinMesh(const std::shared_ptr<VertexArray>& mesh, const BuiltinMeshResources& resources);
-
     // Pure-CPU mesh identity/URI canonicalization (never initializes or touches GPU/RHI devices).
-    bool CanonicalizeMeshAssetIdentity(MeshInstance3D& mesh, const BuiltinMeshResources* resources = nullptr);
+    bool CanonicalizeMeshAssetIdentity(MeshInstance3D& mesh);
 
     // Pure-CPU KiteMeshSource loader for physics colliders, cooker bounds, and mesh auto-fit.
     std::shared_ptr<const KiteMeshSource> ResolveMeshSourceCPU(MeshInstance3D& mesh);

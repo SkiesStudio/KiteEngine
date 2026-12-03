@@ -16,14 +16,12 @@
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHITexture.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Extensions/NRIHelper.h>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/AssetDSL.hpp>
 #include <Kite/PrefabSerializer.hpp>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
@@ -34,11 +32,8 @@
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/SceneRenderBridge.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/Log.hpp>
 #include <imgui.h>
-#include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -55,14 +50,7 @@ namespace Kite {
         }
     }
 
-    AssetPreviewPanel::AssetPreviewPanel() {
-        if (Window::HasActiveContext()) {
-            FramebufferSpecification spec;
-            spec.Width = m_ViewportWidth;
-            spec.Height = m_ViewportHeight;
-            m_Framebuffer = Framebuffer::Create(spec);
-        }
-    }
+    AssetPreviewPanel::AssetPreviewPanel() = default;
 
     AssetPreviewPanel::~AssetPreviewPanel() {
         FreeIconTextures();
@@ -80,15 +68,9 @@ namespace Kite {
     }
 
     uint64_t AssetPreviewPanel::GetOrCreateIconTexture(const std::string& iconFilename) {
-        const bool nativeReady = RHI::RHIDevice::Get().IsNativeReady();
-        if (nativeReady) {
-            if (auto it = m_IconCache.find(iconFilename); it != m_IconCache.end() && it->second.second.IsValid()) {
-                return it->second.second.GetID();
-            }
-        } else {
-            if (auto it = m_GLIconCache.find(iconFilename); it != m_GLIconCache.end() && it->second && it->second->IsLoaded()) {
-                return it->second->GetRendererID();
-            }
+        if (!RHI::RHIDevice::Get().IsNativeReady()) return 0;
+        if (auto it = m_IconCache.find(iconFilename); it != m_IconCache.end() && it->second.second.IsValid()) {
+            return it->second.second.GetID();
         }
 
         auto path = FileSystem::ResolveAssetPath(std::filesystem::path("Icons") / iconFilename);
@@ -115,28 +97,16 @@ namespace Kite {
             m_IconRegions[iconFilename] = {glm::vec2(left, top) / glm::vec2(width, height),
                 glm::vec2(right, bottom) / glm::vec2(width, height), glm::vec2(right - left, bottom - top)};
         }
-        if (nativeReady) {
-            auto texture = ImageTextureCache::GetNative(source); if (!texture) return 0;
-            auto old = m_IconCache.find(iconFilename);
-            if (old != m_IconCache.end() && old->second.first == texture && old->second.second.IsValid()) return old->second.second.GetID();
-            auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
-            if (!token.IsValid()) return 0;
-            const auto id = token.GetID(); m_IconCache[iconFilename] = {std::move(texture), std::move(token)}; return id;
-        }
-        TextureSpecification spec; spec.FlipVertically = false; spec.WrapS = spec.WrapT = TextureWrap::ClampToEdge;
-        auto texture = ImageTextureCache::GetGL(source, spec); if (!texture) return 0;
-        auto old = m_GLIconCache.find(iconFilename);
-        if (old != m_GLIconCache.end() && old->second != texture && m_DeferredRelease) m_DeferredRelease([retired = std::move(old->second)] {});
-        const auto id = texture->GetRendererID(); m_GLIconCache[iconFilename] = std::move(texture); return id;
+        auto texture = ImageTextureCache::GetNative(source); if (!texture) return 0;
+        auto old = m_IconCache.find(iconFilename);
+        if (old != m_IconCache.end() && old->second.first == texture && old->second.second.IsValid()) return old->second.second.GetID();
+        auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
+        if (!token.IsValid()) return 0;
+        const auto id = token.GetID(); m_IconCache[iconFilename] = {std::move(texture), std::move(token)}; return id;
     }
 
     void AssetPreviewPanel::FreeIconTextures() {
         m_IconCache.clear();
-        if (!m_GLIconCache.empty()) {
-            auto release = [textures = std::move(m_GLIconCache)] {};
-            m_GLIconCache.clear();
-            if (m_DeferredRelease) m_DeferredRelease(std::move(release)); else release();
-        }
         m_IconRegions.clear();
     }
 
@@ -174,10 +144,9 @@ namespace Kite {
         }
     }
 
-    void AssetPreviewPanel::SetSceneContext(Scene* scene, PhysicsScene* physicsScene, std::shared_ptr<VertexArray> fallbackMesh, const SceneSerializerContext* serializerContext) {
+    void AssetPreviewPanel::SetSceneContext(Scene* scene, PhysicsScene* physicsScene, const SceneSerializerContext* serializerContext) {
         m_Scene = scene;
         m_PhysicsScene = physicsScene;
-        m_FallbackMesh = fallbackMesh;
         m_SerializerContext = serializerContext;
 
         if (m_HasAsset) m_SceneNeedsRebuild=true;
@@ -221,32 +190,26 @@ namespace Kite {
 
                 KitePackagePart previewPart;
                 previewPart.LoadedMesh.Success = true;
-                std::shared_ptr<VertexArray> partVao = nullptr;
 
                 switch (m_PreviewMeshType) {
                     case PreviewMeshType::Cube:
                         previewPart.Name = "MaterialCube";
-                        partVao = PrimitiveMesh::CreateCube();
                         m_TotalVertices = 36;
                         m_TotalTriangles = 12;
                         break;
                     case PreviewMeshType::Cylinder:
                         previewPart.Name = "MaterialCylinder";
-                        partVao = PrimitiveMesh::CreateCylinder(32);
                         m_TotalVertices = 192;
                         m_TotalTriangles = 96;
                         break;
                     case PreviewMeshType::Plane:
                         previewPart.Name = "MaterialPlane";
-                        partVao = PrimitiveMesh::CreatePlane(1, 1);
                         m_TotalVertices = 4;
                         m_TotalTriangles = 2;
                         break;
                     case PreviewMeshType::Sphere:
                     default:
                         previewPart.Name = "MaterialSphere";
-                        partVao = (m_SerializerContext && m_SerializerContext->SphereMesh) ? m_SerializerContext->SphereMesh : m_FallbackMesh;
-                        if (!partVao) partVao = PrimitiveMesh::CreateSphere(64, 96);
                         m_TotalVertices = 768;
                         m_TotalTriangles = 512;
                         break;
@@ -259,7 +222,6 @@ namespace Kite {
                 previewPart.LoadedMesh.SourceData.Vertices = { glm::vec3(-0.5f), glm::vec3(0.5f) };
                 previewPart.LoadedMesh.SourceData.Indices = { 0, 1, 0 };
                 m_CurrentPackage.Parts.push_back(previewPart);
-                m_PartVAOs = { partVao };
 
                 m_HasAsset = true;
                 m_Center = glm::vec3(0.0f);
@@ -350,11 +312,6 @@ namespace Kite {
         if (!m_CurrentPackage.Success || m_CurrentPackage.Parts.empty()) {
             m_HasAsset = false;
             return;
-        }
-
-        m_PartVAOs.clear();
-        for (const auto& part : m_CurrentPackage.Parts) {
-            m_PartVAOs.push_back(CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData));
         }
 
         m_HasAsset = true;
@@ -456,20 +413,19 @@ namespace Kite {
 
             for (size_t i = 0; i < m_CurrentPackage.Parts.size(); ++i) {
                 const auto& part = m_CurrentPackage.Parts[i];
-                auto vao = i < m_PartVAOs.size() ? m_PartVAOs[i] : nullptr;
                 auto childEntity = m_Scene->CreateEntity(part.Name);
                 auto& ct = childEntity.AddComponent<TransformComponent>(part.LocalTranslation, part.LocalScale);
                 ct.Rotation = part.LocalRotation;
 
                 auto partFullPath = m_CurrentAssetPath.parent_path() / part.RelativePath;
-                childEntity.AddComponent<MeshInstance3D>(
-                    vao ? vao : m_FallbackMesh,
+                auto& mc = childEntity.AddComponent<MeshInstance3D>(
                     PathToUtf8(partFullPath),
                     part.LoadedMesh.SourceData.PatternMode,
                     part.LoadedMesh.SourceData.TileScale,
                     part.LoadedMesh.SourceData.ColorPrimary,
                     part.LoadedMesh.SourceData.ColorSecondary
                 );
+                mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
 
                 childEntity.AddComponent<HierarchyComponent>(static_cast<entt::entity>(rootEntity));
                 rootHierarchy.Children.push_back(static_cast<entt::entity>(childEntity));
@@ -477,18 +433,17 @@ namespace Kite {
             KITE_INFO("AssetPreviewPanel: Instantiated package '{0}' ({1} subparts)", rootTag, m_CurrentPackage.Parts.size());
         } else {
             const auto& part = m_CurrentPackage.Parts[0];
-            auto vao = !m_PartVAOs.empty() ? m_PartVAOs[0] : nullptr;
             std::string tag = m_CurrentPackage.Name.empty() ? PathToUtf8(m_CurrentAssetPath.stem()) : m_CurrentPackage.Name;
             auto entity = m_Scene->CreateEntity(tag);
             entity.AddComponent<TransformComponent>(spawnPos, part.LocalScale);
-            entity.AddComponent<MeshInstance3D>(
-                vao ? vao : m_FallbackMesh,
+            auto& mc = entity.AddComponent<MeshInstance3D>(
                 PathToUtf8(m_CurrentAssetPath),
                 part.LoadedMesh.SourceData.PatternMode,
                 part.LoadedMesh.SourceData.TileScale,
                 part.LoadedMesh.SourceData.ColorPrimary,
                 part.LoadedMesh.SourceData.ColorSecondary
             );
+            mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
 
             entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, part.LoadedMesh.SourceData.HalfExtent, 0.70f, 0.15f);
             entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
@@ -509,16 +464,6 @@ namespace Kite {
             m_Zoom = 1.0f;
             m_PanOffset = glm::vec3(0.0f);
         }
-        if (!m_SerializerContext) return;
-        std::shared_ptr<VertexArray> vao = m_SerializerContext->SphereMesh;
-        if (type == PreviewMeshType::Cube) vao = m_FallbackMesh;
-        else if (type == PreviewMeshType::Cylinder) vao = m_SerializerContext->CylinderMesh;
-        else if (type == PreviewMeshType::Plane) vao = m_SerializerContext->PlaneMesh;
-        else if (type == PreviewMeshType::Custom && m_CustomMeshVAO) vao = m_CustomMeshVAO;
-
-        if (!m_PartVAOs.empty()) {
-            m_PartVAOs[0] = vao;
-        }
     }
 
     void AssetPreviewPanel::LoadCustomPreviewMesh(const std::filesystem::path& meshPath) {
@@ -526,7 +471,6 @@ namespace Kite {
         m_CustomMeshPath = meshPath;
         KiteLoadedPackage pkg = AssetSerializer::LoadPackage(meshPath);
         if (pkg.Success && !pkg.Parts.empty()) {
-            m_CustomMeshVAO = CreateVertexArrayFromMeshSource(pkg.Parts[0].LoadedMesh.SourceData);
             m_TotalVertices = pkg.Parts[0].LoadedMesh.SourceData.Vertices.size();
             m_TotalTriangles = pkg.Parts[0].LoadedMesh.SourceData.Indices.size() / 3;
             m_SceneNeedsRebuild = true;
@@ -832,28 +776,23 @@ namespace Kite {
                 case PreviewMeshType::Sphere:
                     mc.AssetPath = "builtin://sphere";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
-                    mc.VAO = (m_SerializerContext && m_SerializerContext->SphereMesh) ? m_SerializerContext->SphereMesh : PrimitiveMesh::CreateSphere(64, 96);
                     break;
                 case PreviewMeshType::Cube:
                     mc.AssetPath = "builtin://cube";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
-                    mc.VAO = PrimitiveMesh::CreateCube();
                     break;
                 case PreviewMeshType::Cylinder:
                     mc.AssetPath = "builtin://cylinder";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCylinder();
-                    mc.VAO = PrimitiveMesh::CreateCylinder(32);
                     break;
                 case PreviewMeshType::Plane:
                     mc.AssetPath = "builtin://plane";
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
-                    mc.VAO = PrimitiveMesh::CreatePlane(1, 1);
                     break;
                 case PreviewMeshType::Custom:
                     if (!m_CustomMeshPath.empty()) {
                         mc.AssetPath = PathToUtf8(m_CustomMeshPath);
                         mc.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(PathToUtf8(m_CustomMeshPath));
-                        mc.VAO = m_CustomMeshVAO;
                     }
                     break;
             }
@@ -902,9 +841,7 @@ namespace Kite {
                 if (!m_CurrentAssetPath.empty()) {
                     auto partFullPath = m_CurrentAssetPath.parent_path() / part.RelativePath;
                     pmc.AssetPath = PathToUtf8(partFullPath);
-
                 }
-                pmc.VAO = i < m_PartVAOs.size() ? m_PartVAOs[i] : nullptr;
                 pmc.Source=std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                 pmc.Color1 = part.LoadedMesh.SourceData.ColorPrimary;
                 pmc.Color2 = part.LoadedMesh.SourceData.ColorSecondary;
@@ -1002,8 +939,9 @@ namespace Kite {
             request.ColorTarget = m_RHIViewport->GetColorTexture();
             request.DepthTarget = m_RHIViewport->GetDepthTexture();
             request.ViewTargets = m_RHIViewport->GetTargets();
-        } else if (m_Framebuffer) {
-            request.GLTargetFBO = m_Framebuffer;
+        } else {
+            m_RenderDiagnostic = "Asset preview RHI target unavailable";
+            return;
         }
 
         const auto result=RenderService::Get().RenderView(*m_PreviewScene, request);
@@ -1077,16 +1015,6 @@ namespace Kite {
                     ImGui::Image((ImTextureID)(intptr_t)rhiTexID, ImVec2(availW, viewportH), ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
                 }
             }
-        } else if (Window::HasActiveContext() && m_Framebuffer) {
-            if ((uint32_t)availW != m_ViewportWidth || (uint32_t)viewportH != m_ViewportHeight) {
-                m_ViewportWidth = (uint32_t)availW;
-                m_ViewportHeight = (uint32_t)viewportH;
-                m_Framebuffer=Framebuffer::Create({m_ViewportWidth,m_ViewportHeight,1,false});
-            }
-            RenderPreview(availW, viewportH);
-            u32 texID = m_Framebuffer->GetColorAttachmentRendererID();
-            if(m_DeferredRelease)m_DeferredRelease([owner=m_Framebuffer]{});
-            ImGui::Image((ImTextureID)(intptr_t)texID, ImVec2(availW, viewportH), ImVec2(0, 1), ImVec2(1, 0));
         } else {
             ImGui::Dummy(ImVec2(availW, viewportH));
         }

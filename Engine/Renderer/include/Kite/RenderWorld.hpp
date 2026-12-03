@@ -15,7 +15,6 @@
 #include <unordered_set>
 
 namespace Kite {
-    class VertexArray;
     class Material;
     struct KiteMeshSource;
     namespace RHI {
@@ -106,7 +105,6 @@ namespace Kite {
         UUID MeshSourceUUID = 0;
         std::shared_ptr<const KiteMeshSource> Source;
         std::optional<BuiltinMeshId> BuiltinId;
-        std::shared_ptr<VertexArray> GLMesh;
         std::shared_ptr<RHI::RHIMesh> NativeMesh;
         std::shared_ptr<const RHI::RHIMeshView> NativeView;
         glm::mat4 WorldTransform{ 1.0f };
@@ -351,7 +349,6 @@ namespace Kite {
         std::vector<RenderSkinLODEntry> LODEntries;
         std::shared_ptr<const void> SourceSkinnedMesh;
         std::vector<RenderMaterialData> SubmeshMaterials;
-        std::shared_ptr<VertexArray> GLMesh;
         glm::mat4 WorldTransform{1};
         glm::mat4 PrevWorldTransform{1};
         bool HasMotionHistory = false;

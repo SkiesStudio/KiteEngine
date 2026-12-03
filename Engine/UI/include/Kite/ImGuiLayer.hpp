@@ -26,7 +26,6 @@ namespace Kite {
     }
 
     enum class ImGuiBackendType {
-        OpenGL,
         Direct3D12,
         Vulkan
     };
@@ -35,14 +34,22 @@ namespace Kite {
         switch (api) {
             case GraphicsAPI::Direct3D12: return ImGuiBackendType::Direct3D12;
             case GraphicsAPI::Vulkan:     return ImGuiBackendType::Vulkan;
-            case GraphicsAPI::OpenGL:     return ImGuiBackendType::OpenGL;
-            default:                      return ImGuiBackendType::OpenGL;
+            default:
+#ifdef _WIN32
+                return ImGuiBackendType::Direct3D12;
+#else
+                return ImGuiBackendType::Vulkan;
+#endif
         }
     }
 
     class ImGuiLayer : public ApplicationUIContext {
     public:
-        explicit ImGuiLayer(ImGuiBackendType backend = ImGuiBackendType::OpenGL);
+#ifdef _WIN32
+        explicit ImGuiLayer(ImGuiBackendType backend = ImGuiBackendType::Direct3D12);
+#else
+        explicit ImGuiLayer(ImGuiBackendType backend = ImGuiBackendType::Vulkan);
+#endif
         ~ImGuiLayer() override;
 
         void Init(GLFWwindow* window) override;
@@ -93,11 +100,9 @@ namespace Kite {
         static ::ImFont* s_HeaderFont;
         static ::ImFont* s_CodeFont;
         static ::ImFont* s_SmallFont;
-        void InitOpenGL();
         void InitD3D12();
         void InitVulkan();
 
-        void ShutdownOpenGL();
         void ShutdownD3D12();
         void ShutdownVulkan();
 
@@ -108,7 +113,11 @@ namespace Kite {
         bool PrepareGuiTextures(RHI::RHICommandBuffer* commands = nullptr);
 
     private:
-        ImGuiBackendType m_BackendType = ImGuiBackendType::OpenGL;
+#ifdef _WIN32
+        ImGuiBackendType m_BackendType = ImGuiBackendType::Direct3D12;
+#else
+        ImGuiBackendType m_BackendType = ImGuiBackendType::Vulkan;
+#endif
         bool m_Initialized = false;
         bool m_ContextCreated = false;
         GLFWwindow* m_Window = nullptr;

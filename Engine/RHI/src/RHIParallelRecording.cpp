@@ -8,7 +8,7 @@ namespace Kite::RHI {
 
     RHIParallelRecordingProbeResult ProbeParallelRecording(const RHIDeviceCapabilities& capabilities) {
         RHIParallelRecordingProbeResult result;
-        if (capabilities.ActiveBackend == RHIType::OpenGL || capabilities.ActiveBackend == RHIType::None) {
+        if (capabilities.ActiveBackend == RHIType::None) {
             result.Diagnostic = "native parallel recording is unavailable without a modern RHI backend";
             return result;
         }

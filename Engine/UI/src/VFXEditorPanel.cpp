@@ -9,10 +9,6 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
 #include <Kite/RenderService.hpp>
-#include <Kite/RenderCommand.hpp>
-#include <Kite/Window.hpp>
-#include <Kite/Shader.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -22,7 +18,6 @@
 #include <Kite/VFXHashPRNG.hpp>
 #include <Kite/VFXRoutePolicy.hpp>
 #include <imgui.h>
-#include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -36,30 +31,6 @@
 
 namespace Kite {
 
-    static const char* s_GridVertSrc = R"(
-        #version 450 core
-        layout(location = 0) in vec3 a_Position;
-        layout(location = 1) in vec4 a_Color;
-
-        uniform mat4 u_ViewProjection;
-        out vec4 v_Color;
-
-        void main() {
-            v_Color = a_Color;
-            gl_Position = u_ViewProjection * vec4(a_Position, 1.0);
-        }
-    )";
-
-    static const char* s_GridFragSrc = R"(
-        #version 450 core
-        in vec4 v_Color;
-        layout(location = 0) out vec4 o_Color;
-
-        void main() {
-            o_Color = v_Color;
-        }
-    )";
-
     namespace {
         std::atomic<uint64_t> s_NextVfxCompileSessionId{1ull};
     }
@@ -71,32 +42,12 @@ namespace Kite {
         m_Transport.NotifyExternalReset(m_IsPlaying ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
         const auto path = PathToUtf8(FileSystem::GetAssetDirectory() / "VFX" / "NewEffect.kiteasset");
         strncpy_s(m_FilePath, path.c_str(), sizeof(m_FilePath) - 1);
-
-        if (Window::HasActiveContext()) {
-            FramebufferSpecification spec;
-            spec.Width = m_ViewportWidth;
-            spec.Height = m_ViewportHeight;
-            m_Framebuffer = Framebuffer::Create(spec);
-
-            m_ParticleRenderer = std::make_unique<ParticleRenderer>();
-            InitGridShader();
-        }
     }
 
     VFXStudioPanel::~VFXStudioPanel() {
         m_CompileQueue.CancelSession(m_CompileSessionID);
         m_CompileQueue.Shutdown();
         ShutdownRHI();
-        if (Window::HasActiveContext()) {
-            if (glad_glDeleteVertexArrays && m_GridVAO) {
-                glDeleteVertexArrays(1, &m_GridVAO);
-                m_GridVAO = 0;
-            }
-            if (glad_glDeleteBuffers && m_GridVBO) {
-                glDeleteBuffers(1, &m_GridVBO);
-                m_GridVBO = 0;
-            }
-        }
     }
 
     void VFXStudioPanel::Shutdown() {
@@ -127,44 +78,6 @@ namespace Kite {
             m_RHIViewport->Init(m_ImGuiLayer, m_ViewportWidth, m_ViewportHeight, RHI::RHITextureFormat::RGBA8_UNORM, true);
 
         }
-    }
-
-    void VFXStudioPanel::InitGridShader() {
-        if (!glad_glGenVertexArrays || !glad_glGenBuffers || !glad_glBindVertexArray || !glad_glBindBuffer || !glad_glBufferData) return;
-
-        m_GridShader = std::make_unique<Shader>(s_GridVertSrc, s_GridFragSrc);
-
-        std::vector<float> gridVertices;
-        const int gridLines = 20;
-        const float spacing = 0.5f;
-        const float extent = (gridLines * spacing) * 0.5f;
-
-        for (int i = 0; i <= gridLines; ++i) {
-            float coord = -extent + i * spacing;
-
-            glm::vec4 colorZ = (i == gridLines / 2) ? glm::vec4(0.2f, 0.4f, 0.9f, 0.8f) : glm::vec4(0.25f, 0.28f, 0.35f, 0.4f);
-            gridVertices.insert(gridVertices.end(), { -extent, 0.0f, coord, colorZ.r, colorZ.g, colorZ.b, colorZ.a });
-            gridVertices.insert(gridVertices.end(), {  extent, 0.0f, coord, colorZ.r, colorZ.g, colorZ.b, colorZ.a });
-
-            glm::vec4 colorX = (i == gridLines / 2) ? glm::vec4(0.9f, 0.2f, 0.3f, 0.8f) : glm::vec4(0.25f, 0.28f, 0.35f, 0.4f);
-            gridVertices.insert(gridVertices.end(), { coord, 0.0f, -extent, colorX.r, colorX.g, colorX.b, colorX.a });
-            gridVertices.insert(gridVertices.end(), { coord, 0.0f,  extent, colorX.r, colorX.g, colorX.b, colorX.a });
-        }
-
-        glGenVertexArrays(1, &m_GridVAO);
-        glBindVertexArray(m_GridVAO);
-
-        glGenBuffers(1, &m_GridVBO);
-        glBindBuffer(GL_ARRAY_BUFFER, m_GridVBO);
-        glBufferData(GL_ARRAY_BUFFER, gridVertices.size() * sizeof(float), gridVertices.data(), GL_STATIC_DRAW);
-
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)0);
-
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)(3 * sizeof(float)));
-
-        glBindVertexArray(0);
     }
 
     void VFXStudioPanel::SyncStacksFromDocument() {
@@ -808,23 +721,6 @@ namespace Kite {
         SyncTransportOutputs();
     }
 
-    void VFXStudioPanel::DrawGrid(const glm::mat4& viewProj, float radius) {
-        if (!m_ShowGroundGrid || !m_GridShader || m_GridVAO == 0 || !glad_glBindVertexArray || !glad_glDrawArrays) return;
-
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glDisable(GL_DEPTH_TEST);
-
-        m_GridShader->Bind();
-        m_GridShader->SetMat4("u_ViewProjection", viewProj);
-
-        glBindVertexArray(m_GridVAO);
-        glDrawArrays(GL_LINES, 0, (20 + 1) * 4);
-        glBindVertexArray(0);
-
-        glEnable(GL_DEPTH_TEST);
-    }
-
     void VFXStudioPanel::RenderPreview(float width, float height) {
         if (width <= 0 || height <= 0) return;
         PollGraphCompileResults();
@@ -836,9 +732,6 @@ namespace Kite {
             m_ViewportHeight = reqH;
             if (m_RHIViewport && m_RHIViewport->IsValid()) {
                 m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
-            }
-            if (m_Framebuffer) {
-                m_Framebuffer=Framebuffer::Create({m_ViewportWidth,m_ViewportHeight,1,false});
             }
         }
 
@@ -889,8 +782,6 @@ namespace Kite {
                 renderStack.System = stack.System;
                 renderStack.RibbonBuilder = stack.RibbonBuilder;
                 renderStack.ObservedTeleportCount = stack.ObservedTeleportCount;
-                renderStack.Texture = stack.Texture;
-                renderStack.NormalMap = stack.NormalMap;
                 renderStack.ResolvedRoute = stack.ResolvedRoute;
                 renderStack.GpuPoolKey = stack.GpuPoolKey;
                 renderStack.GpuPoolCapacity = stack.GpuPoolCapacity;
@@ -935,11 +826,8 @@ namespace Kite {
             request.ColorTarget = m_RHIViewport->GetColorTexture();
             request.DepthTarget = m_RHIViewport->GetDepthTexture();
             request.ViewTargets = m_RHIViewport->GetTargets();
-        } else if (m_Framebuffer) {
-            request.GLTargetFBO = m_Framebuffer;
+            RenderService::Get().RenderView(*m_PreviewScene, request);
         }
-
-        RenderService::Get().RenderView(*m_PreviewScene, request);
     }
 
     void VFXStudioPanel::DrawDocumentDialogs() {
@@ -1563,13 +1451,11 @@ namespace Kite {
                 m_TexturePicker.TextureSlot("ParticleAlbedo", currentStack->Resources.TexturePath,
                                             currentStack->Resources.UseTexture, [&](const std::string &path) {
                                                 currentStack->Resources.TexturePath = path;
-                                                currentStack->Texture.reset();
                                             });
                 ImGui::TextUnformatted("Normal Map");
                 m_TexturePicker.TextureSlot("ParticleNormal", currentStack->Resources.NormalMapPath,
                                             currentStack->Resources.UseNormalMap, [&](const std::string &path) {
                                                 currentStack->Resources.NormalMapPath = path;
-                                                currentStack->NormalMap.reset();
                                             });
                 ImGui::Separator();
             }
@@ -1970,15 +1856,6 @@ namespace Kite {
                     }
                     RenderPreview(avail.x, avail.y);
                     rhiTexID = m_RHIViewport->GetImTextureID();
-                } else if (m_Framebuffer) {
-                    uint32_t reqW = (uint32_t)avail.x;
-                    uint32_t reqH = (uint32_t)avail.y;
-                    if (reqW > 0 && reqH > 0 && (reqW != m_ViewportWidth || reqH != m_ViewportHeight)) {
-                        m_ViewportWidth = reqW;
-                        m_ViewportHeight = reqH;
-                        m_Framebuffer=Framebuffer::Create({m_ViewportWidth,m_ViewportHeight,1,false});
-                    }
-                    RenderPreview(avail.x, avail.y);
                 }
 
                 auto* draw = ImGui::GetWindowDrawList();
@@ -1987,10 +1864,6 @@ namespace Kite {
                     glm::vec2 uv0 = m_RHIViewport->GetUV0();
                     glm::vec2 uv1 = m_RHIViewport->GetUV1();
                     draw->AddImage((ImTextureID)(intptr_t)rhiTexID, origin, end, ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
-                } else if (m_Framebuffer && m_Framebuffer->GetColorAttachmentRendererID() != 0) {
-                    ImTextureID texID = (ImTextureID)(intptr_t)m_Framebuffer->GetColorAttachmentRendererID();
-                    if(m_DeferredRelease)m_DeferredRelease([owner=m_Framebuffer]{});
-                    draw->AddImage(texID, origin, end, ImVec2(0, 1), ImVec2(1, 0));
                 } else {
                     ImVec2 p0 = ImGui::GetCursorScreenPos();
                     ImVec2 p1 = ImVec2(p0.x + avail.x, p0.y + avail.y);

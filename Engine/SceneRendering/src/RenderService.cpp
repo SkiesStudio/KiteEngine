@@ -8,11 +8,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RHIObjectPicker.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/Window.hpp>
 #include <Kite/MeshResourceResolver.hpp>
-#include <Kite/ImageTextureCache.hpp>
-#include <Kite/ImageSource.hpp>
-#include <GLFW/glfw3.h>
 #include <cmath>
 #include <string_view>
 
@@ -68,10 +64,8 @@ namespace Kite {
         }
         if (!canStart) { SetState(RenderServiceState::Failed); return false; }
         auto& device = RHI::RHIDevice::Get();
-        void* context = Window::HasActiveContext() ? glfwGetCurrentContext() : nullptr;
         if (initialized && owner == std::this_thread::get_id() &&
-            ((m_RHIRenderer && m_Epoch == device.GetEpoch() && device.CanCreateResources()) ||
-             (m_GLRenderer && m_GLContext == context && context))) return true;
+            m_RHIRenderer && m_Epoch == device.GetEpoch() && device.CanCreateResources()) return true;
         if (owner != std::thread::id{} && owner != std::this_thread::get_id()) {
             KITE_CORE_ERROR("RenderService::Init rejected on a non-owner thread");
             return false;
@@ -95,10 +89,6 @@ namespace Kite {
             m_RHIRenderer = std::move(candidate); m_Epoch = device.GetEpoch();
             std::weak_ptr<int> alive = m_Lifetime;
             device.GetResources().BeforeDeviceClose([this, alive] { if (alive.lock()) Shutdown(); });
-        } else if (context) {
-            auto candidate = std::make_unique<SceneRenderer>();
-            if (!candidate->IsReady()) return failInitialization();
-            m_GLRenderer = std::move(candidate); m_GLContext = context;
         } else return failInitialization();
         m_Initialized.store(true, std::memory_order_release); SetState(RenderServiceState::Running); return true;
     }
@@ -114,13 +104,11 @@ namespace Kite {
         }
         if (m_Initialized.load(std::memory_order_acquire)) SetState(RenderServiceState::Draining);
         if (m_RHIRenderer) RuntimeRenderTargetRegistry::Get().ReleaseAllNative();
-        if (m_GLRenderer) RuntimeRenderTargetRegistry::Get().ReleaseAllGL();
-        m_DefaultMainTargets.reset(); m_GLMeshes.clear(); m_ResolvedGLMaterials.clear(); m_NativeSourceMeshes.clear();
-        m_RHIRenderer.reset(); m_GLRenderer.reset();
+        m_DefaultMainTargets.reset(); m_NativeSourceMeshes.clear();
+        m_RHIRenderer.reset();
         m_LastRenderResult = {};
         m_LastBudgetReport = {};
-        m_GLDiagnostics = {};
-        m_Initialized.store(false, std::memory_order_release); m_Epoch = 0; m_GLContext = nullptr;
+        m_Initialized.store(false, std::memory_order_release); m_Epoch = 0;
         {
             std::lock_guard lock(m_OwnerMutex);
             m_Owner = {};
@@ -192,7 +180,6 @@ namespace Kite {
 
         if (!report.OwnerBound) report.OwnerDiagnostic = "RenderService has no bound owner thread";
         else if (!report.OwnershipAligned) report.OwnerDiagnostic = "RenderService and RHI resource ownership are not aligned";
-        else if (report.Backend == RHI::RHIType::OpenGL) report.OwnerDiagnostic = "OpenGL remains synchronous until context transfer is proven";
         else if (!report.NativeReady) report.OwnerDiagnostic = "Native RHI device is not ready";
         else if (report.RHIState.State == RHI::RHIDeviceState::Lost) report.OwnerDiagnostic = "Native RHI device is lost";
         else if (report.RHIState.State == RHI::RHIDeviceState::SurfaceRebuildRequired) report.OwnerDiagnostic = "Native RHI surface rebuild is required";
@@ -238,8 +225,6 @@ namespace Kite {
             caps.SupportsLocalLightShadows=m_RHIRenderer->GetLocalShadows().IsSupported();
             return caps;
         }
-        if (m_GLRenderer && Window::HasActiveContext() && m_GLContext == glfwGetCurrentContext())
-            return QueryRendererCapabilities(RendererBackendType::OpenGL_Compatibility);
         return QueryRendererCapabilities(RendererBackendType::None);
     }
     RenderResult RenderService::RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
@@ -298,19 +283,9 @@ namespace Kite {
                 }
             }
         }
-        if (m_GLRenderer) {
-            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
-            for (size_t i = 0; i < readMeshes.size(); ++i) {
-                if (!readMeshes[i].GLMesh) {
-                    if (const auto found = m_GLMeshes.find(meshKey(readMeshes[i])); found != m_GLMeshes.end()) {
-                        ensureMutablePrepared().Meshes[i].GLMesh = found->second;
-                    }
-                }
-            }
-        }
         {
             const RenderWorld& checkWorld = localPrepared ? *localPrepared : sourceWorld;
-            if (RenderWorldNeedsResourceResolution(checkWorld, m_RHIRenderer != nullptr, m_GLRenderer != nullptr)) {
+            if (RenderWorldNeedsResourceResolution(checkWorld, m_RHIRenderer != nullptr)) {
                 auto& dst = ensureMutablePrepared();
                 if (!ResolveRenderWorldResources(dst)) return fail(dst.ErrorMessage);
             }
@@ -320,96 +295,6 @@ namespace Kite {
             for (const auto& mesh : readMeshes) if (mesh.Source && mesh.NativeMesh) {
                 if (m_NativeSourceMeshes.size() >= 256) m_NativeSourceMeshes.clear();
                 m_NativeSourceMeshes[meshKey(mesh)] = mesh.NativeMesh;
-            }
-        }
-        if (m_GLRenderer) {
-            auto glMaterialMissingLoadedMap = [](const Material& m) {
-                return (m.IsAlbedoMapEnabled() && !m.GetAlbedoMap() && !m.GetAlbedoPath().empty()) ||
-                       (m.IsNormalMapEnabled() && !m.GetNormalMap() && !m.GetNormalPath().empty()) ||
-                       (m.IsRoughnessMapEnabled() && !m.GetRoughnessMap() && !m.GetRoughnessPath().empty()) ||
-                       (m.IsMetallicMapEnabled() && !m.GetMetallicMap() && !m.GetMetallicPath().empty()) ||
-                       (m.IsORMMapEnabled() && !m.GetORMMap() && !m.GetORMPath().empty());
-            };
-            auto computeGLMatKey = [](const Material& m) {
-                uint64_t h = 14695981039346656037ull;
-                auto mix = [&](const auto& val) {
-                    const auto* b = reinterpret_cast<const uint8_t*>(&val);
-                    for (size_t i = 0; i < sizeof(val); ++i) { h ^= b[i]; h *= 1099511628211ull; }
-                };
-                auto mixStr = [&](const std::string& s) {
-                    const size_t n = s.size(); mix(n);
-                    for (unsigned char c : s) mix(c);
-                };
-                mix(FileSystem::GetSourceGeneration());
-                mix(m.GetHandle());
-                mix(m.GetAlbedoColor()); mix(m.GetRoughness()); mix(m.GetMetallic()); mix(m.GetAO());
-                mix(m.GetNormalStrength()); mix(m.GetEmissionColor()); mix(m.GetEmissionIntensity());
-                mix(m.GetUVScale()); mix(m.GetUVOffset());
-                mix(m.GetSurfaceType()); mix(m.GetCullMode()); mix(m.GetAlphaCutoff()); mix(m.GetDepthWrite());
-                mix(m.GetTextureMode()); mix(m.GetRenderQueue());
-                mix(m.IsAlbedoMapEnabled()); mixStr(m.GetAlbedoPath());
-                mix(m.IsNormalMapEnabled()); mixStr(m.GetNormalPath());
-                mix(m.IsRoughnessMapEnabled()); mixStr(m.GetRoughnessPath());
-                mix(m.IsMetallicMapEnabled()); mixStr(m.GetMetallicPath());
-                mix(m.IsORMMapEnabled()); mixStr(m.GetORMPath());
-                return h ? h : 1ull;
-            };
-            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
-            for (size_t i = 0; i < readMeshes.size(); ++i) {
-                const auto& mesh = readMeshes[i];
-                if (!mesh.MeshURI.empty() && mesh.GLMesh) {
-                    if (m_GLMeshes.size() >= 256) m_GLMeshes.clear();
-                    m_GLMeshes[meshKey(mesh)] = mesh.GLMesh;
-                }
-                auto hasRuntimeTargetMap = [](const Material& m) {
-                    return RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetAlbedoPath()) ||
-                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetNormalPath()) ||
-                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetRoughnessPath()) ||
-                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetMetallicPath()) ||
-                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetORMPath());
-                };
-                if (mesh.Material.MaterialAsset && (glMaterialMissingLoadedMap(*mesh.Material.MaterialAsset) || hasRuntimeTargetMap(*mesh.Material.MaterialAsset))) {
-                    const bool usesRT = hasRuntimeTargetMap(*mesh.Material.MaterialAsset);
-                    const uint64_t key = computeGLMatKey(*mesh.Material.MaterialAsset);
-                    auto it = usesRT ? m_ResolvedGLMaterials.end() : m_ResolvedGLMaterials.find(key);
-                    if (it == m_ResolvedGLMaterials.end() || !it->second.Resolved) {
-                        auto material = std::make_shared<Material>(*mesh.Material.MaterialAsset);
-                        auto load = [&](const std::string& path, bool srgb) {
-                            if (RuntimeRenderTargetRegistry::IsRuntimeTargetPath(path)) {
-                                const std::string rtId = RuntimeRenderTargetRegistry::NormalizeTargetId(path);
-                                if (!overrides.SkipTargetTextureId.empty() && rtId == overrides.SkipTargetTextureId) {
-                                    return Texture2D::GetWhiteTexture();
-                                }
-                                u32 rtW = 0, rtH = 0;
-                                const u32 rtGLId = RuntimeRenderTargetRegistry::Get().FindGLColorRendererID(rtId, &rtW, &rtH);
-                                return (rtGLId != 0 && rtW > 0 && rtH > 0)
-                                    ? Texture2D::CreateFromRendererID(rtGLId, rtW, rtH)
-                                    : Texture2D::GetWhiteTexture();
-                            }
-                            TextureSpecification specification; specification.sRGB = srgb; specification.FlipVertically = false;
-                            return ImageTextureCache::GetGL(LoadImageSource(path, {}), specification);
-                        };
-                        if (material->IsAlbedoMapEnabled() && (!material->GetAlbedoMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetAlbedoPath())) && !material->GetAlbedoPath().empty())
-                            material->SetAlbedoTexture(load(material->GetAlbedoPath(), true), material->GetAlbedoPath());
-                        if (material->IsNormalMapEnabled() && (!material->GetNormalMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetNormalPath())) && !material->GetNormalPath().empty())
-                            material->SetNormalTexture(load(material->GetNormalPath(), false), material->GetNormalPath());
-                        if (material->IsRoughnessMapEnabled() && (!material->GetRoughnessMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetRoughnessPath())) && !material->GetRoughnessPath().empty())
-                            material->SetRoughnessTexture(load(material->GetRoughnessPath(), false), material->GetRoughnessPath());
-                        if (material->IsMetallicMapEnabled() && (!material->GetMetallicMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetMetallicPath())) && !material->GetMetallicPath().empty())
-                            material->SetMetallicTexture(load(material->GetMetallicPath(), false), material->GetMetallicPath());
-                        if (material->IsORMMapEnabled() && (!material->GetORMMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetORMPath())) && !material->GetORMPath().empty())
-                            material->SetORMTexture(load(material->GetORMPath(), false), material->GetORMPath());
-                        if (usesRT) {
-                            ensureMutablePrepared().Meshes[i].Material.MaterialAsset = std::move(material);
-                        } else {
-                            if (m_ResolvedGLMaterials.size() >= 1024) m_ResolvedGLMaterials.clear();
-                            it = m_ResolvedGLMaterials.insert_or_assign(key, ResolvedGLMaterialEntry{std::move(material)}).first;
-                            ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
-                        }
-                    } else {
-                        ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
-                    }
-                }
             }
         }
         const RenderWorld& prepared = localPrepared ? *localPrepared : sourceWorld;
@@ -565,106 +450,7 @@ namespace Kite {
             }
             return finish(std::move(result));
         }
-        if (request.GLTargetFBO && (request.GLTargetFBO->GetSpecification().Width != request.Width || request.GLTargetFBO->GetSpecification().Height != request.Height))
-            return finish(fail("GL view target extent does not match request"));
-        const auto glPolicy = RenderBackendPolicy::FromBackend(RendererBackendType::OpenGL_Compatibility);
-        const auto resolvedGL = glPolicy.ResolveSettings(request.Settings);
-        ViewRoutePolicyInput glRouteInput{};
-        glRouteInput.ViewKind = request.Kind;
-        glRouteInput.EffectiveMSAASamples = std::max<uint8_t>(1u, resolvedGL.MSAASamples);
-        glRouteInput.HasDepth = true;
-        glRouteInput.HasSkeletalMeshes = !prepared.Skins.empty();
-        glRouteInput.RequestClusteredLighting = request.Settings.EnableClusteredLighting;
-        glRouteInput.RequestBindlessMaterials = request.Settings.EnableBindlessMaterials;
-        glRouteInput.RequestRayTracing = request.Settings.EnableRayTracing;
-        const auto glRouteDecision = ResolveEffectiveViewRoute(glPolicy, request.Settings, glRouteInput);
-        m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &glPolicy);
-        m_GLRenderer->SetViewportSize(request.Width, request.Height);
-        m_GLRenderer->RenderWorldView(prepared, request.Camera, request.GLTargetFBO, request.PhysicsScene, nullptr, request.Settings, &overrides);
-        uint32_t glSkinDraws = 0;
-        size_t glMaxSkinBones = 0;
-        for (const auto& skin : prepared.Skins) {
-            if (skin.Visible && skin.GLMesh) {
-                ++glSkinDraws;
-            }
-            glMaxSkinBones = std::max(glMaxSkinBones, std::max(skin.BoneMatrices.size(), skin.CurrPalette.size()));
-        }
-        result.Success = true;
-        result.DrawCallCount = static_cast<uint32_t>(prepared.Meshes.size()) + glSkinDraws;
-        result.RenderedEntityCount = result.DrawCallCount;
-        result.ResolvedSettings = resolvedGL;
-        result.EffectiveRoute = makeRouteReport(glRouteDecision);
-        // GL executes on the current context; an NRI completion token has no meaning here.
-        bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;
-        collectMeshFeatures(customShader, usesMaterialGraph, refraction, subsurface, absorption);
-        result.Fallbacks = glPolicy.CollectFallbacks(request.Settings);
-        for (const auto& md : glPolicy.CollectMaterialFeatureDiagnostics(resolvedGL, customShader, refraction, subsurface, absorption)) {
-            appendUnique(result.Fallbacks, md);
-        }
-        if (usesMaterialGraph) {
-            appendUnique(result.Fallbacks, "OpenGL Compatibility: MaterialGraph requires Direct3D 12 or Vulkan (MG_OPENGL_UNSUPPORTED); built-in fallback used.");
-        }
-        std::string glSkinClampDiag = m_GLRenderer->GetLastSkinningDiagnostic();
-        if (glSkinClampDiag.empty() && glMaxSkinBones > SkinningPipeline::MAX_BONES) {
-            glSkinClampDiag = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
-                std::to_string(glMaxSkinBones) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
-                " joints; use D3D12 or Vulkan for up to 1024 joints.";
-        }
-        if (!glSkinClampDiag.empty()) {
-            appendUnique(result.Fallbacks, glSkinClampDiag);
-        }
-        result.UsedFallback = !result.Fallbacks.empty();
-        if (request.Settings.EnableFXAA || request.Settings.EnableToneMapping || request.Settings.MSAASamples > 1 ||
-            request.Settings.EnableVolumetricFog || request.Settings.EnableDDGI ||
-            request.Settings.EnableGTAO || request.Settings.EnableContactShadows ||
-            request.Settings.EnableSSR || request.Settings.EnablePlanarReflections ||
-            request.Settings.EnableBloom || request.Settings.EnableAutoExposure ||
-            request.Settings.EnableTAA || request.Settings.EnableSubsurfaceScattering ||
-            customShader || refraction || subsurface || absorption) {
-            result.ErrorMessage = GetActiveCapabilities().AdvancedFeatureDiagnostic;
-        }
-        if (!glSkinClampDiag.empty()) {
-            if (!result.ErrorMessage.empty()) result.ErrorMessage += " ";
-            result.ErrorMessage += glSkinClampDiag;
-        }
-        if (request.Settings.EnableVolumetricFog) {
-            if (!result.ErrorMessage.empty()) result.ErrorMessage += " ";
-            result.ErrorMessage += "VOLUMETRIC_FOG_UNSUPPORTED: OpenGL compatibility omits 3D froxel volumetric fog; use D3D12 or Vulkan.";
-        }
-        if (request.Settings.EnableDDGI) {
-            if (!result.ErrorMessage.empty()) result.ErrorMessage += " ";
-            result.ErrorMessage += "DDGI_UNSUPPORTED: OpenGL compatibility uses ambient/environment diffuse lighting.";
-        }
-        if(request.Settings.EnableShadows&&(
-            std::any_of(prepared.PointLights.begin(),prepared.PointLights.end(),[](const auto& light){return light.Shadows.CastShadows&&light.Intensity>0;})||
-            std::any_of(prepared.SpotLights.begin(),prepared.SpotLights.end(),[](const auto& light){return light.Shadows.CastShadows&&light.Intensity>0;}))) {
-            const std::string localDiag = "LOCAL_SHADOW_UNSUPPORTED: OpenGL compatibility lights Point/Spot without shadows; use D3D12 or Vulkan for local shadows.";
-            appendUnique(result.Fallbacks, localDiag);
-            if(!result.ErrorMessage.empty())result.ErrorMessage+=" ";
-            result.ErrorMessage += localDiag;
-        }
-        result.UsedFallback = !result.Fallbacks.empty();
-        m_GLDiagnostics.BeginFrame(++m_GLFrameIndex, 0);
-        m_GLDiagnostics.BeginPass("CompatibilityForward");
-        m_GLDiagnostics.EndPass(result.UsedFallback ? DiagnosticStatus::Fallback : DiagnosticStatus::Success,
-                                0.0, 0.0, DiagnosticValidity::Unavailable, result.DrawCallCount, 0u, result.ErrorMessage);
-        for (const auto& f : result.Fallbacks) m_GLDiagnostics.AddFallback(f);
-        {
-            const auto summary = prepared.SummarizeSkinningRouting();
-            RenderSkinningRTDiagnostic rtDiag{};
-            rtDiag.TotalVisibleSkins = summary.TotalVisibleSkins;
-            rtDiag.VertexShaderSkinnedCount = summary.VertexShaderSkinnedCount;
-            rtDiag.ComputePreDeformedCount = summary.ComputePreDeformedCount;
-            rtDiag.DeferredRTOmittedCount = summary.DeferredRTOmittedCount;
-            rtDiag.SkinnedDrawCount = glSkinDraws;
-            rtDiag.OmissionReason = summary.OmissionReason;
-            rtDiag.DDGICapturePolicy = "DDGI_UNSUPPORTED: OpenGL compatibility uses ambient/environment diffuse lighting.";
-            m_GLDiagnostics.SetSkinningRTDiagnostic(std::move(rtDiag));
-        }
-        m_GLDiagnostics.SetFrameGPUTime(0.0, DiagnosticValidity::Unavailable);
-        m_GLDiagnostics.SetEffectiveRoute(result.EffectiveRoute);
-        m_GLDiagnostics.SetCounters(result.DrawCallCount, 0u);
-        return finish(std::move(result));
+        return finish(fail("Native RHI renderer is unavailable"));
     }
     RenderResult RenderService::RenderView(const RenderWorld& world, const ViewRequest& request) {
         return RenderViewInternal(&world, nullptr, request);
@@ -720,15 +506,14 @@ namespace Kite {
 
     RenderFrameDiagnostics RenderService::GetLastFrameDiagnostics() const {
         if (!m_LastRenderResult.Success) return {};
-        return m_RHIRenderer ? m_RHIRenderer->GetDiagnostics().GetFrame() : m_GLDiagnostics.GetFrame();
+        return m_RHIRenderer ? m_RHIRenderer->GetDiagnostics().GetFrame() : RenderFrameDiagnostics{};
     }
 
-    void RenderService::SetViewportSize(uint32_t width, uint32_t height) {
-        if (m_GLRenderer) m_GLRenderer->SetViewportSize(width, height);
+    void RenderService::SetViewportSize(uint32_t, uint32_t) {
     }
 
     uint32_t RenderService::GetPhysicsDebugLineCount() const {
-        return m_GLRenderer ? m_GLRenderer->GetPhysicsDebugLineCount() : 0;
+        return 0;
     }
 
     bool RenderService::CanPickEntity() const {

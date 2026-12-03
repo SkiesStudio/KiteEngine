@@ -14,7 +14,6 @@
 
 namespace Kite {
     class PhysicsScene;
-    class Framebuffer;
 
     enum class RenderViewKind : uint8_t {
         Main = 0,
@@ -82,9 +81,6 @@ namespace Kite {
         std::shared_ptr<RHI::RHIViewTargets> ViewTargets;
         RHI::RHITexture* ColorTarget = nullptr;
         RHI::RHITexture* DepthTarget = nullptr;
-
-        // OpenGL target destination (for GL compatibility mode):
-        std::shared_ptr<Framebuffer> GLTargetFBO;
 
         // Optional physics debug scene and editor/tool wireframe lines:
         PhysicsScene* PhysicsScene = nullptr;

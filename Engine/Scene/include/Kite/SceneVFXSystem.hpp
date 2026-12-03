@@ -26,7 +26,6 @@
 namespace Kite {
 
     class PhysicsScene;
-    class Texture2D;
     struct VFXComponent;
     struct CharacterVFXComponent;
 
@@ -55,8 +54,6 @@ namespace Kite {
         std::shared_ptr<ParticleSystem> System;
         VFXRibbonBuilder RibbonBuilder;
         uint64_t ObservedTeleportCount = 0;
-        std::shared_ptr<Texture2D> Texture;
-        std::shared_ptr<Texture2D> NormalMap;
 
         VFXExecutionRoute ResolvedRoute = VFXExecutionRoute::CPU;
         bool RouteFallbackUsed = false;

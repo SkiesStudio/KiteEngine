@@ -1,7 +1,7 @@
 #pragma once
 #include <KiteSpline/Curve3D.hpp>
 #include <Kite/Types.hpp>
-#include <Kite/VertexArray.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <memory>
 #include <vector>
@@ -33,7 +33,7 @@ namespace Kite::Spline {
         BodyID RuntimeBodyID;
 
         // Render Mesh Cache
-        std::shared_ptr<VertexArray> TrackVAO = nullptr;
+        std::shared_ptr<RHI::RHIMesh> TrackMesh = nullptr;
         u32 VertexCount = 0;
         u32 TriangleCount = 0;
         bool Dirty = true;

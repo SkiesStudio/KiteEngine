@@ -2,9 +2,6 @@
 #include <Kite/Types.hpp>
 #include <Kite/GuiTextureLease.hpp>
 #include <Kite/AssetSerializer.hpp>
-#include <Kite/Shader.hpp>
-#include <Kite/Texture2D.hpp>
-#include <Kite/VertexArray.hpp>
 #include <glm/glm.hpp>
 #include <filesystem>
 #include <unordered_map>
@@ -15,7 +12,6 @@
 namespace Kite {
 
     class ImGuiLayer;
-    class Framebuffer;
     namespace RHI { class RHITexture; }
 
     struct AssetCachedMeta {
@@ -68,9 +64,7 @@ namespace Kite {
 
     private:
         void RetireTextures(std::vector<uint64_t> handles,
-                            std::vector<std::shared_ptr<RHI::RHITexture>> textures,
-                            std::vector<std::shared_ptr<Texture2D>> loaded,
-                            std::vector<u32> generated);
+                            std::vector<std::shared_ptr<RHI::RHITexture>> textures);
         bool RenderThumbnail(const std::filesystem::path& path, uint64_t& outTexHandle, AssetCachedMeta& outMeta);
         uint64_t GetRevision(const std::filesystem::path& path) const;
 
@@ -80,17 +74,13 @@ namespace Kite {
         GuiTextureRegistrar m_TextureRegistrar;
         GuiDeferredReleaser m_DeferredRelease;
         std::unordered_map<std::string, GuiTextureLease> m_GuiThumbnails;
-        std::shared_ptr<VertexArray> m_PreviewSphereMesh;
 
         std::unordered_map<std::string, uint64_t> m_ThumbnailCache;
         std::unordered_map<std::string, glm::vec2> m_ThumbnailDimensions;
         std::unordered_map<std::string, std::shared_ptr<RHI::RHITexture>> m_RHIThumbnails;
         std::unordered_map<std::string, AssetCachedMeta> m_MetaCache;
-        std::unordered_map<std::string, std::shared_ptr<Texture2D>> m_LoadedTextures;
         std::unordered_map<std::string, uint64_t> m_AssetRevisions;
         std::unordered_map<std::string, std::vector<std::filesystem::path>> m_SourceDependencies;
-        std::vector<u32> m_GeneratedTextures;
-        std::unordered_map<std::string, std::shared_ptr<Framebuffer>> m_GLThumbnails;
         static constexpr size_t MaxCacheEntries = 256;
         std::vector<std::filesystem::path> m_PendingQueue;
 

@@ -16,7 +16,6 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/ScriptRegistry.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AnimationSceneBinding.hpp>
@@ -26,7 +25,6 @@
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
@@ -35,7 +33,6 @@
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/MeshResourceResolver.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderService.hpp>
@@ -670,7 +667,7 @@ namespace Kite {
                         if (ext == ".kitemesh" || ext == ".kite") {
                             auto loaded = AssetSerializer::LoadMesh(p);
                             if (loaded.Success) {
-                                mc.VAO = CreateVertexArrayFromMeshSource(loaded.SourceData);
+                                mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
                                 mc.PatternMode = loaded.SourceData.PatternMode;
                                 mc.TileScale = loaded.SourceData.TileScale;
                                 mc.Color1 = loaded.SourceData.ColorPrimary;
@@ -683,15 +680,12 @@ namespace Kite {
                             }
                             auto loaded = AssetSerializer::LoadMesh(kitePath);
                             if (loaded.Success) {
-                                mc.VAO = CreateVertexArrayFromMeshSource(loaded.SourceData);
+                                mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
                                 mc.PatternMode = loaded.SourceData.PatternMode;
                                 mc.TileScale = loaded.SourceData.TileScale;
                                 mc.Color1 = loaded.SourceData.ColorPrimary;
                                 mc.Color2 = loaded.SourceData.ColorSecondary;
                                 mc.AssetPath = kitePath.string();
-                            } else {
-                                auto loadedVao = PrimitiveMesh::LoadOBJ(p.string());
-                                if (loadedVao) mc.VAO = loadedVao;
                             }
                         }
                         KITE_INFO("Assigned 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
@@ -792,12 +786,12 @@ namespace Kite {
                         float tileScale = 8.0f;
                         glm::vec4 color1(0.85f, 0.88f, 0.92f, 1.0f);
                         glm::vec4 color2(0.65f, 0.70f, 0.76f, 1.0f);
-                        std::shared_ptr<VertexArray> loadedVao;
+                        std::shared_ptr<KiteMeshSource> loadedSource;
 
                         if (ext == ".kitemesh" || ext == ".kite") {
                             auto loaded = AssetSerializer::LoadMesh(p);
                             if (loaded.Success) {
-                                loadedVao = CreateVertexArrayFromMeshSource(loaded.SourceData);
+                                loadedSource = std::make_shared<KiteMeshSource>(loaded.SourceData);
                                 patternMode = loaded.SourceData.PatternMode;
                                 tileScale = loaded.SourceData.TileScale;
                                 color1 = loaded.SourceData.ColorPrimary;
@@ -810,22 +804,20 @@ namespace Kite {
                             }
                             auto loaded = AssetSerializer::LoadMesh(kitePath);
                             if (loaded.Success) {
-                                loadedVao = CreateVertexArrayFromMeshSource(loaded.SourceData);
+                                loadedSource = std::make_shared<KiteMeshSource>(loaded.SourceData);
                                 patternMode = loaded.SourceData.PatternMode;
                                 tileScale = loaded.SourceData.TileScale;
                                 color1 = loaded.SourceData.ColorPrimary;
                                 color2 = loaded.SourceData.ColorSecondary;
                                 p = kitePath;
-                            } else {
-                                loadedVao = PrimitiveMesh::LoadOBJ(p.string());
                             }
                         }
 
-                        if (!loadedVao) loadedVao = m_CubeMesh;
-                        entity.AddComponent<MeshInstance3D>(
-                            loadedVao, p.string(), patternMode, tileScale,
+                        auto& mc = entity.AddComponent<MeshInstance3D>(
+                            p.string(), patternMode, tileScale,
                             color1, color2
                         );
+                        mc.Source = std::move(loadedSource);
                         KITE_INFO("Added MeshInstance3D with 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
                     }
                 }
@@ -1743,8 +1735,6 @@ namespace Kite {
             if (dlc.CastShadows && !resolvedView.EnableShadows) {
                 ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
                     "Viewport Render FX currently has Real-Time Shadows disabled.");
-            } else if (dlc.CastShadows && backendPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextDisabled("OpenGL Compatibility: Cascaded sun shadows active (local point/spot shadows omitted).");
             }
 
             if (dlc.CastShadows) {
@@ -1858,9 +1848,6 @@ namespace Kite {
                 dlc.Gamma = std::isfinite(dlc.Gamma) ? std::clamp(dlc.Gamma, 1.0f, 3.0f) : 2.2f;
             }
             tooltip("Display transfer gamma exponent (standard sRGB approximation: 2.2).");
-            if (backendPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextDisabled("OpenGL Compatibility: Tone mapping passes use standard LDR output.");
-            }
 
             ImGui::TextDisabled("Quick Looks:");
             ImGui::SameLine();
@@ -2043,9 +2030,7 @@ namespace Kite {
         auto drawLocalShadows = [&](LocalShadowSettings& s) {
             ImGui::Checkbox("Cast Shadows", &s.CastShadows);
             inspectTooltip("Enable real-time local shadow map atlas allocation on D3D12/Vulkan.");
-            if (lightPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextDisabled("Local shadows require D3D12 or Vulkan.");
-            } else if (s.CastShadows && !resolvedViewSettings.EnableShadows) {
+            if (s.CastShadows && !resolvedViewSettings.EnableShadows) {
                 ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
                     "Viewport Render FX currently has Real-Time Shadows disabled.");
             } else if (s.CastShadows) {
@@ -2174,19 +2159,12 @@ namespace Kite {
                 EditorWidgets::EndPropertyGrid();
             }
             ImGui::TextColored(EditorTheme::TextMuted, "Shadow Policy: Unshadowed Analytic LTC");
-            if (lightPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextColored(EditorTheme::WarningAmber,
-                    "OpenGL Compatibility: Area lights (LTC) execute on D3D12 or Vulkan.");
-            }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
         // Planar Reflection Component (M15-U5-46)
         DrawComponent<PlanarReflectionComponent>("Planar Reflection", entity, [&](PlanarReflectionComponent& prc) {
             ImGui::Checkbox("Enabled", &prc.Enabled);
-            if (lightPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
-                    "OpenGL Compatibility: Planar reflections require D3D12 or Vulkan.");
-            } else if (resolvedViewSettings.MSAASamples > 1) {
+            if (resolvedViewSettings.MSAASamples > 1) {
                 ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
                     "Single-sample pass: Planar reflection resolve is disabled while viewport MSAA > 1x.");
             } else if (!resolvedViewSettings.EnablePlanarReflections) {
@@ -2285,10 +2263,7 @@ namespace Kite {
             ImGui::Checkbox("Enabled", &rpc.Enabled);
             inspectTooltip("Enables this reflection probe for local IBL specular and diffuse fallback.");
 
-            if (lightPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
-                    "OpenGL Compatibility: Local reflection probes and dynamic probe captures execute on D3D12 or Vulkan.");
-            } else if (rpc.DynamicCapture && !rpc.CubemapPath.empty()) {
+            if (rpc.DynamicCapture && !rpc.CubemapPath.empty()) {
                 ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
                     "Static CubemapPath is assigned: Dynamic Capture stays idle until CubemapPath is cleared.");
             }
@@ -4651,10 +4626,10 @@ namespace Kite {
                 }
                 if (entity.HasComponent<MeshInstance3D>()) {
                     auto& mc = entity.GetComponent<MeshInstance3D>();
-                    if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
-                    else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
-                    else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
-                    else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
+                    if (mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
+                    else if (mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
+                    else if (mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
+                    else if (mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
                 }
                 entity.AddComponent<CollisionShape3D>(shape, halfExtent);
             }
@@ -4678,10 +4653,10 @@ namespace Kite {
                     glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
                     if (entity.HasComponent<MeshInstance3D>()) {
                         auto& mc = entity.GetComponent<MeshInstance3D>();
-                        if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
-                        else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
-                        else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
-                        else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
+                        if (mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
+                        else if (mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
+                        else if (mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
+                        else if (mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
                     }
                     entity.AddComponent<CollisionShape3D>(shape, halfExtent);
                 }

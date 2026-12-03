@@ -42,28 +42,22 @@ namespace Kite {
                 req.TransformsCurrent = params.TransformsCurrent;
                 req.DeltaTime = params.DeltaTime;
 
-                if (isNative) {
-                    const auto nativeTargets = rtRegistry.AcquireNative(
-                        rtView.TargetTextureId, rtView.TargetTextureWidth, rtView.TargetTextureHeight);
-                    if (!nativeTargets.Color || !nativeTargets.Color->IsValid()) {
-                        RenderResult err;
-                        err.Success = false;
-                        err.ErrorMessage = "Failed to acquire native render target: " + rtView.TargetTextureId;
-                        return err;
-                    }
-                    req.ColorTarget = nativeTargets.Color.get();
-                    req.DepthTarget = nativeTargets.Depth.get();
-                } else {
-                    const auto glFBO = rtRegistry.AcquireGL(
-                        rtView.TargetTextureId, rtView.TargetTextureWidth, rtView.TargetTextureHeight);
-                    if (!glFBO) {
-                        RenderResult err;
-                        err.Success = false;
-                        err.ErrorMessage = "Failed to acquire GL render target: " + rtView.TargetTextureId;
-                        return err;
-                    }
-                    req.GLTargetFBO = glFBO;
+                if (!isNative) {
+                    RenderResult err;
+                    err.Success = false;
+                    err.ErrorMessage = "Native RHI device is not ready for render target: " + rtView.TargetTextureId;
+                    return err;
                 }
+                const auto nativeTargets = rtRegistry.AcquireNative(
+                    rtView.TargetTextureId, rtView.TargetTextureWidth, rtView.TargetTextureHeight);
+                if (!nativeTargets.Color || !nativeTargets.Color->IsValid()) {
+                    RenderResult err;
+                    err.Success = false;
+                    err.ErrorMessage = "Failed to acquire native render target: " + rtView.TargetTextureId;
+                    return err;
+                }
+                req.ColorTarget = nativeTargets.Color.get();
+                req.DepthTarget = nativeTargets.Depth.get();
 
                 const RenderResult rtRes = renderService.RenderView(scene, req);
                 if (!rtRes.Success) {
@@ -90,7 +84,6 @@ namespace Kite {
         mainReq.ViewTargets = params.MainViewTargets;
         mainReq.ColorTarget = params.MainColorTarget;
         mainReq.DepthTarget = params.MainDepthTarget;
-        mainReq.GLTargetFBO = params.MainGLTargetFBO;
         mainReq.PhysicsScene = params.Physics;
         if (params.MainExtraDebugLines && !params.MainExtraDebugLines->empty()) {
             mainReq.ExtraDebugLines = *params.MainExtraDebugLines;
@@ -127,7 +120,6 @@ namespace Kite {
                 ovReq.ViewTargets = nullptr; // Do not alias MainViewTargets onto secondary overlay policies
                 ovReq.ColorTarget = params.MainColorTarget;
                 ovReq.DepthTarget = params.MainDepthTarget;
-                ovReq.GLTargetFBO = params.MainGLTargetFBO;
                 ovReq.PhysicsScene = params.Physics;
                 ovReq.Name = "OverlayCamera";
                 ovReq.CameraCut = params.ForceMainCameraCut;

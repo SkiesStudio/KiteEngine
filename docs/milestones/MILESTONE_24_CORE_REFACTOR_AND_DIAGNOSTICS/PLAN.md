@@ -113,17 +113,17 @@
 
 ### Phase 53.0 — 100% RHI-Native Cutover & Complete OpenGL Purge (`Wave 0`)
 
-- [ ] **M24-A0.1 (`C24-00A`) — Remove OpenGL CMake, Platform, RHI, Runtime & Cooker Hooks:**
+- [x] **M24-A0.1 (`C24-00A`) — Remove OpenGL CMake, Platform, RHI, Runtime & Cooker Hooks:**
   - Remove `KITE_ENABLE_GL_COMPATIBILITY` from root [`CMakeLists.txt`](../../../CMakeLists.txt#L15) and `Engine/RHI/CMakeLists.txt:73`, remove `add_subdirectory(ThirdParty/glad)`, and remove `.vert`/`.frag` from `Engine/Cooker/src/CookGraphBuilder.cpp:206`.
   - Remove `GraphicsAPI::OpenGL` paths in `Application.cpp`, `Window.cpp`, `RHISwitcher.cpp`, `Runtime/src/Main.cpp` (`L218,L230`), and `Runtime/src/RuntimeLayer.cpp` (`L563`).
-- [ ] **M24-A0.2 (`C24-00A`) — Remove UI & Editor OpenGL Backends, `GLTargetFBO` & Raw GL Calls:**
+- [x] **M24-A0.2 (`C24-00A`) — Remove UI & Editor OpenGL Backends, `GLTargetFBO` & Raw GL Calls:**
   - Remove `glad` link and `imgui_impl_opengl3.cpp` from `Engine/UI/CMakeLists.txt`; remove `ImGuiBackendType::OpenGL` in `ImGuiLayer.{hpp,cpp}` and `GraphicsAPI::OpenGL` branches in `EditorLayer.cpp`.
   - Remove `ViewRequest::GLTargetFBO` / `m_Framebuffer` GL fallbacks across `AssetPreviewPanel.cpp`, `AssetThumbnailManager.cpp`, `AnimationStudioPanel.cpp`, `MaterialGraphStudioPanel.cpp`, `PrefabStudioPanel.cpp`, `VFXEditorPanel.cpp`, and `EditorLayer.cpp`, plus raw GL calls in [`AssetPreviewPanel.cpp`](../../../Engine/UI/src/AssetPreviewPanel.cpp#L41), [`AssetThumbnailManager.cpp`](../../../Engine/UI/src/AssetThumbnailManager.cpp#L112), and [`VFXEditorPanel.cpp`](../../../Engine/UI/src/VFXEditorPanel.cpp#L92-L825) (render VFX preview grid via RHI / ImGui draw list).
   - Remove all 8 GL `#include`s in [`EditorLayer.hpp`](../../../Editor/src/EditorLayer.hpp#L5-L32).
-- [ ] **M24-A0.3 (`C24-00A`) — Purge Legacy OpenGL Renderer, Adapters, Debug Draw & `.vert`/`.frag`:**
-  - Delete legacy GL classes from `Engine/Renderer` (`RenderCommand`, `Shader`, `BuiltinSceneShader`, `Buffer`, `VertexArray`, `Framebuffer`, `ShadowMap`, `CascadedShadowMap`, `LocalShadowMap`, `Texture2D`, `Skybox`, `Cubemap` GL paths, GL paths + `ForceGLSoftwareBCnDecode` + `KiteBCnDecode` link in `ImageTextureCache`/`Renderer` & `CanvasRenderer`, plus `ViewRequest::GLTargetFBO` and `SceneShaderSource.hpp.in`).
+- [x] **M24-A0.3 (`C24-00A`) — Purge Legacy OpenGL Renderer, Adapters, Debug Draw & `.vert`/`.frag`:**
+  - Delete legacy GL classes from `Engine/Renderer` (`RenderCommand`, `Shader`, `BuiltinSceneShader`, `Buffer`, `VertexArray`, `Framebuffer`, `ShadowMap`, `Texture2D`, `Cubemap`, `SkinningPipeline`, `PrimitiveMesh`, `Skybox.cpp` — retaining pure CPU/RHI shadow math in `CascadedShadowMap`/`LocalShadowMap` and API-agnostic structs in `Skybox.hpp` — plus GL paths + `ForceGLSoftwareBCnDecode` + `KiteBCnDecode` link in `ImageTextureCache`/`Renderer` & `CanvasRenderer`, `RuntimeRenderTargetRegistry` GL methods, `ViewRequest::GLTargetFBO`, `RenderWorld::GLMesh`, `VFXRenderTypes::GLTexture*`, and `SceneShaderSource.hpp.in`), plus migrate `Plugins/Spline` and `Plugins/Terrain` from `VertexArray`/`Buffer` to `RHI::RHIMesh`.
   - Delete `Engine/SceneRendering/{include/Kite/SceneRenderer.hpp,src/SceneRenderer.cpp,include/Kite/GL*.hpp,src/GL*.cpp}`, `m_GLDiagnostics`/`m_GLRenderer` in `RenderService` (`RenderService.cpp:648`), GL paths in `SceneViewDispatcher`, `#include <Kite/SceneRenderer.hpp>` from `RHISceneRenderer.hpp`, GL `Engine/PhysicsDebug/{include/Kite/PhysicsDebugRenderer.hpp,src/PhysicsDebugRenderer.cpp}`, and all 12 obsolete `Engine/Resources/Shaders/*.{vert,frag}` shaders (`Canvas2D`, `Checkerboard`, `Particle`, `ShadowDepth`, `Skybox` `.vert`/`.frag` + `SkeletalMesh.vert`, `SkeletalShadowDepth.vert`).
-- [ ] **M24-A0.4 (`C24-00A`) — Clean `architecture_rules.json` & Wave 0 RHI Verification Gate:**
+- [x] **M24-A0.4 (`C24-00A`) — Clean `architecture_rules.json` & Wave 0 RHI Verification Gate:**
   - Remove `glad` from [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json), `Editor/CMakeLists.txt`, and `Engine/ScriptTooling/src/ScriptCompiler.cpp`.
   - **Wave 0 Gate:** Build `KiteEditor`, `KiteCooker`, `KiteRuntime`; pass `check_architecture.py` (0 violations); run `KiteEditor` Sandbox RHI smoke launch on D3D12 + Vulkan with zero `glad`/OpenGL symbols.
 

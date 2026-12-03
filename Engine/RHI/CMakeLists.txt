@@ -70,7 +70,6 @@ if(KITE_ENABLE_SLANG)
 endif()
 configure_file(src/SlangBuildConfig.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/SlangBuildConfig.hpp" @ONLY)
 target_include_directories(KiteRHI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_compile_definitions(KiteRHI PRIVATE KITE_ENABLE_GL_COMPATIBILITY=$<BOOL:${KITE_ENABLE_GL_COMPATIBILITY}>)
 
 target_include_directories(KiteRHI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

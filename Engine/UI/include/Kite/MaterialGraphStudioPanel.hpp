@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Kite/AssetPreviewPanel.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/MaterialGraphCompileQueue.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
@@ -124,7 +123,6 @@ namespace Kite {
         glm::mat4 GetPreviewObjectTransform() const;
         RHI::RHITexture* GetPreviewColorTexture() const;
         RHIViewportDescriptor* GetPreviewRHIViewport() const noexcept { return m_PreviewRHIViewport.get(); }
-        const std::shared_ptr<Framebuffer>& GetPreviewGLFramebuffer() const noexcept { return m_PreviewFramebuffer; }
         Scene* GetPreviewScene() const noexcept { return m_PreviewScene.get(); }
         const RenderResult& GetLastPreviewRenderResult() const noexcept { return m_LastPreviewResult; }
         const SceneRenderSettings& GetEffectivePreviewRenderSettings() const noexcept { return m_LastEffectivePreviewSettings; }
@@ -242,7 +240,6 @@ namespace Kite {
         GuiDeferredReleaser m_DeferredRelease;
         std::unique_ptr<RHIViewportDescriptor> m_PreviewRHIViewport;
         std::shared_ptr<RHI::RHIViewTargets> m_HeadlessPreviewTargets;
-        std::shared_ptr<Framebuffer> m_PreviewFramebuffer;
         std::shared_ptr<Scene> m_PreviewScene;
         Entity m_PreviewEntity;
         Entity m_PreviewLight;
@@ -256,7 +253,6 @@ namespace Kite {
         uint32_t m_PreviewHeight = 200;
         PreviewMeshType m_PreviewMeshType = PreviewMeshType::Sphere;
         std::filesystem::path m_CustomMeshPath;
-        std::shared_ptr<VertexArray> m_CustomMeshVAO;
         glm::vec3 m_PreviewCenter{0.0f};
         float m_PreviewMaxDim = 1.0f;
         PreviewEnvironmentMode m_PreviewEnvironmentMode = PreviewEnvironmentMode::Studio;

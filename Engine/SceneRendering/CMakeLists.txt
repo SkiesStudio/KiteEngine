@@ -200,7 +200,6 @@ string(REPLACE "\n" "\n)KITEVFX\"\nR\"KITEVFX(" KITE_NATIVE_VFX "${KITE_NATIVE_V
 configure_file(src/NativeVFXShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeVFXShaderSource.hpp" @ONLY)
 
 add_library(KiteSceneRendering STATIC
-    src/SceneRenderBridge.cpp
     src/SceneViewDispatcher.cpp
     src/SceneExtraction.cpp
     src/RenderService.cpp
@@ -209,8 +208,6 @@ add_library(KiteSceneRendering STATIC
     src/RenderWorker.cpp
     src/RenderWorkerCapture.cpp
     src/SceneMeshResourceResolver.cpp
-    src/GLSkeletalMeshAdapter.cpp
-    src/SceneRenderer.cpp
     src/MaterialTextureCache.cpp
     src/RHISceneRenderer.cpp
     src/RHISceneRendererPasses.cpp
@@ -253,8 +250,6 @@ add_library(KiteSceneRendering STATIC
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp
-    src/GLVFXCompatibilityAdapter.cpp
-    src/ParticleRenderer.cpp
     src/CustomMaterialProgram.cpp
     src/MaterialGraphResources.cpp
     src/MaterialGraphRuntime.cpp

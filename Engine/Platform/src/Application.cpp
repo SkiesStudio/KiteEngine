@@ -32,22 +32,9 @@ namespace Kite {
             m_Window = std::make_unique<Window>(props);
             if (!m_Window->GetNativeWindow()) throw std::runtime_error("Application window creation failed");
 
-            // 4. Initialize renderer context if host callback provided
-            if (m_Specification.GraphicsBackend == GraphicsAPI::OpenGL && m_Specification.RendererInitCallback) {
-                if (!m_Specification.RendererInitCallback(reinterpret_cast<void*>(glfwGetProcAddress))) {
-                    throw std::runtime_error("Application renderer context initialization failed");
-                }
-                if (m_Specification.ViewportResizeCallback) {
-                    m_Specification.ViewportResizeCallback(m_Window->GetWidth(), m_Window->GetHeight());
-                }
-            }
-
-            // 5. Setup window resize callback
+            // 4. Setup window resize callback
             m_Window->SetWindowResizeCallback([this](const WindowResizeEvent& e) {
                 if (e.Width > 0 && e.Height > 0) {
-                    if (m_Specification.GraphicsBackend == GraphicsAPI::OpenGL && m_Specification.ViewportResizeCallback) {
-                        m_Specification.ViewportResizeCallback(e.Width, e.Height);
-                    }
                     for (auto& layer : m_LayerStack) {
                         layer->OnWindowResize(e.Width, e.Height);
                     }
@@ -194,7 +181,6 @@ namespace Kite {
 
             if (m_RenderContext && !m_RenderContext->Present(*m_Window)) { m_Running = false; return false; }
 
-            m_Window->SwapBuffers();
             ++m_CompletedFrames;
             ++frames;
         }

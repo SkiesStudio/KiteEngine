@@ -58,7 +58,7 @@ namespace Kite::RHI {
         bool Configure(uint32_t width, uint32_t height, bool vsync);
         void RequestRebuild() { m_NeedsResize = true; m_Acquired = false; }
 
-        bool IsValid() const { return m_Initialized && ((m_SwapChain && m_Lease.IsLive()) || m_IsLegacyOpenGL); }
+        bool IsValid() const { return m_Initialized && m_SwapChain && m_Lease.IsLive(); }
         bool NeedsResize() const { return m_NeedsResize; }
         bool IsMinimized() const { return m_IsMinimized; }
 
@@ -91,7 +91,6 @@ namespace Kite::RHI {
 
     private:
         bool m_Initialized = false;
-        bool m_IsLegacyOpenGL = false;
         bool m_NeedsResize = false;
         bool m_IsMinimized = false;
         bool m_Acquired = false;

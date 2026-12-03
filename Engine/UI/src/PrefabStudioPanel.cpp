@@ -16,7 +16,6 @@
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/VFXComponents.hpp>
 #include <Kite/Window.hpp>
 
@@ -779,7 +778,7 @@ namespace Kite {
             mesh.TileScale = 2.0f;
             mesh.Color1 = glm::vec4(0.14f, 0.17f, 0.22f, 1.0f);
             mesh.Color2 = glm::vec4(0.09f, 0.11f, 0.15f, 1.0f);
-            ResolveMeshResources(mesh, m_SerializerContext);
+            ResolveMeshResources(mesh);
         }
 
         if (m_HasPrefab && m_ComposedResult.IsOk()) {
@@ -812,7 +811,7 @@ namespace Kite {
 
     void PrefabStudioPanel::RenderPreview(float width, float height) {
         if (width < 32.0f || height < 32.0f) return;
-        if (!RHI::RHIDevice::Get().IsNativeReady() && !Window::HasActiveContext()) return;
+        if (!RHI::RHIDevice::Get().IsNativeReady()) return;
 
         m_ViewportWidth = static_cast<u32>(width);
         m_ViewportHeight = static_cast<u32>(height);
@@ -851,23 +850,13 @@ namespace Kite {
         request.Settings.EnableSkybox = false;
         request.Name = "PrefabStudioPreviewView";
 
-        if (RHI::RHIDevice::Get().IsNativeReady()) {
-            if (!m_RHIViewport.IsValid() && m_ImGuiLayer) InitRHI(m_ImGuiLayer);
-            if (!m_RHIViewport.IsValid() || m_RHIViewport.GetWidth() != m_ViewportWidth || m_RHIViewport.GetHeight() != m_ViewportHeight) {
-                m_RHIViewport.Resize(m_ViewportWidth, m_ViewportHeight);
-            }
-            request.ColorTarget = m_RHIViewport.GetColorTexture();
-            request.DepthTarget = m_RHIViewport.GetDepthTexture();
-            request.ViewTargets = m_RHIViewport.GetTargets();
-        } else if (Window::HasActiveContext()) {
-            if (!m_Framebuffer || m_Framebuffer->GetSpecification().Width != m_ViewportWidth || m_Framebuffer->GetSpecification().Height != m_ViewportHeight) {
-                FramebufferSpecification spec;
-                spec.Width = m_ViewportWidth;
-                spec.Height = m_ViewportHeight;
-                m_Framebuffer = Framebuffer::Create(spec);
-            }
-            request.GLTargetFBO = m_Framebuffer;
+        if (!m_RHIViewport.IsValid() && m_ImGuiLayer) InitRHI(m_ImGuiLayer);
+        if (!m_RHIViewport.IsValid() || m_RHIViewport.GetWidth() != m_ViewportWidth || m_RHIViewport.GetHeight() != m_ViewportHeight) {
+            m_RHIViewport.Resize(m_ViewportWidth, m_ViewportHeight);
         }
+        request.ColorTarget = m_RHIViewport.GetColorTexture();
+        request.DepthTarget = m_RHIViewport.GetDepthTexture();
+        request.ViewTargets = m_RHIViewport.GetTargets();
 
         std::unordered_set<uint32_t> selectedEntities;
         if (const auto it = m_NodeUUIDToEntityID.find(m_SelectedNodeUUID); it != m_NodeUUIDToEntityID.end()) {
@@ -1016,9 +1005,8 @@ namespace Kite {
                 ImGui::Text("Mesh Path:");
                 if (ImGui::InputText("##MeshAssetPath", pathBuf, sizeof(pathBuf))) {
                     mesh.AssetPath = pathBuf;
-                    mesh.VAO = nullptr;
                     mesh.RHIMeshAsset = nullptr;
-                    ResolveMeshResources(mesh, m_SerializerContext);
+                    ResolveMeshResources(mesh);
                     m_IsDirty = true;
                 }
                 if (ImGui::BeginDragDropTarget()) {
@@ -1028,9 +1016,8 @@ namespace Kite {
                         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
                         if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
                             mesh.AssetPath = droppedPath;
-                            mesh.VAO = nullptr;
                             mesh.RHIMeshAsset = nullptr;
-                            ResolveMeshResources(mesh, m_SerializerContext);
+                            ResolveMeshResources(mesh);
                             m_IsDirty = true;
                         }
                     }
@@ -1299,12 +1286,6 @@ namespace Kite {
                 bool imageDrawn = false;
                 if (RHI::RHIDevice::Get().IsNativeReady() && m_RHIViewport.GetImTextureID()) {
                     ImGui::Image((ImTextureID)m_RHIViewport.GetImTextureID(), viewSize);
-                    imageDrawn = true;
-                }
-                if (!imageDrawn && m_Framebuffer) {
-                    ImTextureID texID = (ImTextureID)(intptr_t)m_Framebuffer->GetColorAttachmentRendererID();
-                    if (m_DeferredRelease) m_DeferredRelease([owner = m_Framebuffer] {});
-                    ImGui::Image(texID, viewSize, ImVec2(0, 1), ImVec2(1, 0));
                     imageDrawn = true;
                 }
 

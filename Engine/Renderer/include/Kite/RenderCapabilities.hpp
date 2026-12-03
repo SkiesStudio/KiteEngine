@@ -7,7 +7,6 @@ namespace Kite {
     enum class RendererBackendType : uint8_t {
         ModernRHI_D3D12,
         ModernRHI_Vulkan,
-        OpenGL_Compatibility,
         None
     };
 

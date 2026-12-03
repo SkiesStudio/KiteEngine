@@ -11,12 +11,10 @@
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PlatformUtils.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -164,12 +162,6 @@ namespace {
             desc.DepthFormat = RHI::RHITextureFormat::D32_FLOAT;
             desc.DebugName = "MaterialGraphStudioPreviewViewport";
             m_PreviewRHIViewport->Init(m_ImGuiLayer, desc);
-        }
-        if (Window::HasActiveContext() && !RHI::RHIDevice::Get().IsNativeReady() && !m_PreviewFramebuffer) {
-            FramebufferSpecification spec;
-            spec.Width = std::max(1u, m_PreviewWidth);
-            spec.Height = std::max(1u, m_PreviewHeight);
-            m_PreviewFramebuffer = Framebuffer::Create(spec);
         }
         m_PreviewSceneDirty = true;
     }
@@ -1710,9 +1702,6 @@ namespace {
         m_PreviewCenter = (minBound + maxBound) * 0.5f;
         const glm::vec3 size = maxBound - minBound;
         m_PreviewMaxDim = std::max({size.x, size.y, size.z, 0.05f});
-        m_CustomMeshVAO = Window::HasActiveContext()
-            ? CreateVertexArrayFromMeshSource(pkg.Parts[0].LoadedMesh.SourceData)
-            : nullptr;
         m_PreviewMeshType = PreviewMeshType::Custom;
         m_PreviewObjectYaw = 30.0f;
         m_PreviewObjectPitch = -15.0f;
@@ -1803,13 +1792,6 @@ namespace {
             m_PreviewRHIViewport.reset();
         }
         m_HeadlessPreviewTargets.reset();
-        if (m_PreviewFramebuffer) {
-            auto fbo = std::move(m_PreviewFramebuffer);
-            if (m_DeferredRelease) {
-                m_DeferredRelease([owner = std::move(fbo)] {});
-            }
-        }
-        m_CustomMeshVAO.reset();
         m_PreviewSceneDirty = true;
     }
 
@@ -2203,23 +2185,19 @@ namespace {
             case PreviewMeshType::Cube:
                 mc.AssetPath = "builtin://cube";
                 mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
-                if (Window::HasActiveContext()) mc.VAO = PrimitiveMesh::CreateCube();
                 break;
             case PreviewMeshType::Cylinder:
                 mc.AssetPath = "builtin://cylinder";
                 mc.RHIMeshAsset = RHIMeshRegistry::Get().GetCylinder();
-                if (Window::HasActiveContext()) mc.VAO = PrimitiveMesh::CreateCylinder(32);
                 break;
             case PreviewMeshType::Plane:
                 mc.AssetPath = "builtin://plane";
                 mc.RHIMeshAsset = RHIMeshRegistry::Get().GetPlane();
-                if (Window::HasActiveContext()) mc.VAO = PrimitiveMesh::CreatePlane(1, 1);
                 break;
             case PreviewMeshType::Custom:
                 if (!m_CustomMeshPath.empty()) {
                     mc.AssetPath = PathToUtf8(m_CustomMeshPath);
                     mc.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(mc.AssetPath);
-                    mc.VAO = m_CustomMeshVAO;
                     break;
                 }
                 [[fallthrough]];
@@ -2227,11 +2205,6 @@ namespace {
             default:
                 mc.AssetPath = "builtin://sphere";
                 mc.RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
-                if (Window::HasActiveContext()) {
-                    mc.VAO = (m_SerializerContext && m_SerializerContext->SphereMesh)
-                        ? m_SerializerContext->SphereMesh
-                        : PrimitiveMesh::CreateSphere(64, 96);
-                }
                 break;
         }
 
@@ -2315,15 +2288,6 @@ namespace {
                 ConfigureHeadlessPreviewTargets(
                     m_HeadlessPreviewTargets, m_PreviewWidth, m_PreviewHeight, settings, false,
                     authoredFog ? &*authoredFog : nullptr, authoredDDGI ? &*authoredDDGI : nullptr);
-            }
-        } else if (Window::HasActiveContext()) {
-            if (!m_PreviewFramebuffer ||
-                m_PreviewFramebuffer->GetSpecification().Width != m_PreviewWidth ||
-                m_PreviewFramebuffer->GetSpecification().Height != m_PreviewHeight) {
-                FramebufferSpecification spec;
-                spec.Width = m_PreviewWidth;
-                spec.Height = m_PreviewHeight;
-                m_PreviewFramebuffer = Framebuffer::Create(spec);
             }
         }
     }
@@ -2411,8 +2375,6 @@ namespace {
                 m_PreviewDiagnostic = "Studio preview RHI target unavailable";
                 return false;
             }
-        } else if (m_PreviewFramebuffer) {
-            request.GLTargetFBO = m_PreviewFramebuffer;
         } else {
             m_PreviewDiagnostic = "No GPU rendering context available";
             return false;
@@ -2560,12 +2522,6 @@ namespace {
                     drawList->AddImage(
                         static_cast<ImTextureID>(m_PreviewRHIViewport->GetImTextureID()),
                         p0, p1, ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
-                } else if (rendered && !RHI::RHIDevice::Get().IsNativeReady() && m_PreviewFramebuffer) {
-                    const u32 texID = m_PreviewFramebuffer->GetColorAttachmentRendererID();
-                    if (m_DeferredRelease) m_DeferredRelease([owner = m_PreviewFramebuffer] {});
-                    drawList->AddImage(
-                        static_cast<ImTextureID>(texID),
-                        p0, p1, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
                 } else {
                     const char* msg = RHI::RHIDevice::Get().IsNativeReady() ? "Preview initializing..." : "GPU Preview unavailable";
                     const ImVec2 sz = ImGui::CalcTextSize(msg);

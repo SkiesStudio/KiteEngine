@@ -275,7 +275,6 @@ namespace Kite::Passes {
                 skin.Visible,
                 skin.CastsShadows,
                 skin.CaptureSurfaceMask,
-                static_cast<bool>(skin.GLMesh != nullptr),
                 vertHandle.Epoch, vertHandle.Slot, vertHandle.Generation,
                 idxHandle.Epoch, idxHandle.Slot, idxHandle.Generation,
                 skin.WorldTransform,

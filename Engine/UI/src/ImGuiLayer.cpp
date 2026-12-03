@@ -12,7 +12,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
-#include <imgui_impl_opengl3.h>
 #if defined(KITE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)
 #define VK_NO_PROTOTYPES 1
@@ -148,7 +147,6 @@ namespace Kite {
     };
 
     std::unique_ptr<ApplicationRenderContext> ImGuiLayer::CreateRenderContext(const Window& window) {
-        if (m_BackendType == ImGuiBackendType::OpenGL) return {};
         if (!m_Initialized || m_ComposedPresentation || !m_DescriptorCallbacks) throw std::runtime_error("Invalid UI composition owner");
         auto result = std::make_unique<GuiApplicationRenderer>();
         RHI::RHISwapChainDesc desc; desc.VSync = window.IsVSync(); desc.FramesInFlight = 3;
@@ -173,8 +171,7 @@ namespace Kite {
     }
     bool ImGuiLayer::IsOperational() const {
         const auto state = RHI::RHIDevice::Get().GetState();
-        return m_Initialized && (m_BackendType == ImGuiBackendType::OpenGL ||
-            (state != RHI::RHIDeviceState::Lost && state != RHI::RHIDeviceState::Stopping));
+        return m_Initialized && state != RHI::RHIDeviceState::Lost && state != RHI::RHIDeviceState::Stopping;
     }
 
 
@@ -457,9 +454,7 @@ namespace Kite {
 
         m_Window = window;
         m_GuiFrame = std::make_shared<GuiFrameState>();
-        m_GuiFrame->RetireOutsideFrame = m_BackendType == ImGuiBackendType::OpenGL ?
-            GuiDeferredReleaser([](std::function<void()> release) { if (release) release(); }) :
-            RHI::RHIDevice::Get().GetResources().GetDeferredReleaser();
+        m_GuiFrame->RetireOutsideFrame = RHI::RHIDevice::Get().GetResources().GetDeferredReleaser();
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -477,9 +472,6 @@ namespace Kite {
 
         try {
             switch (m_BackendType) {
-                case ImGuiBackendType::OpenGL:
-                    InitOpenGL();
-                    break;
                 case ImGuiBackendType::Direct3D12:
                     InitD3D12();
                     break;
@@ -494,40 +486,24 @@ namespace Kite {
                 throw std::runtime_error("UI backend initialization failed; product candidate must be rolled back");
             }
             m_Initialized = true;
-            if (m_BackendType != ImGuiBackendType::OpenGL) {
-                m_BackendRetirement = std::make_shared<ImGuiBackendRetirement>();
-                auto retirement = m_BackendRetirement;
-                m_BackendLease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::UIBackend,
-                    "Native UI backend", {}, [retirement] { if (auto cleanup = std::move(retirement->Cleanup)) cleanup(); },
-                    {m_DescriptorArena->Lifetime});
-                if (!m_BackendLease.IsLive()) throw std::runtime_error("Native UI backend lifetime publication failed");
-                if (!m_DescriptorCallbacks || !m_DescriptorCallbacks->Owner) {
-                    m_DescriptorCallbacks = std::make_shared<ImGuiDescriptorCallbackState>();
-                    m_DescriptorCallbacks->Owner = this;
-                }
-                std::weak_ptr<ImGuiDescriptorCallbackState> owner = m_DescriptorCallbacks;
-                RHI::RHIDevice::Get().GetResources().BeforeDeviceClose([owner] {
-                    if (auto state = owner.lock(); state && state->Owner) state->Owner->Shutdown();
-                });
+            m_BackendRetirement = std::make_shared<ImGuiBackendRetirement>();
+            auto retirement = m_BackendRetirement;
+            m_BackendLease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::UIBackend,
+                "Native UI backend", {}, [retirement] { if (auto cleanup = std::move(retirement->Cleanup)) cleanup(); },
+                {m_DescriptorArena->Lifetime});
+            if (!m_BackendLease.IsLive()) throw std::runtime_error("Native UI backend lifetime publication failed");
+            if (!m_DescriptorCallbacks || !m_DescriptorCallbacks->Owner) {
+                m_DescriptorCallbacks = std::make_shared<ImGuiDescriptorCallbackState>();
+                m_DescriptorCallbacks->Owner = this;
             }
+            std::weak_ptr<ImGuiDescriptorCallbackState> owner = m_DescriptorCallbacks;
+            RHI::RHIDevice::Get().GetResources().BeforeDeviceClose([owner] {
+                if (auto state = owner.lock(); state && state->Owner) state->Owner->Shutdown();
+            });
         } catch (...) {
             Shutdown();
             throw;
         }
-    }
-
-    void ImGuiLayer::InitOpenGL() {
-        if (m_Window) {
-            int clientApi = glfwGetWindowAttrib(m_Window, GLFW_CLIENT_API);
-            if (clientApi != GLFW_OPENGL_API) {
-                KITE_CORE_ERROR("ImGuiLayer::InitOpenGL: Cannot initialize OpenGL backend because window has no OpenGL context (GLFW_CLIENT_API is {0})!", clientApi);
-                return;
-            }
-            ImGui_ImplGlfw_InitForOpenGL(m_Window, true);
-        }
-        if (!ImGui_ImplOpenGL3_Init("#version 450") || !ImGui_ImplOpenGL3_CreateDeviceObjects())
-            throw std::runtime_error("OpenGL UI device objects failed");
-        KITE_CORE_INFO("ImGui Layer initialized successfully for OpenGL (Docking enabled)");
     }
 
     void ImGuiLayer::InitD3D12() {
@@ -761,7 +737,7 @@ namespace Kite {
         if (m_DescriptorArena) m_DescriptorArena->Closing = true;
         if (m_DescriptorCallbacks) m_DescriptorCallbacks->Owner = nullptr;
         auto& device = RHI::RHIDevice::Get();
-        const bool nativeOwner = m_ContextCreated && m_BackendType != ImGuiBackendType::OpenGL && device.IsNativeReady();
+        const bool nativeOwner = m_ContextCreated && device.IsNativeReady();
         const bool drained = !nativeOwner || device.GetState() == RHI::RHIDeviceState::Lost || device.WaitIdle();
         const bool recorded = m_BackendLease && device.GetResources().IsInUse(m_BackendLease);
         if (nativeOwner && ((!drained && device.GetState() != RHI::RHIDeviceState::Lost) || recorded)) {
@@ -818,9 +794,6 @@ namespace Kite {
         if (!m_ContextCreated) return;
 
         switch (m_BackendType) {
-            case ImGuiBackendType::OpenGL:
-                ShutdownOpenGL();
-                break;
             case ImGuiBackendType::Direct3D12:
                 ShutdownD3D12();
                 break;
@@ -836,13 +809,6 @@ namespace Kite {
         m_BackendLease.Reset(); m_BackendRetirement.reset();
         m_DescriptorArena.reset(); m_GuiFrame.reset();
         KITE_CORE_INFO("ImGui Layer shut down cleanly");
-    }
-
-    void ImGuiLayer::ShutdownOpenGL() {
-        if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplOpenGL3_Shutdown();
-        if (ImGui::GetIO().BackendPlatformUserData) {
-            ImGui_ImplGlfw_Shutdown();
-        }
     }
 
     void ImGuiLayer::ShutdownD3D12() {
@@ -885,13 +851,6 @@ namespace Kite {
         }
 
         switch (m_BackendType) {
-            case ImGuiBackendType::OpenGL:
-                if (ImGui::GetIO().BackendRendererUserData != nullptr) {
-                    ImGui_ImplOpenGL3_NewFrame();
-                    if (m_Window) ImGui_ImplGlfw_NewFrame();
-                    ImGui::NewFrame();
-                }
-                break;
             case ImGuiBackendType::Direct3D12:
 #if defined(KITE_HAS_D3D12)
                 if (ImGui::GetIO().BackendRendererUserData != nullptr) {
@@ -917,9 +876,7 @@ namespace Kite {
         if (!m_Initialized || !m_GuiFrame || !m_GuiFrame->Active) return;
         if (m_GuiFrame->NativeRecorded) { FinishGuiFrame(); return; }
         UpdateWindowSnapping(); ImGui::Render();
-        if (m_BackendType == ImGuiBackendType::OpenGL) {
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData()); FinishGuiFrame();
-        } else if (!m_ComposedPresentation) FinishGuiFrame(); // Explicitly abandoned offscreen draw list.
+        if (!m_ComposedPresentation) FinishGuiFrame(); // Explicitly abandoned offscreen draw list.
     }
 
     void ImGuiLayer::DeferRelease(std::function<void()> release) {
@@ -941,18 +898,11 @@ namespace Kite {
     void ImGuiLayer::FlushDeferredReleases() {
         if (m_DeferredReleases.empty() || (m_GuiFrame && m_GuiFrame->Active)) return;
         auto& device = RHI::RHIDevice::Get();
-        if (m_BackendType != ImGuiBackendType::OpenGL) {
-            auto releases = std::move(m_DeferredReleases); m_DeferredReleases.clear();
-            device.GetResources().DeferUntilDrain([releases = std::move(releases)] {
-                for (auto& release : releases) release();
-            });
-            if (device.IsNativeReady()) device.WaitIdle();
-        } else {
-            while (!m_DeferredReleases.empty()) {
-                auto releases = std::move(m_DeferredReleases); m_DeferredReleases.clear();
-                for (auto& release : releases) release();
-            }
-        }
+        auto releases = std::move(m_DeferredReleases); m_DeferredReleases.clear();
+        device.GetResources().DeferUntilDrain([releases = std::move(releases)] {
+            for (auto& release : releases) release();
+        });
+        if (device.IsNativeReady()) device.WaitIdle();
     }
 
     uint32_t ImGuiLayer::GetAllocatedDescriptorCount() const {
@@ -1003,12 +953,10 @@ namespace Kite {
             !m_GuiFrame->Active || m_GuiFrame->NativeRecorded) return false;
         if (!ImGui::GetDrawData() || !ImGui::GetDrawData()->Valid) return false;
         if (m_GuiFrame->PreparedCommands != cmdBuffer->GetNative() && !PrepareGuiTextures()) return false;
-        if (m_BackendType != ImGuiBackendType::OpenGL) {
-            if (!cmdBuffer->KeepAlive(m_BackendLease)) return false;
-            if (!RHI::RHIDevice::Get().GetResources().RecordUses(cmdBuffer->GetNative(), m_GuiFrame->Uses)) return false;
-            for (auto* texture : RHI::RHIDevice::Get().GetResources().GetPinnedTextures(m_GuiFrame->Uses))
-                cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
-        }
+        if (!cmdBuffer->KeepAlive(m_BackendLease)) return false;
+        if (!RHI::RHIDevice::Get().GetResources().RecordUses(cmdBuffer->GetNative(), m_GuiFrame->Uses)) return false;
+        for (auto* texture : RHI::RHIDevice::Get().GetResources().GetPinnedTextures(m_GuiFrame->Uses))
+            cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
 #if defined(KITE_HAS_D3D12)
         if (m_BackendType == ImGuiBackendType::Direct3D12) {
             const auto& core = RHI::RHIDevice::Get().GetNRICore();
@@ -1043,7 +991,7 @@ namespace Kite {
     }
 
     bool ImGuiLayer::PrepareGuiTextures(RHI::RHICommandBuffer* commands) {
-        if (m_BackendType == ImGuiBackendType::OpenGL || !m_GuiFrame) return true;
+        if (!m_GuiFrame) return true;
         auto& device = RHI::RHIDevice::Get();
         const auto textures = device.GetResources().GetPinnedTextures(m_GuiFrame->Uses);
         if (commands) {

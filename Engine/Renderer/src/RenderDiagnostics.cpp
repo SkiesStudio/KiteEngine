@@ -63,7 +63,7 @@ namespace Kite {
         for (const auto& skin : Skins) {
             if (!skin.Visible) continue;
             if (skin.NativeView && !skin.NativeView->IsValid()) continue;
-            if (skin.CurrPalette.empty() && skin.BoneMatrices.empty() && !skin.NativeView && !skin.GLMesh) continue;
+            if (skin.CurrPalette.empty() && skin.BoneMatrices.empty() && !skin.NativeView) continue;
             ++summary.TotalVisibleSkins;
             if (skin.RoutePolicy == SkinningRoutePolicy::ComputePreDeformedVB) {
                 ++summary.ComputePreDeformedCount;

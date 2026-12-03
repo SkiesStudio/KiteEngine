@@ -3,7 +3,7 @@
 #include <KiteSpline/SplineComponent.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Entity.hpp>
-#include <Kite/VertexArray.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <glm/glm.hpp>
 #include <vector>
@@ -26,8 +26,8 @@ namespace Kite::Spline {
         // Generate CPU vertex and index geometry along spline curve
         static TrackMeshData GenerateTrackMesh(const Curve3D& curve, const SplineComponent& config);
 
-        // Upload geometry to GPU VertexArray (VAO with Float3 Position and Float2 TexCoord)
-        static std::shared_ptr<VertexArray> BuildVAO(const TrackMeshData& meshData);
+        // Upload geometry to RHI RHIMesh
+        static std::shared_ptr<RHI::RHIMesh> BuildRHIMesh(const TrackMeshData& meshData);
 
         // Build Jolt Physics Static MeshShape body for collision
         static BodyID CreatePhysicsCollider(

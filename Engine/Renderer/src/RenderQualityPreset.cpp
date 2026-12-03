@@ -189,8 +189,7 @@ namespace Kite {
         report.ViewHeight = safeH;
 
         const SceneRenderSettings effective = policy ? policy->ResolveSettings(authored) : authored;
-        const bool isCompat = policy && (policy->GetQualityTier() == BackendQualityTier::Compatibility ||
-                                         policy->GetQualityTier() == BackendQualityTier::None);
+        const bool isCompat = policy && (policy->GetQualityTier() == BackendQualityTier::None);
         report.ActiveMSAASamples = std::max<uint8_t>(1u, effective.MSAASamples);
 
         const auto aoExtent = OcclusionContract::ComputeHalfResolution(safeW, safeH);

@@ -272,14 +272,9 @@ namespace Kite {
     // =========================================================================
     namespace DepthClipContract {
 
-        void GetDepthRange(RendererBackendType backend, float& outNearZ, float& outFarZ) {
-            if (backend == RendererBackendType::OpenGL_Compatibility) {
-                outNearZ = -1.0f;
-                outFarZ = 1.0f;
-            } else {
-                outNearZ = 0.0f;
-                outFarZ = 1.0f;
-            }
+        void GetDepthRange(RendererBackendType /*backend*/, float& outNearZ, float& outFarZ) {
+            outNearZ = 0.0f;
+            outFarZ = 1.0f;
         }
 
         nri::CompareOp GetDefaultDepthCompareOp() {
@@ -361,20 +356,8 @@ namespace Kite {
     // =========================================================================
     namespace CapabilityContract {
 
-        bool ValidateMaterialCompatibility(RendererBackendType backend, const Material& material, std::string& outDiagnostic) {
+        bool ValidateMaterialCompatibility(RendererBackendType /*backend*/, const Material& /*material*/, std::string& outDiagnostic) {
             outDiagnostic.clear();
-
-            if (backend == RendererBackendType::OpenGL_Compatibility) {
-                if (material.GetUseCustomShader()) {
-                    outDiagnostic = "OpenGL Compatibility: Custom HLSL shaders are not supported. Authored shader properties preserved; rendering via OpenGL standard forward PBR.";
-                    return false;
-                }
-                if (material.GetRefractionEnabled()) {
-                    outDiagnostic = "OpenGL Compatibility: Screen-space refraction copies are not supported. Authored refraction settings preserved; rendering solid dielectric.";
-                    return false;
-                }
-            }
-
             return true;
         }
 
@@ -2017,7 +2000,6 @@ namespace Kite {
             desc.UseTransientIntermediates = desc.RenderAuxiliary &&
                 activeSampleCount == 1u &&
                 !input.IsSubCapture &&
-                RHI::RHIDevice::Get().GetBackend() != RHI::RHIType::OpenGL &&
                 caps.HasPlacedResourcePrimitives;
 
             return desc;

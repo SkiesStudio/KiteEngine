@@ -168,7 +168,7 @@ namespace Kite {
 
             const auto codecs = ComponentCodecRegistry::Get().GetRegisteredCodecs();
             std::string writeErr;
-            SceneCodecUserContext userCtx{ context, physicsScene, false, &writeErr };
+            SceneCodecUserContext userCtx{ physicsScene, false, &writeErr };
             ComponentWriteContext writeCtx{ registry, handle, &userCtx, true };
             for (const auto& reg : codecs) {
                 if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
@@ -279,7 +279,7 @@ namespace Kite {
             }
             if (entity.HasComponent<MeshInstance3D>()) {
                 auto& meshComp = entity.GetComponent<MeshInstance3D>();
-                CanonicalizeMeshAssetIdentity(meshComp, context);
+                CanonicalizeMeshAssetIdentity(meshComp);
                 if (entity.HasComponent<CollisionShape3D>()) {
                     const auto st = entity.GetComponent<CollisionShape3D>().ShapeType;
                     if (st == CollisionShapeType::ConvexHull || st == CollisionShapeType::Mesh ||
@@ -704,7 +704,7 @@ namespace Kite {
             touchedEntities.push_back(ent);
         }
 
-        SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
+        SceneCodecUserContext userCtx{ physicsScene, false, nullptr };
         for (size_t i = 0; i < toRecreate.size(); ++i) {
             const auto& rec = toRecreate[i];
             Entity ent = recreatedEntities[i];

@@ -9,7 +9,6 @@ struct GLFWwindow;
 namespace Kite {
 
     enum class GraphicsAPI {
-        OpenGL,
         Direct3D12,
         Vulkan,
         None
@@ -21,7 +20,11 @@ namespace Kite {
         u32 Height = 720;
         bool VSync = true;
         bool Maximized = true;
-        GraphicsAPI GraphicsBackend = GraphicsAPI::OpenGL;
+#ifdef _WIN32
+        GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
+#else
+        GraphicsAPI GraphicsBackend = GraphicsAPI::Vulkan;
+#endif
     };
 
     class Window {
@@ -45,7 +48,6 @@ namespace Kite {
         ~Window();
 
         void PollEvents();
-        void SwapBuffers();
         bool ShouldClose() const;
         void CancelCloseRequest();
 
@@ -69,9 +71,6 @@ namespace Kite {
         GraphicsAPI GetGraphicsBackend() const { return m_Data.GraphicsBackend; }
 
         static bool IsGLFWInitialized();
-        static bool HasActiveContext();
-        static uint64_t GetContextGeneration();
-        static void BeforeContextClose(uint64_t generation, std::function<void()> callback);
 
         // Event callbacks
         void SetWindowResizeCallback(std::function<void(const WindowResizeEvent&)> callback) { m_Data.OnWindowResize = callback; }
@@ -90,7 +89,11 @@ namespace Kite {
             u32 Width;
             u32 Height;
             bool VSync;
-            GraphicsAPI GraphicsBackend = GraphicsAPI::OpenGL;
+#ifdef _WIN32
+            GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
+#else
+            GraphicsAPI GraphicsBackend = GraphicsAPI::Vulkan;
+#endif
             CursorMode CurrentCursorMode = CursorMode::Normal;
 
             std::function<void(const WindowResizeEvent&)> OnWindowResize;

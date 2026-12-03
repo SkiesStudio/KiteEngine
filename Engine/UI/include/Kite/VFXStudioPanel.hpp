@@ -4,7 +4,6 @@
 #include <Kite/ParticleEmitter.hpp>
 #include <Kite/ParticleSystem.hpp>
 #include <Kite/ParticleModules.hpp>
-#include <Kite/ParticleRenderer.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 #include <Kite/VFXCompileQueue.hpp>
 #include <Kite/VFXEditorDocument.hpp>
@@ -13,7 +12,6 @@
 #include <Kite/VFXScalability.hpp>
 #include <Kite/MaterialInspectorControls.hpp>
 #include <Kite/NodeCanvasWidget.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/PerspectiveCamera.hpp>
@@ -88,7 +86,6 @@ namespace Kite {
         void ShutdownRHI();
         void InitRHI(class ImGuiLayer* imguiLayer);
         RHIViewportDescriptor* GetRHIViewport() const { return m_RHIViewport.get(); }
-        std::shared_ptr<Framebuffer> GetGLFramebuffer() const { return m_Framebuffer; }
         bool HasRHIViewport() const { return m_RHIViewport != nullptr && m_RHIViewport->IsValid(); }
 
         bool IsOpen() const { return m_IsOpen; }
@@ -185,7 +182,6 @@ namespace Kite {
         char m_ResourceSearch[128]{};
         std::vector<std::filesystem::path> m_ResourceFiles;
         void RenderPreview(float width, float height);
-        void DrawGrid(const glm::mat4& viewProj, float radius = 5.0f);
 
         // Studio mode & workspace panels
         void DrawStudioModeBar();
@@ -231,11 +227,9 @@ namespace Kite {
         std::vector<VFXRuntimeEmitterStack> m_EmitterStacks;
         size_t m_SelectedStackIndex = 0;
 
-        std::unique_ptr<ParticleRenderer> m_ParticleRenderer;
         std::shared_ptr<Scene> m_PreviewScene;
         Entity m_PreviewEntity;
         std::vector<Entity> m_PreviewGrid;
-        std::shared_ptr<Framebuffer> m_Framebuffer;
         std::unique_ptr<RHIViewportDescriptor> m_RHIViewport;
         class ImGuiLayer* m_ImGuiLayer = nullptr;
         GuiDeferredReleaser m_DeferredRelease;
@@ -300,12 +294,6 @@ namespace Kite {
         PhysicsScene* m_PhysicsScene = nullptr;
         Entity m_SelectedEntity{};
         bool m_AssetDocumentMode = false;
-
-        // Simple line drawing shader for reference ground grid
-        u32 m_GridVAO = 0;
-        u32 m_GridVBO = 0;
-        std::unique_ptr<class Shader> m_GridShader;
-        void InitGridShader();
     };
 
 }

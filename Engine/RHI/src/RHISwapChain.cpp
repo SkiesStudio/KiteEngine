@@ -23,8 +23,7 @@ namespace Kite::RHI {
         }
 
         auto& device = RHIDevice::Get();
-        if (!device.IsBackendSelected() ||
-            (device.GetBackend() != RHIType::OpenGL && !device.CanCreateResources())) {
+        if (!device.IsBackendSelected() || !device.CanCreateResources()) {
             KITE_CORE_ERROR("Failed to initialize RHISwapChain: RHIDevice is not initialized!");
             return false;
         }
@@ -35,16 +34,6 @@ namespace Kite::RHI {
         m_Desc.Height = surface.GetHeight();
         m_IsMinimized = (m_Desc.Width == 0 || m_Desc.Height == 0);
 
-        if (device.GetBackend() == RHIType::OpenGL) {
-            m_IsLegacyOpenGL = true;
-            m_ActualTextureCount = desc.BufferCount;
-            m_Initialized = true;
-            KITE_CORE_INFO("RHISwapChain initialized for OpenGL 4.5 fallback pipeline ({0}x{1}, {2} buffers)",
-                m_Desc.Width, m_Desc.Height, m_ActualTextureCount);
-            return true;
-        }
-
-        m_IsLegacyOpenGL = false;
         if (!CreateNRIResources(surface)) {
             KITE_CORE_ERROR("Failed to create NRI SwapChain resources!");
             DestroyNRIResources();
@@ -197,20 +186,13 @@ namespace Kite::RHI {
     }
 
     void RHISwapChain::Shutdown() {
-        if (!m_IsLegacyOpenGL && (m_SwapChain || m_FrameFence || !m_Frames.empty())) DestroyNRIResources();
-        m_Initialized = m_IsLegacyOpenGL = m_NeedsResize = m_IsMinimized = m_Acquired = false;
+        if (m_SwapChain || m_FrameFence || !m_Frames.empty()) DestroyNRIResources();
+        m_Initialized = m_NeedsResize = m_IsMinimized = m_Acquired = false;
         m_Surface = nullptr; m_FrameCount = 0;
     }
 
     bool RHISwapChain::BeginFrame() {
         if (!IsValid() || m_IsMinimized || m_Acquired) return false;
-
-        if (m_IsLegacyOpenGL) {
-            m_CurrentTextureIndex = (m_CurrentTextureIndex + 1) % m_ActualTextureCount;
-            m_FrameInFlightIndex = static_cast<uint32_t>(m_FrameCount % m_Desc.FramesInFlight);
-            m_Acquired = true;
-            return true;
-        }
 
         if (m_ActualTextureCount == 0 || m_Textures.empty() || !m_SwapChain) {
             return false;
@@ -243,11 +225,6 @@ namespace Kite::RHI {
 
     bool RHISwapChain::PresentFrame(const nri::CommandBuffer* const* commandBuffers, uint32_t commandBufferNum) {
         if (!IsValid() || m_IsMinimized || !m_Acquired) return false;
-
-        if (m_IsLegacyOpenGL) {
-            m_FrameCount++; m_Acquired = false;
-            return true;
-        }
 
         if (m_ActualTextureCount == 0 || m_Textures.empty() || !m_SwapChain) {
             return false;
@@ -327,12 +304,11 @@ namespace Kite::RHI {
         m_IsMinimized = false;
         if (!changed) return true;
         m_Desc.Width = width; m_Desc.Height = height; m_Desc.VSync = vsync;
-        if (m_IsLegacyOpenGL) { m_NeedsResize = false; return true; }
         return RecreateSwapChain();
     }
 
     bool RHISwapChain::RecreateSwapChain() {
-        if (!m_Initialized || m_IsLegacyOpenGL) return true;
+        if (!m_Initialized) return true;
         auto& device = RHIDevice::Get();
         if (m_IsMinimized || !m_Desc.Width || !m_Desc.Height || !m_Surface || !device.CanCreateResources()) return false;
         if (m_Desc.Width > std::numeric_limits<nri::Dim_t>::max() || m_Desc.Height > std::numeric_limits<nri::Dim_t>::max() || !device.WaitIdle()) return false;

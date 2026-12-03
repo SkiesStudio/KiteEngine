@@ -18,6 +18,6 @@ namespace Kite {
                                                    RHI::RHICommandBuffer* activeCmd = nullptr,
                                                    AssetAdmissionReport* outReport = nullptr);
 
-    // Lazy GPU mesh resolution & upload (RHI RHIMesh or OpenGL VertexArray).
-    bool ResolveMeshResources(MeshInstance3D& mesh, const BuiltinMeshResources* resources = nullptr);
+    // Lazy RHI GPU mesh resolution & upload.
+    bool ResolveMeshResources(MeshInstance3D& mesh);
 }

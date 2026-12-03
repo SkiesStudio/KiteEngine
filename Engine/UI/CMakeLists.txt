@@ -67,7 +67,6 @@ add_library(KiteUI STATIC
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_widgets.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_demo.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_glfw.cpp
-    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_opengl3.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
 )
 add_library(Kite::UI ALIAS KiteUI)
@@ -96,7 +95,6 @@ target_link_libraries(KiteUI
         Kite::RHI
     PRIVATE
         glfw
-        glad
 )
 
 if (MSVC)
@@ -152,7 +150,6 @@ set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_widgets.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_demo.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_glfw.cpp
-    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_opengl3.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_dx12.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp

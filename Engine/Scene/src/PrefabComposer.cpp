@@ -657,7 +657,7 @@ namespace Kite {
             }
             if (entity.HasComponent<MeshInstance3D>()) {
                 auto& meshComp = entity.GetComponent<MeshInstance3D>();
-                CanonicalizeMeshAssetIdentity(meshComp, context);
+                CanonicalizeMeshAssetIdentity(meshComp);
                 if (entity.HasComponent<CollisionShape3D>()) {
                     const auto st = entity.GetComponent<CollisionShape3D>().ShapeType;
                     if (st == CollisionShapeType::ConvexHull || st == CollisionShapeType::Mesh ||
@@ -1016,7 +1016,7 @@ namespace Kite {
         auto& registry = sceneData->GetRegistry();
         const auto codecs = ComponentCodecRegistry::Get().GetRegisteredCodecs();
         std::string writeError;
-        SceneCodecUserContext userCtx{ context, physicsScene, false, &writeError };
+        SceneCodecUserContext userCtx{ physicsScene, false, &writeError };
 
         std::vector<const PrefabNode*> baseNodes;
         std::unordered_map<u64, const PrefabNode*> baseByUUID;
@@ -1314,7 +1314,7 @@ namespace Kite {
             }
         }
 
-        SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
+        SceneCodecUserContext userCtx{ physicsScene, false, nullptr };
 
         for (size_t i = 0; i < activeNodes.size(); ++i) {
             const PrefabNode* node = activeNodes[i];
@@ -1480,7 +1480,7 @@ namespace Kite {
         const entt::entity entHandle = static_cast<entt::entity>(targetEntity);
 
         std::string writeError;
-        SceneCodecUserContext userCtx{ context, physicsScene, false, &writeError };
+        SceneCodecUserContext userCtx{ physicsScene, false, &writeError };
         ComponentPropertyTree liveTree;
         liveTree.ComponentName = std::string(componentName);
         const auto reg = ComponentCodecRegistry::Get().FindCodec(componentName);
@@ -1622,7 +1622,7 @@ namespace Kite {
             if (remappedBase.ComponentName.empty()) remappedBase.ComponentName = std::string(componentName);
             RemapPropertyTreeEntityRefs(remappedBase, nodeToSceneUUID);
 
-            SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
+            SceneCodecUserContext userCtx{ physicsScene, false, nullptr };
             ComponentReadContext readCtx{ registry, entHandle, &userCtx, true, nullptr };
             if (!SceneComponentCodec::ReadComponentTree(readCtx, remappedBase)) {
                 if (outError) *outError = "Failed restoring component from base prefab";
@@ -1759,7 +1759,7 @@ namespace Kite {
             ? composed.ComposedDocument.AssetUUID
             : composed.ComposedDocument.RootNode.NodeUUID;
 
-        SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
+        SceneCodecUserContext userCtx{ physicsScene, false, nullptr };
         for (size_t i = 0; i < baseNodes.size(); ++i) {
             const PrefabNode* node = baseNodes[i];
             Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));

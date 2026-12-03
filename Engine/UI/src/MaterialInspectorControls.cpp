@@ -6,7 +6,6 @@
 #include <Kite/AssetThumbnailManager.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/FileSystem.hpp>
-#include <Kite/Window.hpp>
 #include <Kite/ShaderDragDropDecoder.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/SceneRenderSettings.hpp>
@@ -37,9 +36,8 @@ namespace Kite {
             auto relative = std::filesystem::relative(path,FileSystem::GetAssetDirectory(),ec);
             return !ec && !relative.empty() && *relative.begin()!=".." ? relative.generic_string() : path.generic_string();
         }
-        void AssignTexture(std::string& path,std::shared_ptr<Texture2D>& image,bool& enabled,const std::string& value) {
+        void AssignTexture(std::string& path,bool& enabled,const std::string& value) {
             path=value;
-            image=value.empty()?nullptr:MaterialCache::GetTexture(value);
             enabled=!value.empty();
         }
         bool BeginGroup(const char* title, bool open=false) {
@@ -155,8 +153,7 @@ namespace Kite {
         auto* draw=ImGui::GetWindowDrawList();
         draw->PushClipRect(min,max,true);
         if (texture) {
-            bool flip=Window::HasActiveContext();
-            draw->AddImage(static_cast<ImTextureID>(texture),ImVec2(min.x+3,min.y+3),ImVec2(min.x+29,min.y+29),ImVec2(0,flip?1.0f:0.0f),ImVec2(1,flip?0.0f:1.0f));
+            draw->AddImage(static_cast<ImTextureID>(texture),ImVec2(min.x+3,min.y+3),ImVec2(min.x+29,min.y+29),ImVec2(0.0f,0.0f),ImVec2(1.0f,1.0f));
         }
         std::string label=path.empty()?"Select texture...":std::filesystem::path(path).filename().string();
         draw->AddText(ImVec2(min.x+34,min.y+(32-ImGui::GetFontSize())*0.5f),ImGui::GetColorU32(ImGuiCol_Text),label.c_str());
@@ -299,7 +296,7 @@ namespace Kite {
             if (ImGui::Combo("##Packing",&mode,modes,2)) { m.TextureMode=static_cast<TextureMode>(mode); changed=true; }
             Tooltip("Choose separate AO/Roughness/Metallic maps or channel-packed ORM texture (R=AO, G=Roughness, B=Metallic).");
             if (m.TextureMode==TextureMode::PackedORM) {
-                Row("ORM Texture"); changed|=TextureSlot("ORM",m.ORMPath,m.UseORMMap,[&](const auto& p){AssignTexture(m.ORMPath,m.ORMMap,m.UseORMMap,p);});
+                Row("ORM Texture"); changed|=TextureSlot("ORM",m.ORMPath,m.UseORMMap,[&](const auto& p){AssignTexture(m.ORMPath,m.UseORMMap,p);});
                 Row("Channels"); ImGui::TextDisabled("R: AO  G: Roughness  B: Metallic");
             }
             EndGroup();
@@ -311,7 +308,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Base surface reflectance color and alpha opacity (linear HDR RGB >= 0, Alpha [0..1]).");
-            Row("Texture"); changed|=TextureSlot("Albedo",m.AlbedoPath,m.UseAlbedoMap,[&](const auto& p){AssignTexture(m.AlbedoPath,m.AlbedoMap,m.UseAlbedoMap,p);});
+            Row("Texture"); changed|=TextureSlot("Albedo",m.AlbedoPath,m.UseAlbedoMap,[&](const auto& p){AssignTexture(m.AlbedoPath,m.UseAlbedoMap,p);});
             EndGroup();
         }
         if (BeginGroup("Metallic")) {
@@ -323,7 +320,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Conductor blend factor [0=dielectric, 1=metallic].");
-            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("Metallic",m.MetallicPath,m.UseMetallicMap,[&](const auto& p){AssignTexture(m.MetallicPath,m.MetallicMap,m.UseMetallicMap,p);}); }
+            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("Metallic",m.MetallicPath,m.UseMetallicMap,[&](const auto& p){AssignTexture(m.MetallicPath,m.UseMetallicMap,p);}); }
             EndGroup();
         }
         if (BeginGroup("Roughness")) {
@@ -336,7 +333,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Microfacet surface roughness [0.04=mirror-like, 1.0=matte]. Multiplies Roughness/ORM green channel when mapped.");
-            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("Roughness",m.RoughnessPath,m.UseRoughnessMap,[&](const auto& p){AssignTexture(m.RoughnessPath,m.RoughnessMap,m.UseRoughnessMap,p);}); }
+            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("Roughness",m.RoughnessPath,m.UseRoughnessMap,[&](const auto& p){AssignTexture(m.RoughnessPath,m.UseRoughnessMap,p);}); }
             EndGroup();
         }
         if (BeginGroup("Emission")) {
@@ -353,7 +350,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Emissive radiance multiplier [0..10000].");
-            Row("Texture"); changed|=TextureSlot("Emission",m.EmissivePath,m.UseEmissiveMap,[&](const auto& p){AssignTexture(m.EmissivePath,m.EmissiveMap,m.UseEmissiveMap,p);});
+            Row("Texture"); changed|=TextureSlot("Emission",m.EmissivePath,m.UseEmissiveMap,[&](const auto& p){AssignTexture(m.EmissivePath,m.UseEmissiveMap,p);});
             EndGroup();
         }
         if (BeginGroup("Normal Map")) {
@@ -365,7 +362,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Tangent-space normal map perturbation multiplier [0..5].");
-            Row("Texture"); changed|=TextureSlot("Normal",m.NormalPath,m.UseNormalMap,[&](const auto& p){AssignTexture(m.NormalPath,m.NormalMap,m.UseNormalMap,p);});
+            Row("Texture"); changed|=TextureSlot("Normal",m.NormalPath,m.UseNormalMap,[&](const auto& p){AssignTexture(m.NormalPath,m.UseNormalMap,p);});
             EndGroup();
         }
         if (BeginGroup("Ambient Occlusion")) {
@@ -377,7 +374,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Diffuse indirect ambient occlusion strength [0..1].");
-            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("AO",m.AOPath,m.UseAOMap,[&](const auto& p){AssignTexture(m.AOPath,m.AOMap,m.UseAOMap,p);}); }
+            if (m.TextureMode==TextureMode::SeparateMaps) { Row("Texture"); changed|=TextureSlot("AO",m.AOPath,m.UseAOMap,[&](const auto& p){AssignTexture(m.AOPath,m.UseAOMap,p);}); }
             EndGroup();
         }
         if (BeginGroup("Clearcoat")) {
@@ -396,7 +393,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Microfacet roughness [0.04..1] of the clearcoat specular lobe.");
-            Row("Texture"); changed|=TextureSlot("Clearcoat",m.ClearcoatPath,m.UseClearcoatMap,[&](const auto& p){AssignTexture(m.ClearcoatPath,m.ClearcoatMap,m.UseClearcoatMap,p);});
+            Row("Texture"); changed|=TextureSlot("Clearcoat",m.ClearcoatPath,m.UseClearcoatMap,[&](const auto& p){AssignTexture(m.ClearcoatPath,m.UseClearcoatMap,p);});
             Row("Channels"); ImGui::TextDisabled("R: Strength  G: Glossiness");
             EndGroup();
         }
@@ -415,7 +412,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Tangent-space anisotropy axis rotation in full turns [0..1].");
-            Row("Texture"); changed|=TextureSlot("AnisotropyFlow",m.AnisotropyFlowPath,m.UseAnisotropyFlowMap,[&](const auto& p){AssignTexture(m.AnisotropyFlowPath,m.AnisotropyFlowMap,m.UseAnisotropyFlowMap,p);});
+            Row("Texture"); changed|=TextureSlot("AnisotropyFlow",m.AnisotropyFlowPath,m.UseAnisotropyFlowMap,[&](const auto& p){AssignTexture(m.AnisotropyFlowPath,m.UseAnisotropyFlowMap,p);});
             Row("Channels"); ImGui::TextDisabled("RG: Direction  A: Strength");
             EndGroup();
         }
@@ -531,7 +528,7 @@ namespace Kite {
             EndGroup();
         }
         if (BeginGroup("Detail Normal")) {
-            Row("Texture"); changed|=TextureSlot("DetailNormal",m.DetailNormalPath,m.UseDetailNormalMap,[&](const auto& p){AssignTexture(m.DetailNormalPath,m.DetailNormalMap,m.UseDetailNormalMap,p);});
+            Row("Texture"); changed|=TextureSlot("DetailNormal",m.DetailNormalPath,m.UseDetailNormalMap,[&](const auto& p){AssignTexture(m.DetailNormalPath,m.UseDetailNormalMap,p);});
             Row("Strength");
             if (ImGui::SliderFloat("##Strength",&m.DetailNormalStrength,MaterialParameterBounds::MinDetailNormalStrength,MaterialParameterBounds::MaxDetailNormalStrength,"%.2f")) {
                 m.DetailNormalStrength = MaterialParameterBounds::ClampFinite(
@@ -540,7 +537,7 @@ namespace Kite {
                 changed=true;
             }
             Tooltip("Secondary micro-normal perturbation blend weight [0..4].");
-            Row("Mask (R)"); changed|=TextureSlot("DetailMask",m.DetailMaskPath,m.UseDetailMaskMap,[&](const auto& p){AssignTexture(m.DetailMaskPath,m.DetailMaskMap,m.UseDetailMaskMap,p);});
+            Row("Mask (R)"); changed|=TextureSlot("DetailMask",m.DetailMaskPath,m.UseDetailMaskMap,[&](const auto& p){AssignTexture(m.DetailMaskPath,m.UseDetailMaskMap,p);});
             Row("Tiling");
             if (ImGui::DragFloat2("##Tiling",glm::value_ptr(m.DetailUVScale),0.05f,-1000,1000)) {
                 m.DetailUVScale = MaterialParameterBounds::SanitizeVec2(m.DetailUVScale, glm::vec2(1.0f));
@@ -621,10 +618,10 @@ namespace Kite {
             if (ImGui::Button("Clear All Textures")) {
                 m.SetAlbedo(""); m.SetNormal(""); m.SetRoughnessMap(""); m.SetMetallicMap("");
                 m.SetAOMap(""); m.SetEmissiveMap(""); m.SetORMMap("");
-                AssignTexture(m.DetailNormalPath,m.DetailNormalMap,m.UseDetailNormalMap,"");
-                AssignTexture(m.DetailMaskPath,m.DetailMaskMap,m.UseDetailMaskMap,"");
-                AssignTexture(m.ClearcoatPath,m.ClearcoatMap,m.UseClearcoatMap,"");
-                AssignTexture(m.AnisotropyFlowPath,m.AnisotropyFlowMap,m.UseAnisotropyFlowMap,"");
+                AssignTexture(m.DetailNormalPath,m.UseDetailNormalMap,"");
+                AssignTexture(m.DetailMaskPath,m.UseDetailMaskMap,"");
+                AssignTexture(m.ClearcoatPath,m.UseClearcoatMap,"");
+                AssignTexture(m.AnisotropyFlowPath,m.UseAnisotropyFlowMap,"");
                 changed=true;
             }
             EndGroup();

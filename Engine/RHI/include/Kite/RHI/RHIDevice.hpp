@@ -125,7 +125,6 @@ namespace Kite::RHI {
         }
         void SetState(RHIDeviceState state);
         bool TryInitNRI(RHIType backend, const RHIDeviceDesc& desc, const nri::AdapterDesc* adapterDesc);
-        void InitOpenGLFallback();
         void PopulateCapabilities();
 
     private:

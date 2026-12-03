@@ -355,10 +355,8 @@ namespace Kite {
                 b = ShaderPrewarmBackend::DX12;
             } else if (tok == "vulkan" || tok == "vk" || tok == "spirv") {
                 b = ShaderPrewarmBackend::Vulkan;
-            } else if (tok == "opengl" || tok == "gl") {
-                b = ShaderPrewarmBackend::OpenGL;
             } else {
-                outError = "Unsupported target backend in --backends: '" + tok + "' (expected dx12, vulkan, opengl, or none)";
+                outError = "Unsupported target backend in --backends: '" + tok + "' (expected dx12, vulkan, or none)";
                 return false;
             }
             if (std::find(outBackends.begin(), outBackends.end(), b) == outBackends.end()) {
@@ -392,8 +390,6 @@ namespace Kite {
                 targetFormats.push_back(RHI::RHIShaderFormat::DXIL);
             } else if (b == ShaderPrewarmBackend::Vulkan) {
                 targetFormats.push_back(RHI::RHIShaderFormat::SPIRV);
-            } else if (b == ShaderPrewarmBackend::OpenGL) {
-                result.HasOpenGLBackend = true;
             }
         }
 

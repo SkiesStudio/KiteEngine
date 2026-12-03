@@ -122,7 +122,7 @@ namespace Kite {
 
         const auto codecs = ComponentCodecRegistry::Get().GetRegisteredCodecs();
         std::string writeError;
-        SceneCodecUserContext userCtx{ &m_Context, m_PhysicsScene, false, &writeError };
+        SceneCodecUserContext userCtx{ m_PhysicsScene, false, &writeError };
 
         std::unordered_map<entt::entity, PrefabInstanceComponent> deltaRootMap;
         std::unordered_set<entt::entity> omittedPrefabMembers;
@@ -295,7 +295,7 @@ namespace Kite {
                         pendingHierarchy.push_back({ currentEntity, parentUUID, inheritT, inheritS });
                     }
                 } else {
-                    SceneCodecUserContext userCtx{ &m_Context, m_PhysicsScene, false, nullptr };
+                    SceneCodecUserContext userCtx{ m_PhysicsScene, false, nullptr };
                     ComponentReadContext readCtx{ registry, static_cast<entt::entity>(currentEntity), &userCtx, true, nullptr };
                     if (!reg->Codec->ReadPropertyTree(readCtx, tree)) {
                         currentSectionLines.clear();
@@ -472,7 +472,7 @@ namespace Kite {
 
         // An unresolved identity stays unresolved; names cannot recover it.
         auto meshView = m_Scene->GetRegistry().view<MeshInstance3D>();
-        for (auto entityID : meshView) CanonicalizeMeshAssetIdentity(meshView.get<MeshInstance3D>(entityID), &m_Context);
+        for (auto entityID : meshView) CanonicalizeMeshAssetIdentity(meshView.get<MeshInstance3D>(entityID));
 
         // Resolve animator-only entities too; all resource reads go through FileSystem/VFS.
         auto& animationRegistry = m_Scene->GetRegistry();
@@ -560,15 +560,8 @@ namespace Kite {
                     CollisionShapeType shapeType = CollisionShapeType::Box;
                     const glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
                     if (m_Scene->GetRegistry().all_of<MeshInstance3D>(entityID)) {
-                        auto& mc = m_Scene->GetRegistry().get<MeshInstance3D>(entityID);
-                        std::string aPath = mc.AssetPath;
-                        if (aPath.empty() && mc.VAO) {
-                            if (m_Context.CubeMesh && mc.VAO == m_Context.CubeMesh) aPath = "builtin://cube";
-                            else if (m_Context.SphereMesh && mc.VAO == m_Context.SphereMesh) aPath = "builtin://sphere";
-                            else if (m_Context.CylinderMesh && mc.VAO == m_Context.CylinderMesh) aPath = "builtin://cylinder";
-                            else if (m_Context.ConeMesh && mc.VAO == m_Context.ConeMesh) aPath = "builtin://cone";
-                            else if (m_Context.PlaneMesh && mc.VAO == m_Context.PlaneMesh) aPath = "builtin://plane";
-                        }
+                        const auto& mc = m_Scene->GetRegistry().get<MeshInstance3D>(entityID);
+                        const std::string& aPath = mc.AssetPath;
                         if (aPath == "builtin://plane") shapeType = CollisionShapeType::Plane;
                         else if (aPath == "builtin://sphere") shapeType = CollisionShapeType::Sphere;
                         else if (aPath == "builtin://cylinder") shapeType = CollisionShapeType::Cylinder;

@@ -10,7 +10,6 @@
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/CurveEditorWidget.hpp>
 #include <Kite/Entity.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/GuiTextureLease.hpp>
 #include <Kite/NodeCanvasWidget.hpp>
 #include <Kite/PerspectiveCamera.hpp>
@@ -411,7 +410,6 @@ namespace Kite {
 
         RHI::RHITexture* GetPreviewColorTexture() const;
         RHIViewportDescriptor* GetPreviewRHIViewport() const noexcept { return m_PreviewRHIViewport.get(); }
-        const std::shared_ptr<Framebuffer>& GetPreviewGLFramebuffer() const noexcept { return m_PreviewFramebuffer; }
         Scene* GetPreviewScene() const noexcept { return m_PreviewScene.get(); }
         Scene* GetSourcePreviewScene() const noexcept { return m_SourcePreviewScene.get(); }
         const RenderResult& GetLastPreviewRenderResult() const noexcept { return m_LastPreviewResult; }
@@ -636,7 +634,6 @@ namespace Kite {
         Entity m_PreviewSocketProp;
         std::unique_ptr<RHIViewportDescriptor> m_PreviewRHIViewport;
         std::shared_ptr<RHI::RHIViewTargets> m_HeadlessPreviewTargets;
-        std::shared_ptr<Framebuffer> m_PreviewFramebuffer;
         uint32_t m_PreviewWidth = 480;
         uint32_t m_PreviewHeight = 360;
         RenderResult m_LastPreviewResult{};
@@ -647,7 +644,6 @@ namespace Kite {
         Entity m_SourcePreviewActor;
         std::unique_ptr<RHIViewportDescriptor> m_SourcePreviewRHIViewport;
         std::shared_ptr<RHI::RHIViewTargets> m_SourceHeadlessPreviewTargets;
-        std::shared_ptr<Framebuffer> m_SourcePreviewFramebuffer;
         uint32_t m_SourcePreviewWidth = 320;
         uint32_t m_SourcePreviewHeight = 280;
 

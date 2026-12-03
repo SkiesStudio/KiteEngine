@@ -12,7 +12,6 @@
 #include <Kite/AnimationDefinition.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
@@ -55,10 +54,6 @@ namespace Kite {
     void SceneHierarchyPanel::ClearTexturePreview() {
         m_TexturePreviewLease.Reset();
         m_RHITexturePreview.reset();
-        if (m_GLTexturePreview) {
-            auto release = [texture = std::move(m_GLTexturePreview)] {};
-            if (m_DeferredRelease) m_DeferredRelease(std::move(release)); else release();
-        }
         m_TexturePreviewImGuiID = 0;
         m_LoadedTexturePath.clear();
         m_LoadedTextureWidth = m_LoadedTextureHeight = m_LoadedTextureChannels = 0;
@@ -68,25 +63,18 @@ namespace Kite {
         ImageDecodeOptions options;
         const auto source = LoadImageSource(path, options);
         auto failure = [&] { if (m_LoadedTexturePath != path) ClearTexturePreview(); };
-        if (RHI::RHIDevice::Get().IsNativeReady()) {
-            auto texture = ImageTextureCache::GetNative(source);
-            if (!texture) { failure(); return; }
-            if (m_LoadedTexturePath == path && m_RHITexturePreview == texture && m_TexturePreviewLease.IsValid()) return;
-            auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
-            if (!token.IsValid()) { failure(); return; }
-            ClearTexturePreview(); m_RHITexturePreview = std::move(texture); m_TexturePreviewLease = std::move(token);
-            m_TexturePreviewImGuiID = m_TexturePreviewLease.GetID();
-            m_LoadedTextureWidth = m_RHITexturePreview->GetWidth(); m_LoadedTextureHeight = m_RHITexturePreview->GetHeight();
-        } else {
-            TextureSpecification spec; spec.FlipVertically = false; spec.GenerateMipmaps = false;
-            spec.WrapS = spec.WrapT = TextureWrap::ClampToEdge;
-            auto texture = ImageTextureCache::GetGL(source, spec);
-            if (!texture) { failure(); return; }
-            if (m_LoadedTexturePath == path && m_GLTexturePreview == texture && texture->IsLoaded()) return;
-            ClearTexturePreview(); m_GLTexturePreview = std::move(texture);
-            m_TexturePreviewImGuiID = m_GLTexturePreview->GetRendererID();
-            m_LoadedTextureWidth = m_GLTexturePreview->GetWidth(); m_LoadedTextureHeight = m_GLTexturePreview->GetHeight();
+        if (!RHI::RHIDevice::Get().IsNativeReady()) {
+            failure();
+            return;
         }
+        auto texture = ImageTextureCache::GetNative(source);
+        if (!texture) { failure(); return; }
+        if (m_LoadedTexturePath == path && m_RHITexturePreview == texture && m_TexturePreviewLease.IsValid()) return;
+        auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
+        if (!token.IsValid()) { failure(); return; }
+        ClearTexturePreview(); m_RHITexturePreview = std::move(texture); m_TexturePreviewLease = std::move(token);
+        m_TexturePreviewImGuiID = m_TexturePreviewLease.GetID();
+        m_LoadedTextureWidth = m_RHITexturePreview->GetWidth(); m_LoadedTextureHeight = m_RHITexturePreview->GetHeight();
         m_LoadedTexturePath = path; m_LoadedTextureChannels = source.Image ? source.Image->SourceChannels : 4;
     }
 
@@ -540,11 +528,6 @@ namespace Kite {
                     m_OnSpawnAssetCallback(path);
                 } else if (m_Scene) {
                     SceneSerializerContext ctx;
-                    ctx.CubeMesh = m_CubeMesh;
-                    ctx.SphereMesh = m_SphereMesh;
-                    ctx.CylinderMesh = m_CylinderMesh;
-                    ctx.ConeMesh = m_ConeMesh;
-                    ctx.PlaneMesh = m_PlaneMesh;
                     auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
                     if (ent) m_SelectedEntity = ent;
                 }

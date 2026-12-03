@@ -29,11 +29,13 @@ namespace Kite {
         u32 Height = 720;
         bool VSync = true;
         bool Maximized = true;
-        GraphicsAPI GraphicsBackend = GraphicsAPI::OpenGL;
+#ifdef _WIN32
+        GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
+#else
+        GraphicsAPI GraphicsBackend = GraphicsAPI::Vulkan;
+#endif
 
-        // Optional host service callbacks for renderer initialization / viewport sync
-        std::function<bool(void* procAddress)> RendererInitCallback = nullptr;
-        std::function<void(u32 width, u32 height)> ViewportResizeCallback = nullptr;
+        // Optional host service callback for renderer shutdown
         std::function<void()> RendererShutdownCallback = nullptr;
     };
 

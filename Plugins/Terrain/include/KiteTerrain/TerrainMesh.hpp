@@ -2,7 +2,7 @@
 
 #include <KiteTerrain/TerrainData.hpp>
 #include <KiteTerrain/TerrainChunk.hpp>
-#include <Kite/VertexArray.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <memory>
 #include <vector>
 
@@ -37,7 +37,7 @@ namespace Kite::Terrain {
             std::vector<TerrainChunk>& chunks
         );
 
-        // Create or refresh GPU VertexArray for a chunk (Main Thread)
+        // Create or refresh GPU RHIMesh for a chunk (Main Thread)
         static void UploadChunkGPU(TerrainChunk& chunk);
 
         // Upload all chunks that need rebuild to GPU (Main Thread)
@@ -51,10 +51,10 @@ namespace Kite::Terrain {
             f32 lod2Dist = 160.0f
         );
 
-        // Build a single unified VAO for the entire terrain (optimal for single-draw-call scenes)
-        static std::shared_ptr<VertexArray> BuildCombinedVAO(const TerrainData& terrain);
+        // Build a single unified RHIMesh for the entire terrain (optimal for single-draw-call scenes)
+        static std::shared_ptr<RHI::RHIMesh> BuildCombinedRHIMesh(const TerrainData& terrain);
 
-        // Unified runtime terrain builder (creates/updates mesh VAO and Jolt physics collider)
+        // Unified runtime terrain builder (creates/updates RHIMesh and Jolt physics collider)
         static void BuildTerrainRuntime(
             Entity entity,
             TerrainComponent& tc,

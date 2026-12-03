@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Kite/Types.hpp>
-#include <Kite/VertexArray.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <glm/glm.hpp>
 #include <vector>
 #include <memory>
@@ -31,7 +31,7 @@ namespace Kite::Terrain {
 
         std::vector<TerrainVertex> Vertices;
         std::vector<u32> Indices;
-        std::shared_ptr<VertexArray> VAO;
+        std::shared_ptr<RHI::RHIMesh> Mesh;
 
         glm::vec3 GetCenter() const {
             return (BoundsMin + BoundsMax) * 0.5f;

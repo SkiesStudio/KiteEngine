@@ -1,10 +1,8 @@
 #include <Kite/Material.hpp>
 #include <Kite/ShaderPropertyPersistence.hpp>
-#include <Kite/Window.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/BlockText.hpp>
 #include <Kite/Log.hpp>
-#include <GLFW/glfw3.h>
 #include <fstream>
 #include <sstream>
 #include <cstdio>
@@ -22,201 +20,81 @@ namespace Kite {
         : m_Handle(handle), m_Name(name) {
     }
 
-    void Material::SetAlbedoTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_AlbedoMap = texture;
-        m_AlbedoPath = path;
-        m_UseAlbedoMap = (texture != nullptr && texture->IsLoaded());
-    }
-
     void Material::SetAlbedoPath(const std::string& path) {
         m_AlbedoPath = path;
-        if (path.empty()) {
-            ClearAlbedoTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_AlbedoMap = Texture2D::Create(resolved.string());
-                m_UseAlbedoMap = (m_AlbedoMap && m_AlbedoMap->IsLoaded());
-            } else {
-                m_UseAlbedoMap = true;
-            }
-        }
+        m_UseAlbedoMap = !path.empty();
     }
 
     void Material::ClearAlbedoTexture() {
         m_AlbedoPath.clear();
-        m_AlbedoMap = nullptr;
         m_UseAlbedoMap = false;
-    }
-
-    void Material::SetNormalTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_NormalMap = texture;
-        m_NormalPath = path;
-        m_UseNormalMap = (texture != nullptr && texture->IsLoaded());
     }
 
     void Material::SetNormalPath(const std::string& path) {
         m_NormalPath = path;
-        if (path.empty()) {
-            ClearNormalTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_NormalMap = Texture2D::Create(resolved.string());
-                m_UseNormalMap = (m_NormalMap && m_NormalMap->IsLoaded());
-            } else {
-                m_UseNormalMap = true;
-            }
-        }
+        m_UseNormalMap = !path.empty();
     }
 
     void Material::ClearNormalTexture() {
         m_NormalPath.clear();
-        m_NormalMap = nullptr;
         m_UseNormalMap = false;
-    }
-
-    void Material::SetRoughnessTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_RoughnessMap = texture;
-        m_RoughnessPath = path;
-        m_UseRoughnessMap = (texture != nullptr && texture->IsLoaded());
     }
 
     void Material::SetRoughnessPath(const std::string& path) {
         m_RoughnessPath = path;
-        if (path.empty()) {
-            ClearRoughnessTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_RoughnessMap = Texture2D::Create(resolved.string());
-                m_UseRoughnessMap = (m_RoughnessMap && m_RoughnessMap->IsLoaded());
-            } else {
-                m_UseRoughnessMap = true;
-            }
-        }
+        m_UseRoughnessMap = !path.empty();
     }
 
     void Material::ClearRoughnessTexture() {
         m_RoughnessPath.clear();
-        m_RoughnessMap = nullptr;
         m_UseRoughnessMap = false;
-    }
-
-    void Material::SetMetallicTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_MetallicMap = texture;
-        m_MetallicPath = path;
-        m_UseMetallicMap = (texture != nullptr && texture->IsLoaded());
     }
 
     void Material::SetMetallicPath(const std::string& path) {
         m_MetallicPath = path;
-        if (path.empty()) {
-            ClearMetallicTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_MetallicMap = Texture2D::Create(resolved.string());
-                m_UseMetallicMap = (m_MetallicMap && m_MetallicMap->IsLoaded());
-            } else {
-                m_UseMetallicMap = true;
-            }
-        }
+        m_UseMetallicMap = !path.empty();
     }
 
     void Material::ClearMetallicTexture() {
         m_MetallicPath.clear();
-        m_MetallicMap = nullptr;
         m_UseMetallicMap = false;
-    }
-
-    void Material::SetAOTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_AOMap = texture;
-        m_AOPath = path;
-        m_UseAOMap = (texture != nullptr && texture->IsLoaded());
     }
 
     void Material::SetAOPath(const std::string& path) {
         m_AOPath = path;
-        if (path.empty()) {
-            ClearAOTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_AOMap = Texture2D::Create(resolved.string());
-                m_UseAOMap = (m_AOMap && m_AOMap->IsLoaded());
-            } else {
-                m_UseAOMap = true;
-            }
-        }
+        m_UseAOMap = !path.empty();
     }
 
     void Material::ClearAOTexture() {
         m_AOPath.clear();
-        m_AOMap = nullptr;
         m_UseAOMap = false;
-    }
-
-    void Material::SetEmissiveTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_EmissiveMap = texture;
-        m_EmissivePath = path;
-        m_UseEmissiveMap = (texture != nullptr && texture->IsLoaded());
     }
 
     void Material::SetEmissivePath(const std::string& path) {
         m_EmissivePath = path;
-        if (path.empty()) {
-            ClearEmissiveTexture();
-        } else {
-            if (Window::HasActiveContext()) {
-                std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-                m_EmissiveMap = Texture2D::Create(resolved.string());
-                m_UseEmissiveMap = (m_EmissiveMap && m_EmissiveMap->IsLoaded());
-            } else {
-                m_UseEmissiveMap = true;
-            }
-        }
+        m_UseEmissiveMap = !path.empty();
     }
 
     void Material::ClearEmissiveTexture() {
         m_EmissivePath.clear();
-        m_EmissiveMap = nullptr;
         m_UseEmissiveMap = false;
-    }
-
-    void Material::SetORMTexture(const std::shared_ptr<Texture2D>& texture, const std::string& path) {
-        m_ORMMap = texture;
-        m_ORMPath = path;
-        m_UseORMMap = (m_ORMMap != nullptr);
     }
 
     void Material::SetORMPath(const std::string& path) {
         m_ORMPath = path;
-        if (!path.empty()) {
-            if (Window::HasActiveContext()) {
-                auto resolved = FileSystem::ResolveAssetPath(path);
-                m_ORMMap = Texture2D::Create(resolved.string());
-                m_UseORMMap = (m_ORMMap && m_ORMMap->IsLoaded());
-            } else {
-                m_UseORMMap = true;
-            }
-        } else {
-            m_ORMMap = nullptr;
-            m_UseORMMap = false;
-        }
+        m_UseORMMap = !path.empty();
     }
 
     void Material::ClearORMTexture() {
-        m_ORMMap = nullptr;
         m_ORMPath.clear();
         m_UseORMMap = false;
     }
 
     void Material::ResetTextures() {
-        m_AnisotropyFlowPath.clear(); m_AnisotropyFlowMap.reset(); m_UseAnisotropyFlowMap=false;
-        m_DetailNormalPath.clear(); m_DetailNormalMap.reset(); m_UseDetailNormalMap=false;
-        m_DetailMaskPath.clear(); m_DetailMaskMap.reset(); m_UseDetailMaskMap=false;
-        m_ClearcoatPath.clear(); m_ClearcoatMap.reset(); m_UseClearcoatMap=false;
+        m_AnisotropyFlowPath.clear(); m_UseAnisotropyFlowMap = false;
+        m_DetailNormalPath.clear(); m_UseDetailNormalMap = false;
+        m_DetailMaskPath.clear(); m_UseDetailMaskMap = false;
+        m_ClearcoatPath.clear(); m_UseClearcoatMap = false;
         ClearAlbedoTexture();
         ClearNormalTexture();
         ClearRoughnessTexture();
@@ -392,84 +270,6 @@ namespace Kite {
         m_CullMode = CullMode::None;
         m_AlphaCutoff = 0.5f;
         m_DepthWrite = true;
-    }
-
-    void Material::Bind(Shader& shader, uint32_t slotAlbedo, uint32_t slotNormal, uint32_t slotRoughness, uint32_t slotMetallic) const {
-        if (UseAlbedoMap() && m_AlbedoMap->IsLoaded()) {
-            m_AlbedoMap->Bind(slotAlbedo);
-            shader.SetInt("u_UseAlbedoMap", 1);
-        } else {
-            Texture2D::GetWhiteTexture()->Bind(slotAlbedo);
-            shader.SetInt("u_UseAlbedoMap", 0);
-        }
-
-        if (UseNormalMap() && m_NormalMap->IsLoaded()) {
-            m_NormalMap->Bind(slotNormal);
-            shader.SetInt("u_UseNormalMap", 1);
-        } else {
-            Texture2D::GetFlatNormalTexture()->Bind(slotNormal);
-            shader.SetInt("u_UseNormalMap", 0);
-        }
-
-        if (UseRoughnessMap() && m_RoughnessMap->IsLoaded()) {
-            m_RoughnessMap->Bind(slotRoughness);
-            shader.SetInt("u_UseRoughnessMap", 1);
-        } else {
-            Texture2D::GetDefaultRoughnessTexture()->Bind(slotRoughness);
-            shader.SetInt("u_UseRoughnessMap", 0);
-        }
-
-        if (UseMetallicMap() && m_MetallicMap->IsLoaded()) {
-            m_MetallicMap->Bind(slotMetallic);
-            shader.SetInt("u_UseMetallicMap", 1);
-        } else {
-            Texture2D::GetBlackTexture()->Bind(slotMetallic);
-            shader.SetInt("u_UseMetallicMap", 0);
-        }
-
-        if (m_TextureMode == TextureMode::PackedORM && UseORMMap() && m_ORMMap->IsLoaded()) {
-            m_ORMMap->Bind(slotRoughness);
-            shader.SetInt("u_TextureMode", 1);
-        } else {
-            shader.SetInt("u_TextureMode", 0);
-        }
-        shader.SetFloat2("u_UVScale", m_UVScale);
-        shader.SetFloat2("u_UVOffset", m_UVOffset);
-        shader.SetFloat("u_Roughness", m_Roughness);
-        shader.SetFloat("u_Metallic", m_Metallic);
-        shader.SetFloat("u_NormalStrength", m_NormalStrength);
-        shader.SetFloat3("u_EmissionColor", m_EmissionColor);
-        shader.SetFloat("u_EmissionIntensity", m_EmissionIntensity);
-        shader.SetFloat4("u_Color1", m_AlbedoColor);
-        shader.SetInt("u_SurfaceType", static_cast<int>(m_SurfaceType));
-        shader.SetFloat("u_AlphaCutoff", m_AlphaCutoff);
-        shader.SetFloat("u_ClearcoatStrength", m_ClearcoatStrength);
-        shader.SetFloat("u_ClearcoatRoughness", m_ClearcoatRoughness);
-        shader.SetFloat("u_AnisotropyStrength", m_AnisotropyStrength);
-        shader.SetFloat("u_AnisotropyRotation", m_AnisotropyRotation);
-    }
-
-    void Material::BindDefault(Shader& shader, const glm::vec4& color1, const glm::vec4& color2,
-                               uint32_t slotAlbedo, uint32_t slotNormal, uint32_t slotRoughness, uint32_t slotMetallic) {
-        Texture2D::GetWhiteTexture()->Bind(slotAlbedo);
-        Texture2D::GetFlatNormalTexture()->Bind(slotNormal);
-        Texture2D::GetDefaultRoughnessTexture()->Bind(slotRoughness);
-        Texture2D::GetBlackTexture()->Bind(slotMetallic);
-
-        shader.SetInt("u_UseAlbedoMap", 0);
-        shader.SetInt("u_SurfaceType",static_cast<int>(SurfaceType::Opaque));
-        shader.SetFloat("u_AlphaCutoff",0.5f);
-        shader.SetInt("u_UseNormalMap", 0);
-        shader.SetInt("u_UseRoughnessMap", 0);
-        shader.SetInt("u_UseMetallicMap", 0);
-        shader.SetFloat2("u_UVScale", glm::vec2(1.0f, 1.0f));
-        shader.SetFloat("u_Roughness", 0.5f);
-        shader.SetFloat("u_Metallic", 0.0f);
-        shader.SetFloat("u_NormalStrength", 1.0f);
-        shader.SetFloat3("u_EmissionColor", glm::vec3(0.0f));
-        shader.SetFloat("u_EmissionIntensity", 0.0f);
-        shader.SetFloat4("u_Color1", color1);
-        shader.SetFloat4("u_Color2", color2);
     }
 
     bool Material::Save(const std::filesystem::path& filepath) const {

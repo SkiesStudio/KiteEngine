@@ -1,25 +1,5 @@
-foreach(stage VERTEX FRAGMENT)
-    if(stage STREQUAL "VERTEX")
-        set(ext vert)
-    else()
-        set(ext frag)
-    endif()
-    set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Checkerboard.${ext}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
-    file(READ "${source}" KITE_SCENE_${stage})
-    # MSVC caps one string token; concatenate canonical source one line per token.
-    string(REPLACE "\n" "\n)KITESCENE\"\nR\"KITESCENE(" KITE_SCENE_${stage} "${KITE_SCENE_${stage}}")
-endforeach()
-configure_file(src/SceneShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/SceneShaderSource.hpp" @ONLY)
-
-foreach(stage HLSL VERTEX FRAGMENT)
-    if(stage STREQUAL "HLSL")
-        set(ext hlsl)
-    elseif(stage STREQUAL "VERTEX")
-        set(ext vert)
-    else()
-        set(ext frag)
-    endif()
+foreach(stage HLSL)
+    set(ext hlsl)
     set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Canvas2D.${ext}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" KITE_CANVAS_${stage})
@@ -79,28 +59,16 @@ endforeach()
 configure_file(src/MaterialSurfaceSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/MaterialSurfaceSource.hpp" @ONLY)
 
 add_library(KiteRenderer STATIC
-    src/RenderCommand.cpp
-    src/Shader.cpp
-    src/BuiltinSceneShader.cpp
     src/MaterialSurfaceShader.cpp
-    src/Buffer.cpp
-    src/VertexArray.cpp
     src/PerspectiveCamera.cpp
     src/PerspectiveCameraController.cpp
-    src/PrimitiveMesh.cpp
-    src/Framebuffer.cpp
-    src/ShadowMap.cpp
     src/CascadedShadowMap.cpp
     src/LocalShadowMap.cpp
     src/EnvironmentBake.cpp
-    src/Texture2D.cpp
     src/ImageTextureCache.cpp
-    src/Skybox.cpp
     src/Material.cpp
     src/ShaderPropertyReflection.cpp
     src/ShaderPropertyPersistence.cpp
-    src/Cubemap.cpp
-    src/SkinningPipeline.cpp
     src/MaterialBindingPlan.cpp
     src/CustomShaderInterface.cpp
     src/ShaderDragDropDecoder.cpp
@@ -142,15 +110,7 @@ target_link_libraries(KiteRenderer
         Kite::Core
         Kite::Platform
         Kite::RHI
-    PRIVATE
-        glad
 )
 
 target_include_directories(KiteRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-if(KITE_ENABLE_GL_COMPATIBILITY)
-    target_link_libraries(KiteRenderer PRIVATE KiteBCnDecode)
-    target_compile_definitions(KiteRenderer PRIVATE KITE_ENABLE_GL_COMPATIBILITY=1)
-else()
-    target_compile_definitions(KiteRenderer PRIVATE KITE_ENABLE_GL_COMPATIBILITY=0)
-endif()
 kite_target_pch(KiteRenderer CORE)

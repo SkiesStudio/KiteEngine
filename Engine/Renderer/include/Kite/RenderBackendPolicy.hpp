@@ -33,7 +33,7 @@ namespace Kite {
     const char* BackendFeatureName(BackendFeature feature);
 
     enum class BackendFeatureState : uint8_t { Disabled, Fallback, Unavailable, Native };
-    enum class BackendQualityTier : uint8_t { None, Compatibility, Standard, Advanced };
+    enum class BackendQualityTier : uint8_t { None, Standard, Advanced };
 
     struct BackendFeatureDecision {
         BackendFeatureState State = BackendFeatureState::Disabled;

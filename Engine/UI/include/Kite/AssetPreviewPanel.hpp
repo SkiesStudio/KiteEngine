@@ -4,7 +4,6 @@
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/SceneSerializer.hpp>
-#include <Kite/Framebuffer.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
 #include <Kite/Entity.hpp>
@@ -18,7 +17,6 @@
 namespace Kite {
 
     namespace RHI { class RHITexture; }
-    class Texture2D;
 
     enum class PreviewMeshType {
         Sphere = 0,
@@ -53,7 +51,7 @@ namespace Kite {
         size_t GetTotalVertices() const { return m_TotalVertices; }
         size_t GetTotalTriangles() const { return m_TotalTriangles; }
 
-        void SetSceneContext(Scene* scene, PhysicsScene* physicsScene, std::shared_ptr<VertexArray> fallbackMesh, const SceneSerializerContext* serializerContext = nullptr);
+        void SetSceneContext(Scene* scene, PhysicsScene* physicsScene, const SceneSerializerContext* serializerContext = nullptr);
         void InitRHI(ImGuiLayer* imguiLayer);
         PreviewMeshType GetPreviewMeshType() const { return m_PreviewMeshType; }
         void SetPreviewMeshType(PreviewMeshType type);
@@ -70,7 +68,6 @@ namespace Kite {
         const SceneRenderSettings& GetEffectivePreviewRenderSettings() const { return m_LastEffectiveSettings; }
         const std::string& GetEnvironmentFallbackReason() const { return m_EnvironmentFallbackReason; }
         RHIViewportDescriptor* GetRHIViewport() const { return m_RHIViewport.get(); }
-        const std::shared_ptr<Framebuffer>& GetGLFramebuffer() const { return m_Framebuffer; }
         Scene* GetPreviewScene() const { return m_PreviewScene.get(); }
         void ShutdownPreview();
         const std::string& GetRenderDiagnostic() const { return m_RenderDiagnostic; }
@@ -103,13 +100,11 @@ namespace Kite {
     private:
         std::filesystem::path m_CurrentAssetPath;
         KiteLoadedPackage m_CurrentPackage;
-        std::vector<std::shared_ptr<VertexArray>> m_PartVAOs;
         bool m_IsPrefab = false;
         PrefabDocument m_CurrentPrefab;
         bool m_HasAsset = false;
 
         // Viewport & Rendering
-        std::shared_ptr<Framebuffer> m_Framebuffer;
         std::unique_ptr<RHIViewportDescriptor> m_RHIViewport;
         ImGuiLayer* m_ImGuiLayer = nullptr;
         GuiTextureRegistrar m_TextureRegistrar;
@@ -142,7 +137,6 @@ namespace Kite {
         std::vector<Entity> m_MatchedEnvEntities;
         bool m_HasMatchedSceneLights = false;
         std::filesystem::path m_CustomMeshPath;
-        std::shared_ptr<VertexArray> m_CustomMeshVAO;
 
         // Cached Bounds
         glm::vec3 m_Center{ 0.0f };
@@ -154,7 +148,6 @@ namespace Kite {
         // Scene linkage for spawning
         Scene* m_Scene = nullptr;
         PhysicsScene* m_PhysicsScene = nullptr;
-        std::shared_ptr<VertexArray> m_FallbackMesh;
         const SceneSerializerContext* m_SerializerContext = nullptr;
 
         // Multi-Backend Scene & Lighting Preview
@@ -176,7 +169,6 @@ namespace Kite {
         void FreeIconTextures();
         std::unordered_map<std::string, IconTextureRegion> m_IconRegions;
         std::unordered_map<std::string, std::pair<std::shared_ptr<RHI::RHITexture>, GuiTextureLease>> m_IconCache;
-        std::unordered_map<std::string, std::shared_ptr<Texture2D>> m_GLIconCache;
     };
 
 }

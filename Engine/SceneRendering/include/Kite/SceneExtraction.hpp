@@ -22,7 +22,7 @@ namespace Kite {
     };
 
     bool ResolveRenderWorldResources(RenderWorld& world);
-    bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI, bool forOpenGL);
+    bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI);
     std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene);
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);
     bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount = 1u);

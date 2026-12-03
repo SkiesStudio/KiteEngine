@@ -15,8 +15,7 @@ namespace Kite {
 
     enum class ShaderPrewarmBackend : u8 {
         DX12 = 0,
-        Vulkan = 1,
-        OpenGL = 2
+        Vulkan = 1
     };
 
     struct ShaderPrewarmArtifact {
@@ -53,7 +52,6 @@ namespace Kite {
         size_t MaterialGraphBlobsCompiled = 0;
         size_t VFXGraphBlobsCompiled = 0;
         size_t CustomShadersCompiled = 0;
-        bool HasOpenGLBackend = false;
     };
 
     class ShaderPrewarmer {

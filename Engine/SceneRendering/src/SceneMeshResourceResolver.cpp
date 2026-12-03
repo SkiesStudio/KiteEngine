@@ -1,10 +1,7 @@
 #include <Kite/SceneMeshResourceResolver.hpp>
 #include <Kite/Components.hpp>
-#include <Kite/PrimitiveMesh.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/AssetSerializer.hpp>
-#include <Kite/FileSystem.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 
 namespace Kite {
@@ -54,29 +51,17 @@ namespace Kite {
         return arena.AdmitAssetGeneration(req, activeCmd, outReport);
     }
 
-    bool ResolveMeshResources(MeshInstance3D& mesh, const BuiltinMeshResources* resources) {
-        CanonicalizeMeshAssetIdentity(mesh, resources);
-        const auto builtin = ParseBuiltinMesh(mesh.AssetPath);
+    bool ResolveMeshResources(MeshInstance3D& mesh) {
+        CanonicalizeMeshAssetIdentity(mesh);
         auto& device = RHI::RHIDevice::Get();
-        if (device.GetBackend() == RHI::RHIType::Direct3D12 || device.GetBackend() == RHI::RHIType::Vulkan) {
-            if (!device.CanCreateResources()) return false;
-            if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && mesh.Source) {
-                mesh.RHIMeshAsset = CreateRHIMeshFromSource(*mesh.Source, mesh.Source->Name);
-                return mesh.RHIMeshAsset && mesh.RHIMeshAsset->IsValid();
-            }
-            if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && !mesh.AssetPath.empty()) {
-                mesh.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(mesh.AssetPath);
-            }
+        if (!device.CanCreateResources()) return false;
+        if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && mesh.Source) {
+            mesh.RHIMeshAsset = CreateRHIMeshFromSource(*mesh.Source, mesh.Source->Name);
             return mesh.RHIMeshAsset && mesh.RHIMeshAsset->IsValid();
         }
-        if (mesh.VAO) return true;
-        if (!PrimitiveMesh::HasContext()) return false;
-        if (mesh.Source) mesh.VAO = CreateVertexArrayFromMeshSource(*mesh.Source);
-        else if (builtin) mesh.VAO = PrimitiveMesh::CreateBuiltin(*builtin);
-        else if (!mesh.AssetPath.empty()) {
-            const auto source = AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(mesh.AssetPath));
-            if (source.Success) mesh.VAO = CreateVertexArrayFromMeshSource(source.SourceData);
+        if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && !mesh.AssetPath.empty()) {
+            mesh.RHIMeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(mesh.AssetPath);
         }
-        return mesh.VAO != nullptr;
+        return mesh.RHIMeshAsset && mesh.RHIMeshAsset->IsValid();
     }
 }

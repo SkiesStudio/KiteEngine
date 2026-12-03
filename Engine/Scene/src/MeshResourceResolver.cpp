@@ -143,33 +143,10 @@ namespace Kite {
         return revision;
     }
 
-    std::shared_ptr<VertexArray> BuiltinMeshResources::Get(BuiltinMeshId id) const {
-        switch (id) {
-            case BuiltinMeshId::Cube: return CubeMesh;
-            case BuiltinMeshId::Sphere: return SphereMesh;
-            case BuiltinMeshId::Cylinder: return CylinderMesh;
-            case BuiltinMeshId::Cone: return ConeMesh;
-            case BuiltinMeshId::Plane: return PlaneMesh;
-            default: return nullptr;
-        }
-    }
-
-    std::string IdentifyBuiltinMesh(const std::shared_ptr<VertexArray>& mesh, const BuiltinMeshResources& resources) {
-        if (mesh) {
-            for (const auto& definition : BuiltinMeshes) {
-                if (resources.Get(definition.Id) == mesh) return std::string(definition.URI);
-            }
-        }
-        return {};
-    }
-
-    bool CanonicalizeMeshAssetIdentity(MeshInstance3D& mesh, const BuiltinMeshResources* resources) {
+    bool CanonicalizeMeshAssetIdentity(MeshInstance3D& mesh) {
         const auto builtin = ParseBuiltinMesh(mesh.AssetPath);
         if (builtin) mesh.AssetPath = GetBuiltinMeshDefinition(*builtin)->URI;
-        if (!mesh.VAO && builtin && resources) {
-            mesh.VAO = resources->Get(*builtin);
-        }
-        return !mesh.AssetPath.empty() || mesh.Source || mesh.VAO || mesh.RHIMeshAsset;
+        return !mesh.AssetPath.empty() || mesh.Source || mesh.RHIMeshAsset;
     }
 
     std::shared_ptr<const KiteMeshSource> ResolveMeshSourceCPU(MeshInstance3D& mesh) {

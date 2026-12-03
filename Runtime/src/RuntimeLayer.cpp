@@ -6,7 +6,6 @@
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/SceneViewDispatcher.hpp>
 #include <Kite/SceneExtraction.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/Components.hpp>
@@ -18,7 +17,6 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/Path.hpp>
 #include <stdexcept>
-#include <Kite/RenderCommand.hpp>
 #include <Kite/AudioEngine.hpp>
 #include <Kite/ApplicationUI.hpp>
 #include <GLFW/glfw3.h>
@@ -218,11 +216,6 @@ namespace Kite {
         if (!startScenePath.empty() && FileSystem::Exists(startScenePath)) {
             SceneSerializer serializer(m_Scene.get(), m_PhysicsScene.get());
             SceneSerializerContext ctx;
-            ctx.CubeMesh = PrimitiveMesh::CreateCube();
-            ctx.SphereMesh = PrimitiveMesh::CreateSphere(24, 32);
-            ctx.CylinderMesh = PrimitiveMesh::CreateCylinder(32);
-            ctx.ConeMesh = PrimitiveMesh::CreateCone(32);
-            ctx.PlaneMesh = PrimitiveMesh::CreatePlane();
             ctx.ScriptBinder = [](Entity entity, const std::string& scriptName) {
                 if (!scriptName.empty() && !ScriptRegistry::Has(scriptName)) throw std::runtime_error("Required project script is missing from this player: " + scriptName);
                 if (!entity.HasComponent<ScriptStackComponent>()) {
@@ -560,7 +553,6 @@ namespace Kite {
             dispatch.Height = m_WindowHeight;
             dispatch.BaseSettings = settings;
             dispatch.Physics = m_PhysicsScene.get();
-            dispatch.MainGLTargetFBO = nullptr;
             dispatch.IsGameplayView = true;
             dispatch.TransformsCurrent = true;
             dispatch.DeltaTime = ts.GetSeconds();

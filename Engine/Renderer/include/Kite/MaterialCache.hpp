@@ -1,7 +1,6 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/UUID.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <filesystem>
@@ -18,10 +17,6 @@ namespace Kite {
 
         using PathUUIDResolver = std::function<UUID(const std::filesystem::path&)>;
         static void SetPathUUIDResolver(PathUUIDResolver resolver);
-        // Texture Cache
-        static std::shared_ptr<Texture2D> GetTexture(const std::filesystem::path& path);
-        static std::shared_ptr<Texture2D> GetTexture(UUID uuid);
-        static void ClearTextureCache();
 
         // Material Cache
         static std::shared_ptr<Material> GetMaterial(const std::filesystem::path& path);

@@ -15,15 +15,12 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/ScriptRegistry.hpp>
-#include <Kite/PrimitiveMesh.hpp>
 #include <Kite/AssetSerializer.hpp>
-#include <Kite/SceneRenderBridge.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/Texture2D.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/Window.hpp>
@@ -44,7 +41,6 @@
 #include <cstring>
 #include <filesystem>
 
-#include <Kite/VertexArray.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <algorithm>
 #include <cctype>
@@ -167,20 +163,6 @@ namespace Kite {
         }
     }
 
-    void SceneHierarchyPanel::SetMeshes(
-        std::shared_ptr<VertexArray> cube,
-        std::shared_ptr<VertexArray> sphere,
-        std::shared_ptr<VertexArray> cylinder,
-        std::shared_ptr<VertexArray> cone,
-        std::shared_ptr<VertexArray> plane
-    ) {
-        m_CubeMesh = cube;
-        m_SphereMesh = sphere;
-        m_CylinderMesh = cylinder;
-        m_ConeMesh = cone;
-        m_PlaneMesh = plane;
-    }
-
     Entity SceneHierarchyPanel::CreatePrimitive(int primitiveType, const glm::vec3& position, bool isDynamic) {
         if (!m_Scene) return {};
 
@@ -196,9 +178,9 @@ namespace Kite {
                 std::string name = isDynamic ? "Dynamic Box" : "Cube";
                 entity = m_Scene->CreateEntity(name);
                 entity.AddComponent<TransformComponent>(position, glm::vec3(1.0f, 1.0f, 1.0f));
-                auto& mesh = entity.AddComponent<MeshInstance3D>(m_CubeMesh, 1, 4.0f,
-                    defaultPrimaryColor, defaultSecondaryColor);
-                mesh.AssetPath = GetBuiltinMeshDefinition(BuiltinMeshId::Cube)->URI;
+                auto& mesh = entity.AddComponent<MeshInstance3D>(
+                    std::string(GetBuiltinMeshDefinition(BuiltinMeshId::Cube)->URI),
+                    1, 4.0f, defaultPrimaryColor, defaultSecondaryColor);
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
@@ -210,9 +192,9 @@ namespace Kite {
                 std::string name = isDynamic ? "Dynamic Sphere" : "Sphere";
                 entity = m_Scene->CreateEntity(name);
                 entity.AddComponent<TransformComponent>(position, glm::vec3(1.0f, 1.0f, 1.0f));
-                auto& mesh = entity.AddComponent<MeshInstance3D>(m_SphereMesh, 2, 4.0f,
-                    defaultPrimaryColor, defaultSecondaryColor);
-                mesh.AssetPath = GetBuiltinMeshDefinition(BuiltinMeshId::Sphere)->URI;
+                auto& mesh = entity.AddComponent<MeshInstance3D>(
+                    std::string(GetBuiltinMeshDefinition(BuiltinMeshId::Sphere)->URI),
+                    2, 4.0f, defaultPrimaryColor, defaultSecondaryColor);
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
@@ -224,9 +206,9 @@ namespace Kite {
                 std::string name = isDynamic ? "Dynamic Cylinder" : "Cylinder";
                 entity = m_Scene->CreateEntity(name);
                 entity.AddComponent<TransformComponent>(position, glm::vec3(1.0f, 1.0f, 1.0f));
-                auto& mesh = entity.AddComponent<MeshInstance3D>(m_CylinderMesh, 1, 4.0f,
-                    defaultPrimaryColor, defaultSecondaryColor);
-                mesh.AssetPath = GetBuiltinMeshDefinition(BuiltinMeshId::Cylinder)->URI;
+                auto& mesh = entity.AddComponent<MeshInstance3D>(
+                    std::string(GetBuiltinMeshDefinition(BuiltinMeshId::Cylinder)->URI),
+                    1, 4.0f, defaultPrimaryColor, defaultSecondaryColor);
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cylinder, 0.5f, 0.5f);
@@ -238,9 +220,9 @@ namespace Kite {
                 std::string name = isDynamic ? "Dynamic Cone" : "Cone";
                 entity = m_Scene->CreateEntity(name);
                 entity.AddComponent<TransformComponent>(position, glm::vec3(1.0f, 1.0f, 1.0f));
-                auto& mesh = entity.AddComponent<MeshInstance3D>(m_ConeMesh, 1, 4.0f,
-                    defaultPrimaryColor, defaultSecondaryColor);
-                mesh.AssetPath = GetBuiltinMeshDefinition(BuiltinMeshId::Cone)->URI;
+                auto& mesh = entity.AddComponent<MeshInstance3D>(
+                    std::string(GetBuiltinMeshDefinition(BuiltinMeshId::Cone)->URI),
+                    1, 4.0f, defaultPrimaryColor, defaultSecondaryColor);
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cone, 0.5f, 0.5f);
@@ -252,11 +234,10 @@ namespace Kite {
                 entity = m_Scene->CreateEntity("Plane");
                 entity.AddComponent<TransformComponent>(position, glm::vec3(20.0f, 1.0f, 20.0f));
                 auto& mc = entity.AddComponent<MeshInstance3D>(
-                    m_PlaneMesh, 1, 8.0f,
+                    "builtin://plane", 1, 8.0f,
                     glm::vec4(0.35f, 0.38f, 0.42f, 1.0f),
                     glm::vec4(0.20f, 0.22f, 0.25f, 1.0f)
                 );
-                mc.AssetPath = "builtin://plane";
                 ResolveMeshResources(mc);
                 break;
             }
@@ -550,13 +531,7 @@ namespace Kite {
                         std::string ext = p.extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
                         if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
-                            SceneSerializerContext ctx;
-                            ctx.CubeMesh = m_CubeMesh;
-                            ctx.SphereMesh = m_SphereMesh;
-                            ctx.CylinderMesh = m_CylinderMesh;
-                            ctx.ConeMesh = m_ConeMesh;
-                            ctx.PlaneMesh = m_PlaneMesh;
-                            auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
+                            auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f));
                             if (spawned) {
                                 m_SelectedEntity = spawned;
                             }
@@ -585,15 +560,14 @@ namespace Kite {
                                         ct.Rotation = part.LocalRotation;
 
                                         auto partFullPath = p.parent_path() / part.RelativePath;
-                                        auto partVao = CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                                        childEntity.AddComponent<MeshInstance3D>(
-                                            partVao ? partVao : m_CubeMesh,
+                                        auto& mc = childEntity.AddComponent<MeshInstance3D>(
                                             partFullPath.string(),
                                             part.LoadedMesh.SourceData.PatternMode,
                                             part.LoadedMesh.SourceData.TileScale,
                                             part.LoadedMesh.SourceData.ColorPrimary,
                                             part.LoadedMesh.SourceData.ColorSecondary
                                         );
+                                        mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
 
                                         childEntity.AddComponent<HierarchyComponent>((entt::entity)rootEntity);
                                         rootHierarchy.Children.push_back((entt::entity)childEntity);
@@ -606,15 +580,14 @@ namespace Kite {
                                     std::string entityTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
                                     auto newEnt = m_Scene->CreateEntity(entityTag);
                                     newEnt.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                    auto partVao = CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                                    newEnt.AddComponent<MeshInstance3D>(
-                                        partVao ? partVao : m_CubeMesh,
+                                    auto& mc = newEnt.AddComponent<MeshInstance3D>(
                                         p.string(),
                                         part.LoadedMesh.SourceData.PatternMode,
                                         part.LoadedMesh.SourceData.TileScale,
                                         part.LoadedMesh.SourceData.ColorPrimary,
                                         part.LoadedMesh.SourceData.ColorSecondary
                                     );
+                                    mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                                     m_SelectedEntity = newEnt;
                                     KITE_INFO("Instantiated 3D model '{0}' via Scene Hierarchy drop", p.filename().string());
                                 }
@@ -717,13 +690,7 @@ namespace Kite {
                             std::string ext = p.extension().string();
                             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
                             if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
-                                SceneSerializerContext ctx;
-                                ctx.CubeMesh = m_CubeMesh;
-                                ctx.SphereMesh = m_SphereMesh;
-                                ctx.CylinderMesh = m_CylinderMesh;
-                                ctx.ConeMesh = m_ConeMesh;
-                                ctx.PlaneMesh = m_PlaneMesh;
-                                auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
+                                auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f));
                                 if (spawned) {
                                     m_SelectedEntity = spawned;
                                 }
@@ -752,15 +719,14 @@ namespace Kite {
                                             ct.Rotation = part.LocalRotation;
 
                                             auto partFullPath = p.parent_path() / part.RelativePath;
-                                            auto partVao = CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                                            childEntity.AddComponent<MeshInstance3D>(
-                                                partVao ? partVao : m_CubeMesh,
+                                            auto& mc = childEntity.AddComponent<MeshInstance3D>(
                                                 partFullPath.string(),
                                                 part.LoadedMesh.SourceData.PatternMode,
                                                 part.LoadedMesh.SourceData.TileScale,
                                                 part.LoadedMesh.SourceData.ColorPrimary,
                                                 part.LoadedMesh.SourceData.ColorSecondary
                                             );
+                                            mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
 
                                             childEntity.AddComponent<HierarchyComponent>((entt::entity)rootEntity);
                                             rootHierarchy.Children.push_back((entt::entity)childEntity);
@@ -773,15 +739,14 @@ namespace Kite {
                                         std::string entityTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
                                         auto newEnt = m_Scene->CreateEntity(entityTag);
                                         newEnt.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                        auto partVao = CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                                        newEnt.AddComponent<MeshInstance3D>(
-                                            partVao ? partVao : m_CubeMesh,
+                                        auto& mc = newEnt.AddComponent<MeshInstance3D>(
                                             p.string(),
                                             part.LoadedMesh.SourceData.PatternMode,
                                             part.LoadedMesh.SourceData.TileScale,
                                             part.LoadedMesh.SourceData.ColorPrimary,
                                             part.LoadedMesh.SourceData.ColorSecondary
                                         );
+                                        mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                                         m_SelectedEntity = newEnt;
                                         KITE_INFO("Instantiated 3D model '{0}' via Properties drop", p.filename().string());
                                     }

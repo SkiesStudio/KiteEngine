@@ -61,30 +61,6 @@ namespace Kite {
                 caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
 
-            case RendererBackendType::OpenGL_Compatibility:
-                caps.BackendName = "OpenGL Compatibility";
-                caps.SupportsMSAA = false;
-                caps.MaxMSAASamples = 1;
-                caps.SupportsHDR = false;
-                caps.SupportsToneMapping = false;
-                caps.SupportsFXAA = false;
-                caps.SupportsCascadedShadows = true;
-                caps.SupportsGPUSkinning = true;
-                caps.SupportsCustomHLSLShaders = false;
-                caps.SupportsRefractionCopy = false;
-                caps.SupportsComputeShaders = false;
-                caps.SupportsAsyncCompute = false;
-                caps.SupportsRayTracing = false;
-                caps.SupportsIndexedIndirect = false;
-                caps.SupportsDrawIndirectCount = false;
-                caps.SupportsVisibilityBuffer = false;
-                caps.SupportsBindlessMaterials = false;
-                caps.SupportsMeshShaders = false;
-                caps.SupportsClusteredLighting = false;
-                caps.SupportsWireframeMode = true;
-                caps.AdvancedFeatureDiagnostic = "OpenGL Compatibility: Advanced passes (MSAA view targets, HDR floating-point targets, FXAA post-processing, screen-space refraction copies, custom HLSL shaders) are not supported. Authored scene values are preserved and rendered using standard GL PBR forward shading.";
-                break;
-
             case RendererBackendType::None:
             default:
                 caps.BackendName = "None";

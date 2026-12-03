@@ -4,7 +4,7 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
-#include <Kite/Buffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
@@ -150,52 +150,29 @@ namespace Kite::Terrain {
     }
 
     void TerrainMesh::UploadChunkGPU(TerrainChunk& chunk) {
-        if (!chunk.NeedsRebuild || chunk.Vertices.empty()) {
+        if (!chunk.NeedsRebuild || chunk.Vertices.empty() || chunk.Indices.empty()) {
             return;
         }
 
-        // Interleaved vertex buffer data
-        // Format: Position(3), Normal(3), TexCoord(2), SplatWeight(4) = 12 floats
-        std::vector<f32> vertexData;
-        vertexData.reserve(chunk.Vertices.size() * 12);
+        if (RHI::RHIDevice::Get().IsNativeReady()) {
+            std::vector<glm::vec3> positions;
+            std::vector<glm::vec3> normals;
+            std::vector<glm::vec2> uvs;
+            positions.reserve(chunk.Vertices.size());
+            normals.reserve(chunk.Vertices.size());
+            uvs.reserve(chunk.Vertices.size());
 
-        for (const auto& v : chunk.Vertices) {
-            vertexData.push_back(v.Position.x);
-            vertexData.push_back(v.Position.y);
-            vertexData.push_back(v.Position.z);
+            for (const auto& v : chunk.Vertices) {
+                positions.push_back(v.Position);
+                normals.push_back(v.Normal);
+                uvs.push_back(v.TexCoord);
+            }
 
-            vertexData.push_back(v.Normal.x);
-            vertexData.push_back(v.Normal.y);
-            vertexData.push_back(v.Normal.z);
-
-            vertexData.push_back(v.TexCoord.x);
-            vertexData.push_back(v.TexCoord.y);
-
-            vertexData.push_back(v.SplatWeight.r);
-            vertexData.push_back(v.SplatWeight.g);
-            vertexData.push_back(v.SplatWeight.b);
-            vertexData.push_back(v.SplatWeight.a);
+            chunk.Mesh = RHI::RHIMesh::CreateFromRaw(
+                positions, chunk.Indices, normals, uvs,
+                glm::vec4(1.0f), "TerrainChunk_RHI"
+            );
         }
-
-        chunk.VAO = std::make_shared<VertexArray>();
-
-        auto vb = std::make_shared<VertexBuffer>(
-            vertexData.data(),
-            static_cast<u32>(vertexData.size() * sizeof(f32))
-        );
-        vb->SetLayout({
-            { ShaderDataType::Float3, "a_Position" },
-            { ShaderDataType::Float3, "a_Normal" },
-            { ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Float4, "a_SplatWeight" }
-        });
-        chunk.VAO->AddVertexBuffer(vb);
-
-        auto ib = std::make_shared<IndexBuffer>(
-            chunk.Indices.data(),
-            static_cast<u32>(chunk.Indices.size())
-        );
-        chunk.VAO->SetIndexBuffer(ib);
 
         chunk.NeedsRebuild = false;
     }
@@ -233,43 +210,31 @@ namespace Kite::Terrain {
         return anyChanged;
     }
 
-    std::shared_ptr<VertexArray> TerrainMesh::BuildCombinedVAO(const TerrainData& terrain) {
+    std::shared_ptr<RHI::RHIMesh> TerrainMesh::BuildCombinedRHIMesh(const TerrainData& terrain) {
         u32 resX = terrain.GetResolutionX();
         u32 resZ = terrain.GetResolutionZ();
 
-        if (resX < 2 || resZ < 2) {
+        if (resX < 2 || resZ < 2 || !RHI::RHIDevice::Get().IsNativeReady()) {
             return nullptr;
         }
 
         u32 totalVerts = resX * resZ;
-        std::vector<f32> vertexData;
-        vertexData.reserve(totalVerts * 12);
+        std::vector<glm::vec3> positions;
+        std::vector<glm::vec3> normals;
+        std::vector<glm::vec2> uvs;
+        positions.reserve(totalVerts);
+        normals.reserve(totalVerts);
+        uvs.reserve(totalVerts);
 
         for (u32 z = 0; z < resZ; ++z) {
             for (u32 x = 0; x < resX; ++x) {
                 glm::vec3 pos = terrain.GridToWorld(x, z);
-                glm::vec3 norm = terrain.CalculateGridNormal(x, z);
-                glm::vec2 uv(
+                positions.push_back(pos);
+                normals.push_back(terrain.CalculateGridNormal(x, z));
+                uvs.emplace_back(
                     (pos.x - terrain.GetOrigin().x) / 8.0f,
                     (pos.z - terrain.GetOrigin().z) / 8.0f
                 );
-                glm::vec4 splat = terrain.GetSplatWeight(x, z);
-
-                vertexData.push_back(pos.x);
-                vertexData.push_back(pos.y);
-                vertexData.push_back(pos.z);
-
-                vertexData.push_back(norm.x);
-                vertexData.push_back(norm.y);
-                vertexData.push_back(norm.z);
-
-                vertexData.push_back(uv.x);
-                vertexData.push_back(uv.y);
-
-                vertexData.push_back(splat.r);
-                vertexData.push_back(splat.g);
-                vertexData.push_back(splat.b);
-                vertexData.push_back(splat.a);
             }
         }
 
@@ -293,27 +258,10 @@ namespace Kite::Terrain {
             }
         }
 
-        auto va = std::make_shared<VertexArray>();
-
-        auto vb = std::make_shared<VertexBuffer>(
-            vertexData.data(),
-            static_cast<u32>(vertexData.size() * sizeof(f32))
+        return RHI::RHIMesh::CreateFromRaw(
+            positions, indices, normals, uvs,
+            glm::vec4(1.0f), "TerrainCombined_RHI"
         );
-        vb->SetLayout({
-            { ShaderDataType::Float3, "a_Position" },
-            { ShaderDataType::Float3, "a_Normal" },
-            { ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Float4, "a_SplatWeight" }
-        });
-        va->AddVertexBuffer(vb);
-
-        auto ib = std::make_shared<IndexBuffer>(
-            indices.data(),
-            static_cast<u32>(indices.size())
-        );
-        va->SetIndexBuffer(ib);
-
-        return va;
     }
 
     void TerrainMesh::BuildTerrainRuntime(
@@ -330,9 +278,9 @@ namespace Kite::Terrain {
             }
         } else {
             if (createRHI) {
-                tc.CombinedVAO = BuildCombinedVAO(tc.Data);
+                tc.CombinedMesh = BuildCombinedRHIMesh(tc.Data);
                 if (entity && entity.HasComponent<MeshInstance3D>()) {
-                    entity.GetComponent<MeshInstance3D>().VAO = tc.CombinedVAO;
+                    entity.GetComponent<MeshInstance3D>().RHIMeshAsset = tc.CombinedMesh;
                 }
             }
         }

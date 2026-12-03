@@ -6,7 +6,6 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
-#include <Kite/SceneRenderer.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHISampler.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>

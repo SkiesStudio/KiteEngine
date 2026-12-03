@@ -47,11 +47,6 @@ namespace Kite {
                 policy.m_BackendName = "Vulkan 1.3";
                 policy.m_QualityTier = BackendQualityTier::Standard;
                 break;
-            case RendererBackendType::OpenGL_Compatibility:
-                policy.m_Backend = RHI::RHIType::OpenGL;
-                policy.m_BackendName = "OpenGL 4.5 Compatibility";
-                policy.m_QualityTier = BackendQualityTier::Compatibility;
-                break;
             case RendererBackendType::None:
             default:
                 policy.m_Backend = RHI::RHIType::None;
@@ -116,7 +111,6 @@ namespace Kite {
         switch (capabilities.ActiveBackend) {
             case RHI::RHIType::Direct3D12: backend = RendererBackendType::ModernRHI_D3D12; break;
             case RHI::RHIType::Vulkan: backend = RendererBackendType::ModernRHI_Vulkan; break;
-            case RHI::RHIType::OpenGL: backend = RendererBackendType::OpenGL_Compatibility; break;
             case RHI::RHIType::None: default: break;
         }
         auto policy = FromBackend(backend);
@@ -203,7 +197,7 @@ namespace Kite {
         policy.m_PassCapabilities.ClusteredForwardPlus = clusteredForwardPlus;
         policy.m_PassCapabilities.ProjectedDecals = projectedDecals;
         policy.m_PassCapabilities.OctahedralProbes = octahedralProbes;
-        if (!modern) policy.m_QualityTier = BackendQualityTier::Compatibility;
+        if (!modern) policy.m_QualityTier = BackendQualityTier::None;
         else if (compute && storage) policy.m_QualityTier = BackendQualityTier::Standard;
         return policy;
     }
@@ -241,11 +235,6 @@ namespace Kite {
             resolved.EnableDDGI = false;
             resolved.EnableBloom = false;
             resolved.EnableAutoExposure = false;
-        }
-        if (m_QualityTier == BackendQualityTier::Compatibility) {
-            resolved.EnableTAA = false;
-            resolved.EnablePlanarReflections = false;
-            resolved.EnableSubsurfaceScattering = false;
         }
         if (resolved.MSAASamples > 1) {
             resolved.EnableGTAO = false;
@@ -320,9 +309,7 @@ namespace Kite {
             else if (!hasHDR) reasons.push_back("ssr_disabled:linear_hdr_unavailable");
         }
         if (authored.EnablePlanarReflections && !resolved.EnablePlanarReflections && !hasHDR)
-            reasons.push_back(m_QualityTier == BackendQualityTier::Compatibility
-                ? "planar_reflections_disabled:compatibility_backend" :
-                  "planar_reflections_disabled:linear_hdr_unavailable");
+            reasons.push_back("planar_reflections_disabled:linear_hdr_unavailable");
         if (authored.HiZVisualizationLevel >= 0 && resolved.HiZVisualizationLevel < 0)
             reasons.push_back(hasScreenCompute ? "hiz_visualization_disabled:msaa_requires_single_sample" :
                                                  "hiz_visualization_disabled:compute_or_storage_unavailable");
@@ -334,10 +321,8 @@ namespace Kite {
             reasons.push_back(hasScreenCompute ? "ddgi_disabled:msaa_requires_single_sample" :
                                                  "ddgi_disabled:compute_or_storage_unavailable");
         if (authored.EnableSubsurfaceScattering && !resolved.EnableSubsurfaceScattering) {
-            reasons.push_back(m_QualityTier == BackendQualityTier::Compatibility
-                ? "subsurface_scattering_disabled:compatibility_backend"
-                : (hasHDR ? "subsurface_scattering_disabled:msaa_requires_single_sample" :
-                            "subsurface_scattering_disabled:hdr_unavailable"));
+            reasons.push_back(hasHDR ? "subsurface_scattering_disabled:msaa_requires_single_sample" :
+                                       "subsurface_scattering_disabled:hdr_unavailable");
         }
         if (authored.EnableClusteredLighting && !resolved.EnableClusteredLighting) {
             reasons.push_back("clustered_lighting_disabled:compute_or_descriptors_unavailable");
@@ -375,32 +360,29 @@ namespace Kite {
         bool usesSubsurface,
         bool usesAbsorptionOrDispersion) const {
         std::vector<std::string> diagnostics;
-        const bool isCompat = (m_QualityTier == BackendQualityTier::Compatibility);
         const bool hasNative = (m_Backend == RHI::RHIType::Direct3D12 || m_Backend == RHI::RHIType::Vulkan);
         if (usesCustomShader) {
-            if (isCompat) {
-                diagnostics.push_back("OpenGL Compatibility: Custom HLSL shaders fall back to standard PBR shading; authored shader properties are preserved.");
-            } else if (!hasNative) {
+            if (!hasNative) {
                 diagnostics.push_back("No active RHI device: Custom HLSL shaders require Direct3D 12 or Vulkan.");
             }
         }
         if (usesRefraction) {
-            if (isCompat || !hasNative) {
-                diagnostics.push_back("Screen-space refraction requires Direct3D 12 or Vulkan; compatibility path falls back to alpha blending.");
+            if (!hasNative) {
+                diagnostics.push_back("Screen-space refraction requires Direct3D 12 or Vulkan.");
             } else if (resolved.MSAASamples > 1) {
                 diagnostics.push_back("Screen-space refraction copy is disabled while viewport MSAA > 1x; falls back to alpha blending.");
             }
         }
         if (usesSubsurface) {
-            if (isCompat || !hasNative) {
-                diagnostics.push_back("Separable subsurface scattering requires Direct3D 12 or Vulkan; compatibility path preserves diffuse tint.");
+            if (!hasNative) {
+                diagnostics.push_back("Separable subsurface scattering requires Direct3D 12 or Vulkan.");
             } else if (resolved.MSAASamples > 1) {
                 diagnostics.push_back("Subsurface scattering requires single-sample rendering; disabled while viewport MSAA > 1x.");
             } else if (!resolved.EnableSubsurfaceScattering) {
                 diagnostics.push_back("Subsurface scattering pass is disabled by the view's feature policy.");
             }
         }
-        if (usesAbsorptionOrDispersion && (isCompat || !hasNative)) {
+        if (usesAbsorptionOrDispersion && !hasNative) {
             diagnostics.push_back("Volumetric Beer-Lambert absorption & dispersion require Direct3D 12 or Vulkan refraction.");
         }
         return diagnostics;

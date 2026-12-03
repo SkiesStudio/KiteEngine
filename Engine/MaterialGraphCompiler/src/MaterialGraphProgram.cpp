@@ -191,8 +191,7 @@ namespace {
         auto fail=[&](std::string message,const char* code,std::string stage="Route") {if(error)*error=CompileError(document,std::move(message),code,std::move(stage));return false;};
         if(format!=RHI::RHIShaderFormat::DXIL && format!=RHI::RHIShaderFormat::SPIRV)
             return fail("Material graphs require the DXIL or SPIR-V compiler backend","MG_SHADER_FORMAT");
-        if(backend==RHI::RHIType::OpenGL)
-            return fail("Material graphs have no OpenGL/GLSL lowering; select a DX12/Vulkan target or provide a dedicated GLSL backend","MG_OPENGL_UNSUPPORTED");
+        (void)backend;
         if(compiler!=MaterialGraphCompilerBackend::DXC && compiler!=MaterialGraphCompilerBackend::Slang)
             return fail("Unknown material graph compiler backend","MG_SHADER_COMPILER");
         if(!MaterialGraphHLSL::Lower(document,candidate.Graph,error,definitions,lowerings)) return false;

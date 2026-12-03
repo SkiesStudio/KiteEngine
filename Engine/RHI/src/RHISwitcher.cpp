@@ -30,8 +30,9 @@ namespace Kite::RHI {
                 outConfig.PreferredBackend = RHIType::Vulkan;
                 return true;
             } else if (val == "gl" || val == "opengl" || val == "legacy") {
-                outConfig.PreferredBackend = RHIType::OpenGL;
-                return true;
+                KITE_CORE_ERROR("OpenGL compatibility backend has been retired; use '--rhi=dx12' or '--rhi=vulkan'.");
+                outConfig.PreferredBackend = RHIType::None;
+                return false;
             } else if (val == "auto" || val == "default") {
 #if defined(_WIN32)
                 outConfig.PreferredBackend = RHIType::Direct3D12;
@@ -92,7 +93,6 @@ namespace Kite::RHI {
         switch (type) {
             case RHIType::Direct3D12: return GraphicsAPI::Direct3D12;
             case RHIType::Vulkan:     return GraphicsAPI::Vulkan;
-            case RHIType::OpenGL:     return GraphicsAPI::OpenGL;
             default:                  return GraphicsAPI::None;
         }
     }
@@ -101,7 +101,6 @@ namespace Kite::RHI {
         switch (api) {
             case GraphicsAPI::Direct3D12: return RHIType::Direct3D12;
             case GraphicsAPI::Vulkan:     return RHIType::Vulkan;
-            case GraphicsAPI::OpenGL:     return RHIType::OpenGL;
             default:                  return RHIType::None;
         }
     }
@@ -141,16 +140,13 @@ namespace Kite::RHI {
 
     bool RHISwitcher::InitializeProduct(const RHIBackendConfig& config,
         const std::function<bool(GraphicsAPI)>& initializeCandidate) {
+        if (config.PreferredBackend == RHIType::None && !config.RawArgument.empty()) {
+            return false;
+        }
         auto preferred = config.PreferredBackend == RHIType::None ? RHIType::Direct3D12 : config.PreferredBackend;
-#if !KITE_ENABLE_GL_COMPATIBILITY
-        if (preferred == RHIType::OpenGL) return false;
-#endif
         std::vector<RHIType> candidates{preferred};
-        if (config.AllowFallback && preferred != RHIType::OpenGL) {
+        if (config.AllowFallback) {
             candidates.push_back(preferred == RHIType::Direct3D12 ? RHIType::Vulkan : RHIType::Direct3D12);
-#if KITE_ENABLE_GL_COMPATIBILITY
-            candidates.push_back(RHIType::OpenGL);
-#endif
         }
         auto& device = RHIDevice::Get();
         for (auto backend : candidates) {

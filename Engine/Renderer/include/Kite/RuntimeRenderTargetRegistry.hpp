@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Kite/Framebuffer.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -49,18 +48,12 @@ namespace Kite {
 
         std::shared_ptr<RHI::RHITexture> FindNativeColor(std::string_view rawId) const;
 
-        std::shared_ptr<Framebuffer> AcquireGL(std::string_view rawId, uint32_t width, uint32_t height);
-        std::shared_ptr<Framebuffer> FindGL(std::string_view rawId) const;
-        u32 FindGLColorRendererID(std::string_view rawId, u32* outW = nullptr, u32* outH = nullptr) const;
-
         void Release(std::string_view rawId);
         void ReleaseAllNative();
-        void ReleaseAllGL();
         void ReleaseAll();
         void PruneUnused(const std::unordered_set<std::string>& activeNormalizedIds);
 
         size_t GetNativeTargetCount() const;
-        size_t GetGLTargetCount() const;
 
     private:
         RuntimeRenderTargetRegistry() = default;
@@ -74,18 +67,11 @@ namespace Kite {
             bool EnableDepth = true;
         };
 
-        struct GLEntry {
-            std::shared_ptr<Framebuffer> FBO;
-            void* Context = nullptr;
-            uint64_t ContextGeneration = 0;
-        };
-
         mutable std::mutex m_Mutex;
         uint64_t m_NativeDeviceEpoch = 0;
         uint64_t m_RegisteredCloseEpoch = 0;
         std::shared_ptr<int> m_Lifetime = std::make_shared<int>(0);
         std::unordered_map<std::string, NativeEntry> m_NativeTargets;
-        std::unordered_map<std::string, GLEntry> m_GLTargets;
     };
 
 }

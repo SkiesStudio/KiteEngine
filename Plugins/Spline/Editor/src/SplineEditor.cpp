@@ -220,14 +220,14 @@ namespace Kite::Spline {
                 sc.Dirty = true;
 
                 auto mesh = TrackGenerator::GenerateTrackMesh(curve, sc);
-                sc.TrackVAO = TrackGenerator::BuildVAO(mesh);
+                sc.TrackMesh = TrackGenerator::BuildRHIMesh(mesh);
                 sc.VertexCount = static_cast<u32>(mesh.GetVertexCount());
                 sc.TriangleCount = static_cast<u32>(mesh.GetTriangleCount());
 
                 if (entity.HasComponent<MeshInstance3D>()) {
-                    entity.GetComponent<MeshInstance3D>().VAO = sc.TrackVAO;
-                } else if (sc.TrackVAO) {
-                    entity.AddComponent<MeshInstance3D>(sc.TrackVAO, 1, 4.0f,
+                    entity.GetComponent<MeshInstance3D>().RHIMeshAsset = sc.TrackMesh;
+                } else if (sc.TrackMesh) {
+                    entity.AddComponent<MeshInstance3D>(sc.TrackMesh, 1, 4.0f,
                         glm::vec4(0.2f, 0.2f, 0.2f, 1.0f), glm::vec4(0.3f, 0.3f, 0.3f, 1.0f));
                 }
 
@@ -364,12 +364,12 @@ namespace Kite::Spline {
 
                 // Real-time track mesh & physics regeneration
                 auto mesh = TrackGenerator::GenerateTrackMesh(curve, sc);
-                sc.TrackVAO = TrackGenerator::BuildVAO(mesh);
+                sc.TrackMesh = TrackGenerator::BuildRHIMesh(mesh);
                 sc.VertexCount = static_cast<u32>(mesh.GetVertexCount());
                 sc.TriangleCount = static_cast<u32>(mesh.GetTriangleCount());
 
                 if (entity.HasComponent<MeshInstance3D>()) {
-                    entity.GetComponent<MeshInstance3D>().VAO = sc.TrackVAO;
+                    entity.GetComponent<MeshInstance3D>().RHIMeshAsset = sc.TrackMesh;
                 }
 
                 if (physicsScene && sc.GeneratePhysics && !sc.RuntimeBodyID.IsInvalid()) {

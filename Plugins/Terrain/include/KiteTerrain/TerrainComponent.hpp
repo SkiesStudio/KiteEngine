@@ -5,7 +5,7 @@
 #include <KiteTerrain/TerrainSculptTypes.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/UUID.hpp>
-#include <Kite/VertexArray.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <array>
 #include <memory>
 #include <string>
@@ -17,7 +17,7 @@ namespace Kite::Terrain {
         TerrainData Data;
         std::string DataFilePath;
         std::vector<TerrainChunk> Chunks;
-        std::shared_ptr<VertexArray> CombinedVAO;
+        std::shared_ptr<RHI::RHIMesh> CombinedMesh;
         BodyID PhysicsBodyID;
 
         bool UseChunkedLOD = false;
