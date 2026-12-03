@@ -1,15 +1,10 @@
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
-#include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
-#include <Kite/Path.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 
-#include <iostream>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -99,42 +94,11 @@ namespace Kite {
     }
 
     bool RHIPhysicsDebugRenderer::CompileShaders(RHI::RHIDevice& device) {
-        std::filesystem::path shaderPath = "Resources/Shaders/PhysicsWireframe.hlsl";
-        if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "Engine/Resources/Shaders/PhysicsWireframe.hlsl";
-        }
-        if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "../Engine/Resources/Shaders/PhysicsWireframe.hlsl";
-        }
-        if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "../../Engine/Resources/Shaders/PhysicsWireframe.hlsl";
-        }
-        if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "../../../../Engine/Resources/Shaders/PhysicsWireframe.hlsl";
-        }
-
-        std::string shaderSource;
-        if (std::filesystem::exists(shaderPath)) {
-            std::ifstream file(shaderPath);
-            if (!file.is_open()) return false;
-            std::stringstream ss;
-            ss << file.rdbuf();
-            shaderSource = ss.str();
-        } else {
-            for (const auto& candidate : {
-                     FileSystem::ResolveAssetPath("shaders/PhysicsWireframe.hlsl"),
-                     PathFromUtf8("shaders/PhysicsWireframe.hlsl"),
-                 }) {
-                if (FileSystem::Exists(candidate)) {
-                    shaderPath = candidate;
-                    shaderSource = FileSystem::ReadTextFile(candidate);
-                    break;
-                }
-            }
-        }
-
-        if (shaderSource.empty()) {
-            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Shader not found at '{0}'", PathToUtf8(shaderPath));
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("PhysicsWireframe.hlsl", loaded, &loadErr) ||
+            loaded.Source.empty()) {
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to load PhysicsWireframe.hlsl ({0})", loadErr);
             return false;
         }
 
@@ -142,8 +106,9 @@ namespace Kite {
 
         // Vertex Shader
         RHI::RHIShaderCompileDesc vsDesc;
-        vsDesc.Source = shaderSource;
-        vsDesc.SourcePath = shaderPath.string();
+        vsDesc.Source = loaded.Source;
+        vsDesc.SourcePath = loaded.VirtualPath;
+        vsDesc.IncludeDirs = loaded.IncludeDirs;
         vsDesc.EntryPoint = "VSMain";
         vsDesc.Stage = RHI::RHIShaderStage::Vertex;
         vsDesc.HLSLVersion = "2021";
