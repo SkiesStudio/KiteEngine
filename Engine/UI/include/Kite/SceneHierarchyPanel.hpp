@@ -105,6 +105,7 @@ namespace Kite {
         static bool ApplyMaterialAssetToComponent(const std::filesystem::path& path, MaterialComponent& mat, std::string* outError = nullptr);
 
     private:
+        friend struct InspectorAccess;
         void DrawEntityNode(Entity entity);
         void DrawComponents(Entity entity);
         void DrawAddComponentPopup(Entity entity);

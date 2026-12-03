@@ -12,6 +12,10 @@ add_library(KiteUI STATIC
     src/ConsolePanel.cpp
     src/SceneHierarchyPanel.cpp
     src/EntityInspector.cpp
+    src/ReflectedPropertyDrawer.cpp
+    src/CustomComponentInspectors_Rendering.cpp
+    src/CustomComponentInspectors_PhysicsAudio.cpp
+    src/CustomComponentInspectors_Gameplay.cpp
     src/AssetInspector.cpp
     src/ContentBrowserPanel.cpp
     src/AssetThumbnailManager.cpp

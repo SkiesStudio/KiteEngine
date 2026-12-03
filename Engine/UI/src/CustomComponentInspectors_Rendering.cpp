@@ -1,0 +1,518 @@
+#include "EntityInspectorInternal.hpp"
+
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/DecalProjectionHelper.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace Kite {
+
+    namespace {
+
+        void DrawTransformInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<TransformComponent>("Transform", entity, [&](TransformComponent& tc) {
+                glm::vec3 translation = tc.Translation;
+                glm::vec3 rotationDegrees = glm::degrees(glm::eulerAngles(tc.Rotation));
+                glm::vec3 scale = tc.Scale;
+
+                ImGuiStorage* storage = ImGui::GetStateStorage();
+                const ImGuiID lockId = ImGui::GetID("##TransformScaleLock");
+                bool scaleLocked = storage->GetBool(lockId, false);
+
+                bool changed = false;
+                bool scaleChanged = false;
+                if (EditorWidgets::BeginPropertyGrid("TransformGrid", 0.28f)) {
+                    EditorWidgets::PropertyRow("Location", "Local position (meters)");
+                    bool resetPos = false;
+                    if (EditorWidgets::DrawVec3Control("Pos", &translation.x, 0.0f, 0.05f, false, nullptr, &resetPos)) {
+                        tc.Translation = translation;
+                        changed = true;
+                    }
+
+                    EditorWidgets::PropertyRow("Rotation", "Local Euler rotation (degrees)");
+                    bool resetRot = false;
+                    if (EditorWidgets::DrawVec3Control("Rot", &rotationDegrees.x, 0.0f, 0.5f, false, nullptr, &resetRot)) {
+                        tc.Rotation = glm::quat(glm::radians(rotationDegrees));
+                        changed = true;
+                    }
+
+                    EditorWidgets::PropertyRow("Scale", "Local non-uniform or proportional scale");
+                    bool resetScale = false;
+                    if (EditorWidgets::DrawVec3Control("Scl", &scale.x, 1.0f, 0.02f, true, &scaleLocked, &resetScale)) {
+                        tc.Scale = scale;
+                        changed = true;
+                        scaleChanged = true;
+                    }
+                    storage->SetBool(lockId, scaleLocked);
+                    EditorWidgets::EndPropertyGrid();
+                }
+
+                if (changed) {
+                    entity.RecomputeWorldTransform();
+                }
+                if (changed && ctx.PhysicsPtr && ctx.ScenePtr) {
+                    auto syncPhysicsBody = [&](Entity e) {
+                        if (e.HasComponent<RigidBody3D>()) {
+                            if (scaleChanged) {
+                                ScenePhysicsBridge::RebuildBodyForEntity(*ctx.ScenePtr, static_cast<entt::entity>(e), ctx.PhysicsPtr);
+                            } else {
+                                ScenePhysicsBridge::SyncBodyTransformFromECS(*ctx.ScenePtr, static_cast<entt::entity>(e), ctx.PhysicsPtr);
+                            }
+                        }
+                    };
+                    syncPhysicsBody(entity);
+                    entity.ForEachChild(syncPhysicsBody, true);
+                }
+            }, false);
+        }
+
+        void DrawMeshInstanceInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<MeshInstance3D>("MeshInstance3D", entity, [&](MeshInstance3D& mc) {
+                ImGui::Text("Model Asset:");
+                ImGui::SameLine();
+                std::string assetDisplayName = mc.AssetPath.empty()
+                    ? "[ Built-in Primitive (Drop .obj here) ]"
+                    : std::filesystem::path(mc.AssetPath).filename().string();
+
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.24f, 0.32f, 0.85f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.35f, 0.48f, 1.0f));
+                ImGui::Button(assetDisplayName.c_str(), ImVec2(-1.0f, 26.0f));
+                ImGui::PopStyleColor(2);
+
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const char* pathStr = static_cast<const char*>(payload->Data);
+                        std::filesystem::path p(pathStr);
+                        std::string ext = p.extension().string();
+                        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                            mc.AssetPath = p.string();
+                            if (ext == ".kitemesh" || ext == ".kite") {
+                                auto loaded = AssetSerializer::LoadMesh(p);
+                                if (loaded.Success) {
+                                    mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
+                                    mc.PatternMode = loaded.SourceData.PatternMode;
+                                    mc.TileScale = loaded.SourceData.TileScale;
+                                    mc.Color1 = loaded.SourceData.ColorPrimary;
+                                    mc.Color2 = loaded.SourceData.ColorSecondary;
+                                }
+                            } else if (ext == ".obj") {
+                                std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                                if (!std::filesystem::exists(kitePath)) {
+                                    AssetSerializer::ConvertOBJToKite(p, kitePath);
+                                }
+                                auto loaded = AssetSerializer::LoadMesh(kitePath);
+                                if (loaded.Success) {
+                                    mc.Source = std::make_shared<KiteMeshSource>(loaded.SourceData);
+                                    mc.PatternMode = loaded.SourceData.PatternMode;
+                                    mc.TileScale = loaded.SourceData.TileScale;
+                                    mc.Color1 = loaded.SourceData.ColorPrimary;
+                                    mc.Color2 = loaded.SourceData.ColorSecondary;
+                                    mc.AssetPath = kitePath.string();
+                                }
+                            }
+                            KITE_INFO("Assigned 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+
+                const char* patternNames[] = { "0: World XZ Caro (Floor)", "1: Local 3D Caro (Box/Cyl)", "2: Spherical Caro (Sphere)", "3: Solid Color (PBR Surface)" };
+                int currentPattern = mc.PatternMode;
+                if (ImGui::Combo("Pattern Mode", &currentPattern, patternNames, IM_ARRAYSIZE(patternNames))) {
+                    mc.PatternMode = currentPattern;
+                }
+                ImGui::DragFloat("Tile Scale", &mc.TileScale, 0.2f, 0.1f, 64.0f, "%.1f");
+
+                ImGui::TextDisabled("Quick Palettes:");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Titanium Silver")) {
+                    mc.Color1 = { 0.85f, 0.88f, 0.92f, 1.0f };
+                    mc.Color2 = { 0.65f, 0.70f, 0.76f, 1.0f };
+                    mc.TileScale = 8.0f;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Slate Graphite")) {
+                    mc.Color1 = { 0.35f, 0.38f, 0.42f, 1.0f };
+                    mc.Color2 = { 0.20f, 0.22f, 0.26f, 1.0f };
+                    mc.TileScale = 8.0f;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Arctic Navy")) {
+                    mc.Color1 = { 0.22f, 0.28f, 0.38f, 1.0f };
+                    mc.Color2 = { 0.14f, 0.18f, 0.25f, 1.0f };
+                    mc.TileScale = 8.0f;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Ceramic White")) {
+                    mc.Color1 = { 0.92f, 0.92f, 0.94f, 1.0f };
+                    mc.Color2 = { 0.80f, 0.82f, 0.85f, 1.0f };
+                    mc.TileScale = 8.0f;
+                }
+
+                ImGui::ColorEdit4("Color Primary", glm::value_ptr(mc.Color1));
+                ImGui::ColorEdit4("Color Secondary", glm::value_ptr(mc.Color2));
+                ImGui::Checkbox("Receive Decals##Mesh", &mc.ReceiveDecals);
+                if (mc.ReceiveDecals) {
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(110.0f);
+                    ImGui::InputScalar("Receiver Mask (Hex)##MeshDecalMask", ImGuiDataType_U32,
+                        &mc.DecalReceiverMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+                }
+
+                if (ctx.ScenePtr && entity.HasComponent<HierarchyComponent>() && !entity.GetComponent<HierarchyComponent>().Children.empty()) {
+                    ImGui::Spacing();
+                    if (ImGui::Button("Apply Material & Scale to All Child Parts", ImVec2(-1.0f, 26.0f))) {
+                        auto children = entity.GetComponent<HierarchyComponent>().Children;
+                        for (auto childId : children) {
+                            if (ctx.ScenePtr->GetRegistry().valid(childId) && ctx.ScenePtr->GetRegistry().all_of<MeshInstance3D>(childId)) {
+                                auto& childMc = ctx.ScenePtr->GetRegistry().get<MeshInstance3D>(childId);
+                                childMc.Color1 = mc.Color1;
+                                childMc.Color2 = mc.Color2;
+                                childMc.TileScale = mc.TileScale;
+                                childMc.PatternMode = mc.PatternMode;
+                            }
+                        }
+                    }
+                }
+            }, true);
+        }
+
+        void DrawMaterialInspector(const InspectorDrawContext& ctx) {
+            if (!ctx.Panel) return;
+            auto& panel = *ctx.Panel;
+            auto& graphCache = InspectorAccess::EntityGraphCache(panel);
+            auto& shaderPicker = InspectorAccess::CustomShaderPickerRef(panel);
+            auto& matControls = InspectorAccess::MaterialControls(panel);
+
+            DrawCustomComponentCard<MaterialComponent>("PBR Material", ctx.SelectedEntity, [&](MaterialComponent& mat) {
+                ImGui::Text("Material Asset:");
+                ImGui::SameLine();
+                if (mat.HasAsset()) {
+                    std::string matName;
+                    if (mat.MaterialAsset && !mat.MaterialAsset->GetName().empty()) matName = mat.MaterialAsset->GetName();
+                    else if (!mat.AssetPath.empty()) matName = PathToUtf8(PathFromUtf8(mat.AssetPath).stem());
+                    if (matName.empty()) matName = mat.UseMaterialGraph ? "MaterialGraph" : "Material";
+                    std::string label = (mat.UseMaterialGraph ? "[Graph] " : "") + matName;
+                    ImVec4 btnCol = mat.UseMaterialGraph ? ImVec4(0.14f, 0.52f, 0.45f, 0.90f) : ImVec4(0.20f, 0.40f, 0.65f, 0.85f);
+                    ImGui::PushStyleColor(ImGuiCol_Button, btnCol);
+                    ImGui::Button(label.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
+                    ImGui::PopStyleColor();
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.85f));
+                    ImGui::Button("None (Local Instance)", ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
+                    ImGui::PopStyleColor();
+                }
+
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const char* pathStr = static_cast<const char*>(payload->Data);
+                        std::filesystem::path droppedPath = PathFromUtf8(pathStr ? pathStr : "");
+                        std::string ext = PathToUtf8(droppedPath.extension());
+                        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Material) {
+                            SceneHierarchyPanel::ApplyMaterialAssetToComponent(droppedPath, mat);
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+
+                ImGui::SameLine();
+                if (mat.HasAsset()) {
+                    if (ImGui::Button("Unlink", ImVec2(60.0f, 24.0f))) mat.MakeUnique();
+                } else {
+                    ImGui::BeginDisabled();
+                    ImGui::Button("Inline", ImVec2(60.0f, 24.0f));
+                    ImGui::EndDisabled();
+                }
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                if (mat.UseMaterialGraph) {
+                    std::filesystem::path resolvedGraphPath;
+                    if (!mat.AssetPath.empty()) resolvedGraphPath = FileSystem::ResolveAssetPath(PathFromUtf8(mat.AssetPath));
+                    else if (mat.MaterialHandle != 0) {
+                        const auto byUuid = AssetManager::GetAssetPath(mat.MaterialHandle);
+                        if (!byUuid.empty()) resolvedGraphPath = FileSystem::ResolveAssetPath(byUuid);
+                    }
+                    const std::string canonicalKey = resolvedGraphPath.empty() ? std::string{} : PathToUtf8(resolvedGraphPath.lexically_normal());
+                    const auto currentStat = canonicalKey.empty() ? FileSystem::FileStatResult{} : FileSystem::StatFile(resolvedGraphPath);
+                    if (graphCache.CanonicalPath != canonicalKey || graphCache.Stat.WriteRevision != currentStat.WriteRevision ||
+                        graphCache.Stat.LastWriteTicks != currentStat.LastWriteTicks) {
+                        graphCache.CanonicalPath = canonicalKey;
+                        graphCache.Stat = currentStat;
+                        graphCache.Document = MaterialGraphDocument();
+                        graphCache.Loaded = false;
+                        graphCache.Error.clear();
+                        if (!canonicalKey.empty() && currentStat.Exists) {
+                            MaterialGraphDiagnostic diag;
+                            if (MaterialGraph::Load(resolvedGraphPath, graphCache.Document, &diag)) graphCache.Loaded = true;
+                            else graphCache.Error = diag.Code + ": " + diag.Message;
+                        } else {
+                            graphCache.Error = "Material Graph asset file missing: " + mat.AssetPath;
+                        }
+                    }
+
+                    ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH]");
+                    if (graphCache.Loaded) {
+                        const auto& doc = graphCache.Document;
+                        auto& openGraph = InspectorAccess::OnOpenMaterialGraph(panel);
+                        if (!resolvedGraphPath.empty() && ImGui::Button("Open in Material Studio Tab", ImVec2(-1.0f, 24.0f)) && openGraph) {
+                            openGraph(resolvedGraphPath);
+                        }
+                        if (ImGui::CollapsingHeader("Material Graph Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+                            for (const auto& param : doc.Parameters) {
+                                ImGui::PushID(param.Name.c_str());
+                                const size_t expectedCount = static_cast<size_t>(param.Default.Type) + 1u;
+                                const auto ovIt = mat.GraphInstance.Overrides.find(param.Name);
+                                const bool hasOv = ovIt != mat.GraphInstance.Overrides.end() && ovIt->second.Type == param.Default.Type;
+                                MaterialValue current = hasOv ? ovIt->second : param.Default;
+                                current.Components.resize(expectedCount, 0.0f);
+                                ImGui::TextUnformatted(param.Name.c_str());
+                                bool edited = false;
+                                if (param.Default.Type == MaterialValueType::Float) edited |= ImGui::DragFloat("##Value", &current.Components[0], 0.01f);
+                                else if (param.Default.Type == MaterialValueType::Float2) edited |= ImGui::DragFloat2("##Value", current.Components.data(), 0.01f);
+                                else if (param.Default.Type == MaterialValueType::Float3) edited |= ImGui::ColorEdit3("##Value", current.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                                else if (param.Default.Type == MaterialValueType::Float4) edited |= ImGui::ColorEdit4("##Value", current.Components.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                                if (edited) {
+                                    current.Type = param.Default.Type;
+                                    mat.GraphInstance.Overrides[param.Name] = current;
+                                }
+                                ImGui::PopID();
+                            }
+                        }
+                    } else if (!graphCache.Error.empty()) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.35f, 1.0f), "%s", graphCache.Error.c_str());
+                    }
+                    return;
+                }
+
+                if (ImGui::CollapsingHeader("Advanced (Legacy Custom HLSL)", mat.UseCustomShader ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                    std::string shaderName = mat.AssetPath.empty() ? "CustomShader" : std::filesystem::path(mat.AssetPath).stem().string();
+                    if (shaderPicker.Draw("EntityMaterialShader", mat, shaderName, InspectorAccess::OnOpenHLSLStudio(panel))) {
+                        if (mat.HasAsset()) mat.SyncToAsset();
+                        mat.SyncToRHI();
+                    }
+                }
+                if (matControls.Draw(mat, InspectorAccess::HasActiveRenderSettings(panel) ? &InspectorAccess::ActiveRenderSettings(panel) : nullptr)) {
+                    if (mat.HasAsset()) mat.SyncToAsset();
+                    mat.SyncToRHI();
+                }
+            }, true, nullptr, true, [](MaterialComponent& mat) {
+                mat.ResetToDefault();
+                if (mat.HasAsset() && !mat.UseMaterialGraph) mat.SyncToAsset();
+            });
+        }
+
+        void DrawSkyboxInspector(const InspectorDrawContext& ctx) {
+            DrawCustomComponentCard<SkyboxComponent>("Skybox & Environment", ctx.SelectedEntity, [&](SkyboxComponent& sbc) {
+                ImGui::Checkbox("Enable Skybox", &sbc.Enabled);
+                ImGui::Checkbox("Environment Lighting", &sbc.EnvironmentLighting);
+                const char* skyboxTypes[] = { "Procedural Atmospheric", "HDR Cubemap (IBL)" };
+                int currentType = (sbc.Type == SkyboxType::HDRCubemap) ? 1 : 0;
+                if (ImGui::Combo("Skybox Type", &currentType, skyboxTypes, IM_ARRAYSIZE(skyboxTypes))) {
+                    sbc.Type = (currentType == 1) ? SkyboxType::HDRCubemap : SkyboxType::ProceduralAtmospheric;
+                }
+                if (sbc.Type == SkyboxType::HDRCubemap) {
+                    char hdrBuf[260]{};
+                    std::strncpy(hdrBuf, sbc.HDRPath.c_str(), sizeof(hdrBuf) - 1);
+                    if (ImGui::InputText("##HDRPath", hdrBuf, sizeof(hdrBuf))) sbc.HDRPath = hdrBuf;
+                    ImGui::SameLine();
+                    if (ImGui::Button("Browse...")) {
+                        std::string selected = FileDialogs::OpenFile("Radiance HDR (*.hdr)\0*.hdr\0All Files (*.*)\0*.*\0");
+                        if (!selected.empty()) sbc.HDRPath = selected;
+                    }
+                    ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
+                    ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
+                    ImGui::SliderFloat("Environment Rotation", &sbc.EnvironmentRotation, -360.0f, 360.0f, "%.1f deg");
+                } else {
+                    ImGui::Checkbox("Hemisphere Ambient Lighting", &sbc.HemisphereAmbient);
+                    ImGui::ColorEdit3("Zenith Color", glm::value_ptr(sbc.ZenithColor));
+                    ImGui::ColorEdit3("Horizon Color", glm::value_ptr(sbc.HorizonColor));
+                    ImGui::ColorEdit3("Ground Color", glm::value_ptr(sbc.GroundColor));
+                    ImGui::SliderFloat("Turbidity (Haze)", &sbc.Turbidity, 0.2f, 4.0f, "%.2f");
+                    ImGui::SliderFloat("Sun Disk Size", &sbc.SunSize, 0.01f, 0.15f, "%.3f");
+                    ImGui::SliderFloat("Sun Glow (Corona)", &sbc.SunGlow, 0.02f, 0.80f, "%.2f");
+                    ImGui::Checkbox("Sync with Directional Sun Light", &sbc.SyncWithSun);
+                    if (!sbc.SyncWithSun) {
+                        ImGui::SliderFloat("Custom Sun Azimuth", &sbc.CustomAzimuth, 0.0f, 360.0f, "%.1f deg");
+                        ImGui::SliderFloat("Custom Sun Elevation", &sbc.CustomElevation, 1.0f, 89.0f, "%.1f deg");
+                    }
+                    if (ImGui::SmallButton("Clear Noon")) sbc.SetPresetNoon();
+                    ImGui::SameLine(); if (ImGui::SmallButton("Golden Sunset")) sbc.SetPresetSunset();
+                    ImGui::SameLine(); if (ImGui::SmallButton("Starry Night")) sbc.SetPresetNight();
+                    ImGui::SameLine(); if (ImGui::SmallButton("Overcast")) sbc.SetPresetOvercast();
+                    ImGui::SameLine(); if (ImGui::SmallButton("Mars Sky")) sbc.SetPresetAlienMars();
+                }
+            }, true, nullptr, true);
+        }
+
+        void DrawReflectionProbeInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<ReflectionProbeComponent>("Reflection Probe", entity, [&](ReflectionProbeComponent& rpc) {
+                ImGui::Checkbox("Enabled", &rpc.Enabled);
+                const char* shapeItems[] = { "Box", "Sphere" };
+                int shapeIdx = (rpc.Shape == ProbeShape::Sphere) ? 1 : 0;
+                if (ImGui::Combo("Volume Shape", &shapeIdx, shapeItems, 2)) {
+                    rpc.Shape = (shapeIdx == 1) ? ProbeShape::Sphere : ProbeShape::Box;
+                }
+                if (rpc.Shape == ProbeShape::Box) ImGui::DragFloat3("Box Extents (m)", glm::value_ptr(rpc.BoxExtents), 0.1f, 0.1f, 5000.0f, "%.2f");
+                else ImGui::DragFloat("Radius (m)", &rpc.Radius, 0.1f, 0.1f, 5000.0f, "%.2f");
+                ImGui::DragFloat3("Local Offset (m)", glm::value_ptr(rpc.BoxOffset), 0.05f, -5000.0f, 5000.0f, "%.2f");
+                ImGui::DragFloat("Blend Distance (m)", &rpc.BlendDistance, 0.05f, 0.0f, 500.0f, "%.2f");
+                ImGui::SliderFloat("Intensity", &rpc.Intensity, 0.0f, 20.0f, "%.2f");
+                ImGui::Checkbox("Parallax Corrected", &rpc.ParallaxCorrected);
+                ImGui::Checkbox("Dynamic Capture", &rpc.DynamicCapture);
+                if (rpc.DynamicCapture) {
+                    static constexpr uint32_t kResValues[] = { 32u, 64u, 128u, 256u, 512u };
+                    const char* resLabels[] = { "32 x 32", "64 x 64", "128 x 128", "256 x 256", "512 x 512" };
+                    int resIdx = 2;
+                    for (int i = 0; i < 5; ++i) { if (rpc.CaptureResolution <= kResValues[i]) { resIdx = i; break; } }
+                    if (ImGui::Combo("Capture Resolution", &resIdx, resLabels, 5)) rpc.CaptureResolution = kResValues[resIdx];
+                    ImGui::Checkbox("Capture Shadows", &rpc.CaptureShadows);
+                    ImGui::DragFloat("Capture Near", &rpc.CaptureNearPlane, 0.01f, 0.01f, 10.0f, "%.3f");
+                    ImGui::DragFloat("Capture Far", &rpc.CaptureFarPlane, 1.0f, 1.0f, 10000.0f, "%.1f");
+                    const uint64_t keyId = static_cast<uint64_t>(static_cast<uint32_t>(entity));
+                    const UUID uuid = entity.GetUUID();
+                    auto& rs = RenderService::Get();
+                    if (ImGui::Button("Capture Now##ProbeCaptureNow")) rs.RequestDynamicReflectionCapture(keyId, uuid);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Invalidate##ProbeInvalidate")) rs.InvalidateDynamicReflectionProbe(keyId, uuid, "inspector_manual_invalidate");
+                }
+            }, true, nullptr, true);
+        }
+
+        void DrawDecalVolumeInspector(const InspectorDrawContext& ctx) {
+            Entity entity = ctx.SelectedEntity;
+            DrawCustomComponentCard<DecalVolumeComponent>("Decal Volume", entity, [&](DecalVolumeComponent& dvc) {
+                ImGui::Checkbox("Enabled##DecalEnabled", &dvc.Enabled);
+                ImGui::SameLine();
+                ImGui::Checkbox("Editor Only##DecalEditorOnly", &dvc.EditorOnly);
+
+                auto assignMaterialPath = [&](const std::filesystem::path& chosenPath) {
+                    const std::filesystem::path resolved = FileSystem::ResolveAssetPath(chosenPath);
+                    std::string ref;
+                    dvc.MaterialPath = (!resolved.empty() && FileSystem::MakeAssetReference(resolved, ref)) ? ref : PathToUtf8(chosenPath);
+                    dvc.MaterialHandle = (!resolved.empty() && FileSystem::Exists(resolved)) ? AssetManager::GetAssetUUID(resolved) : UUID(0);
+                };
+
+                char matPathBuf[512]{};
+                std::strncpy(matPathBuf, dvc.MaterialPath.c_str(), sizeof(matPathBuf) - 1);
+                ImGui::Text("Decal Material");
+                ImGui::SetNextItemWidth(-96.0f);
+                if (ImGui::InputText("##DecalMaterialPath", matPathBuf, sizeof(matPathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    assignMaterialPath(PathFromUtf8(matPathBuf));
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) assignMaterialPath(PathFromUtf8(matPathBuf));
+                ImGui::SameLine();
+                if (ImGui::Button("...##BrowseDecalMat")) {
+                    const std::string selected = FileDialogs::OpenFile("Kite Material Asset (*.kiteasset;*.kitemat)\0*.kiteasset;*.kitemat\0All Files (*.*)\0*.*\0");
+                    if (!selected.empty()) assignMaterialPath(PathFromUtf8(selected));
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear##ClearDecalMat")) { dvc.MaterialPath.clear(); dvc.MaterialHandle = UUID(0); }
+
+                std::string diagMsg, diagCode;
+                DecalMaterialEligibility diagElig{};
+                const bool matEligible = SceneHierarchyPanel::ValidateDecalMaterialDiagnostic(dvc, &diagMsg, &diagCode, &diagElig);
+                dvc.BindingDiagnostic = matEligible ? std::string{} : (diagCode + ": " + diagMsg);
+                if (matEligible) ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "Material Status: %s", diagMsg.c_str());
+                else ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.34f, 1.0f), "%s: %s", diagCode.c_str(), diagMsg.c_str());
+
+                if (ImGui::DragFloat3("Box Extents (m)##DecalExtents", glm::value_ptr(dvc.BoxExtents), 0.05f, 0.01f, 500.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+                ImGui::DragInt("Priority##DecalPriority", &dvc.Priority, 1.0f, -32768, 32767);
+                if (ImGui::DragInt("Sort Order##DecalSort", &dvc.SortOrder, 1.0f, -32768, 32767)) SanitizeDecalVolumeComponent(dvc);
+                ImGui::ColorEdit4("Tint Color##DecalTint", glm::value_ptr(dvc.TintColor));
+                if (ImGui::SliderFloat("Opacity##DecalOpacity", &dvc.Opacity, 0.0f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+                ImGui::DragFloat2("UV Scale##DecalUVScale", glm::value_ptr(dvc.UVScale), 0.05f, -32.0f, 32.0f, "%.2f");
+                ImGui::DragFloat2("UV Offset##DecalUVOffset", glm::value_ptr(dvc.UVOffset), 0.02f, -32.0f, 32.0f, "%.2f");
+                ImGui::InputScalar("Layer Mask (Hex)##DecalLayerMask", ImGuiDataType_U32, &dvc.LayerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+                ImGui::Checkbox("Affect Static Meshes##DecalStatic", &dvc.AffectStaticMeshes);
+                ImGui::SameLine();
+                ImGui::Checkbox("Affect Skeletal Meshes##DecalSkel", &dvc.AffectSkeletalMeshes);
+                if (entity.HasComponent<TransformComponent>()) {
+                    if (ImGui::SmallButton("Orient -Z Down (-Y)##DecalOrientDown")) {
+                        DecalProjectionHelper::ApplyToEntity(entity, entity.GetComponent<TransformComponent>().Translation, glm::vec3(0.0f, 1.0f, 0.0f), dvc.BoxExtents * 0.5f);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Orient -Z Forward##DecalOrientFwd")) {
+                        DecalProjectionHelper::ApplyToEntity(entity, entity.GetComponent<TransformComponent>().Translation, glm::vec3(0.0f, 0.0f, 1.0f), dvc.BoxExtents * 0.5f);
+                    }
+                }
+            }, true, nullptr, true);
+        }
+
+    } // namespace
+
+    void RegisterBuiltinCustomInspectors_Rendering() {
+        auto& reg = ComponentInspectorRegistry::Get();
+
+        CustomInspectorEntry tr; tr.DrawCardFn = DrawTransformInspector;
+        reg.Register("TransformComponent", std::move(tr));
+
+        CustomInspectorEntry mesh; mesh.DrawCardFn = DrawMeshInstanceInspector;
+        reg.Register("MeshInstance3D", std::move(mesh));
+
+        CustomInspectorEntry mat; mat.DrawCardFn = DrawMaterialInspector;
+        reg.Register("MaterialComponent", std::move(mat));
+
+        CustomInspectorEntry sky; sky.DrawCardFn = DrawSkyboxInspector;
+        reg.Register("SkyboxComponent", std::move(sky));
+
+        CustomInspectorEntry probe; probe.DrawCardFn = DrawReflectionProbeInspector;
+        reg.Register("ReflectionProbeComponent", std::move(probe));
+
+        CustomInspectorEntry decal; decal.DrawCardFn = DrawDecalVolumeInspector;
+        reg.Register("DecalVolumeComponent", std::move(decal));
+
+        CustomInspectorEntry planar;
+        planar.PostReflectedDrawFn = [](const InspectorDrawContext& ctx, void*) {
+            const uint64_t keyId = static_cast<uint64_t>(static_cast<uint32_t>(ctx.SelectedEntity));
+            const UUID uuid = ctx.SelectedEntity.GetUUID();
+            auto& rs = RenderService::Get();
+            if (const auto status = rs.GetPlanarReflectionStatus(keyId, uuid)) {
+                ImGui::TextDisabled("Gen %llu | %ux%u", static_cast<unsigned long long>(status->ActiveGenerationID), status->TargetWidth, status->TargetHeight);
+            }
+            if (ImGui::Button("Capture Now")) rs.RequestPlanarReflectionCapture(keyId, uuid);
+            ImGui::SameLine();
+            if (ImGui::Button("Invalidate")) rs.InvalidatePlanarReflection(keyId, uuid, "inspector_manual_invalidate");
+        };
+        reg.Register("PlanarReflectionComponent", std::move(planar));
+
+        CustomInspectorEntry ddgi;
+        ddgi.PostReflectedDrawFn = [](const InspectorDrawContext&, void* compPtr) {
+            auto& d = *static_cast<DDGIProbeGridComponent*>(compPtr);
+            d.MaxProbesPerFrame = std::clamp(d.MaxProbesPerFrame, 1, static_cast<int>(DDGIContract::HardMaxProbesPerFrame));
+            const auto budget = DDGIContract::EstimateMemoryBudget(d.GridDimensions, static_cast<uint32_t>(d.MaxProbesPerFrame), false);
+            if (budget.Extent.Valid) {
+                ImGui::TextDisabled("Probes: %u | Est: %.2f MiB", budget.Extent.ProbeCount, static_cast<double>(budget.TotalLogicalBytes) / (1024.0 * 1024.0));
+            }
+        };
+        reg.Register("DDGIProbeGridComponent", std::move(ddgi));
+    }
+
+} // namespace Kite
