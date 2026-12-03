@@ -1,7 +1,6 @@
 #include "SkyboxAndResolvePass.hpp"
 #include "EnvironmentCoordinator.hpp"
 #include "SceneFrameState.hpp"
-#include "NativeSkySource.hpp"
 #include <Kite/Log.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/RenderContracts.hpp>
@@ -107,10 +106,8 @@ namespace Kite::Passes {
     bool SkyboxAndResolvePass::CompileSkyboxShaders(RHIDevice& device) {
         std::filesystem::path shaderPath;
         std::string shaderSource;
-        LoadSceneShaderSource("AtmosphericSkybox.hlsl", shaderPath, shaderSource, "SkyboxAndResolvePass");
-        if (shaderSource.empty() || shaderSource.find("u_EnvironmentCube") == std::string::npos) {
-            shaderSource = kNativeSkySource;
-            shaderPath.clear();
+        if (!LoadSceneShaderSource("AtmosphericSkybox.hlsl", shaderPath, shaderSource, "SkyboxAndResolvePass")) {
+            return false;
         }
 
         if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,

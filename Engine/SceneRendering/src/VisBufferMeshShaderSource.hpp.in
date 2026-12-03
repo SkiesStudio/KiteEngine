@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kVisBufferMeshShaderSource = R"KITE_VIS_MESH(
-@KITE_VIS_BUFFER_MESH_SHADER_SOURCE@
-)KITE_VIS_MESH";
-} // namespace Kite

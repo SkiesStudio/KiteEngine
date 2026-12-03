@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kDecalTileCullCSSource = R"KITE_DECAL_CULL(
-@KITE_DECAL_TILE_CULL_CS_SOURCE@
-)KITE_DECAL_CULL";
-}

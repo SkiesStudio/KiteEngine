@@ -187,7 +187,7 @@ namespace Kite::RHI {
     // =========================================================================
     class RHIPipelineCache {
     public:
-        static RHIPipelineCache& Get();
+        KITE_API static RHIPipelineCache& Get();
 
         explicit RHIPipelineCache(size_t maxCapacity = 2048);
         ~RHIPipelineCache();
@@ -224,7 +224,7 @@ namespace Kite::RHI {
         }
 
         // Release all cached pipelines from GPU
-        void Clear();
+        KITE_API void Clear();
 
     private:
         struct PipelineEntry {

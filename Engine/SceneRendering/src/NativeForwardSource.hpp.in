@@ -1,2 +1,0 @@
-#pragma once
-inline constexpr char kNativeForwardSource[]=R"KITEFORWARD(@KITE_NATIVE_FORWARD@)KITEFORWARD";

@@ -1,8 +1,8 @@
 #include <Kite/GPUIndirectCuller.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
-#include "GPUFrustumLODCullSource.hpp"
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 
 #include <algorithm>
 #include <array>
@@ -268,10 +268,18 @@ namespace Kite {
         const RHI::RHIShaderFormat fmt = (device.GetBackend() == RHI::RHIType::Vulkan)
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("GPUFrustumLODCull.hlsl", loaded, &loadErr)) {
+            Shutdown();
+            m_Diagnostic = "GPU_CULLER_INIT: failed to load GPUFrustumLODCull.hlsl: " + loadErr;
+            return false;
+        }
         auto compileEntry = [&](const char* entry, RHI::RHIShaderBytecode& out) -> bool {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kGPUFrustumLODCullSource;
-            cd.SourcePath = "GPUFrustumLODCull.hlsl";
+            cd.Source = loaded.Source;
+            cd.SourcePath = loaded.VirtualPath;
+            cd.IncludeDirs = loaded.IncludeDirs;
             cd.EntryPoint = entry;
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;

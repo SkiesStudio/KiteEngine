@@ -113,6 +113,7 @@ namespace Kite {
         // Capabilities and honest diagnostics
         KITE_API RendererCapabilities GetActiveCapabilities() const;
         KITE_API RenderFrameDiagnostics GetLastFrameDiagnostics() const;
+        KITE_API size_t ReloadModifiedShaders();
         const RenderResult& GetLastRenderResult() const { return m_LastRenderResult; }
         const RenderQualityBudgetReport& GetLastBudgetReport() const { return m_LastBudgetReport; }
 

@@ -1,5 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kClusterDAGCutSelectSource = R"KITE_CDAG_SEL(@KITE_CLUSTER_DAG_CUT_SELECT@)KITE_CDAG_SEL";
-} // namespace Kite

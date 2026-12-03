@@ -1,6 +1,6 @@
 #include <Kite/GPUClusterDAGSelector.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
-#include "ClusterDAGCutSelectSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 
 #include <algorithm>
 #include <array>
@@ -136,10 +136,18 @@ namespace Kite {
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
 
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("ClusterDAGCutSelect.hlsl", loaded, &loadErr)) {
+            m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: failed to load ClusterDAGCutSelect.hlsl: " + loadErr;
+            return false;
+        }
+
         auto compile = [&](const char* entry, RHI::RHIShaderBytecode& out) -> bool {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kClusterDAGCutSelectSource;
-            cd.SourcePath = "ClusterDAGCutSelect.hlsl";
+            cd.Source = loaded.Source;
+            cd.SourcePath = loaded.VirtualPath;
+            cd.IncludeDirs = loaded.IncludeDirs;
             cd.EntryPoint = entry;
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;

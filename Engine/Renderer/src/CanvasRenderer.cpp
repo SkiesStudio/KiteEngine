@@ -9,7 +9,7 @@
 #include <Kite/RHI/RHISampler.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/Log.hpp>
-#include "CanvasShaderSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -76,7 +76,15 @@ namespace Kite {
             if (!Layout.Init(desc)) return false;
 
             RHIShaderCompileDesc shader;
-            shader.Source = CanvasShaders::HLSL;
+            LoadedShaderSource loadedShader;
+            std::string loadError;
+            if (!RHIShaderLibrary::Get().LoadShader("Canvas2D.hlsl", loadedShader, &loadError)) {
+                KITE_CORE_ERROR("CanvasRenderer: Failed to load Canvas2D.hlsl: {0}", loadError);
+                return false;
+            }
+            shader.Source = std::move(loadedShader.Source);
+            shader.SourcePath = loadedShader.VirtualPath;
+            shader.IncludeDirs = std::move(loadedShader.IncludeDirs);
             shader.Format = (device.GetBackend() == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
             shader.Stage = RHIShaderStage::Vertex;
             shader.EntryPoint = "VSMain";

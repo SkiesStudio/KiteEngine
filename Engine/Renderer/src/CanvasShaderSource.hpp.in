@@ -1,4 +1,0 @@
-#pragma once
-namespace Kite::CanvasShaders {
-inline constexpr const char* HLSL = R"KITE(@KITE_CANVAS_HLSL@)KITE";
-}

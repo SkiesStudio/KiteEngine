@@ -2,11 +2,7 @@
 #include <Kite/VisBufferInlineShaders.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
-#include "VisBufferRasterSource.hpp"
-#include "VisBufferMeshShaderSource.hpp"
-#include "VisBufferBinningSource.hpp"
-#include "VisBufferResolveSource.hpp"
-#include "VisBufferStage1ExtractSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 
 #include <algorithm>
 #include <array>
@@ -510,10 +506,19 @@ namespace Kite {
             : RHI::RHIShaderFormat::DXIL;
 
         const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
-        auto compile = [&](const char* src, const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr) -> bool {
+        auto compile = [&](const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr) -> bool {
+            RHI::LoadedShaderSource loaded;
+            std::string loadErr;
+            if (!RHI::RHIShaderLibrary::Get().LoadShader(path, loaded, &loadErr)) {
+                std::string msg = std::string("VIS_BUFFER_SHADER_LOAD(") + path + "): " + loadErr;
+                if (errOut) *errOut = msg;
+                else m_Diagnostic = std::move(msg);
+                return false;
+            }
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = src;
-            cd.SourcePath = path;
+            cd.Source = std::move(loaded.Source);
+            cd.SourcePath = std::move(loaded.VirtualPath);
+            cd.IncludeDirs = std::move(loaded.IncludeDirs);
             cd.EntryPoint = entry;
             cd.Stage = stage;
             cd.Format = fmt;
@@ -532,20 +537,20 @@ namespace Kite {
             return out.IsValid();
         };
 
-        if (!compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_RasterVSDirect) ||
-            !compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_RasterVSIndirect) ||
-            !compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_RasterPS) ||
-            !compile(kVisBufferResolveSource, "VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS) ||
-            !compile(kVisBufferStage1ExtractSource, "VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_Stage1ExtractCS)) {
+        if (!compile("VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_RasterVSDirect) ||
+            !compile("VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_RasterVSIndirect) ||
+            !compile("VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_RasterPS) ||
+            !compile("VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS) ||
+            !compile("VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_Stage1ExtractCS)) {
             return false;
         }
 
         m_MeshRasterAvailable = false;
         if (RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface && m_MeshRasterLayout.IsValid()) {
             std::string meshErr;
-            if (compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_MeshRasterTS, "6_5", &meshErr) &&
-                compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_MeshRasterMS, "6_5", &meshErr) &&
-                compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_MeshRasterPS, "6_5", &meshErr)) {
+            if (compile("VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_MeshRasterTS, "6_5", &meshErr) &&
+                compile("VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_MeshRasterMS, "6_5", &meshErr) &&
+                compile("VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_MeshRasterPS, "6_5", &meshErr)) {
                 m_MeshRasterAvailable = true;
                 m_MeshRasterDiagnostic.clear();
             } else {
@@ -781,10 +786,23 @@ namespace Kite {
             : RHI::RHIShaderFormat::DXIL;
         const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
 
+        RHI::LoadedShaderSource binningLoaded;
+        RHI::LoadedShaderSource resolveLoaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VisBufferBinning.hlsl", binningLoaded, &loadErr)) {
+            m_BinningDiagnostic = "VIS_BINNING_LOAD: " + loadErr;
+            return false;
+        }
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VisBufferResolve.hlsl", resolveLoaded, &loadErr)) {
+            m_BinningDiagnostic = "VIS_RESOLVE_LOAD: " + loadErr;
+            return false;
+        }
+
         auto compileBin = [&](const char* entry, RHI::RHIShaderBytecode& out) -> bool {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kVisBufferBinningSource;
-            cd.SourcePath = "VisBufferBinning.hlsl";
+            cd.Source = binningLoaded.Source;
+            cd.SourcePath = binningLoaded.VirtualPath;
+            cd.IncludeDirs = binningLoaded.IncludeDirs;
             cd.EntryPoint = entry;
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;
@@ -823,8 +841,9 @@ namespace Kite {
                       "Resolve specialized permutations + generic PSO must fit within kVisBinMaxShaderPermutations");
         for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kVisBufferResolveSource;
-            cd.SourcePath = "VisBufferResolve.hlsl";
+            cd.Source = resolveLoaded.Source;
+            cd.SourcePath = resolveLoaded.VirtualPath;
+            cd.IncludeDirs = resolveLoaded.IncludeDirs;
             cd.EntryPoint = "CSMain";
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;

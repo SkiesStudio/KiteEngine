@@ -1,8 +1,6 @@
 #include "DecalBufferPass.hpp"
 #include "PassShaderUtils.hpp"
-#include "DecalClearCorrespondenceCSSource.hpp"
-#include "DecalTileCullCSSource.hpp"
-#include "DecalProjectCSSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 
 #include <Kite/FileSystem.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
@@ -81,12 +79,20 @@ namespace Kite::Passes {
         const RHI::RHIShaderFormat fmt = (device.GetBackend() == RHI::RHIType::Vulkan)
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
-        RHI::RHIShaderCompiler compiler;
+        auto& compiler = RHI::RHIShaderCompiler::Get();
 
         {
+            RHI::LoadedShaderSource loaded;
+            std::string loadErr;
+            if (!RHI::RHIShaderLibrary::Get().LoadShader("DecalTileCullCS.hlsl", loaded, &loadErr)) {
+                m_Diagnostic = "DecalTileCullCS load failed: " + loadErr;
+                KITE_CORE_ERROR("{0}", m_Diagnostic);
+                return false;
+            }
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kDecalTileCullCSSource;
-            cd.SourcePath = "DecalTileCullCS.hlsl";
+            cd.Source = loaded.Source;
+            cd.SourcePath = loaded.VirtualPath;
+            cd.IncludeDirs = loaded.IncludeDirs;
             cd.EntryPoint = "CSClearTelemetry";
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;
@@ -109,9 +115,17 @@ namespace Kite::Passes {
             m_TileCullCS = std::move(res.Bytecode);
         }
         {
+            RHI::LoadedShaderSource loaded;
+            std::string loadErr;
+            if (!RHI::RHIShaderLibrary::Get().LoadShader("DecalProjectCS.hlsl", loaded, &loadErr)) {
+                m_Diagnostic = "DecalProjectCS load failed: " + loadErr;
+                KITE_CORE_ERROR("{0}", m_Diagnostic);
+                return false;
+            }
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kDecalProjectCSSource;
-            cd.SourcePath = "DecalProjectCS.hlsl";
+            cd.Source = std::move(loaded.Source);
+            cd.SourcePath = std::move(loaded.VirtualPath);
+            cd.IncludeDirs = std::move(loaded.IncludeDirs);
             cd.EntryPoint = "CSMain";
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;
@@ -240,10 +254,18 @@ namespace Kite::Passes {
         const RHI::RHIShaderFormat fmt = (device.GetBackend() == RHI::RHIType::Vulkan)
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
-        RHI::RHIShaderCompiler compiler;
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("DecalClearCorrespondenceCS.hlsl", loaded, &loadErr)) {
+            m_Diagnostic = "DecalClearCorrespondenceCS load failed: " + loadErr;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        auto& compiler = RHI::RHIShaderCompiler::Get();
         RHI::RHIShaderCompileDesc cd{};
-        cd.Source = kDecalClearCorrespondenceCSSource;
-        cd.SourcePath = "DecalClearCorrespondenceCS.hlsl";
+        cd.Source = std::move(loaded.Source);
+        cd.SourcePath = std::move(loaded.VirtualPath);
+        cd.IncludeDirs = std::move(loaded.IncludeDirs);
         cd.EntryPoint = "CSClearCorrespondence";
         cd.Stage = RHI::RHIShaderStage::Compute;
         cd.Format = fmt;

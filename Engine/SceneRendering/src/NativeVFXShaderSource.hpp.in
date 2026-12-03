@@ -1,2 +1,0 @@
-#pragma once
-inline constexpr char kNativeVFXShaderSource[]=R"KITEVFX(@KITE_NATIVE_VFX@)KITEVFX";

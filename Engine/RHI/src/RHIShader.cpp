@@ -1,5 +1,6 @@
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderCache.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Path.hpp>
@@ -114,6 +115,13 @@ namespace Kite::RHI {
                 const auto dirPath = PathFromUtf8(dir);
                 if (!req.empty()) candidates.push_back(dirPath / PathFromUtf8(req));
                 if (!baseName.empty()) candidates.push_back(dirPath / PathFromUtf8(baseName));
+            }
+            if (!FileSystem::IsStrictPackageMode()) {
+                for (const auto& dir : RHIShaderLibrary::Get().GetIncludeDirectories()) {
+                    const auto dirPath = PathFromUtf8(dir);
+                    if (!req.empty()) candidates.push_back(dirPath / PathFromUtf8(req));
+                    if (!baseName.empty()) candidates.push_back(dirPath / PathFromUtf8(baseName));
+                }
             }
             if (!req.empty()) {
                 candidates.push_back(PathFromUtf8(req));
@@ -868,6 +876,15 @@ namespace Kite::RHI {
                     candidates.push_back(dirPath / PathFromUtf8(req));
                     if (!baseName.empty()) {
                         candidates.push_back(dirPath / PathFromUtf8(baseName));
+                    }
+                }
+                if (!FileSystem::IsStrictPackageMode()) {
+                    for (const auto& dir : RHIShaderLibrary::Get().GetIncludeDirectories()) {
+                        const auto dirPath = PathFromUtf8(dir);
+                        candidates.push_back(dirPath / PathFromUtf8(req));
+                        if (!baseName.empty()) {
+                            candidates.push_back(dirPath / PathFromUtf8(baseName));
+                        }
                     }
                 }
                 candidates.push_back(PathFromUtf8(req));

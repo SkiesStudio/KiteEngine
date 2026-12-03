@@ -1,6 +1,6 @@
 #include <Kite/MaterialSurfaceShader.hpp>
-#include "MaterialSurfaceSource.hpp"
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -112,9 +112,16 @@ namespace Kite {
     }
 
     std::string AssembleMaterialSurfaceShader(std::string_view declarations, std::string_view surfaceFunction) {
-        std::string result(MaterialSurfaceSource::Common);
+        auto& lib = RHI::RHIShaderLibrary::Get();
+        std::string result = lib.LoadShaderSource("PBRCommon.hlsli");
+        if (result.empty()) {
+            throw std::runtime_error("Missing PBRCommon.hlsli in RHIShaderLibrary");
+        }
         result += "\n#line 1 \"mg_surface_template\"\n";
-        std::string body(MaterialSurfaceSource::Template);
+        std::string body = lib.LoadShaderSource("MaterialSurface.hlsl");
+        if (body.empty()) {
+            throw std::runtime_error("Missing MaterialSurface.hlsl in RHIShaderLibrary");
+        }
         auto replace = [&](std::string_view marker, std::string_view value) {
             const auto position = body.find(marker);
             if (position == std::string::npos) throw std::logic_error("Missing material surface template marker");

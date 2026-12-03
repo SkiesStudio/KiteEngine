@@ -1500,6 +1500,12 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     Kite::ScriptCompiler::Get().PollCompletion();
     m_LastDeltaTime = ts.GetSeconds();
 
+    m_ShaderHotReloadAccumSeconds += std::max(0.0f, m_LastDeltaTime);
+    if (m_ShaderHotReloadAccumSeconds >= 1.0f) {
+        m_ShaderHotReloadAccumSeconds = 0.0f;
+        Kite::RenderService::Get().ReloadModifiedShaders();
+    }
+
     // 0. Update Audio Subsystem
     Kite::AudioEngine::Update();
 

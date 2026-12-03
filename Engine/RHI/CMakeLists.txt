@@ -6,6 +6,7 @@ add_library(KiteRHI OBJECT
     src/RHISwapChain.cpp
     src/RHIShader.cpp
     src/RHIShaderCache.cpp
+    src/RHIShaderLibrary.cpp
     src/RHISlangCompiler.cpp
     src/RHIDriverPipelineCache.cpp
     src/RHIPipeline.cpp

@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kVisBufferBinningSource = R"KITE_VIS_BIN(
-@KITE_VIS_BUFFER_BINNING_SOURCE@
-)KITE_VIS_BIN";
-} // namespace Kite

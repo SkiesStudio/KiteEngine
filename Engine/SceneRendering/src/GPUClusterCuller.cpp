@@ -1,6 +1,6 @@
 #include <Kite/GPUClusterCuller.hpp>
-#include "GPUClusterCullSource.hpp"
 #include "Passes/HiZGenerationPass.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -293,9 +293,19 @@ namespace Kite {
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
 
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("GPUClusterCull.hlsl", loaded, &loadErr)) {
+            Shutdown();
+            m_Diagnostic = "CLUSTER_CULLER_INIT: failed to load GPUClusterCull.hlsl: " + loadErr;
+            return false;
+        }
+
         auto compileCS = [&](const char* entry, RHI::RHIShaderBytecode& outBC) -> bool {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kGPUClusterCullSource;
+            cd.Source = loaded.Source;
+            cd.SourcePath = loaded.VirtualPath;
+            cd.IncludeDirs = loaded.IncludeDirs;
             cd.EntryPoint = entry;
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;

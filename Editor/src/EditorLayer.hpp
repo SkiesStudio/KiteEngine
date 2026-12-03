@@ -289,6 +289,7 @@ private:
     bool m_PrevPlayMouseDown = false;
     bool m_PlayUIConsumedMouse = false;
     bool m_PendingStopFromScript = false;
+    float m_ShaderHotReloadAccumSeconds = 0.0f;
 
     // Scene & Entities (Phase 18.2: Safe Scene State Simulation)
     std::shared_ptr<Kite::Scene> m_Scene;        // Active Scene pointer

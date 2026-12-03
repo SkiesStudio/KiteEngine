@@ -1,6 +1,0 @@
-#pragma once
-#include <string_view>
-namespace Kite::MaterialSurfaceSource {
-    inline constexpr std::string_view Common = R"KITEMATERIAL(@KITE_MATERIAL_COMMON@)KITEMATERIAL";
-    inline constexpr std::string_view Template = R"KITEMATERIAL(@KITE_MATERIAL_TEMPLATE@)KITEMATERIAL";
-}

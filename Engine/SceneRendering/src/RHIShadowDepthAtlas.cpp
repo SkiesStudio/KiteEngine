@@ -4,7 +4,7 @@
 #include <Kite/VFXRenderTypes.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/Log.hpp>
-#include "CascadeDepthSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -32,8 +32,17 @@ using namespace RHI;
         initialize.TransitionTexture(atlas->GetNative(),RHIResourceLayout::Undefined,RHIResourceLayout::ShaderResource);
         if (!initialize.End() || !initialize.Submit() || !device.WaitIdle()) return false;
         m_DisabledAtlas=std::move(atlas);
+        LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHIShaderLibrary::Get().LoadShader("CascadedShadowDepth.hlsl", loaded, &loadErr)) {
+            KITE_CORE_ERROR("Cascade depth shader load failed: {0}", loadErr);
+            return false;
+        }
         auto& compiler=RHIShaderCompiler::Get();
-        RHIShaderCompileDesc desc; desc.Source=kCascadeDepthSource; desc.SourcePath="CascadedShadowDepth.hlsl";
+        RHIShaderCompileDesc desc;
+        desc.Source=std::move(loaded.Source);
+        desc.SourcePath=std::move(loaded.VirtualPath);
+        desc.IncludeDirs=std::move(loaded.IncludeDirs);
         desc.Format=device.GetBackend()==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
         desc.EntryPoint="VSMain"; desc.Stage=RHIShaderStage::Vertex;
         const auto vs=compiler.Compile(desc);

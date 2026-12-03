@@ -4,7 +4,6 @@
 #include "ShadowPass.hpp"
 #include "SkyboxAndResolvePass.hpp"
 #include "VFXTranslucentPass.hpp"
-#include "NativeForwardSource.hpp"
 #include <Kite/GIService.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/LODSelection.hpp>
@@ -561,18 +560,9 @@ namespace Kite::Passes {
     bool ForwardOpaquePass::CompileShaders(RHIDevice& device) {
         std::filesystem::path shaderPath;
         std::string shaderSource;
-        if (!LoadSceneShaderSource("ForwardPBR.hlsl", shaderPath, shaderSource, "ForwardOpaquePass")) {
-            LoadSceneShaderSource("ForwardScene.hlsl", shaderPath, shaderSource, "ForwardOpaquePass");
-        }
-        if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
-            shaderSource.find("KITE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
-            shaderSource.find("VSMainSkinned") == std::string::npos ||
-            shaderSource.find("VSMainIndirectArena") == std::string::npos ||
-            shaderSource.find("KiteApplyLODDither") == std::string::npos ||
-            shaderSource.find("g_ClusterLightHeader") == std::string::npos ||
-            shaderSource.find("PSReceiverPrepMain") == std::string::npos) {
-            shaderSource = kNativeForwardSource;
-            shaderPath = std::filesystem::path("ForwardPBR.hlsl");
+        if (!LoadSceneShaderSource("ForwardPBR.hlsl", shaderPath, shaderSource, "ForwardOpaquePass") &&
+            !LoadSceneShaderSource("ForwardScene.hlsl", shaderPath, shaderSource, "ForwardOpaquePass")) {
+            return false;
         }
 
         const std::vector<RHIShaderMacro> indirectMacros = { { "KITE_INDIRECT_ARENA_FORWARD", "1" } };

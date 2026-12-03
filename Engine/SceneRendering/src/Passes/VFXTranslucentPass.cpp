@@ -1,7 +1,6 @@
 #include "VFXTranslucentPass.hpp"
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
-#include "NativeVFXShaderSource.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "VFXSimulationPass.hpp"
@@ -175,20 +174,9 @@ namespace Kite::Passes {
 
     bool VFXTranslucentPass::CompileShaders(RHIDevice& device) {
         std::string source;
-        std::filesystem::path sourcePath = "shaders/VFXParticleUber.hlsl";
-        if (FileSystem::Exists(sourcePath)) {
-            source = FileSystem::ReadTextFile(sourcePath);
-        }
-        if (source.empty()) {
-            sourcePath = FindSceneShaderPath("VFXParticleUber.hlsl");
-            if (!sourcePath.empty() && FileSystem::Exists(sourcePath)) {
-                source = FileSystem::ReadTextFile(sourcePath);
-            }
-        }
-        if (source.empty() || source.find("g_VFXParticles") == std::string::npos ||
-            source.find("PSReceiverPrep") == std::string::npos) {
-            source = kNativeVFXShaderSource;
-            sourcePath.clear();
+        std::filesystem::path sourcePath;
+        if (!LoadSceneShaderSource("VFXParticleUber.hlsl", sourcePath, source, "VFXTranslucentPass")) {
+            return false;
         }
 
         RHIShaderReflection vsRefl;

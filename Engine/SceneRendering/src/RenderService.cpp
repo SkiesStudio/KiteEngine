@@ -7,6 +7,7 @@
 #include <Kite/RenderContracts.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <cmath>
@@ -571,5 +572,24 @@ namespace Kite {
         if (m_RHIRenderer) {
             m_RHIRenderer->UnregisterVFXCustomGeneration(customKey);
         }
+    }
+
+    size_t RenderService::ReloadModifiedShaders() {
+        const bool initialized = m_Initialized.load(std::memory_order_acquire);
+        if (initialized && !RequireOwner("ReloadModifiedShaders")) {
+            return 0;
+        }
+        const auto modified = RHI::RHIShaderLibrary::Get().ReloadModifiedShaders();
+        if (modified.empty()) {
+            return 0;
+        }
+        KITE_CORE_INFO("Shader hot-reload: detected {} modified shader(s); recreating render service pipelines.", modified.size());
+        if (initialized) {
+            Shutdown();
+            if (!Init()) {
+                KITE_CORE_ERROR("RenderService::ReloadModifiedShaders: failed to re-initialize RenderService after shader reload.");
+            }
+        }
+        return modified.size();
     }
 }

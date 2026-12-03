@@ -3,7 +3,7 @@
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIShader.hpp>
-#include "ClusterLightCullSource.hpp"
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -52,9 +52,19 @@ namespace Kite {
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
 
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("ClusterLightCull.hlsl", loaded, &loadErr)) {
+            Shutdown();
+            m_Diagnostic = "CLUSTER_LIGHT_CULLER_INIT: failed to load ClusterLightCull.hlsl: " + loadErr;
+            return false;
+        }
+
         auto compileCS = [&](const char* entry, RHI::RHIShaderBytecode& outBC) -> bool {
             RHI::RHIShaderCompileDesc cd{};
-            cd.Source = kClusterLightCullSource;
+            cd.Source = loaded.Source;
+            cd.SourcePath = loaded.VirtualPath;
+            cd.IncludeDirs = loaded.IncludeDirs;
             cd.EntryPoint = entry;
             cd.Stage = RHI::RHIShaderStage::Compute;
             cd.Format = fmt;

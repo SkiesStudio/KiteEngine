@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kVisBufferStage1ExtractSource = R"KITE_VIS_S1(
-@KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE@
-)KITE_VIS_S1";
-}

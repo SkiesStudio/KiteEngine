@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kDecalClearCorrespondenceCSSource = R"KITE_DEC_CLR(
-@KITE_DECAL_CLEAR_CORRESPONDENCE_CS_SOURCE@
-)KITE_DEC_CLR";
-}

@@ -1,7 +1,0 @@
-#pragma once
-
-namespace Kite {
-    inline constexpr const char* kVisBufferResolveSource = R"KITE_VIS_RES(
-@KITE_VIS_BUFFER_RESOLVE_SOURCE@
-)KITE_VIS_RES";
-}

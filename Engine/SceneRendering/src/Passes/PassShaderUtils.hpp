@@ -14,6 +14,7 @@
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -25,44 +26,8 @@
 namespace Kite::Passes {
 
     inline std::filesystem::path FindSceneShaderPath(std::string_view shaderFileName) {
-        const std::string fileName(shaderFileName);
-        auto path = FileSystem::ResolveAssetPath("shaders/" + fileName);
-        if (!path.empty() && FileSystem::Exists(path)) return path;
-
-        path = FileSystem::ResolveAssetPath(fileName);
-        if (!path.empty() && FileSystem::Exists(path)) return path;
-
-        if (FileSystem::IsStrictPackageMode()) return {};
-
-        const std::vector<std::filesystem::path> roots = {
-            std::filesystem::current_path(),
-            std::filesystem::current_path().parent_path(),
-            std::filesystem::current_path().parent_path().parent_path(),
-            std::filesystem::current_path().parent_path().parent_path().parent_path(),
-            std::filesystem::path(".."),
-            std::filesystem::path("../.."),
-            std::filesystem::path("../../.."),
-            FileSystem::GetAssetDirectory(),
-            FileSystem::GetAssetDirectory().parent_path()
-        };
-
-        const std::vector<std::filesystem::path> subdirs = {
-            "Engine/Resources/Shaders",
-            "Resources/Shaders",
-            "shaders",
-            FileSystem::GetAssetDirectory() / "shaders",
-            "assets/shaders"
-        };
-
-        for (const auto& root : roots) {
-            if (root.empty()) continue;
-            for (const auto& sub : subdirs) {
-                std::error_code ec;
-                auto testPath = root / sub / fileName;
-                if (std::filesystem::exists(testPath, ec) && !std::filesystem::is_directory(testPath, ec)) {
-                    return testPath;
-                }
-            }
+        if (auto resolved = RHI::RHIShaderLibrary::Get().ResolveShaderPath(shaderFileName); !resolved.empty()) {
+            return resolved;
         }
         return {};
     }
@@ -71,36 +36,14 @@ namespace Kite::Passes {
                                       std::filesystem::path& outPath,
                                       std::string& outSource,
                                       std::string_view ownerLabel) {
-        outPath = FindSceneShaderPath(shaderFileName);
-        if (outPath.empty()) {
-            const std::string fileName(shaderFileName);
-            for (const auto& candidate : {
-                     FileSystem::ResolveAssetPath("shaders/" + fileName),
-                     PathFromUtf8("shaders/" + fileName),
-                     FileSystem::ResolveAssetPath(fileName),
-                     PathFromUtf8(fileName),
-                 }) {
-                if (!candidate.empty() && FileSystem::Exists(candidate)) {
-                    outPath = candidate;
-                    outSource = FileSystem::ReadTextFile(candidate);
-                    break;
-                }
-            }
-            if (outPath.empty()) {
-                KITE_CORE_ERROR("{0}: Failed to locate {1}!", ownerLabel, shaderFileName);
-                return false;
-            }
-            if (outSource.empty()) {
-                KITE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
-                return false;
-            }
-            return true;
-        }
-        outSource = FileSystem::ReadTextFile(outPath);
-        if (outSource.empty()) {
-            KITE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
+        RHI::LoadedShaderSource loaded;
+        std::string error;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader(shaderFileName, loaded, &error)) {
+            KITE_CORE_ERROR("{0}: Failed to load {1}: {2}", ownerLabel, shaderFileName, error);
             return false;
         }
+        outPath = PathFromUtf8(loaded.VirtualPath);
+        outSource = std::move(loaded.Source);
         return true;
     }
 
@@ -117,7 +60,10 @@ namespace Kite::Passes {
         desc.Source = source;
         desc.SourcePath = PathToUtf8(sourcePath);
         if (sourcePath.has_parent_path()) {
-            desc.IncludeDirs = { PathToUtf8(sourcePath.parent_path()) };
+            desc.IncludeDirs.push_back(PathToUtf8(sourcePath.parent_path()));
+        }
+        for (const auto& dir : RHI::RHIShaderLibrary::Get().GetIncludeDirectories()) {
+            desc.IncludeDirs.push_back(dir);
         }
         desc.EntryPoint = std::string(entryPoint);
         desc.Stage = stage;

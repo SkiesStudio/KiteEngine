@@ -1,3 +1,6 @@
+#ifndef KITE_LOCAL_SHADOWS_HLSLI
+#define KITE_LOCAL_SHADOWS_HLSLI
+
 cbuffer LocalShadowReceiver : register(b5,space0) {
     float4x4 u_LocalShadowMatrices[16];
     float4 u_LocalShadowTiles[16];
@@ -40,3 +43,5 @@ float PointShadowVisibility(uint index,float3 position,float3 world,float3 norma
     else face=direction.z>=0?4:5;
     return LocalShadowVisibility(first+face,world,normal,light);
 }
+
+#endif // KITE_LOCAL_SHADOWS_HLSLI

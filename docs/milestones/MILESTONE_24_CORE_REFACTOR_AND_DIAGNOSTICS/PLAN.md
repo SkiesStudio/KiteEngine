@@ -147,9 +147,9 @@
 
 ### Phase 53.2 — Shader VFS Hot-Reload, `EngineSubsystemRegistry` DAG & Render Diagnostics Seams (`Wave 2`)
 
-- [ ] **M24-C1.1 (`C24-00C`) — Extend `VfsDxcIncludeHandler`, `RHIShaderLibrary` & `ShaderPrewarmer` Parity:**
+- [x] **M24-C1.1 (`C24-00C`) — Extend `VfsDxcIncludeHandler`, `RHIShaderLibrary` & `ShaderPrewarmer` Parity:**
   - Extend existing `VfsDxcIncludeHandler` (`RHIShader.cpp:60-181`) + `CollectIncludeHashesRecursive` (`#L822-L969`) and implement `RHIShaderLibrary` in `Engine/RHI` loading raw un-expanded `.hlsl` from `Engine/Resources/Shaders/` (Editor/Dev, tracking transitive include paths) and from `"shaders/<name>"` via `FileSystem` / `Data.kitepak` (Shipping); migrate `Engine/Cooker/src/ShaderPrewarmer.cpp` off `ReplaceAllInPlace`/`wrapMultiline` onto `RHIShaderLibrary` so Cook-time & Shipping `ComputeContentKey` match 100%.
-- [ ] **M24-C1.2 (`C24-00C`) — Purge 95 CMake Shader-Pasting Lines & Enable Editor Hot-Reload:**
+- [x] **M24-C1.2 (`C24-00C`) — Purge 95 CMake Shader-Pasting Lines & Enable Editor Hot-Reload:**
   - Delete all 74 `string(REPLACE)` + 21 `configure_file` shader steps (95 total) and all 20 remaining HLSL `*Source.hpp.in` files across `Engine/SceneRendering/CMakeLists.txt` (18) and `Engine/Renderer/CMakeLists.txt` (2, preserving `Engine/RHI/src/SlangBuildConfig.hpp.in`); migrate all shader consumers onto `RHIShaderLibrary`; add Editor live shader hot-reload (`ReloadModifiedShaders()`) invalidating affected `RHIPipelineCache` entries.
 - [ ] **M24-C2.1 (`C24-00D`) — `EngineSubsystemRegistry` (`IEngineSubsystem` DAG):**
   - Promote `Application::RegisterService` (`Application.cpp:90-120`) into Level-0 `EngineSubsystemRegistry` (`Engine/Core`) with `Application` calling `ShutdownAll()`, registering L0–L4 singletons via layer-legal `Engine/EngineBundle` bootstrap (`RegisterCoreEngineSubsystems()`) and Level-5 `ScriptCompiler` via `Editor` (`Log`, `JobSystem`, `ProfilerSession`, `MemoryTelemetryRegistry`, `ComponentCodecRegistry`, `RHIDevice`, `RHIBindlessRegistry`, `RHIPipelineCache`, `RHIShaderCompiler`, `RHISlangCompiler`, `SurfaceTagRegistry`, `RuntimeRenderTargetRegistry`, `AnimationResourceCache`, `ScriptHotReloadManager`, `RHIMeshRegistry`, `RenderService`).
