@@ -317,6 +317,18 @@ namespace Kite {
         TransformPropagationState::OnLocalChanged(m_Registry, entityID);
     }
 
+    void SceneData::MarkTransformsDirtyBatch(const entt::entity* entities, uint32_t count) {
+        if (!IsOwnerThread() || !entities || count == 0u) return;
+        auto& dirty = m_Registry.ctx().get<TransformPropagationState>().Dirty;
+        const auto& transformPool = m_Registry.storage<TransformComponent>();
+        for (uint32_t i = 0u; i < count; ++i) {
+            const entt::entity e = entities[i];
+            if (transformPool.contains(e) && !dirty.contains(e)) {
+                dirty.push(e);
+            }
+        }
+    }
+
     void SceneData::MarkHierarchyDirty() {
         if (IsOwnerThread()) m_Registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
     }

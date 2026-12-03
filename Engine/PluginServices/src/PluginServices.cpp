@@ -43,6 +43,10 @@ bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string&
 namespace {
 using Registry = PluginRuntime::RegistrationRegistry;
 constexpr const char* ExtensionKey = "kite.native.plugins";
+inline const std::string& ExtensionKeyString() {
+    static const std::string kKey(ExtensionKey);
+    return kKey;
+}
 template<class F> bool Checked(F&& operation) noexcept { try { return operation(); } catch (...) { return false; } }
 struct CallbackScope { int& Depth; explicit CallbackScope(int& depth) : Depth(depth) { ++Depth; } ~CallbackScope() { --Depth; } };
 struct NativeType {
@@ -129,6 +133,12 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::SimulationScaleService SimScaleService{};
     SDK::PhysicsService PhysicsApi{};
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
+    struct ActiveBatchContext {
+        PluginScene* Scene = nullptr;
+        const TypeBucket* Bucket = nullptr;
+        const SDK::EntityRef* Entities = nullptr;
+        std::uint32_t Count = 0u;
+    } ActiveBatch{};
     bool Access(std::uint64_t owner) const {
         return Thread == std::this_thread::get_id() && JobSystem::GetActiveTaskDepth() == 0 && Alive && Registry::OwnerIsActive(Registrations, owner);
     }
@@ -551,6 +561,12 @@ public:
             const SDK::EntityRef* entities = bucket->Entities.data();
             const std::size_t count = bucket->ActiveCount;
             if (hooks.UpdateBatch) {
+                struct ActiveBatchGuard {
+                    PluginServiceSession::State::ActiveBatchContext& Slot;
+                    PluginServiceSession::State::ActiveBatchContext Saved;
+                    ~ActiveBatchGuard() { Slot = Saved; }
+                } batchGuard{State->ActiveBatch, State->ActiveBatch};
+                State->ActiveBatch = {this, bucket, entities, static_cast<std::uint32_t>(count)};
                 if (!Checked([&] {
                         hooks.UpdateBatch(hooks.User, instances, entities, static_cast<std::uint32_t>(count), static_cast<SDK::Phase>(phase), dt);
                         return true;
@@ -634,7 +650,7 @@ Entity Find(SDK::EntityRef ref) {
     auto* scene = SceneData::FindInstance(ref.Scene); return scene ? scene->GetEntityByUUID(UUID(ref.Entity)) : Entity{};
 }
 std::shared_ptr<PluginScene> Pool(Entity entity) {
-    return entity ? std::dynamic_pointer_cast<PluginScene>(entity.GetSceneData()->GetExtension(ExtensionKey)) : nullptr;
+    return entity ? std::dynamic_pointer_cast<PluginScene>(entity.GetSceneData()->GetExtension(ExtensionKeyString())) : nullptr;
 }
 bool OwnsType(PluginServiceSession::State& state, std::uint64_t caller, std::uint64_t typeOwner) {
     const auto callerId = Registry::PluginIdFor(state.Registrations, caller);
@@ -769,12 +785,20 @@ bool SubmitDebugLinesImpl(void* user,
                           std::uint32_t count) {
     return Checked([&] {
         auto* state = Access(user, owner);
-        auto* scene = state ? SceneData::FindInstance(sceneId) : nullptr;
-        if (!scene) return false;
+        if (!state || sceneId == 0u) return false;
+        PluginScene* pool = nullptr;
+        std::shared_ptr<PluginScene> ownedPool;
+        if (state->ActiveBatch.Scene && state->ActiveBatch.Scene->Scene.GetInstanceId() == sceneId) {
+            pool = state->ActiveBatch.Scene;
+        } else {
+            auto* scene = SceneData::FindInstance(sceneId);
+            if (!scene) return false;
+            ownedPool = std::dynamic_pointer_cast<PluginScene>(scene->GetExtension(ExtensionKeyString()));
+            pool = ownedPool.get();
+        }
+        if (!pool) return false;
         if (count == 0u) return true;
         if (!lines) return false;
-        auto pool = std::dynamic_pointer_cast<PluginScene>(scene->GetExtension(ExtensionKey));
-        if (!pool) return false;
         auto& bucket = pool->DebugBuckets[owner];
         if (!bucket.CodeLease) {
             bucket.CodeLease = Registry::LeaseFor(state->Registrations, owner);
@@ -827,7 +851,7 @@ bool PluginServiceSession::Bind(std::string& error) {
         case SDK::ServiceAddress::Project: return Project::GetActive().get();
         case SDK::ServiceAddress::Jobs: return JobSystem::GetScheduler();
         case SDK::ServiceAddress::Physics: return scene && scene->GetRuntimeScene() ? scene->GetRuntimeScene()->GetPhysicsScene() : nullptr;
-        case SDK::ServiceAddress::Renderer: return scene ? scene->GetExtension(ExtensionKey).get() : nullptr;
+        case SDK::ServiceAddress::Renderer: return scene ? scene->GetExtension(ExtensionKeyString()).get() : nullptr;
         case SDK::ServiceAddress::Components: return scene ? &scene->GetRegistry() : nullptr;
         } return nullptr;
     };
@@ -904,9 +928,32 @@ bool PluginServiceSession::Bind(std::string& error) {
     api.BatchGetTransforms = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, SDK::Transform* outTransforms, std::uint32_t count) -> std::uint32_t {
         std::uint32_t readCount = 0u;
         Checked([&] {
-            if (!Access(user, owner) || (!entities && count) || (!outTransforms && count)) return false;
+            auto* state = Access(user, owner);
+            if (!state || (!entities && count) || (!outTransforms && count)) return false;
+            if (state->ActiveBatch.Scene && state->ActiveBatch.Bucket &&
+                state->ActiveBatch.Entities == entities && count <= state->ActiveBatch.Count) {
+                const SceneData& scene = state->ActiveBatch.Scene->Scene;
+                const entt::entity* handles = state->ActiveBatch.Bucket->Handles.data();
+                const auto* pool = scene.GetRegistry().storage<TransformComponent>();
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    const entt::entity handle = handles[i];
+                    if (pool && pool->contains(handle)) {
+                        const auto& value = pool->get(handle);
+                        outTransforms[i] = {
+                            {value.Translation.x, value.Translation.y, value.Translation.z},
+                            {value.Rotation.w, value.Rotation.x, value.Rotation.y, value.Rotation.z},
+                            {value.Scale.x, value.Scale.y, value.Scale.z}
+                        };
+                        ++readCount;
+                    } else {
+                        outTransforms[i] = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+                    }
+                }
+                return true;
+            }
             std::uint64_t cachedSceneId = 0u;
-            SceneData* cachedScene = nullptr;
+            const SceneData* cachedScene = nullptr;
+            decltype(cachedScene->GetRegistry().storage<TransformComponent>()) cachedPool = nullptr;
             for (std::uint32_t i = 0; i < count; ++i) {
                 outTransforms[i] = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
                 const SDK::EntityRef& ref = entities[i];
@@ -914,11 +961,12 @@ bool PluginServiceSession::Bind(std::string& error) {
                 if (ref.Scene != cachedSceneId) {
                     cachedSceneId = ref.Scene;
                     cachedScene = SceneData::FindInstance(ref.Scene);
+                    cachedPool = cachedScene ? cachedScene->GetRegistry().storage<TransformComponent>() : nullptr;
                 }
-                if (!cachedScene) continue;
-                Entity entity = cachedScene->GetEntityByUUID(UUID(ref.Entity));
-                if (!entity || !entity.HasComponent<TransformComponent>()) continue;
-                const auto& value = entity.GetComponent<TransformComponent>();
+                if (!cachedScene || !cachedPool) continue;
+                const entt::entity handle = cachedScene->FindEntityHandleByUUID(UUID(ref.Entity));
+                if (handle == entt::null || !cachedPool->contains(handle)) continue;
+                const auto& value = cachedPool->get(handle);
                 outTransforms[i] = {
                     {value.Translation.x, value.Translation.y, value.Translation.z},
                     {value.Rotation.w, value.Rotation.x, value.Rotation.y, value.Rotation.z},
@@ -933,7 +981,41 @@ bool PluginServiceSession::Bind(std::string& error) {
     api.BatchSetTransforms = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, const SDK::Transform* transforms, std::uint32_t count) -> std::uint32_t {
         std::uint32_t writtenCount = 0u;
         Checked([&] {
-            if (!Access(user, owner) || (!entities && count) || (!transforms && count)) return false;
+            auto* state = Access(user, owner);
+            if (!state || (!entities && count) || (!transforms && count)) return false;
+            if (state->ActiveBatch.Scene && state->ActiveBatch.Bucket &&
+                state->ActiveBatch.Entities == entities && count <= state->ActiveBatch.Count) {
+                SceneData& scene = state->ActiveBatch.Scene->Scene;
+                if (!scene.IsOwnerThread()) return false;
+                auto& pool = scene.GetRegistry().storage<TransformComponent>();
+                const entt::entity* handles = state->ActiveBatch.Bucket->Handles.data();
+                bool anyModified = false;
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    const SDK::Transform& input = transforms[i];
+                    if (!std::isfinite(input.Position[0]) || !std::isfinite(input.Position[1]) || !std::isfinite(input.Position[2]) ||
+                        !std::isfinite(input.Rotation[0]) || !std::isfinite(input.Rotation[1]) || !std::isfinite(input.Rotation[2]) || !std::isfinite(input.Rotation[3]) ||
+                        !std::isfinite(input.Scale[0]) || !std::isfinite(input.Scale[1]) || !std::isfinite(input.Scale[2])) {
+                        continue;
+                    }
+                    const entt::entity handle = handles[i];
+                    if (!pool.contains(handle)) continue;
+                    auto& tr = pool.get(handle);
+                    const glm::vec3 pos{input.Position[0], input.Position[1], input.Position[2]};
+                    const glm::quat rot{input.Rotation[0], input.Rotation[1], input.Rotation[2], input.Rotation[3]};
+                    const glm::vec3 scl{input.Scale[0], input.Scale[1], input.Scale[2]};
+                    if (tr.Translation != pos || tr.Rotation != rot || tr.Scale != scl) {
+                        tr.Translation = pos;
+                        tr.Rotation = rot;
+                        tr.Scale = scl;
+                        anyModified = true;
+                    }
+                    ++writtenCount;
+                }
+                if (anyModified) {
+                    scene.MarkTransformsDirtyBatch(handles, count);
+                }
+                return true;
+            }
             std::uint64_t cachedSceneId = 0u;
             SceneData* cachedScene = nullptr;
             for (std::uint32_t i = 0; i < count; ++i) {
@@ -966,10 +1048,32 @@ bool PluginServiceSession::Bind(std::string& error) {
     api.BatchGetLinearVelocities = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, float* outVelocities3, std::uint32_t count) -> std::uint32_t {
         std::uint32_t readCount = 0u;
         Checked([&] {
-            if (!Access(user, owner) || (!entities && count) || (!outVelocities3 && count)) return false;
+            auto* state = Access(user, owner);
+            if (!state || (!entities && count) || (!outVelocities3 && count)) return false;
+            if (state->ActiveBatch.Scene && state->ActiveBatch.Bucket &&
+                state->ActiveBatch.Entities == entities && count <= state->ActiveBatch.Count) {
+                const SceneData& scene = state->ActiveBatch.Scene->Scene;
+                const Scene* runtimeScene = scene.GetRuntimeScene();
+                PhysicsScene* physics = runtimeScene ? const_cast<Scene*>(runtimeScene)->GetPhysicsScene() : nullptr;
+                const auto* rbPool = physics ? scene.GetRegistry().storage<RigidBody3D>() : nullptr;
+                const entt::entity* handles = state->ActiveBatch.Bucket->Handles.data();
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    float* dst = outVelocities3 + static_cast<std::size_t>(i) * 3u;
+                    dst[0] = 0.0f; dst[1] = 0.0f; dst[2] = 0.0f;
+                    const entt::entity handle = handles[i];
+                    if (!rbPool || !rbPool->contains(handle)) continue;
+                    const auto body = rbPool->get(handle).RuntimeBodyID;
+                    if (!physics->IsBodyValid(body)) continue;
+                    const glm::vec3 vel = physics->GetLinearVelocity(body);
+                    dst[0] = vel.x; dst[1] = vel.y; dst[2] = vel.z;
+                    ++readCount;
+                }
+                return true;
+            }
             std::uint64_t cachedSceneId = 0u;
-            SceneData* cachedScene = nullptr;
+            const SceneData* cachedScene = nullptr;
             PhysicsScene* cachedPhysics = nullptr;
+            decltype(cachedScene->GetRegistry().storage<RigidBody3D>()) cachedRbPool = nullptr;
             for (std::uint32_t i = 0; i < count; ++i) {
                 float* dst = outVelocities3 + static_cast<std::size_t>(i) * 3u;
                 dst[0] = 0.0f; dst[1] = 0.0f; dst[2] = 0.0f;
@@ -978,13 +1082,14 @@ bool PluginServiceSession::Bind(std::string& error) {
                 if (ref.Scene != cachedSceneId) {
                     cachedSceneId = ref.Scene;
                     cachedScene = SceneData::FindInstance(ref.Scene);
-                    Scene* runtimeScene = cachedScene ? cachedScene->GetRuntimeScene() : nullptr;
-                    cachedPhysics = runtimeScene ? runtimeScene->GetPhysicsScene() : nullptr;
+                    const Scene* runtimeScene = cachedScene ? cachedScene->GetRuntimeScene() : nullptr;
+                    cachedPhysics = runtimeScene ? const_cast<Scene*>(runtimeScene)->GetPhysicsScene() : nullptr;
+                    cachedRbPool = (cachedScene && cachedPhysics) ? cachedScene->GetRegistry().storage<RigidBody3D>() : nullptr;
                 }
-                if (!cachedScene || !cachedPhysics) continue;
-                Entity entity = cachedScene->GetEntityByUUID(UUID(ref.Entity));
-                if (!entity || !entity.HasComponent<RigidBody3D>()) continue;
-                const auto body = entity.GetComponent<RigidBody3D>().RuntimeBodyID;
+                if (!cachedScene || !cachedPhysics || !cachedRbPool) continue;
+                const entt::entity handle = cachedScene->FindEntityHandleByUUID(UUID(ref.Entity));
+                if (handle == entt::null || !cachedRbPool->contains(handle)) continue;
+                const auto body = cachedRbPool->get(handle).RuntimeBodyID;
                 if (!cachedPhysics->IsBodyValid(body)) continue;
                 const glm::vec3 vel = cachedPhysics->GetLinearVelocity(body);
                 dst[0] = vel.x; dst[1] = vel.y; dst[2] = vel.z;
@@ -1266,7 +1371,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     };
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
-    if (!SceneExtensionRegistry::Register(ExtensionKey, [state = m_State](SceneData& scene) {
+    if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
         std::erase_if(state->Scenes, [](const auto& scene) { return scene.expired(); });
         auto extension = std::make_shared<PluginScene>(scene, state); state->Scenes.push_back(extension); return extension;
     })) {
@@ -1329,7 +1434,7 @@ void PluginServiceSession::Stop() {
     m_State->EditorServices = nullptr; m_State->EditorLifetime.reset();
     m_State->SimScaleService = {};
     m_State->PhysicsApi = {};
-    SceneExtensionRegistry::Unregister(ExtensionKey);
+    SceneExtensionRegistry::Unregister(ExtensionKeyString());
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;
     KiteRuntimeHost_UnbindV1(m_State.get());

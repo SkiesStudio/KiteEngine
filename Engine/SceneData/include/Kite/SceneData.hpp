@@ -75,6 +75,7 @@ namespace Kite {
         KITE_API glm::mat4 GetWorldTransform(entt::entity entityID) const;
         KITE_API glm::mat4 RecomputeWorldTransform(entt::entity entityID);
         KITE_API void MarkTransformDirty(entt::entity entityID);
+        KITE_API void MarkTransformsDirtyBatch(const entt::entity* entities, uint32_t count);
         KITE_API void MarkHierarchyDirty();
         KITE_API bool SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
             const glm::quat& rotation, const glm::vec3& scale);
