@@ -19,17 +19,13 @@
 namespace Kite {
 
     namespace Internal {
-        JoltInitHelper::JoltInitHelper() {
-            if (!PhysicsEngine::IsInitialized()) {
-                PhysicsEngine::Init();
-            }
-        }
+        JoltInitHelper::JoltInitHelper() = default;
     }
 
     RHIPhysicsDebugRenderer::RHIPhysicsDebugRenderer()
         : Internal::JoltInitHelper()
     {
-        m_LineVertices.reserve(INITIAL_VERTEX_CAPACITY);
+        m_DepthTestedVertices.reserve(INITIAL_VERTEX_CAPACITY);
     }
 
     RHIPhysicsDebugRenderer::~RHIPhysicsDebugRenderer() {
@@ -92,8 +88,11 @@ namespace Kite {
         m_PipelineHDR_Depth = nullptr;
         m_PipelineHDR_NoDepth = nullptr;
 
-        m_LineVertices.clear();
+        m_DepthTestedVertices.clear();
+        m_XRayVertices.clear();
         m_PreparedVertexCount = 0;
+        m_PreparedDepthTestedVertexCount = 0;
+        m_PreparedXRayVertexCount = 0;
         m_Device = nullptr;
         m_Initialized = false;
         m_InBatch = false;
@@ -322,8 +321,11 @@ namespace Kite {
         m_ActiveDepthTest = depthTest;
 
         (void)cameraPos;
-        m_LineVertices.clear();
+        m_DepthTestedVertices.clear();
+        m_XRayVertices.clear();
         m_PreparedVertexCount = 0;
+        m_PreparedDepthTestedVertexCount = 0;
+        m_PreparedXRayVertexCount = 0;
         m_DroppedVertexCount = 0;
         m_DrawCallCount = 0;
         m_FlushedVertexCount = 0;
@@ -332,14 +334,20 @@ namespace Kite {
     bool RHIPhysicsDebugRenderer::UploadPreparedBatch() {
         if (!m_Initialized) return false;
 
-        uint32_t totalVertices = static_cast<uint32_t>(m_LineVertices.size());
-        uint32_t verticesToRender = std::min(totalVertices, MAX_VERTICES_PER_BATCH);
+        const uint32_t depthRaw = (static_cast<uint32_t>(m_DepthTestedVertices.size()) / 2u) * 2u;
+        const uint32_t xrayRaw = (static_cast<uint32_t>(m_XRayVertices.size()) / 2u) * 2u;
+        const uint32_t totalVertices = depthRaw + xrayRaw;
+        const uint32_t depthToRender = std::min(depthRaw, MAX_VERTICES_PER_BATCH);
+        const uint32_t remaining = MAX_VERTICES_PER_BATCH - depthToRender;
+        const uint32_t xrayToRender = std::min(xrayRaw, remaining);
+        const uint32_t verticesToRender = depthToRender + xrayToRender;
         m_DroppedVertexCount = totalVertices > MAX_VERTICES_PER_BATCH ? (totalVertices - MAX_VERTICES_PER_BATCH) : 0u;
-        // Ensure even number of vertices for LINE_LIST
-        verticesToRender = (verticesToRender / 2u) * 2u;
+        m_PreparedDepthTestedVertexCount = depthToRender;
+        m_PreparedXRayVertexCount = xrayToRender;
         m_PreparedVertexCount = verticesToRender;
         if (verticesToRender == 0) {
-            m_LineVertices.clear();
+            m_DepthTestedVertices.clear();
+            m_XRayVertices.clear();
             return true;
         }
 
@@ -377,54 +385,70 @@ namespace Kite {
             slot.ConstantBuffer.Unmap();
         }
 
-        // 2. Upload Dynamic Vertex Buffer
+        // 2. Upload Dynamic Vertex Buffer (depth-tested segment slice first, then X-Ray slice)
         const uint64_t uploadBytes = verticesToRender * sizeof(RHIDebugLineVertex);
         void* vbData = slot.VertexBuffer.Map(0, uploadBytes);
         if (!vbData) return false;
         {
-            std::memcpy(vbData, m_LineVertices.data(), uploadBytes);
+            auto* dst = static_cast<uint8_t*>(vbData);
+            const uint64_t depthBytes = static_cast<uint64_t>(depthToRender) * sizeof(RHIDebugLineVertex);
+            if (depthBytes > 0) {
+                std::memcpy(dst, m_DepthTestedVertices.data(), depthBytes);
+            }
+            const uint64_t xrayBytes = static_cast<uint64_t>(xrayToRender) * sizeof(RHIDebugLineVertex);
+            if (xrayBytes > 0) {
+                std::memcpy(dst + depthBytes, m_XRayVertices.data(), xrayBytes);
+            }
             slot.VertexBuffer.Unmap();
         }
 
-        m_LineVertices.clear();
+        m_DepthTestedVertices.clear();
+        m_XRayVertices.clear();
         return true;
     }
 
     bool RHIPhysicsDebugRenderer::DrawPreparedBatch(RHI::RHICommandBuffer& cmd) {
         if (!m_Initialized) return false;
+        const uint32_t depthVertices = m_PreparedDepthTestedVertexCount;
+        const uint32_t xrayVertices = m_PreparedXRayVertexCount;
         const uint32_t verticesToRender = m_PreparedVertexCount;
         m_PreparedVertexCount = 0;
+        m_PreparedDepthTestedVertexCount = 0;
+        m_PreparedXRayVertexCount = 0;
         if (verticesToRender == 0) return true;
         if (m_ActiveBufferSlot >= m_BufferSlots.size()) return false;
 
         auto& slot = m_BufferSlots[m_ActiveBufferSlot];
 
-        // 3. Pipeline State Binding
-        nri::Pipeline* pso = GetOrCreatePipeline(m_ActiveColorFormat, m_ActiveDepthFormat, m_ActiveSampleCount, m_ActiveDepthTest);
-        if (!pso) return false;
-
-        cmd.SetPipeline(pso);
         cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-
-        // 4. Bind Root CBV at Slot 0
         nri::Descriptor* cbv = slot.ConstantBuffer.GetCBV();
         cmd.SetRootDescriptor(0, cbv, 0, nri::BindPoint::GRAPHICS);
-
-        // 5. Bind Vertex Buffer
         cmd.SetVertexBuffer(0, slot.VertexBuffer.GetNative(), 0, sizeof(RHIDebugLineVertex));
 
-        // 6. Draw Line List
-        cmd.Draw(verticesToRender, 1, 0, 0);
+        if (depthVertices > 0) {
+            nri::Pipeline* depthPso = GetOrCreatePipeline(m_ActiveColorFormat, m_ActiveDepthFormat, m_ActiveSampleCount, true);
+            if (!depthPso) return false;
+            cmd.SetPipeline(depthPso);
+            cmd.Draw(depthVertices, 1, 0, 0);
+            m_DrawCallCount++;
+            m_FlushedVertexCount += depthVertices;
+        }
 
-        if (!cmd.IsRecording()) return false;
-        m_DrawCallCount++;
-        m_FlushedVertexCount += verticesToRender;
-        return true;
+        if (xrayVertices > 0) {
+            nri::Pipeline* xrayPso = GetOrCreatePipeline(m_ActiveColorFormat, m_ActiveDepthFormat, m_ActiveSampleCount, false);
+            if (!xrayPso) return false;
+            cmd.SetPipeline(xrayPso);
+            cmd.Draw(xrayVertices, 1, depthVertices, 0);
+            m_DrawCallCount++;
+            m_FlushedVertexCount += xrayVertices;
+        }
+
+        return cmd.IsRecording();
     }
 
     bool RHIPhysicsDebugRenderer::Flush(RHI::RHICommandBuffer& cmd) {
         if (!m_Initialized) return false;
-        if (m_LineVertices.empty()) return true;
+        if (m_DepthTestedVertices.empty() && m_XRayVertices.empty()) return true;
         if (!UploadPreparedBatch()) return false;
         return DrawPreparedBatch(cmd);
     }
@@ -443,8 +467,11 @@ namespace Kite {
     }
 
     void RHIPhysicsDebugRenderer::Clear() {
-        m_LineVertices.clear();
+        m_DepthTestedVertices.clear();
+        m_XRayVertices.clear();
         m_PreparedVertexCount = 0;
+        m_PreparedDepthTestedVertexCount = 0;
+        m_PreparedXRayVertexCount = 0;
         m_DroppedVertexCount = 0;
     }
 
@@ -464,11 +491,6 @@ namespace Kite {
             return;
         }
 
-        if (m_LineVertices.size() + 2 > MAX_VERTICES_PER_BATCH) {
-            m_DroppedVertexCount += 2u;
-            return; // Safety ceiling exceeded before flush
-        }
-
         const glm::vec4 col(
             static_cast<float>(inColor.r) / 255.0f,
             static_cast<float>(inColor.g) / 255.0f,
@@ -476,8 +498,7 @@ namespace Kite {
             static_cast<float>(inColor.a) / 255.0f
         );
 
-        m_LineVertices.push_back({ glm::vec3(fx, fy, fz), col });
-        m_LineVertices.push_back({ glm::vec3(tx, ty, tz), col });
+        DrawLineSegment(glm::vec3(fx, fy, fz), glm::vec3(tx, ty, tz), col, m_ActiveDepthTest);
     }
 
     void RHIPhysicsDebugRenderer::DrawTriangle(JPH::RVec3Arg inV1, JPH::RVec3Arg inV2, JPH::RVec3Arg inV3,
@@ -528,16 +549,17 @@ namespace Kite {
     }
 #endif
 
-    void RHIPhysicsDebugRenderer::DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color) {
-        if (m_LineVertices.size() + 2 > MAX_VERTICES_PER_BATCH) {
+    void RHIPhysicsDebugRenderer::DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color, bool depthTest) {
+        if (m_DepthTestedVertices.size() + m_XRayVertices.size() + 2 > MAX_VERTICES_PER_BATCH) {
             m_DroppedVertexCount += 2u;
             return;
         }
-        m_LineVertices.push_back({ from, color });
-        m_LineVertices.push_back({ to, color });
+        auto& bucket = depthTest ? m_DepthTestedVertices : m_XRayVertices;
+        bucket.push_back({ from, color });
+        bucket.push_back({ to, color });
     }
 
-    void RHIPhysicsDebugRenderer::DrawBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color) {
+    void RHIPhysicsDebugRenderer::DrawBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color, bool depthTest) {
         // 8 Corners of AABB
         glm::vec3 c0(min.x, min.y, min.z);
         glm::vec3 c1(max.x, min.y, min.z);
@@ -550,25 +572,25 @@ namespace Kite {
         glm::vec3 c7(min.x, max.y, max.z);
 
         // Bottom quad
-        DrawLineSegment(c0, c1, color);
-        DrawLineSegment(c1, c2, color);
-        DrawLineSegment(c2, c3, color);
-        DrawLineSegment(c3, c0, color);
+        DrawLineSegment(c0, c1, color, depthTest);
+        DrawLineSegment(c1, c2, color, depthTest);
+        DrawLineSegment(c2, c3, color, depthTest);
+        DrawLineSegment(c3, c0, color, depthTest);
 
         // Top quad
-        DrawLineSegment(c4, c5, color);
-        DrawLineSegment(c5, c6, color);
-        DrawLineSegment(c6, c7, color);
-        DrawLineSegment(c7, c4, color);
+        DrawLineSegment(c4, c5, color, depthTest);
+        DrawLineSegment(c5, c6, color, depthTest);
+        DrawLineSegment(c6, c7, color, depthTest);
+        DrawLineSegment(c7, c4, color, depthTest);
 
         // Vertical pillars
-        DrawLineSegment(c0, c4, color);
-        DrawLineSegment(c1, c5, color);
-        DrawLineSegment(c2, c6, color);
-        DrawLineSegment(c3, c7, color);
+        DrawLineSegment(c0, c4, color, depthTest);
+        DrawLineSegment(c1, c5, color, depthTest);
+        DrawLineSegment(c2, c6, color, depthTest);
+        DrawLineSegment(c3, c7, color, depthTest);
     }
 
-    void RHIPhysicsDebugRenderer::DrawOrientedBox(const glm::mat4& transform, const glm::vec3& halfExtent, const glm::vec4& color) {
+    void RHIPhysicsDebugRenderer::DrawOrientedBox(const glm::mat4& transform, const glm::vec3& halfExtent, const glm::vec4& color, bool depthTest) {
         glm::vec3 corners[8] = {
             glm::vec3(-halfExtent.x, -halfExtent.y, -halfExtent.z),
             glm::vec3( halfExtent.x, -halfExtent.y, -halfExtent.z),
@@ -585,36 +607,36 @@ namespace Kite {
         }
 
         // Bottom
-        DrawLineSegment(corners[0], corners[1], color);
-        DrawLineSegment(corners[1], corners[2], color);
-        DrawLineSegment(corners[2], corners[3], color);
-        DrawLineSegment(corners[3], corners[0], color);
+        DrawLineSegment(corners[0], corners[1], color, depthTest);
+        DrawLineSegment(corners[1], corners[2], color, depthTest);
+        DrawLineSegment(corners[2], corners[3], color, depthTest);
+        DrawLineSegment(corners[3], corners[0], color, depthTest);
 
         // Top
-        DrawLineSegment(corners[4], corners[5], color);
-        DrawLineSegment(corners[5], corners[6], color);
-        DrawLineSegment(corners[6], corners[7], color);
-        DrawLineSegment(corners[7], corners[4], color);
+        DrawLineSegment(corners[4], corners[5], color, depthTest);
+        DrawLineSegment(corners[5], corners[6], color, depthTest);
+        DrawLineSegment(corners[6], corners[7], color, depthTest);
+        DrawLineSegment(corners[7], corners[4], color, depthTest);
 
         // Vertical
-        DrawLineSegment(corners[0], corners[4], color);
-        DrawLineSegment(corners[1], corners[5], color);
-        DrawLineSegment(corners[2], corners[6], color);
-        DrawLineSegment(corners[3], corners[7], color);
+        DrawLineSegment(corners[0], corners[4], color, depthTest);
+        DrawLineSegment(corners[1], corners[5], color, depthTest);
+        DrawLineSegment(corners[2], corners[6], color, depthTest);
+        DrawLineSegment(corners[3], corners[7], color, depthTest);
     }
 
-    void RHIPhysicsDebugRenderer::DrawTransform(const glm::mat4& transform, float scale) {
+    void RHIPhysicsDebugRenderer::DrawTransform(const glm::mat4& transform, float scale, bool depthTest) {
         glm::vec3 origin = glm::vec3(transform[3]);
         glm::vec3 right  = glm::normalize(glm::vec3(transform[0])) * scale;
         glm::vec3 up     = glm::normalize(glm::vec3(transform[1])) * scale;
         glm::vec3 fwd    = glm::normalize(glm::vec3(transform[2])) * scale;
 
-        DrawLineSegment(origin, origin + right, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)); // Red X
-        DrawLineSegment(origin, origin + up,    glm::vec4(0.0f, 1.0f, 0.0f, 1.0f)); // Green Y
-        DrawLineSegment(origin, origin + fwd,   glm::vec4(0.0f, 0.5f, 1.0f, 1.0f)); // Blue Z
+        DrawLineSegment(origin, origin + right, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), depthTest); // Red X
+        DrawLineSegment(origin, origin + up,    glm::vec4(0.0f, 1.0f, 0.0f, 1.0f), depthTest); // Green Y
+        DrawLineSegment(origin, origin + fwd,   glm::vec4(0.0f, 0.5f, 1.0f, 1.0f), depthTest); // Blue Z
     }
 
-    void RHIPhysicsDebugRenderer::DrawCircle(const glm::vec3& center, float radius, const glm::vec3& normal, const glm::vec4& color, int segments) {
+    void RHIPhysicsDebugRenderer::DrawCircle(const glm::vec3& center, float radius, const glm::vec3& normal, const glm::vec4& color, int segments, bool depthTest) {
         if (segments < 3) segments = 3;
 
         glm::vec3 n = glm::normalize(normal);
@@ -628,20 +650,20 @@ namespace Kite {
         for (int i = 1; i <= segments; ++i) {
             float angle = static_cast<float>(i) * angleStep;
             glm::vec3 currentPoint = center + (tangent * std::cos(angle) + bitangent * std::sin(angle)) * radius;
-            DrawLineSegment(prevPoint, currentPoint, color);
+            DrawLineSegment(prevPoint, currentPoint, color, depthTest);
             prevPoint = currentPoint;
         }
     }
 
-    void RHIPhysicsDebugRenderer::DrawSphere(const glm::vec3& center, float radius, const glm::vec4& color, int segments) {
-        DrawCircle(center, radius, glm::vec3(1.0f, 0.0f, 0.0f), color, segments);
-        DrawCircle(center, radius, glm::vec3(0.0f, 1.0f, 0.0f), color, segments);
-        DrawCircle(center, radius, glm::vec3(0.0f, 0.0f, 1.0f), color, segments);
+    void RHIPhysicsDebugRenderer::DrawSphere(const glm::vec3& center, float radius, const glm::vec4& color, int segments, bool depthTest) {
+        DrawCircle(center, radius, glm::vec3(1.0f, 0.0f, 0.0f), color, segments, depthTest);
+        DrawCircle(center, radius, glm::vec3(0.0f, 1.0f, 0.0f), color, segments, depthTest);
+        DrawCircle(center, radius, glm::vec3(0.0f, 0.0f, 1.0f), color, segments, depthTest);
     }
 
-    void RHIPhysicsDebugRenderer::DrawRay(const glm::vec3& origin, const glm::vec3& direction, float length, const glm::vec4& color) {
+    void RHIPhysicsDebugRenderer::DrawRay(const glm::vec3& origin, const glm::vec3& direction, float length, const glm::vec4& color, bool depthTest) {
         glm::vec3 end = origin + glm::normalize(direction) * length;
-        DrawLineSegment(origin, end, color);
+        DrawLineSegment(origin, end, color, depthTest);
     }
 
 }

@@ -313,16 +313,12 @@ namespace Kite {
             return false;
         }
 
-        if (enablePhysicsDebug) {
-            if (!PhysicsEngine::IsInitialized()) {
-                PhysicsEngine::Init();
-            }
-            m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
-            if (!m_PhysicsDebugRenderer->Init(device)) {
-                KITE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Physics Debug Wireframe Line Renderer!");
-                Shutdown();
-                return false;
-            }
+        (void)enablePhysicsDebug;
+        m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
+        if (!m_PhysicsDebugRenderer->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Debug Line Renderer!");
+            Shutdown();
+            return false;
         }
 
         m_ObjectPicker = std::make_unique<RHIObjectPicker>();
@@ -1054,7 +1050,9 @@ namespace Kite {
     uint32_t RHISceneRenderer::GetPhysicsDebugLineCount() const {
         static_assert(MaxGPUTimestampQueries == 512,
                       "M24-C3.2: MaxGPUTimestampQueries must be 512 (255 pass pairs per frame slot)");
-        return m_PhysicsDebugRenderer ? (m_PhysicsDebugRenderer->GetPreparedVertexCount() / 2u) : 0u;
+        return m_PhysicsDebugRenderer
+            ? (std::max(m_PhysicsDebugRenderer->GetPreparedVertexCount(), m_PhysicsDebugRenderer->GetFlushedVertexCount()) / 2u)
+            : 0u;
     }
 
     const RHI::RHITexture* RHISceneRenderer::GetLastOpaqueSceneNormalTexture() const {

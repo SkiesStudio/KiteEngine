@@ -27,6 +27,7 @@ namespace Kite {
                 req.Camera = rtView.Camera;
                 req.Settings = params.BaseSettings;
                 req.Settings.ShowPhysicsDebug = false;
+                req.Settings.DebugDraw = ViewportDebugDrawSettings::Disabled();
                 if (rtView.OverridePostProcess) {
                     rtView.PostProcess.ApplyTo(req.Settings);
                 }
@@ -110,6 +111,7 @@ namespace Kite {
                 ovReq.Camera = ov.Camera;
                 ovReq.Settings = params.BaseSettings;
                 ovReq.Settings.ShowPhysicsDebug = false;
+                ovReq.Settings.DebugDraw = ViewportDebugDrawSettings::Disabled();
                 if (ov.OverridePostProcess) {
                     ov.PostProcess.ApplyTo(ovReq.Settings);
                 }

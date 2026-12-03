@@ -2,6 +2,13 @@
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ViewportDebugDrawSettings.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 
@@ -197,6 +204,78 @@ int main() {
     // 6. ProfilerPanel.hpp must remain strictly free of Jolt & ImGui headers (M24-E2.1)
     ok &= Check(VerifyProfilerPanelHeaderIsJoltFree(),
                 "ProfilerPanel.hpp must compile cleanly with zero Jolt or ImGui transitive includes");
+
+    // 7. ViewportDebugDrawSettings, Zero-Physics Extraction Emitters, PiP Suppression & Dual Buckets (M24-F1)
+    {
+        Kite::ViewportDebugDrawSettings dbg{};
+        ok &= Check(!dbg.Enabled && !dbg.HasAnyOverlayEnabled() && dbg.IsChannelEnabled("NavMesh"),
+                    "ViewportDebugDrawSettings default state must be disabled with default extension channels allowed");
+        dbg.Enabled = true;
+        dbg.ShowEntityBounds = true;
+        dbg.SetChannelEnabled("CustomNav", false);
+        ok &= Check(dbg.HasAnyOverlayEnabled() && !dbg.IsChannelEnabled("CustomNav") && dbg.IsChannelEnabled("Physics"),
+                    "ViewportDebugDrawSettings custom channel filtering must work");
+
+        const auto disabledCfg = Kite::ViewportDebugDrawSettings::Disabled();
+        ok &= Check(!disabledCfg.Enabled && !disabledCfg.ShowExtensionDebug && !disabledCfg.IsChannelEnabled("CustomNav"),
+                    "ViewportDebugDrawSettings::Disabled must suppress all overlays and extensions on PiP/Preview");
+
+        // Zero-physics Scene extraction (mesh + point light + spot light + reflection probe)
+        auto scene = std::make_shared<Kite::Scene>();
+        {
+            auto eMesh = scene->CreateEntity("Cube");
+            auto& tr = eMesh.GetComponent<Kite::TransformComponent>();
+            tr.Scale = glm::vec3(2.0f);
+            auto& mc = eMesh.AddComponent<Kite::MeshInstance3D>();
+            mc.AssetPath = "builtin://cube";
+
+            auto eLight = scene->CreateEntity("PointLight");
+            auto& pl = eLight.AddComponent<Kite::PointLightComponent>();
+            pl.Radius = 6.0f;
+
+            auto eSpot = scene->CreateEntity("SpotLight");
+            auto& sl = eSpot.AddComponent<Kite::SpotLightComponent>();
+            sl.Range = 12.0f;
+
+            auto eProbe = scene->CreateEntity("Probe");
+            auto& rp = eProbe.AddComponent<Kite::ReflectionProbeComponent>();
+            rp.Radius = 8.0f;
+        }
+
+        Kite::SceneExtractionOptions opts{};
+        opts.DebugDraw.Enabled = true;
+        opts.DebugDraw.ShowEntityBounds = true;
+        opts.DebugDraw.ShowLightVolumes = true;
+        opts.DebugDraw.ShowReflectionProbes = true;
+        opts.DebugDraw.DepthTestEnabled = true;
+        const Kite::RenderWorld mainWorld = Kite::ExtractRenderWorld(*scene, opts);
+
+        size_t depthCount = 0;
+        size_t xrayCount = 0;
+        for (const auto& l : mainWorld.DebugLines) {
+            if (l.DepthTest) ++depthCount;
+            else ++xrayCount;
+        }
+        ok &= Check(!mainWorld.DebugLines.empty() && depthCount > 0 && xrayCount > 0,
+                    "ExtractRenderWorld with zero PhysicsScene must emit both DepthTest and X-Ray DebugLines");
+
+        Kite::SceneExtractionOptions pipOpts{};
+        pipOpts.DebugDraw = Kite::ViewportDebugDrawSettings::Disabled();
+        const Kite::RenderWorld pipWorld = Kite::ExtractRenderWorld(*scene, pipOpts);
+        ok &= Check(pipWorld.DebugLines.empty(),
+                    "ExtractRenderWorld with ViewportDebugDrawSettings::Disabled must emit zero debug lines");
+
+        // Dual depth/X-Ray buckets inside RHIPhysicsDebugRenderer without PhysicsScene/PhysicsEngine init
+        Kite::RHIPhysicsDebugRenderer lineRenderer;
+        lineRenderer.DrawLineSegment({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f, 1.0f}, true);
+        lineRenderer.DrawLineSegment({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}, true);
+        lineRenderer.DrawLineSegment({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 0.0f, 1.0f}, false);
+        ok &= Check(lineRenderer.GetLineCount() == 3u &&
+                    lineRenderer.GetDepthTestedLineCount() == 2u &&
+                    lineRenderer.GetXRayLineCount() == 1u,
+                    "RHIPhysicsDebugRenderer must separate depth-tested and X-Ray debug lines independently of physics init");
+        lineRenderer.Clear();
+    }
 
     if (!ok) {
         std::cerr << "KiteRenderDiagnosticsTests: FAIL\n";

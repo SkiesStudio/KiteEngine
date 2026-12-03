@@ -1859,6 +1859,13 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
     renderSettings.ShowPhysicsDebug = m_ShowPhysicsDebug;
     renderSettings.PhysicsDrawSettings = m_PhysicsDrawSettings;
+    m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
+    m_ViewportDebugDraw.Physics = m_PhysicsDrawSettings;
+    m_ViewportDebugDraw.Enabled = m_ShowPhysicsDebug ||
+                                  m_ViewportDebugDraw.ShowEntityBounds ||
+                                  m_ViewportDebugDraw.ShowLightVolumes ||
+                                  m_ViewportDebugDraw.ShowReflectionProbes;
+    renderSettings.DebugDraw = m_ViewportDebugDraw;
     m_LastRenderSettings = renderSettings;
     m_LastMainViewFallbacks.clear();
     m_SceneHierarchyPanel.SetActiveRenderSettings(renderSettings);
@@ -2365,9 +2372,17 @@ void EditorLayer::RenderViewportHeaderBar() {
             m_ShowUIOverlay = !m_ShowUIOverlay;
         }
         ImGui::SameLine();
-        if (Kite::EditorWidgets::HudIconButton("##HudWireDebug", "Wire", m_ShowPhysicsDebug,
-                "Toggle Wireframe Physics Debug [F1]", {}, ImVec2(40.0f, rowH))) {
-            m_ShowPhysicsDebug = !m_ShowPhysicsDebug;
+        const bool debugOpen = ImGui::IsPopupOpen("ViewportDebugOverlayPopup");
+        const bool anyDebugOverlayActive = m_ShowPhysicsDebug ||
+                                           m_ViewportDebugDraw.ShowEntityBounds ||
+                                           m_ViewportDebugDraw.ShowLightVolumes ||
+                                           m_ViewportDebugDraw.ShowReflectionProbes;
+        if (Kite::EditorWidgets::HudIconButton("##HudDebugOverlayBtn",
+                "Debug " KITE_ICON_CHEVRON_DOWN,
+                anyDebugOverlayActive || debugOpen || m_PinDebugOverlayPopup,
+                "Configure Viewport Debug Overlays & Physics Wireframe [F1]", {}, ImVec2(62.0f, rowH)) ||
+            (m_PinDebugOverlayPopup && !debugOpen)) {
+            ImGui::OpenPopup("ViewportDebugOverlayPopup");
         }
 
         ImGui::SameLine(0.0f, 4.0f);
@@ -2456,6 +2471,65 @@ void EditorLayer::RenderViewportHeaderBar() {
     ImGui::PopStyleVar();
 
     RenderFXPopup();
+    RenderDebugOverlayPopup();
+}
+
+void EditorLayer::RenderDebugOverlayPopup() {
+    if (!ImGui::BeginPopup("ViewportDebugOverlayPopup")) {
+        return;
+    }
+    ImGui::TextColored(Kite::EditorTheme::CompileCyan, KITE_ICON_BUG " Viewport Debug Overlays");
+    ImGui::SameLine();
+    ImGui::Checkbox("Pin##PinDebugOverlay", &m_PinDebugOverlayPopup);
+    ImGui::Separator();
+
+    ImGui::Checkbox("Depth Test (Uncheck for X-Ray)", &m_ViewportDebugDraw.DepthTestEnabled);
+    ImGui::Checkbox("Entity Bounds", &m_ViewportDebugDraw.ShowEntityBounds);
+    ImGui::Checkbox("Light Volumes", &m_ViewportDebugDraw.ShowLightVolumes);
+    ImGui::Checkbox("Reflection Probes", &m_ViewportDebugDraw.ShowReflectionProbes);
+    ImGui::Checkbox("Extension Debug Lines", &m_ViewportDebugDraw.ShowExtensionDebug);
+
+    ImGui::Separator();
+    ImGui::Checkbox("Physics Wireframe [F1]", &m_ShowPhysicsDebug);
+    m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
+    if (m_ShowPhysicsDebug) {
+        ImGui::Indent(10.0f);
+        ImGui::Checkbox("Shapes", &m_PhysicsDrawSettings.DrawShapes);
+        ImGui::Checkbox("Wireframe Mesh", &m_PhysicsDrawSettings.DrawWireframe);
+        ImGui::Checkbox("Bounding Boxes", &m_PhysicsDrawSettings.DrawBoundingBoxes);
+        ImGui::Checkbox("Center of Mass", &m_PhysicsDrawSettings.DrawCenterOfMass);
+        ImGui::Checkbox("World Transforms", &m_PhysicsDrawSettings.DrawWorldTransforms);
+        ImGui::Checkbox("Velocity Vectors", &m_PhysicsDrawSettings.DrawVelocity);
+        ImGui::Checkbox("Constraints / Joints", &m_PhysicsDrawSettings.DrawConstraints);
+        ImGui::Checkbox("Constraint Limits", &m_PhysicsDrawSettings.DrawConstraintLimits);
+        if (ImGui::Checkbox("Sleep State Colors", &m_PhysicsDrawSettings.DrawSleepState) &&
+            m_PhysicsDrawSettings.DrawSleepState) {
+            m_PhysicsDrawSettings.DrawMaterialColors = false;
+        }
+        if (ImGui::Checkbox("Material Colors", &m_PhysicsDrawSettings.DrawMaterialColors) &&
+            m_PhysicsDrawSettings.DrawMaterialColors) {
+            m_PhysicsDrawSettings.DrawSleepState = false;
+        }
+        ImGui::Checkbox("Contacts & Normals", &m_PhysicsDrawSettings.DrawContacts);
+        ImGui::Checkbox("Query Debug Lines", &m_PhysicsDrawSettings.DrawQueryDebug);
+        ImGui::Checkbox("Selected Collider Only (Edit)", &m_PhysicsDrawSettings.DrawCollidersSelectedOnly);
+        ImGui::Unindent(10.0f);
+    }
+    m_ViewportDebugDraw.Physics = m_PhysicsDrawSettings;
+    m_ViewportDebugDraw.Enabled = m_ShowPhysicsDebug ||
+                                  m_ViewportDebugDraw.ShowEntityBounds ||
+                                  m_ViewportDebugDraw.ShowLightVolumes ||
+                                  m_ViewportDebugDraw.ShowReflectionProbes;
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Submitted Lines: %u", Kite::RenderService::Get().GetPhysicsDebugLineCount());
+    if (ImGui::CollapsingHeader("Controls Quick Guide")) {
+        ImGui::BulletText("Play/Stop: Toolbar Play / Stop");
+        ImGui::BulletText("Fly Camera: Hold RMB + WASD (Shift: Boost)");
+        ImGui::BulletText("Gizmo: W (Move), E (Rotate), R (Scale)");
+        ImGui::BulletText("Physics Overlay: F1 toggle");
+    }
+    ImGui::EndPopup();
 }
 
 void EditorLayer::RenderFXPopup() {
@@ -6200,6 +6274,8 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
     camComp.ApplyToCamera(req.Camera, pipAspect);
     req.Camera.SetWorldTransform(m_Scene->GetWorldTransform(static_cast<entt::entity>(selected)));
     req.Settings = pipSettings;
+    req.Settings.ShowPhysicsDebug = false;
+    req.Settings.DebugDraw = Kite::ViewportDebugDrawSettings::Disabled();
     req.CullingMask = camComp.CullingMask;
     req.IsGameplayView = true;
     req.SkipTargetTextureId = camComp.TargetTextureId;

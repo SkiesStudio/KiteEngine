@@ -20,6 +20,7 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/RenderService.hpp>
+#include <Kite/ViewportDebugDrawSettings.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/ScriptCompiler.hpp>
@@ -126,6 +127,11 @@ public:
     void RequestInspectorScroll(float fraction) { m_PendingInspectorScroll = fraction; }
     void SetTelemetryVisible(bool visible) { m_ShowTelemetry = visible; }
     void SetProfilerPanelTab(Kite::ProfilerPanelTab tab) { m_ProfilerPanel.SetActiveTab(tab); }
+    void SetViewportDebugDrawSettings(const Kite::ViewportDebugDrawSettings& s) {
+        m_ViewportDebugDraw = s;
+        m_ShowPhysicsDebug = s.ShowPhysicsDebug;
+        m_PhysicsDrawSettings = s.Physics;
+    }
     void GetConsoleCounts(size_t& outInfos, size_t& outWarnings, size_t& outErrors) const { m_ConsolePanel.GetMessageCounts(outInfos, outWarnings, outErrors); }
 
     // Viewport 2D UI Edit Mode & Grid Snapping (Phase 34 Step 7.3)
@@ -138,6 +144,7 @@ private:
     void RenderWorkspaceTabBar(float yPos, float height);
     void RenderViewportHeaderBar();
     void RenderFXPopup();
+    void RenderDebugOverlayPopup();
     bool IsViewportFogEnabled() const;
     bool IsViewportDDGIEnabled() const;
     void RenderStatusBar();
@@ -347,6 +354,8 @@ private:
     bool m_ShowPluginsPanel = false;
     bool m_ShowTelemetry = false;
     bool m_ResetLayout = true;
+    Kite::ViewportDebugDrawSettings m_ViewportDebugDraw;
+    bool m_PinDebugOverlayPopup = false;
 
 public:
     void OpenUICanvasDesigner(const std::filesystem::path& path);

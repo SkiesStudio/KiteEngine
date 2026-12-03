@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -55,8 +56,8 @@ namespace Kite {
         static constexpr uint32_t INITIAL_VERTEX_CAPACITY = 100000; // Initial per-slot capacity (50,000 segments)
         static constexpr uint32_t MAX_VERTICES_PER_BATCH = 4000000; // Dynamic growth ceiling (2,000,000 segments)
 
-        RHIPhysicsDebugRenderer();
-        ~RHIPhysicsDebugRenderer();
+        KITE_API RHIPhysicsDebugRenderer();
+        KITE_API ~RHIPhysicsDebugRenderer();
 
         RHIPhysicsDebugRenderer(const RHIPhysicsDebugRenderer&) = delete;
         RHIPhysicsDebugRenderer& operator=(const RHIPhysicsDebugRenderer&) = delete;
@@ -96,7 +97,7 @@ namespace Kite {
                 : INITIAL_VERTEX_CAPACITY;
         }
 
-        void Clear();
+        KITE_API void Clear();
 
 #ifdef JPH_DEBUG_RENDERER
         // Serializes and restores JPH::DebugRenderer::sInstance so multiple viewports coexist safely.
@@ -108,13 +109,13 @@ namespace Kite {
 #endif
 
         // Geometry Primitive Helpers
-        void DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color);
-        void DrawBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color);
-        void DrawOrientedBox(const glm::mat4& transform, const glm::vec3& halfExtent, const glm::vec4& color);
-        void DrawTransform(const glm::mat4& transform, float scale = 1.0f);
-        void DrawCircle(const glm::vec3& center, float radius, const glm::vec3& normal, const glm::vec4& color, int segments = 24);
-        void DrawSphere(const glm::vec3& center, float radius, const glm::vec4& color, int segments = 16);
-        void DrawRay(const glm::vec3& origin, const glm::vec3& direction, float length, const glm::vec4& color);
+        KITE_API void DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color, bool depthTest = true);
+        void DrawBox(const glm::vec3& min, const glm::vec3& max, const glm::vec4& color, bool depthTest = true);
+        void DrawOrientedBox(const glm::mat4& transform, const glm::vec3& halfExtent, const glm::vec4& color, bool depthTest = true);
+        void DrawTransform(const glm::mat4& transform, float scale = 1.0f, bool depthTest = true);
+        void DrawCircle(const glm::vec3& center, float radius, const glm::vec3& normal, const glm::vec4& color, int segments = 24, bool depthTest = true);
+        void DrawSphere(const glm::vec3& center, float radius, const glm::vec4& color, int segments = 16, bool depthTest = true);
+        void DrawRay(const glm::vec3& origin, const glm::vec3& direction, float length, const glm::vec4& color, bool depthTest = true);
 
         // Pipeline Caching & Retrieval
         nri::Pipeline* GetOrCreatePipeline(nri::Format colorFormat,
@@ -123,8 +124,18 @@ namespace Kite {
                                            bool depthTest);
 
         // Accessors & Telemetry
-        uint32_t GetLineCount() const { return static_cast<uint32_t>(m_LineVertices.size() / 2); }
-        uint32_t GetVertexCount() const { return static_cast<uint32_t>(m_LineVertices.size()); }
+        KITE_API uint32_t GetLineCount() const {
+            return static_cast<uint32_t>((m_DepthTestedVertices.size() + m_XRayVertices.size()) / 2);
+        }
+        KITE_API uint32_t GetDepthTestedLineCount() const {
+            return static_cast<uint32_t>(m_DepthTestedVertices.size() / 2);
+        }
+        KITE_API uint32_t GetXRayLineCount() const {
+            return static_cast<uint32_t>(m_XRayVertices.size() / 2);
+        }
+        uint32_t GetVertexCount() const {
+            return static_cast<uint32_t>(m_DepthTestedVertices.size() + m_XRayVertices.size());
+        }
         uint32_t GetDrawCallCount() const { return m_DrawCallCount; }
         uint32_t GetFlushedVertexCount() const { return m_FlushedVertexCount; }
 
@@ -174,8 +185,11 @@ namespace Kite {
         uint8_t m_ActiveSampleCount = 1;
         bool m_ActiveDepthTest = true;
 
-        std::vector<RHIDebugLineVertex> m_LineVertices;
+        std::vector<RHIDebugLineVertex> m_DepthTestedVertices;
+        std::vector<RHIDebugLineVertex> m_XRayVertices;
         uint32_t m_PreparedVertexCount = 0;
+        uint32_t m_PreparedDepthTestedVertexCount = 0;
+        uint32_t m_PreparedXRayVertexCount = 0;
         uint32_t m_DrawCallCount = 0;
         uint32_t m_FlushedVertexCount = 0;
     };

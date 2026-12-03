@@ -193,9 +193,9 @@
 
 ### Phase 53.5 — Unified Depth-Tested / X-Ray Debug Draw & Milestone Closure (`Wave 5`)
 
-- [ ] **M24-F1.1 (`C24-07`) — `ViewportDebugDrawSettings`, `DepthTest` Dual Buckets & Physics-Independent RHI Line Renderer:**
+- [x] **M24-F1.1 (`C24-07`) — `ViewportDebugDrawSettings`, `DepthTest` Dual Buckets & Physics-Independent RHI Line Renderer:**
   - Create `ViewportDebugDrawSettings.hpp` (13 M27 physics flags + `ShowPhysicsDebug` + Bounds/Lights/Probes + named channels, OFF on PiP/Previews); add `RenderDebugLine::DepthTest`; implement dual depth-tested & X-Ray buckets in `RHIPhysicsDebugRenderer` (D3D12/Vulkan); decouple lifecycle from `PhysicsScene != nullptr`.
-- [ ] **M24-F1.2 (`C24-07`) — `SceneExtraction` Debug Emitters, Editor Overlay UX & Cross-Backend Parity:**
+- [x] **M24-F1.2 (`C24-07`) — `SceneExtraction` Debug Emitters, Editor Overlay UX & Cross-Backend Parity:**
   - Emit Bounds/Lights/Probes in `SceneExtraction.cpp`, filter `ExtractExtensionDebug()` by channel, add unified Editor Viewport Debug Overlay toolbar/dropdown (`F1`, Controls Quick Guide, `DrawSleepState` vs `DrawMaterialColors` mutual exclusion), and verify D3D12/Vulkan parity + zero-physics scenes + PiP suppression in `KiteRenderDiagnosticsTests`.
 - [ ] **M24-F1.3 (`C24-00A`..`C24-07`) — Final Closure Gate, Shipping Export & Closure Report:**
   - Run full Debug & Release gates (`KiteEngineHostBoundaryTests`, `KiteProfilerCoreTests`, `KiteRenderDiagnosticsTests`, `ArchitectureBoundaryChecks`, `verify_runtime_export.py` across all 5 cases with `--configuration Release`) and archive `docs/reviews/M24_CLOSURE_REPORT.md`.

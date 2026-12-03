@@ -2,6 +2,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/PerspectiveCamera.hpp>
+#include <Kite/ViewportDebugDrawSettings.hpp>
 #include <unordered_set>
 
 namespace Kite {
@@ -20,6 +21,7 @@ namespace Kite {
         std::optional<SkinningRoutePolicy> SkinningRouteOverride;
         std::optional<uint32_t> SkeletalLODOverride;
         std::string SkipTargetTextureId;
+        ViewportDebugDrawSettings DebugDraw{};
     };
 
     bool ResolveRenderWorldResources(RenderWorld& world);

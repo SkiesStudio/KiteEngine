@@ -2161,7 +2161,9 @@ namespace Kite {
             m_OpaqueSceneColor, m_OpaqueSceneDepth, width, height, viewportPixelRect, refractionNeedsDepthCopy
         });
 
-        const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || HasAnyDebugLines(world));
+        const bool showPhysicsOverlay = settings.ShowPhysicsDebug ||
+            (settings.DebugDraw.Enabled && settings.DebugDraw.ShowPhysicsDebug);
+        const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((showPhysicsOverlay && physicsScene) || HasAnyDebugLines(world));
         const bool deferPhysicsDebugOverlay = hasPhysicsDebug && (useTAA || useAutoExposure || useBloom);
 
         if (m_VFXTranslucentPass) {

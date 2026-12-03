@@ -17,6 +17,8 @@ struct ExtensionDebugLine {
     std::shared_ptr<void> CodeLease;
     std::array<float, 3> From, To;
     std::array<float, 4> Color;
+    std::string Channel;
+    bool DepthTest = true;
 };
 
 // Host-owned implementations isolate optional systems from the data/simulation

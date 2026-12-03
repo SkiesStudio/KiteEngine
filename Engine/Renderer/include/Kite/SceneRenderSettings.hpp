@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
+#include <Kite/ViewportDebugDrawSettings.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -53,6 +54,7 @@ namespace Kite {
         bool Wireframe = false;
         bool ShowPhysicsDebug = false;
         PhysicsDrawSettings PhysicsDrawSettings;
+        ViewportDebugDrawSettings DebugDraw;
         float PhysicsDepthBias = 0.0001f;
         float PhysicsAlphaMultiplier = 1.0f;
         float Exposure = 1.0f;

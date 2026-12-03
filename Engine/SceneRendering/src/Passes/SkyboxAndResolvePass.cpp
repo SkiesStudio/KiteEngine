@@ -36,23 +36,29 @@ namespace Kite::Passes {
                 colorFormat,
                 depthFormat,
                 sampleCount,
-                true,
+                context.Settings->DebugDraw.DepthTestEnabled,
                 context.Settings->PhysicsDepthBias,
                 context.Settings->PhysicsAlphaMultiplier);
 #ifdef JPH_DEBUG_RENDERER
-            if (context.Settings->ShowPhysicsDebug && physics) {
+            const bool showPhysics = context.Settings->ShowPhysicsDebug ||
+                (context.Settings->DebugDraw.Enabled && context.Settings->DebugDraw.ShowPhysicsDebug);
+            if (showPhysics && physics) {
                 RHIPhysicsDebugRenderer::ScopedJoltBridge bridge(renderer, context.Camera->GetPosition());
-                physics->DrawDebug(bridge, context.Settings->PhysicsDrawSettings);
+                const PhysicsDrawSettings& physSettings = context.Settings->DebugDraw.Enabled
+                    ? context.Settings->DebugDraw.Physics
+                    : context.Settings->PhysicsDrawSettings;
+                physics->DrawDebug(bridge, physSettings);
             }
 #else
             (void)physics;
 #endif
+            const bool allowDepthTest = context.Settings->DebugDraw.DepthTestEnabled;
             for (const auto& line : context.World->DebugLines) {
-                renderer.DrawLineSegment(line.From, line.To, line.Color);
+                renderer.DrawLineSegment(line.From, line.To, line.Color, line.DepthTest && allowDepthTest);
             }
             if (viewOverrides && viewOverrides->ExtraDebugLines) {
                 for (const auto& line : *viewOverrides->ExtraDebugLines) {
-                    renderer.DrawLineSegment(line.From, line.To, line.Color);
+                    renderer.DrawLineSegment(line.From, line.To, line.Color, line.DepthTest && allowDepthTest);
                 }
             }
             return renderer.UploadPreparedBatch();

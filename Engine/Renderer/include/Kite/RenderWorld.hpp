@@ -368,6 +368,7 @@ namespace Kite {
         std::shared_ptr<void> OwnerLease;
         glm::vec3 From{0}, To{0};
         glm::vec4 Color{1};
+        bool DepthTest = true;
     };
 
     // Immutable extracted snapshot of a scene ready for rendering.

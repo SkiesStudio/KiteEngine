@@ -480,6 +480,15 @@ namespace Kite {
         options.CullingMask = request.CullingMask;
         options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
         options.SkipTargetTextureId = request.SkipTargetTextureId;
+        if (request.Kind == RenderViewKind::Main) {
+            options.DebugDraw = request.Settings.DebugDraw;
+            if (request.Settings.ShowPhysicsDebug) {
+                options.DebugDraw.Enabled = true;
+                options.DebugDraw.ShowPhysicsDebug = true;
+            }
+        } else {
+            options.DebugDraw = ViewportDebugDrawSettings::Disabled();
+        }
         auto world = ExtractRenderWorld(scene, options);
         auto result = RenderViewInternal(nullptr, &world, request);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
@@ -498,6 +507,15 @@ namespace Kite {
         options.CullingMask = request.CullingMask;
         options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
         options.SkipTargetTextureId = request.SkipTargetTextureId;
+        if (request.Kind == RenderViewKind::Main) {
+            options.DebugDraw = request.Settings.DebugDraw;
+            if (request.Settings.ShowPhysicsDebug) {
+                options.DebugDraw.Enabled = true;
+                options.DebugDraw.ShowPhysicsDebug = true;
+            }
+        } else {
+            options.DebugDraw = ViewportDebugDrawSettings::Disabled();
+        }
         auto world = ExtractRenderWorld(scene, options);
         auto result = RenderViewInternal(nullptr, &world, request,
                                          std::static_pointer_cast<const void>(studioPreviewGeneration));

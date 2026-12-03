@@ -146,6 +146,7 @@ int EditorMain(int argc, char** argv) {
     bool verifyEmptyStartup = false;
     bool verifyStartup = false;
     bool verifyProfilerPanel = false;
+    bool verifyDebugDraw = false;
     bool verifySimulation = false;
     bool verifyPluginWorkflow = false;
     bool verifyPluginRecovery = false;
@@ -176,6 +177,7 @@ int EditorMain(int argc, char** argv) {
         else if (argument == "--verify-empty-startup") verifyEmptyStartup = true;
         else if (argument == "--verify-startup") verifyStartup = true;
         else if (argument == "--verify-profiler-panel") { verifyProfilerPanel = true; verifyStartup = true; }
+        else if (argument == "--verify-debug-draw") { verifyDebugDraw = true; verifyStartup = true; }
         else if (argument == "--verify-simulation") verifySimulation = true;
         else if (argument == "--verify-plugin-workflow") verifyPluginWorkflow = true;
         else if (argument == "--verify-plugin-recovery") { verifyPluginRecovery = true; verifyStartup = true; }
@@ -445,6 +447,17 @@ int EditorMain(int argc, char** argv) {
 #endif
                     editorLayer->SetTelemetryVisible(true);
                 }
+                if (verifyDebugDraw) {
+                    Kite::ViewportDebugDrawSettings dbg{};
+                    dbg.Enabled = true;
+                    dbg.ShowPhysicsDebug = true;
+                    dbg.ShowEntityBounds = true;
+                    dbg.ShowLightVolumes = true;
+                    dbg.ShowReflectionProbes = true;
+                    dbg.ShowExtensionDebug = true;
+                    dbg.DepthTestEnabled = true;
+                    editorLayer->SetViewportDebugDrawSettings(dbg);
+                }
                 // Check after the Editor's UI each frame: panels may mutate the scene.
                 struct StartupVerifier final : Kite::Layer {
                     std::shared_ptr<EditorLayer> Editor;
@@ -452,9 +465,10 @@ int EditorMain(int argc, char** argv) {
                     bool RequireEmpty;
                     bool RequireRecovery;
                     bool RequireProfiler;
+                    bool RequireDebugDraw;
                     std::filesystem::path ExpectedProjectDirectory = Kite::Project::GetProjectDirectory();
-                    StartupVerifier(std::shared_ptr<EditorLayer> editor, bool requireEmpty, bool requireRecovery, bool requireProfiler)
-                        : Editor(std::move(editor)), RequireEmpty(requireEmpty), RequireRecovery(requireRecovery), RequireProfiler(requireProfiler) {}
+                    StartupVerifier(std::shared_ptr<EditorLayer> editor, bool requireEmpty, bool requireRecovery, bool requireProfiler, bool requireDebugDraw)
+                        : Editor(std::move(editor)), RequireEmpty(requireEmpty), RequireRecovery(requireRecovery), RequireProfiler(requireProfiler), RequireDebugDraw(requireDebugDraw) {}
                     void OnImGuiRender() override {
                         if (Kite::Project::GetProjectDirectory() != ExpectedProjectDirectory)
                             throw std::runtime_error("Editor startup project changed unexpectedly");
@@ -477,7 +491,12 @@ int EditorMain(int argc, char** argv) {
                         if (++Frames == 5) {
                             if (Editor->GetFailedViewCount() != 0 || Editor->GetSuccessfulViewCount() == 0)
                                 throw std::runtime_error("Editor startup verification failed: scene views were not rendered successfully");
-                            if (RequireProfiler) {
+                            if (RequireDebugDraw) {
+                                const uint32_t lineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount();
+                                if (lineCount == 0u)
+                                    throw std::runtime_error("Debug draw verification failed: zero RHI debug lines submitted");
+                                KITE_INFO("DebugDraw verification: PASS ({0} debug lines rendered across 5 frames)", lineCount);
+                            } else if (RequireProfiler) {
                                 const auto renderDiag = Kite::RenderService::Get().GetLastFrameDiagnostics();
                                 if (renderDiag.Passes.empty())
                                     throw std::runtime_error("ProfilerPanel verification failed: Main frame RenderDiagnostics passes empty");
@@ -497,7 +516,7 @@ int EditorMain(int argc, char** argv) {
                     }
                 };
                 if (verifyEmptyStartup && !requestedProject.empty()) throw std::runtime_error("Empty startup verification requires an untitled project");
-                app->PushLayer(std::make_shared<StartupVerifier>(editorLayer, verifyEmptyStartup, verifyPluginRecovery, verifyProfilerPanel));
+                app->PushLayer(std::make_shared<StartupVerifier>(editorLayer, verifyEmptyStartup, verifyPluginRecovery, verifyProfilerPanel, verifyDebugDraw));
             }
             if (verifyPluginWorkflow) { editorLayer->VerifyPluginWorkflow(); app->Close(); }
             else if (verifySimulation) editorLayer->VerifySimulationContract();
