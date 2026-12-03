@@ -557,6 +557,9 @@ void DeviceMetal::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.shaderFeatures.atomicsF32 = true;
     // MSL has only 64-bit "atomic_min/max", Converter rejects 64-bit "InterlockedAdd/Exchange/Or/..."
     m_Desc.shaderFeatures.atomicsI64 = false;
+    m_Desc.shaderFeatures.atomicsBufferI64 = false;
+    m_Desc.shaderFeatures.atomicsImageI64 = false;
+    m_Desc.shaderFeatures.atomicsSharedI64 = false;
     m_Desc.shaderFeatures.barycentric = true;
     m_Desc.shaderFeatures.rasterizedOrderedView = true;
     m_Desc.shaderFeatures.storageReadWithoutFormat = true;

@@ -1,8 +1,11 @@
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -124,6 +127,102 @@ namespace {
             return false;
         }
         return true;
+    }
+
+    bool TestR64FormatAndTransientGraph() {
+        using namespace Kite;
+        using namespace Kite::RHI;
+        bool ok = true;
+
+        ok &= Check(ComputeTextureRowPitchBytes(RHITextureFormat::R64_UINT, 128u) == 1024u,
+                    "RHITextureFormat::R64_UINT must report 8 bytes per texel");
+        ok &= Check(ComputeTextureRowPitchBytes(RHITextureFormat::RG16_FLOAT, 128u) == 512u,
+                    "RHITextureFormat::RG16_FLOAT must report 4 bytes per texel");
+        ok &= Check(ToNRIFormat(RHITextureFormat::R64_UINT) == nri::Format::R64_UINT,
+                    "ToNRIFormat must map RHITextureFormat::R64_UINT to nri::Format::R64_UINT");
+        ok &= Check(FromNRIFormat(nri::Format::R64_UINT) == RHITextureFormat::R64_UINT,
+                    "FromNRIFormat must round-trip nri::Format::R64_UINT");
+
+        RenderTransientGraph graph;
+        auto vis64Desc = RHITextureDesc::StorageTexture2D(256u, 256u, RHITextureFormat::R64_UINT, "VisBuffer64");
+        auto motionDesc = RHITextureDesc::StorageTexture2D(256u, 256u, RHITextureFormat::RG16_FLOAT, "MotionRG16F");
+        const RenderTransientGraph::MemoryRequirements vis64Mem{ 256ull * 256ull * 8ull, 65536ull, 1ull, 0u, false };
+        const RenderTransientGraph::MemoryRequirements motMem{ 256ull * 256ull * 4ull, 65536ull, 1ull, 0u, false };
+        const auto visId = graph.AddResource({ "VisBuffer64", RenderTransientGraph::Kind::TransientTexture, vis64Desc, vis64Mem });
+        const auto motId = graph.AddResource({ "MotionRG16F", RenderTransientGraph::Kind::TransientTexture, motionDesc, motMem });
+
+        RenderTransientGraph::Pass rasterPass{};
+        rasterPass.Name = "SWVisRaster64";
+        rasterPass.Uses.push_back({ visId, RenderTransientGraph::Usage::Storage, RenderTransientGraph::Access::Write,
+                                    RenderTransientGraph::Load::None, RenderTransientGraph::Store::Preserve });
+        rasterPass.Uses.push_back({ motId, RenderTransientGraph::Usage::Storage, RenderTransientGraph::Access::Write,
+                                    RenderTransientGraph::Load::None, RenderTransientGraph::Store::Preserve });
+        graph.AddPass(std::move(rasterPass));
+
+        RenderTransientGraph::Plan plan{};
+        std::string err;
+        ok &= Check(graph.Compile(plan, &err), "RenderTransientGraph::Compile must accept R64_UINT and RG16_FLOAT");
+        const uint64_t expectedBytes = 256ull * 256ull * 8ull + 256ull * 256ull * 4ull;
+        ok &= Check(plan.UnaliasedAllocationBytes == expectedBytes,
+                    "RenderTransientGraph must sum 8B R64_UINT + 4B RG16_FLOAT texture byte sizes");
+        return ok;
+    }
+
+    bool TestM26BackendPolicyAndRootSignatures() {
+        using namespace Kite;
+        using namespace Kite::RHI;
+        bool ok = true;
+
+        ok &= Check(std::string_view(BackendFeatureName(BackendFeature::SoftwareRasterizer64)) == "SoftwareRasterizer64",
+                    "BackendFeatureName must expose SoftwareRasterizer64");
+        ok &= Check(std::string_view(BackendFeatureName(BackendFeature::VirtualGeometryStreaming)) == "VirtualGeometryStreaming",
+                    "BackendFeatureName must expose VirtualGeometryStreaming");
+
+        RHIDeviceCapabilities caps{};
+        caps.ActiveBackend = RHIType::Direct3D12;
+        caps.MaxComputeWorkGroupInvocations = 1024u;
+        caps.SupportsComputeShaders = true;
+        caps.SupportsStorageTextures = true;
+        caps.SupportsDescriptorSets = true;
+        caps.SupportsVisibilityBufferFormats = true;
+        caps.SupportsShaderModel66 = true;
+        caps.SupportsInt64ImageAtomics = true;
+        caps.SupportsR64UIntStorageTexture = true;
+        caps.SupportsInt64BufferAtomics = true;
+
+        const auto native64 = RenderBackendPolicy::FromDevice(caps);
+        ok &= Check(native64.GetDecision(BackendFeature::SoftwareRasterizer64).State == BackendFeatureState::Native &&
+                    native64.GetPassCapabilities().SoftwareRasterizer64,
+                    "SoftwareRasterizer64 must be Native when SM 6.6 + R64_UINT image atomics are supported");
+        ok &= Check(native64.GetDecision(BackendFeature::VirtualGeometryStreaming).State == BackendFeatureState::Native &&
+                    native64.GetPassCapabilities().VirtualGeometryStreaming,
+                    "VirtualGeometryStreaming must be Native when compute + storage + VisBuffer are supported");
+
+        caps.SupportsInt64ImageAtomics = false;
+        caps.SupportsR64UIntStorageTexture = false;
+        const auto bufferFallback = RenderBackendPolicy::FromDevice(caps);
+        ok &= Check(bufferFallback.GetDecision(BackendFeature::SoftwareRasterizer64).State == BackendFeatureState::Fallback &&
+                    bufferFallback.GetPassCapabilities().SoftwareRasterizer64,
+                    "SoftwareRasterizer64 must report Fallback when only Int64BufferAtomics is available");
+
+        caps.SupportsInt64BufferAtomics = false;
+        const auto noInt64 = RenderBackendPolicy::FromDevice(caps);
+        ok &= Check(noInt64.GetDecision(BackendFeature::SoftwareRasterizer64).State == BackendFeatureState::Unavailable &&
+                    !noInt64.GetPassCapabilities().SoftwareRasterizer64,
+                    "SoftwareRasterizer64 must be Unavailable when all 64-bit integer atomics are absent");
+
+        for (M23PipelineFamily family : {
+                M23PipelineFamily::ComputeCulling,
+                M23PipelineFamily::VisibilityRasterIndexed,
+                M23PipelineFamily::VisibilityRasterMeshShader,
+                M23PipelineFamily::VisibilityResolveCompute,
+                M23PipelineFamily::DecalProjectCompute }) {
+            const auto layout = BuildReferenceM23PipelineLayout(family);
+            const auto val = ValidateM23PipelineRootSignature(layout, family);
+            ok &= Check(val.Valid && val.RootDwords < MaxD3D12RootSignatureDwords,
+                        "M23/M26 reference pipeline layouts must fit strictly under the 64-DWORD D3D12 root ceiling");
+        }
+        return ok;
     }
 
     bool TestLivePersistentBindlessAndBatchPrep() {
@@ -311,6 +410,15 @@ namespace {
         ok &= Check(statsFinal.OpaqueBatchPrepCount == 1u,
                     "Single-pass PrepareOpaqueBatches invariant must hold on frame 1000");
 
+        const auto& caps = device.GetCapabilities();
+        ok &= Check(caps.SupportsShaderModel66 && caps.SupportsInt64BufferAtomics &&
+                    caps.SupportsInt64ImageAtomics && caps.SupportsR64UIntStorageTexture,
+                    "RTX 3070 D3D12 device must expose SM 6.6 + Int64 buffer/image atomics + R64_UINT storage");
+        const auto livePolicy = RenderBackendPolicy::FromDevice(caps);
+        ok &= Check(livePolicy.GetDecision(BackendFeature::SoftwareRasterizer64).State == BackendFeatureState::Native &&
+                    livePolicy.GetDecision(BackendFeature::VirtualGeometryStreaming).State == BackendFeatureState::Native,
+                    "Live D3D12 RenderBackendPolicy must mark SoftwareRasterizer64 and VirtualGeometryStreaming Native");
+
         device.WaitIdle();
         }
         return ok;
@@ -321,6 +429,8 @@ namespace {
 int main() {
     bool ok = true;
     ok &= TestTierBudgets();
+    ok &= TestR64FormatAndTransientGraph();
+    ok &= TestM26BackendPolicyAndRootSignatures();
     ok &= TestLivePersistentBindlessAndBatchPrep();
     if (!ok) {
         std::cerr << "KiteM26ContractAndPolicyTests FAILED" << std::endl;

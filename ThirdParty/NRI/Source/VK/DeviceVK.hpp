@@ -632,6 +632,7 @@ void DeviceVK::ProcessDeviceExtensions(Vector<const char*>& desiredDeviceExts, b
     APPEND_EXT(true, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
+    APPEND_EXT(true, VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_ZERO_INITIALIZE_DEVICE_MEMORY_EXTENSION_NAME);
     APPEND_EXT(true, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
@@ -968,6 +969,7 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, Robustness2, ROBUSTNESS_2);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderAtomicFloat2, SHADER_ATOMIC_FLOAT_2);
+    PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, SwapchainMaintenance1, SWAPCHAIN_MAINTENANCE_1);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, ZeroInitializeDeviceMemory, ZERO_INITIALIZE_DEVICE_MEMORY);
     PNEXTCHAIN_APPEND_FEATURES(true, EXT, MutableDescriptorType, MUTABLE_DESCRIPTOR_TYPE);
@@ -1660,7 +1662,10 @@ Result DeviceVK::Create(const DeviceCreationDesc& desc, const DeviceCreationVKDe
         m_Desc.shaderFeatures.nativeF64 = features.features.shaderFloat64;
         m_Desc.shaderFeatures.atomicsF16 = (ShaderAtomicFloat2Features.shaderBufferFloat16Atomics || ShaderAtomicFloat2Features.shaderSharedFloat16Atomics) ? true : false;
         m_Desc.shaderFeatures.atomicsF32 = (ShaderAtomicFloatFeatures.shaderBufferFloat32Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat32Atomics) ? true : false;
-        m_Desc.shaderFeatures.atomicsI64 = (features12.shaderBufferInt64Atomics || features12.shaderSharedInt64Atomics) ? true : false;
+        m_Desc.shaderFeatures.atomicsBufferI64 = features12.shaderBufferInt64Atomics ? true : false;
+        m_Desc.shaderFeatures.atomicsImageI64 = (IsExtensionSupported(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME, desiredDeviceExts) && ShaderImageAtomicInt64Features.shaderImageInt64Atomics) ? true : false;
+        m_Desc.shaderFeatures.atomicsSharedI64 = features12.shaderSharedInt64Atomics ? true : false;
+        m_Desc.shaderFeatures.atomicsI64 = (m_Desc.shaderFeatures.atomicsBufferI64 || m_Desc.shaderFeatures.atomicsImageI64 || m_Desc.shaderFeatures.atomicsSharedI64) ? true : false;
         m_Desc.shaderFeatures.atomicsF64 = (ShaderAtomicFloatFeatures.shaderBufferFloat64Atomics || ShaderAtomicFloatFeatures.shaderSharedFloat64Atomics) ? true : false;
 
         m_Desc.shaderFeatures.storageReadWithoutFormat = features.features.shaderStorageImageReadWithoutFormat;
@@ -3683,6 +3688,9 @@ NRI_INLINE FormatSupportBits DeviceVK::GetFormatSupport(Format format) const {
         supportBits |= FormatSupportBits::MULTISAMPLE_4X;
     if (imageProps.imageFormatProperties.sampleCounts & VK_SAMPLE_COUNT_8_BIT)
         supportBits |= FormatSupportBits::MULTISAMPLE_8X;
+
+    if (format == Format::R64_UINT && !m_Desc.shaderFeatures.atomicsImageI64)
+        supportBits &= ~FormatSupportBits::STORAGE_TEXTURE_ATOMICS;
 
     return supportBits;
 }

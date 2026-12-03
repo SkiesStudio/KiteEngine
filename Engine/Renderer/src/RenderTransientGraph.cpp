@@ -29,9 +29,10 @@ namespace Kite {
             uint32_t bytesPerTexel = 0;
             switch (desc.Format) {
                 case Format::RGBA8_UNORM: case Format::RGBA8_SRGB: case Format::BGRA8_UNORM:
+                case Format::RG16_FLOAT:
                 case Format::R32_FLOAT: case Format::R32_UINT: case Format::D32_FLOAT:
                 case Format::D24_UNORM_S8_UINT: bytesPerTexel = 4; break;
-                case Format::RGBA16_FLOAT: case Format::RG32_UINT: bytesPerTexel = 8; break;
+                case Format::RGBA16_FLOAT: case Format::RG32_UINT: case Format::R64_UINT: bytesPerTexel = 8; break;
                 case Format::RGBA32_FLOAT: bytesPerTexel = 16; break;
                 default: return false;
             }

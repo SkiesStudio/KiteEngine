@@ -10,7 +10,8 @@ namespace Kite {
         return texture.IsValid() && texture.GetSRV() && !desc.Is3D() && desc.ArrayLayers == 1 &&
             desc.SampleCount == 1 && !desc.IsCubeMap &&
             desc.Format != RHI::RHITextureFormat::R32_UINT &&
-            desc.Format != RHI::RHITextureFormat::RG32_UINT;
+            desc.Format != RHI::RHITextureFormat::RG32_UINT &&
+            desc.Format != RHI::RHITextureFormat::R64_UINT;
     }
 
     RHI::RHIMaterialConstants ResolvedSurface::ToMaterialConstants() const {

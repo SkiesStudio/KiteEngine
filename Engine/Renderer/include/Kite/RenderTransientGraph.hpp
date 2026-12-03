@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
@@ -110,13 +111,13 @@ namespace Kite {
             std::string Diagnostic;
         };
 
-        Resource AddResource(ResourceDesc resource);
-        PassId AddPass(Pass pass);
+        KITE_API Resource AddResource(ResourceDesc resource);
+        KITE_API PassId AddPass(Pass pass);
         // No native calls or publication. Failure preserves the destination plan.
-        bool Compile(Plan& destination, std::string* error = nullptr) const;
+        KITE_API bool Compile(Plan& destination, std::string* error = nullptr) const;
         // CPU planning only; does not enable a native capability. The realizer
         // must re-query requirements and prove barriers before sharing memory.
-        bool Compile(Plan& destination, Options options, std::string* error = nullptr) const;
+        KITE_API bool Compile(Plan& destination, Options options, std::string* error = nullptr) const;
 
     private:
         std::vector<ResourceDesc> m_Resources;

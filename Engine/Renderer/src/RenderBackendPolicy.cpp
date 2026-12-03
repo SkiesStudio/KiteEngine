@@ -23,8 +23,10 @@ namespace Kite {
             case BackendFeature::BindlessMaterials:    return "BindlessMaterials";
             case BackendFeature::MeshShaders:          return "MeshShaders";
             case BackendFeature::ClusteredForwardPlus: return "ClusteredForwardPlus";
-            case BackendFeature::ProjectedDecals:      return "ProjectedDecals";
-            case BackendFeature::OctahedralProbes:     return "OctahedralProbes";
+            case BackendFeature::ProjectedDecals:          return "ProjectedDecals";
+            case BackendFeature::OctahedralProbes:         return "OctahedralProbes";
+            case BackendFeature::SoftwareRasterizer64:     return "SoftwareRasterizer64";
+            case BackendFeature::VirtualGeometryStreaming: return "VirtualGeometryStreaming";
             case BackendFeature::Count:
             default:                                   return "Unknown";
         }
@@ -89,6 +91,11 @@ namespace Kite {
                    modern ? "tiled compute projected DBuffer decals" : "base surface fallback without DBuffer");
         policy.Set(BackendFeature::OctahedralProbes, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    modern ? "octahedral reflection probe atlas cache" : "cubemap probe fallback");
+        policy.Set(BackendFeature::SoftwareRasterizer64, modern ? BackendFeatureState::Fallback : BackendFeatureState::Unavailable,
+                   modern ? "device probe required for SM 6.6 R64_UINT image vs buffer int64 atomics"
+                          : "64-bit compute software rasterizer unavailable on compatibility backend");
+        policy.Set(BackendFeature::VirtualGeometryStreaming, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "async VPAG virtual geometry page streaming" : "resident compatibility geometry only");
 
         policy.m_PassCapabilities.NativeRHI = modern;
         policy.m_PassCapabilities.Compute = modern;
@@ -103,6 +110,8 @@ namespace Kite {
         policy.m_PassCapabilities.ClusteredForwardPlus = modern;
         policy.m_PassCapabilities.ProjectedDecals = modern;
         policy.m_PassCapabilities.OctahedralProbes = modern;
+        policy.m_PassCapabilities.SoftwareRasterizer64 = false;
+        policy.m_PassCapabilities.VirtualGeometryStreaming = modern;
         return policy;
     }
 
@@ -146,6 +155,10 @@ namespace Kite {
         const bool clusteredForwardPlus = modern && compute && descriptors;
         const bool projectedDecals = modern && compute && storage && descriptors;
         const bool octahedralProbes = modern && compute && storage && descriptors;
+        const bool swRasterImage64 = modern && compute && storage && capabilities.SupportsShaderModel66 &&
+                                     capabilities.SupportsInt64ImageAtomics && capabilities.SupportsR64UIntStorageTexture;
+        const bool swRasterBuffer64 = modern && compute && capabilities.SupportsInt64BufferAtomics;
+        const bool virtualGeoStreaming = modern && compute && storage && visibilityBuffer;
 
         policy.Set(BackendFeature::IndexedIndirect,
                    indexedIndirect ? BackendFeatureState::Native : BackendFeatureState::Fallback,
@@ -184,6 +197,17 @@ namespace Kite {
                    octahedralProbes ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    octahedralProbes ? "device supports octahedral probe prefiltering and sampling"
                                     : "octahedral probe storage unavailable; using cubemap probes");
+        policy.Set(BackendFeature::SoftwareRasterizer64,
+                   swRasterImage64 ? BackendFeatureState::Native
+                                   : (swRasterBuffer64 ? BackendFeatureState::Fallback
+                                                       : (modern ? BackendFeatureState::Unavailable : BackendFeatureState::Disabled)),
+                   swRasterImage64 ? "device supports SM 6.6 native R64_UINT image atomic software rasterization"
+                                   : (swRasterBuffer64 ? "R64_UINT image atomics unavailable; 64-bit RWByteAddressBuffer atomic fallback active"
+                                                       : "64-bit integer atomics unavailable; hardware VisBuffer rasterization active"));
+        policy.Set(BackendFeature::VirtualGeometryStreaming,
+                   virtualGeoStreaming ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   virtualGeoStreaming ? "device supports async VPAG FixedSlotPagePool virtual geometry streaming"
+                                       : "virtual geometry page streaming unavailable; using resident mesh fallback");
 
         policy.m_PassCapabilities.Compute = compute;
         policy.m_PassCapabilities.StorageTextures = storage;
@@ -197,6 +221,8 @@ namespace Kite {
         policy.m_PassCapabilities.ClusteredForwardPlus = clusteredForwardPlus;
         policy.m_PassCapabilities.ProjectedDecals = projectedDecals;
         policy.m_PassCapabilities.OctahedralProbes = octahedralProbes;
+        policy.m_PassCapabilities.SoftwareRasterizer64 = swRasterImage64 || swRasterBuffer64;
+        policy.m_PassCapabilities.VirtualGeometryStreaming = virtualGeoStreaming;
         if (!modern) policy.m_QualityTier = BackendQualityTier::None;
         else if (compute && storage) policy.m_QualityTier = BackendQualityTier::Standard;
         return policy;

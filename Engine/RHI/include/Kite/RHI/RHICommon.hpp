@@ -91,6 +91,11 @@ namespace Kite::RHI {
         bool SupportsWaveOpsCompute = false;
         bool SupportsPipelineCache = false;
         bool SupportsPipelineCacheControl = false;
+        bool SupportsInt64BufferAtomics = false;
+        bool SupportsInt64ImageAtomics = false;
+        bool SupportsInt64SharedAtomics = false;
+        bool SupportsR64UIntStorageTexture = false;
+        bool SupportsShaderModel66 = false;
 
         // Resource & Compute Limits
         uint32_t MaxTextureDimension2D = 0;

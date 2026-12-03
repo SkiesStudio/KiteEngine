@@ -299,6 +299,9 @@ Result DeviceD3D11::Create(const DeviceCreationDesc& desc, const DeviceCreationD
         m_Desc.features.depthBoundsTest = isDepthBoundsTestSupported;
         m_Desc.features.drawIndirectCount = isDrawIndirectCountSupported;
         m_Desc.shaderFeatures.atomicsI64 = isShaderAtomicsI64Supported;
+        m_Desc.shaderFeatures.atomicsBufferI64 = isShaderAtomicsI64Supported;
+        m_Desc.shaderFeatures.atomicsImageI64 = false;
+        m_Desc.shaderFeatures.atomicsSharedI64 = false;
         m_Desc.shaderFeatures.clock = isShaderClockSupported;
 
         // If "all known" intrinsics are supported assume that "all possible" intrinsics are supported, since it's unclear which of them are really available via extensions

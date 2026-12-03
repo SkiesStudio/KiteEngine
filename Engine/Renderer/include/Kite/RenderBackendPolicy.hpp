@@ -28,10 +28,12 @@ namespace Kite {
         ClusteredForwardPlus,
         ProjectedDecals,
         OctahedralProbes,
+        SoftwareRasterizer64,
+        VirtualGeometryStreaming,
         Count
     };
 
-    const char* BackendFeatureName(BackendFeature feature);
+    KITE_API const char* BackendFeatureName(BackendFeature feature);
 
     enum class BackendFeatureState : uint8_t { Disabled, Fallback, Unavailable, Native };
     enum class BackendQualityTier : uint8_t { None, Standard, Advanced };
@@ -55,6 +57,8 @@ namespace Kite {
         bool ClusteredForwardPlus = false;
         bool ProjectedDecals = false;
         bool OctahedralProbes = false;
+        bool SoftwareRasterizer64 = false;
+        bool VirtualGeometryStreaming = false;
     };
 
     // Central backend policy. It converts raw device facts into the feature

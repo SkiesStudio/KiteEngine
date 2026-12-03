@@ -218,6 +218,7 @@ constexpr std::array<VkFormat, (size_t)Format::MAX_NUM> g_Formats = {
     VK_FORMAT_D32_SFLOAT,               // D32_SFLOAT
     VK_FORMAT_D24_UNORM_S8_UINT,        // D24_UNORM_S8_UINT
     VK_FORMAT_D32_SFLOAT_S8_UINT,       // D32_SFLOAT_S8_UINT
+    VK_FORMAT_R64_UINT,                 // R64_UINT
 };
 NRI_VALIDATE_ARRAY(g_Formats);
 

@@ -115,6 +115,7 @@ constexpr std::array<FormatMetal, (size_t)Format::MAX_NUM> g_Formats = {{
     {MTL::PixelFormatDepth32Float, MTL::VertexFormatInvalid},               // D32_SFLOAT
     {MTL::PixelFormatInvalid, MTL::VertexFormatInvalid},                    // D24_UNORM_S8_UINT (unavailable on Apple GPUs)
     {MTL::PixelFormatDepth32Float_Stencil8, MTL::VertexFormatInvalid},      // D32_SFLOAT_S8_UINT
+    {MTL::PixelFormatRG32Uint, MTL::VertexFormatInvalid},                   // R64_UINT (alias placeholder; GetFormatSupportMetal returns UNSUPPORTED)
 }};
 NRI_VALIDATE_ARRAY_BY_FIELD(g_Formats, pixelFormat);
 
@@ -128,6 +129,9 @@ MTL::VertexFormat nri::GetVertexFormatMetal(Format format) {
 
 // Metal Feature Set Tables (May 21, 2026): "Texture capabilities by pixel format" and "Texture buffer pixel formats" for Apple7+
 nri::FormatSupportBits nri::GetFormatSupportMetal(MTL::Device& device, Format format) {
+    if (format == Format::R64_UINT)
+        return FormatSupportBits::UNSUPPORTED;
+
     const MTL::PixelFormat pixelFormat = GetPixelFormatMetal(format);
     const MTL::VertexFormat vertexFormat = GetVertexFormatMetal(format);
     const FormatProps& props = GetFormatProps(format);

@@ -576,6 +576,7 @@ Result DeviceD3D12::Create(const DeviceCreationDesc& desc, const DeviceCreationD
 
         // Start filling here to avoid passing additional arguments into "FillDesc"
         m_Desc.shaderFeatures.atomicsI64 = isShaderAtomicsI64Supported;
+        m_Desc.shaderFeatures.atomicsBufferI64 = isShaderAtomicsI64Supported;
         m_Desc.shaderFeatures.clock = isShaderClockSupported;
     }
 
@@ -819,7 +820,7 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     if (FAILED(hr))
         NRI_REPORT_WARNING(this, "ID3D12Device::CheckFeatureSupport(options9) failed, result = 0x%08X!", hr);
     m_Desc.features.meshShaderPipelineStats = options9.MeshShaderPipelineStatsSupported;
-    m_Desc.shaderFeatures.atomicsI64 = options9.AtomicInt64OnGroupSharedSupported || options9.AtomicInt64OnTypedResourceSupported; // overwriting is safe
+    // Defer atomicsI64 synthesis until options11 & vendor extensions are merged cleanly below.
 
     D3D12_FEATURE_DATA_D3D12_OPTIONS10 options10 = {};
     hr = m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS10, &options10, sizeof(options10));
@@ -1249,7 +1250,10 @@ void DeviceD3D12::FillDesc(bool disableD3D12EnhancedBarrier) {
     m_Desc.shaderFeatures.atomicsF16 = isShaderAtomicsF16Supported;
     m_Desc.shaderFeatures.atomicsF32 = isShaderAtomicsF32Supported;
 #if NRI_ENABLE_AGILITY_SDK_SUPPORT
-    m_Desc.shaderFeatures.atomicsI64 = m_Desc.shaderFeatures.atomicsI64 || options9.AtomicInt64OnTypedResourceSupported || options9.AtomicInt64OnGroupSharedSupported || options11.AtomicInt64OnDescriptorHeapResourceSupported;
+    m_Desc.shaderFeatures.atomicsImageI64 = options9.AtomicInt64OnTypedResourceSupported != 0;
+    m_Desc.shaderFeatures.atomicsSharedI64 = options9.AtomicInt64OnGroupSharedSupported != 0;
+    m_Desc.shaderFeatures.atomicsBufferI64 = m_Desc.shaderFeatures.atomicsBufferI64 || (options9.AtomicInt64OnTypedResourceSupported != 0) || (options11.AtomicInt64OnDescriptorHeapResourceSupported != 0);
+    m_Desc.shaderFeatures.atomicsI64 = m_Desc.shaderFeatures.atomicsI64 || m_Desc.shaderFeatures.atomicsImageI64 || m_Desc.shaderFeatures.atomicsSharedI64 || m_Desc.shaderFeatures.atomicsBufferI64;
 #endif
 
     m_Desc.shaderFeatures.storageReadWithoutFormat = true; // All desktop GPUs support it since 2014
@@ -2204,6 +2208,16 @@ NRI_INLINE FormatSupportBits DeviceD3D12::GetFormatSupport(Format format) const 
     // D3D requires only "unorm / snorm" specification, not a fully qualified format like in VK
     if (supportBits & (FormatSupportBits::STORAGE_TEXTURE | FormatSupportBits::STORAGE_BUFFER))
         supportBits |= FormatSupportBits::STORAGE_READ_WITHOUT_FORMAT | FormatSupportBits::STORAGE_WRITE_WITHOUT_FORMAT;
+
+    if (format == Format::R64_UINT) {
+        if (m_Desc.shaderFeatures.atomicsImageI64 && (supportBits & FormatSupportBits::STORAGE_TEXTURE))
+            supportBits |= FormatSupportBits::STORAGE_TEXTURE_ATOMICS;
+        else
+            supportBits &= ~FormatSupportBits::STORAGE_TEXTURE_ATOMICS;
+
+        if (!m_Desc.shaderFeatures.atomicsBufferI64)
+            supportBits &= ~FormatSupportBits::STORAGE_BUFFER_ATOMICS;
+    }
 
     return supportBits;
 }

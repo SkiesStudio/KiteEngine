@@ -357,7 +357,10 @@ NriEnum(Format, uint8_t,                // |      FormatSupportBits      |
 
     // Depth-stencil
     D24_UNORM_S8_UINT,                  // + . . . + . + + + . . . . . . .
-    D32_SFLOAT_S8_UINT                  // + . . . + . + + + . . . . . . .
+    D32_SFLOAT_S8_UINT,                 // + . . . + . + + + . . . . . . .
+
+    // 64-bit integer (M26 VisBuffer64 image atomics)
+    R64_UINT                            // + . . . . . . . . . . . . . . .
 );
 
 // https://learn.microsoft.com/en-us/windows/win32/direct3d12/subresources#plane-slice
@@ -2322,7 +2325,10 @@ NriStruct(DeviceDesc) {
         bool atomicsI16;                                           // "(u)int16_t" atomics
         bool atomicsF16;                                           // "float16_t" atomics
         bool atomicsF32;                                           // "float" atomics
-        bool atomicsI64;                                           // "(u)int64_t" atomics
+        bool atomicsI64;                                           // "(u)int64_t" atomics (any domain)
+        bool atomicsBufferI64;                                     // "(u)int64_t" buffer/storage-buffer atomics
+        bool atomicsImageI64;                                      // "(u)int64_t" typed storage-texture atomics (R64_UINT)
+        bool atomicsSharedI64;                                     // "(u)int64_t" groupshared atomics
         bool atomicsF64;                                           // "double" atomics
 
         // Storage without format

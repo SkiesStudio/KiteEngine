@@ -114,6 +114,7 @@ constexpr std::array<DxgiFormat, (size_t)Format::MAX_NUM> g_dxgiFormats = {{
     {DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT},                     // D32_SFLOAT
     {DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT},           // D24_UNORM_S8_UINT
     {DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT},     // D32_SFLOAT_S8_UINT
+    {DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT},               // R64_UINT
 }};
 NRI_VALIDATE_ARRAY_BY_FIELD(g_dxgiFormats, typeless);
 
@@ -610,6 +611,7 @@ constexpr std::array<FormatProps, (size_t)Format::MAX_NUM> g_formatProps = {{
     {"D32_SFLOAT",              Format::D32_SFLOAT,                32, 0,  0,  0,  4,  1,  1,  _, _, X, _, X, _, _, _, X, _, _}, // D32_SFLOAT
     {"D24_UNORM_S8_UINT",       Format::D24_UNORM_S8_UINT,         24, 8,  0,  0,  4,  1,  1,  _, _, X, _, _, _, X, X, _, _, X}, // D24_UNORM_S8_UINT
     {"D32_SFLOAT_S8_UINT",      Format::D32_SFLOAT_S8_UINT,        32, 8,  0,  0,  8,  1,  1,  _, _, X, _, X, _, X, _, X, _, X}, // D32_SFLOAT_S8_UINT
+    {"R64_UINT",                Format::R64_UINT,                  64, 0,  0,  0,  8,  1,  1,  _, _, _, _, _, _, X, _, _, _, _}, // R64_UINT
 }};
 NRI_VALIDATE_ARRAY_BY_FIELD(g_formatProps, name);
 
@@ -863,7 +865,7 @@ constexpr std::array<Format, 185> VK_FORMAT_TABLE = {
     Format::RGBA32_UINT,            // VK_FORMAT_R32G32B32A32_UINT = 107
     Format::RGBA32_SINT,            // VK_FORMAT_R32G32B32A32_SINT = 108
     Format::RGBA32_SFLOAT,          // VK_FORMAT_R32G32B32A32_SFLOAT = 109
-    Format::UNKNOWN,                // VK_FORMAT_R64_UINT = 110
+    Format::R64_UINT,               // VK_FORMAT_R64_UINT = 110
     Format::UNKNOWN,                // VK_FORMAT_R64_SINT = 111
     Format::UNKNOWN,                // VK_FORMAT_R64_SFLOAT = 112
     Format::UNKNOWN,                // VK_FORMAT_R64G64_UINT = 113
