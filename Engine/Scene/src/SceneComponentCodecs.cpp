@@ -301,8 +301,17 @@ namespace Kite {
             RegisterReflectedCodec<MeshInstance3D>(codecs, std::move(desc));
         }
 
-        // 2. MaterialComponent
+        // 2. MaterialComponent (Tier 3 CustomCodec + metadata descriptor)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "MaterialComponent";
+            desc.DisplayName = "Material";
+            desc.Category = "Rendering";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "MaterialComponent";
+            BindComponentOps<MaterialComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeBaseCallbacks<MaterialComponent>("MaterialComponent");
             cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
                 const auto& mat = ctx.Registry.get<MaterialComponent>(ctx.Entity);
@@ -1700,8 +1709,22 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 18. ScriptStackComponent
+        // 18. ScriptStackComponent (Tier 3 CustomCodec + dynamic EntityRef path descriptor)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "ScriptStackComponent";
+            desc.DisplayName = "Script Stack";
+            desc.Category = "Gameplay";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CanReset = false;
+            desc.CustomInspectorId = "ScriptStackComponent";
+            desc.DynamicEntityRefPathFn = [](std::string_view propertyPath) -> bool {
+                return propertyPath.starts_with("Slots[") &&
+                       propertyPath.find("].EntityFields.") != std::string_view::npos;
+            };
+            BindComponentOps<ScriptStackComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeBaseCallbacks<ScriptStackComponent>("ScriptStackComponent");
             cb.CopyFn = [](const ComponentCopyContext& ctx) {
                 const auto& srcStack = ctx.SrcRegistry.get<ScriptStackComponent>(ctx.SrcEntity);
@@ -1873,85 +1896,134 @@ namespace Kite {
             RegisterReflectedCodec<AudioSourceComponent>(codecs, std::move(desc));
         }
 
-        // 21. SkeletalMeshComponent
-        RegisterSimpleTreeCodec<SkeletalMeshComponent>(
-            codecs, "SkeletalMeshComponent",
-            [](const ComponentWriteContext&, const SkeletalMeshComponent& smc, ComponentPropertyTree& out) {
-                out.Properties["AssetPath"] = PropertyValue::FromString(smc.AssetPath);
-                out.Properties["SkeletonPath"] = PropertyValue::FromString(smc.SkeletonPath);
-                out.Properties["PatternMode"] = PropertyValue::FromInt(smc.PatternMode);
-                out.Properties["TileScale"] = PropertyValue::FromFloat(smc.TileScale);
-                out.Properties["Color1"] = PropertyValue::FromVec4(smc.Color1);
-                out.Properties["Color2"] = PropertyValue::FromVec4(smc.Color2);
-                out.Properties["CastShadows"] = PropertyValue::FromBool(smc.CastShadows);
-                out.Properties["Visible"] = PropertyValue::FromBool(smc.Visible);
-                out.Properties["ReceiveDecals"] = PropertyValue::FromBool(smc.ReceiveDecals);
-                out.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(smc.DecalReceiverMask));
+        // 21. SkeletalMeshComponent (Tier 2 Hooked Reflected + MaterialOverrides map)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "SkeletalMeshComponent";
+            desc.DisplayName = "Skeletal Mesh";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "SkeletalMeshComponent";
+            desc.Properties = {
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::AssetPath>("AssetPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("SkeletalMesh"),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::SkeletonPath>("SkeletonPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Skeleton"),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::PatternMode>("PatternMode", PropertyType::Int32)
+                    .WithRange(0.0f, 3.0f, 1.0f),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::TileScale>("TileScale", PropertyType::Float)
+                    .WithRange(0.01f, 256.0f, 0.1f),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Color1>("Color1", PropertyType::Color4),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Color2>("Color2", PropertyType::Color4),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::CastShadows>("CastShadows", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Visible>("Visible", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask)
+            };
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SkeletalMeshComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<SkeletalMeshComponent>(ctx.Entity)) {
+                    return false;
+                }
+                const auto& smc = ctx.Registry.get<SkeletalMeshComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &smc, out)) {
+                    return false;
+                }
                 for (const auto& [slotId, matRef] : smc.MaterialOverrides) {
                     out.Properties["MaterialOverrides." + slotId] = PropertyValue::FromString(matRef);
                 }
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, SkeletalMeshComponent& smc) {
-                if (const auto* p = FindProp(tree, "AssetPath")) smc.AssetPath = p->AsString();
-                if (const auto* p = FindProp(tree, "SkeletonPath")) smc.SkeletonPath = p->AsString();
-                if (const auto* p = FindProp(tree, "PatternMode")) smc.PatternMode = static_cast<int>(p->AsInt(smc.PatternMode));
-                if (const auto* p = FindProp(tree, "TileScale")) smc.TileScale = p->AsFloat(smc.TileScale);
-                if (const auto* p = FindProp(tree, "Color1")) smc.Color1 = p->AsVec4(smc.Color1);
-                if (const auto* p = FindProp(tree, "Color2")) smc.Color2 = p->AsVec4(smc.Color2);
-                if (const auto* p = FindProp(tree, "CastShadows")) smc.CastShadows = p->AsBool(smc.CastShadows);
-                if (const auto* p = FindProp(tree, "Visible")) smc.Visible = p->AsBool(smc.Visible);
-                if (const auto* p = FindProp(tree, "ReceiveDecals")) smc.ReceiveDecals = p->AsBool(smc.ReceiveDecals);
-                if (const auto* p = FindProp(tree, "DecalReceiverMask")) {
-                    smc.DecalReceiverMask = static_cast<uint32_t>(p->AsUInt64(smc.DecalReceiverMask));
+                return true;
+            };
+            overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SkeletalMeshComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity)) {
+                    return false;
+                }
+                auto& smc = EnsureComp<SkeletalMeshComponent>(ctx.Registry, ctx.Entity);
+                if (!ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, ctx, &smc, tree)) {
+                    return false;
                 }
                 smc.MaterialOverrides.clear();
                 for (const auto& [path, val] : tree.Properties) {
                     if (path.starts_with("MaterialOverrides.")) {
                         const std::string slotId = path.substr(18);
-                        if (!slotId.empty() && !val.AsString().empty()) smc.MaterialOverrides[slotId] = val.AsString();
+                        if (!slotId.empty() && !val.AsString().empty()) {
+                            smc.MaterialOverrides[slotId] = val.AsString();
+                        }
                     }
                 }
-            },
-            [](const SkeletalMeshComponent& smc, std::ostream& out) {
+                return true;
+            };
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext& ctx, const ComponentPropertyTree& tree, std::ostream& out) -> bool {
+                SkeletalMeshComponent temp;
+                const SkeletalMeshComponent* src = nullptr;
+                if (ctx.Registry.valid(ctx.Entity) && ctx.Registry.all_of<SkeletalMeshComponent>(ctx.Entity)) {
+                    src = &ctx.Registry.get<SkeletalMeshComponent>(ctx.Entity);
+                } else {
+                    const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SkeletalMeshComponent");
+                    if (!d) return false;
+                    entt::registry tempReg;
+                    const auto tempEnt = tempReg.create();
+                    ComponentReadContext rctx{ tempReg, tempEnt, nullptr, false, nullptr };
+                    ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, rctx, &temp, tree);
+                    for (const auto& [path, val] : tree.Properties) {
+                        if (path.starts_with("MaterialOverrides.")) {
+                            const std::string slotId = path.substr(18);
+                            if (!slotId.empty() && !val.AsString().empty()) temp.MaterialOverrides[slotId] = val.AsString();
+                        }
+                    }
+                    src = &temp;
+                }
                 out << "    SkeletalMeshComponent:\n";
-                WriteAnimationComponentBindingLines(out, &smc, nullptr);
-                out << "      AssetPath: " << smc.AssetPath << "\n";
-                if (!smc.SkeletonPath.empty()) out << "      SkeletonPath: " << smc.SkeletonPath << "\n";
-                out << "      PatternMode: " << smc.PatternMode << "\n";
-                out << "      TileScale: " << smc.TileScale << "\n";
-                CodecYaml::WriteVec4(out, "Color1", smc.Color1);
-                CodecYaml::WriteVec4(out, "Color2", smc.Color2);
-                out << "      CastShadows: " << (smc.CastShadows ? "true" : "false") << "\n";
-                out << "      Visible: " << (smc.Visible ? "true" : "false") << "\n";
-                out << "      ReceiveDecals: " << (smc.ReceiveDecals ? "true" : "false") << "\n";
-                out << "      DecalReceiverMask: " << smc.DecalReceiverMask << "\n";
-            },
-            [](const std::string& trimmed, SkeletalMeshComponent& smc) {
-                try {
-                    glm::vec4 c4{ 0.0f };
-                    if (trimmed.rfind("AssetPath:", 0) == 0) smc.AssetPath = CodecYaml::Trim(trimmed.substr(10));
-                    else if (trimmed.rfind("SkeletonPath:", 0) == 0) smc.SkeletonPath = CodecYaml::Trim(trimmed.substr(13));
-                    else if (trimmed.rfind("MaterialOverride:", 0) == 0) {
+                WriteAnimationComponentBindingLines(out, src, nullptr);
+                out << "      AssetPath: " << src->AssetPath << "\n";
+                if (!src->SkeletonPath.empty()) out << "      SkeletonPath: " << src->SkeletonPath << "\n";
+                out << "      PatternMode: " << src->PatternMode << "\n";
+                out << "      TileScale: " << src->TileScale << "\n";
+                CodecYaml::WriteVec4(out, "Color1", src->Color1);
+                CodecYaml::WriteVec4(out, "Color2", src->Color2);
+                out << "      CastShadows: " << (src->CastShadows ? "true" : "false") << "\n";
+                out << "      Visible: " << (src->Visible ? "true" : "false") << "\n";
+                out << "      ReceiveDecals: " << (src->ReceiveDecals ? "true" : "false") << "\n";
+                out << "      DecalReceiverMask: " << src->DecalReceiverMask << "\n";
+                return true;
+            };
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("SkeletalMeshComponent");
+                if (!d || !ReflectedCodecDetail::ReadYamlLinesToDescriptor(*d, lines, out)) {
+                    return false;
+                }
+                for (const auto& line : lines) {
+                    const std::string trimmed = CodecYaml::Trim(line);
+                    if (trimmed.rfind("MaterialOverride:", 0) == 0) {
                         const std::string rest = CodecYaml::Trim(trimmed.substr(17));
                         const auto sp = rest.find(' ');
                         if (sp != std::string::npos) {
                             const std::string slotId = CodecYaml::Trim(rest.substr(0, sp));
                             const std::string matRef = CodecYaml::Trim(rest.substr(sp + 1));
-                            if (!slotId.empty() && !matRef.empty()) smc.MaterialOverrides[slotId] = matRef;
+                            if (!slotId.empty() && !matRef.empty()) {
+                                out.Properties["MaterialOverrides." + slotId] = PropertyValue::FromString(matRef);
+                            }
                         }
-                    } else if (trimmed.rfind("PatternMode:", 0) == 0) smc.PatternMode = std::stoi(CodecYaml::Trim(trimmed.substr(12)));
-                    else if (trimmed.rfind("TileScale:", 0) == 0) smc.TileScale = std::stof(CodecYaml::Trim(trimmed.substr(10)));
-                    else if (trimmed.rfind("Color1:", 0) == 0 && CodecYaml::ParseVec4(trimmed.substr(7), c4)) smc.Color1 = c4;
-                    else if (trimmed.rfind("Color2:", 0) == 0 && CodecYaml::ParseVec4(trimmed.substr(7), c4)) smc.Color2 = c4;
-                    else if (trimmed.rfind("CastShadows:", 0) == 0) smc.CastShadows = (CodecYaml::Trim(trimmed.substr(12)) == "true");
-                    else if (trimmed.rfind("Visible:", 0) == 0) smc.Visible = (CodecYaml::Trim(trimmed.substr(8)) == "true");
-                    else if (trimmed.rfind("ReceiveDecals:", 0) == 0) smc.ReceiveDecals = (CodecYaml::Trim(trimmed.substr(14)) == "true");
-                    else if (trimmed.rfind("DecalReceiverMask:", 0) == 0) smc.DecalReceiverMask = static_cast<uint32_t>(std::stoull(CodecYaml::Trim(trimmed.substr(18)), nullptr, 0));
-                } catch (...) {}
-            });
+                    }
+                }
+                return true;
+            };
+            RegisterReflectedCodec<SkeletalMeshComponent>(codecs, std::move(desc), std::move(overrides));
+        }
 
-        // 22. AnimatorComponent
+        // 22. AnimatorComponent (Tier 3 CustomCodec + metadata descriptor)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "AnimatorComponent";
+            desc.DisplayName = "Animator";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "AnimatorComponent";
+            BindComponentOps<AnimatorComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeBaseCallbacks<AnimatorComponent>("AnimatorComponent");
             cb.CopyFn = [](const ComponentCopyContext& ctx) {
                 const auto& srcAc = ctx.SrcRegistry.get<AnimatorComponent>(ctx.SrcEntity);
@@ -2240,8 +2312,17 @@ namespace Kite {
                 ctx.DstRegistry.emplace_or_replace<CharacterControllerComponent>(ctx.DstEntity, cccCopy);
             });
 
-        // 24. VFXComponent
+        // 24. VFXComponent (Tier 3 CustomCodec + metadata descriptor)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "VFXComponent";
+            desc.DisplayName = "VFX";
+            desc.Category = "VFX";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "VFXComponent";
+            BindComponentOps<VFXComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeBaseCallbacks<VFXComponent>("VFXComponent");
             cb.CopyFn = [](const ComponentCopyContext& ctx) {
                 auto vfxCopy = ctx.SrcRegistry.get<VFXComponent>(ctx.SrcEntity);
@@ -2378,8 +2459,17 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 25. CharacterVFXComponent
+        // 25. CharacterVFXComponent (Tier 3 CustomCodec + metadata descriptor)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "CharacterVFXComponent";
+            desc.DisplayName = "Character VFX";
+            desc.Category = "VFX";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "CharacterVFXComponent";
+            BindComponentOps<CharacterVFXComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeBaseCallbacks<CharacterVFXComponent>("CharacterVFXComponent");
             cb.CopyFn = [](const ComponentCopyContext& ctx) {
                 auto cvfxCopy = ctx.SrcRegistry.get<CharacterVFXComponent>(ctx.SrcEntity);
@@ -2453,63 +2543,79 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 26. BoneSocketComponent
-        RegisterSimpleTreeCodec<BoneSocketComponent>(
-            codecs, "BoneSocketComponent",
-            [](const ComponentWriteContext&, const BoneSocketComponent& bs, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(bs.Enabled);
-                out.Properties["SocketId"] = PropertyValue::FromString(bs.SocketId);
-                out.Properties["SocketName"] = PropertyValue::FromString(bs.SocketName);
-                out.Properties["TargetEntityUUID"] = PropertyValue::FromUInt64(static_cast<u64>(bs.TargetEntityUUID));
-                out.Properties["BoneName"] = PropertyValue::FromString(bs.BoneName);
-                out.Properties["LocalPosition"] = PropertyValue::FromVec3(bs.LocalPosition);
-                out.Properties["LocalRotation"] = PropertyValue::FromQuat(bs.LocalRotation);
-                out.Properties["LocalScale"] = PropertyValue::FromVec3(bs.LocalScale);
-                out.Properties["AttachmentOffsetPosition"] = PropertyValue::FromVec3(bs.AttachmentOffsetPosition);
-                out.Properties["AttachmentOffsetRotation"] = PropertyValue::FromQuat(bs.AttachmentOffsetRotation);
-                out.Properties["AttachmentOffsetScale"] = PropertyValue::FromVec3(bs.AttachmentOffsetScale);
-                out.Properties["InheritScale"] = PropertyValue::FromBool(bs.InheritScale);
-            },
-            [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, BoneSocketComponent& bs) {
-                if (const auto* p = FindProp(tree, "Enabled")) bs.Enabled = p->AsBool(bs.Enabled);
-                if (const auto* p = FindProp(tree, "SocketId")) bs.SocketId = p->AsString();
-                if (const auto* p = FindProp(tree, "SocketName")) bs.SocketName = p->AsString();
-                if (const auto* p = FindProp(tree, "TargetEntityUUID")) {
-                    bs.TargetEntityUUID = UUID(p->AsUInt64(0));
-                    RemapOptionalUUID(bs.TargetEntityUUID, ctx.EntityUUIDMap, ctx.Registry);
-                }
-                if (const auto* p = FindProp(tree, "BoneName")) bs.BoneName = p->AsString();
-                if (const auto* p = FindProp(tree, "LocalPosition")) bs.LocalPosition = p->AsVec3(bs.LocalPosition);
-                if (const auto* p = FindProp(tree, "LocalRotation")) bs.LocalRotation = p->AsQuat(bs.LocalRotation);
-                if (const auto* p = FindProp(tree, "LocalScale")) bs.LocalScale = p->AsVec3(bs.LocalScale);
-                if (const auto* p = FindProp(tree, "AttachmentOffsetPosition")) bs.AttachmentOffsetPosition = p->AsVec3(bs.AttachmentOffsetPosition);
-                if (const auto* p = FindProp(tree, "AttachmentOffsetRotation")) bs.AttachmentOffsetRotation = p->AsQuat(bs.AttachmentOffsetRotation);
-                if (const auto* p = FindProp(tree, "AttachmentOffsetScale")) bs.AttachmentOffsetScale = p->AsVec3(bs.AttachmentOffsetScale);
-                if (const auto* p = FindProp(tree, "InheritScale")) bs.InheritScale = p->AsBool(bs.InheritScale);
-            },
-            [](const BoneSocketComponent& bs, std::ostream& out) { WriteBoneSocketComponentLines(out, bs); },
-            [](const std::string& trimmed, BoneSocketComponent& bs) { ReadBoneSocketComponentLine(trimmed, bs); },
-            [](const ComponentCopyContext& ctx) {
-                auto bscCopy = ctx.SrcRegistry.get<BoneSocketComponent>(ctx.SrcEntity);
-                bscCopy.TargetSceneInstanceId = 0;
-                bscCopy.BindingDiagnostic.clear();
-                bscCopy.HasValidWorldTransform = false;
-                RemapEntityUUID(bscCopy.TargetEntityUUID, ctx);
-                ctx.DstRegistry.emplace_or_replace<BoneSocketComponent>(ctx.DstEntity, std::move(bscCopy));
-            });
+        // 26. BoneSocketComponent (Tier 2 Hooked Reflected with EntityRef TargetEntityUUID)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "BoneSocketComponent";
+            desc.DisplayName = "Bone Socket";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::SocketId>("SocketId", PropertyType::String),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::SocketName>("SocketName", PropertyType::String),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::TargetEntityUUID>("TargetEntityUUID", PropertyType::EntityUUID,
+                    kDefaultPropertyFlags | PropertyFlags::EntityRef),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::BoneName>("BoneName", PropertyType::String),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::LocalPosition>("LocalPosition", PropertyType::Vec3),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::LocalRotation>("LocalRotation", PropertyType::Quat),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::LocalScale>("LocalScale", PropertyType::Vec3),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::AttachmentOffsetPosition>("AttachmentOffsetPosition", PropertyType::Vec3),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::AttachmentOffsetRotation>("AttachmentOffsetRotation", PropertyType::Quat),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::AttachmentOffsetScale>("AttachmentOffsetScale", PropertyType::Vec3),
+                MakeProperty<BoneSocketComponent, &BoneSocketComponent::InheritScale>("InheritScale", PropertyType::Bool)
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<BoneSocketComponent*>(dstComponent);
+                copy.TargetSceneInstanceId = 0;
+                copy.BindingDiagnostic.clear();
+                copy.HasValidWorldTransform = false;
+            };
+            RegisterReflectedCodec<BoneSocketComponent>(codecs, std::move(desc));
+        }
 
-        // 27. FootIKComponent
-        RegisterSimpleTreeCodec<FootIKComponent>(
-            codecs, "FootIKComponent",
-            [](const ComponentWriteContext&, const FootIKComponent& ik, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(ik.Enabled);
-                out.Properties["ConfigEnabled"] = PropertyValue::FromBool(ik.Config.Enabled);
-                out.Properties["PelvisBoneName"] = PropertyValue::FromString(ik.Config.PelvisBoneName);
-                out.Properties["MaxPelvisStepDown"] = PropertyValue::FromFloat(ik.Config.MaxPelvisStepDown);
-                out.Properties["MaxPelvisStepUp"] = PropertyValue::FromFloat(ik.Config.MaxPelvisStepUp);
-                out.Properties["PelvisSmoothSpeed"] = PropertyValue::FromFloat(ik.Config.PelvisSmoothSpeed);
-                out.Properties["FootSmoothSpeed"] = PropertyValue::FromFloat(ik.Config.FootSmoothSpeed);
-                out.Properties["MaxReachRatio"] = PropertyValue::FromFloat(ik.Config.MaxReachRatio);
+        // 27. FootIKComponent (Tier 2 Hooked Reflected + Feet[] dynamic list overrides)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "FootIKComponent";
+            desc.DisplayName = "Foot IK";
+            desc.Category = "Animation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "FootIKComponent";
+            desc.Properties = {
+                MakeProperty<FootIKComponent, &FootIKComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::Enabled>(
+                    "ConfigEnabled", PropertyType::Bool),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::PelvisBoneName>(
+                    "PelvisBoneName", PropertyType::String),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::MaxPelvisStepDown>(
+                    "MaxPelvisStepDown", PropertyType::Float).WithRange(0.0f, 2.0f, 0.01f),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::MaxPelvisStepUp>(
+                    "MaxPelvisStepUp", PropertyType::Float).WithRange(0.0f, 2.0f, 0.01f),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::PelvisSmoothSpeed>(
+                    "PelvisSmoothSpeed", PropertyType::Float).WithRange(0.1f, 60.0f, 0.25f),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::FootSmoothSpeed>(
+                    "FootSmoothSpeed", PropertyType::Float).WithRange(0.1f, 60.0f, 0.25f),
+                MakeSubProperty<FootIKComponent, &FootIKComponent::Config, &FootIKConfig::MaxReachRatio>(
+                    "MaxReachRatio", PropertyType::Float).WithRange(0.5f, 1.0f, 0.01f)
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
+                auto& copy = *static_cast<FootIKComponent*>(dstComponent);
+                copy.AdditionalIgnoredBodies.clear();
+                copy.RuntimeState.Reset();
+                copy.Diagnostic.clear();
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("FootIKComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<FootIKComponent>(ctx.Entity)) {
+                    return false;
+                }
+                const auto& ik = ctx.Registry.get<FootIKComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &ik, out)) {
+                    return false;
+                }
                 out.Properties["FootCount"] = PropertyValue::FromUInt64(ik.Config.Feet.size());
                 for (size_t i = 0; i < ik.Config.Feet.size(); ++i) {
                     const auto& f = ik.Config.Feet[i];
@@ -2527,16 +2633,17 @@ namespace Kite {
                     out.Properties[p + "MaxSlopeRadians"] = PropertyValue::FromFloat(f.MaxSlopeRadians);
                     out.Properties[p + "Weight"] = PropertyValue::FromFloat(f.Weight);
                 }
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, FootIKComponent& ik) {
-                if (const auto* p = FindProp(tree, "Enabled")) ik.Enabled = p->AsBool(ik.Enabled);
-                if (const auto* p = FindProp(tree, "ConfigEnabled")) ik.Config.Enabled = p->AsBool(ik.Config.Enabled);
-                if (const auto* p = FindProp(tree, "PelvisBoneName")) ik.Config.PelvisBoneName = p->AsString();
-                if (const auto* p = FindProp(tree, "MaxPelvisStepDown")) ik.Config.MaxPelvisStepDown = p->AsFloat(ik.Config.MaxPelvisStepDown);
-                if (const auto* p = FindProp(tree, "MaxPelvisStepUp")) ik.Config.MaxPelvisStepUp = p->AsFloat(ik.Config.MaxPelvisStepUp);
-                if (const auto* p = FindProp(tree, "PelvisSmoothSpeed")) ik.Config.PelvisSmoothSpeed = p->AsFloat(ik.Config.PelvisSmoothSpeed);
-                if (const auto* p = FindProp(tree, "FootSmoothSpeed")) ik.Config.FootSmoothSpeed = p->AsFloat(ik.Config.FootSmoothSpeed);
-                if (const auto* p = FindProp(tree, "MaxReachRatio")) ik.Config.MaxReachRatio = p->AsFloat(ik.Config.MaxReachRatio);
+                return true;
+            };
+            overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("FootIKComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity)) {
+                    return false;
+                }
+                auto& ik = EnsureComp<FootIKComponent>(ctx.Registry, ctx.Entity);
+                if (!ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, ctx, &ik, tree)) {
+                    return false;
+                }
                 if (const auto* p = FindProp(tree, "FootCount")) {
                     const size_t cnt = static_cast<size_t>(std::min<uint64_t>(p->AsUInt64(0), 16ull));
                     ik.Config.Feet.resize(cnt);
@@ -2564,21 +2671,59 @@ namespace Kite {
                     else if (rem == "MaxSlopeRadians") f.MaxSlopeRadians = val.AsFloat(f.MaxSlopeRadians);
                     else if (rem == "Weight") f.Weight = val.AsFloat(f.Weight);
                 }
-            },
-            [](const FootIKComponent& ik, std::ostream& out) { WriteFootIKComponentLines(out, ik); },
-            [](const std::string& trimmed, FootIKComponent& ik) { ReadFootIKComponentLine(trimmed, ik); },
-            [](const ComponentCopyContext& ctx) {
-                auto ikCopy = ctx.SrcRegistry.get<FootIKComponent>(ctx.SrcEntity);
-                ikCopy.AdditionalIgnoredBodies.clear();
-                ikCopy.RuntimeState.Reset();
-                ikCopy.Diagnostic.clear();
-                ctx.DstRegistry.emplace_or_replace<FootIKComponent>(ctx.DstEntity, std::move(ikCopy));
-            });
+                return true;
+            };
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext& ctx, const ComponentPropertyTree& tree, std::ostream& out) -> bool {
+                if (ctx.Registry.valid(ctx.Entity) && ctx.Registry.all_of<FootIKComponent>(ctx.Entity)) {
+                    WriteFootIKComponentLines(out, ctx.Registry.get<FootIKComponent>(ctx.Entity));
+                    return true;
+                }
+                entt::registry tempReg;
+                const auto tempEnt = tempReg.create();
+                ComponentReadContext rctx{ tempReg, tempEnt, nullptr, false, nullptr };
+                if (!SceneComponentCodec::ReadComponentTree(rctx, tree)) return false;
+                WriteFootIKComponentLines(out, tempReg.get<FootIKComponent>(tempEnt));
+                return true;
+            };
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
+                out.ComponentName = "FootIKComponent";
+                FootIKComponent comp;
+                for (const auto& line : lines) {
+                    const std::string trimmed = CodecYaml::Trim(line);
+                    if (trimmed.empty() || trimmed[0] == '#') continue;
+                    ReadFootIKComponentLine(trimmed, comp);
+                }
+                entt::registry tempReg;
+                const auto tempEnt = tempReg.create();
+                tempReg.emplace<FootIKComponent>(tempEnt, std::move(comp));
+                ComponentWriteContext wctx{ tempReg, tempEnt, nullptr, false };
+                return SceneComponentCodec::WriteComponentTree(wctx, "FootIKComponent", out);
+            };
+            RegisterReflectedCodec<FootIKComponent>(codecs, std::move(desc), std::move(overrides));
+        }
 
-        // 28. UICanvasComponent
+        // 28. UICanvasComponent (Tier 2 Hooked Reflected with EntityRef DataSourceEntityID)
         {
-            auto cb = MakeBaseCallbacks<UICanvasComponent>("UICanvasComponent");
-            cb.CopyFn = [](const ComponentCopyContext& ctx) {
+            TypeDescriptor desc;
+            desc.TypeName = "UICanvasComponent";
+            desc.DisplayName = "UI Canvas";
+            desc.Category = "UI";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "UICanvasComponent";
+            desc.Properties = {
+                MakeProperty<UICanvasComponent, &UICanvasComponent::AssetHandle>("AssetHandle", PropertyType::AssetUUID,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Canvas"),
+                MakeProperty<UICanvasComponent, &UICanvasComponent::AssetPath>("AssetPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithAssetKind("Canvas"),
+                MakeProperty<UICanvasComponent, &UICanvasComponent::DataSourceEntityID>("DataSourceEntityID", PropertyType::EntityUUID,
+                    kDefaultPropertyFlags | PropertyFlags::EntityRef),
+                MakeProperty<UICanvasComponent, &UICanvasComponent::RenderTargetId>("RenderTargetId", PropertyType::String),
+                MakeProperty<UICanvasComponent, &UICanvasComponent::SortOrder>("SortOrder", PropertyType::Int32),
+                MakeProperty<UICanvasComponent, &UICanvasComponent::Visible>("Visible", PropertyType::Bool)
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomCopyFn = [](const ComponentCopyContext& ctx) {
                 const auto& src = ctx.SrcRegistry.get<UICanvasComponent>(ctx.SrcEntity);
                 auto& dst = ctx.DstRegistry.emplace_or_replace<UICanvasComponent>(ctx.DstEntity);
                 dst.AssetHandle = src.AssetHandle;
@@ -2602,34 +2747,23 @@ namespace Kite {
                     }
                 }
             };
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("UICanvasComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<UICanvasComponent>(ctx.Entity)) {
+                    return false;
+                }
                 const auto& uic = ctx.Registry.get<UICanvasComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &uic, out)) {
+                    return false;
+                }
                 uint64_t handleVal = static_cast<uint64_t>(uic.AssetHandle);
                 if (handleVal == 0 && !uic.AssetPath.empty() && ctx.IncludeRuntimeQueries) {
                     handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath))));
+                    out.Properties["AssetHandle"] = PropertyValue::FromUInt64(handleVal);
                 }
-                out.Properties["AssetHandle"] = PropertyValue::FromUInt64(handleVal);
-                out.Properties["AssetPath"] = PropertyValue::FromString(uic.AssetPath);
-                out.Properties["DataSourceEntityID"] = PropertyValue::FromUInt64(static_cast<uint64_t>(uic.DataSourceEntityID));
-                out.Properties["RenderTargetId"] = PropertyValue::FromString(uic.RenderTargetId);
-                out.Properties["SortOrder"] = PropertyValue::FromInt(uic.SortOrder);
-                out.Properties["Visible"] = PropertyValue::FromBool(uic.Visible);
                 return true;
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& uic = EnsureComp<UICanvasComponent>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "AssetHandle")) uic.AssetHandle = UUID(p->AsUInt64(0));
-                if (const auto* p = FindProp(tree, "AssetPath")) uic.AssetPath = p->AsString();
-                if (const auto* p = FindProp(tree, "DataSourceEntityID")) {
-                    uic.DataSourceEntityID = UUID(p->AsUInt64(0));
-                    RemapOptionalUUID(uic.DataSourceEntityID, ctx.EntityUUIDMap, ctx.Registry);
-                }
-                if (const auto* p = FindProp(tree, "RenderTargetId")) uic.RenderTargetId = p->AsString();
-                if (const auto* p = FindProp(tree, "SortOrder")) uic.SortOrder = static_cast<int32_t>(p->AsInt(uic.SortOrder));
-                if (const auto* p = FindProp(tree, "Visible")) uic.Visible = p->AsBool(uic.Visible);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) -> bool {
                 const auto* h = FindProp(tree, "AssetHandle");
                 const auto* p = FindProp(tree, "AssetPath");
                 const auto* ds = FindProp(tree, "DataSourceEntityID");
@@ -2645,22 +2779,7 @@ namespace Kite {
                 out << "      Visible: " << ((vis ? vis->AsBool(true) : true) ? "true" : "false") << "\n";
                 return true;
             };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "UICanvasComponent";
-                for (const auto& line : lines) {
-                    const std::string trimmed = CodecYaml::Trim(line);
-                    try {
-                        if (trimmed.rfind("AssetHandle:", 0) == 0) out.Properties["AssetHandle"] = PropertyValue::FromUInt64(std::stoull(CodecYaml::Trim(trimmed.substr(12))));
-                        else if (trimmed.rfind("AssetPath:", 0) == 0) out.Properties["AssetPath"] = PropertyValue::FromString(CodecYaml::Trim(trimmed.substr(10)));
-                        else if (trimmed.rfind("DataSourceEntityID:", 0) == 0) out.Properties["DataSourceEntityID"] = PropertyValue::FromUInt64(std::stoull(CodecYaml::Trim(trimmed.substr(19))));
-                        else if (trimmed.rfind("RenderTargetId:", 0) == 0) out.Properties["RenderTargetId"] = PropertyValue::FromString(CodecYaml::Trim(trimmed.substr(15)));
-                        else if (trimmed.rfind("SortOrder:", 0) == 0) out.Properties["SortOrder"] = PropertyValue::FromInt(std::stoi(CodecYaml::Trim(trimmed.substr(10))));
-                        else if (trimmed.rfind("Visible:", 0) == 0) out.Properties["Visible"] = PropertyValue::FromBool(CodecYaml::Trim(trimmed.substr(8)) == "true");
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<UICanvasComponent>(codecs, std::move(desc), std::move(overrides));
         }
 
         // 29. CompoundCollider3D
