@@ -298,6 +298,49 @@ namespace {
         return ok;
     }
 
+    bool TestDynamicScopeAndCounterMacros(Kite::ProfilerSession& prof) {
+        bool ok = true;
+        prof.ClearHistory();
+        prof.SetEnabled(true);
+        prof.SetPaused(false);
+
+        KITE_PROFILE_FRAME(9001);
+        for (int i = 0; i < 3; ++i) {
+            const std::string scopeName = "DynIter_" + std::to_string(i);
+            const std::string catName = "DynCat_" + std::to_string(i);
+            const std::string counterName = "DynCount_" + std::to_string(i);
+            KITE_PROFILE_SCOPE_DYNAMIC_CAT(scopeName, catName);
+            KITE_PROFILE_COUNTER_DYNAMIC(counterName, static_cast<double>(i * 10));
+        }
+        prof.EndFrame();
+
+        Kite::ProfilerFrameRecord rec{};
+        ok &= Check(prof.GetFrameByIndex(9001, rec), "Dynamic scope frame 9001 must exist");
+        for (int i = 0; i < 3; ++i) {
+            const std::string expectedScope = "DynIter_" + std::to_string(i);
+            const std::string expectedCat = "DynCat_" + std::to_string(i);
+            const std::string expectedCounter = "DynCount_" + std::to_string(i);
+            bool foundScope = false;
+            for (const auto& s : rec.Scopes) {
+                if (s.Name && expectedScope == s.Name && s.Category && expectedCat == s.Category) {
+                    foundScope = true;
+                    break;
+                }
+            }
+            bool foundCounter = false;
+            for (const auto& c : rec.Counters) {
+                if (c.Name && expectedCounter == c.Name && c.Value == static_cast<double>(i * 10)) {
+                    foundCounter = true;
+                    break;
+                }
+            }
+            ok &= Check(foundScope, "KITE_PROFILE_SCOPE_DYNAMIC_CAT must not cache across loop iterations");
+            ok &= Check(foundCounter, "KITE_PROFILE_COUNTER_DYNAMIC must not cache across loop iterations");
+        }
+        prof.ClearHistory();
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -310,6 +353,7 @@ int main() {
     ok &= TestDisabledOverhead(prof);
     ok &= TestMultithreadedRingsAndHistory(prof);
     ok &= TestMemoryTelemetryDomainsAndHooks();
+    ok &= TestDynamicScopeAndCounterMacros(prof);
 
     prof.Shutdown();
     Kite::MemoryTelemetryRegistry::Get().Shutdown();

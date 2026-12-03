@@ -398,14 +398,15 @@ namespace Kite {
                 if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, runtime)) continue;
                 if (auto* instance = slot->GetInstance()) {
 #if KITE_ENABLE_PROFILER
+                    const bool profActive = ::Kite::ProfilerSession::IsEnabledFast();
                     const char* scriptCat = nullptr;
                     const char* scriptName = nullptr;
-                    if (::Kite::ProfilerSession::IsEnabledFast()) {
+                    if (profActive) {
                         static std::atomic<const char*> s_ScriptsCat{ nullptr };
                         scriptCat = ::Kite::Detail::ResolveInternedLiteral(s_ScriptsCat, "Scripts");
                         scriptName = ::Kite::ProfilerSession::Get().InternName(slot->ScriptName);
                     }
-                    ::Kite::ScopedProfileZone scriptZone(scriptName, scriptCat);
+                    ::Kite::ScopedProfileZone scriptZone(scriptName, scriptCat, profActive);
 #endif
                     (instance->*callback)(ts);
                 }

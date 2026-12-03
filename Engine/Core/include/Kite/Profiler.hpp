@@ -165,7 +165,10 @@ namespace Kite {
     class ScopedProfileZone {
     public:
         ScopedProfileZone(const char* internedName, const char* internedCategory) noexcept
-            : m_Active(ProfilerSession::IsEnabledFast()) {
+            : ScopedProfileZone(internedName, internedCategory, ProfilerSession::IsEnabledFast()) {}
+
+        ScopedProfileZone(const char* internedName, const char* internedCategory, bool active) noexcept
+            : m_Active(active) {
             if (m_Active) {
                 ProfilerSession::Get().EmitScopeBegin(internedName, internedCategory);
             }
@@ -185,12 +188,13 @@ namespace Kite {
     };
 
     namespace Detail {
-        inline const char* ResolveInternedLiteral(std::atomic<const char*>& cache, std::string_view text) noexcept {
+        template<size_t N>
+        inline const char* ResolveInternedLiteral(std::atomic<const char*>& cache, const char (&text)[N]) noexcept {
             const char* ptr = cache.load(std::memory_order_acquire);
             if (ptr) {
                 return ptr;
             }
-            ptr = ProfilerSession::Get().InternName(text);
+            ptr = ProfilerSession::Get().InternName(std::string_view(text, N > 0 ? N - 1 : 0));
             cache.store(ptr, std::memory_order_release);
             return ptr;
         }
@@ -208,9 +212,10 @@ namespace Kite {
     do { ::Kite::ProfilerSession::Get().SetThreadName(name); } while (false)
 
 #define KITE_PROFILE_SCOPE_CAT(name, category) \
+    const bool KITE_PROFILE_CONCAT(_kiteProfActive_, __LINE__) = ::Kite::ProfilerSession::IsEnabledFast(); \
     const char* KITE_PROFILE_CONCAT(_kiteProfName_, __LINE__) = nullptr; \
     const char* KITE_PROFILE_CONCAT(_kiteProfCat_, __LINE__) = nullptr; \
-    if (::Kite::ProfilerSession::IsEnabledFast()) { \
+    if (KITE_PROFILE_CONCAT(_kiteProfActive_, __LINE__)) { \
         static ::std::atomic<const char*> KITE_PROFILE_CONCAT(_kiteProfNameCache_, __LINE__){ nullptr }; \
         static ::std::atomic<const char*> KITE_PROFILE_CONCAT(_kiteProfCatCache_, __LINE__){ nullptr }; \
         KITE_PROFILE_CONCAT(_kiteProfName_, __LINE__) = ::Kite::Detail::ResolveInternedLiteral( \
@@ -219,9 +224,26 @@ namespace Kite {
             KITE_PROFILE_CONCAT(_kiteProfCatCache_, __LINE__), category); \
     } \
     ::Kite::ScopedProfileZone KITE_PROFILE_CONCAT(_kiteProfZone_, __LINE__)( \
-        KITE_PROFILE_CONCAT(_kiteProfName_, __LINE__), KITE_PROFILE_CONCAT(_kiteProfCat_, __LINE__))
+        KITE_PROFILE_CONCAT(_kiteProfName_, __LINE__), \
+        KITE_PROFILE_CONCAT(_kiteProfCat_, __LINE__), \
+        KITE_PROFILE_CONCAT(_kiteProfActive_, __LINE__))
 
 #define KITE_PROFILE_SCOPE(name) KITE_PROFILE_SCOPE_CAT(name, "Engine")
+
+#define KITE_PROFILE_SCOPE_DYNAMIC_CAT(name, category) \
+    const bool KITE_PROFILE_CONCAT(_kiteProfDynActive_, __LINE__) = ::Kite::ProfilerSession::IsEnabledFast(); \
+    const char* KITE_PROFILE_CONCAT(_kiteProfDynName_, __LINE__) = nullptr; \
+    const char* KITE_PROFILE_CONCAT(_kiteProfDynCat_, __LINE__) = nullptr; \
+    if (KITE_PROFILE_CONCAT(_kiteProfDynActive_, __LINE__)) { \
+        KITE_PROFILE_CONCAT(_kiteProfDynName_, __LINE__) = ::Kite::ProfilerSession::Get().InternName(name); \
+        KITE_PROFILE_CONCAT(_kiteProfDynCat_, __LINE__) = ::Kite::ProfilerSession::Get().InternName(category); \
+    } \
+    ::Kite::ScopedProfileZone KITE_PROFILE_CONCAT(_kiteProfDynZone_, __LINE__)( \
+        KITE_PROFILE_CONCAT(_kiteProfDynName_, __LINE__), \
+        KITE_PROFILE_CONCAT(_kiteProfDynCat_, __LINE__), \
+        KITE_PROFILE_CONCAT(_kiteProfDynActive_, __LINE__))
+
+#define KITE_PROFILE_SCOPE_DYNAMIC(name) KITE_PROFILE_SCOPE_DYNAMIC_CAT(name, "Engine")
 
 #define KITE_PROFILE_COUNTER(name, value) \
     do { \
@@ -234,12 +256,25 @@ namespace Kite {
         } \
     } while (false)
 
+#define KITE_PROFILE_COUNTER_DYNAMIC(name, value) \
+    do { \
+        if (::Kite::ProfilerSession::IsEnabledFast()) { \
+            const char* KITE_PROFILE_CONCAT(_kiteProfDynCounterPtr_, __LINE__) = \
+                ::Kite::ProfilerSession::Get().InternName(name); \
+            ::Kite::ProfilerSession::Get().EmitCounter( \
+                KITE_PROFILE_CONCAT(_kiteProfDynCounterPtr_, __LINE__), static_cast<double>(value)); \
+        } \
+    } while (false)
+
 #else
 
 #define KITE_PROFILE_FRAME(frameIdx) ((void)0)
 #define KITE_PROFILE_SCOPE(name) ((void)0)
 #define KITE_PROFILE_SCOPE_CAT(name, category) ((void)0)
+#define KITE_PROFILE_SCOPE_DYNAMIC(name) ((void)0)
+#define KITE_PROFILE_SCOPE_DYNAMIC_CAT(name, category) ((void)0)
 #define KITE_PROFILE_THREAD(name) ((void)0)
 #define KITE_PROFILE_COUNTER(name, value) ((void)0)
+#define KITE_PROFILE_COUNTER_DYNAMIC(name, value) ((void)0)
 
 #endif

@@ -15,7 +15,10 @@ bool VerifyProfilerMacrosDisabledTU() {
     {
         KITE_PROFILE_SCOPE("DisabledScope");
         KITE_PROFILE_SCOPE_CAT("DisabledCategorizedScope", "Test");
+        KITE_PROFILE_SCOPE_DYNAMIC("DisabledDynamicScope");
+        KITE_PROFILE_SCOPE_DYNAMIC_CAT("DisabledDynamicCatScope", "Test");
         KITE_PROFILE_COUNTER("DisabledCounter", 42.0);
+        KITE_PROFILE_COUNTER_DYNAMIC("DisabledDynamicCounter", 7.0);
     }
     return true;
 }
