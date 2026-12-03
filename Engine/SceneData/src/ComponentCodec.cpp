@@ -1,10 +1,11 @@
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/DataComponents.hpp>
+#include <Kite/PropertyReflection.hpp>
+#include <Kite/ReflectedComponentCodec.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <limits>
-#include <stdexcept>
+#include <vector>
 
 namespace Kite {
 
@@ -32,65 +33,20 @@ namespace Kite {
             return registry.emplace<T>(entity);
         }
 
-        constexpr std::pair<const char*, bool SimulationPolicyComponent::*> SimulationPolicyFlags[]{
-            {"OptIn", &SimulationPolicyComponent::OptIn},
-            {"PinnedFullRate", &SimulationPolicyComponent::PinnedFullRate},
-            {"AllowThrottle", &SimulationPolicyComponent::AllowThrottle},
-            {"AllowDormancy", &SimulationPolicyComponent::AllowDormancy},
-            {"AllowPhysicsDetachment", &SimulationPolicyComponent::AllowPhysicsDetachment},
-            {"InterestPoint", &SimulationPolicyComponent::InterestPoint}
-        };
-
-        const char* GetSimulationTierOverrideName(SimulationTierOverride tier) {
-            const auto index = static_cast<size_t>(tier);
-            return index < SimulationTierOverrideNames.size()
-                ? SimulationTierOverrideNames[index] : SimulationTierOverrideNames[0];
-        }
-
-        void ReadSimulationPolicyTree(const ComponentPropertyTree& tree, SimulationPolicyComponent& policy) {
-            for (const auto& [name, field] : SimulationPolicyFlags) {
-                if (const auto it = tree.Properties.find(name); it != tree.Properties.end()) {
-                    policy.*field = it->second.AsBool(policy.*field);
-                }
-            }
-            if (const auto it = tree.Properties.find("TierOverride"); it != tree.Properties.end()) {
-                const auto name = it->second.AsString();
-                const auto tier = std::find(SimulationTierOverrideNames.begin(), SimulationTierOverrideNames.end(), name);
-                if (tier != SimulationTierOverrideNames.end()) {
-                    policy.TierOverride = static_cast<SimulationTierOverride>(tier - SimulationTierOverrideNames.begin());
-                }
-            }
-            if (const auto it = tree.Properties.find("MaxDeferralTicks"); it != tree.Properties.end()) {
-                policy.MaxDeferralTicks = static_cast<uint32_t>(std::min<uint64_t>(
-                    it->second.AsUInt64(policy.MaxDeferralTicks), std::numeric_limits<uint32_t>::max()));
-            }
-            if (const auto it = tree.Properties.find("Priority"); it != tree.Properties.end()) {
-                policy.Priority = static_cast<int32_t>(std::clamp<int64_t>(it->second.AsInt(policy.Priority),
-                    std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
-            }
-        }
-
-        bool IsEntityRefPropertyPath(std::string_view compName, std::string_view propPath) {
-            if (compName == "PlayerControllerComponent" && propPath == "PossessedPawnUUID") return true;
-            if (compName == "CameraFollowComponent" && (propPath == "FollowTarget" || propPath == "LookAtTarget")) return true;
-            if (compName == "BoneSocketComponent" && propPath == "TargetEntityUUID") return true;
-            if (compName == "UICanvasComponent" && propPath == "DataSourceEntityID") return true;
-            if (compName == "ScriptStackComponent" && propPath.starts_with("Slots[")) {
-                const size_t pos = propPath.find("].EntityFields.");
-                if (pos != std::string_view::npos) return true;
-            }
-            return false;
-        }
-
         void RemapCopiedEntityRefProperty(std::string_view compName,
                                           std::string_view propPath,
                                           PropertyValue& val,
                                           const ComponentCopyContext& ctx) {
-            if (!IsEntityRefPropertyPath(compName, propPath) || val.Kind != PropertyValueKind::UInt64) return;
+            if (!ReflectionRegistry::Get().IsEntityRefProperty(compName, propPath) ||
+                val.Kind != PropertyValueKind::UInt64) {
+                return;
+            }
             const u64 oldId = val.AsUInt64(0);
             if (oldId == 0) return;
             const auto it = ctx.UUIDMap.find(UUID(oldId));
-            if (it != ctx.UUIDMap.end() && ctx.DstRegistry.valid(it->second) && ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+            if (it != ctx.UUIDMap.end() &&
+                ctx.DstRegistry.valid(it->second) &&
+                ctx.DstRegistry.all_of<IDComponent>(it->second)) {
                 val = PropertyValue::FromUInt64(static_cast<u64>(ctx.DstRegistry.get<IDComponent>(it->second).ID));
             }
         }
@@ -135,7 +91,8 @@ namespace Kite {
         if (owner == 0) return;
         m_ActiveOwners.erase(owner);
         for (;;) {
-            auto it = std::find_if(m_Codecs.begin(), m_Codecs.end(), [owner](const auto& entry) { return entry->OwnerId == owner; });
+            auto it = std::find_if(m_Codecs.begin(), m_Codecs.end(),
+                                   [owner](const auto& entry) { return entry->OwnerId == owner; });
             if (it == m_Codecs.end()) break;
             auto detached = std::move(*it);
             m_Codecs.erase(it);
@@ -149,8 +106,12 @@ namespace Kite {
         const auto snapshot = m_Codecs;
         for (const auto& registration : snapshot) {
             const auto& codec = registration->Codec;
-            const auto active = [&] { return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId)); };
-            if (codec && active() && codec->HasComponent(ctx.SrcRegistry, ctx.SrcEntity) && active()) codec->CopyComponent(ctx);
+            const auto active = [&] {
+                return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId));
+            };
+            if (codec && active() && codec->HasComponent(ctx.SrcRegistry, ctx.SrcEntity) && active()) {
+                codec->CopyComponent(ctx);
+            }
         }
     }
 
@@ -158,7 +119,9 @@ namespace Kite {
         const auto snapshot = m_Codecs;
         for (const auto& registration : snapshot) {
             const auto& codec = registration->Codec;
-            const auto active = [&] { return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId)); };
+            const auto active = [&] {
+                return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId));
+            };
             if (codec && active() && codec->GetComponentName() == componentName && active()) return true;
         }
         return false;
@@ -169,7 +132,9 @@ namespace Kite {
         const auto snapshot = m_Codecs;
         for (const auto& registration : snapshot) {
             const auto& codec = registration->Codec;
-            const auto active = [&] { return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId)); };
+            const auto active = [&] {
+                return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId));
+            };
             if (!codec || !active()) continue;
             if (codec->GetComponentName() == nameOrAlias) return registration;
             for (const auto alias : codec->GetLegacySectionAliases()) {
@@ -184,7 +149,9 @@ namespace Kite {
         const auto snapshot = m_Codecs;
         result.reserve(snapshot.size());
         for (const auto& registration : snapshot) {
-            const auto active = [&] { return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId)); };
+            const auto active = [&] {
+                return !m_ShuttingDown && (registration->OwnerId == 0 || m_ActiveOwners.contains(registration->OwnerId));
+            };
             if (registration && registration->Codec && active()) {
                 result.push_back(registration);
             }
@@ -193,328 +160,166 @@ namespace Kite {
     }
 
     void ComponentCodecRegistry::RegisterBuiltinCodecs() {
-        // 1. TagComponent
+        // 1. TagComponent (Tier 1 Pure Reflected)
         {
-            auto cb = MakeSimpleCallbacks<TagComponent>("TagComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& tc = ctx.Registry.get<TagComponent>(ctx.Entity);
-                out.Properties["Tag"] = PropertyValue::FromString(tc.Tag);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "TagComponent";
+            desc.DisplayName = "Tag";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.CanRemove = false;
+            desc.CanReset = false;
+            desc.CanAddInInspector = false;
+            desc.Properties = {
+                MakeProperty<TagComponent, &TagComponent::Tag>("Tag", PropertyType::String)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& tc = EnsureComp<TagComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("Tag"); it != tree.Properties.end()) {
-                    tc.Tag = it->second.AsString();
-                }
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                const auto it = tree.Properties.find("Tag");
-                const std::string tag = it != tree.Properties.end() ? it->second.AsString() : "";
-                out << "    TagComponent:\n      Tag: " << tag << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "TagComponent";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "Tag") {
-                        out.Properties["Tag"] = PropertyValue::FromString(v);
-                    }
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<TagComponent>(*this, std::move(desc));
         }
 
-        // 2. EntityStateComponent
+        // 2. EntityStateComponent (Tier 1 Pure Reflected)
         {
-            auto cb = MakeSimpleCallbacks<EntityStateComponent>("EntityStateComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& s = ctx.Registry.get<EntityStateComponent>(ctx.Entity);
-                out.Properties["EnabledSelf"] = PropertyValue::FromBool(s.EnabledSelf);
-                out.Properties["VisibleSelf"] = PropertyValue::FromBool(s.VisibleSelf);
-                out.Properties["HiddenInGame"] = PropertyValue::FromBool(s.HiddenInGame);
-                out.Properties["EditorOnly"] = PropertyValue::FromBool(s.EditorOnly);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "EntityStateComponent";
+            desc.DisplayName = "Entity State";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.CanRemove = false;
+            desc.CanAddInInspector = false;
+            desc.Properties = {
+                MakeProperty<EntityStateComponent, &EntityStateComponent::EnabledSelf>("EnabledSelf", PropertyType::Bool),
+                MakeProperty<EntityStateComponent, &EntityStateComponent::VisibleSelf>("VisibleSelf", PropertyType::Bool),
+                MakeProperty<EntityStateComponent, &EntityStateComponent::HiddenInGame>("HiddenInGame", PropertyType::Bool),
+                MakeProperty<EntityStateComponent, &EntityStateComponent::EditorOnly>("EditorOnly", PropertyType::Bool)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& s = EnsureComp<EntityStateComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("EnabledSelf"); it != tree.Properties.end()) s.EnabledSelf = it->second.AsBool(s.EnabledSelf);
-                if (const auto it = tree.Properties.find("VisibleSelf"); it != tree.Properties.end()) s.VisibleSelf = it->second.AsBool(s.VisibleSelf);
-                if (const auto it = tree.Properties.find("HiddenInGame"); it != tree.Properties.end()) s.HiddenInGame = it->second.AsBool(s.HiddenInGame);
-                if (const auto it = tree.Properties.find("EditorOnly"); it != tree.Properties.end()) s.EditorOnly = it->second.AsBool(s.EditorOnly);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                auto flag = [&](std::string_view key, bool def) {
-                    const auto it = tree.Properties.find(std::string(key));
-                    return (it != tree.Properties.end() ? it->second.AsBool(def) : def) ? "true" : "false";
-                };
-                out << "    EntityStateComponent:\n";
-                out << "      EnabledSelf: " << flag("EnabledSelf", true) << "\n";
-                out << "      VisibleSelf: " << flag("VisibleSelf", true) << "\n";
-                out << "      HiddenInGame: " << flag("HiddenInGame", false) << "\n";
-                out << "      EditorOnly: " << flag("EditorOnly", false) << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "EntityStateComponent";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    bool b = false;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    if ((k == "EnabledSelf" || k == "VisibleSelf" || k == "HiddenInGame" || k == "EditorOnly") &&
-                        CodecYaml::ParseBool(v, b)) {
-                        out.Properties[k] = PropertyValue::FromBool(b);
-                    }
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<EntityStateComponent>(*this, std::move(desc));
         }
 
+        // 2b. SimulationPolicyComponent (Tier 2 Reflected with strict YAML validation & EnTT patch)
         {
-            auto cb = MakeSimpleCallbacks<SimulationPolicyComponent>("SimulationPolicyComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& policy = ctx.Registry.get<SimulationPolicyComponent>(ctx.Entity);
-                for (const auto& [name, field] : SimulationPolicyFlags) {
-                    out.Properties[name] = PropertyValue::FromBool(policy.*field);
-                }
-                out.Properties["TierOverride"] = PropertyValue::FromString(GetSimulationTierOverrideName(policy.TierOverride));
-                out.Properties["MaxDeferralTicks"] = PropertyValue::FromUInt64(policy.MaxDeferralTicks);
-                out.Properties["Priority"] = PropertyValue::FromInt(policy.Priority);
-                return true;
+            const PropertyFlags strictFlags = kDefaultPropertyFlags | PropertyFlags::StrictYaml;
+            std::vector<std::string> tierNames;
+            tierNames.reserve(SimulationTierOverrideNames.size());
+            for (const char* name : SimulationTierOverrideNames) {
+                tierNames.emplace_back(name);
+            }
+
+            TypeDescriptor desc;
+            desc.TypeName = "SimulationPolicyComponent";
+            desc.DisplayName = "Simulation Policy";
+            desc.Category = "Simulation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::OptIn>("OptIn", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::PinnedFullRate>("PinnedFullRate", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::AllowThrottle>("AllowThrottle", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::AllowDormancy>("AllowDormancy", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::AllowPhysicsDetachment>("AllowPhysicsDetachment", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::InterestPoint>("InterestPoint", PropertyType::Bool, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::TierOverride>("TierOverride", PropertyType::Enum, strictFlags)
+                    .WithEnumNames(std::move(tierNames)),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::MaxDeferralTicks>("MaxDeferralTicks", PropertyType::UInt32, strictFlags),
+                MakeProperty<SimulationPolicyComponent, &SimulationPolicyComponent::Priority>("Priority", PropertyType::Int32, strictFlags)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& policy = EnsureComp<SimulationPolicyComponent>(ctx.Registry, ctx.Entity);
-                ReadSimulationPolicyTree(tree, policy);
+            desc.PostReadFn = [](const ComponentReadContext& ctx, void*) {
                 ctx.Registry.patch<SimulationPolicyComponent>(ctx.Entity);
-                return true;
             };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                SimulationPolicyComponent policy;
-                ReadSimulationPolicyTree(tree, policy);
-                out << "    SimulationPolicyComponent:\n";
-                for (const auto& [name, field] : SimulationPolicyFlags) {
-                    out << "      " << name << ": " << (policy.*field ? "true" : "false") << "\n";
-                }
-                out << "      TierOverride: " << GetSimulationTierOverrideName(policy.TierOverride) << "\n"
-                    << "      MaxDeferralTicks: " << policy.MaxDeferralTicks << "\n"
-                    << "      Priority: " << policy.Priority << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "SimulationPolicyComponent";
-                for (const auto& line : lines) {
-                    std::string key, value;
-                    if (!CodecYaml::TrySplitKeyValue(line, key, value)) continue;
-                    if (key == "TierOverride") {
-                        if (std::find(SimulationTierOverrideNames.begin(), SimulationTierOverrideNames.end(), value) ==
-                            SimulationTierOverrideNames.end()) return false;
-                        out.Properties[key] = PropertyValue::FromString(value);
-                    } else if (key == "MaxDeferralTicks") {
-                        uint32_t ticks = 0;
-                        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), ticks);
-                        if (error != std::errc{} || end != value.data() + value.size()) return false;
-                        out.Properties[key] = PropertyValue::FromUInt64(ticks);
-                    } else if (key == "Priority") {
-                        int32_t priority = 0;
-                        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), priority);
-                        if (error != std::errc{} || end != value.data() + value.size()) return false;
-                        out.Properties[key] = PropertyValue::FromInt(priority);
-                    } else {
-                        for (const auto& [name, field] : SimulationPolicyFlags) {
-                            if (key != name) continue;
-                            bool flag = false;
-                            if (!CodecYaml::ParseBool(value, flag)) return false;
-                            out.Properties[key] = PropertyValue::FromBool(flag);
-                            break;
-                        }
-                    }
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<SimulationPolicyComponent>(*this, std::move(desc));
         }
 
-        // 3. LayerComponent
+        // 3. LayerComponent (Tier 2 Reflected with 0..31 clamping)
         {
-            auto cb = MakeSimpleCallbacks<LayerComponent>("LayerComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& lc = ctx.Registry.get<LayerComponent>(ctx.Entity);
-                out.Properties["Layer"] = PropertyValue::FromUInt64(LayerComponent::ClampLayer(lc.Layer));
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "LayerComponent";
+            desc.DisplayName = "Layer";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<LayerComponent, &LayerComponent::Layer>("Layer", PropertyType::UInt32)
+                    .WithRange(0.0f, static_cast<float>(LayerComponent::MaxLayerIndex), 1.0f)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& lc = EnsureComp<LayerComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("Layer"); it != tree.Properties.end()) {
-                    const uint64_t val = it->second.AsUInt64(0);
-                    lc.Layer = LayerComponent::ClampLayer(val > LayerComponent::MaxLayerIndex ? LayerComponent::MaxLayerIndex : static_cast<u32>(val));
-                }
-                return true;
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& lc = *static_cast<LayerComponent*>(component);
+                lc.Layer = LayerComponent::ClampLayer(lc.Layer);
             };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                const auto it = tree.Properties.find("Layer");
-                const u32 layer = it != tree.Properties.end()
-                    ? LayerComponent::ClampLayer(static_cast<u32>(it->second.AsUInt64(0)))
-                    : 0u;
-                out << "    LayerComponent:\n      Layer: " << layer << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "LayerComponent";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    if (k == "Layer") {
-                        try {
-                            const int parsed = std::stoi(v);
-                            out.Properties["Layer"] = PropertyValue::FromUInt64(
-                                LayerComponent::ClampLayer(parsed < 0 ? 0u : static_cast<u32>(parsed)));
-                        } catch (...) {}
-                    }
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<LayerComponent>(*this, std::move(desc));
         }
 
-        // 4. GameplayTagComponent
+        // 4. GameplayTagComponent (Tier 2 Reflected with deduplicated AddTag & empty-list YAML omission)
         {
-            auto cb = MakeSimpleCallbacks<GameplayTagComponent>("GameplayTagComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& gtc = ctx.Registry.get<GameplayTagComponent>(ctx.Entity);
-                out.Properties["Tags"] = PropertyValue::FromStringList(gtc.Tags);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "GameplayTagComponent";
+            desc.DisplayName = "Gameplay Tags";
+            desc.Category = "Gameplay";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<GameplayTagComponent, &GameplayTagComponent::Tags>("Tags", PropertyType::StringList)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& gtc = EnsureComp<GameplayTagComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("Tags"); it != tree.Properties.end()) {
-                    gtc.Tags.clear();
-                    for (const auto& tag : it->second.AsStringList()) {
-                        gtc.AddTag(tag);
-                    }
+            desc.PostReadFn = [](const ComponentReadContext&, void* component) {
+                auto& gtc = *static_cast<GameplayTagComponent*>(component);
+                std::vector<std::string> raw = std::move(gtc.Tags);
+                gtc.Tags.clear();
+                for (const auto& tag : raw) {
+                    gtc.AddTag(tag);
                 }
-                return true;
             };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
                 const auto it = tree.Properties.find("Tags");
-                if (it == tree.Properties.end() || it->second.AsStringList().empty()) return true;
+                if (it == tree.Properties.end() || it->second.AsStringList().empty()) {
+                    return true;
+                }
                 out << "    GameplayTagComponent:\n      Tags:\n";
                 for (const auto& tag : it->second.AsStringList()) {
                     out << "        - " << tag << "\n";
                 }
                 return true;
             };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "GameplayTagComponent";
-                std::vector<std::string> tags;
-                for (const auto& line : lines) {
-                    const std::string t = CodecYaml::Trim(line);
-                    if (t.rfind("- ", 0) == 0) {
-                        const std::string val = CodecYaml::Trim(t.substr(2));
-                        if (!val.empty()) tags.push_back(val);
-                    }
-                }
-                out.Properties["Tags"] = PropertyValue::FromStringList(std::move(tags));
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<GameplayTagComponent>(*this, std::move(desc), std::move(overrides));
         }
 
-        // 5. PlayerControllerComponent
+        // 5. PlayerControllerComponent (Tier 1 Pure Reflected with EntityRef PossessedPawnUUID)
         {
-            auto cb = MakeSimpleCallbacks<PlayerControllerComponent>("PlayerControllerComponent");
-            cb.CopyFn = [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<PlayerControllerComponent>(ctx.SrcEntity);
-                if (static_cast<u64>(copy.PossessedPawnUUID) != 0) {
-                    const auto it = ctx.UUIDMap.find(copy.PossessedPawnUUID);
-                    if (it != ctx.UUIDMap.end() &&
-                        ctx.DstRegistry.valid(it->second) &&
-                        ctx.DstRegistry.all_of<IDComponent>(it->second)) {
-                        copy.PossessedPawnUUID = ctx.DstRegistry.get<IDComponent>(it->second).ID;
-                    }
-                }
-                ctx.DstRegistry.emplace_or_replace<PlayerControllerComponent>(ctx.DstEntity, copy);
+            TypeDescriptor desc;
+            desc.TypeName = "PlayerControllerComponent";
+            desc.DisplayName = "Player Controller";
+            desc.Category = "Gameplay";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::PossessedPawnUUID>(
+                    "PossessedPawnUUID", PropertyType::EntityUUID, kDefaultPropertyFlags | PropertyFlags::EntityRef),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::AutoPossessOnStart>(
+                    "AutoPossessOnStart", PropertyType::Bool),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::PlayerIndex>(
+                    "PlayerIndex", PropertyType::UInt32).WithRange(0.0f, 3.0f, 1.0f),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::LookSensitivity>(
+                    "LookSensitivity", PropertyType::Float).WithRange(0.01f, 5.0f, 0.01f),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::MinPitchDeg>(
+                    "MinPitchDeg", PropertyType::Float, kDefaultPropertyFlags | PropertyFlags::AngleDegrees)
+                    .WithRange(-89.9f, 0.0f, 1.0f),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::MaxPitchDeg>(
+                    "MaxPitchDeg", PropertyType::Float, kDefaultPropertyFlags | PropertyFlags::AngleDegrees)
+                    .WithRange(0.0f, 89.9f, 1.0f),
+                MakeProperty<PlayerControllerComponent, &PlayerControllerComponent::ConsumeInput>(
+                    "ConsumeInput", PropertyType::Bool)
             };
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& pcc = ctx.Registry.get<PlayerControllerComponent>(ctx.Entity);
-                out.Properties["PossessedPawnUUID"] = PropertyValue::FromUInt64(static_cast<u64>(pcc.PossessedPawnUUID));
-                out.Properties["AutoPossessOnStart"] = PropertyValue::FromBool(pcc.AutoPossessOnStart);
-                out.Properties["PlayerIndex"] = PropertyValue::FromUInt64(static_cast<u32>(pcc.PlayerIndex));
-                out.Properties["LookSensitivity"] = PropertyValue::FromFloat(pcc.LookSensitivity);
-                out.Properties["MinPitchDeg"] = PropertyValue::FromFloat(pcc.MinPitchDeg);
-                out.Properties["MaxPitchDeg"] = PropertyValue::FromFloat(pcc.MaxPitchDeg);
-                out.Properties["ConsumeInput"] = PropertyValue::FromBool(pcc.ConsumeInput);
-                return true;
-            };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& pcc = EnsureComp<PlayerControllerComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("PossessedPawnUUID"); it != tree.Properties.end()) {
-                    UUID pawnUUID(it->second.AsUInt64(0));
-                    if (ctx.EntityUUIDMap && static_cast<u64>(pawnUUID) != 0) {
-                        const auto mapped = ctx.EntityUUIDMap->find(pawnUUID);
-                        if (mapped != ctx.EntityUUIDMap->end() &&
-                            ctx.Registry.valid(mapped->second) &&
-                            ctx.Registry.all_of<IDComponent>(mapped->second)) {
-                            pawnUUID = ctx.Registry.get<IDComponent>(mapped->second).ID;
-                        }
-                    }
-                    pcc.PossessedPawnUUID = pawnUUID;
-                }
-                if (const auto it = tree.Properties.find("AutoPossessOnStart"); it != tree.Properties.end()) pcc.AutoPossessOnStart = it->second.AsBool(pcc.AutoPossessOnStart);
-                if (const auto it = tree.Properties.find("PlayerIndex"); it != tree.Properties.end()) pcc.PlayerIndex = static_cast<u8>(it->second.AsUInt64(pcc.PlayerIndex));
-                if (const auto it = tree.Properties.find("LookSensitivity"); it != tree.Properties.end()) pcc.LookSensitivity = it->second.AsFloat(pcc.LookSensitivity);
-                if (const auto it = tree.Properties.find("MinPitchDeg"); it != tree.Properties.end()) pcc.MinPitchDeg = it->second.AsFloat(pcc.MinPitchDeg);
-                if (const auto it = tree.Properties.find("MaxPitchDeg"); it != tree.Properties.end()) pcc.MaxPitchDeg = it->second.AsFloat(pcc.MaxPitchDeg);
-                if (const auto it = tree.Properties.find("ConsumeInput"); it != tree.Properties.end()) pcc.ConsumeInput = it->second.AsBool(pcc.ConsumeInput);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                auto getU = [&](std::string_view k) {
-                    const auto it = tree.Properties.find(std::string(k));
-                    return it != tree.Properties.end() ? it->second.AsUInt64(0) : 0ull;
-                };
-                auto getB = [&](std::string_view k, bool def) {
-                    const auto it = tree.Properties.find(std::string(k));
-                    return (it != tree.Properties.end() ? it->second.AsBool(def) : def) ? "true" : "false";
-                };
-                auto getF = [&](std::string_view k, float def) {
-                    const auto it = tree.Properties.find(std::string(k));
-                    return it != tree.Properties.end() ? it->second.AsFloat(def) : def;
-                };
-                out << "    PlayerControllerComponent:\n";
-                out << "      PossessedPawnUUID: " << getU("PossessedPawnUUID") << "\n";
-                out << "      AutoPossessOnStart: " << getB("AutoPossessOnStart", true) << "\n";
-                out << "      PlayerIndex: " << getU("PlayerIndex") << "\n";
-                out << "      LookSensitivity: " << getF("LookSensitivity", 0.15f) << "\n";
-                out << "      MinPitchDeg: " << getF("MinPitchDeg", -85.0f) << "\n";
-                out << "      MaxPitchDeg: " << getF("MaxPitchDeg", 85.0f) << "\n";
-                out << "      ConsumeInput: " << getB("ConsumeInput", true) << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "PlayerControllerComponent";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    try {
-                        bool b = false;
-                        if (k == "PossessedPawnUUID") out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
-                        else if (k == "AutoPossessOnStart" && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
-                        else if (k == "PlayerIndex") out.Properties[k] = PropertyValue::FromUInt64(static_cast<u8>(std::stoi(v)));
-                        else if (k == "LookSensitivity" || k == "MinPitchDeg" || k == "MaxPitchDeg") out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        else if (k == "ConsumeInput" && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
-                    } catch (...) {}
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<PlayerControllerComponent>(*this, std::move(desc));
         }
 
-        // 6. PrefabInstanceComponent
+        // 6. PrefabInstanceComponent (Tier 3 CustomCodec)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "PrefabInstanceComponent";
+            desc.DisplayName = "Prefab Instance";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CanRemove = false;
+            desc.CanReset = false;
+            desc.CanAddInInspector = false;
+            desc.CustomInspectorId = "PrefabInstanceComponent";
+            BindComponentOps<PrefabInstanceComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             auto cb = MakeSimpleCallbacks<PrefabInstanceComponent>("PrefabInstanceComponent");
             cb.CopyFn = [](const ComponentCopyContext& ctx) {
                 const auto& src = ctx.SrcRegistry.get<PrefabInstanceComponent>(ctx.SrcEntity);
@@ -979,52 +784,40 @@ namespace Kite {
             RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 7. TransformComponent
+        // 7. TransformComponent (Tier 2 Reflected with EnTT patch)
         {
-            auto cb = MakeSimpleCallbacks<TransformComponent>("TransformComponent");
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& tc = ctx.Registry.get<TransformComponent>(ctx.Entity);
-                out.Properties["Translation"] = PropertyValue::FromVec3(tc.Translation);
-                out.Properties["Rotation"] = PropertyValue::FromQuat(tc.Rotation);
-                out.Properties["Scale"] = PropertyValue::FromVec3(tc.Scale);
-                return true;
+            TypeDescriptor desc;
+            desc.TypeName = "TransformComponent";
+            desc.DisplayName = "Transform";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CanRemove = false;
+            desc.CanAddInInspector = false;
+            desc.Properties = {
+                MakeProperty<TransformComponent, &TransformComponent::Translation>("Translation", PropertyType::Vec3),
+                MakeProperty<TransformComponent, &TransformComponent::Rotation>("Rotation", PropertyType::Quat),
+                MakeProperty<TransformComponent, &TransformComponent::Scale>("Scale", PropertyType::Vec3)
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& tc = EnsureComp<TransformComponent>(ctx.Registry, ctx.Entity);
-                if (const auto it = tree.Properties.find("Translation"); it != tree.Properties.end()) tc.Translation = it->second.AsVec3(tc.Translation);
-                if (const auto it = tree.Properties.find("Rotation"); it != tree.Properties.end()) tc.Rotation = it->second.AsQuat(tc.Rotation);
-                if (const auto it = tree.Properties.find("Scale"); it != tree.Properties.end()) tc.Scale = it->second.AsVec3(tc.Scale);
+            desc.PostReadFn = [](const ComponentReadContext& ctx, void*) {
                 ctx.Registry.patch<TransformComponent>(ctx.Entity);
-                return true;
             };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                out << "    TransformComponent:\n";
-                const auto tIt = tree.Properties.find("Translation");
-                const auto rIt = tree.Properties.find("Rotation");
-                const auto sIt = tree.Properties.find("Scale");
-                CodecYaml::WriteVec3(out, "Translation", tIt != tree.Properties.end() ? tIt->second.AsVec3() : glm::vec3(0.0f));
-                CodecYaml::WriteQuat(out, "Rotation", rIt != tree.Properties.end() ? rIt->second.AsQuat() : glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-                CodecYaml::WriteVec3(out, "Scale", sIt != tree.Properties.end() ? sIt->second.AsVec3(glm::vec3(1.0f)) : glm::vec3(1.0f));
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "TransformComponent";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    glm::vec3 vec3{ 0.0f };
-                    glm::quat quat{ 1.0f, 0.0f, 0.0f, 0.0f };
-                    if (k == "Translation" && CodecYaml::ParseVec3(v, vec3)) out.Properties[k] = PropertyValue::FromVec3(vec3);
-                    else if (k == "Rotation" && CodecYaml::ParseQuat(v, quat)) out.Properties[k] = PropertyValue::FromQuat(quat);
-                    else if (k == "Scale" && CodecYaml::ParseVec3(v, vec3)) out.Properties[k] = PropertyValue::FromVec3(vec3);
-                }
-                return true;
-            };
-            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<TransformComponent>(*this, std::move(desc));
         }
 
-        // 8. HierarchyComponent (CopyComponent intentionally leaves Parent/Children to SceneData::Copy / Scene::Copy remapping)
+        // 8. HierarchyComponent (Tier 3 CustomCodec)
         {
+            TypeDescriptor desc;
+            desc.TypeName = "HierarchyComponent";
+            desc.DisplayName = "Hierarchy";
+            desc.Category = "Core";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CanRemove = false;
+            desc.CanReset = false;
+            desc.CanAddInInspector = false;
+            desc.CustomInspectorId = "HierarchyComponent";
+            BindComponentOps<HierarchyComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+
             PropertyCodecCallbacks cb;
             cb.Name = "HierarchyComponent";
             cb.HasFn = [](const entt::registry& registry, entt::entity entity) {
@@ -1119,7 +912,8 @@ namespace Kite {
             }));
         RegisterCodec(std::make_unique<FunctionalComponentCodec<PassiveExtensionComponent, void(*)(const ComponentCopyContext&)>>(
             "PassiveExtensionComponent", [](const ComponentCopyContext& ctx) {
-                ctx.DstRegistry.emplace_or_replace<PassiveExtensionComponent>(ctx.DstEntity, ctx.SrcRegistry.get<PassiveExtensionComponent>(ctx.SrcEntity));
+                ctx.DstRegistry.emplace_or_replace<PassiveExtensionComponent>(
+                    ctx.DstEntity, ctx.SrcRegistry.get<PassiveExtensionComponent>(ctx.SrcEntity));
             }));
     }
 

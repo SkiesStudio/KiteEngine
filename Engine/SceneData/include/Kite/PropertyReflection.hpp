@@ -52,7 +52,8 @@ namespace Kite {
         Normalized        = 1u << 7,
         HiddenInInspector = 1u << 8,
         QuotedYaml        = 1u << 9,
-        HexYaml           = 1u << 10
+        HexYaml           = 1u << 10,
+        StrictYaml        = 1u << 11
     };
 
     inline constexpr PropertyFlags operator|(PropertyFlags a, PropertyFlags b) noexcept {
@@ -93,6 +94,7 @@ namespace Kite {
         PropertyType Type = PropertyType::Bool;
         PropertyFlags Flags = kDefaultPropertyFlags;
         size_t SizeBytes = 0;
+        bool IsSigned = false;
 
         float MinValue = 0.0f;
         float MaxValue = 0.0f;
@@ -224,12 +226,27 @@ namespace Kite {
         meta.Flags = flags;
         using FieldT = std::remove_cvref_t<decltype(std::declval<CompT&>().*Member)>;
         meta.SizeBytes = Detail::FieldStorageSize<FieldT>::Value;
+        if constexpr (std::is_enum_v<FieldT>) {
+            meta.IsSigned = std::is_signed_v<std::underlying_type_t<FieldT>>;
+        } else if constexpr (std::is_integral_v<FieldT>) {
+            meta.IsSigned = std::is_signed_v<FieldT>;
+        }
         meta.MemberPtr = [](void* comp) -> void* {
             return &(static_cast<CompT*>(comp)->*Member);
         };
         meta.ConstMemberPtr = [](const void* comp) -> const void* {
             return &(static_cast<const CompT*>(comp)->*Member);
         };
+        if constexpr (std::is_same_v<FieldT, UUID>) {
+            meta.CustomGet = [](const void* comp) -> PropertyValue {
+                return PropertyValue::FromUInt64(static_cast<u64>(static_cast<const CompT*>(comp)->*Member));
+            };
+            meta.CustomSet = [](void* comp, const PropertyValue& val) -> bool {
+                auto& field = static_cast<CompT*>(comp)->*Member;
+                field = UUID(val.AsUInt64(static_cast<u64>(field)));
+                return true;
+            };
+        }
         return meta;
     }
 
@@ -244,12 +261,27 @@ namespace Kite {
         using SubT = std::remove_cvref_t<decltype(std::declval<CompT&>().*SubMember)>;
         using FieldT = std::remove_cvref_t<decltype(std::declval<SubT&>().*FieldMember)>;
         meta.SizeBytes = Detail::FieldStorageSize<FieldT>::Value;
+        if constexpr (std::is_enum_v<FieldT>) {
+            meta.IsSigned = std::is_signed_v<std::underlying_type_t<FieldT>>;
+        } else if constexpr (std::is_integral_v<FieldT>) {
+            meta.IsSigned = std::is_signed_v<FieldT>;
+        }
         meta.MemberPtr = [](void* comp) -> void* {
             return &((static_cast<CompT*>(comp)->*SubMember).*FieldMember);
         };
         meta.ConstMemberPtr = [](const void* comp) -> const void* {
             return &((static_cast<const CompT*>(comp)->*SubMember).*FieldMember);
         };
+        if constexpr (std::is_same_v<FieldT, UUID>) {
+            meta.CustomGet = [](const void* comp) -> PropertyValue {
+                return PropertyValue::FromUInt64(static_cast<u64>((static_cast<const CompT*>(comp)->*SubMember).*FieldMember));
+            };
+            meta.CustomSet = [](void* comp, const PropertyValue& val) -> bool {
+                auto& field = (static_cast<CompT*>(comp)->*SubMember).*FieldMember;
+                field = UUID(val.AsUInt64(static_cast<u64>(field)));
+                return true;
+            };
+        }
         return meta;
     }
 
