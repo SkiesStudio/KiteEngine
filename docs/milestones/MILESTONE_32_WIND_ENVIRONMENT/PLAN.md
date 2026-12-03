@@ -4,7 +4,7 @@
 **Execution Structure:** **2 Release Waves / 4 Batches (`M32-A0`..`M32-B2`) / 8 Atomic Checkpoints (`M32-A0.1` → `M32-B2.2`)** across Phases `61.0`–`61.2`, covering **6 canonical requirements (`C32-01`..`C32-06`)** mapped from historical `M25-04`.  
 **Baseline:** Post-M20/M25/M26/M27/M28/M30 codebase (M20 VFX + `VFXProgramIR`, M25 `Kite::Engine` + `ViewportDebugDrawSettings`, M26 `PropertyReflection` + Batch `PluginServices` C-ABI, M27 `RigidBody3D`, M28 `WorldPositionOffset` + `MaxWPOExtent` + two-stage deferred VisBuffer).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
-**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 

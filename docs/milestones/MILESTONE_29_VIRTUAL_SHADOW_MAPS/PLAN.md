@@ -4,7 +4,7 @@
 - **Execution Structure:** **5 Release Waves / 10 Batches (`M29-A0`..`M29-E2`) / 16 Atomic Checkpoints (`M29-A0.1` → `M29-E2.2`)** across Phases `58.0`–`58.4`, covering all **14 canonical requirements (`C29-01`..`C29-14`)**.
 - **Baseline:** Post-M28 ([Nanite Virtual Geometry](../MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/PLAN.md): quantized `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` + `VPAG` streaming, `R64_UINT` / 64-bit `InterlockedMin` SW raster, `R32_UINT` `packedVisID`, and two-stage `VisMaterialEvaluate` + `VisDeferredLighting`) and compatible with [M24 Advanced Scene Rendering](../MILESTONE_24_SCENE_RENDERING/PLAN.md).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
-- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 

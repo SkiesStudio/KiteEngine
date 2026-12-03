@@ -4,7 +4,7 @@
 **Execution Structure:** **3 Release Waves / 6 Batches (`M31-A0`..`M31-C2`) / 12 Atomic Checkpoints (`M31-A0.1` → `M31-C2.2`)** across Phases `60.0`–`60.3`, covering **10 canonical requirements (`C31-01`..`C31-10`)** mapped from historical `M25-05`..`M25-08`.  
 **Baseline:** Post-M21/M22/M25/M26/M27/M28/M30 codebase (`KTDC` v3, `KTPK` v2, `DerivedCacheStore`, M22 `Dormancy`/`SceneScheduler`, M25 `Kite::Engine` + `Profiler`/`MemoryTelemetryRegistry`/`ViewportDebugDrawSettings`, M26 `PropertyReflection` + Batch `PluginServices` C-ABI, M27 `SurfaceTagId`/`CharacterControllerComponent`, `Plugins/Terrain` DLL).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
-**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 

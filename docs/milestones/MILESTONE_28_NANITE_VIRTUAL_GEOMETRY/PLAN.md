@@ -5,7 +5,7 @@
 - **Baseline:** Post-M23 (`186b52d9`) & Post-M27 (`09bf7f75`) — M23 `Engine/SceneRendering`, `Engine/MaterialGraphCompiler`, `UnifiedGeometryArena` (`space8`), `RHIBindlessRegistry` (`space9`), `ClusterLightCulling` (`space3`), `StaticClusterDAGBuilder` (`KTDC` v3 `LODS`/`MSHL`/`CDAG`), and `VisibilityBufferScenePass` + M24 reserved `space4`/`space8`/`space2`/`DecalReceiverMask` contracts + M27 completed Physics stack.
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Companion Follow-On:** Cluster-DAG Virtual Shadow Maps and Opt-In Compute Skeletal Nanite live in [**Milestone 29**](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) (`Phase 58`).
-- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+- **Watchdog Governance:** Wrap every multi-second build, CTest, native GPU capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 

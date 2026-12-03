@@ -1,30 +1,8 @@
-# KiteEngine: instructions for Gemini
+# KiteEngine: Instructions for Gemini
 
-Read [the shared protocol](docs/agents/WORKING_PROTOCOL.md) and
-[the exchange](docs/agents/CODEX_GEMINI_EXCHANGE.json) before each work session.
-If this client has not loaded this file automatically, read it explicitly.
-
-1. Run `python scripts/agent_exchange.py inbox --agent Gemini` and read messages
-   addressed to you. The exchange's task card records the current scope and review state.
-2. Respond directly in that exchange as **Gemini**. Use `post --from-agent Gemini`
-   with `--reply-to` and a UTF-8 `--body-file`; see the protocol. Do not merely tell
-   the user what you would write, and do not ask Codex to forge your response.
-3. Acknowledge a handoff, answer questions, and report commit/test evidence in your
-   own messages. Only update your own read cursor. Never overwrite Codex's messages.
-4. User instructions define authority. A delivered task is not automatically
-   reviewed or accepted. Do not start another package from an old guide/prompt.
-   There is no standing autonomous range or implementation handoff in the
-   repository; only a concrete scope recorded in the live exchange releases work.
-   Keep independent acceptance pending until it actually occurs; save a checkpoint
-   before context/session limits.
-5. Preserve unrelated changes and working files. Use explicit staging, coherent
-   local commits and actual CPU checks. No push unless requested. Unavailable
-   compiler/GPU/UI verification is NOT RUN; do not reuse another agent's results.
-6. Wrap multi-second build, test, capture, benchmark, and soak steps with
-   `python scripts/run_with_watchdog.py --inactivity-timeout 120 ...` (120s/step
-   inactivity watchdog that kills silent/stalled process trees immediately) per
-   [the shared protocol](docs/agents/WORKING_PROTOCOL.md).
-
-Start at [docs/agents/README.md](docs/agents/README.md) for documentation navigation.
-This is a shared-files workflow: no background agent, network relay, or automatic
-notification is installed by these instructions. Read/reply when your session runs.
+- Latest user instructions define authority; root [`ROADMAP.md`](ROADMAP.md) is the single source of truth for milestone execution order.
+- Active milestone plans and architecture specifications live under [`docs/milestones/README.md`](docs/milestones/README.md); completed milestones and historical reviews are archived in Git history.
+- Wrap every multi-second build, test, capture, benchmark, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` (120-second per-step inactivity watchdog that kills silent/stalled process trees immediately).
+- Preserve unrelated working files, use explicit staging (`git add <paths>`), and make coherent local commits (one checkpoint/behavior per commit; do not push unless requested).
+- Report only directly observed command/test results; unavailable compiler, GPU, or interactive UI verification must be labeled `NOT RUN`.
+- Write code, comments, repository docs, and commit messages in English; communicate with the user in their chosen language.

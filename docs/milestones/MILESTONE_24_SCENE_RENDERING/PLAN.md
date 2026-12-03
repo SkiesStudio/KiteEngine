@@ -7,7 +7,7 @@
 1. **M23 (`186b52d9`)** already delivers the verified native Visibility/Forward routes, opaque receiver inputs, per-sample history validity, and effective route reporting under `RT Off` (no separate external review gate blocks M24).
 2. **M16 RT-08D** remains the gated dependency for hardware RT shadows, reflections, and their raster fallbacks on the M23 receiver contract (`RT-09` GI remains independent).
 3. The complete **M24 raster scope** (`M24-A1`..`M24-E2` under `RT Off + raster fallback`) may run directly on post-M23 `main` once explicitly released; all live `M16 RT-On` checks remain **`DEFERRED (pending M16 RT)`** until M16 RT activates and are required before full RT-enabled M24 closure.
-**Watchdog Governance** — Wrap every multi-second build, CTest, native GPU test, capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`WORKING_PROTOCOL.md`](../../agents/WORKING_PROTOCOL.md).
+**Watchdog Governance** — Wrap every multi-second build, CTest, native GPU test, capture, benchmark, and soak command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
 **Architecture** — [Scene rendering, reflection probes, decals, and route unification](ARCHITECTURE.md).
 
 ---
