@@ -585,12 +585,13 @@ namespace Kite {
                 return result;
             }
 
-            // VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families) loaded raw via RHIShaderLibrary
-            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visResolveLoaded;
+            // VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families & Two-Stage Material Evaluate) loaded raw via RHIShaderLibrary
+            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visResolveLoaded, visMatEvalLoaded;
             std::string visLoadErr;
             const bool hasVisRaster = shaderLibrary.LoadShader("VisBufferRaster.hlsl", visRasterLoaded, &visLoadErr);
             const bool hasVisMesh = shaderLibrary.LoadShader("VisBufferMeshShader.hlsl", visMeshLoaded, &visLoadErr);
             const bool hasVisResolve = shaderLibrary.LoadShader("VisBufferResolve.hlsl", visResolveLoaded, &visLoadErr);
+            const bool hasVisMatEval = shaderLibrary.LoadShader("VisMaterialEvaluate.hlsl", visMatEvalLoaded, &visLoadErr);
 
             auto prewarmVisEntries = [&](RHI::RHIShaderFormat fmt,
                                          const RHI::LoadedShaderSource& loaded,
@@ -663,6 +664,20 @@ namespace Kite {
                             }
                         }
                         if (!prewarmVisEntries(fmt, visResolveLoaded, "VisBufferResolve.hlsl", resEntries, "VisBufferResolve")) {
+                            return result;
+                        }
+                    }
+                    if (hasVisMatEval) {
+                        std::vector<EngineShaderEntrySpec> meEntries;
+                        meEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, visMacros });
+                        if (v.IncludeBinnedFamilies) {
+                            for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
+                                auto famMacros = visMacros;
+                                famMacros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
+                                meEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, std::move(famMacros) });
+                            }
+                        }
+                        if (!prewarmVisEntries(fmt, visMatEvalLoaded, "VisMaterialEvaluate.hlsl", meEntries, "VisMaterialEvaluate")) {
                             return result;
                         }
                     }

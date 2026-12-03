@@ -33,6 +33,7 @@ namespace Kite::Passes {
         RHI::RHITexture ReceiverMaterial;
         RHI::RHITexture ReceiverMotionValidity;
         std::array<RHI::RHITexture, 2> Correspondence;
+        std::array<RHI::RHITexture, 4> FallbackGBuffer;
         ConservativeHiZPyramid OcclusionHiZ;
         uint64_t HiZTargetGeneration = 1ull;
         uint32_t Width = 0u;
@@ -63,6 +64,8 @@ namespace Kite::Passes {
         RenderGraph::Resource SceneDepth{};
         RenderGraph::Resource ForwardOutColor{};
         RenderGraph::Resource ScratchResolveColor{};
+        std::array<RenderGraph::Resource, 4> GBufferRes{ UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+        std::array<const RHI::RHITexture*, 4> GBuffer{};
         RenderGraph::Resource ReceiverNormal{};
         RenderGraph::Resource ReceiverMaterial{};
         RenderGraph::Resource ReceiverMotionValidity{};
@@ -106,6 +109,7 @@ namespace Kite::Passes {
         const RHI::RHITexture* DecalDBufferRoughMetalTex = nullptr;
         const RHI::RHITexture* DecalCorrespondenceHashTex = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
+        glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };
     };
 
     /**
@@ -266,6 +270,7 @@ namespace Kite::Passes {
         bool IsValid() const;
 
         ViewVisibilityResources* EnsureViewResources(uint64_t viewKey, uint32_t width, uint32_t height, uint64_t deviceEpoch);
+        bool EnsureFallbackGBuffer(ViewVisibilityResources& viewRes);
         void ResetViewHistory(uint64_t viewKey);
         void RetireView(uint64_t viewKey);
         void SetFrameInputs(const VisibilityBufferSceneBinding& binding);

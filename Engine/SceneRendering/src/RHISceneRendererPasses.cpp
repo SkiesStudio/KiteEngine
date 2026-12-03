@@ -585,6 +585,17 @@ namespace Kite {
             decalCorrespondenceTex = &decalHist->Hashes[currSlot];
             prevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
         }
+        const bool wantVisBufferGBuffer = earlyRoute.VisibilityBufferActive &&
+            (settings.GeometryRouteMode == GeometryVisibilityMode::Auto ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
+            !captureActive && !planarActive && activeSampleCount == 1 &&
+            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
+            viewportPixelRect.IsFullTarget(width, height) &&
+            m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
+            m_GeometryArena && m_GeometryArena->IsValid();
+        std::array<RHITexture*, 4> visGBufferTex{};
+
         RenderTransientBorrowScope* activeTransientScope = nullptr;
         struct TransientBorrowGuard {
             RenderTransientBorrowScope* Scope = nullptr;
@@ -615,6 +626,7 @@ namespace Kite {
             TGraph::Resource resDBufferBaseColor = kInvalidTRes;
             TGraph::Resource resDBufferNormal = kInvalidTRes;
             TGraph::Resource resDBufferRoughMetal = kInvalidTRes;
+            std::array<TGraph::Resource, 4> resVisGBuffers{ kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes };
             TGraph::Resource resSSSTemp = kInvalidTRes;
             TGraph::Resource resScreenStorage = kInvalidTRes;
             TGraph::Resource resFXAA = kInvalidTRes;
@@ -667,6 +679,19 @@ namespace Kite {
                 desc.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource |
                              RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
                 resOpaqueDepth = addTransientTex("OpaqueDepth", std::move(desc));
+            }
+            if (wantVisBufferGBuffer) {
+                const std::array<RHITextureFormat, 4> gbFmts = {
+                    kVisGBuffer0Format, kVisGBuffer1Format, kVisGBuffer2Format, kVisGBuffer3Format
+                };
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    auto gbDesc = RHITextureDesc::StorageTexture2D(
+                        width, height, gbFmts[gi],
+                        "Transient_VisGBuffer" + std::to_string(gi));
+                    gbDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
+                                   RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                    resVisGBuffers[gi] = addTransientTex("VisGBuffer" + std::to_string(gi), std::move(gbDesc));
+                }
             }
             if (useSSS) {
                 auto desc = RHITextureDesc::RenderTarget2D(width, height, RHITextureFormat::RGBA16_FLOAT, "Transient_SSSTemp");
@@ -778,6 +803,26 @@ namespace Kite {
                     simFXAAWritten = true;
                 }
                 addSeqPass("Opaque", std::move(opqUses));
+            }
+
+            if (wantVisBufferGBuffer && resVisGBuffers[0] != kInvalidTRes) {
+                std::vector<TGraph::Use> matUses;
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    matUses.push_back({ resVisGBuffers[gi], TUsage::Storage, TAccess::Write, TLoad::None });
+                }
+                if (useDecals && resDBufferBaseColor != kInvalidTRes && resDBufferNormal != kInvalidTRes &&
+                    resDBufferRoughMetal != kInvalidTRes) {
+                    matUses.push_back({ resDBufferBaseColor, TUsage::ShaderResource, TAccess::Read });
+                    matUses.push_back({ resDBufferNormal, TUsage::ShaderResource, TAccess::Read });
+                    matUses.push_back({ resDBufferRoughMetal, TUsage::ShaderResource, TAccess::Read });
+                }
+                addSeqPass("VisMaterialEvaluate", std::move(matUses));
+
+                std::vector<TGraph::Use> lightUses;
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    lightUses.push_back({ resVisGBuffers[gi], TUsage::ShaderResource, TAccess::Read });
+                }
+                addSeqPass("VisDeferredLighting", std::move(lightUses));
             }
 
             bool depthPopulatedAfterOpaque = false;
@@ -1017,6 +1062,7 @@ namespace Kite {
                 mixFlag(useBloom, 6); mixFlag(useAutoExposure, 7); mixFlag(useTAA, 8);
                 mixFlag(useToneMap, 9); mixFlag(useFXAA, 10); mixFlag(useHiZVisual, 11);
                 mixFlag(postOpaqueNeedsOwnDepth, 12); mixFlag(useDecals, 13); mixFlag(useSurfaceNormalPrepass, 14);
+                mixFlag(wantVisBufferGBuffer, 15);
                 sig ^= static_cast<uint64_t>(sceneTargetFormat) << 24;
                 sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
                 sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;
@@ -1033,6 +1079,11 @@ namespace Kite {
 
                 if (resOpaqueColor != kInvalidTRes) m_OpaqueSceneColor = m_TransientScope.GetTexture(resOpaqueColor);
                 if (resOpaqueDepth != kInvalidTRes) m_OpaqueSceneDepth = m_TransientScope.GetTexture(resOpaqueDepth);
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    if (resVisGBuffers[gi] != kInvalidTRes) {
+                        visGBufferTex[gi] = m_TransientScope.GetTexture(resVisGBuffers[gi]);
+                    }
+                }
                 if (resStage1GeomNormal != kInvalidTRes) stage1GeomNormalTex = m_TransientScope.GetTexture(resStage1GeomNormal);
                 if (resStage1LayerMask != kInvalidTRes) stage1LayerMaskTex = m_TransientScope.GetTexture(resStage1LayerMask);
                 if (resDBufferBaseColor != kInvalidTRes) decalDBufferBaseColorTex = m_TransientScope.GetTexture(resDBufferBaseColor);
@@ -1921,6 +1972,21 @@ namespace Kite {
             visBinding.DecalDBufferRoughMetalTex = useDecals ? decalDBufferRoughMetalTex : nullptr;
             visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
+            visBinding.TimeParams = { 0.0f, 0.0f, view.DeltaTime, 0.0f };
+            if (visGBufferTex[0] && visGBufferTex[1] && visGBufferTex[2] && visGBufferTex[3]) {
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    visBinding.GBuffer[gi] = visGBufferTex[gi];
+                    visBinding.GBufferRes[gi] = graph.Import("VisGBuffer_" + std::to_string(gi), visGBufferTex[gi]->GetNative());
+                }
+            } else {
+                if (!m_VisibilityBufferScenePass->EnsureFallbackGBuffer(*viewVis)) {
+                    return false;
+                }
+                for (size_t gi = 0u; gi < 4u; ++gi) {
+                    visBinding.GBuffer[gi] = &viewVis->FallbackGBuffer[gi];
+                    visBinding.GBufferRes[gi] = graph.Import("VisGBuffer_" + std::to_string(gi), viewVis->FallbackGBuffer[gi].GetNative());
+                }
+            }
         }
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->SetFrameInputs(visBinding);

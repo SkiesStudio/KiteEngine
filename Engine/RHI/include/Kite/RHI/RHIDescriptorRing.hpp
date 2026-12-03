@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <cstdint>
@@ -32,25 +33,25 @@ namespace Kite::RHI {
         RHIDescriptorRing(RHIDescriptorRing&&) noexcept = default;
         RHIDescriptorRing& operator=(RHIDescriptorRing&&) noexcept = default;
 
-        bool Init(const RHIDescriptorRingDesc& desc, PrepareSlotFn prepareSlot = {});
-        void Shutdown();
+        KITE_API bool Init(const RHIDescriptorRingDesc& desc, PrepareSlotFn prepareSlot = {});
+        KITE_API void Shutdown();
 
-        bool IsValid() const;
-        bool EnsureIdleSlot(bool advanceEvenIfCurrentIdle = true);
-        bool EnsureActiveCapacity(uint32_t minSets, uint32_t minTextures);
+        KITE_API bool IsValid() const;
+        KITE_API bool EnsureIdleSlot(bool advanceEvenIfCurrentIdle = true);
+        KITE_API bool EnsureActiveCapacity(uint32_t minSets, uint32_t minTextures);
 
-        RHIDescriptorPool* GetActivePool();
-        const RHIDescriptorPool* GetActivePool() const;
-        std::vector<nri::DescriptorSet*>& GetActiveSets();
-        const std::vector<nri::DescriptorSet*>& GetActiveSets() const;
-        nri::DescriptorSet* GetActiveSet(size_t index) const;
+        KITE_API RHIDescriptorPool* GetActivePool();
+        KITE_API const RHIDescriptorPool* GetActivePool() const;
+        KITE_API std::vector<nri::DescriptorSet*>& GetActiveSets();
+        KITE_API const std::vector<nri::DescriptorSet*>& GetActiveSets() const;
+        KITE_API nri::DescriptorSet* GetActiveSet(size_t index) const;
 
         size_t GetActiveSlotIndex() const { return m_ActiveSlot; }
         size_t GetSlotCount() const { return m_Slots.size(); }
-        RHICompletionToken GetSlotCompletion(size_t slotIndex) const;
+        KITE_API RHICompletionToken GetSlotCompletion(size_t slotIndex) const;
 
-        void StampActiveCompletion(RHICompletionToken token);
-        void StampAllActiveInUse(RHICompletionToken token);
+        KITE_API void StampActiveCompletion(RHICompletionToken token);
+        KITE_API void StampAllActiveInUse(RHICompletionToken token);
 
     private:
         struct Slot {

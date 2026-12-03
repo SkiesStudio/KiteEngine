@@ -9,6 +9,21 @@
 namespace Kite {
 
     inline constexpr RHI::RHITextureFormat kVisBufferFormat = RHI::RHITextureFormat::R32_UINT;
+    inline constexpr RHI::RHITextureFormat kVisGBuffer0Format = RHI::RHITextureFormat::RGBA8_UNORM;
+    inline constexpr RHI::RHITextureFormat kVisGBuffer1Format = RHI::RHITextureFormat::RGBA16_FLOAT;
+    inline constexpr RHI::RHITextureFormat kVisGBuffer2Format = RHI::RHITextureFormat::RGBA16_FLOAT;
+    inline constexpr RHI::RHITextureFormat kVisGBuffer3Format = RHI::RHITextureFormat::RGBA16_FLOAT;
+
+    enum class VisGBufferShadingModel : uint32_t {
+        EmptyOrForward      = 0u,
+        StandardPBR         = 1u,
+        ClearcoatAnisotropy = 2u,
+        Sheen               = 3u
+    };
+
+    inline constexpr uint32_t kVisGBufferFlagHasReflection    = 1u << 3;
+    inline constexpr uint32_t kVisGBufferFlagAnisoBitangentNeg = 1u << 4;
+
     inline constexpr uint32_t kVisBufferClearDrawID         = 0u;
     inline constexpr uint32_t kVisBufferMaxDrawRecords      = 65536u;
     inline constexpr uint32_t kVisMeshModeIndirectList      = 0x80000000u;
@@ -80,7 +95,7 @@ namespace Kite {
     };
     static_assert(sizeof(VisDrawRecord) == 32, "VisDrawRecord must be 32 bytes");
 
-    /// Byte-locked 192-byte compute resolve constants (`b0, space0` in `VisBufferResolve.hlsl`).
+    /// Byte-locked 320-byte compute resolve constants (`b0, space0` in `VisMaterialEvaluate.hlsl` / `VisDeferredLighting.hlsl`).
     struct alignas(16) VisResolveConstants {
         glm::mat4 ViewProjection{ 1.0f };
         glm::mat4 PrevViewProjection{ 1.0f };
@@ -88,8 +103,10 @@ namespace Kite {
         glm::vec4 CameraPosAndHDR{ 0.0f, 0.0f, 0.0f, 1.0f };
         glm::vec4 ViewportParams{ 1.0f, 1.0f, 1.0f, 1.0f }; // width, height, 1/width, 1/height
         glm::uvec4 ConfigParams{ 0u, 0u, 0u, 1u };          // drawRecordCount, flags, frameSeed, routeTag
+        glm::mat4 InvViewProjection{ 1.0f };
+        glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };     // x=time, y=prevTime, z=deltaTime, w=0
     };
-    static_assert(sizeof(VisResolveConstants) == 240, "VisResolveConstants must be 240 bytes");
+    static_assert(sizeof(VisResolveConstants) == 320, "VisResolveConstants must be 320 bytes");
 
     inline glm::uvec2 EncodeVisBufferID(uint32_t drawRecordIndex, uint32_t primitiveID) {
         return { drawRecordIndex + 1u, primitiveID };

@@ -344,7 +344,33 @@ namespace Kite::Passes {
         res.HasPrevViewProj = false;
         res.ActiveRouteEpoch = 0u;
         res.HiZTargetGeneration = 1ull;
+        for (auto& gbuf : res.FallbackGBuffer) {
+            gbuf.Shutdown();
+        }
         return &res;
+    }
+
+    bool VisibilityBufferScenePass::EnsureFallbackGBuffer(ViewVisibilityResources& res) {
+        if (res.Width == 0u || res.Height == 0u) return false;
+        const std::array<RHI::RHITextureFormat, 4> fmts = {
+            kVisGBuffer0Format, kVisGBuffer1Format, kVisGBuffer2Format, kVisGBuffer3Format
+        };
+        for (size_t i = 0u; i < 4u; ++i) {
+            auto& tex = res.FallbackGBuffer[i];
+            if (tex.IsValid() && tex.GetWidth() == res.Width && tex.GetHeight() == res.Height &&
+                tex.GetFormat() == fmts[i] && tex.GetHandle().Epoch == res.DeviceEpoch) {
+                continue;
+            }
+            tex.Shutdown();
+            auto desc = RHITextureDesc::StorageTexture2D(
+                res.Width, res.Height, fmts[i],
+                "SceneVisGBufferFallback" + std::to_string(i));
+            desc.Usage = RHITextureUsage::Storage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+            if (!tex.Init(desc)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void VisibilityBufferScenePass::ResetViewHistory(uint64_t viewKey) {
@@ -438,6 +464,8 @@ namespace Kite::Passes {
             m_FrameSeed++,
             routeTag
         };
+        in.ResolveConstants.InvViewProjection = glm::inverse(b.ViewProjectionZO);
+        in.ResolveConstants.TimeParams = b.TimeParams;
         in.VisBuffer = &viewRes.VisBuffer;
         in.SceneDepth = b.DepthTextureWrapper;
         in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
@@ -445,6 +473,7 @@ namespace Kite::Passes {
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_HasEligibleDraws ? m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;
+        in.GBuffer = b.GBuffer;
         in.OutReceiverNormal = &viewRes.ReceiverNormal;
         in.OutReceiverMaterial = &viewRes.ReceiverMaterial;
         in.OutReceiverMotionValidity = &viewRes.ReceiverMotionValidity;
@@ -623,10 +652,13 @@ namespace Kite::Passes {
 
         for (auto& item : fs.DrawList.OpaqueQueue) {
             const bool itemIsSSS = fs.UseSSS && item.Surface.SubsurfaceEnabled && item.Surface.SubsurfaceRadius > 0.0f;
+            const bool itemDualCoatAndSheen =
+                ((item.Surface.ClearcoatStrength > 0.001f) || (std::abs(item.Surface.AnisotropyStrength) > 0.001f)) &&
+                item.Surface.SheenEnabled;
             const auto elig = ClassifyMaterialVisibilityEligibility(
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
                 item.UseCustomShader, item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph, false, itemIsSSS);
-            if (elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque) {
+            if (elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque || itemDualCoatAndSheen) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;
                 } else {
@@ -1507,6 +1539,7 @@ namespace Kite::Passes {
             { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
             { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
         };
+        bool addedFallbackFloat = false;
         if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
             b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
             b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
@@ -1514,6 +1547,13 @@ namespace Kite::Passes {
             uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
         } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
             const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+            addedFallbackFloat = true;
+        }
+        if (b.GBufferRes[2] != UINT32_MAX) {
+            uses.push_back({ b.GBufferRes[2], RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        } else if (!addedFallbackFloat && m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackGBuf2UAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
             uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
         }
         graph.AddPass(GetName(), std::move(uses));
@@ -1618,6 +1658,7 @@ namespace Kite::Passes {
         if (b.DecalCorrespondenceHashRes != UINT32_MAX) {
             uses.push_back({ b.DecalCorrespondenceHashRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
         }
+        bool addedFallbackFloat = false;
         if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
             b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
             b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
@@ -1625,6 +1666,13 @@ namespace Kite::Passes {
             uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
         } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
             const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+            addedFallbackFloat = true;
+        }
+        if (b.GBufferRes[2] != UINT32_MAX) {
+            uses.push_back({ b.GBufferRes[2], RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        } else if (!addedFallbackFloat && m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackGBuf2UAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
             uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
         }
         graph.AddPass(GetName(), std::move(uses));

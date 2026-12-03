@@ -107,7 +107,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
   - **Acceptance:** `KiteMeshShaderVisibilityTests` verifies exact pixel/ID parity against the indexed visibility reference with `VertexTransforms <= UniqueClusterVertices`, zero 7-bit overflow on discrete LOD fallback, and `50%` smaller HW VisBuffer render target.
 
 ### Phase 55.1 — Two-Stage Deferred VisResolve & Full Material Coverage (`Wave 1`)
-- [ ] **M26-B1.1a (`C26-04`) — Transient Extended GBuffer & `VisMaterialEvaluate` Pass:**
+- [x] **M26-B1.1a (`C26-04`) — Transient Extended GBuffer & `VisMaterialEvaluate` Pass:**
   - Migrate extended `GBuffer0..3` allocation/aliasing into `RenderTransientGraph` and implement `VisMaterialEvaluate.hlsl` (analytic barycentrics + texture `SampleGrad` + landed M28 `KiteApplyDecalDBuffer` `space4 t13..t15` -> `GBuffer0..3` preserving Clearcoat/Anisotropy/Sheen; materials authoring both Clearcoat and Sheen fall back cleanly to `ForwardOpaquePass`) while keeping legacy `VisBufferResolve.hlsl` active until Stage 2 cutover.
   - Preserve `ReceiverNormal`, `ReceiverMaterial`, `ReceiverMotionValidity`, and `CorrespondenceID` outputs identically for TAA/SSR/M16 contracts.
   - **Acceptance:** Shader prewarm compiles cleanly across D3D12 & Vulkan, and GBuffer outputs verify exact attribute, derivative, and decal parity against reference evaluation.

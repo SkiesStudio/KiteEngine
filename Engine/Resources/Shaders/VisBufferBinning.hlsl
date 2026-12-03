@@ -30,6 +30,10 @@ RWStructuredBuffer<uint>           g_OutBinTelemetry          : register(u7, spa
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
 #endif
+RWTexture2D<float4>                out_GBuffer2               : register(u8, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4>                out_ReflectionEnvironment  : register(u11, space2);
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -146,6 +150,7 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
                 out_ReflectionEnvironment[px] = float4(0.0, 0.0, 0.0, -1.0);
                 out_ReflectionResponse[px] = float4(0.0, 0.0, 0.0, 1.0);
             }
+            out_GBuffer2[px] = float4(0.0, 0.0, 0.0, 0.0);
         }
         if (gtid.x == 0u && gtid.y == 0u) {
             InterlockedAdd(g_OutBinTelemetry[7], 1u); // EmptySkyTiles
