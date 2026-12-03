@@ -585,13 +585,14 @@ namespace Kite {
                 return result;
             }
 
-            // VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families & Two-Stage Material Evaluate) loaded raw via RHIShaderLibrary
-            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visResolveLoaded, visMatEvalLoaded;
+            // VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families & Two-Stage Resolve) loaded raw via RHIShaderLibrary
+            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visResolveLoaded, visMatEvalLoaded, visDeferredLightLoaded;
             std::string visLoadErr;
             const bool hasVisRaster = shaderLibrary.LoadShader("VisBufferRaster.hlsl", visRasterLoaded, &visLoadErr);
             const bool hasVisMesh = shaderLibrary.LoadShader("VisBufferMeshShader.hlsl", visMeshLoaded, &visLoadErr);
             const bool hasVisResolve = shaderLibrary.LoadShader("VisBufferResolve.hlsl", visResolveLoaded, &visLoadErr);
             const bool hasVisMatEval = shaderLibrary.LoadShader("VisMaterialEvaluate.hlsl", visMatEvalLoaded, &visLoadErr);
+            const bool hasVisDeferredLight = shaderLibrary.LoadShader("VisDeferredLighting.hlsl", visDeferredLightLoaded, &visLoadErr);
 
             auto prewarmVisEntries = [&](RHI::RHIShaderFormat fmt,
                                          const RHI::LoadedShaderSource& loaded,
@@ -678,6 +679,14 @@ namespace Kite {
                             }
                         }
                         if (!prewarmVisEntries(fmt, visMatEvalLoaded, "VisMaterialEvaluate.hlsl", meEntries, "VisMaterialEvaluate")) {
+                            return result;
+                        }
+                    }
+                    if (hasVisDeferredLight && v.CubeCap == variants.front().CubeCap && std::string_view(v.WaveFast) == "1") {
+                        const std::vector<EngineShaderEntrySpec> dlEntries = {
+                            { "CSMain", RHI::RHIShaderStage::Compute, {} }
+                        };
+                        if (!prewarmVisEntries(fmt, visDeferredLightLoaded, "VisDeferredLighting.hlsl", dlEntries, "VisDeferredLighting")) {
                             return result;
                         }
                     }

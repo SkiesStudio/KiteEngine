@@ -53,6 +53,8 @@ namespace Kite::Passes {
           m_Stage1ExtractStage(*this),
           m_BinClassifyStage(*this),
           m_ResolveStage(*this),
+          m_MaterialEvaluateStage(*this),
+          m_DeferredLightingStage(*this),
           m_CompositeStage(*this) {}
 
     VisibilityBufferScenePass::~VisibilityBufferScenePass() {
@@ -1579,11 +1581,17 @@ namespace Kite::Passes {
         if (!m_Owner->m_Pass.PrepareBinnedResolve(m_Owner->m_PreparedResolveInputs, 0u, 0u, kDefaultBinModeFlags)) {
             return RenderPassResult::Failed("VisBinClassify: PrepareBinnedResolve failed: " + m_Owner->m_Pass.GetBinnedDiagnostic());
         }
-        if (!m_Owner->m_Pass.DeclareBinnedResolveReads(*context.Graph, GetName(), "VisBufferResolve", m_Owner->m_PreparedResolveInputs)) {
-            return RenderPassResult::Failed("VisBinClassify: DeclareBinnedResolveReads failed");
-        }
-        if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, "VisBufferResolve", fs.UseClusteredLighting)) {
-            return RenderPassResult::Failed("VisBinClassify: DeclareConsumerReads on ClusterLightCuller failed");
+        if (m_Owner->m_Pass.IsTwoStageResolveAvailable()) {
+            if (!m_Owner->m_Pass.DeclareBinClassifyReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
+                return RenderPassResult::Failed("VisBinClassify: DeclareBinClassifyReads failed");
+            }
+        } else {
+            if (!m_Owner->m_Pass.DeclareBinnedResolveReads(*context.Graph, GetName(), "VisBufferResolve", m_Owner->m_PreparedResolveInputs)) {
+                return RenderPassResult::Failed("VisBinClassify: DeclareBinnedResolveReads failed");
+            }
+            if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, "VisBufferResolve", fs.UseClusteredLighting)) {
+                return RenderPassResult::Failed("VisBinClassify: DeclareConsumerReads on ClusterLightCuller failed");
+            }
         }
         m_Owner->m_BinnedResolveActive = true;
         return {};
@@ -1747,6 +1755,203 @@ namespace Kite::Passes {
     }
 
     void VisibilityBufferScenePass::ResolveStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // MaterialEvaluateStagePass ("VisMaterialEvaluate")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::MaterialEvaluateStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisMaterialEvaluate: disabled" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_Pass.IsTwoStageMaterialEvalAvailable() ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState ||
+            !m_Owner->m_Binding->DepthTextureWrapper || !m_Owner->m_Binding->GBuffer[0]) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: missing view resources, depth, or GBuffer targets");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::MaterialEvaluateStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
+        const auto& b = *m_Owner->m_Binding;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+        const bool preserveBin = m_Owner->m_Pass.HasBinnedResolvePipelines();
+        const auto recAccess = preserveBin ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
+
+        std::vector<RenderGraph::Use> uses = {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.SceneDepth, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.GBufferRes[0], RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.GBufferRes[1], RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.GBufferRes[2], RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.GBufferRes[3], RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.ReceiverNormal, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.ReceiverMaterial, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None }
+        };
+        if (viewRes.HasPrevCorrespondence) {
+            uses.push_back({ b.PrevCorrespondence, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
+        if (b.FrameState && b.FrameState->UseDecals &&
+            b.DecalDBufferBaseColorRes != UINT32_MAX &&
+            b.DecalDBufferNormalRes != UINT32_MAX &&
+            b.DecalDBufferRoughMetalRes != UINT32_MAX) {
+            uses.push_back({ b.DecalDBufferBaseColorRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            uses.push_back({ b.DecalDBufferNormalRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            uses.push_back({ b.DecalDBufferRoughMetalRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
+        if (b.DecalCorrespondenceHashRes != UINT32_MAX) {
+            uses.push_back({ b.DecalCorrespondenceHashRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
+        graph.AddPass(GetName(), std::move(uses));
+    }
+
+    RenderPassResult VisibilityBufferScenePass::MaterialEvaluateStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        if (!m_Owner->m_BinnedResolveActive) {
+            m_Owner->m_PreparedResolveInputs = m_Owner->BuildResolveInputs(*context.Camera);
+        }
+        if (!m_Owner->m_Pass.DeclareMaterialEvaluateReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: DeclareMaterialEvaluateReads failed");
+        }
+        if (m_Owner->m_BinnedResolveActive &&
+            !m_Owner->m_Pass.DeclareBinnedIndirectBufferReads(*context.Graph, GetName())) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: DeclareBinnedIndirectBufferReads failed");
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::MaterialEvaluateStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisMaterialEvaluate: BeginPass failed");
+        }
+        auto& b = *m_Owner->m_Binding;
+        auto& viewRes = *m_Owner->m_ActiveViewRes;
+
+        if (m_Owner->m_BinnedResolveActive) {
+            if (!m_Owner->m_Pass.RecordBinnedMaterialEvaluate(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
+                return RenderPassResult::Failed("VisMaterialEvaluate: RecordBinnedMaterialEvaluate failed: " + m_Owner->m_Pass.GetBinnedDiagnostic());
+            }
+            if (b.FrameState) {
+                b.FrameState->DispatchCount += kVisBinTotalDispatchSlots;
+            }
+            m_Owner->m_LastUsedBinnedResolve = true;
+        } else {
+            if (!m_Owner->m_Pass.RecordMaterialEvaluate(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
+                return RenderPassResult::Failed("VisMaterialEvaluate: RecordMaterialEvaluate failed: " + m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (b.FrameState) {
+                b.FrameState->DispatchCount += 1u;
+            }
+            m_Owner->m_LastUsedBinnedResolve = false;
+        }
+
+        const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
+        m_Owner->m_LastVisBufferTex = &viewRes.VisBuffer;
+        m_Owner->m_LastRecNormalTex = &viewRes.ReceiverNormal;
+        m_Owner->m_LastRecMatTex = &viewRes.ReceiverMaterial;
+        m_Owner->m_LastRecMotionTex = &viewRes.ReceiverMotionValidity;
+        m_Owner->m_LastCorrTex = &viewRes.Correspondence[currSlot];
+
+        viewRes.PrevViewProj = b.ViewProjectionZO;
+        viewRes.HasPrevViewProj = true;
+        viewRes.HasPrevCorrespondence = true;
+        viewRes.CorrespondenceSlot = currSlot ^ 1u;
+        viewRes.ActiveRouteEpoch += 1u;
+        if (m_Owner->m_DeclaredCullMask != 0u && m_Owner->m_HasEligibleDraws) {
+            viewRes.OcclusionHiZ.PromoteCurrentToHistory(b.ViewProjectionZO, b.ViewKey, viewRes.HiZTargetGeneration);
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::MaterialEvaluateStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // DeferredLightingStagePass ("VisDeferredLighting")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::DeferredLightingStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisDeferredLighting: disabled" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_Pass.IsTwoStageResolveAvailable() ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState ||
+            !m_Owner->m_Binding->DepthTextureWrapper || !m_Owner->m_Binding->GBuffer[0]) {
+            return RenderPassResult::Failed("VisDeferredLighting: missing view resources, depth, or GBuffer targets");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DeferredLightingStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
+        const auto& b = *m_Owner->m_Binding;
+        const bool preserveBin = m_Owner->m_Pass.HasBinnedResolvePipelines();
+        const auto hdrAccess = (b.ResolveInPlace || preserveBin) ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
+        const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
+        std::vector<RenderGraph::Use> uses = {
+            { b.GBufferRes[0], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.GBufferRes[1], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.GBufferRes[2], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.GBufferRes[3], RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.SceneDepth, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { hdrRes, RHIResourceLayout::ShaderResourceStorage, hdrAccess, RenderGraph::Load::None }
+        };
+        if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
+            b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
+            b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
+            uses.push_back({ b.ReflectionEnvironment, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+            uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        }
+        graph.AddPass(GetName(), std::move(uses));
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DeferredLightingStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisDeferredLighting: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        auto& fs = *m_Owner->m_Binding->FrameState;
+        if (!m_Owner->m_Pass.DeclareDeferredLightingReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisDeferredLighting: DeclareDeferredLightingReads failed");
+        }
+        if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, GetName(), fs.UseClusteredLighting)) {
+            return RenderPassResult::Failed("VisDeferredLighting: DeclareConsumerReads on ClusterLightCuller failed");
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DeferredLightingStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisDeferredLighting: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisDeferredLighting: BeginPass failed");
+        }
+        if (!m_Owner->m_Pass.RecordDeferredLighting(*context.Commands, m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisDeferredLighting: RecordDeferredLighting failed: " + m_Owner->m_Pass.GetDiagnostic());
+        }
+        if (m_Owner->m_Binding->FrameState) {
+            m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DeferredLightingStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.Reset();
     }
 

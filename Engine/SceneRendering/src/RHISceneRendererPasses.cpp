@@ -806,10 +806,15 @@ namespace Kite {
             }
 
             if (wantVisBufferGBuffer && resVisGBuffers[0] != kInvalidTRes) {
-                std::vector<TGraph::Use> matUses;
-                for (size_t gi = 0u; gi < 4u; ++gi) {
-                    matUses.push_back({ resVisGBuffers[gi], TUsage::Storage, TAccess::Write, TLoad::None });
-                }
+                addSeqPass("VisBinClassify", {
+                    { resVisGBuffers[2], TUsage::Storage, TAccess::Write, TLoad::None }
+                });
+                std::vector<TGraph::Use> matUses = {
+                    { resVisGBuffers[0], TUsage::Storage, TAccess::Write, TLoad::None },
+                    { resVisGBuffers[1], TUsage::Storage, TAccess::Write, TLoad::None },
+                    { resVisGBuffers[2], TUsage::Storage, TAccess::ReadWrite, TLoad::None },
+                    { resVisGBuffers[3], TUsage::Storage, TAccess::Write, TLoad::None }
+                };
                 if (useDecals && resDBufferBaseColor != kInvalidTRes && resDBufferNormal != kInvalidTRes &&
                     resDBufferRoughMetal != kInvalidTRes) {
                     matUses.push_back({ resDBufferBaseColor, TUsage::ShaderResource, TAccess::Read });
@@ -2373,7 +2378,12 @@ namespace Kite {
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->BinClassifyStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->ResolveStage());
+            if (m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
+                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->MaterialEvaluateStage());
+                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DeferredLightingStage());
+            } else {
+                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->ResolveStage());
+            }
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->CompositeStage());
         }
         if (!useSurfaceNormalPrepass) {

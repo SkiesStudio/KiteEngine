@@ -137,12 +137,14 @@ namespace Kite {
         const RootSignatureValidationResult& GetMeshRasterLayoutValidation() const { return m_MeshRasterValidation; }
         const RootSignatureValidationResult& GetResolveLayoutValidation() const { return m_ResolveValidation; }
         const RootSignatureValidationResult& GetMatEvalLayoutValidation() const { return m_MatEvalValidation; }
+        const RootSignatureValidationResult& GetDeferredLightLayoutValidation() const { return m_DeferredLightValidation; }
         const RootSignatureValidationResult& GetBinningLayoutValidation() const { return m_BinningValidation; }
         bool HasMeshShaderPipeline() const { return m_MeshRasterAvailable; }
         const std::string& GetMeshShaderDiagnostic() const { return m_MeshRasterDiagnostic; }
         bool HasBinnedResolvePipelines() const { return m_BinningAvailable; }
         const std::string& GetBinnedDiagnostic() const { return m_BinningDiagnostic; }
         KITE_API bool IsTwoStageMaterialEvalAvailable() const;
+        KITE_API bool IsTwoStageResolveAvailable() const;
         KITE_API uint32_t GetSpecializedFamilyPipelineCount() const;
         KITE_API bool EnsureBinnedResolveInitialized();
         const RHI::RHITexture& GetFallbackFloatUAVTexture() const { return m_FallbackFloatUAV; }
@@ -307,6 +309,24 @@ namespace Kite {
                                                    const VisResolveDispatchInputs& inputs,
                                                    RHI::RHIBindlessRegistry& bindless);
 
+        bool DeclareDeferredLightingReads(RenderGraph& graph,
+                                          std::string_view passName,
+                                          const VisResolveDispatchInputs& inputs,
+                                          const RHI::RHIBuffer* clusterHeaderBuf = nullptr,
+                                          const RHI::RHIBuffer* clusterGridBuf = nullptr,
+                                          const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
+                                          const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
+
+        KITE_API bool RecordDeferredLighting(RHI::RHICommandBuffer& commands,
+                                             const VisResolveDispatchInputs& inputs);
+
+        bool DeclareBinClassifyReads(RenderGraph& graph,
+                                     std::string_view classifyPassName,
+                                     const VisResolveDispatchInputs& inputs) const;
+
+        bool DeclareBinnedIndirectBufferReads(RenderGraph& graph,
+                                              std::string_view passName) const;
+
         bool IsStage1ExtractAvailable() const { return m_Stage1ExtractPSO != nullptr && m_Stage1ExtractLayout.IsValid(); }
         bool DeclareStage1ExtractReads(RenderGraph& graph,
                                        std::string_view passName,
@@ -369,6 +389,7 @@ namespace Kite {
             RHI::RHIBuffer MeshClustersBuffer;
             RHI::RHIBuffer RasterCameraCB;
             RHI::RHIBuffer ResolveCB;
+            RHI::RHIBuffer DeferredLightCB;
             RHI::RHIBuffer WaveTelemetryBuffer;
             RHI::RHIBuffer BinCB;
             RHI::RHIBuffer BinArgsBuffer;
@@ -386,6 +407,10 @@ namespace Kite {
             nri::DescriptorSet* ResolveSpace8Set = nullptr;
             nri::DescriptorSet* ResolveSpace9Set = nullptr;
             nri::DescriptorSet* MatEvalSpace2Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace2Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace3Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace4Set = nullptr;
+            nri::DescriptorSet* DeferredLightSpace5Set = nullptr;
             nri::DescriptorSet* WaveClearSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace8Set = nullptr;
@@ -450,12 +475,14 @@ namespace Kite {
         RootSignatureValidationResult m_MeshRasterValidation{};
         RootSignatureValidationResult m_ResolveValidation{};
         RootSignatureValidationResult m_MatEvalValidation{};
+        RootSignatureValidationResult m_DeferredLightValidation{};
         RootSignatureValidationResult m_BinningValidation{};
 
         RHI::RHIPipelineLayout m_RasterLayout;
         RHI::RHIPipelineLayout m_MeshRasterLayout;
         RHI::RHIPipelineLayout m_ResolveLayout;
         RHI::RHIPipelineLayout m_MatEvalLayout;
+        RHI::RHIPipelineLayout m_DeferredLightLayout;
         RHI::RHIPipelineLayout m_BinningLayout;
         RHI::RHIPipelineLayout m_WaveClearLayout;
         RHI::RHIPipelineLayout m_Stage1ExtractLayout;
@@ -467,6 +494,7 @@ namespace Kite {
         RHI::RHIShaderBytecode m_MeshRasterPS;
         RHI::RHIShaderBytecode m_ResolveCS;
         RHI::RHIShaderBytecode m_MatEvalCS;
+        RHI::RHIShaderBytecode m_DeferredLightCS;
         RHI::RHIShaderBytecode m_Stage1ExtractCS;
         RHI::RHIShaderBytecode m_WaveClearCS;
         RHI::RHIShaderBytecode m_BinClearCS;
@@ -476,6 +504,7 @@ namespace Kite {
         std::array<RHI::RHIShaderBytecode, kVisBinFamilyCount> m_BinnedMatEvalCS{};
         nri::Pipeline* m_ResolvePSO = nullptr;
         nri::Pipeline* m_MatEvalPSO = nullptr;
+        nri::Pipeline* m_DeferredLightPSO = nullptr;
         nri::Pipeline* m_Stage1ExtractPSO = nullptr;
         nri::Pipeline* m_WaveClearPSO = nullptr;
         nri::Pipeline* m_BinClearPSO = nullptr;

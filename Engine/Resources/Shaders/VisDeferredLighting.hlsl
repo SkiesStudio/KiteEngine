@@ -1,0 +1,253 @@
+#define KITE_FORWARD_LOCAL_SHADOWS 1
+#define KITE_FORWARD_ENVIRONMENT_IBL 1
+#define KITE_LOCAL_SHADOW_DEPTH_REGISTER t9, space2
+#define KITE_FROXEL_CONSTANTS_REGISTER b7
+#define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
+#define KITE_DDGI_CBUFFER_REGISTER b8
+
+#include "VisBufferBinningCommon.hlsli"
+#include "VisGBufferCommon.hlsli"
+#include "Occlusion.hlsli"
+#include "FroxelFogCommon.hlsli"
+#include "ClusteredLightingCommon.hlsli"
+
+// =============================================================================
+// space0: Root CBVs (16 DWORDs total) + Static Root Samplers (0 DWORDs)
+// =============================================================================
+cbuffer VisResolveConstantsBuffer : register(b0, space0) {
+    float4x4 u_ResolveViewProjection;
+    float4x4 u_ResolvePrevViewProjection;
+    float4x4 u_ResolveProjection;
+    float4   u_ResolveCameraPosAndHDR;
+    float4   u_ResolveViewportParams; // x=width, y=height, z=1/width, w=1/height
+    uint4    u_ResolveConfigParams;   // x=drawRecordCount, y=flags, z=frameSeed, w=routeTag
+    float4x4 u_ResolveInvViewProjection;
+    float4   u_ResolveTimeParams;     // x=time, y=prevTime, z=deltaTime, w=0
+};
+
+cbuffer SceneConstants : register(b1, space0) {
+    float4x4 u_ViewProjection;
+    float4x4 u_View;
+    float4x4 u_Projection;
+    float4   u_CameraPosition;
+    float4   u_AmbientLight;
+    float4   u_SunDirection;
+    float4   u_SunColor;
+};
+
+struct DirectionalSunLight {
+    float4 DirectionAndIlluminance;
+    float4 ColorAndAmbient;
+    float4 AmbientColor;
+    float4 ShadowParams;
+};
+
+struct PointLightData {
+    float4 PositionAndRadius;
+    float4 ColorAndIntensity;
+    float4 Params;
+    float4 Reserved;
+};
+
+struct SpotLightData {
+    float4 PositionAndRange;
+    float4 DirectionAndIntensity;
+    float4 ColorAndInnerAngle;
+    float4 AngleParams;
+};
+
+struct RectLightData {
+    float4 PositionAndWidth;
+    float4 DirectionAndHeight;
+    float4 UpAndRange;
+    float4 ColorAndIntensity;
+};
+
+cbuffer MultiLightBuffer : register(b2, space0) {
+    DirectionalSunLight u_SunLight;
+    uint4               u_LightCounts;
+    float4              u_CameraPosExposure;
+    float4              u_LightReserved[2];
+    PointLightData      u_PointLights[16];
+    SpotLightData       u_SpotLights[16];
+    RectLightData       u_RectLights[2];
+};
+
+cbuffer CascadeReceiver : register(b4, space0) {
+    float4x4 u_CascadeMatrices[4];
+    float4   u_CascadeSplits;
+    float4   u_CascadeAtlas;
+    float4   u_CascadeBias;
+};
+
+SamplerState           u_Sampler            : register(s0, space0);
+SamplerState           u_EnvironmentSampler : register(s1, space0);
+SamplerComparisonState u_ShadowSampler      : register(s2, space0);
+SamplerState           u_LinearClampSampler : register(s3, space0);
+
+// =============================================================================
+// space2: Linear HDR Output (u0, u11..u12), Transient GBuffer SRVs (t0..t3),
+//         SceneDepth (t4), and Shared IBL/Shadow SRVs (t5..t9)
+// =============================================================================
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_HDRColor               : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReflectionEnvironment  : register(u11, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReflectionResponse     : register(u12, space2);
+
+Texture2D<float4> g_GBuffer0      : register(t0, space2);
+Texture2D<float4> g_GBuffer1      : register(t1, space2);
+Texture2D<float4> g_GBuffer2      : register(t2, space2);
+Texture2D<float4> g_GBuffer3      : register(t3, space2);
+Texture2D<float>  g_SceneDepth    : register(t4, space2);
+TextureCube       u_IrradianceMap : register(t5, space2);
+TextureCube       u_PrefilterMap  : register(t6, space2);
+Texture2D         u_BRDFLUT       : register(t7, space2);
+Texture2D<float>  u_CascadeDepth  : register(t8, space2);
+#include "LocalShadows.hlsli"
+
+// =============================================================================
+// space4 & space5: Secondary GI, Probes, LTC, DDGI & Volumetric Froxel Fog
+// =============================================================================
+TextureCube u_ReflectionProbeCube0 : register(t2, space4);
+TextureCube u_ReflectionProbeCube1 : register(t3, space4);
+TextureCube u_ReflectionProbeCube2 : register(t4, space4);
+TextureCube u_ReflectionProbeCube3 : register(t5, space4);
+Texture2D<float4> u_ReflectionProbeOct0 : register(t9, space4);
+Texture2D<float4> u_ReflectionProbeOct1 : register(t10, space4);
+Texture2D<float4> u_ReflectionProbeOct2 : register(t11, space4);
+Texture2D<float4> u_ReflectionProbeOct3 : register(t12, space4);
+#include "ReflectionProbeCommon.hlsli"
+
+Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
+Texture2D<float4> u_DDGIDistance   : register(t8, space4);
+#include "DDGICommon.hlsli"
+
+Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
+Texture3D<float4> u_FroxelMedia      : register(t1, space5);
+
+#include "PBRCommon.hlsli"
+#define KITE_FOG_SAMPLER u_LinearClampSampler
+#include "SurfaceLightingCommon.hlsli"
+
+#define KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK        1u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS 16u
+
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
+void CSMain(uint3 dtid : SV_DispatchThreadID) {
+    uint width = uint(u_ResolveViewportParams.x);
+    uint height = uint(u_ResolveViewportParams.y);
+    if (dtid.x >= width || dtid.y >= height) {
+        return;
+    }
+
+    int2 px = int2(dtid.xy);
+    bool depthOwnerCheck = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u;
+    bool writeScratchMask = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
+    bool writeReflection = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS) != 0u;
+
+    float4 gb2 = g_GBuffer2.Load(int3(px, 0));
+    uint shadingModelID = 0u;
+    uint gbFlags = 0u;
+    KiteUnpackGBufferShadingMeta(gb2.w, shadingModelID, gbFlags);
+
+    if (shadingModelID == KITE_VIS_SHADING_MODEL_EMPTY_OR_FORWARD) {
+        if (writeScratchMask) {
+            out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
+        } else if (!depthOwnerCheck) {
+            out_HDRColor[px] = float4(0.0, 0.0, 0.0, 1.0);
+        }
+        if (writeReflection && !depthOwnerCheck) {
+            out_ReflectionEnvironment[px] = float4(0.0, 0.0, 0.0, -1.0);
+            out_ReflectionResponse[px] = float4(0.0, 0.0, 0.0, 1.0);
+        }
+        return;
+    }
+
+    float4 gb0 = g_GBuffer0.Load(int3(px, 0));
+    float4 gb1 = g_GBuffer1.Load(int3(px, 0));
+    float depthZO = g_SceneDepth.Load(int3(px, 0));
+
+    float2 pixelCenter = float2(dtid.xy) + 0.5;
+    float2 ndc = float2(
+        (pixelCenter.x * u_ResolveViewportParams.z) * 2.0 - 1.0,
+        1.0 - (pixelCenter.y * u_ResolveViewportParams.w) * 2.0);
+    float4 worldH = mul(u_ResolveInvViewProjection, float4(ndc, depthZO, 1.0));
+    float3 worldPos = worldH.xyz / ((abs(worldH.w) > 1e-7) ? worldH.w : 1.0);
+
+    float3 N = KiteOctDecodeNormal(gb1.rg);
+    float roughness = clamp(gb1.b, 0.04, 1.0);
+    float metallic = saturate(gb1.a);
+    float ao = saturate(gb0.a);
+    float3 albedo = saturate(gb0.rgb);
+    float3 emissive = gb2.rgb;
+
+    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+    float3 V = normalize(camPos - worldPos);
+
+    float3 tangent;
+    float3 bitangent;
+    MaterialSurface surface = (MaterialSurface)0;
+    surface.SheenRoughness = -1.0;
+    surface.BaseColor = albedo;
+    surface.Metallic = metallic;
+    surface.Roughness = roughness;
+    surface.Normal = N;
+    surface.Emission = emissive;
+    surface.AO = ao;
+
+    if (shadingModelID == KITE_VIS_SHADING_MODEL_CLEARCOAT_ANISO) {
+        float4 gb3 = g_GBuffer3.Load(int3(px, 0));
+        bool negBitangent = (gbFlags & KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG) != 0u;
+        KiteDecodeAnisoTangentFrame(N, gb3.w, negBitangent, tangent, bitangent);
+        surface.Clearcoat = gb3.x;
+        surface.ClearcoatRoughness = clamp(gb3.y, 0.04, 1.0);
+        surface.Anisotropy = gb3.z;
+    } else {
+        KiteBuildCanonicalTangentFrame(N, tangent, bitangent);
+        if (shadingModelID == KITE_VIS_SHADING_MODEL_SHEEN) {
+            float4 gb3 = g_GBuffer3.Load(int3(px, 0));
+            surface.SheenColor = gb3.rgb;
+            surface.SheenRoughness = clamp(gb3.w, 0.04, 1.0);
+        }
+    }
+
+    float viewDepth = -mul(u_View, float4(worldPos, 1.0)).z;
+    KiteSurfaceLightingInput lightInput;
+    lightInput.WorldPos = worldPos;
+    lightInput.PositionCS = float4(pixelCenter, depthZO, 1.0);
+    lightInput.Normal = N;
+    lightInput.ViewDir = V;
+    lightInput.Tangent = tangent;
+    lightInput.Bitangent = bitangent;
+    lightInput.SpecularToggle = 1.0;
+    lightInput.EnvToggle = 1.0;
+    lightInput.ShadowDepth = viewDepth;
+    lightInput.FogViewDepth = viewDepth;
+    lightInput.Alpha = 1.0;
+    lightInput.SubsurfaceObjectKey = 0.0;
+    lightInput.IsOpaqueSurface = true;
+    lightInput.IsTransparent = false;
+    lightInput.IsAdditive = false;
+    lightInput.ApplyForwardFog = false;
+    lightInput.HasRefractionBackdrop = false;
+    lightInput.LegacyLuxThreshold = false;
+
+    ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
+    out_HDRColor[px] = writeScratchMask ? float4(eval.Color.rgb, 1.0) : eval.Color;
+    if (writeReflection) {
+        float packedReflRoughness = clamp(eval.Roughness, 0.04, 1.0);
+        out_ReflectionEnvironment[px] = float4(
+            clamp(eval.Environment, 0.0, 65000.0),
+            eval.ReflectionEnabled > 0.001 ? packedReflRoughness : -packedReflRoughness);
+        out_ReflectionResponse[px] = float4(clamp(eval.Response, 0.0, 65000.0), 1.0);
+    }
+}

@@ -245,6 +245,34 @@ namespace Kite::Passes {
             PassRecorder m_Recorder;
         };
 
+        class MaterialEvaluateStagePass final : public IRenderPass {
+        public:
+            explicit MaterialEvaluateStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisMaterialEvaluate"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class DeferredLightingStagePass final : public IRenderPass {
+        public:
+            explicit DeferredLightingStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisDeferredLighting"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class CompositeStagePass final : public IRenderPass {
         public:
             explicit CompositeStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
@@ -285,7 +313,10 @@ namespace Kite::Passes {
         Stage1ExtractStagePass& Stage1ExtractStage() { return m_Stage1ExtractStage; }
         BinClassifyStagePass& BinClassifyStage() { return m_BinClassifyStage; }
         ResolveStagePass& ResolveStage() { return m_ResolveStage; }
+        MaterialEvaluateStagePass& MaterialEvaluateStage() { return m_MaterialEvaluateStage; }
+        DeferredLightingStagePass& DeferredLightingStage() { return m_DeferredLightingStage; }
         CompositeStagePass& CompositeStage() { return m_CompositeStage; }
+        bool IsTwoStageResolveAvailable() const { return m_Pass.IsTwoStageResolveAvailable(); }
 
         void StampCompletion(RHI::RHICompletionToken token);
 
@@ -381,6 +412,8 @@ namespace Kite::Passes {
         Stage1ExtractStagePass m_Stage1ExtractStage;
         BinClassifyStagePass m_BinClassifyStage;
         ResolveStagePass m_ResolveStage;
+        MaterialEvaluateStagePass m_MaterialEvaluateStage;
+        DeferredLightingStagePass m_DeferredLightingStage;
         CompositeStagePass m_CompositeStage;
     };
 

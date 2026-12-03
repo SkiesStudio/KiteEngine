@@ -107,6 +107,45 @@ namespace {
         return glm::normalize(refT * std::cos(angle) + refB * std::sin(angle));
     }
 
+    Kite::RHI::RHIResourceLayout FromNRILayout(nri::Layout layout) {
+        using Kite::RHI::RHIResourceLayout;
+        switch (layout) {
+            case nri::Layout::COLOR_ATTACHMENT:                  return RHIResourceLayout::ColorAttachment;
+            case nri::Layout::DEPTH_STENCIL_ATTACHMENT:          return RHIResourceLayout::DepthStencilWrite;
+            case nri::Layout::DEPTH_STENCIL_READONLY:            return RHIResourceLayout::DepthStencilRead;
+            case nri::Layout::SHADER_RESOURCE:                   return RHIResourceLayout::ShaderResource;
+            case nri::Layout::SHADER_RESOURCE_STORAGE:           return RHIResourceLayout::ShaderResourceStorage;
+            case nri::Layout::COPY_SOURCE:                       return RHIResourceLayout::CopySource;
+            case nri::Layout::COPY_DESTINATION:                  return RHIResourceLayout::CopyDest;
+            case nri::Layout::RESOLVE_SOURCE:                    return RHIResourceLayout::ResolveSource;
+            case nri::Layout::RESOLVE_DESTINATION:               return RHIResourceLayout::ResolveDest;
+            case nri::Layout::PRESENT:                           return RHIResourceLayout::Present;
+            case nri::Layout::UNDEFINED:
+            default:                                             return RHIResourceLayout::Undefined;
+        }
+    }
+
+    double ComputeImagePSNR(const std::vector<uint32_t>& refRGBA,
+                            const std::vector<uint32_t>& testRGBA) {
+        if (refRGBA.empty() || refRGBA.size() != testRGBA.size()) {
+            return 0.0;
+        }
+        double sumSq = 0.0;
+        for (size_t i = 0u; i < refRGBA.size(); ++i) {
+            const glm::vec4 a = UnpackRGBA8Unorm(refRGBA[i]);
+            const glm::vec4 b = UnpackRGBA8Unorm(testRGBA[i]);
+            const double dr = static_cast<double>(a.r) - static_cast<double>(b.r);
+            const double dg = static_cast<double>(a.g) - static_cast<double>(b.g);
+            const double db = static_cast<double>(a.b) - static_cast<double>(b.b);
+            sumSq += dr * dr + dg * dg + db * db;
+        }
+        const double mse = sumSq / (3.0 * static_cast<double>(refRGBA.size()));
+        if (mse <= 1e-12) {
+            return 100.0;
+        }
+        return 10.0 * std::log10(1.0 / mse);
+    }
+
     bool TestTransientGBufferAliasing() {
         using namespace Kite;
         using namespace Kite::RHI;
@@ -281,14 +320,14 @@ namespace {
                 }
             } rGuard{ &device, &renderer };
 
-            // 1. Verify DXIL & SPIR-V compilation of VisMaterialEvaluate.hlsl
+            // 1. Verify DXIL & SPIR-V compilation of VisMaterialEvaluate.hlsl and VisDeferredLighting.hlsl
             {
+                auto& compiler = RHI::RHIShaderCompiler::Get();
                 RHI::LoadedShaderSource meLoaded;
                 std::string loadErr;
                 ok &= Check(RHI::RHIShaderLibrary::Get().LoadShader("VisMaterialEvaluate.hlsl", meLoaded, &loadErr),
                             "RHIShaderLibrary must load VisMaterialEvaluate.hlsl");
                 if (!meLoaded.Source.empty()) {
-                    auto& compiler = RHI::RHIShaderCompiler::Get();
                     for (auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
                         RHI::RHIShaderCompileDesc cd{};
                         cd.Source = meLoaded.Source;
@@ -310,6 +349,28 @@ namespace {
                                         : "VisMaterialEvaluate.hlsl must compile cleanly to SPIR-V");
                     }
                 }
+
+                RHI::LoadedShaderSource dlLoaded;
+                ok &= Check(RHI::RHIShaderLibrary::Get().LoadShader("VisDeferredLighting.hlsl", dlLoaded, &loadErr),
+                            "RHIShaderLibrary must load VisDeferredLighting.hlsl");
+                if (!dlLoaded.Source.empty()) {
+                    for (auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
+                        RHI::RHIShaderCompileDesc cd{};
+                        cd.Source = dlLoaded.Source;
+                        cd.SourcePath = dlLoaded.VirtualPath;
+                        cd.IncludeDirs = dlLoaded.IncludeDirs;
+                        cd.EntryPoint = "CSMain";
+                        cd.Stage = RHI::RHIShaderStage::Compute;
+                        cd.Format = fmt;
+                        cd.ShaderModel = "6_5";
+                        cd.HLSLVersion = "2021";
+                        const auto res = compiler.Compile(cd);
+                        ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                    fmt == RHI::RHIShaderFormat::DXIL
+                                        ? "VisDeferredLighting.hlsl must compile cleanly to DXIL"
+                                        : "VisDeferredLighting.hlsl must compile cleanly to SPIR-V");
+                    }
+                }
             }
 
             // 2. Direct VisMaterialEvaluate dispatch checking StandardPBR, Clearcoat/Anisotropy, Sheen & empty pixels
@@ -318,11 +379,14 @@ namespace {
                 VisibilityBufferPassDesc passDesc{};
                 passDesc.EnableMaterialBinning = true;
                 passDesc.DebugName = "M26B11aDirectPass";
-                ok &= Check(visPass.Init(passDesc) && visPass.IsTwoStageMaterialEvalAvailable(),
-                            "VisibilityBufferPass must initialize VisMaterialEvaluate layout and PSO");
+                ok &= Check(visPass.Init(passDesc) && visPass.IsTwoStageMaterialEvalAvailable() &&
+                            visPass.IsTwoStageResolveAvailable(),
+                            "VisibilityBufferPass must initialize two-stage VisMaterialEvaluate + VisDeferredLighting PSOs");
                 ok &= Check(visPass.GetMatEvalLayoutValidation().Valid &&
-                            visPass.GetMatEvalLayoutValidation().RootDwords < MaxD3D12RootSignatureDwords,
-                            "VisMaterialEvaluate layout must fit strictly below 64-DWORD D3D12 root ceiling");
+                            visPass.GetMatEvalLayoutValidation().RootDwords < MaxD3D12RootSignatureDwords &&
+                            visPass.GetDeferredLightLayoutValidation().Valid &&
+                            visPass.GetDeferredLightLayoutValidation().RootDwords < MaxD3D12RootSignatureDwords,
+                            "Two-stage resolve layouts must fit strictly below 64-DWORD D3D12 root ceiling");
                 if (!visPass.IsTwoStageMaterialEvalAvailable()) {
                     return false;
                 }
@@ -643,6 +707,159 @@ namespace {
                             "RenderWorldView with dual-lobe fallback material must succeed");
                 ok &= Check(stats.EligibleVisDrawCount == 0u && stats.FallbackForwardDrawCount >= 1u,
                             "Dual-lobe (Clearcoat + Sheen) material must fall back to ForwardOpaquePass");
+            }
+
+            // 4. End-to-End Two-Stage Deferred VisResolve vs CPUForward parity (PSNR >= 45 dB)
+            {
+                constexpr uint32_t kW = 256u;
+                constexpr uint32_t kH = 256u;
+                RHI::RHITexture col, dep;
+                auto colDesc = RHI::RHITextureDesc::RenderTarget2D(kW, kH, RHI::RHITextureFormat::RGBA8_UNORM, "M26B11bParityCol");
+                colDesc.Usage = RHI::RHITextureUsage::ColorAttachment | RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopySource;
+                if (!col.Init(colDesc) ||
+                    !dep.Init(RHI::RHITextureDesc::DepthStencil2D(kW, kH, RHI::RHITextureFormat::D32_FLOAT, "M26B11bParityDep"))) {
+                    return false;
+                }
+
+                auto cube = RHI::RHIMesh::CreateCube(0.9f);
+                if (!cube) return false;
+                auto cubeView = cube->CaptureView();
+
+                auto makeSolidMat = [&](const char* name, const glm::vec4& base, float rough, float metal,
+                                        float coat = 0.0f, float coatRough = 0.04f, float aniso = 0.0f,
+                                        bool sheen = false, const glm::vec3& sheenCol = {}, float sheenRough = 0.5f) {
+                    RHI::RHIMaterialDesc md{};
+                    md.Name = name;
+                    md.ShadingModel = RHI::RHIShadingModel::SolidColor;
+                    md.BaseColor = base;
+                    md.Roughness = rough;
+                    md.Metallic = metal;
+                    md.ClearcoatStrength = coat;
+                    md.ClearcoatRoughness = coatRough;
+                    md.AnisotropyStrength = aniso;
+                    md.SheenEnabled = sheen;
+                    md.SheenColor = sheenCol;
+                    md.SheenRoughness = sheenRough;
+                    return std::make_shared<RHI::RHIMaterial>(md);
+                };
+
+                RenderWorld world{};
+                {
+                    RenderDirectionalLight sun{};
+                    sun.Direction = glm::normalize(glm::vec3(0.35f, 0.7f, 0.6f));
+                    sun.Color = { 1.0f, 0.96f, 0.9f };
+                    sun.Intensity = 2.5f;
+                    sun.AmbientIntensity = 0.25f;
+                    sun.CastsShadows = false;
+                    world.DirectionalLight = sun;
+
+                    RenderPointLight pt{};
+                    pt.Position = { -0.8f, 0.9f, -0.5f };
+                    pt.Color = { 0.4f, 0.8f, 1.0f };
+                    pt.Intensity = 4.0f;
+                    pt.Radius = 8.0f;
+                    world.PointLights.push_back(pt);
+
+                    struct ObjSpec {
+                        uint32_t Id;
+                        glm::vec3 Pos;
+                        std::shared_ptr<RHI::RHIMaterial> Mat;
+                    };
+                    const ObjSpec specs[] = {
+                        { 201u, { -1.6f,  0.8f, -2.5f }, makeSolidMat("StdPBR",  { 0.8f, 0.25f, 0.2f, 1.0f }, 0.35f, 0.75f) },
+                        { 202u, {  0.0f,  0.8f, -2.5f }, makeSolidMat("Coat",    { 0.2f, 0.75f, 0.3f, 1.0f }, 0.35f, 0.10f, 0.8f, 0.12f) },
+                        { 203u, {  1.6f,  0.8f, -2.5f }, makeSolidMat("Aniso",   { 0.7f, 0.70f, 0.75f, 1.0f }, 0.25f, 0.90f, 0.0f, 0.04f, 0.75f) },
+                        { 204u, { -0.9f, -0.9f, -2.5f }, makeSolidMat("Sheen",   { 0.25f, 0.2f, 0.7f, 1.0f }, 0.80f, 0.00f, 0.0f, 0.04f, 0.0f, true, { 0.95f, 0.45f, 0.3f }, 0.35f) },
+                        { 205u, {  0.9f, -0.9f, -2.5f }, makeSolidMat("DualLobe",{ 0.75f, 0.6f, 0.2f, 1.0f }, 0.40f, 0.20f, 0.7f, 0.15f, 0.0f, true, { 0.90f, 0.25f, 0.25f }, 0.40f) }
+                    };
+                    for (const auto& s : specs) {
+                        RenderMeshInstance inst{};
+                        inst.EntityID = s.Id;
+                        inst.StableUUID = static_cast<UUID>(s.Id);
+                        inst.NativeMesh = cube;
+                        inst.NativeView = cubeView;
+                        inst.WorldTransform = glm::translate(glm::mat4(1.0f), s.Pos);
+                        inst.PrevWorldTransform = inst.WorldTransform;
+                        inst.Material.RHIMaterialAsset = s.Mat;
+                        inst.Material.AlbedoColor = s.Mat->GetDesc().BaseColor;
+                        inst.Material.Roughness = s.Mat->GetDesc().Roughness;
+                        inst.Material.Metallic = s.Mat->GetDesc().Metallic;
+                        inst.Material.PatternMode = 3;
+                        inst.Material.SheenEnabled = s.Mat->GetDesc().SheenEnabled;
+                        inst.Material.SheenColor = s.Mat->GetDesc().SheenColor;
+                        inst.Material.SheenRoughness = s.Mat->GetDesc().SheenRoughness;
+                        world.Meshes.push_back(std::move(inst));
+                    }
+                }
+
+                PerspectiveCamera cam;
+                cam.SetPosition({ 0.0f, 0.0f, 2.8f });
+                cam.SetPerspective(60.0f, 1.0f, 0.1f, 100.0f);
+
+                SceneRenderSettings settings{};
+                settings.EnableClusteredLighting = true;
+                settings.EnableBindlessMaterials = true;
+                settings.EnableShadows = false;
+                settings.EnableSkybox = false;
+                settings.EnableGTAO = false;
+                settings.EnableSSR = false;
+                settings.EnableBloom = false;
+                settings.EnableTAA = false;
+                settings.EnableFXAA = false;
+                settings.EnableToneMapping = false;
+
+                auto renderAndReadColor = [&](GeometryVisibilityMode mode, std::vector<uint32_t>& outPixels) -> bool {
+                    settings.GeometryRouteMode = mode;
+                    for (int f = 0; f < 2; ++f) {
+                        renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, f == 0);
+                    }
+                    if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) {
+                        return false;
+                    }
+                    const auto lease = device.GetResources().AcquireNative(col.GetNative());
+                    const auto state = lease
+                        ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                        : std::nullopt;
+                    const RHI::RHIResourceLayout curLayout = state.has_value()
+                        ? FromNRILayout(state->layout)
+                        : RHI::RHIResourceLayout::ShaderResource;
+                    return ReadbackTexturePixels(device, col, curLayout, outPixels);
+                };
+
+                std::vector<uint32_t> fwdPixels, idxPixels;
+                ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, fwdPixels),
+                            "CPUForward parity reference render must succeed");
+                ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, idxPixels),
+                            "Two-Stage VisibilityIndexed render must succeed");
+
+                uint32_t nonBlackIdx = 0u;
+                for (uint32_t px : idxPixels) {
+                    if ((px & 0x00FFFFFFu) != 0u) ++nonBlackIdx;
+                }
+                const auto& idxStats = renderer.GetLastReceiverSurfaceStats();
+                const double psnrIndexed = ComputeImagePSNR(fwdPixels, idxPixels);
+                std::cout << "[INFO] Two-Stage VisibilityIndexed: nonBlack=" << nonBlackIdx
+                          << " eligible=" << idxStats.EligibleVisDrawCount
+                          << " fwdFallback=" << idxStats.FallbackForwardDrawCount
+                          << " PSNR=" << psnrIndexed << " dB\n";
+
+                ok &= Check(nonBlackIdx > 2000u,
+                            "Two-Stage VisibilityIndexed scene must produce > 2000 shaded pixels");
+                ok &= Check(idxStats.EligibleVisDrawCount >= 4u && idxStats.FallbackForwardDrawCount >= 1u,
+                            "Two-Stage scene must route 4 built-in materials to VisBuffer and 1 Dual-Lobe to Forward");
+                ok &= Check(psnrIndexed >= 45.0,
+                            "Two-Stage VisibilityIndexed must achieve PSNR >= 45.0 dB vs CPUForward");
+
+                if (device.GetCapabilities().IsMeshShaderSupported &&
+                    device.GetCapabilities().SupportsMeshShaderInterface) {
+                    std::vector<uint32_t> meshPixels;
+                    ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, meshPixels),
+                                "Two-Stage VisibilityMeshShader render must succeed");
+                    const double psnrMesh = ComputeImagePSNR(fwdPixels, meshPixels);
+                    std::cout << "[INFO] Two-Stage VisibilityMeshShader: PSNR=" << psnrMesh << " dB\n";
+                    ok &= Check(psnrMesh >= 45.0,
+                                "Two-Stage VisibilityMeshShader must achieve PSNR >= 45.0 dB vs CPUForward");
+                }
             }
         }
 
