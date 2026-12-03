@@ -1,10 +1,11 @@
 #pragma once
+#include <Kite/Log.hpp>
 #include <Kite/Types.hpp>
-#include <spdlog/sinks/base_sink.h>
-#include <spdlog/details/null_mutex.h>
+#include <cstdint>
 #include <mutex>
-#include <vector>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Kite {
 
@@ -12,38 +13,27 @@ namespace Kite {
         std::string Timestamp;
         std::string LoggerName;
         std::string Message;
-        spdlog::level::level_enum Level = spdlog::level::info;
-    };
-
-    class EditorConsoleSink : public spdlog::sinks::base_sink<std::mutex> {
-    public:
-        EditorConsoleSink(size_t maxMessages = 1000);
-        ~EditorConsoleSink() override = default;
-
-        std::vector<ConsoleMessage> GetMessages();
-        void Clear();
-
-    protected:
-        void sink_it_(const spdlog::details::log_msg& msg) override;
-        void flush_() override {}
-
-    private:
-        size_t m_MaxMessages;
-        std::vector<ConsoleMessage> m_Messages;
+        LogLevel Level = LogLevel::Info;
     };
 
     class ConsolePanel {
     public:
         ConsolePanel();
-        ~ConsolePanel() = default;
+        ~ConsolePanel();
 
         void OnImGuiRender(bool* p_open = nullptr);
-        void Clear() { if (m_Sink) m_Sink->Clear(); m_SelectedMessageIndex = -1; }
+        void Clear();
         bool GetClearOnPlay() const { return m_ClearOnPlay; }
         void GetMessageCounts(size_t& outInfos, size_t& outWarnings, size_t& outErrors) const;
 
     private:
-        std::shared_ptr<EditorConsoleSink> m_Sink;
+        void AppendMessage(LogLevel level, std::string_view loggerName, std::string_view message);
+        std::vector<ConsoleMessage> SnapshotMessages() const;
+
+        mutable std::mutex m_Mutex;
+        std::vector<ConsoleMessage> m_Messages;
+        size_t m_MaxMessages = 1000;
+        uint64_t m_SinkHandle = 0;
         bool m_AutoScroll = true;
         bool m_ShowTrace = true;
         bool m_ShowInfo = true;

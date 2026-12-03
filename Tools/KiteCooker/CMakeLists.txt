@@ -12,8 +12,4 @@ if(MSVC)
     target_compile_options(KiteCooker PRIVATE /FS)
 endif()
 
-if(WIN32)
-    add_custom_command(TARGET KiteCooker POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:KiteCooker>/dxcompiler.dll"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:KiteCooker>/dxil.dll")
-endif()
+kite_stage_runtime_dlls(KiteCooker WITH_DXC)

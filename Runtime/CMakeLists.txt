@@ -111,18 +111,11 @@ target_link_libraries(KiteRuntimeScripts PRIVATE
 add_dependencies(KiteRuntime KiteRuntimeScripts)
 
 # Stage engine resources and scripts only; project assets are supplied by export
+kite_stage_runtime_dlls(KiteRuntime WITH_DXC WITH_RUNTIME_HOST)
 add_custom_command(TARGET KiteRuntime POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:KiteRuntimeScripts>
     $<TARGET_FILE_DIR:KiteRuntime>/$<TARGET_FILE_NAME:KiteRuntimeScripts>
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_FILE:KiteRuntimeHost> $<TARGET_FILE_DIR:KiteRuntime>
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll"
-    "$<TARGET_FILE_DIR:KiteRuntime>/dxcompiler.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll"
-    "$<TARGET_FILE_DIR:KiteRuntime>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/Engine/Resources
     $<TARGET_FILE_DIR:KiteRuntime>/Resources

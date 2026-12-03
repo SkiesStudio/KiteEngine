@@ -14,20 +14,35 @@
 
 namespace Kite {
 
-    EditorConsoleSink::EditorConsoleSink(size_t maxMessages)
-        : m_MaxMessages(maxMessages) {
+    ConsolePanel::ConsolePanel() {
+        m_SinkHandle = Log::AddCallbackSink([this](LogLevel level, std::string_view loggerName, std::string_view message) {
+            AppendMessage(level, loggerName, message);
+        });
     }
 
-    void EditorConsoleSink::sink_it_(const spdlog::details::log_msg& msg) {
-        ConsoleMessage consoleMsg;
-        consoleMsg.Level = msg.level;
-        consoleMsg.LoggerName = std::string(msg.logger_name.data(), msg.logger_name.size());
-        consoleMsg.Message = std::string(msg.payload.data(), msg.payload.size());
+    ConsolePanel::~ConsolePanel() {
+        if (m_SinkHandle != 0) {
+            Log::RemoveCallbackSink(m_SinkHandle);
+            m_SinkHandle = 0;
+        }
+    }
 
-        // Format timestamp: HH:MM:SS.mmm
-        auto duration = msg.time.time_since_epoch();
-        auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(duration).count() % 1000;
-        std::time_t timeT = std::chrono::system_clock::to_time_t(msg.time);
+    void ConsolePanel::Clear() {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_Messages.clear();
+        m_SelectedMessageIndex = -1;
+    }
+
+    void ConsolePanel::AppendMessage(LogLevel level, std::string_view loggerName, std::string_view message) {
+        ConsoleMessage consoleMsg;
+        consoleMsg.Level = level;
+        consoleMsg.LoggerName.assign(loggerName.data(), loggerName.size());
+        consoleMsg.Message.assign(message.data(), message.size());
+
+        const auto now = std::chrono::system_clock::now();
+        const auto duration = now.time_since_epoch();
+        const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(duration).count() % 1000;
+        const std::time_t timeT = std::chrono::system_clock::to_time_t(now);
         std::tm tmTime{};
 #if defined(_WIN32)
         localtime_s(&tmTime, &timeT);
@@ -42,33 +57,23 @@ namespace Kite {
            << std::setw(3) << millis;
         consoleMsg.Timestamp = ss.str();
 
+        std::lock_guard<std::mutex> lock(m_Mutex);
         if (m_Messages.size() >= m_MaxMessages) {
             m_Messages.erase(m_Messages.begin(), m_Messages.begin() + (m_MaxMessages / 4));
         }
         m_Messages.push_back(std::move(consoleMsg));
     }
 
-    std::vector<ConsoleMessage> EditorConsoleSink::GetMessages() {
-        std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<ConsoleMessage> ConsolePanel::SnapshotMessages() const {
+        std::lock_guard<std::mutex> lock(m_Mutex);
         return m_Messages;
-    }
-
-    void EditorConsoleSink::Clear() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        m_Messages.clear();
-    }
-
-    ConsolePanel::ConsolePanel() {
-        m_Sink = std::make_shared<EditorConsoleSink>(1000);
-        Log::AddSink(m_Sink);
     }
 
     void ConsolePanel::GetMessageCounts(size_t& outInfos, size_t& outWarnings, size_t& outErrors) const {
         outInfos = outWarnings = outErrors = 0;
-        if (!m_Sink) return;
-        for (const auto& msg : m_Sink->GetMessages()) {
-            if (msg.Level == spdlog::level::warn) ++outWarnings;
-            else if (msg.Level == spdlog::level::err || msg.Level == spdlog::level::critical) ++outErrors;
+        for (const auto& msg : SnapshotMessages()) {
+            if (msg.Level == LogLevel::Warn) ++outWarnings;
+            else if (msg.Level == LogLevel::Error || msg.Level == LogLevel::Critical) ++outErrors;
             else ++outInfos;
         }
     }
@@ -92,16 +97,16 @@ namespace Kite {
             return;
         }
 
-        const auto messages = m_Sink->GetMessages();
+        const auto messages = SnapshotMessages();
 
         // 1. Calculate category counts
         size_t infoCount = 0;
         size_t warnCount = 0;
         size_t errorCount = 0;
         for (const auto& msg : messages) {
-            if (msg.Level == spdlog::level::warn) {
+            if (msg.Level == LogLevel::Warn) {
                 warnCount++;
-            } else if (msg.Level == spdlog::level::err || msg.Level == spdlog::level::critical) {
+            } else if (msg.Level == LogLevel::Error || msg.Level == LogLevel::Critical) {
                 errorCount++;
             } else {
                 infoCount++;
@@ -129,8 +134,7 @@ namespace Kite {
         // --- 2. UE5 CONSOLE TOOLBAR ---
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
         if (ImGui::Button(KITE_ICON_CODICON_CLEAR " Clear", ImVec2(64.0f, 24.0f))) {
-            m_Sink->Clear();
-            m_SelectedMessageIndex = -1;
+            Clear();
         }
         ImGui::PopStyleVar();
 
@@ -185,7 +189,7 @@ namespace Kite {
             std::string Timestamp;
             std::string LoggerName;
             std::string Message;
-            spdlog::level::level_enum Level;
+            LogLevel Level;
             int Count;
         };
 
@@ -196,9 +200,9 @@ namespace Kite {
             const auto& msg = messages[i];
 
             // Filter check
-            if ((msg.Level == spdlog::level::trace || msg.Level == spdlog::level::info) && !m_ShowInfo) continue;
-            if (msg.Level == spdlog::level::warn && !m_ShowWarn) continue;
-            if ((msg.Level == spdlog::level::err || msg.Level == spdlog::level::critical) && !m_ShowError) continue;
+            if ((msg.Level == LogLevel::Trace || msg.Level == LogLevel::Info) && !m_ShowInfo) continue;
+            if (msg.Level == LogLevel::Warn && !m_ShowWarn) continue;
+            if ((msg.Level == LogLevel::Error || msg.Level == LogLevel::Critical) && !m_ShowError) continue;
 
             if (m_SearchFilter[0] != '\0' && !CaseInsensitiveFind(msg.Message, m_SearchFilter)) {
                 continue;
@@ -245,20 +249,20 @@ namespace Kite {
             ImVec4 levelCol = EditorTheme::TextPrimary;
             int severity = 0; // Info
             switch (entry.Level) {
-                case spdlog::level::trace:
+                case LogLevel::Trace:
                     levelCol = EditorTheme::TextMuted;
                     severity = 0;
                     break;
-                case spdlog::level::info:
+                case LogLevel::Info:
                     levelCol = EditorTheme::TextPrimary;
                     severity = 0;
                     break;
-                case spdlog::level::warn:
+                case LogLevel::Warn:
                     levelCol = EditorTheme::WarningAmber;
                     severity = 1;
                     break;
-                case spdlog::level::err:
-                case spdlog::level::critical:
+                case LogLevel::Error:
+                case LogLevel::Critical:
                     levelCol = EditorTheme::ErrorRed;
                     severity = 2;
                     break;

@@ -129,7 +129,7 @@
 
 ### Phase 53.1 — Clean-Slate `OBJECT` L0–L4 -> Dual-Mode `Kite::Engine` & `KiteScripts.dll` (`Wave 1`)
 
-- [ ] **M24-B1.1 (`C24-00B`) — `KITE_API`, DLL Staging, Non-Template Log, Shared GLFW & `KiteUI2D` Split:**
+- [x] **M24-B1.1 (`C24-00B`) — `KITE_API`, DLL Staging, Non-Template Log, Shared GLFW & `KiteUI2D` Split:**
   - Add `option(KITE_BUILD_SHARED_ENGINE ... ${KITE_BUILD_EDITOR})` in root `CMakeLists.txt`; create `cmake/KiteRuntimeStaging.cmake` (`kite_stage_runtime_dlls`); create `Engine/Core/include/Kite/Export.hpp` (accessor-only rule); refactor `Log.hpp`/`.cpp` to non-template `EmitCore`/`EmitClient`; set `GLFW_LIBRARY_TYPE=SHARED` when shared engine is ON; split `KiteUI2D` (Level 2 `OBJECT`, `Engine/UI2D/CMakeLists.txt`) out of `Engine/UI/CMakeLists.txt` so `KiteUI` (Level 5) loads after `EngineBundle`.
 - [ ] **M24-B1.2 (`C24-00B`) — Levels 0–1 `OBJECT` Conversion (6 Modules) & Demand-Driven `KITE_API`:**
   - Convert Levels 0–1 (`Core`, `SceneData`, `Platform`, `RHI`, `Audio`, `Physics`) to CMake `OBJECT` libraries (`PRIVATE KITE_BUILDING_ENGINE_DLL` when shared), preserving PCH & strict inter-module edges, with demand-driven `KITE_API` (preferring method/free-function exports on STL/non-copyable classes).

@@ -300,8 +300,8 @@ namespace {
         }
 
         // Silence stdout logger output so --format json emits pure RFC 8259 JSON cleanly.
-        if (auto& core = Kite::Log::GetCoreLogger()) core->set_level(spdlog::level::off);
-        if (auto& client = Kite::Log::GetClientLogger()) client->set_level(spdlog::level::off);
+        Kite::Log::SetCoreLevel(Kite::LogLevel::Off);
+        Kite::Log::SetClientLevel(Kite::LogLevel::Off);
 
         std::error_code ec;
         if (!std::filesystem::is_regular_file(projectPath, ec)) {

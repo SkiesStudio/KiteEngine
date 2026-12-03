@@ -1,38 +1,77 @@
 #pragma once
-#include <memory>
-#include <spdlog/spdlog.h>
+#include <Kite/Export.hpp>
+#include <spdlog/fmt/fmt.h>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace Kite {
 
+    enum class LogLevel : uint8_t {
+        Trace = 0,
+        Info = 1,
+        Warn = 2,
+        Error = 3,
+        Critical = 4,
+        Off = 5
+    };
+
     class Log {
     public:
-        static void Init();
+        using LogCallback = std::function<void(LogLevel level, std::string_view loggerName, std::string_view message)>;
 
-        static std::shared_ptr<spdlog::logger>& GetCoreLogger();
-        static std::shared_ptr<spdlog::logger>& GetClientLogger();
+        KITE_API static void Init();
+        KITE_API static void Shutdown();
 
-        static void AddSink(const spdlog::sink_ptr& sink);
+        KITE_API static void EmitCore(LogLevel level, std::string_view message);
+        KITE_API static void EmitClient(LogLevel level, std::string_view message);
 
-    private:
-        static std::shared_ptr<spdlog::logger> s_CoreLogger;
-        static std::shared_ptr<spdlog::logger> s_ClientLogger;
+        KITE_API static void SetCoreLevel(LogLevel level);
+        KITE_API static void SetClientLevel(LogLevel level);
+
+        KITE_API static uint64_t AddCallbackSink(LogCallback callback);
+        KITE_API static void RemoveCallbackSink(uint64_t handle);
+
+        static void LogFormatted(bool isCore, LogLevel level, std::string_view message) {
+            if (isCore) {
+                EmitCore(level, message);
+            } else {
+                EmitClient(level, message);
+            }
+        }
+
+        template<typename T>
+        requires (!std::is_convertible_v<T, std::string_view>)
+        static void LogFormatted(bool isCore, LogLevel level, const T& value) {
+            const std::string formatted = fmt::format("{}", value);
+            LogFormatted(isCore, level, std::string_view(formatted));
+        }
+
+        template<typename T, typename... Args>
+        static void LogFormatted(bool isCore, LogLevel level, std::string_view fmtStr, T&& first, Args&&... rest) {
+            const std::string formatted = fmt::format(fmt::runtime(fmtStr), std::forward<T>(first), std::forward<Args>(rest)...);
+            LogFormatted(isCore, level, std::string_view(formatted));
+        }
     };
 
 }
 
 // Core Log Macros
-#define KITE_CORE_TRACE(...)    ::Kite::Log::GetCoreLogger()->trace(__VA_ARGS__)
-#define KITE_CORE_INFO(...)     ::Kite::Log::GetCoreLogger()->info(__VA_ARGS__)
-#define KITE_CORE_WARN(...)     ::Kite::Log::GetCoreLogger()->warn(__VA_ARGS__)
-#define KITE_CORE_ERROR(...)    ::Kite::Log::GetCoreLogger()->error(__VA_ARGS__)
-#define KITE_CORE_CRITICAL(...) ::Kite::Log::GetCoreLogger()->critical(__VA_ARGS__)
+#define KITE_CORE_TRACE(...)    ::Kite::Log::LogFormatted(true, ::Kite::LogLevel::Trace, __VA_ARGS__)
+#define KITE_CORE_INFO(...)     ::Kite::Log::LogFormatted(true, ::Kite::LogLevel::Info, __VA_ARGS__)
+#define KITE_CORE_WARN(...)     ::Kite::Log::LogFormatted(true, ::Kite::LogLevel::Warn, __VA_ARGS__)
+#define KITE_CORE_ERROR(...)    ::Kite::Log::LogFormatted(true, ::Kite::LogLevel::Error, __VA_ARGS__)
+#define KITE_CORE_CRITICAL(...) ::Kite::Log::LogFormatted(true, ::Kite::LogLevel::Critical, __VA_ARGS__)
 
 // Client Log Macros
-#define KITE_TRACE(...)         ::Kite::Log::GetClientLogger()->trace(__VA_ARGS__)
-#define KITE_INFO(...)          ::Kite::Log::GetClientLogger()->info(__VA_ARGS__)
-#define KITE_WARN(...)          ::Kite::Log::GetClientLogger()->warn(__VA_ARGS__)
-#define KITE_ERROR(...)         ::Kite::Log::GetClientLogger()->error(__VA_ARGS__)
-#define KITE_CRITICAL(...)      ::Kite::Log::GetClientLogger()->critical(__VA_ARGS__)
+#define KITE_TRACE(...)         ::Kite::Log::LogFormatted(false, ::Kite::LogLevel::Trace, __VA_ARGS__)
+#define KITE_INFO(...)          ::Kite::Log::LogFormatted(false, ::Kite::LogLevel::Info, __VA_ARGS__)
+#define KITE_WARN(...)          ::Kite::Log::LogFormatted(false, ::Kite::LogLevel::Warn, __VA_ARGS__)
+#define KITE_ERROR(...)         ::Kite::Log::LogFormatted(false, ::Kite::LogLevel::Error, __VA_ARGS__)
+#define KITE_CRITICAL(...)      ::Kite::Log::LogFormatted(false, ::Kite::LogLevel::Critical, __VA_ARGS__)
 
 // Assertion Macros
 #if defined(_DEBUG) || !defined(NDEBUG)

@@ -1,37 +1,5 @@
 # ==============================================================================
-# KiteUI2D Static Library (Decoupled In-Game UI Subsystem)
-# ==============================================================================
-add_library(KiteUI2D STATIC
-    src/UI2D/UITypes.cpp
-    src/UI2D/UICanvasMapping.cpp
-    src/UI2D/RectTransform.cpp
-    src/UI2D/UILayoutEngine.cpp
-    src/UI2D/Canvas2D.cpp
-    src/UI2D/UIFont.cpp
-    src/UI2D/UINode.cpp
-    src/UI2D/UIDocumentDef.cpp
-    src/UI2D/UIInstance.cpp
-    src/UI2D/UICanvasSession.cpp
-    src/UI2D/UIDocument.cpp
-    src/UI2D/UIParser.cpp
-)
-add_library(Kite::UI2D ALIAS KiteUI2D)
-target_include_directories(KiteUI2D PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
-)
-
-target_link_libraries(KiteUI2D
-    PUBLIC
-        Kite::Core
-        Kite::Platform
-        Kite::Renderer
-        Kite::RHI
-)
-kite_target_pch(KiteUI2D CORE)
-
-# ==============================================================================
-# KiteUI Static Library (Editor Tooling UI via Dear ImGui)
+# KiteUI Static Library (Editor Tooling UI via Dear ImGui - Level 5)
 # ==============================================================================
 if(NOT KITE_BUILD_EDITOR)
     return()

@@ -21,4 +21,5 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <spdlog/spdlog.h>
+#include <Kite/Export.hpp>
+#include <spdlog/fmt/fmt.h>
