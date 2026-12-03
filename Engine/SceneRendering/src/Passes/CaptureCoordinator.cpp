@@ -1,6 +1,7 @@
 #include "CaptureCoordinator.hpp"
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
+#include "OctahedralPrefilterSource.hpp"
 #include "PassShaderUtils.hpp"
 #include "PlanarReflectionPass.hpp"
 #include "ReflectionCapturePass.hpp"
@@ -808,7 +809,10 @@ namespace Kite::Passes {
     bool CaptureCoordinator::CompileOctahedralPrefilterShaders(RHIDevice& device) {
         std::filesystem::path shaderPath;
         std::string source;
-        if (!LoadSceneShaderSource("OctahedralPrefilter.hlsl", shaderPath, source, "CaptureCoordinator")) return false;
+        if (!LoadSceneShaderSource("OctahedralPrefilter.hlsl", shaderPath, source, "CaptureCoordinator")) {
+            source = kOctahedralPrefilterSource;
+            shaderPath = std::filesystem::path("OctahedralPrefilter.hlsl");
+        }
 
         RHIShaderCompileDesc preDesc;
         preDesc.Source = source;

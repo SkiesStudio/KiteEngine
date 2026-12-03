@@ -346,9 +346,35 @@ float4 PSMain(VSOut input) : SV_TARGET {
         RENDER_CHECK(cold.Success && cold.CacheHits == 0 && cold.CacheMisses > 0,
                      "Cold prewarm compiles full inventory cleanly with cache misses");
         RENDER_CHECK(cold.EngineShadersCompiled > 0 && cold.InlineShadersCompiled > 0 &&
-                     cold.MaterialGraphBlobsCompiled == 26 && cold.VFXGraphBlobsCompiled == 4 &&
+                     cold.MaterialGraphBlobsCompiled == 32 && cold.VFXGraphBlobsCompiled == 4 &&
                      cold.CustomShadersCompiled == 4,
-                     "Cold prewarm compiles Engine, inline, MaterialGraph (13x2), VFX (2x2), and custom blobs");
+                     "Cold prewarm compiles Engine, inline, MaterialGraph (16x2 incl. ReceiverPrep & Bindless), VFX (2x2), and custom blobs");
+
+        auto hasArtifactLabel = [&](const std::string& label) {
+            return std::any_of(cold.Artifacts.begin(), cold.Artifacts.end(), [&](const ShaderPrewarmArtifact& art) {
+                return art.Label == label;
+            });
+        };
+        for (const char* expectedLabel : {
+                 "OctahedralPrefilter.hlsl:PrefilterOctahedralMipCS",
+                 "OctahedralPrefilter.hlsl:FillOctahedralBorderCS",
+                 "InlineOctahedralPrefilter:PrefilterOctahedralMipCS",
+                 "InlineOctahedralPrefilter:FillOctahedralBorderCS",
+                 "DecalTileCullCS.hlsl:CSClearTelemetry",
+                 "DecalTileCullCS.hlsl:CSMain",
+                 "InlineDecalTileCullCS:CSMain",
+                 "DecalProjectCS.hlsl:CSMain",
+                 "InlineDecalProjectCS:CSMain",
+                 "DecalClearCorrespondenceCS.hlsl:CSClearCorrespondence",
+                 "InlineDecalClearCorrespondenceCS:CSClearCorrespondence",
+                 "ForwardPBR.hlsl:PSReceiverPrepMain",
+                 "InlineForwardPBR:PSReceiverPrepMain",
+                 "SurfaceNormal.hlsl:PSMain",
+                 "InlineVisBufferResolve:CSMain",
+                 "PrewarmGraph.kiteasset:PSReceiverPrepMain" }) {
+            RENDER_CHECK(hasArtifactLabel(expectedLabel),
+                         (std::string("ShaderPrewarmer produced .kiteshader artifact for ") + expectedLabel).c_str());
+        }
 
         const auto warm = ShaderPrewarmer::Prewarm(req);
         RENDER_CHECK(warm.Success && warm.CacheMisses == 0 && warm.CacheHits == cold.CacheMisses &&

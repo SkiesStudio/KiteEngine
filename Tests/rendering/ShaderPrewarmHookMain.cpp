@@ -1,5 +1,7 @@
 #include "RenderTestCommon.hpp"
+#include "Passes/DecalBufferPass.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/PassShaderUtils.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Kite/CustomMaterialProgram.hpp>
@@ -13,6 +15,7 @@
 #include <Kite/RHIObjectPicker.hpp>
 #include <Kite/VFXCompileQueue.hpp>
 #include <Kite/VFXGraph.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
@@ -283,6 +286,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
                 comp.Shutdown();
                 RHIPipelineCache::Get().Clear();
                 if (RHIDevice::Get().IsInitialized()) {
+                    RHIBindlessRegistry::Get().Shutdown();
                     RHIDevice::Get().Shutdown();
                 }
                 std::error_code ec;
@@ -301,6 +305,11 @@ float4 PSMain(VSOut input) : SV_TARGET {
         poolDesc.MaxConstantBuffers = 64;
         poolDesc.MaxStorageStructuredBuffers = 32;
         poolDesc.MaxStorageTextures = 32;
+
+        if (device.GetCapabilities().IsBindlessSupported && device.GetCapabilities().BindlessTier >= 1u) {
+            RHIBindlessDesc bindlessDesc{};
+            RENDER_CHECK(RHIBindlessRegistry::Get().InitWithDesc(bindlessDesc), "Init bindless registry for M24 callers");
+        }
 
         // =========================================================================
         // Phase 1: Warm .kiteshader cache via DXC across all 8 runtime callers
@@ -386,6 +395,35 @@ float4 PSMain(VSOut input) : SV_TARGET {
                 picker.Shutdown();
             }
 
+            // Caller 9: DecalBufferPass (inline CMake-generated DecalTileCullCS, DecalProjectCS, DecalClearCorrespondenceCS)
+            {
+                Passes::DecalBufferPass decalPass;
+                RENDER_CHECK(decalPass.Init(device) && decalPass.IsInitialized(), "Phase 1 DecalBufferPass Init");
+                decalPass.Shutdown();
+            }
+
+            // Caller 10: OctahedralPrefilter + SurfaceNormal (M24 file HLSL shaders)
+            {
+                std::filesystem::path octPath;
+                std::string octSource;
+                RHIShaderBytecode octPrefCs;
+                RHIShaderBytecode octBorderCs;
+                RENDER_CHECK(Passes::LoadSceneShaderSource("OctahedralPrefilter.hlsl", octPath, octSource, "ShaderPrewarmHook") &&
+                             Passes::CompileSceneShaderEntry(device, octSource, octPath, "PrefilterOctahedralMipCS",
+                                                             RHIShaderStage::Compute, octPrefCs, "Phase 1 OctPrefilter") &&
+                             Passes::CompileSceneShaderEntry(device, octSource, octPath, "FillOctahedralBorderCS",
+                                                             RHIShaderStage::Compute, octBorderCs, "Phase 1 OctBorder"),
+                             "Phase 1 OctahedralPrefilter Init");
+
+                std::filesystem::path surfPath;
+                std::string surfSource;
+                RHIShaderBytecode surfPs;
+                RENDER_CHECK(Passes::LoadSceneShaderSource("SurfaceNormal.hlsl", surfPath, surfSource, "ShaderPrewarmHook") &&
+                             Passes::CompileSceneShaderEntry(device, surfSource, surfPath, "PSMain",
+                                                             RHIShaderStage::Fragment, surfPs, "Phase 1 SurfaceNormal"),
+                             "Phase 1 SurfaceNormal Init");
+            }
+
             // Explicit inline HLSL + local #include compile check
             {
                 RHIShaderCompileDesc incDesc{};
@@ -426,6 +464,9 @@ float4 PSMain(VSOut input) : SV_TARGET {
             }
             RENDER_CHECK(coldMg.Vertex.Data == warmMg.Vertex.Data &&
                          coldMg.Fragment.Data == warmMg.Fragment.Data &&
+                         coldMg.ReceiverPrepFragment.Data == warmMg.ReceiverPrepFragment.Data &&
+                         coldMg.BindlessFragment.Data == warmMg.BindlessFragment.Data &&
+                         coldMg.BindlessReceiverPrepFragment.Data == warmMg.BindlessReceiverPrepFragment.Data &&
                          coldMg.Reflection == warmMg.Reflection,
                          "Phase 2 MaterialGraphProgram exact bytecode & reflection match from .kiteshader");
         }
@@ -500,6 +541,36 @@ float4 PSMain(VSOut input) : SV_TARGET {
             RENDER_CHECK(picker.Init(device) && picker.IsInitialized(),
                          "Phase 2 RHIObjectPicker initialized from .kiteshader");
             picker.Shutdown();
+        }
+
+        // Caller 9: DecalBufferPass (all M24 compute shaders loaded from .kiteshader with DXC OFF)
+        {
+            Passes::DecalBufferPass decalPass;
+            RENDER_CHECK(decalPass.Init(device) && decalPass.IsInitialized(),
+                         "Phase 2 DecalBufferPass initialized from .kiteshader without DXC");
+            decalPass.Shutdown();
+        }
+
+        // Caller 10: OctahedralPrefilter + SurfaceNormal (M24 shaders loaded from .kiteshader with DXC OFF)
+        {
+            std::filesystem::path octPath;
+            std::string octSource;
+            RHIShaderBytecode octPrefCs;
+            RHIShaderBytecode octBorderCs;
+            RENDER_CHECK(Passes::LoadSceneShaderSource("OctahedralPrefilter.hlsl", octPath, octSource, "ShaderPrewarmHook") &&
+                         Passes::CompileSceneShaderEntry(device, octSource, octPath, "PrefilterOctahedralMipCS",
+                                                         RHIShaderStage::Compute, octPrefCs, "Phase 2 OctPrefilter") &&
+                         Passes::CompileSceneShaderEntry(device, octSource, octPath, "FillOctahedralBorderCS",
+                                                         RHIShaderStage::Compute, octBorderCs, "Phase 2 OctBorder"),
+                         "Phase 2 OctahedralPrefilter initialized from .kiteshader without DXC");
+
+            std::filesystem::path surfPath;
+            std::string surfSource;
+            RHIShaderBytecode surfPs;
+            RENDER_CHECK(Passes::LoadSceneShaderSource("SurfaceNormal.hlsl", surfPath, surfSource, "ShaderPrewarmHook") &&
+                         Passes::CompileSceneShaderEntry(device, surfSource, surfPath, "PSMain",
+                                                         RHIShaderStage::Fragment, surfPs, "Phase 2 SurfaceNormal"),
+                         "Phase 2 SurfaceNormal initialized from .kiteshader without DXC");
         }
 
         // Explicit inline HLSL + #include hit, LoadOrCompileFromFile hit, and stale key miss

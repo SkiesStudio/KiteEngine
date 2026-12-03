@@ -292,8 +292,12 @@ namespace Kite {
             std::unordered_set<std::string> RuntimeEnqueuedKeys;
             std::unordered_set<std::string> RuntimeVisitedKeys;
             std::unordered_set<std::string> EditorOnlySeenKeys;
+            std::unordered_set<std::string> EditorOnlyEnqueuedKeys;
+            std::unordered_set<std::string> EditorOnlyVisitedKeys;
             std::unordered_set<std::string> ReferencedScripts;
             std::deque<std::string> Queue;
+            std::deque<std::string> EditorOnlyQueue;
+            bool VisitingEditorOnly = false;
             std::vector<DecalMaterialUsage> DecalMaterialUsages;
             std::unordered_map<std::string, CachedMaterialDecalCheck> MaterialDecalChecks;
 
@@ -304,6 +308,7 @@ namespace Kite {
                                std::string targetPath,
                                std::string message,
                                const std::vector<std::string>& provenance) {
+                if (VisitingEditorOnly) return;
                 CookGraphDiagnostic d;
                 d.Severity = sev;
                 d.Code = std::move(code);
@@ -440,8 +445,14 @@ namespace Kite {
                     return {};
                 }
 
+                if (VisitingEditorOnly) {
+                    req = AssetEdgeRequirement::EditorOnly;
+                }
                 if (req == AssetEdgeRequirement::EditorOnly) {
                     EditorOnlySeenKeys.insert(normKey);
+                    if (!RuntimeVisitedKeys.contains(normKey) && EditorOnlyEnqueuedKeys.insert(normKey).second) {
+                        EditorOnlyQueue.push_back(normKey);
+                    }
                     TypedAssetEdge edge;
                     edge.SourceUUID = sourceUUID;
                     edge.SourcePath = sourcePath;
@@ -643,7 +654,7 @@ namespace Kite {
                         }
                     }
                     if (!matPath.empty()) {
-                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly)
+                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly || VisitingEditorOnly)
                             ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::RequiredRuntime;
                         const std::string normKey = EmitReferenceEdge(
                             sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".MaterialPath", matPath,
@@ -802,7 +813,7 @@ namespace Kite {
                     const bool decalEditorOnly = (edLower == "true" || edLower == "1");
                     const std::string matPath = strProp("MaterialPath");
                     if (!matPath.empty()) {
-                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly)
+                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly || VisitingEditorOnly)
                             ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::RequiredRuntime;
                         const std::string normKey = EmitReferenceEdge(
                             sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".MaterialPath", matPath,
@@ -1738,6 +1749,18 @@ namespace Kite {
                 if (!RuntimeVisitedKeys.insert(normKey).second) return;
                 const auto* file = FindSnapshotFile(normKey);
                 if (!file) return;
+                VisitAssetFile(*file);
+            }
+
+            void VisitEditorOnlyAsset(const std::string& normKey) {
+                if (RuntimeVisitedKeys.contains(normKey) || !EditorOnlyVisitedKeys.insert(normKey).second) return;
+                const auto* file = FindSnapshotFile(normKey);
+                if (!file) return;
+                VisitAssetFile(*file);
+            }
+
+            void VisitAssetFile(const CookSnapshotFile& fileRef) {
+                const auto* file = &fileRef;
 
                 const std::string ext = ToLowerAscii(PathToUtf8(PathFromUtf8(file->RelativePath).extension()));
                 if (ext == ".kitescene") {
@@ -2155,6 +2178,16 @@ namespace Kite {
             state.Queue.pop_front();
             state.VisitAsset(nextKey);
         }
+
+        // Transitively collect assets referenced exclusively through EditorOnly edges
+        // so unshared EditorOnly material textures are pruned cleanly from Data.kitepak.
+        state.VisitingEditorOnly = true;
+        while (!state.EditorOnlyQueue.empty()) {
+            const std::string nextEdKey = std::move(state.EditorOnlyQueue.front());
+            state.EditorOnlyQueue.pop_front();
+            state.VisitEditorOnlyAsset(nextEdKey);
+        }
+        state.VisitingEditorOnly = false;
 
         state.DetectTextureUsageConflicts();
         state.ValidateDecalMaterialUsages();

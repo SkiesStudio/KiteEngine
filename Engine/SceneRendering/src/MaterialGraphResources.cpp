@@ -1,5 +1,6 @@
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ImageTextureCache.hpp>
 #include <algorithm>
 
 namespace Kite {
@@ -23,19 +24,25 @@ bool MaterialGraphRuntime::UploadNativeResources(const MaterialGraphDocument& do
         if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch)
             for(const auto& previous:previousReady->Textures)if(previous.Key==entry.Key && previous.Texture->IsValid()){entry.Texture=previous.Texture;break;}
         if(!entry.Texture)for(const auto& previous:candidate.Textures)if(previous.Key==entry.Key){entry.Texture=previous.Texture;break;}
+        if(!entry.Texture && !image.Source.SourceKey.empty()) {
+            entry.Texture = ImageTextureCache::GetNative(image.Source);
+        }
         if(!entry.Texture) {
             const auto& decoded=*image.Source.Image;
+            const CookedPixelFormat fmt = decoded.EffectiveFormat();
             RHI::RHITextureDesc description;description.Width=decoded.Mips[0].Width;description.Height=decoded.Mips[0].Height;
             description.MipLevels=static_cast<uint32_t>(decoded.Mips.size());description.Usage=RHI::RHITextureUsage::ShaderResource;
-            description.Format=decoded.HDR?RHI::RHITextureFormat::RGBA32_FLOAT:decoded.Options.SRGB?RHI::RHITextureFormat::RGBA8_SRGB:RHI::RHITextureFormat::RGBA8_UNORM;
+            description.Format=ImageTextureCache::ToRHIFormat(fmt);
             description.DebugName=image.Binding.Path;
             auto texture=std::make_shared<RHI::RHITexture>();
             if(!texture->Init(description))return fail("MG_TEXTURE_GPU","Texture creation failed: "+image.Binding.Path,&image.Binding);
             std::vector<nri::TextureSubresourceUploadDesc> levels;
             for(const auto& mip:decoded.Mips) {
-                if(mip.Pixels.size()>UINT32_MAX || uint64_t(mip.Width)*decoded.BytesPerPixel()>UINT32_MAX)
+                const uint32_t rowPitch = ComputeRowPitchBytes(fmt, mip.Width);
+                const uint64_t slicePitch64 = ComputeSliceSizeBytes(fmt, mip.Width, mip.Height);
+                if(rowPitch == 0u || slicePitch64 == 0ull || mip.Pixels.size()>UINT32_MAX || slicePitch64>UINT32_MAX)
                     return fail("MG_TEXTURE_GPU","Texture upload exceeds supported subresource sizes",&image.Binding);
-                levels.push_back({mip.Pixels.data(),1,mip.Width*decoded.BytesPerPixel(),static_cast<uint32_t>(mip.Pixels.size())});
+                levels.push_back({mip.Pixels.data(),1,rowPitch,static_cast<uint32_t>(slicePitch64)});
             }
             nri::TextureUploadDesc upload{};upload.texture=texture->GetNative();upload.subresources=levels.data();upload.planes=nri::PlaneBits::COLOR;
             upload.after={nri::AccessBits::SHADER_RESOURCE,nri::Layout::SHADER_RESOURCE,nri::StageBits::ALL};

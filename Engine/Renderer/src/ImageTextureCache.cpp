@@ -66,24 +66,6 @@ namespace Kite {
             }
             return true;
         }
-        RHI::RHITextureFormat ToRHIFormat(CookedPixelFormat fmt) {
-            switch (fmt) {
-                case CookedPixelFormat::RGBA8_UNORM:  return RHI::RHITextureFormat::RGBA8_UNORM;
-                case CookedPixelFormat::RGBA8_SRGB:   return RHI::RHITextureFormat::RGBA8_SRGB;
-                case CookedPixelFormat::RGBA16_FLOAT: return RHI::RHITextureFormat::RGBA16_FLOAT;
-                case CookedPixelFormat::RGBA32_FLOAT: return RHI::RHITextureFormat::RGBA32_FLOAT;
-                case CookedPixelFormat::BC1_UNORM:    return RHI::RHITextureFormat::BC1_UNORM;
-                case CookedPixelFormat::BC1_SRGB:     return RHI::RHITextureFormat::BC1_SRGB;
-                case CookedPixelFormat::BC3_UNORM:    return RHI::RHITextureFormat::BC3_UNORM;
-                case CookedPixelFormat::BC3_SRGB:     return RHI::RHITextureFormat::BC3_SRGB;
-                case CookedPixelFormat::BC4_UNORM:    return RHI::RHITextureFormat::BC4_UNORM;
-                case CookedPixelFormat::BC5_UNORM:    return RHI::RHITextureFormat::BC5_UNORM;
-                case CookedPixelFormat::BC6H_UFLOAT:  return RHI::RHITextureFormat::BC6H_UFLOAT;
-                case CookedPixelFormat::BC7_UNORM:    return RHI::RHITextureFormat::BC7_UNORM;
-                case CookedPixelFormat::BC7_SRGB:     return RHI::RHITextureFormat::BC7_SRGB;
-                default:                              return RHI::RHITextureFormat::RGBA8_UNORM;
-            }
-        }
         bool HasGLExtension(const char* name) {
             if (!glGetIntegerv || !glGetStringi) return false;
             GLint count = 0;
@@ -217,6 +199,25 @@ namespace Kite {
         if (result) Remember(cache.NativeLastGood, request, result);
         Bound(key); return result;
     }
+    RHI::RHITextureFormat ImageTextureCache::ToRHIFormat(CookedPixelFormat fmt) {
+        switch (fmt) {
+            case CookedPixelFormat::RGBA8_UNORM:  return RHI::RHITextureFormat::RGBA8_UNORM;
+            case CookedPixelFormat::RGBA8_SRGB:   return RHI::RHITextureFormat::RGBA8_SRGB;
+            case CookedPixelFormat::RGBA16_FLOAT: return RHI::RHITextureFormat::RGBA16_FLOAT;
+            case CookedPixelFormat::RGBA32_FLOAT: return RHI::RHITextureFormat::RGBA32_FLOAT;
+            case CookedPixelFormat::BC1_UNORM:    return RHI::RHITextureFormat::BC1_UNORM;
+            case CookedPixelFormat::BC1_SRGB:     return RHI::RHITextureFormat::BC1_SRGB;
+            case CookedPixelFormat::BC3_UNORM:    return RHI::RHITextureFormat::BC3_UNORM;
+            case CookedPixelFormat::BC3_SRGB:     return RHI::RHITextureFormat::BC3_SRGB;
+            case CookedPixelFormat::BC4_UNORM:    return RHI::RHITextureFormat::BC4_UNORM;
+            case CookedPixelFormat::BC5_UNORM:    return RHI::RHITextureFormat::BC5_UNORM;
+            case CookedPixelFormat::BC6H_UFLOAT:  return RHI::RHITextureFormat::BC6H_UFLOAT;
+            case CookedPixelFormat::BC7_UNORM:    return RHI::RHITextureFormat::BC7_UNORM;
+            case CookedPixelFormat::BC7_SRGB:     return RHI::RHITextureFormat::BC7_SRGB;
+            default:                              return RHI::RHITextureFormat::RGBA8_UNORM;
+        }
+    }
+
     std::shared_ptr<Texture2D> ImageTextureCache::GetGL(const ImageSourceData& source, const TextureSpecification& requested) {
         const auto epoch = Window::GetContextGeneration();
         if (!epoch || !glCreateTextures || !glTexImage2D) return {};

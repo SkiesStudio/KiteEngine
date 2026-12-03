@@ -103,7 +103,7 @@ namespace Kite {
         static bool ValidatePrewarmedReflections(
             const MaterialGraphDocument& document,
             RHI::RHIShaderFormat format,
-            const std::vector<RHI::RHIShaderReflection>& stageReflections13,
+            const std::vector<RHI::RHIShaderReflection>& stageReflections,
             MaterialGraphDiagnostic* error = nullptr,
             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),

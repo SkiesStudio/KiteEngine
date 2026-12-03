@@ -14,6 +14,7 @@
 #include <Kite/LightingComponents.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Material.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include <Kite/Package.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PrefabComposer.hpp>
@@ -37,6 +38,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -179,26 +181,250 @@ namespace {
         return FileSystem::WriteBinaryFileAtomically(path, png.data(), png.size());
     }
 
+    bool WritePatternPngRGBA8(const std::filesystem::path& path,
+                              uint32_t width,
+                              uint32_t height,
+                              const std::function<std::array<uint8_t, 4>(uint32_t x, uint32_t y)>& sampler) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        const size_t stride = size_t(width) * 4u;
+        const size_t rawSize = size_t(height) * (1u + stride);
+        std::vector<uint8_t> raw(rawSize, 0u);
+        for (uint32_t y = 0; y < height; ++y) {
+            uint8_t* dst = raw.data() + size_t(y) * (1u + stride);
+            dst[0] = 0;
+            for (uint32_t x = 0; x < width; ++x) {
+                const auto px = sampler(x, y);
+                const size_t off = 1u + size_t(x) * 4u;
+                dst[off + 0] = px[0];
+                dst[off + 1] = px[1];
+                dst[off + 2] = px[2];
+                dst[off + 3] = px[3];
+            }
+        }
+        std::vector<uint8_t> zlib{ 0x78u, 0x01u, 0x01u };
+        const uint16_t len16 = static_cast<uint16_t>(rawSize);
+        const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+        zlib.push_back(static_cast<uint8_t>(len16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((len16 >> 8u) & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>(nlen16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((nlen16 >> 8u) & 0xFFu));
+        zlib.insert(zlib.end(), raw.begin(), raw.end());
+        AppendBE32(zlib, TestAdler32(raw.data(), raw.size()));
+
+        std::vector<uint8_t> png{ 137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u };
+        std::vector<uint8_t> ihdr;
+        AppendBE32(ihdr, width);
+        AppendBE32(ihdr, height);
+        ihdr.push_back(8u);
+        ihdr.push_back(6u);
+        ihdr.push_back(0u);
+        ihdr.push_back(0u);
+        ihdr.push_back(0u);
+        AppendPngChunk(png, "IHDR", ihdr.data(), ihdr.size());
+        AppendPngChunk(png, "IDAT", zlib.data(), zlib.size());
+        AppendPngChunk(png, "IEND", nullptr, 0);
+        return FileSystem::WriteBinaryFileAtomically(path, png.data(), png.size());
+    }
+
     bool SaveSolidMaterial(const std::filesystem::path& path,
                            const std::string& name,
                            const glm::vec3& albedoRgb,
                            const glm::vec3& emissiveRgb,
-                           const std::string& albedoTexRef = {}) {
+                           const std::string& albedoTexRef = {},
+                           SurfaceType surfaceType = SurfaceType::Opaque,
+                           float alphaCutoff = 0.5f,
+                           float roughness = 0.85f) {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
         Material mat(name);
-        mat.SetSurfaceType(SurfaceType::Opaque);
+        mat.SetSurfaceType(surfaceType);
+        mat.SetAlphaCutoff(alphaCutoff);
         mat.SetCullMode(CullMode::None);
         mat.SetAlbedoColor(glm::vec4(albedoRgb, 1.0f));
         mat.SetEmissionColor(emissiveRgb);
         mat.SetEmissionIntensity(1.0f);
-        mat.SetRoughness(0.85f);
+        mat.SetRoughness(roughness);
         mat.SetMetallic(0.0f);
         if (!albedoTexRef.empty()) {
             mat.SetAlbedoPath(albedoTexRef);
             mat.SetUseAlbedoMap(true);
         }
         return mat.Save(path);
+    }
+
+    bool WriteTexturedMaterialGraphAsset(const std::filesystem::path& path,
+                                         const std::string& name,
+                                         uint64_t identity,
+                                         const std::string& textureRef,
+                                         const std::string& surfaceType = "Opaque") {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        MaterialGraphDocument doc = MaterialGraph::Create(name);
+        doc.Identity = identity;
+        doc.SurfaceType = surfaceType;
+        doc.CullMode = "None";
+        doc.DepthWrite = true;
+
+        MaterialGraphNode uvNode{};
+        uvNode.ID = 2u;
+        uvNode.Type = "InputUV";
+        uvNode.Outputs.push_back({ "uv", MaterialValueType::Float2, {}, {} });
+        doc.Nodes.push_back(std::move(uvNode));
+
+        MaterialGraphNode texNode{};
+        texNode.ID = 3u;
+        texNode.Type = "SampleTexture2D";
+        texNode.Properties.push_back({ "texturePath", textureRef, {} });
+        texNode.Properties.push_back({ "colorSpace", std::string("sRGB"), {} });
+        texNode.Properties.push_back({ "sampler", std::string("LinearClamp"), {} });
+        texNode.Properties.push_back({ "fallback", std::string("White"), {} });
+        MaterialGraphPin uvIn{};
+        uvIn.Name = "uv";
+        uvIn.Type = MaterialValueType::Float2;
+        uvIn.Default = MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } };
+        texNode.Inputs.push_back(std::move(uvIn));
+        texNode.Outputs.push_back({ "rgba", MaterialValueType::Float4, {}, {} });
+        texNode.Outputs.push_back({ "rgb", MaterialValueType::Float3, {}, {} });
+        texNode.Outputs.push_back({ "a", MaterialValueType::Float, {}, {} });
+        doc.Nodes.push_back(std::move(texNode));
+
+        doc.Connections.push_back({ { 2u, "uv" }, { 3u, "uv" }, {} });
+        doc.Connections.push_back({ { 3u, "rgb" }, { 1u, "BaseColor" }, {} });
+
+        MaterialGraphDiagnostic diag;
+        if (!MaterialGraph::Save(path, doc, &diag)) {
+            std::cerr << "MaterialGraph::Save fail [" << diag.Code << "]: " << diag.Message << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    bool WriteTestSkinnedHeroAssets(const std::filesystem::path& assets,
+                                    const std::string& bodyMatRef,
+                                    const std::string& accentMatRef,
+                                    const std::string& rigId) {
+        SkeletonDefinition rigDef;
+        rigDef.Id = rigId;
+        rigDef.Name = "IntegratedRig";
+        Bone b0; b0.ID = 0; b0.Name = "Root"; b0.ParentID = -1; b0.HasExplicitBindTRS = true; b0.LocalTransform = glm::mat4(1.0f);
+        Bone b1; b1.ID = 1; b1.Name = "Sub0Bone"; b1.ParentID = 0; b1.HasExplicitBindTRS = true; b1.LocalTransform = glm::mat4(1.0f);
+        Bone b2; b2.ID = 2; b2.Name = "Sub1Bone"; b2.ParentID = 0; b2.HasExplicitBindTRS = true; b2.LocalTransform = glm::mat4(1.0f);
+        rigDef.Bones = { b0, b1, b2 };
+        Skeleton runtimeRig("IntegratedRig");
+        for (const auto& b : rigDef.Bones) runtimeRig.AddBone(b);
+        RENDER_CHECK(runtimeRig.ComputeInverseBindMatrices(), "Computed inverse bind matrices");
+        rigDef.Bones = runtimeRig.GetBones();
+        rigDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rigDef.Bones);
+        RENDER_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.kiteasset").generic_string(), rigDef),
+                     "Saved anim/SharedRig.kiteasset");
+
+        SkeletalMeshData geo;
+        geo.Name = "HeroCharacterGeo";
+        geo.MaterialSlots = {
+            { "slot_body", "Body", bodyMatRef },
+            { "slot_accent", "Accent", accentMatRef }
+        };
+        auto appendQuad = [&](float minX, float maxX, uint32_t jointIdx, uint32_t slotIdx) {
+            const uint32_t baseVert = static_cast<uint32_t>(geo.Vertices.size());
+            const uint32_t firstIdx = static_cast<uint32_t>(geo.Indices.size());
+            const glm::vec3 corners[4] = {
+                { minX, -0.75f, 0.0f },
+                { maxX, -0.75f, 0.0f },
+                { maxX, +0.75f, 0.0f },
+                { minX, +0.75f, 0.0f }
+            };
+            const glm::vec2 uvs[4] = { {0,0}, {1,0}, {1,1}, {0,1} };
+            for (int c = 0; c < 4; ++c) {
+                SkeletalVertex v;
+                v.Position = corners[c];
+                v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                v.TexCoord = uvs[c];
+                v.Color = glm::vec4(1.0f);
+                v.AddBoneData(jointIdx, 1.0f);
+                v.NormalizeWeights(0);
+                geo.Vertices.push_back(v);
+            }
+            geo.Indices.insert(geo.Indices.end(), { baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3 });
+            geo.Submeshes.push_back({ firstIdx, 6u, slotIdx });
+        };
+        appendQuad(-0.60f, -0.04f, 1u, 0u);
+        appendQuad(+0.04f, +0.60f, 2u, 1u);
+        geo.ComputeTangents();
+        geo.ComputeJointInfluenceBounds();
+        RENDER_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry(
+                         (assets / "anim/HeroCharacter.skelgeom").generic_string(),
+                         geo, rigDef.CompatibilitySignature),
+                     "Baked anim/HeroCharacter.skelgeom v3");
+
+        SkeletalMeshDefinition meshDef;
+        meshDef.Id = "m21-hero-mesh";
+        meshDef.Name = "HeroCharacter";
+        meshDef.SkeletonRef = "anim/SharedRig.kiteasset";
+        meshDef.GeometryRef = "anim/HeroCharacter.skelgeom";
+        meshDef.SourceImportPath = "raw/hero_source.fbx";
+        meshDef.MaterialSlots = geo.MaterialSlots;
+        RENDER_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/HeroCharacter.kiteasset").generic_string(), meshDef),
+                     "Saved anim/HeroCharacter.kiteasset");
+
+        AnimationClipDefinition walkClip;
+        walkClip.Id = "clip-hero-walk";
+        walkClip.Name = "HeroWalk";
+        walkClip.SkeletonRef = "anim/SharedRig.kiteasset";
+        walkClip.CompatibilitySignature = rigDef.CompatibilitySignature;
+        walkClip.Duration = 0.25f;
+        walkClip.FrameRate = 60.0f;
+        for (const char* boneName : { "Sub0Bone", "Sub1Bone" }) {
+            AnimationChannel ch;
+            ch.BoneName = boneName;
+            ch.Positions = {
+                { 0.00f, glm::vec3(0.0f, 0.00f, 0.0f) },
+                { 0.25f, glm::vec3(0.0f, 0.85f, 0.0f) }
+            };
+            walkClip.Channels.push_back(std::move(ch));
+        }
+        RENDER_CHECK(AnimationAssetCodec::SaveAnimationClip((assets / "anim/HeroWalk.kiteasset").generic_string(), walkClip),
+                     "Saved anim/HeroWalk.kiteasset");
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "ctrl-hero-integrated";
+        ctrl.Name = "HeroController";
+        ctrl.SkeletonRef = "anim/SharedRig.kiteasset";
+        ctrl.CompatibilitySignature = rigDef.CompatibilitySignature;
+        ctrl.EntryStateId = "s-walk";
+        StateDefinition sWalk;
+        sWalk.Id = "s-walk";
+        sWalk.Name = "Walk";
+        sWalk.NodeType = AnimationNodeType::Clip;
+        sWalk.MotionAssetRef = "anim/HeroWalk.kiteasset";
+        sWalk.Loop = true;
+        ctrl.States = { sWalk };
+        RENDER_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/HeroController.kiteasset").generic_string(), ctrl),
+                     "Saved anim/HeroController.kiteasset");
+
+        const std::string rawStub = "; raw FBX stub excluded from Data.kitepak\n";
+        RENDER_CHECK(FileSystem::WriteBinaryFileAtomically(assets / "raw/hero_source.fbx", rawStub.data(), rawStub.size()),
+                     "Wrote excluded raw/hero_source.fbx");
+
+        AnimationRetargetProfileDefinition retarget;
+        retarget.Id = "prof-hero-retarget";
+        retarget.Name = "HeroRetarget";
+        retarget.SourceSkeletonRef = "anim/SharedRig.kiteasset";
+        retarget.SourceRigSignature = rigDef.CompatibilitySignature;
+        retarget.TargetSkeletonRef = "anim/SharedRig.kiteasset";
+        retarget.TargetRigSignature = rigDef.CompatibilitySignature;
+        retarget.SourceRootBoneName = "Root";
+        retarget.TargetRootBoneName = "Root";
+        retarget.JointMappings = {
+            { "m0", "Root", "j-root", "Root", "j-root", RetargetChainRole::Root, true },
+            { "m1", "Sub0Bone", "j-sub0", "Sub0Bone", "j-sub0", RetargetChainRole::Spine, true },
+            { "m2", "Sub1Bone", "j-sub1", "Sub1Bone", "j-sub1", RetargetChainRole::Head, true }
+        };
+        std::string retargetErr;
+        RENDER_CHECK(AnimationAssetCodec::SaveRetargetProfile(
+                         (assets / "anim/HeroRetarget.kiteasset").generic_string(), retarget, &retargetErr),
+                     ("Saved excluded anim/HeroRetarget.kiteasset: " + retargetErr).c_str());
+        return true;
     }
 
     bool CopyDirectoryRecursiveClean(const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -465,128 +691,8 @@ namespace {
         }
 
         // 6. M19 Skinned Character + AnimatorController + excluded raw FBX / RetargetProfile
-        {
-            SkeletonDefinition rigDef;
-            rigDef.Id = "m21-integrated-rig";
-            rigDef.Name = "IntegratedRig";
-            Bone b0; b0.ID = 0; b0.Name = "Root"; b0.ParentID = -1; b0.HasExplicitBindTRS = true; b0.LocalTransform = glm::mat4(1.0f);
-            Bone b1; b1.ID = 1; b1.Name = "Sub0Bone"; b1.ParentID = 0; b1.HasExplicitBindTRS = true; b1.LocalTransform = glm::mat4(1.0f);
-            Bone b2; b2.ID = 2; b2.Name = "Sub1Bone"; b2.ParentID = 0; b2.HasExplicitBindTRS = true; b2.LocalTransform = glm::mat4(1.0f);
-            rigDef.Bones = { b0, b1, b2 };
-            Skeleton runtimeRig("IntegratedRig");
-            for (const auto& b : rigDef.Bones) runtimeRig.AddBone(b);
-            RENDER_CHECK(runtimeRig.ComputeInverseBindMatrices(), "Computed inverse bind matrices");
-            rigDef.Bones = runtimeRig.GetBones();
-            rigDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rigDef.Bones);
-            RENDER_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.kiteasset").generic_string(), rigDef),
-                         "Saved anim/SharedRig.kiteasset");
-
-            SkeletalMeshData geo;
-            geo.Name = "HeroCharacterGeo";
-            geo.MaterialSlots = {
-                { "slot_body", "Body", "materials/M_HeroBody.kiteasset" },
-                { "slot_accent", "Accent", "materials/M_HeroAccent.kiteasset" }
-            };
-            auto appendQuad = [&](float minX, float maxX, uint32_t jointIdx, uint32_t slotIdx) {
-                const uint32_t baseVert = static_cast<uint32_t>(geo.Vertices.size());
-                const uint32_t firstIdx = static_cast<uint32_t>(geo.Indices.size());
-                const glm::vec3 corners[4] = {
-                    { minX, -0.75f, 0.0f },
-                    { maxX, -0.75f, 0.0f },
-                    { maxX, +0.75f, 0.0f },
-                    { minX, +0.75f, 0.0f }
-                };
-                const glm::vec2 uvs[4] = { {0,0}, {1,0}, {1,1}, {0,1} };
-                for (int c = 0; c < 4; ++c) {
-                    SkeletalVertex v;
-                    v.Position = corners[c];
-                    v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                    v.TexCoord = uvs[c];
-                    v.Color = glm::vec4(1.0f);
-                    v.AddBoneData(jointIdx, 1.0f);
-                    v.NormalizeWeights(0);
-                    geo.Vertices.push_back(v);
-                }
-                geo.Indices.insert(geo.Indices.end(), { baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3 });
-                geo.Submeshes.push_back({ firstIdx, 6u, slotIdx });
-            };
-            appendQuad(-0.60f, -0.04f, 1u, 0u);
-            appendQuad(+0.04f, +0.60f, 2u, 1u);
-            geo.ComputeTangents();
-            geo.ComputeJointInfluenceBounds();
-            RENDER_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry(
-                             (assets / "anim/HeroCharacter.skelgeom").generic_string(),
-                             geo, rigDef.CompatibilitySignature),
-                         "Baked anim/HeroCharacter.skelgeom v3");
-
-            SkeletalMeshDefinition meshDef;
-            meshDef.Id = "m21-hero-mesh";
-            meshDef.Name = "HeroCharacter";
-            meshDef.SkeletonRef = "anim/SharedRig.kiteasset";
-            meshDef.GeometryRef = "anim/HeroCharacter.skelgeom";
-            meshDef.SourceImportPath = "raw/hero_source.fbx";
-            meshDef.MaterialSlots = geo.MaterialSlots;
-            RENDER_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/HeroCharacter.kiteasset").generic_string(), meshDef),
-                         "Saved anim/HeroCharacter.kiteasset");
-
-            AnimationClipDefinition walkClip;
-            walkClip.Id = "clip-hero-walk";
-            walkClip.Name = "HeroWalk";
-            walkClip.SkeletonRef = "anim/SharedRig.kiteasset";
-            walkClip.CompatibilitySignature = rigDef.CompatibilitySignature;
-            walkClip.Duration = 0.25f;
-            walkClip.FrameRate = 60.0f;
-            for (const char* boneName : { "Sub0Bone", "Sub1Bone" }) {
-                AnimationChannel ch;
-                ch.BoneName = boneName;
-                ch.Positions = {
-                    { 0.00f, glm::vec3(0.0f, 0.00f, 0.0f) },
-                    { 0.25f, glm::vec3(0.0f, 0.85f, 0.0f) }
-                };
-                walkClip.Channels.push_back(std::move(ch));
-            }
-            RENDER_CHECK(AnimationAssetCodec::SaveAnimationClip((assets / "anim/HeroWalk.kiteasset").generic_string(), walkClip),
-                         "Saved anim/HeroWalk.kiteasset");
-
-            AnimatorControllerDefinition ctrl;
-            ctrl.Id = "ctrl-hero-integrated";
-            ctrl.Name = "HeroController";
-            ctrl.SkeletonRef = "anim/SharedRig.kiteasset";
-            ctrl.CompatibilitySignature = rigDef.CompatibilitySignature;
-            ctrl.EntryStateId = "s-walk";
-            StateDefinition sWalk;
-            sWalk.Id = "s-walk";
-            sWalk.Name = "Walk";
-            sWalk.NodeType = AnimationNodeType::Clip;
-            sWalk.MotionAssetRef = "anim/HeroWalk.kiteasset";
-            sWalk.Loop = true;
-            ctrl.States = { sWalk };
-            RENDER_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/HeroController.kiteasset").generic_string(), ctrl),
-                         "Saved anim/HeroController.kiteasset");
-
-            const std::string rawStub = "; raw FBX stub excluded from Data.kitepak\n";
-            RENDER_CHECK(FileSystem::WriteBinaryFileAtomically(assets / "raw/hero_source.fbx", rawStub.data(), rawStub.size()),
-                         "Wrote excluded raw/hero_source.fbx");
-
-            AnimationRetargetProfileDefinition retarget;
-            retarget.Id = "prof-hero-retarget";
-            retarget.Name = "HeroRetarget";
-            retarget.SourceSkeletonRef = "anim/SharedRig.kiteasset";
-            retarget.SourceRigSignature = rigDef.CompatibilitySignature;
-            retarget.TargetSkeletonRef = "anim/SharedRig.kiteasset";
-            retarget.TargetRigSignature = rigDef.CompatibilitySignature;
-            retarget.SourceRootBoneName = "Root";
-            retarget.TargetRootBoneName = "Root";
-            retarget.JointMappings = {
-                { "m0", "Root", "j-root", "Root", "j-root", RetargetChainRole::Root, true },
-                { "m1", "Sub0Bone", "j-sub0", "Sub0Bone", "j-sub0", RetargetChainRole::Spine, true },
-                { "m2", "Sub1Bone", "j-sub1", "Sub1Bone", "j-sub1", RetargetChainRole::Head, true }
-            };
-            std::string retargetErr;
-            RENDER_CHECK(AnimationAssetCodec::SaveRetargetProfile(
-                             (assets / "anim/HeroRetarget.kiteasset").generic_string(), retarget, &retargetErr),
-                         ("Saved excluded anim/HeroRetarget.kiteasset: " + retargetErr).c_str());
-        }
+        RENDER_CHECK(WriteTestSkinnedHeroAssets(assets, "materials/M_HeroBody.kiteasset", "materials/M_HeroAccent.kiteasset", "m21-integrated-rig"),
+                     "Authored integrated skinned hero assets");
 
         // 7. M20 Multi-Emitter Deterministic CPU VFX + EditorOnly ref
         uint64_t vfxUuid = 0;
@@ -1113,6 +1219,309 @@ Canvas {
         return true;
     }
 
+    bool AuthorM24LayeredDecalsAndMasksFixture(const std::filesystem::path& fixtureRootInput,
+                                              std::filesystem::path& outProjPath,
+                                              std::filesystem::path& outAssetsDir) {
+        std::error_code ec;
+        std::filesystem::remove_all(fixtureRootInput, ec);
+        std::filesystem::create_directories(fixtureRootInput, ec);
+        RENDER_CHECK(!ec, "M24_LayeredDecalsAndMasks fixture root created");
+        const std::filesystem::path fixtureRoot =
+            std::filesystem::weakly_canonical(std::filesystem::absolute(fixtureRootInput, ec), ec);
+        const std::filesystem::path assets = fixtureRoot / "assets";
+        const std::filesystem::path projPath = fixtureRoot / "M24_LayeredDecalsAndMasks.kiteproj";
+        outProjPath = projPath;
+        outAssetsDir = assets;
+
+        for (const char* sub : { "scenes", "prefabs", "materials", "textures", "anim", "raw" }) {
+            std::filesystem::create_directories(assets / sub, ec);
+            RENDER_CHECK(!ec, "Created M24_LayeredDecalsAndMasks subfolder");
+        }
+
+        FileSystem::SetAssetDirectory(assets);
+        AssetManager::Init(assets);
+
+        {
+            auto proj = Project::New(fixtureRoot);
+            RENDER_CHECK(bool(proj), "Created M24_LayeredDecalsAndMasks Project");
+            auto& cfg = proj->GetConfig();
+            cfg.SchemaVersion = 2;
+            cfg.Name = "M24_LayeredDecalsAndMasks";
+            cfg.AssetDirectory = "assets";
+            cfg.StartScene = "scenes/M24_LayeredDecalsAndMasks.kitescene";
+            cfg.RHIBackend = "Direct3D12";
+            cfg.DefaultCookProfile = "Shipping";
+
+            ProjectCookProfileConfig shipProf;
+            shipProf.Name = "Shipping";
+            shipProf.MaxTextureResolution = 1024;
+            shipProf.TextureCompressionPolicy = "BCn";
+            shipProf.CompressionLevel = 9;
+            shipProf.RejectOversizedTextures = true;
+            cfg.CookProfiles = { shipProf };
+
+            cfg.HasAuthoredRenderSettings = true;
+            cfg.RenderSettings.EnableShadows = false;
+            cfg.RenderSettings.EnableSkybox = true;
+            cfg.RenderSettings.EnableToneMapping = true;
+            cfg.RenderSettings.EnableFXAA = false;
+            cfg.RenderSettings.EnableTAA = true;
+            cfg.RenderSettings.EnableGTAO = false;
+            cfg.RenderSettings.EnableSSR = true;
+            cfg.RenderSettings.EnableBloom = false;
+            cfg.RenderSettings.EnableVolumetricFog = false;
+            cfg.RenderSettings.EnableDDGI = false;
+            cfg.RenderSettings.MSAASamples = 1;
+
+            ProjectSerializer ser(proj);
+            RENDER_CHECK(ser.Serialize(projPath), "Serialized M24_LayeredDecalsAndMasks.kiteproj");
+        }
+
+        RENDER_CHECK(WriteSolidPngRGBA8(assets / "textures/m24_wall_albedo.png", 16, 16, { 185, 190, 200, 255 }) &&
+                     WriteSolidPngRGBA8(assets / "textures/m24_wall_graph.png", 16, 16, { 70, 170, 145, 255 }) &&
+                     WriteSolidPngRGBA8(assets / "textures/m24_decal_graph.png", 16, 16, { 245, 150, 40, 255 }) &&
+                     WriteSolidPngRGBA8(assets / "textures/m24_decal_editor_only.png", 16, 16, { 255, 220, 40, 255 }) &&
+                     WritePatternPngRGBA8(assets / "textures/m24_decal_stripes.png", 32, 32, [](uint32_t x, uint32_t y) -> std::array<uint8_t, 4> {
+                         const bool inner = (x >= 4 && x < 28 && y >= 4 && y < 28);
+                         const bool stripe = ((x / 4 + y / 4) % 2) == 0;
+                         return inner
+                             ? (stripe ? std::array<uint8_t, 4>{ 220, 40, 210, 255 } : std::array<uint8_t, 4>{ 40, 200, 235, 230 })
+                             : std::array<uint8_t, 4>{ 0, 0, 0, 0 };
+                     }) &&
+                     WritePatternPngRGBA8(assets / "textures/m24_cutout_gate.png", 32, 32, [](uint32_t x, uint32_t y) -> std::array<uint8_t, 4> {
+                         const bool solid = (((x / 8) + (y / 8)) % 2) == 0;
+                         return solid ? std::array<uint8_t, 4>{ 210, 210, 215, 255 } : std::array<uint8_t, 4>{ 30, 30, 35, 0 };
+                     }),
+                     "Wrote M24_LayeredDecalsAndMasks textures");
+
+        RENDER_CHECK(SaveSolidMaterial(assets / "materials/M_M24OpaqueWall.kiteasset", "M_M24OpaqueWall",
+                                       { 0.78f, 0.80f, 0.84f }, { 0.0f, 0.0f, 0.0f }, "textures/m24_wall_albedo.png") &&
+                     SaveSolidMaterial(assets / "materials/M_M24CutoutGate.kiteasset", "M_M24CutoutGate",
+                                       { 0.90f, 0.90f, 0.92f }, { 0.0f, 0.0f, 0.0f }, "textures/m24_cutout_gate.png",
+                                       SurfaceType::Cutout, 0.5f, 0.65f) &&
+                     SaveSolidMaterial(assets / "materials/M_M24HeroBody.kiteasset", "M_M24HeroBody",
+                                       { 0.85f, 0.85f, 0.25f }, { 0.0f, 0.0f, 0.0f }) &&
+                     SaveSolidMaterial(assets / "materials/M_M24HeroAccent.kiteasset", "M_M24HeroAccent",
+                                       { 0.85f, 0.25f, 0.85f }, { 0.0f, 0.0f, 0.0f }) &&
+                     SaveSolidMaterial(assets / "materials/M_M24DecalBasePBR.kiteasset", "M_M24DecalBasePBR",
+                                       { 0.92f, 0.22f, 0.85f }, { 0.08f, 0.02f, 0.06f }, "textures/m24_decal_stripes.png",
+                                       SurfaceType::Opaque, 0.5f, 0.25f) &&
+                     SaveSolidMaterial(assets / "materials/M_M24DecalEditorOnly.kiteasset", "M_M24DecalEditorOnly",
+                                       { 1.0f, 0.85f, 0.1f }, { 0.4f, 0.3f, 0.0f }, "textures/m24_decal_editor_only.png") &&
+                     WriteTexturedMaterialGraphAsset(assets / "materials/M_M24GraphReceiver.kiteasset",
+                                                     "M_M24GraphReceiver", 24011001ULL, "textures/m24_wall_graph.png", "Opaque") &&
+                     WriteTexturedMaterialGraphAsset(assets / "materials/M_M24DecalGraphLayer.kiteasset",
+                                                     "M_M24DecalGraphLayer", 24011002ULL, "textures/m24_decal_graph.png", "Opaque"),
+                     "Saved M24_LayeredDecalsAndMasks materials and MaterialGraphs");
+
+        RENDER_CHECK(WriteTestSkinnedHeroAssets(assets, "materials/M_M24HeroBody.kiteasset",
+                                                "materials/M_M24HeroAccent.kiteasset", "m24-layered-rig"),
+                     "Authored skeletal receiver hero assets");
+
+        {
+            Scene scene;
+            Entity cam = scene.CreateEntityWithUUID(Kite::UUID{ 240100001ULL }, "M24LayeredCamera");
+            cam.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.35f, 6.2f);
+            auto& cc = cam.AddComponent<CameraComponent>();
+            cc.Primary = true;
+
+            Entity sun = scene.CreateEntityWithUUID(Kite::UUID{ 240100002ULL }, "M24LayeredSun");
+            sun.GetComponent<TransformComponent>().Rotation = glm::quat(glm::radians(glm::vec3(-38.0f, 22.0f, 0.0f)));
+            sun.AddComponent<DirectionalLightComponent>().Intensity = 2.2f;
+
+            Entity wall = scene.CreateEntityWithUUID(Kite::UUID{ 240100003ULL }, "OpaqueWall");
+            wall.GetComponent<TransformComponent>().Translation = glm::vec3(-1.2f, 0.2f, -2.5f);
+            wall.GetComponent<TransformComponent>().Scale = glm::vec3(3.2f, 2.8f, 0.5f);
+            auto& wallMesh = wall.AddComponent<MeshInstance3D>();
+            wallMesh.AssetPath = "builtin://cube";
+            wallMesh.ReceiveDecals = true;
+            wallMesh.DecalReceiverMask = 0x07u;
+            wall.AddComponent<MaterialComponent>().AssetPath = "materials/M_M24OpaqueWall.kiteasset";
+
+            Entity mgWall = scene.CreateEntityWithUUID(Kite::UUID{ 240100004ULL }, "GraphReceiverWall");
+            mgWall.GetComponent<TransformComponent>().Translation = glm::vec3(+2.1f, 0.2f, -2.5f);
+            mgWall.GetComponent<TransformComponent>().Scale = glm::vec3(2.4f, 2.8f, 0.5f);
+            auto& mgMesh = mgWall.AddComponent<MeshInstance3D>();
+            mgMesh.AssetPath = "builtin://cube";
+            mgMesh.ReceiveDecals = true;
+            mgMesh.DecalReceiverMask = 0x07u;
+            mgWall.AddComponent<MaterialComponent>().AssetPath = "materials/M_M24GraphReceiver.kiteasset";
+
+            Entity cutout = scene.CreateEntityWithUUID(Kite::UUID{ 240100005ULL }, "CutoutGate");
+            cutout.GetComponent<TransformComponent>().Translation = glm::vec3(+0.4f, 0.1f, -1.6f);
+            cutout.GetComponent<TransformComponent>().Scale = glm::vec3(1.6f, 2.0f, 0.2f);
+            auto& cutoutMesh = cutout.AddComponent<MeshInstance3D>();
+            cutoutMesh.AssetPath = "builtin://cube";
+            cutoutMesh.ReceiveDecals = true;
+            cutoutMesh.DecalReceiverMask = 0x03u;
+            cutout.AddComponent<MaterialComponent>().AssetPath = "materials/M_M24CutoutGate.kiteasset";
+
+            Entity floor = scene.CreateEntityWithUUID(Kite::UUID{ 240100006ULL }, "ExcludedFloor");
+            floor.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -1.5f, 0.0f);
+            floor.GetComponent<TransformComponent>().Scale = glm::vec3(9.0f, 0.3f, 9.0f);
+            auto& floorMesh = floor.AddComponent<MeshInstance3D>();
+            floorMesh.AssetPath = "builtin://cube";
+            floorMesh.ReceiveDecals = false;
+            floorMesh.DecalReceiverMask = 0u;
+            floor.AddComponent<MaterialComponent>().AssetPath = "materials/M_M24OpaqueWall.kiteasset";
+
+            Entity hero = scene.CreateEntityWithUUID(Kite::UUID{ 240100007ULL }, "HeroDecalActor");
+            hero.GetComponent<TransformComponent>().Translation = glm::vec3(-2.1f, 0.0f, -1.1f);
+            auto& skel = hero.AddComponent<SkeletalMeshComponent>();
+            skel.AssetPath = "anim/HeroCharacter.kiteasset";
+            skel.SkeletonPath = "anim/SharedRig.kiteasset";
+            skel.ReceiveDecals = true;
+            skel.DecalReceiverMask = 0x05u;
+            auto& anim = hero.AddComponent<AnimatorComponent>();
+            anim.ControllerPath = "anim/HeroController.kiteasset";
+            anim.Playing = true;
+            anim.PlaybackSpeed = 1.0f;
+
+            Entity octProbeEnt = scene.CreateEntityWithUUID(Kite::UUID{ 240100008ULL }, "OctahedralProbe");
+            octProbeEnt.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.8f, 0.0f);
+            auto& octProbe = octProbeEnt.AddComponent<ReflectionProbeComponent>();
+            octProbe.DynamicCapture = true;
+            octProbe.CaptureMode = ReflectionProbeCaptureMode::Manual;
+            octProbe.StorageMode = ReflectionProbeStorageMode::Octahedral;
+            octProbe.CaptureResolution = 64u;
+            octProbe.BlendDistance = 2.5f;
+
+            auto addDecal = [&](uint64_t id, const char* tag, const glm::vec3& pos, const glm::vec3& extents,
+                                const char* matPath, int32_t sortOrder, int32_t priority, uint32_t mask,
+                                DecalNormalBlendMode blendMode, bool editorOnly) {
+                Entity d = scene.CreateEntityWithUUID(Kite::UUID{ id }, tag);
+                d.SetEditorOnly(editorOnly);
+                d.GetComponent<TransformComponent>().Translation = pos;
+                auto& dv = d.AddComponent<DecalVolumeComponent>();
+                dv.Enabled = true;
+                dv.MaterialPath = matPath;
+                dv.BoxExtents = extents;
+                dv.SortOrder = sortOrder;
+                dv.Priority = priority;
+                dv.LayerMask = mask;
+                dv.NormalBlendMode = blendMode;
+                dv.Opacity = 0.90f;
+                dv.EditorOnly = editorOnly;
+            };
+
+            addDecal(240100010ULL, "Decal_Layer0_BasePBR", { -0.8f, 0.2f, -2.0f }, { 1.4f, 1.4f, 1.2f },
+                     "materials/M_M24DecalBasePBR.kiteasset", 1, 1, 0x01u,
+                     DecalNormalBlendMode::ReorientedNormalMapping, false);
+            addDecal(240100011ULL, "Decal_Layer1_TieMatGraph", { +1.4f, 0.2f, -2.0f }, { 1.6f, 1.2f, 1.4f },
+                     "materials/M_M24DecalGraphLayer.kiteasset", 1, 3, 0x02u,
+                     DecalNormalBlendMode::LinearBlend, false);
+            addDecal(240100012ULL, "Decal_Layer2_SkelAndCutout", { -1.6f, 0.1f, -1.2f }, { 1.5f, 1.5f, 1.8f },
+                     "materials/M_M24DecalBasePBR.kiteasset", 2, 5, 0x04u,
+                     DecalNormalBlendMode::ReorientedNormalMapping, false);
+            addDecal(240100013ULL, "Decal_ExcludedMask08", { 0.0f, 0.2f, -2.0f }, { 2.0f, 2.0f, 1.5f },
+                     "materials/M_M24DecalBasePBR.kiteasset", 3, 6, 0x08u,
+                     DecalNormalBlendMode::LinearBlend, false);
+            addDecal(240100014ULL, "Decal_EditorOnlyHidden", { 0.0f, 2.5f, -2.0f }, { 1.0f, 1.0f, 1.0f },
+                     "materials/M_M24DecalEditorOnly.kiteasset", 0, 0, 0x01u,
+                     DecalNormalBlendMode::ReorientedNormalMapping, true);
+
+            RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/M24_LayeredDecalsAndMasks.kitescene"),
+                         "Serialized scenes/M24_LayeredDecalsAndMasks.kitescene");
+        }
+        return true;
+    }
+
+#ifdef _WIN32
+    bool RunDetachedExecutable(const std::filesystem::path& exePath,
+                               const std::filesystem::path& workingDir,
+                               const std::string& args,
+                               const std::filesystem::path& logPath,
+                               uint32_t timeoutMs,
+                               uint32_t& outExitCode,
+                               std::string& outLogText);
+
+    bool RunKiteCookerPackCli(const std::filesystem::path& projPath,
+                              const std::filesystem::path& authoringRoot,
+                              const std::filesystem::path& exportDir,
+                              const std::string& backends,
+                              const std::filesystem::path& derivedCacheDir,
+                              const std::filesystem::path& logFile) {
+        const std::filesystem::path cookerExe = std::filesystem::path(KITE_COOKER_EXE);
+        RENDER_CHECK(std::filesystem::exists(cookerExe),
+                     ("KiteCooker executable exists at " + PathToUtf8(cookerExe)).c_str());
+        uint32_t exitCode = 1;
+        std::string cookLog;
+        std::string args = "pack --project \"" + PathToUtf8(projPath) + "\""
+            + " --output \"" + PathToUtf8(exportDir) + "\""
+            + " --profile Shipping"
+            + " --backends " + backends
+            + " --shaders-dir \"" + std::string(KITE_SHADER_DIR) + "\""
+            + " --copy-executables"
+            + " --executable-dir \"" + std::string(KITE_RUNTIME_DIR) + "\"";
+        if (!derivedCacheDir.empty()) {
+            args += " --derived-cache \"" + PathToUtf8(derivedCacheDir) + "\"";
+        }
+        RENDER_CHECK(RunDetachedExecutable(cookerExe, authoringRoot, args, logFile, 420000u, exitCode, cookLog),
+                     "Executed KiteCooker CLI pack");
+        RENDER_CHECK(exitCode == 0u,
+                     ("KiteCooker CLI pack succeeded (exit=" + std::to_string(exitCode) + "):\n" + cookLog).c_str());
+        return true;
+    }
+#endif
+
+    bool VerifyM24LayeredDecalsCookCPU(const std::filesystem::path& sharedDerivedCache) {
+#ifdef _WIN32
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m24_layered_cpu_" + stamp);
+        TempDirCleanup cleanup{ sandboxRoot, false };
+        AssetStateGuard assetGuard;
+        JobGuard jobGuard;
+
+        std::filesystem::path projFile;
+        std::filesystem::path assetsDir;
+        const auto authoringRoot = sandboxRoot / "authoring";
+        const auto exportDir = sandboxRoot / "Export";
+        RENDER_CHECK(AuthorM24LayeredDecalsAndMasksFixture(authoringRoot, projFile, assetsDir),
+                     "Authored M24_LayeredDecalsAndMasks project");
+
+        FileSystem::UnmountPackage();
+        AssetManager::Shutdown();
+        RENDER_CHECK(RunKiteCookerPackCli(projFile, authoringRoot, exportDir, "dx12,vulkan", sharedDerivedCache, sandboxRoot / "cook_cpu.log"),
+                     "Cooked M24_LayeredDecalsAndMasks via KiteCooker CLI");
+
+        Package pkg;
+        std::string pkgErr;
+        const auto pakPath = exportDir / "Data.kitepak";
+        RENDER_CHECK(pkg.Open(pakPath, &pkgErr) && pkg.VerifyIntegrity(&pkgErr),
+                     ("Opened & verified M24_LayeredDecalsAndMasks Data.kitepak: " + pkgErr).c_str());
+        RENDER_CHECK(pkg.GetHeader().Version == PackageLimits::kFormatVersion, "Verified KTPK v2 version");
+        RENDER_CHECK(pkg.HasEntry("materials/M_M24DecalBasePBR.kiteasset"), "M24_LayeredDecalsAndMasks packaged M_M24DecalBasePBR");
+        RENDER_CHECK(pkg.HasEntry("materials/M_M24DecalGraphLayer.kiteasset"), "M24_LayeredDecalsAndMasks packaged M_M24DecalGraphLayer");
+        RENDER_CHECK(pkg.HasEntry("materials/M_M24GraphReceiver.kiteasset"), "M24_LayeredDecalsAndMasks packaged M_M24GraphReceiver");
+        RENDER_CHECK(pkg.HasEntry(CookManifest::CanonicalPackagePath), "M24_LayeredDecalsAndMasks packaged CookManifest");
+        const std::string manifestText = ToLowerCopy(pkg.ReadEntryAsText(CookManifest::CanonicalPackagePath));
+        RENDER_CHECK(manifestText.find("textures/m24_decal_stripes.png") != std::string::npos ||
+                     pkg.HasEntry("textures/m24_decal_stripes.png"),
+                     "M24_LayeredDecalsAndMasks packaged m24_decal_stripes texture");
+        RENDER_CHECK(manifestText.find("textures/m24_decal_graph.png") != std::string::npos ||
+                     pkg.HasEntry("textures/m24_decal_graph.png"),
+                     "M24_LayeredDecalsAndMasks packaged m24_decal_graph texture");
+        RENDER_CHECK(manifestText.find("textures/m24_cutout_gate.png") != std::string::npos ||
+                     pkg.HasEntry("textures/m24_cutout_gate.png"),
+                     "M24_LayeredDecalsAndMasks packaged m24_cutout_gate texture");
+        RENDER_CHECK(pkg.HasEntry("anim/HeroCharacter.skelgeom"), "M24_LayeredDecalsAndMasks packaged HeroCharacter.skelgeom");
+        RENDER_CHECK(!pkg.HasEntry("materials/M_M24DecalEditorOnly.kiteasset"),
+                     "M24_LayeredDecalsAndMasks stripped M_M24DecalEditorOnly.kiteasset");
+        RENDER_CHECK(!pkg.HasEntry("textures/m24_decal_editor_only.png"),
+                     "M24_LayeredDecalsAndMasks stripped raw m24_decal_editor_only.png");
+        RENDER_CHECK(manifestText.find("textures/m24_decal_editor_only.png") == std::string::npos,
+                     "M24_LayeredDecalsAndMasks stripped m24_decal_editor_only.png from CookManifest");
+        RENDER_CHECK(!pkg.HasEntry("raw/hero_source.fbx"),
+                     "M24_LayeredDecalsAndMasks stripped raw/hero_source.fbx");
+        RENDER_CHECK(!std::filesystem::exists(exportDir / "dxcompiler.dll") &&
+                     !std::filesystem::exists(exportDir / "dxil.dll") &&
+                     !std::filesystem::exists(exportDir / "Resources") &&
+                     !std::filesystem::exists(exportDir / "assets"),
+                     "Shipping Export omits DXC DLLs, loose Resources/, and loose assets/");
+#endif
+        return true;
+    }
+
     bool VerifyM24PackagedRoundTripCPU(const std::filesystem::path& sharedDerivedCache) {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m24_pkg_cpu_" + stamp);
@@ -1214,6 +1623,7 @@ Canvas {
         }
         RENDER_CHECK(!hasEditorOnly && hasOctahedral && hasDecalVolume && hasWallMask7,
                      "Packaged KTPK v2 scene stripped EditorOnly decal entity and preserved M24 StorageMode/DecalVolume/ReceiveDecals state");
+        RENDER_CHECK(VerifyM24LayeredDecalsCookCPU(sharedDerivedCache), "Verified M24_LayeredDecalsAndMasks KiteCooker CPU cook");
         return true;
     }
 
@@ -1652,6 +2062,12 @@ Canvas {
         }
 
         {
+            std::error_code rmEc;
+            std::filesystem::remove_all(authoringRoot, rmEc);
+            RENDER_CHECK(!std::filesystem::exists(authoringRoot), "Removed M24 authoring tree before packaged run");
+        }
+
+        {
             uint32_t exitCode = 1;
             std::string log;
             std::string args = "--rhi=" + rhiArg + " --no-fallback --frames=8 --fixed-step-dt=0.016666667"
@@ -1717,6 +2133,145 @@ Canvas {
         }
         const double meanRgbDiff = absDiffSum / double(totalPixels * 3);
         RENDER_CHECK(meanRgbDiff <= 12.0, "M24 loose vs packaged golden frame mean RGB diff within tolerance");
+        return true;
+    }
+
+    bool VerifyM24LayeredDecalsRuntimeParity(const std::string& mode, const std::filesystem::path& sharedDerivedCache) {
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m24_layered_rt_" + mode + "_" + stamp);
+        TempDirCleanup cleanup{ sandboxRoot, false };
+        AssetStateGuard assetGuard;
+        JobGuard jobGuard;
+
+        std::filesystem::path projPath;
+        std::filesystem::path assetsDir;
+        const auto authoringRoot = sandboxRoot / "authoring";
+        const auto exportDir = sandboxRoot / "Export";
+        RENDER_CHECK(AuthorM24LayeredDecalsAndMasksFixture(authoringRoot, projPath, assetsDir),
+                     "Authored M24_LayeredDecalsAndMasks fixture");
+
+        FileSystem::UnmountPackage();
+        AssetManager::Shutdown();
+        RENDER_CHECK(RunKiteCookerPackCli(projPath, authoringRoot, exportDir, mode, sharedDerivedCache, sandboxRoot / "cook_cli.log"),
+                     ("Cooked M24_LayeredDecalsAndMasks [" + mode + "] via KiteCooker CLI").c_str());
+
+        RENDER_CHECK(!std::filesystem::exists(exportDir / "dxcompiler.dll") &&
+                     !std::filesystem::exists(exportDir / "dxil.dll") &&
+                     !std::filesystem::exists(exportDir / "Resources") &&
+                     !std::filesystem::exists(exportDir / "assets"),
+                     "Layered decals Export omits DXC DLLs, Resources/, and loose assets/");
+
+        std::string rhiArg = mode;
+        std::string expectedBackend = mode;
+        if (mode == "dx12") expectedBackend = "Direct3D 12";
+        else if (mode == "vulkan") expectedBackend = "Vulkan";
+        else if (mode == "opengl") expectedBackend = "OpenGL";
+
+        const std::filesystem::path looseRuntimeExe = std::filesystem::path(KITE_RUNTIME_DIR) / "KiteRuntime.exe";
+        const std::filesystem::path pakRuntimeExe = exportDir / "KiteRuntime.exe";
+        const std::filesystem::path loosePng = sandboxRoot / "layered_loose.png";
+        const std::filesystem::path pakPng = sandboxRoot / "layered_pak.png";
+        const std::filesystem::path looseTrace = sandboxRoot / "layered_loose.trace.txt";
+        const std::filesystem::path pakTrace = sandboxRoot / "layered_pak.trace.txt";
+
+        {
+            uint32_t exitCode = 1;
+            std::string log;
+            std::string args = "--project=\"" + PathToUtf8(projPath) + "\""
+                + " --rhi=" + rhiArg + " --no-fallback --frames=8 --fixed-step-dt=0.016666667"
+                + " --capture-frame=\"" + PathToUtf8(loosePng) + "\""
+                + " --trace-out=\"" + PathToUtf8(looseTrace) + "\"";
+            if (mode != "opengl") args += " --rhi-validation";
+            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), args,
+                                               sandboxRoot / "layered_loose.log", 240000u, exitCode, log),
+                         "Executed M24_LayeredDecalsAndMasks loose KiteRuntime run");
+            RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
+                         log.find("RHI Active Backend: " + expectedBackend) != std::string::npos,
+                         ("Layered loose run [" + mode + "] exitCode=" + std::to_string(exitCode) + ":\n" + log).c_str());
+        }
+
+        {
+            std::error_code rmEc;
+            std::filesystem::remove_all(authoringRoot, rmEc);
+            RENDER_CHECK(!std::filesystem::exists(authoringRoot),
+                         "Deleted authoring tree completely before packaged M24_LayeredDecalsAndMasks launch");
+        }
+
+        {
+            uint32_t exitCode = 1;
+            std::string log;
+            std::string args = "--rhi=" + rhiArg + " --no-fallback --frames=8 --fixed-step-dt=0.016666667"
+                + " --capture-frame=\"" + PathToUtf8(pakPng) + "\""
+                + " --trace-out=\"" + PathToUtf8(pakTrace) + "\"";
+            if (mode != "opengl") args += " --rhi-validation --require-prewarmed-shaders";
+            RENDER_CHECK(RunDetachedExecutable(pakRuntimeExe, exportDir, args,
+                                               sandboxRoot / "layered_pak.log", 120000u, exitCode, log),
+                         "Executed M24_LayeredDecalsAndMasks packaged KiteRuntime run");
+            RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
+                         log.find("RHI Active Backend: " + expectedBackend) != std::string::npos,
+                         ("Layered packaged run [" + mode + "] exitCode=" + std::to_string(exitCode) + ":\n" + log).c_str());
+            if (mode != "opengl") {
+                RENDER_CHECK(log.find("Runtime frames presented: 8") != std::string::npos &&
+                             log.find("dxc=0 initialized=0") != std::string::npos &&
+                             log.find("Runtime shader cache stats: hits=0 ") == std::string::npos,
+                             "Packaged M24_LayeredDecalsAndMasks ran 100% from prewarmed .kiteshader with zero DXC");
+            }
+        }
+
+        const auto looseLines = SplitLines(ReadWholeText(looseTrace));
+        const auto pakLines = SplitLines(ReadWholeText(pakTrace));
+        RENDER_CHECK(!looseLines.empty() && looseLines.size() == pakLines.size(),
+                     "Layered loose vs packaged trace line counts match");
+        bool sawPositiveLooseLoadedEd = false;
+        bool sawZeroPakLoadedEd = false;
+        bool sawZeroRuntimeEd = false;
+        for (size_t i = 0; i < looseLines.size(); ++i) {
+            const auto& l = looseLines[i];
+            const auto& p = pakLines[i];
+            if (l.rfind("mode=", 0) == 0 || l.rfind("strict_package_mode=", 0) == 0) continue;
+            if (l.rfind("loaded_editor_only=", 0) == 0) {
+                sawPositiveLooseLoadedEd = (l != "loaded_editor_only=0");
+                sawZeroPakLoadedEd = (p == "loaded_editor_only=0");
+                continue;
+            }
+            if (l.rfind("runtime_editor_only=", 0) == 0) {
+                sawZeroRuntimeEd = (l == "runtime_editor_only=0" && p == "runtime_editor_only=0");
+                continue;
+            }
+            RENDER_CHECK(l == p, ("Layered trace parity mismatch:\n  loose: " + l + "\n  pak:   " + p).c_str());
+        }
+        RENDER_CHECK(sawPositiveLooseLoadedEd && sawZeroPakLoadedEd && sawZeroRuntimeEd,
+                     "Packaged M24_LayeredDecalsAndMasks pruned EditorOnly decal entities cleanly");
+
+        const ImageSourceData looseImg = LoadImageSource(loosePng);
+        const ImageSourceData pakImg = LoadImageSource(pakPng);
+        RENDER_CHECK(looseImg.Error.empty() && pakImg.Error.empty() &&
+                     looseImg.Image && pakImg.Image &&
+                     !looseImg.Image->Mips.empty() && !pakImg.Image->Mips.empty(),
+                     "Loaded M24_LayeredDecalsAndMasks loose and packaged PNG captures");
+        const auto& lm = looseImg.Image->Mips[0];
+        const auto& pm = pakImg.Image->Mips[0];
+        RENDER_CHECK(lm.Width == pm.Width && lm.Height == pm.Height && lm.Width > 100 && lm.Height > 100,
+                     "Layered loose vs packaged PNG dimensions match");
+
+        double absDiffSum = 0.0;
+        double sqDiffSum = 0.0;
+        const size_t totalPixels = size_t(lm.Width) * lm.Height;
+        for (size_t idx = 0; idx < totalPixels; ++idx) {
+            const size_t off = idx * 4;
+            for (size_t c = 0; c < 3; ++c) {
+                const double d = double(int(lm.Pixels[off + c]) - int(pm.Pixels[off + c]));
+                absDiffSum += std::abs(d);
+                sqDiffSum += d * d;
+            }
+        }
+        const double meanRgbDiff = absDiffSum / double(totalPixels * 3);
+        const double mse = sqDiffSum / double(totalPixels * 3);
+        const double psnr = (mse <= 1e-12) ? 99.0 : (10.0 * std::log10((255.0 * 255.0) / mse));
+        std::cout << "  [M24_LayeredDecalsAndMasks " << mode << "] meanRgbDiff=" << meanRgbDiff
+                  << " psnr=" << psnr << " dB\n";
+        RENDER_CHECK(meanRgbDiff <= 12.0 && psnr >= 40.0,
+                     "M24_LayeredDecalsAndMasks loose vs packaged frame PSNR >= 40.0 dB and mean RGB diff <= 12.0");
         return true;
     }
 #endif
@@ -1889,8 +2444,10 @@ int main(int argc, char** argv) {
         const auto cacheDir = std::filesystem::temp_directory_path() / "kite_m24_standalone_cache";
         ok = VerifyM24PackagedRoundTripCPU(cacheDir);
     } else if (mode == "m24-dx12" || mode == "m24-vulkan" || mode == "m24-opengl") {
+        const auto backend = mode.substr(4);
         const auto cacheDir = std::filesystem::temp_directory_path() / ("kite_m24_standalone_cache_" + mode);
-        ok = VerifyM24PackagedRuntimeParity(mode.substr(4), cacheDir);
+        ok = VerifyM24PackagedRuntimeParity(backend, cacheDir) &&
+             VerifyM24LayeredDecalsRuntimeParity(backend, cacheDir);
     } else {
         std::cerr << "Unknown mode: " << mode << "\n";
         return 2;

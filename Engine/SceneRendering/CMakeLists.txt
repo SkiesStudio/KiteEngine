@@ -179,6 +179,18 @@ string(REPLACE "#include \"DecalCommon.hlsli\"" "${KITE_DECAL_COMMON}" KITE_DECA
 string(REPLACE "\n" "\n)KITE_DECAL_PROJ\"\nR\"KITE_DECAL_PROJ(" KITE_DECAL_PROJECT_CS_SOURCE "${KITE_DECAL_PROJECT_CS_SOURCE}")
 configure_file(src/DecalProjectCSSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/DecalProjectCSSource.hpp" @ONLY)
 
+set(decal_clear_corr_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DecalClearCorrespondenceCS.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${decal_clear_corr_source}")
+file(READ "${decal_clear_corr_source}" KITE_DECAL_CLEAR_CORRESPONDENCE_CS_SOURCE)
+string(REPLACE "\n" "\n)KITE_DEC_CLR\"\nR\"KITE_DEC_CLR(" KITE_DECAL_CLEAR_CORRESPONDENCE_CS_SOURCE "${KITE_DECAL_CLEAR_CORRESPONDENCE_CS_SOURCE}")
+configure_file(src/DecalClearCorrespondenceCSSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/DecalClearCorrespondenceCSSource.hpp" @ONLY)
+
+set(octahedral_prefilter_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/OctahedralPrefilter.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${octahedral_prefilter_source}")
+file(READ "${octahedral_prefilter_source}" KITE_OCTAHEDRAL_PREFILTER_SOURCE)
+string(REPLACE "\n" "\n)KITE_OCT_PREF\"\nR\"KITE_OCT_PREF(" KITE_OCTAHEDRAL_PREFILTER_SOURCE "${KITE_OCTAHEDRAL_PREFILTER_SOURCE}")
+configure_file(src/OctahedralPrefilterSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/OctahedralPrefilterSource.hpp" @ONLY)
+
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
 file(READ "${vfx_uber_source}" KITE_NATIVE_VFX)
 string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${KITE_NATIVE_VFX_PULL_COMMON}" KITE_NATIVE_VFX "${KITE_NATIVE_VFX}")

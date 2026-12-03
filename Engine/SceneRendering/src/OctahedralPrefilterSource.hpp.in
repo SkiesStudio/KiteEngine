@@ -1,0 +1,7 @@
+#pragma once
+
+namespace Kite {
+    inline constexpr const char* kOctahedralPrefilterSource = R"KITE_OCT_PREF(
+@KITE_OCTAHEDRAL_PREFILTER_SOURCE@
+)KITE_OCT_PREF";
+}

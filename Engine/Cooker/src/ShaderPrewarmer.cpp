@@ -303,7 +303,12 @@ namespace Kite {
                 } },
                 { "DecalProjectCS.hlsl", {
                     { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "64" } } },
-                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "32" } } }
+                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "32" } } },
+                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "16" } } },
+                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "8" } } }
+                } },
+                { "DecalClearCorrespondenceCS.hlsl", {
+                    { "CSClearCorrespondence", S::Compute }
                 } }
             };
         }
@@ -851,8 +856,26 @@ namespace Kite {
                     if (!prewarmInlineEntries(wrapMultiline(std::move(decalProjectSrc)), "DecalProjectCS.hlsl", {
                             { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "64" } } },
                             { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "32" } } },
+                            { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "16" } } },
                             { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "8" } } }
                         }, "InlineDecalProjectCS")) {
+                        return result;
+                    }
+                }
+                std::string decalClearCorrSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "DecalClearCorrespondenceCS.hlsl", decalClearCorrSrc)) {
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(decalClearCorrSrc)), "DecalClearCorrespondenceCS.hlsl", {
+                            { "CSClearCorrespondence", RHI::RHIShaderStage::Compute }
+                        }, "InlineDecalClearCorrespondenceCS")) {
+                        return result;
+                    }
+                }
+                std::string octPrefilterSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "OctahedralPrefilter.hlsl", octPrefilterSrc)) {
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(octPrefilterSrc)), "OctahedralPrefilter.hlsl", {
+                            { "PrefilterOctahedralMipCS", RHI::RHIShaderStage::Compute },
+                            { "FillOctahedralBorderCS", RHI::RHIShaderStage::Compute }
+                        }, "InlineOctahedralPrefilter")) {
                         return result;
                     }
                 }

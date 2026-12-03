@@ -104,7 +104,7 @@ namespace {
             desc.Macros = std::move(macros);
             return desc;
         };
-        outDescs.reserve(13);
+        outDescs.reserve(16);
         outDescs.push_back(makeDesc("VSMain", RHI::RHIShaderStage::Vertex));
         outDescs.push_back(makeDesc("VSMainSkinned", RHI::RHIShaderStage::Vertex, {{"KITE_SKINNED_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSMain", RHI::RHIShaderStage::Fragment));
@@ -121,33 +121,65 @@ namespace {
         outDescs.push_back(makeDesc("PSMainParticle", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSParticleReactiveMain", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSParticleNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSReceiverPrepMain", RHI::RHIShaderStage::Fragment,
+            {{"KITE_STAGE1_RECEIVER_PREP", "1"}}));
+        if (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) {
+            RHI::RHIShaderCompileDesc bindlessDesc;
+            bindlessDesc.Source = candidate.BindlessHLSL;
+            bindlessDesc.SourcePath = "mg_generated_bindless_material.hlsl";
+            bindlessDesc.Format = candidate.BindlessFragment.Format;
+            bindlessDesc.Stage = RHI::RHIShaderStage::Fragment;
+            bindlessDesc.EntryPoint = "PSMain";
+            outDescs.push_back(bindlessDesc);
+
+            RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
+            bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
+            bindlessPrepDesc.Macros = {{"KITE_STAGE1_RECEIVER_PREP", "1"}};
+            outDescs.push_back(std::move(bindlessPrepDesc));
+        }
         return true;
     }
 
     bool MaterialGraphProgram::ValidatePrewarmedReflections(
         const MaterialGraphDocument& document,
         RHI::RHIShaderFormat format,
-        const std::vector<RHI::RHIShaderReflection>& stageReflections13,
+        const std::vector<RHI::RHIShaderReflection>& stageReflections,
         MaterialGraphDiagnostic* error,
         const MaterialNodeRegistry& definitions,
         const MaterialHLSLRegistry& lowerings,
         RHI::RHIType backend) {
-        if (stageReflections13.size() != 13) {
-            if (error) *error = CompileError(document, "Expected 13 MaterialGraph stage reflections for validation", "MG_REFL_COUNT", "Validate");
-            return false;
-        }
         CompiledMaterialGraphProgram candidate;
         if (!Prepare(document, format, candidate, error, definitions, lowerings, MaterialGraphCompilerBackend::DXC, backend)) {
+            return false;
+        }
+        const size_t expectedCount = (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) ? 16u : 14u;
+        if (stageReflections.size() != expectedCount) {
+            if (error) {
+                *error = CompileError(
+                    document,
+                    "Expected " + std::to_string(expectedCount) + " MaterialGraph stage reflections for validation (got " +
+                    std::to_string(stageReflections.size()) + ")",
+                    "MG_REFL_COUNT",
+                    "Validate");
+            }
             return false;
         }
         candidate.ParticleBillboardVertex.Data = { 1 };
         candidate.ParticleRibbonVertex.Data = { 1 };
         candidate.ParticleMeshVertex.Data = { 1 };
-        candidate.Reflection = RHI::RHIShaderReflection::Merge({ stageReflections13[0], stageReflections13[2] });
-        candidate.SkinnedReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[1], stageReflections13[2] });
-        candidate.ParticleBillboardReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[7], stageReflections13[10] });
-        candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[8], stageReflections13[10] });
-        candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[9], stageReflections13[10] });
+        candidate.Reflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[2] });
+        candidate.SkinnedReflection = RHI::RHIShaderReflection::Merge({ stageReflections[1], stageReflections[2] });
+        candidate.ReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[13] });
+        candidate.SkinnedReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[1], stageReflections[13] });
+        candidate.ParticleBillboardReflection = RHI::RHIShaderReflection::Merge({ stageReflections[7], stageReflections[10] });
+        candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections[8], stageReflections[10] });
+        candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections[9], stageReflections[10] });
+        if (expectedCount == 16u) {
+            candidate.BindlessFragment.Data = { 1 };
+            candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[14] });
+            candidate.BindlessReceiverPrepFragment.Data = { 1 };
+            candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[15] });
+        }
         return Finalize(candidate, error);
     }
 

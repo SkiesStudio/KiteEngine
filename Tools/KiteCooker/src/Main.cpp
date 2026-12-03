@@ -58,6 +58,7 @@ namespace {
             << "  --no-shaders                Skip bundling engine shader sources\n"
             << "  --no-prewarm-shaders        Skip offline DXIL/SPIR-V .kiteshader prewarming\n"
             << "  --shaders-dir <dir>         Explicit shader directory\n"
+            << "  --derived-cache <dir>       Explicit derived cache directory\n"
             << "  --copy-executables          Copy standalone player binaries when available\n"
             << "  --executable-dir <dir>      Explicit executable directory for standalone binaries\n"
             << "  --require-scripts-dll       Require KiteScripts.dll alongside KiteRuntime.exe\n"
@@ -135,6 +136,7 @@ namespace {
                     std::cerr << "KiteCooker error: Invalid --profile '" << val << "' (expected Development or Shipping)\n";
                     return 2;
                 }
+                settings.StripRawCookedTextures = (settings.Profile == Kite::CookProfile::Shipping);
             } else if (arg == "--backends") {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
@@ -149,6 +151,10 @@ namespace {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
                 settings.ShaderDirectory = Kite::PathFromUtf8(val);
+            } else if (arg == "--derived-cache") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                settings.DerivedCacheDirectory = Kite::PathFromUtf8(val);
             } else if (arg == "--copy-executables") {
                 settings.CopyExecutables = true;
             } else if (arg == "--executable-dir") {
