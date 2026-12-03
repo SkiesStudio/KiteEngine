@@ -1435,203 +1435,226 @@ namespace Kite {
             RegisterReflectedCodec<CameraShakeComponent>(codecs, std::move(desc));
         }
 
-        // 16. RigidBody3D
+        // 16. RigidBody3D (Tier 2 HookedReflected)
         {
-            auto cb = MakeBaseCallbacks<RigidBody3D>("RigidBody3D", { "RigidBodyComponent" });
-            cb.CopyFn = [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<RigidBody3D>(ctx.SrcEntity);
-                copy.RuntimeBodyID = {};
-                ctx.DstRegistry.emplace_or_replace<RigidBody3D>(ctx.DstEntity, copy);
+            TypeDescriptor desc;
+            desc.TypeName = "RigidBody3D";
+            desc.DisplayName = "Rigid Body 3D";
+            desc.Category = "Physics";
+            desc.LegacyAliases = { "RigidBodyComponent" };
+            desc.Tier = ReflectionTier::HookedReflected;
+            BindComponentOps<RigidBody3D>(desc);
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dst) {
+                static_cast<RigidBody3D*>(dst)->RuntimeBodyID = {};
             };
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+            desc.Properties = {
+                PropertyMeta{ "MotionType", "Motion Type", "MotionType", {}, PropertyType::Enum, kDefaultPropertyFlags,
+                              sizeof(BodyMotionType), false }
+                    .WithEnumNames({ "Static", "Kinematic", "Dynamic" })
+                    .WithCustomTree(
+                        [](const void* comp) -> PropertyValue {
+                            const auto& rb = *static_cast<const RigidBody3D*>(comp);
+                            if (rb.MotionType == BodyMotionType::Kinematic) return PropertyValue::FromString("Kinematic");
+                            if (rb.MotionType == BodyMotionType::Static) return PropertyValue::FromString("Static");
+                            return PropertyValue::FromString("Dynamic");
+                        },
+                        [](void* comp, const PropertyValue& val) -> bool {
+                            auto& rb = *static_cast<RigidBody3D*>(comp);
+                            const auto& m = val.AsString();
+                            if (m == "Static") { rb.MotionType = BodyMotionType::Static; rb.IsDynamic = false; }
+                            else if (m == "Kinematic") { rb.MotionType = BodyMotionType::Kinematic; rb.IsDynamic = false; }
+                            else { rb.MotionType = BodyMotionType::Dynamic; rb.IsDynamic = true; }
+                            return true;
+                        }),
+                MakeProperty<RigidBody3D, &RigidBody3D::IsDynamic>("IsDynamic", PropertyType::Bool)
+                    .WithDisplayName("Is Dynamic")
+                    .WithCustomTree(
+                        [](const void* comp) -> PropertyValue {
+                            const auto& rb = *static_cast<const RigidBody3D*>(comp);
+                            return PropertyValue::FromBool(rb.MotionType == BodyMotionType::Dynamic);
+                        },
+                        [](void* comp, const PropertyValue& val) -> bool {
+                            auto& rb = *static_cast<RigidBody3D*>(comp);
+                            rb.IsDynamic = val.AsBool(rb.IsDynamic);
+                            if (rb.MotionType != BodyMotionType::Kinematic) {
+                                rb.MotionType = rb.IsDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static;
+                            }
+                            return true;
+                        }),
+                MakeProperty<RigidBody3D, &RigidBody3D::CollisionDetection>("CollisionDetection", PropertyType::Enum)
+                    .WithDisplayName("Collision Detection")
+                    .WithEnumNames({ "Discrete", "LinearCast" })
+                    .WithEnumCodec(
+                        [](uint64_t raw) -> std::string {
+                            return static_cast<CollisionDetectionMode>(raw) == CollisionDetectionMode::LinearCast
+                                ? "LinearCast" : "Discrete";
+                        },
+                        [](std::string_view text, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(text == "LinearCast"
+                                ? CollisionDetectionMode::LinearCast : CollisionDetectionMode::Discrete);
+                            return true;
+                        }),
+                MakeProperty<RigidBody3D, &RigidBody3D::AllowedDOFs>("AllowedDOFs", PropertyType::Bitmask)
+                    .WithDisplayName("Allowed DOFs")
+                    .WithCustomTree(
+                        [](const void* comp) -> PropertyValue {
+                            return PropertyValue::FromUInt64(static_cast<u64>(static_cast<const RigidBody3D*>(comp)->AllowedDOFs));
+                        },
+                        [](void* comp, const PropertyValue& val) -> bool {
+                            auto& rb = *static_cast<RigidBody3D*>(comp);
+                            rb.AllowedDOFs = static_cast<uint8_t>(val.AsUInt64(rb.AllowedDOFs) & 0x3Full);
+                            return true;
+                        }),
+                MakeProperty<RigidBody3D, &RigidBody3D::Mass>("Mass", PropertyType::Float)
+                    .WithRange(0.001f, 100000.0f, 0.1f),
+                MakeProperty<RigidBody3D, &RigidBody3D::AutoMassFromDensity>("AutoMassFromDensity", PropertyType::Bool)
+                    .WithDisplayName("Auto Mass From Density"),
+                MakeProperty<RigidBody3D, &RigidBody3D::CenterOfMassOffset>("CenterOfMassOffset", PropertyType::Vec3)
+                    .WithDisplayName("Center Of Mass Offset"),
+                MakeProperty<RigidBody3D, &RigidBody3D::LinearDamping>("LinearDamping", PropertyType::Float)
+                    .WithDisplayName("Linear Damping").WithRange(0.0f, 100.0f, 0.01f),
+                MakeProperty<RigidBody3D, &RigidBody3D::AngularDamping>("AngularDamping", PropertyType::Float)
+                    .WithDisplayName("Angular Damping").WithRange(0.0f, 100.0f, 0.01f),
+                MakeProperty<RigidBody3D, &RigidBody3D::GravityFactor>("GravityFactor", PropertyType::Float)
+                    .WithDisplayName("Gravity Factor").WithRange(-10.0f, 10.0f, 0.05f),
+                MakeProperty<RigidBody3D, &RigidBody3D::MaxLinearVelocity>("MaxLinearVelocity", PropertyType::Float)
+                    .WithDisplayName("Max Linear Velocity").WithRange(0.0f, 10000.0f, 1.0f),
+                MakeProperty<RigidBody3D, &RigidBody3D::MaxAngularVelocity>("MaxAngularVelocity", PropertyType::Float)
+                    .WithDisplayName("Max Angular Velocity").WithRange(0.0f, 1000.0f, 0.5f),
+                MakeProperty<RigidBody3D, &RigidBody3D::AllowSleeping>("AllowSleeping", PropertyType::Bool)
+                    .WithDisplayName("Allow Sleeping"),
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("RigidBody3D");
                 const auto& rb = ctx.Registry.get<RigidBody3D>(ctx.Entity);
-                bool isDynamic = (rb.MotionType == BodyMotionType::Dynamic);
+                if (!d || !ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &rb, out)) {
+                    return false;
+                }
                 if (ctx.IncludeRuntimeQueries) {
                     if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->Physics &&
                         !rb.RuntimeBodyID.IsInvalid() && uctx->Physics->IsBodyValid(rb.RuntimeBodyID)) {
-                        isDynamic = uctx->Physics->IsBodyDynamic(rb.RuntimeBodyID);
+                        const bool isDynamic = uctx->Physics->IsBodyDynamic(rb.RuntimeBodyID);
+                        std::string motionStr = isDynamic ? "Dynamic" : "Static";
+                        if (rb.MotionType == BodyMotionType::Kinematic) motionStr = "Kinematic";
+                        out.Properties["MotionType"] = PropertyValue::FromString(motionStr);
+                        out.Properties["IsDynamic"] = PropertyValue::FromBool(isDynamic);
                     }
                 }
-                std::string motionStr = isDynamic ? "Dynamic" : "Static";
-                if (rb.MotionType == BodyMotionType::Kinematic) motionStr = "Kinematic";
-                out.Properties["MotionType"] = PropertyValue::FromString(motionStr);
-                out.Properties["IsDynamic"] = PropertyValue::FromBool(isDynamic);
-                out.Properties["CollisionDetection"] = PropertyValue::FromString(
-                    rb.CollisionDetection == CollisionDetectionMode::LinearCast ? "LinearCast" : "Discrete");
-                out.Properties["AllowedDOFs"] = PropertyValue::FromUInt64(static_cast<u64>(rb.AllowedDOFs));
-                out.Properties["Mass"] = PropertyValue::FromFloat(rb.Mass);
-                out.Properties["AutoMassFromDensity"] = PropertyValue::FromBool(rb.AutoMassFromDensity);
-                out.Properties["CenterOfMassOffset"] = PropertyValue::FromVec3(rb.CenterOfMassOffset);
-                out.Properties["LinearDamping"] = PropertyValue::FromFloat(rb.LinearDamping);
-                out.Properties["AngularDamping"] = PropertyValue::FromFloat(rb.AngularDamping);
-                out.Properties["GravityFactor"] = PropertyValue::FromFloat(rb.GravityFactor);
-                out.Properties["MaxLinearVelocity"] = PropertyValue::FromFloat(rb.MaxLinearVelocity);
-                out.Properties["MaxAngularVelocity"] = PropertyValue::FromFloat(rb.MaxAngularVelocity);
-                out.Properties["AllowSleeping"] = PropertyValue::FromBool(rb.AllowSleeping);
                 return true;
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& rb = EnsureComp<RigidBody3D>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "MotionType")) {
-                    const auto& m = p->AsString();
-                    if (m == "Static") { rb.MotionType = BodyMotionType::Static; rb.IsDynamic = false; }
-                    else if (m == "Kinematic") { rb.MotionType = BodyMotionType::Kinematic; rb.IsDynamic = false; }
-                    else { rb.MotionType = BodyMotionType::Dynamic; rb.IsDynamic = true; }
-                }
-                if (const auto* p = FindProp(tree, "IsDynamic")) {
-                    rb.IsDynamic = p->AsBool(rb.IsDynamic);
-                    if (!FindProp(tree, "MotionType") || rb.MotionType != BodyMotionType::Kinematic) {
-                        rb.MotionType = rb.IsDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static;
-                    }
-                }
-                if (const auto* p = FindProp(tree, "CollisionDetection")) {
-                    rb.CollisionDetection = (p->AsString() == "LinearCast")
-                        ? CollisionDetectionMode::LinearCast
-                        : CollisionDetectionMode::Discrete;
-                }
-                if (const auto* p = FindProp(tree, "AllowedDOFs")) {
-                    rb.AllowedDOFs = static_cast<uint8_t>(p->AsUInt64(rb.AllowedDOFs) & 0x3Full);
-                }
-                if (const auto* p = FindProp(tree, "Mass")) rb.Mass = p->AsFloat(rb.Mass);
-                if (const auto* p = FindProp(tree, "AutoMassFromDensity")) rb.AutoMassFromDensity = p->AsBool(rb.AutoMassFromDensity);
-                if (const auto* p = FindProp(tree, "CenterOfMassOffset")) rb.CenterOfMassOffset = p->AsVec3(rb.CenterOfMassOffset);
-                if (const auto* p = FindProp(tree, "LinearDamping")) rb.LinearDamping = p->AsFloat(rb.LinearDamping);
-                if (const auto* p = FindProp(tree, "AngularDamping")) rb.AngularDamping = p->AsFloat(rb.AngularDamping);
-                if (const auto* p = FindProp(tree, "GravityFactor")) rb.GravityFactor = p->AsFloat(rb.GravityFactor);
-                if (const auto* p = FindProp(tree, "MaxLinearVelocity")) rb.MaxLinearVelocity = p->AsFloat(rb.MaxLinearVelocity);
-                if (const auto* p = FindProp(tree, "MaxAngularVelocity")) rb.MaxAngularVelocity = p->AsFloat(rb.MaxAngularVelocity);
-                if (const auto* p = FindProp(tree, "AllowSleeping")) rb.AllowSleeping = p->AsBool(rb.AllowSleeping);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
-                const auto* mt = FindProp(tree, "MotionType");
-                const auto* dyn = FindProp(tree, "IsDynamic");
-                const auto* cd = FindProp(tree, "CollisionDetection");
-                const auto* dofs = FindProp(tree, "AllowedDOFs");
-                const auto* mass = FindProp(tree, "Mass");
-                const auto* autoMass = FindProp(tree, "AutoMassFromDensity");
-                const auto* com = FindProp(tree, "CenterOfMassOffset");
-                const auto* ld = FindProp(tree, "LinearDamping");
-                const auto* ad = FindProp(tree, "AngularDamping");
-                const auto* gf = FindProp(tree, "GravityFactor");
-                const auto* maxLin = FindProp(tree, "MaxLinearVelocity");
-                const auto* maxAng = FindProp(tree, "MaxAngularVelocity");
-                const auto* sleepProp = FindProp(tree, "AllowSleeping");
-                out << "    RigidBody3D:\n";
-                out << "      MotionType: " << (mt ? mt->AsString() : "Dynamic") << "\n";
-                out << "      IsDynamic: " << ((dyn ? dyn->AsBool(true) : true) ? "true" : "false") << "\n";
-                out << "      CollisionDetection: " << (cd ? cd->AsString() : "Discrete") << "\n";
-                out << "      AllowedDOFs: " << (dofs ? dofs->AsUInt64(PhysicsDOFFlags::DOF_All) : static_cast<u64>(PhysicsDOFFlags::DOF_All)) << "\n";
-                out << "      Mass: " << (mass ? mass->AsFloat(1.0f) : 1.0f) << "\n";
-                out << "      AutoMassFromDensity: " << ((autoMass ? autoMass->AsBool(false) : false) ? "true" : "false") << "\n";
-                CodecYaml::WriteVec3(out, "CenterOfMassOffset", com ? com->AsVec3(glm::vec3(0.0f)) : glm::vec3(0.0f));
-                out << "      LinearDamping: " << (ld ? ld->AsFloat(0.05f) : 0.05f) << "\n";
-                out << "      AngularDamping: " << (ad ? ad->AsFloat(0.05f) : 0.05f) << "\n";
-                out << "      GravityFactor: " << (gf ? gf->AsFloat(1.0f) : 1.0f) << "\n";
-                out << "      MaxLinearVelocity: " << (maxLin ? maxLin->AsFloat(500.0f) : 500.0f) << "\n";
-                out << "      MaxAngularVelocity: " << (maxAng ? maxAng->AsFloat(0.25f * 3.14159265359f * 60.0f) : (0.25f * 3.14159265359f * 60.0f)) << "\n";
-                out << "      AllowSleeping: " << ((sleepProp ? sleepProp->AsBool(true) : true) ? "true" : "false") << "\n";
-                return true;
-            };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "RigidBody3D";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    bool b = false;
-                    glm::vec3 v3(0.0f);
-                    try {
-                        if (k == "MotionType" || k == "CollisionDetection") {
-                            out.Properties[k] = PropertyValue::FromString(v);
-                        }
-                        else if (k == "AllowedDOFs") {
-                            out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
-                        }
-                        else if (k == "CenterOfMassOffset" && CodecYaml::ParseVec3(v, v3)) {
-                            out.Properties[k] = PropertyValue::FromVec3(v3);
-                        }
-                        else if ((k == "IsDynamic" || k == "AutoMassFromDensity" || k == "AllowSleeping") && CodecYaml::ParseBool(v, b)) {
-                            out.Properties[k] = PropertyValue::FromBool(b);
-                        }
-                        else if (k == "Mass" || k == "LinearDamping" || k == "AngularDamping" ||
-                                 k == "GravityFactor" || k == "MaxLinearVelocity" || k == "MaxAngularVelocity") {
-                            out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        }
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<RigidBody3D>(codecs, std::move(desc), std::move(overrides));
         }
 
-        // 17. CollisionShape3D
+        // 17. CollisionShape3D (Tier 2 HookedReflected)
         {
-            auto cb = MakeBaseCallbacks<CollisionShape3D>("CollisionShape3D", { "CollisionShape" });
-            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
-                const auto& cs = ctx.Registry.get<CollisionShape3D>(ctx.Entity);
-                const std::string shapeName = CollisionShapeTypeToString(cs.ShapeType);
+            auto combineToStr = [](uint64_t raw) -> std::string {
+                return PhysicsMaterial::CombineModeToString(static_cast<PhysicsCombineMode>(raw));
+            };
+            auto strToCombine = [](std::string_view text, uint64_t& out) -> bool {
+                PhysicsCombineMode m = PhysicsCombineMode::Average;
+                if (!PhysicsMaterial::CombineModeFromString(std::string(text), m)) return false;
+                out = static_cast<uint64_t>(m);
+                return true;
+            };
 
-                float friction = cs.Friction;
-                float restitution = cs.Restitution;
+            TypeDescriptor desc;
+            desc.TypeName = "CollisionShape3D";
+            desc.DisplayName = "Collision Shape 3D";
+            desc.Category = "Physics";
+            desc.LegacyAliases = { "CollisionShape" };
+            desc.Tier = ReflectionTier::HookedReflected;
+            BindComponentOps<CollisionShape3D>(desc);
+            desc.Properties = {
+                MakeProperty<CollisionShape3D, &CollisionShape3D::ShapeType>("ShapeType", PropertyType::Enum)
+                    .WithDisplayName("Shape Type")
+                    .WithEnumNames({ "Box", "Sphere", "Capsule", "Cylinder", "Cone", "Plane", "ConvexHull", "Mesh" })
+                    .WithEnumCodec(
+                        [](uint64_t raw) -> std::string {
+                            return CollisionShapeTypeToString(static_cast<CollisionShapeType>(raw));
+                        },
+                        [](std::string_view text, uint64_t& out) -> bool {
+                            out = static_cast<uint64_t>(ParseCollisionShapeType(std::string(text)));
+                            return true;
+                        }),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::HalfExtent>("HalfExtent", PropertyType::Vec3)
+                    .WithDisplayName("Half Extent"),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.001f, 1000.0f, 0.05f),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::HalfHeight>("HalfHeight", PropertyType::Float)
+                    .WithDisplayName("Half Height").WithRange(0.001f, 1000.0f, 0.05f),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::CapsuleAxis>("CapsuleAxis", PropertyType::UInt32)
+                    .WithDisplayName("Capsule Axis").WithRange(0.0f, 2.0f, 1.0f)
+                    .WithCustomTree(
+                        [](const void* comp) -> PropertyValue {
+                            return PropertyValue::FromUInt64(static_cast<u64>(static_cast<const CollisionShape3D*>(comp)->CapsuleAxis));
+                        },
+                        [](void* comp, const PropertyValue& val) -> bool {
+                            auto& cs = *static_cast<CollisionShape3D*>(comp);
+                            cs.CapsuleAxis = static_cast<u8>(std::min<u64>(val.AsUInt64(cs.CapsuleAxis), 2ull));
+                            return true;
+                        }),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Offset>("Offset", PropertyType::Vec3),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Rotation>("Rotation", PropertyType::Quat),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Friction>("Friction", PropertyType::Float)
+                    .WithRange(0.0f, 5.0f, 0.05f),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Restitution>("Restitution", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.05f),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::Density>("Density", PropertyType::Float)
+                    .WithRange(0.01f, 100000.0f, 10.0f),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::FrictionCombine>("FrictionCombine", PropertyType::Enum)
+                    .WithDisplayName("Friction Combine")
+                    .WithEnumNames({ "Average", "Min", "Multiply", "Max" })
+                    .WithEnumCodec(combineToStr, strToCombine),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::RestitutionCombine>("RestitutionCombine", PropertyType::Enum)
+                    .WithDisplayName("Restitution Combine")
+                    .WithEnumNames({ "Average", "Min", "Multiply", "Max" })
+                    .WithEnumCodec(combineToStr, strToCombine),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::SurfaceTag>("SurfaceTag", PropertyType::String)
+                    .WithDisplayName("Surface Tag")
+                    .WithCustomTree(
+                        [](const void* comp) -> PropertyValue {
+                            const auto& cs = *static_cast<const CollisionShape3D*>(comp);
+                            return PropertyValue::FromString(cs.SurfaceTag.empty() ? "Default" : cs.SurfaceTag);
+                        },
+                        [](void* comp, const PropertyValue& val) -> bool {
+                            if (val.Kind == PropertyValueKind::String) {
+                                static_cast<CollisionShape3D*>(comp)->SurfaceTag = val.AsString();
+                            }
+                            return true;
+                        }),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::PhysicsMaterialPath>("PhysicsMaterialPath", PropertyType::String)
+                    .WithDisplayName("Physics Material Path").WithAssetKind("PhysicsMaterial"),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::PhysicsMaterialAsset>("PhysicsMaterialAsset", PropertyType::AssetUUID,
+                                                                                       kDefaultPropertyFlags | PropertyFlags::AssetRef)
+                    .WithDisplayName("Physics Material Asset").WithAssetKind("PhysicsMaterial"),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::CookedShapePath>("CookedShapePath", PropertyType::String)
+                    .WithDisplayName("Cooked Shape Path"),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::IsTrigger>("IsTrigger", PropertyType::Bool)
+                    .WithDisplayName("Is Trigger"),
+                MakeProperty<CollisionShape3D, &CollisionShape3D::AutoFitToMesh>("AutoFitToMesh", PropertyType::Bool)
+                    .WithDisplayName("Auto Fit To Mesh"),
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+                const TypeDescriptor* d = ReflectionRegistry::Get().FindType("CollisionShape3D");
+                const auto& cs = ctx.Registry.get<CollisionShape3D>(ctx.Entity);
+                if (!d || !ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &cs, out)) {
+                    return false;
+                }
                 if (ctx.IncludeRuntimeQueries && ctx.Registry.all_of<RigidBody3D>(ctx.Entity)) {
                     const auto& rb = ctx.Registry.get<RigidBody3D>(ctx.Entity);
                     if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->Physics &&
                         !rb.RuntimeBodyID.IsInvalid() && uctx->Physics->IsBodyValid(rb.RuntimeBodyID)) {
-                        friction = uctx->Physics->GetBodyFriction(rb.RuntimeBodyID);
-                        restitution = uctx->Physics->GetBodyRestitution(rb.RuntimeBodyID);
+                        out.Properties["Friction"] = PropertyValue::FromFloat(uctx->Physics->GetBodyFriction(rb.RuntimeBodyID));
+                        out.Properties["Restitution"] = PropertyValue::FromFloat(uctx->Physics->GetBodyRestitution(rb.RuntimeBodyID));
                     }
                 }
-                out.Properties["ShapeType"] = PropertyValue::FromString(shapeName);
-                out.Properties["HalfExtent"] = PropertyValue::FromVec3(cs.HalfExtent);
-                out.Properties["Radius"] = PropertyValue::FromFloat(cs.Radius);
-                out.Properties["HalfHeight"] = PropertyValue::FromFloat(cs.HalfHeight);
-                out.Properties["CapsuleAxis"] = PropertyValue::FromUInt64(static_cast<u64>(cs.CapsuleAxis));
-                out.Properties["Offset"] = PropertyValue::FromVec3(cs.Offset);
-                out.Properties["Rotation"] = PropertyValue::FromQuat(cs.Rotation);
-                out.Properties["Friction"] = PropertyValue::FromFloat(friction);
-                out.Properties["Restitution"] = PropertyValue::FromFloat(restitution);
-                out.Properties["Density"] = PropertyValue::FromFloat(cs.Density);
-                out.Properties["FrictionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(cs.FrictionCombine));
-                out.Properties["RestitutionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(cs.RestitutionCombine));
-                out.Properties["SurfaceTag"] = PropertyValue::FromString(cs.SurfaceTag.empty() ? "Default" : cs.SurfaceTag);
-                out.Properties["PhysicsMaterialPath"] = PropertyValue::FromString(cs.PhysicsMaterialPath);
-                out.Properties["PhysicsMaterialAsset"] = PropertyValue::FromUInt64(static_cast<uint64_t>(cs.PhysicsMaterialAsset));
-                out.Properties["CookedShapePath"] = PropertyValue::FromString(cs.CookedShapePath);
-                out.Properties["IsTrigger"] = PropertyValue::FromBool(cs.IsTrigger);
-                out.Properties["AutoFitToMesh"] = PropertyValue::FromBool(cs.AutoFitToMesh);
                 return true;
             };
-            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
-                auto& cs = EnsureComp<CollisionShape3D>(ctx.Registry, ctx.Entity);
-                if (const auto* p = FindProp(tree, "ShapeType")) {
-                    cs.ShapeType = ParseCollisionShapeType(p->AsString());
-                }
-                if (const auto* p = FindProp(tree, "HalfExtent")) cs.HalfExtent = p->AsVec3(cs.HalfExtent);
-                if (const auto* p = FindProp(tree, "Radius")) cs.Radius = p->AsFloat(cs.Radius);
-                if (const auto* p = FindProp(tree, "HalfHeight")) cs.HalfHeight = p->AsFloat(cs.HalfHeight);
-                if (const auto* p = FindProp(tree, "CapsuleAxis")) cs.CapsuleAxis = static_cast<u8>(std::min<u64>(p->AsUInt64(cs.CapsuleAxis), 2ull));
-                if (const auto* p = FindProp(tree, "Offset")) cs.Offset = p->AsVec3(cs.Offset);
-                if (const auto* p = FindProp(tree, "Rotation")) cs.Rotation = p->AsQuat(cs.Rotation);
-                if (const auto* p = FindProp(tree, "Friction")) cs.Friction = p->AsFloat(cs.Friction);
-                if (const auto* p = FindProp(tree, "Restitution")) cs.Restitution = p->AsFloat(cs.Restitution);
-                if (const auto* p = FindProp(tree, "Density")) cs.Density = p->AsFloat(cs.Density);
-                if (const auto* p = FindProp(tree, "FrictionCombine")) {
-                    PhysicsCombineMode m = cs.FrictionCombine;
-                    if (PhysicsMaterial::CombineModeFromString(p->AsString(), m)) cs.FrictionCombine = m;
-                }
-                if (const auto* p = FindProp(tree, "RestitutionCombine")) {
-                    PhysicsCombineMode m = cs.RestitutionCombine;
-                    if (PhysicsMaterial::CombineModeFromString(p->AsString(), m)) cs.RestitutionCombine = m;
-                }
-                if (const auto* p = FindProp(tree, "SurfaceTag")) cs.SurfaceTag = p->AsString();
-                if (const auto* p = FindProp(tree, "PhysicsMaterialPath")) cs.PhysicsMaterialPath = p->AsString();
-                if (const auto* p = FindProp(tree, "PhysicsMaterialAsset")) cs.PhysicsMaterialAsset = UUID(p->AsUInt64());
-                if (const auto* p = FindProp(tree, "CookedShapePath")) cs.CookedShapePath = p->AsString();
-                if (const auto* p = FindProp(tree, "IsTrigger")) cs.IsTrigger = p->AsBool(cs.IsTrigger);
-                if (const auto* p = FindProp(tree, "AutoFitToMesh")) cs.AutoFitToMesh = p->AsBool(cs.AutoFitToMesh);
-                return true;
-            };
-            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
                 const auto* st = FindProp(tree, "ShapeType");
                 const auto* he = FindProp(tree, "HalfExtent");
                 const auto* r = FindProp(tree, "Radius");
@@ -1677,36 +1700,7 @@ namespace Kite {
                 out << "      AutoFitToMesh: " << ((autoFit ? autoFit->AsBool(false) : false) ? "true" : "false") << "\n";
                 return true;
             };
-            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
-                out.ComponentName = "CollisionShape3D";
-                for (const auto& line : lines) {
-                    std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
-                    glm::vec3 v3{ 0.0f };
-                    glm::quat q{ 1.0f, 0.0f, 0.0f, 0.0f };
-                    bool b = false;
-                    try {
-                        if (k == "ShapeType" || k == "FrictionCombine" || k == "RestitutionCombine" ||
-                            k == "SurfaceTag" || k == "PhysicsMaterialPath" || k == "CookedShapePath") {
-                            out.Properties[k] = PropertyValue::FromString(v);
-                        } else if (k == "PhysicsMaterialAsset") {
-                            out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
-                        } else if (k == "CapsuleAxis") {
-                            out.Properties[k] = PropertyValue::FromUInt64(static_cast<u64>(std::stoull(v)));
-                        } else if ((k == "HalfExtent" || k == "Offset") && CodecYaml::ParseVec3(v, v3)) {
-                            out.Properties[k] = PropertyValue::FromVec3(v3);
-                        } else if (k == "Rotation" && CodecYaml::ParseQuat(v, q)) {
-                            out.Properties[k] = PropertyValue::FromQuat(q);
-                        } else if (k == "Radius" || k == "HalfHeight" || k == "Friction" || k == "Restitution" || k == "Density") {
-                            out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        } else if ((k == "IsTrigger" || k == "AutoFitToMesh") && CodecYaml::ParseBool(v, b)) {
-                            out.Properties[k] = PropertyValue::FromBool(b);
-                        }
-                    } catch (...) {}
-                }
-                return true;
-            };
-            codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+            RegisterReflectedCodec<CollisionShape3D>(codecs, std::move(desc), std::move(overrides));
         }
 
         // 18. ScriptStackComponent (Tier 3 CustomCodec + dynamic EntityRef path descriptor)
@@ -2218,99 +2212,60 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
-        // 23. CharacterControllerComponent
-        RegisterSimpleTreeCodec<CharacterControllerComponent>(
-            codecs, "CharacterControllerComponent",
-            [](const ComponentWriteContext&, const CharacterControllerComponent& ccc, ComponentPropertyTree& out) {
-                out.Properties["WalkSpeed"] = PropertyValue::FromFloat(ccc.WalkSpeed);
-                out.Properties["RunSpeed"] = PropertyValue::FromFloat(ccc.RunSpeed);
-                out.Properties["JumpSpeed"] = PropertyValue::FromFloat(ccc.JumpSpeed);
-                out.Properties["TurnSmoothing"] = PropertyValue::FromFloat(ccc.TurnSmoothing);
-                out.Properties["OrientRotationToMovement"] = PropertyValue::FromBool(ccc.OrientRotationToMovement);
-                out.Properties["Settings.Radius"] = PropertyValue::FromFloat(ccc.Settings.Radius);
-                out.Properties["Settings.HalfHeight"] = PropertyValue::FromFloat(ccc.Settings.HalfHeight);
-                out.Properties["Settings.Mass"] = PropertyValue::FromFloat(ccc.Settings.Mass);
-                out.Properties["Settings.MaxSlopeAngle"] = PropertyValue::FromFloat(ccc.Settings.MaxSlopeAngle);
-                out.Properties["Settings.StepOffset"] = PropertyValue::FromFloat(ccc.Settings.StepOffset);
-                out.Properties["Settings.CoyoteTimeSeconds"] = PropertyValue::FromFloat(ccc.Settings.CoyoteTimeSeconds);
-                out.Properties["Settings.JumpBufferSeconds"] = PropertyValue::FromFloat(ccc.Settings.JumpBufferSeconds);
-                out.Properties["Settings.MaxAirJumps"] = PropertyValue::FromUInt64(ccc.Settings.MaxAirJumps);
-                out.Properties["Settings.GroundAcceleration"] = PropertyValue::FromFloat(ccc.Settings.GroundAcceleration);
-                out.Properties["Settings.GroundDeceleration"] = PropertyValue::FromFloat(ccc.Settings.GroundDeceleration);
-                out.Properties["Settings.AirControl"] = PropertyValue::FromFloat(ccc.Settings.AirControl);
-                out.Properties["Settings.AirDrag"] = PropertyValue::FromFloat(ccc.Settings.AirDrag);
-                out.Properties["ConsumeRootMotion"] = PropertyValue::FromBool(ccc.ConsumeRootMotion);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, CharacterControllerComponent& ccc) {
-                if (const auto* p = FindProp(tree, "WalkSpeed")) ccc.WalkSpeed = p->AsFloat(ccc.WalkSpeed);
-                if (const auto* p = FindProp(tree, "RunSpeed")) ccc.RunSpeed = p->AsFloat(ccc.RunSpeed);
-                if (const auto* p = FindProp(tree, "JumpSpeed")) ccc.JumpSpeed = p->AsFloat(ccc.JumpSpeed);
-                if (const auto* p = FindProp(tree, "TurnSmoothing")) ccc.TurnSmoothing = p->AsFloat(ccc.TurnSmoothing);
-                if (const auto* p = FindProp(tree, "OrientRotationToMovement")) ccc.OrientRotationToMovement = p->AsBool(ccc.OrientRotationToMovement);
-                if (const auto* p = FindProp(tree, "Settings.Radius")) ccc.Settings.Radius = p->AsFloat(ccc.Settings.Radius);
-                if (const auto* p = FindProp(tree, "Settings.HalfHeight")) ccc.Settings.HalfHeight = p->AsFloat(ccc.Settings.HalfHeight);
-                if (const auto* p = FindProp(tree, "Settings.Mass")) ccc.Settings.Mass = p->AsFloat(ccc.Settings.Mass);
-                if (const auto* p = FindProp(tree, "Settings.MaxSlopeAngle")) ccc.Settings.MaxSlopeAngle = p->AsFloat(ccc.Settings.MaxSlopeAngle);
-                if (const auto* p = FindProp(tree, "Settings.StepOffset")) ccc.Settings.StepOffset = p->AsFloat(ccc.Settings.StepOffset);
-                if (const auto* p = FindProp(tree, "Settings.CoyoteTimeSeconds")) ccc.Settings.CoyoteTimeSeconds = p->AsFloat(ccc.Settings.CoyoteTimeSeconds);
-                if (const auto* p = FindProp(tree, "Settings.JumpBufferSeconds")) ccc.Settings.JumpBufferSeconds = p->AsFloat(ccc.Settings.JumpBufferSeconds);
-                if (const auto* p = FindProp(tree, "Settings.MaxAirJumps")) ccc.Settings.MaxAirJumps = static_cast<u32>(p->AsUInt64(ccc.Settings.MaxAirJumps));
-                if (const auto* p = FindProp(tree, "Settings.GroundAcceleration")) ccc.Settings.GroundAcceleration = p->AsFloat(ccc.Settings.GroundAcceleration);
-                if (const auto* p = FindProp(tree, "Settings.GroundDeceleration")) ccc.Settings.GroundDeceleration = p->AsFloat(ccc.Settings.GroundDeceleration);
-                if (const auto* p = FindProp(tree, "Settings.AirControl")) ccc.Settings.AirControl = p->AsFloat(ccc.Settings.AirControl);
-                if (const auto* p = FindProp(tree, "Settings.AirDrag")) ccc.Settings.AirDrag = p->AsFloat(ccc.Settings.AirDrag);
-                if (const auto* p = FindProp(tree, "ConsumeRootMotion")) ccc.ConsumeRootMotion = p->AsBool(ccc.ConsumeRootMotion);
-            },
-            [](const CharacterControllerComponent& ccc, std::ostream& out) {
-                out << "    CharacterControllerComponent:\n";
-                out << "      WalkSpeed: " << ccc.WalkSpeed << "\n";
-                out << "      RunSpeed: " << ccc.RunSpeed << "\n";
-                out << "      JumpSpeed: " << ccc.JumpSpeed << "\n";
-                out << "      TurnSmoothing: " << ccc.TurnSmoothing << "\n";
-                out << "      OrientRotationToMovement: " << (ccc.OrientRotationToMovement ? "true" : "false") << "\n";
-                out << "      Radius: " << ccc.Settings.Radius << "\n";
-                out << "      HalfHeight: " << ccc.Settings.HalfHeight << "\n";
-                out << "      Mass: " << ccc.Settings.Mass << "\n";
-                out << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
-                out << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
-                out << "      CoyoteTimeSeconds: " << ccc.Settings.CoyoteTimeSeconds << "\n";
-                out << "      JumpBufferSeconds: " << ccc.Settings.JumpBufferSeconds << "\n";
-                out << "      MaxAirJumps: " << ccc.Settings.MaxAirJumps << "\n";
-                out << "      GroundAcceleration: " << ccc.Settings.GroundAcceleration << "\n";
-                out << "      GroundDeceleration: " << ccc.Settings.GroundDeceleration << "\n";
-                out << "      AirControl: " << ccc.Settings.AirControl << "\n";
-                out << "      AirDrag: " << ccc.Settings.AirDrag << "\n";
-                out << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
-            },
-            [](const std::string& trimmed, CharacterControllerComponent& ccc) {
-                try {
-                    if (trimmed.rfind("WalkSpeed:", 0) == 0) ccc.WalkSpeed = std::stof(CodecYaml::Trim(trimmed.substr(10)));
-                    else if (trimmed.rfind("RunSpeed:", 0) == 0) ccc.RunSpeed = std::stof(CodecYaml::Trim(trimmed.substr(9)));
-                    else if (trimmed.rfind("JumpSpeed:", 0) == 0) ccc.JumpSpeed = std::stof(CodecYaml::Trim(trimmed.substr(10)));
-                    else if (trimmed.rfind("TurnSmoothing:", 0) == 0) ccc.TurnSmoothing = std::stof(CodecYaml::Trim(trimmed.substr(14)));
-                    else if (trimmed.rfind("OrientRotationToMovement:", 0) == 0) ccc.OrientRotationToMovement = (CodecYaml::Trim(trimmed.substr(25)) == "true");
-                    else if (trimmed.rfind("Radius:", 0) == 0) ccc.Settings.Radius = std::stof(CodecYaml::Trim(trimmed.substr(7)));
-                    else if (trimmed.rfind("HalfHeight:", 0) == 0) ccc.Settings.HalfHeight = std::stof(CodecYaml::Trim(trimmed.substr(11)));
-                    else if (trimmed.rfind("Mass:", 0) == 0) ccc.Settings.Mass = std::stof(CodecYaml::Trim(trimmed.substr(5)));
-                    else if (trimmed.rfind("MaxSlopeAngle:", 0) == 0) ccc.Settings.MaxSlopeAngle = std::stof(CodecYaml::Trim(trimmed.substr(14)));
-                    else if (trimmed.rfind("StepOffset:", 0) == 0) ccc.Settings.StepOffset = std::stof(CodecYaml::Trim(trimmed.substr(11)));
-                    else if (trimmed.rfind("CoyoteTimeSeconds:", 0) == 0) ccc.Settings.CoyoteTimeSeconds = std::stof(CodecYaml::Trim(trimmed.substr(18)));
-                    else if (trimmed.rfind("JumpBufferSeconds:", 0) == 0) ccc.Settings.JumpBufferSeconds = std::stof(CodecYaml::Trim(trimmed.substr(18)));
-                    else if (trimmed.rfind("MaxAirJumps:", 0) == 0) ccc.Settings.MaxAirJumps = static_cast<u32>(std::stoul(CodecYaml::Trim(trimmed.substr(12))));
-                    else if (trimmed.rfind("GroundAcceleration:", 0) == 0) ccc.Settings.GroundAcceleration = std::stof(CodecYaml::Trim(trimmed.substr(19)));
-                    else if (trimmed.rfind("GroundDeceleration:", 0) == 0) ccc.Settings.GroundDeceleration = std::stof(CodecYaml::Trim(trimmed.substr(19)));
-                    else if (trimmed.rfind("AirControl:", 0) == 0) ccc.Settings.AirControl = std::stof(CodecYaml::Trim(trimmed.substr(11)));
-                    else if (trimmed.rfind("AirDrag:", 0) == 0) ccc.Settings.AirDrag = std::stof(CodecYaml::Trim(trimmed.substr(8)));
-                    else if (trimmed.rfind("ConsumeRootMotion:", 0) == 0) ccc.ConsumeRootMotion = (CodecYaml::Trim(trimmed.substr(18)) == "true");
-                } catch (...) {}
-            },
-            [](const ComponentCopyContext& ctx) {
-                auto cccCopy = ctx.SrcRegistry.get<CharacterControllerComponent>(ctx.SrcEntity);
-                cccCopy.RuntimeController.reset();
-                cccCopy.PurgePendingRootMotion();
-                cccCopy.RootMotionDiagnostic.clear();
-                ctx.DstRegistry.emplace_or_replace<CharacterControllerComponent>(ctx.DstEntity, cccCopy);
-            });
+        // 23. CharacterControllerComponent (Tier 2 HookedReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "CharacterControllerComponent";
+            desc.DisplayName = "Character Controller";
+            desc.Category = "Physics";
+            desc.Tier = ReflectionTier::HookedReflected;
+            BindComponentOps<CharacterControllerComponent>(desc);
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dst) {
+                auto* ccc = static_cast<CharacterControllerComponent*>(dst);
+                ccc->RuntimeController.reset();
+                ccc->PurgePendingRootMotion();
+                ccc->RootMotionDiagnostic.clear();
+            };
+            desc.Properties = {
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::WalkSpeed>("WalkSpeed", PropertyType::Float)
+                    .WithDisplayName("Walk Speed").WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::RunSpeed>("RunSpeed", PropertyType::Float)
+                    .WithDisplayName("Run Speed").WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::JumpSpeed>("JumpSpeed", PropertyType::Float)
+                    .WithDisplayName("Jump Speed").WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::TurnSmoothing>("TurnSmoothing", PropertyType::Float)
+                    .WithDisplayName("Turn Smoothing").WithRange(0.0f, 100.0f, 0.5f),
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::OrientRotationToMovement>("OrientRotationToMovement", PropertyType::Bool)
+                    .WithDisplayName("Orient Rotation To Movement"),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::Radius>("Settings.Radius", PropertyType::Float)
+                    .WithDisplayName("Radius").WithYamlKey("Radius").WithCategory("Capsule").WithRange(0.05f, 10.0f, 0.05f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::HalfHeight>("Settings.HalfHeight", PropertyType::Float)
+                    .WithDisplayName("Half Height").WithYamlKey("HalfHeight").WithCategory("Capsule").WithRange(0.05f, 10.0f, 0.05f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::Mass>("Settings.Mass", PropertyType::Float)
+                    .WithDisplayName("Mass").WithYamlKey("Mass").WithCategory("Capsule").WithRange(1.0f, 10000.0f, 1.0f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::MaxSlopeAngle>("Settings.MaxSlopeAngle", PropertyType::Float)
+                    .WithDisplayName("Max Slope Angle").WithYamlKey("MaxSlopeAngle").WithCategory("Movement").WithRange(0.0f, 89.0f, 1.0f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::StepOffset>("Settings.StepOffset", PropertyType::Float)
+                    .WithDisplayName("Step Offset").WithYamlKey("StepOffset").WithCategory("Movement").WithRange(0.0f, 2.0f, 0.05f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::CoyoteTimeSeconds>("Settings.CoyoteTimeSeconds", PropertyType::Float)
+                    .WithDisplayName("Coyote Time Seconds").WithYamlKey("CoyoteTimeSeconds").WithCategory("Jumping").WithRange(0.0f, 2.0f, 0.01f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::JumpBufferSeconds>("Settings.JumpBufferSeconds", PropertyType::Float)
+                    .WithDisplayName("Jump Buffer Seconds").WithYamlKey("JumpBufferSeconds").WithCategory("Jumping").WithRange(0.0f, 2.0f, 0.01f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::MaxAirJumps>("Settings.MaxAirJumps", PropertyType::UInt32)
+                    .WithDisplayName("Max Air Jumps").WithYamlKey("MaxAirJumps").WithCategory("Jumping").WithRange(0.0f, 16.0f, 1.0f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::GroundAcceleration>("Settings.GroundAcceleration", PropertyType::Float)
+                    .WithDisplayName("Ground Acceleration").WithYamlKey("GroundAcceleration").WithCategory("Movement").WithRange(0.0f, 500.0f, 0.5f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::GroundDeceleration>("Settings.GroundDeceleration", PropertyType::Float)
+                    .WithDisplayName("Ground Deceleration").WithYamlKey("GroundDeceleration").WithCategory("Movement").WithRange(0.0f, 500.0f, 0.5f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::AirControl>("Settings.AirControl", PropertyType::Float)
+                    .WithDisplayName("Air Control").WithYamlKey("AirControl").WithCategory("Movement").WithRange(0.0f, 10.0f, 0.05f),
+                MakeSubProperty<CharacterControllerComponent, &CharacterControllerComponent::Settings, &CharacterControllerSettings::AirDrag>("Settings.AirDrag", PropertyType::Float)
+                    .WithDisplayName("Air Drag").WithYamlKey("AirDrag").WithCategory("Movement").WithRange(0.0f, 100.0f, 0.05f),
+                MakeProperty<CharacterControllerComponent, &CharacterControllerComponent::ConsumeRootMotion>("ConsumeRootMotion", PropertyType::Bool)
+                    .WithDisplayName("Consume Root Motion"),
+            };
+            RegisterReflectedCodec<CharacterControllerComponent>(codecs, std::move(desc));
+        }
 
         // 24. VFXComponent (Tier 3 CustomCodec + metadata descriptor)
         {
@@ -2782,7 +2737,21 @@ namespace Kite {
             RegisterReflectedCodec<UICanvasComponent>(codecs, std::move(desc), std::move(overrides));
         }
 
-        // 29. CompoundCollider3D
+        // 29. CompoundCollider3D (Tier 3 CustomCodec + metadata descriptor)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "CompoundCollider3D";
+            desc.DisplayName = "Compound Collider 3D";
+            desc.Category = "Physics";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "CompoundCollider3D";
+            BindComponentOps<CompoundCollider3D>(desc);
+            desc.Properties = {
+                MakeProperty<CompoundCollider3D, &CompoundCollider3D::AllowRuntimeShapeMutation>("AllowRuntimeShapeMutation", PropertyType::Bool)
+                    .WithDisplayName("Allow Runtime Shape Mutation"),
+            };
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+        }
         RegisterSimpleTreeCodec<CompoundCollider3D>(
             codecs, "CompoundCollider3D",
             [](const ComponentWriteContext&, const CompoundCollider3D& cc, ComponentPropertyTree& out) {
@@ -2935,469 +2904,204 @@ namespace Kite {
                 } catch (...) {}
             });
 
-        // 30-35. Physics Joint Components (FixedJoint3D..SixDOFJoint3D)
-        auto motorModeToString = [](JointMotorMode mode) -> const char* {
-            switch (mode) {
-                case JointMotorMode::Velocity: return "Velocity";
-                case JointMotorMode::Position: return "Position";
-                default: return "Off";
-            }
-        };
-        auto parseMotorMode = [](std::string_view text) -> JointMotorMode {
-            if (text == "Velocity") return JointMotorMode::Velocity;
-            if (text == "Position") return JointMotorMode::Position;
-            return JointMotorMode::Off;
-        };
-        auto writeJointCommonTree = [](const JointCommonSettings& j, ComponentPropertyTree& out) {
-            out.Properties["ConnectedEntityUUID"] = PropertyValue::FromUInt64(static_cast<u64>(j.ConnectedEntityUUID));
-            out.Properties["LocalAnchorA"] = PropertyValue::FromVec3(j.LocalAnchorA);
-            out.Properties["LocalAnchorB"] = PropertyValue::FromVec3(j.LocalAnchorB);
-            out.Properties["AutoConfigureConnectedAnchor"] = PropertyValue::FromBool(j.AutoConfigureConnectedAnchor);
-            out.Properties["CollideConnected"] = PropertyValue::FromBool(j.CollideConnected);
-            out.Properties["BreakForce"] = PropertyValue::FromFloat(j.BreakForce);
-            out.Properties["BreakTorque"] = PropertyValue::FromFloat(j.BreakTorque);
-        };
-        auto readJointCommonTree = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, JointCommonSettings& j) {
-            if (const auto* p = FindProp(tree, "ConnectedEntityUUID")) {
-                j.ConnectedEntityUUID = UUID(p->AsUInt64(static_cast<u64>(j.ConnectedEntityUUID)));
-                RemapOptionalUUID(j.ConnectedEntityUUID, ctx.EntityUUIDMap, ctx.Registry);
-            }
-            if (const auto* p = FindProp(tree, "LocalAnchorA")) j.LocalAnchorA = p->AsVec3(j.LocalAnchorA);
-            if (const auto* p = FindProp(tree, "LocalAnchorB")) j.LocalAnchorB = p->AsVec3(j.LocalAnchorB);
-            if (const auto* p = FindProp(tree, "AutoConfigureConnectedAnchor")) {
-                j.AutoConfigureConnectedAnchor = p->AsBool(j.AutoConfigureConnectedAnchor);
-            }
-            if (const auto* p = FindProp(tree, "CollideConnected")) j.CollideConnected = p->AsBool(j.CollideConnected);
-            if (const auto* p = FindProp(tree, "BreakForce")) j.BreakForce = p->AsFloat(j.BreakForce);
-            if (const auto* p = FindProp(tree, "BreakTorque")) j.BreakTorque = p->AsFloat(j.BreakTorque);
-            j.Broken = false;
-            j.RuntimeHandle = {};
-        };
-        auto writeJointCommonYaml = [](const JointCommonSettings& j, std::ostream& out) {
-            out << "      ConnectedEntityUUID: " << static_cast<u64>(j.ConnectedEntityUUID) << "\n";
-            CodecYaml::WriteVec3(out, "LocalAnchorA", j.LocalAnchorA);
-            CodecYaml::WriteVec3(out, "LocalAnchorB", j.LocalAnchorB);
-            out << "      AutoConfigureConnectedAnchor: " << (j.AutoConfigureConnectedAnchor ? "true" : "false") << "\n";
-            out << "      CollideConnected: " << (j.CollideConnected ? "true" : "false") << "\n";
-            out << "      BreakForce: " << j.BreakForce << "\n";
-            out << "      BreakTorque: " << j.BreakTorque << "\n";
-        };
-        auto tryParseJointCommonYaml = [](const std::string& k, const std::string& v, JointCommonSettings& j) -> bool {
-            bool b = false;
-            glm::vec3 v3{ 0.0f };
-            if (k == "ConnectedEntityUUID") { j.ConnectedEntityUUID = UUID(std::stoull(v)); return true; }
-            if (k == "LocalAnchorA" && CodecYaml::ParseVec3(v, v3)) { j.LocalAnchorA = v3; return true; }
-            if (k == "LocalAnchorB" && CodecYaml::ParseVec3(v, v3)) { j.LocalAnchorB = v3; return true; }
-            if (k == "AutoConfigureConnectedAnchor" && CodecYaml::ParseBool(v, b)) {
-                j.AutoConfigureConnectedAnchor = b; return true;
-            }
-            if (k == "CollideConnected" && CodecYaml::ParseBool(v, b)) {
-                j.CollideConnected = b; return true;
-            }
-            if (k == "BreakForce") { j.BreakForce = std::stof(v); return true; }
-            if (k == "BreakTorque") { j.BreakTorque = std::stof(v); return true; }
-            return false;
-        };
-        auto makeJointCopyFn = []<typename JointT>() {
-            return [](const ComponentCopyContext& ctx) {
-                auto copy = ctx.SrcRegistry.get<JointT>(ctx.SrcEntity);
-                RemapEntityUUID(copy.ConnectedEntityUUID, ctx);
-                copy.RuntimeHandle = {};
-                copy.Broken = false;
-                ctx.DstRegistry.emplace_or_replace<JointT>(ctx.DstEntity, copy);
+        // 30-35. Physics Joint Components (FixedJoint3D..SixDOFJoint3D, Tier 2 HookedReflected)
+        {
+            auto initJointDescriptor = []<typename JointT>(std::string typeName, std::string displayName) {
+                TypeDescriptor desc;
+                desc.TypeName = std::move(typeName);
+                desc.DisplayName = std::move(displayName);
+                desc.Category = "Physics Joints";
+                desc.Tier = ReflectionTier::HookedReflected;
+                BindComponentOps<JointT>(desc);
+                desc.PostReadFn = [](const ComponentReadContext&, void* comp) {
+                    auto* j = static_cast<JointT*>(comp);
+                    j->Broken = false;
+                    j->RuntimeHandle = {};
+                };
+                desc.PostCopyFn = [](const ComponentCopyContext&, void* dst) {
+                    auto* j = static_cast<JointT*>(dst);
+                    j->Broken = false;
+                    j->RuntimeHandle = {};
+                };
+                desc.Properties = {
+                    MakeProperty<JointT, &JointT::ConnectedEntityUUID>("ConnectedEntityUUID", PropertyType::EntityUUID,
+                                                                       kDefaultPropertyFlags | PropertyFlags::EntityRef)
+                        .WithDisplayName("Connected Entity"),
+                    MakeProperty<JointT, &JointT::LocalAnchorA>("LocalAnchorA", PropertyType::Vec3)
+                        .WithDisplayName("Local Anchor A"),
+                    MakeProperty<JointT, &JointT::LocalAnchorB>("LocalAnchorB", PropertyType::Vec3)
+                        .WithDisplayName("Local Anchor B"),
+                    MakeProperty<JointT, &JointT::AutoConfigureConnectedAnchor>("AutoConfigureConnectedAnchor", PropertyType::Bool)
+                        .WithDisplayName("Auto Configure Connected Anchor"),
+                    MakeProperty<JointT, &JointT::CollideConnected>("CollideConnected", PropertyType::Bool)
+                        .WithDisplayName("Collide Connected"),
+                    MakeProperty<JointT, &JointT::BreakForce>("BreakForce", PropertyType::Float)
+                        .WithDisplayName("Break Force").WithRange(0.0f, 1000000.0f, 1.0f),
+                    MakeProperty<JointT, &JointT::BreakTorque>("BreakTorque", PropertyType::Float)
+                        .WithDisplayName("Break Torque").WithRange(0.0f, 1000000.0f, 1.0f),
+                };
+                return desc;
             };
-        };
 
-        RegisterSimpleTreeCodec<FixedJoint3D>(
-            codecs, "FixedJoint3D",
-            [&](const ComponentWriteContext&, const FixedJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["LocalAxisA"] = PropertyValue::FromVec3(j.LocalAxisA);
-                out.Properties["LocalAxisB"] = PropertyValue::FromVec3(j.LocalAxisB);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, FixedJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                if (const auto* p = FindProp(tree, "LocalAxisA")) j.LocalAxisA = p->AsVec3(j.LocalAxisA);
-                if (const auto* p = FindProp(tree, "LocalAxisB")) j.LocalAxisB = p->AsVec3(j.LocalAxisB);
-            },
-            [&](const FixedJoint3D& j, std::ostream& out) {
-                out << "    FixedJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                CodecYaml::WriteVec3(out, "LocalAxisA", j.LocalAxisA);
-                CodecYaml::WriteVec3(out, "LocalAxisB", j.LocalAxisB);
-            },
-            [&](const std::string& trimmed, FixedJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    glm::vec3 v3{ 0.0f };
-                    if (k == "LocalAxisA" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisA = v3;
-                    else if (k == "LocalAxisB" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisB = v3;
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<FixedJoint3D>());
+            // 30. FixedJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<FixedJoint3D>("FixedJoint3D", "Fixed Joint 3D");
+                desc.Properties.push_back(MakeProperty<FixedJoint3D, &FixedJoint3D::LocalAxisA>("LocalAxisA", PropertyType::Vec3).WithDisplayName("Local Axis A"));
+                desc.Properties.push_back(MakeProperty<FixedJoint3D, &FixedJoint3D::LocalAxisB>("LocalAxisB", PropertyType::Vec3).WithDisplayName("Local Axis B"));
+                RegisterReflectedCodec<FixedJoint3D>(codecs, std::move(desc));
+            }
 
-        RegisterSimpleTreeCodec<HingeJoint3D>(
-            codecs, "HingeJoint3D",
-            [&](const ComponentWriteContext&, const HingeJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["LocalAxisA"] = PropertyValue::FromVec3(j.LocalAxisA);
-                out.Properties["LocalAxisB"] = PropertyValue::FromVec3(j.LocalAxisB);
-                out.Properties["LocalNormalA"] = PropertyValue::FromVec3(j.LocalNormalA);
-                out.Properties["LocalNormalB"] = PropertyValue::FromVec3(j.LocalNormalB);
-                out.Properties["UseLimits"] = PropertyValue::FromBool(j.UseLimits);
-                out.Properties["LimitsMinDeg"] = PropertyValue::FromFloat(j.LimitsMinDeg);
-                out.Properties["LimitsMaxDeg"] = PropertyValue::FromFloat(j.LimitsMaxDeg);
-                out.Properties["MaxFrictionTorque"] = PropertyValue::FromFloat(j.MaxFrictionTorque);
-                out.Properties["MotorMode"] = PropertyValue::FromString(motorModeToString(j.MotorMode));
-                out.Properties["TargetVelocityDegPerSec"] = PropertyValue::FromFloat(j.TargetVelocityDegPerSec);
-                out.Properties["TargetAngleDeg"] = PropertyValue::FromFloat(j.TargetAngleDeg);
-                out.Properties["MaxMotorTorque"] = PropertyValue::FromFloat(j.MaxMotorTorque);
-                out.Properties["SpringFrequency"] = PropertyValue::FromFloat(j.SpringFrequency);
-                out.Properties["SpringDamping"] = PropertyValue::FromFloat(j.SpringDamping);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, HingeJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                if (const auto* p = FindProp(tree, "LocalAxisA")) j.LocalAxisA = p->AsVec3(j.LocalAxisA);
-                if (const auto* p = FindProp(tree, "LocalAxisB")) j.LocalAxisB = p->AsVec3(j.LocalAxisB);
-                if (const auto* p = FindProp(tree, "LocalNormalA")) j.LocalNormalA = p->AsVec3(j.LocalNormalA);
-                if (const auto* p = FindProp(tree, "LocalNormalB")) j.LocalNormalB = p->AsVec3(j.LocalNormalB);
-                if (const auto* p = FindProp(tree, "UseLimits")) j.UseLimits = p->AsBool(j.UseLimits);
-                if (const auto* p = FindProp(tree, "LimitsMinDeg")) j.LimitsMinDeg = p->AsFloat(j.LimitsMinDeg);
-                if (const auto* p = FindProp(tree, "LimitsMaxDeg")) j.LimitsMaxDeg = p->AsFloat(j.LimitsMaxDeg);
-                if (const auto* p = FindProp(tree, "MaxFrictionTorque")) j.MaxFrictionTorque = p->AsFloat(j.MaxFrictionTorque);
-                if (const auto* p = FindProp(tree, "MotorMode")) j.MotorMode = parseMotorMode(p->AsString());
-                if (const auto* p = FindProp(tree, "TargetVelocityDegPerSec")) j.TargetVelocityDegPerSec = p->AsFloat(j.TargetVelocityDegPerSec);
-                if (const auto* p = FindProp(tree, "TargetAngleDeg")) j.TargetAngleDeg = p->AsFloat(j.TargetAngleDeg);
-                if (const auto* p = FindProp(tree, "MaxMotorTorque")) j.MaxMotorTorque = p->AsFloat(j.MaxMotorTorque);
-                if (const auto* p = FindProp(tree, "SpringFrequency")) j.SpringFrequency = p->AsFloat(j.SpringFrequency);
-                if (const auto* p = FindProp(tree, "SpringDamping")) j.SpringDamping = p->AsFloat(j.SpringDamping);
-            },
-            [&](const HingeJoint3D& j, std::ostream& out) {
-                out << "    HingeJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                CodecYaml::WriteVec3(out, "LocalAxisA", j.LocalAxisA);
-                CodecYaml::WriteVec3(out, "LocalAxisB", j.LocalAxisB);
-                CodecYaml::WriteVec3(out, "LocalNormalA", j.LocalNormalA);
-                CodecYaml::WriteVec3(out, "LocalNormalB", j.LocalNormalB);
-                out << "      UseLimits: " << (j.UseLimits ? "true" : "false") << "\n";
-                out << "      LimitsMinDeg: " << j.LimitsMinDeg << "\n";
-                out << "      LimitsMaxDeg: " << j.LimitsMaxDeg << "\n";
-                out << "      MaxFrictionTorque: " << j.MaxFrictionTorque << "\n";
-                out << "      MotorMode: " << motorModeToString(j.MotorMode) << "\n";
-                out << "      TargetVelocityDegPerSec: " << j.TargetVelocityDegPerSec << "\n";
-                out << "      TargetAngleDeg: " << j.TargetAngleDeg << "\n";
-                out << "      MaxMotorTorque: " << j.MaxMotorTorque << "\n";
-                out << "      SpringFrequency: " << j.SpringFrequency << "\n";
-                out << "      SpringDamping: " << j.SpringDamping << "\n";
-            },
-            [&](const std::string& trimmed, HingeJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    bool b = false;
-                    glm::vec3 v3{ 0.0f };
-                    if (k == "LocalAxisA" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisA = v3;
-                    else if (k == "LocalAxisB" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisB = v3;
-                    else if (k == "LocalNormalA" && CodecYaml::ParseVec3(v, v3)) j.LocalNormalA = v3;
-                    else if (k == "LocalNormalB" && CodecYaml::ParseVec3(v, v3)) j.LocalNormalB = v3;
-                    else if (k == "UseLimits" && CodecYaml::ParseBool(v, b)) j.UseLimits = b;
-                    else if (k == "LimitsMinDeg") j.LimitsMinDeg = std::stof(v);
-                    else if (k == "LimitsMaxDeg") j.LimitsMaxDeg = std::stof(v);
-                    else if (k == "MaxFrictionTorque") j.MaxFrictionTorque = std::stof(v);
-                    else if (k == "MotorMode") j.MotorMode = parseMotorMode(v);
-                    else if (k == "TargetVelocityDegPerSec") j.TargetVelocityDegPerSec = std::stof(v);
-                    else if (k == "TargetAngleDeg") j.TargetAngleDeg = std::stof(v);
-                    else if (k == "MaxMotorTorque") j.MaxMotorTorque = std::stof(v);
-                    else if (k == "SpringFrequency") j.SpringFrequency = std::stof(v);
-                    else if (k == "SpringDamping") j.SpringDamping = std::stof(v);
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<HingeJoint3D>());
+            // 31. HingeJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<HingeJoint3D>("HingeJoint3D", "Hinge Joint 3D");
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LocalAxisA>("LocalAxisA", PropertyType::Vec3).WithDisplayName("Local Axis A"));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LocalAxisB>("LocalAxisB", PropertyType::Vec3).WithDisplayName("Local Axis B"));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LocalNormalA>("LocalNormalA", PropertyType::Vec3).WithDisplayName("Local Normal A"));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LocalNormalB>("LocalNormalB", PropertyType::Vec3).WithDisplayName("Local Normal B"));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::UseLimits>("UseLimits", PropertyType::Bool).WithDisplayName("Use Limits"));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LimitsMinDeg>("LimitsMinDeg", PropertyType::Float).WithDisplayName("Limits Min (deg)").WithRange(-180.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::LimitsMaxDeg>("LimitsMaxDeg", PropertyType::Float).WithDisplayName("Limits Max (deg)").WithRange(-180.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::MaxFrictionTorque>("MaxFrictionTorque", PropertyType::Float).WithDisplayName("Max Friction Torque").WithRange(0.0f, 100000.0f, 0.5f));
+                desc.Properties.push_back(
+                    MakeProperty<HingeJoint3D, &HingeJoint3D::MotorMode>("MotorMode", PropertyType::Enum)
+                        .WithDisplayName("Motor Mode")
+                        .WithEnumNames({ "Off", "Velocity", "Position" })
+                        .WithEnumCodec(
+                            [](uint64_t raw) -> std::string {
+                                switch (static_cast<JointMotorMode>(raw)) {
+                                    case JointMotorMode::Velocity: return "Velocity";
+                                    case JointMotorMode::Position: return "Position";
+                                    default: return "Off";
+                                }
+                            },
+                            [](std::string_view text, uint64_t& out) -> bool {
+                                if (text == "Velocity") out = static_cast<uint64_t>(JointMotorMode::Velocity);
+                                else if (text == "Position") out = static_cast<uint64_t>(JointMotorMode::Position);
+                                else out = static_cast<uint64_t>(JointMotorMode::Off);
+                                return true;
+                            }));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::TargetVelocityDegPerSec>("TargetVelocityDegPerSec", PropertyType::Float).WithDisplayName("Target Velocity (deg/s)").WithRange(-3600.0f, 3600.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::TargetAngleDeg>("TargetAngleDeg", PropertyType::Float).WithDisplayName("Target Angle (deg)").WithRange(-180.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::MaxMotorTorque>("MaxMotorTorque", PropertyType::Float).WithDisplayName("Max Motor Torque").WithRange(0.0f, 1000000.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::SpringFrequency>("SpringFrequency", PropertyType::Float).WithDisplayName("Spring Frequency").WithRange(0.0f, 100.0f, 0.1f));
+                desc.Properties.push_back(MakeProperty<HingeJoint3D, &HingeJoint3D::SpringDamping>("SpringDamping", PropertyType::Float).WithDisplayName("Spring Damping").WithRange(0.0f, 10.0f, 0.05f));
+                RegisterReflectedCodec<HingeJoint3D>(codecs, std::move(desc));
+            }
 
-        RegisterSimpleTreeCodec<SliderJoint3D>(
-            codecs, "SliderJoint3D",
-            [&](const ComponentWriteContext&, const SliderJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["LocalAxisA"] = PropertyValue::FromVec3(j.LocalAxisA);
-                out.Properties["LocalAxisB"] = PropertyValue::FromVec3(j.LocalAxisB);
-                out.Properties["LocalNormalA"] = PropertyValue::FromVec3(j.LocalNormalA);
-                out.Properties["LocalNormalB"] = PropertyValue::FromVec3(j.LocalNormalB);
-                out.Properties["UseLimits"] = PropertyValue::FromBool(j.UseLimits);
-                out.Properties["LimitsMin"] = PropertyValue::FromFloat(j.LimitsMin);
-                out.Properties["LimitsMax"] = PropertyValue::FromFloat(j.LimitsMax);
-                out.Properties["MaxFrictionForce"] = PropertyValue::FromFloat(j.MaxFrictionForce);
-                out.Properties["MotorEnabled"] = PropertyValue::FromBool(j.MotorEnabled);
-                out.Properties["MotorPositionMode"] = PropertyValue::FromBool(j.MotorPositionMode);
-                out.Properties["TargetVelocity"] = PropertyValue::FromFloat(j.TargetVelocity);
-                out.Properties["TargetPosition"] = PropertyValue::FromFloat(j.TargetPosition);
-                out.Properties["MaxMotorForce"] = PropertyValue::FromFloat(j.MaxMotorForce);
-                out.Properties["SpringFrequency"] = PropertyValue::FromFloat(j.SpringFrequency);
-                out.Properties["SpringDamping"] = PropertyValue::FromFloat(j.SpringDamping);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, SliderJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                if (const auto* p = FindProp(tree, "LocalAxisA")) j.LocalAxisA = p->AsVec3(j.LocalAxisA);
-                if (const auto* p = FindProp(tree, "LocalAxisB")) j.LocalAxisB = p->AsVec3(j.LocalAxisB);
-                if (const auto* p = FindProp(tree, "LocalNormalA")) j.LocalNormalA = p->AsVec3(j.LocalNormalA);
-                if (const auto* p = FindProp(tree, "LocalNormalB")) j.LocalNormalB = p->AsVec3(j.LocalNormalB);
-                if (const auto* p = FindProp(tree, "UseLimits")) j.UseLimits = p->AsBool(j.UseLimits);
-                if (const auto* p = FindProp(tree, "LimitsMin")) j.LimitsMin = p->AsFloat(j.LimitsMin);
-                if (const auto* p = FindProp(tree, "LimitsMax")) j.LimitsMax = p->AsFloat(j.LimitsMax);
-                if (const auto* p = FindProp(tree, "MaxFrictionForce")) j.MaxFrictionForce = p->AsFloat(j.MaxFrictionForce);
-                if (const auto* p = FindProp(tree, "MotorEnabled")) j.MotorEnabled = p->AsBool(j.MotorEnabled);
-                if (const auto* p = FindProp(tree, "MotorPositionMode")) j.MotorPositionMode = p->AsBool(j.MotorPositionMode);
-                if (const auto* p = FindProp(tree, "TargetVelocity")) j.TargetVelocity = p->AsFloat(j.TargetVelocity);
-                if (const auto* p = FindProp(tree, "TargetPosition")) j.TargetPosition = p->AsFloat(j.TargetPosition);
-                if (const auto* p = FindProp(tree, "MaxMotorForce")) j.MaxMotorForce = p->AsFloat(j.MaxMotorForce);
-                if (const auto* p = FindProp(tree, "SpringFrequency")) j.SpringFrequency = p->AsFloat(j.SpringFrequency);
-                if (const auto* p = FindProp(tree, "SpringDamping")) j.SpringDamping = p->AsFloat(j.SpringDamping);
-            },
-            [&](const SliderJoint3D& j, std::ostream& out) {
-                out << "    SliderJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                CodecYaml::WriteVec3(out, "LocalAxisA", j.LocalAxisA);
-                CodecYaml::WriteVec3(out, "LocalAxisB", j.LocalAxisB);
-                CodecYaml::WriteVec3(out, "LocalNormalA", j.LocalNormalA);
-                CodecYaml::WriteVec3(out, "LocalNormalB", j.LocalNormalB);
-                out << "      UseLimits: " << (j.UseLimits ? "true" : "false") << "\n";
-                out << "      LimitsMin: " << j.LimitsMin << "\n";
-                out << "      LimitsMax: " << j.LimitsMax << "\n";
-                out << "      MaxFrictionForce: " << j.MaxFrictionForce << "\n";
-                out << "      MotorEnabled: " << (j.MotorEnabled ? "true" : "false") << "\n";
-                out << "      MotorPositionMode: " << (j.MotorPositionMode ? "true" : "false") << "\n";
-                out << "      TargetVelocity: " << j.TargetVelocity << "\n";
-                out << "      TargetPosition: " << j.TargetPosition << "\n";
-                out << "      MaxMotorForce: " << j.MaxMotorForce << "\n";
-                out << "      SpringFrequency: " << j.SpringFrequency << "\n";
-                out << "      SpringDamping: " << j.SpringDamping << "\n";
-            },
-            [&](const std::string& trimmed, SliderJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    bool b = false;
-                    glm::vec3 v3{ 0.0f };
-                    if (k == "LocalAxisA" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisA = v3;
-                    else if (k == "LocalAxisB" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisB = v3;
-                    else if (k == "LocalNormalA" && CodecYaml::ParseVec3(v, v3)) j.LocalNormalA = v3;
-                    else if (k == "LocalNormalB" && CodecYaml::ParseVec3(v, v3)) j.LocalNormalB = v3;
-                    else if (k == "UseLimits" && CodecYaml::ParseBool(v, b)) j.UseLimits = b;
-                    else if (k == "LimitsMin") j.LimitsMin = std::stof(v);
-                    else if (k == "LimitsMax") j.LimitsMax = std::stof(v);
-                    else if (k == "MaxFrictionForce") j.MaxFrictionForce = std::stof(v);
-                    else if (k == "MotorEnabled" && CodecYaml::ParseBool(v, b)) j.MotorEnabled = b;
-                    else if (k == "MotorPositionMode" && CodecYaml::ParseBool(v, b)) j.MotorPositionMode = b;
-                    else if (k == "TargetVelocity") j.TargetVelocity = std::stof(v);
-                    else if (k == "TargetPosition") j.TargetPosition = std::stof(v);
-                    else if (k == "MaxMotorForce") j.MaxMotorForce = std::stof(v);
-                    else if (k == "SpringFrequency") j.SpringFrequency = std::stof(v);
-                    else if (k == "SpringDamping") j.SpringDamping = std::stof(v);
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<SliderJoint3D>());
+            // 32. SliderJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<SliderJoint3D>("SliderJoint3D", "Slider Joint 3D");
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LocalAxisA>("LocalAxisA", PropertyType::Vec3).WithDisplayName("Local Axis A"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LocalAxisB>("LocalAxisB", PropertyType::Vec3).WithDisplayName("Local Axis B"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LocalNormalA>("LocalNormalA", PropertyType::Vec3).WithDisplayName("Local Normal A"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LocalNormalB>("LocalNormalB", PropertyType::Vec3).WithDisplayName("Local Normal B"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::UseLimits>("UseLimits", PropertyType::Bool).WithDisplayName("Use Limits"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LimitsMin>("LimitsMin", PropertyType::Float).WithDisplayName("Limits Min"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::LimitsMax>("LimitsMax", PropertyType::Float).WithDisplayName("Limits Max"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::MaxFrictionForce>("MaxFrictionForce", PropertyType::Float).WithDisplayName("Max Friction Force").WithRange(0.0f, 100000.0f, 0.5f));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::MotorEnabled>("MotorEnabled", PropertyType::Bool).WithDisplayName("Motor Enabled"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::MotorPositionMode>("MotorPositionMode", PropertyType::Bool).WithDisplayName("Motor Position Mode"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::TargetVelocity>("TargetVelocity", PropertyType::Float).WithDisplayName("Target Velocity"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::TargetPosition>("TargetPosition", PropertyType::Float).WithDisplayName("Target Position"));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::MaxMotorForce>("MaxMotorForce", PropertyType::Float).WithDisplayName("Max Motor Force").WithRange(0.0f, 1000000.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::SpringFrequency>("SpringFrequency", PropertyType::Float).WithDisplayName("Spring Frequency").WithRange(0.0f, 100.0f, 0.1f));
+                desc.Properties.push_back(MakeProperty<SliderJoint3D, &SliderJoint3D::SpringDamping>("SpringDamping", PropertyType::Float).WithDisplayName("Spring Damping").WithRange(0.0f, 10.0f, 0.05f));
+                RegisterReflectedCodec<SliderJoint3D>(codecs, std::move(desc));
+            }
 
-        RegisterSimpleTreeCodec<DistanceJoint3D>(
-            codecs, "DistanceJoint3D",
-            [&](const ComponentWriteContext&, const DistanceJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["MinDistance"] = PropertyValue::FromFloat(j.MinDistance);
-                out.Properties["MaxDistance"] = PropertyValue::FromFloat(j.MaxDistance);
-                out.Properties["SpringFrequency"] = PropertyValue::FromFloat(j.SpringFrequency);
-                out.Properties["SpringDamping"] = PropertyValue::FromFloat(j.SpringDamping);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, DistanceJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                if (const auto* p = FindProp(tree, "MinDistance")) j.MinDistance = p->AsFloat(j.MinDistance);
-                if (const auto* p = FindProp(tree, "MaxDistance")) j.MaxDistance = p->AsFloat(j.MaxDistance);
-                if (const auto* p = FindProp(tree, "SpringFrequency")) j.SpringFrequency = p->AsFloat(j.SpringFrequency);
-                if (const auto* p = FindProp(tree, "SpringDamping")) j.SpringDamping = p->AsFloat(j.SpringDamping);
-            },
-            [&](const DistanceJoint3D& j, std::ostream& out) {
-                out << "    DistanceJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                out << "      MinDistance: " << j.MinDistance << "\n";
-                out << "      MaxDistance: " << j.MaxDistance << "\n";
-                out << "      SpringFrequency: " << j.SpringFrequency << "\n";
-                out << "      SpringDamping: " << j.SpringDamping << "\n";
-            },
-            [&](const std::string& trimmed, DistanceJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    if (k == "MinDistance") j.MinDistance = std::stof(v);
-                    else if (k == "MaxDistance") j.MaxDistance = std::stof(v);
-                    else if (k == "SpringFrequency") j.SpringFrequency = std::stof(v);
-                    else if (k == "SpringDamping") j.SpringDamping = std::stof(v);
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<DistanceJoint3D>());
+            // 33. DistanceJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<DistanceJoint3D>("DistanceJoint3D", "Distance Joint 3D");
+                desc.Properties.push_back(MakeProperty<DistanceJoint3D, &DistanceJoint3D::MinDistance>("MinDistance", PropertyType::Float).WithDisplayName("Min Distance"));
+                desc.Properties.push_back(MakeProperty<DistanceJoint3D, &DistanceJoint3D::MaxDistance>("MaxDistance", PropertyType::Float).WithDisplayName("Max Distance"));
+                desc.Properties.push_back(MakeProperty<DistanceJoint3D, &DistanceJoint3D::SpringFrequency>("SpringFrequency", PropertyType::Float).WithDisplayName("Spring Frequency").WithRange(0.0f, 100.0f, 0.1f));
+                desc.Properties.push_back(MakeProperty<DistanceJoint3D, &DistanceJoint3D::SpringDamping>("SpringDamping", PropertyType::Float).WithDisplayName("Spring Damping").WithRange(0.0f, 10.0f, 0.05f));
+                RegisterReflectedCodec<DistanceJoint3D>(codecs, std::move(desc));
+            }
 
-        RegisterSimpleTreeCodec<ConeTwistJoint3D>(
-            codecs, "ConeTwistJoint3D",
-            [&](const ComponentWriteContext&, const ConeTwistJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["LocalTwistAxisA"] = PropertyValue::FromVec3(j.LocalTwistAxisA);
-                out.Properties["LocalTwistAxisB"] = PropertyValue::FromVec3(j.LocalTwistAxisB);
-                out.Properties["LocalPlaneAxisA"] = PropertyValue::FromVec3(j.LocalPlaneAxisA);
-                out.Properties["LocalPlaneAxisB"] = PropertyValue::FromVec3(j.LocalPlaneAxisB);
-                out.Properties["HalfConeAngleDeg"] = PropertyValue::FromFloat(j.HalfConeAngleDeg);
-                out.Properties["PlaneHalfConeAngleDeg"] = PropertyValue::FromFloat(j.PlaneHalfConeAngleDeg);
-                out.Properties["TwistMinDeg"] = PropertyValue::FromFloat(j.TwistMinDeg);
-                out.Properties["TwistMaxDeg"] = PropertyValue::FromFloat(j.TwistMaxDeg);
-                out.Properties["MaxFrictionTorque"] = PropertyValue::FromFloat(j.MaxFrictionTorque);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, ConeTwistJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                if (const auto* p = FindProp(tree, "LocalTwistAxisA")) j.LocalTwistAxisA = p->AsVec3(j.LocalTwistAxisA);
-                if (const auto* p = FindProp(tree, "LocalTwistAxisB")) j.LocalTwistAxisB = p->AsVec3(j.LocalTwistAxisB);
-                if (const auto* p = FindProp(tree, "LocalPlaneAxisA")) j.LocalPlaneAxisA = p->AsVec3(j.LocalPlaneAxisA);
-                if (const auto* p = FindProp(tree, "LocalPlaneAxisB")) j.LocalPlaneAxisB = p->AsVec3(j.LocalPlaneAxisB);
-                if (const auto* p = FindProp(tree, "HalfConeAngleDeg")) j.HalfConeAngleDeg = p->AsFloat(j.HalfConeAngleDeg);
-                if (const auto* p = FindProp(tree, "PlaneHalfConeAngleDeg")) j.PlaneHalfConeAngleDeg = p->AsFloat(j.PlaneHalfConeAngleDeg);
-                if (const auto* p = FindProp(tree, "TwistMinDeg")) j.TwistMinDeg = p->AsFloat(j.TwistMinDeg);
-                if (const auto* p = FindProp(tree, "TwistMaxDeg")) j.TwistMaxDeg = p->AsFloat(j.TwistMaxDeg);
-                if (const auto* p = FindProp(tree, "MaxFrictionTorque")) j.MaxFrictionTorque = p->AsFloat(j.MaxFrictionTorque);
-            },
-            [&](const ConeTwistJoint3D& j, std::ostream& out) {
-                out << "    ConeTwistJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                CodecYaml::WriteVec3(out, "LocalTwistAxisA", j.LocalTwistAxisA);
-                CodecYaml::WriteVec3(out, "LocalTwistAxisB", j.LocalTwistAxisB);
-                CodecYaml::WriteVec3(out, "LocalPlaneAxisA", j.LocalPlaneAxisA);
-                CodecYaml::WriteVec3(out, "LocalPlaneAxisB", j.LocalPlaneAxisB);
-                out << "      HalfConeAngleDeg: " << j.HalfConeAngleDeg << "\n";
-                out << "      PlaneHalfConeAngleDeg: " << j.PlaneHalfConeAngleDeg << "\n";
-                out << "      TwistMinDeg: " << j.TwistMinDeg << "\n";
-                out << "      TwistMaxDeg: " << j.TwistMaxDeg << "\n";
-                out << "      MaxFrictionTorque: " << j.MaxFrictionTorque << "\n";
-            },
-            [&](const std::string& trimmed, ConeTwistJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    glm::vec3 v3{ 0.0f };
-                    if (k == "LocalTwistAxisA" && CodecYaml::ParseVec3(v, v3)) j.LocalTwistAxisA = v3;
-                    else if (k == "LocalTwistAxisB" && CodecYaml::ParseVec3(v, v3)) j.LocalTwistAxisB = v3;
-                    else if (k == "LocalPlaneAxisA" && CodecYaml::ParseVec3(v, v3)) j.LocalPlaneAxisA = v3;
-                    else if (k == "LocalPlaneAxisB" && CodecYaml::ParseVec3(v, v3)) j.LocalPlaneAxisB = v3;
-                    else if (k == "HalfConeAngleDeg") j.HalfConeAngleDeg = std::stof(v);
-                    else if (k == "PlaneHalfConeAngleDeg") j.PlaneHalfConeAngleDeg = std::stof(v);
-                    else if (k == "TwistMinDeg") j.TwistMinDeg = std::stof(v);
-                    else if (k == "TwistMaxDeg") j.TwistMaxDeg = std::stof(v);
-                    else if (k == "MaxFrictionTorque") j.MaxFrictionTorque = std::stof(v);
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<ConeTwistJoint3D>());
+            // 34. ConeTwistJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<ConeTwistJoint3D>("ConeTwistJoint3D", "Cone Twist Joint 3D");
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::LocalTwistAxisA>("LocalTwistAxisA", PropertyType::Vec3).WithDisplayName("Local Twist Axis A"));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::LocalTwistAxisB>("LocalTwistAxisB", PropertyType::Vec3).WithDisplayName("Local Twist Axis B"));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::LocalPlaneAxisA>("LocalPlaneAxisA", PropertyType::Vec3).WithDisplayName("Local Plane Axis A"));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::LocalPlaneAxisB>("LocalPlaneAxisB", PropertyType::Vec3).WithDisplayName("Local Plane Axis B"));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::HalfConeAngleDeg>("HalfConeAngleDeg", PropertyType::Float).WithDisplayName("Half Cone Angle (deg)").WithRange(0.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::PlaneHalfConeAngleDeg>("PlaneHalfConeAngleDeg", PropertyType::Float).WithDisplayName("Plane Half Cone Angle (deg)").WithRange(0.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::TwistMinDeg>("TwistMinDeg", PropertyType::Float).WithDisplayName("Twist Min (deg)").WithRange(-180.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::TwistMaxDeg>("TwistMaxDeg", PropertyType::Float).WithDisplayName("Twist Max (deg)").WithRange(-180.0f, 180.0f, 1.0f));
+                desc.Properties.push_back(MakeProperty<ConeTwistJoint3D, &ConeTwistJoint3D::MaxFrictionTorque>("MaxFrictionTorque", PropertyType::Float).WithDisplayName("Max Friction Torque").WithRange(0.0f, 100000.0f, 0.5f));
+                RegisterReflectedCodec<ConeTwistJoint3D>(codecs, std::move(desc));
+            }
 
-        RegisterSimpleTreeCodec<SixDOFJoint3D>(
-            codecs, "SixDOFJoint3D",
-            [&](const ComponentWriteContext&, const SixDOFJoint3D& j, ComponentPropertyTree& out) {
-                writeJointCommonTree(j, out);
-                out.Properties["LocalAxisXA"] = PropertyValue::FromVec3(j.LocalAxisXA);
-                out.Properties["LocalAxisYA"] = PropertyValue::FromVec3(j.LocalAxisYA);
-                out.Properties["LocalAxisXB"] = PropertyValue::FromVec3(j.LocalAxisXB);
-                out.Properties["LocalAxisYB"] = PropertyValue::FromVec3(j.LocalAxisYB);
-                out.Properties["LinearMotion"] = PropertyValue::FromIVec3(glm::ivec3(
-                    static_cast<int>(j.LinearMotion[0]),
-                    static_cast<int>(j.LinearMotion[1]),
-                    static_cast<int>(j.LinearMotion[2])));
-                out.Properties["AngularMotion"] = PropertyValue::FromIVec3(glm::ivec3(
-                    static_cast<int>(j.AngularMotion[0]),
-                    static_cast<int>(j.AngularMotion[1]),
-                    static_cast<int>(j.AngularMotion[2])));
-                out.Properties["LinearLimitMin"] = PropertyValue::FromVec3(j.LinearLimitMin);
-                out.Properties["LinearLimitMax"] = PropertyValue::FromVec3(j.LinearLimitMax);
-                out.Properties["AngularLimitMinDeg"] = PropertyValue::FromVec3(j.AngularLimitMinDeg);
-                out.Properties["AngularLimitMaxDeg"] = PropertyValue::FromVec3(j.AngularLimitMaxDeg);
-                out.Properties["LinearSpringFrequency"] = PropertyValue::FromVec3(j.LinearSpringFrequency);
-                out.Properties["LinearSpringDamping"] = PropertyValue::FromVec3(j.LinearSpringDamping);
-            },
-            [&](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, SixDOFJoint3D& j) {
-                readJointCommonTree(ctx, tree, j);
-                auto clampMotion = [](int v) -> SixDOFAxisMotion {
-                    if (v <= 0) return SixDOFAxisMotion::Locked;
-                    if (v >= 2) return SixDOFAxisMotion::Free;
-                    return SixDOFAxisMotion::Limited;
-                };
-                if (const auto* p = FindProp(tree, "LocalAxisXA")) j.LocalAxisXA = p->AsVec3(j.LocalAxisXA);
-                if (const auto* p = FindProp(tree, "LocalAxisYA")) j.LocalAxisYA = p->AsVec3(j.LocalAxisYA);
-                if (const auto* p = FindProp(tree, "LocalAxisXB")) j.LocalAxisXB = p->AsVec3(j.LocalAxisXB);
-                if (const auto* p = FindProp(tree, "LocalAxisYB")) j.LocalAxisYB = p->AsVec3(j.LocalAxisYB);
-                if (const auto* p = FindProp(tree, "LinearMotion")) {
-                    const glm::ivec3 m = p->AsIVec3(glm::ivec3(0));
-                    for (int a = 0; a < 3; ++a) j.LinearMotion[a] = clampMotion(m[a]);
-                }
-                if (const auto* p = FindProp(tree, "AngularMotion")) {
-                    const glm::ivec3 m = p->AsIVec3(glm::ivec3(0));
-                    for (int a = 0; a < 3; ++a) j.AngularMotion[a] = clampMotion(m[a]);
-                }
-                if (const auto* p = FindProp(tree, "LinearLimitMin")) j.LinearLimitMin = p->AsVec3(j.LinearLimitMin);
-                if (const auto* p = FindProp(tree, "LinearLimitMax")) j.LinearLimitMax = p->AsVec3(j.LinearLimitMax);
-                if (const auto* p = FindProp(tree, "AngularLimitMinDeg")) j.AngularLimitMinDeg = p->AsVec3(j.AngularLimitMinDeg);
-                if (const auto* p = FindProp(tree, "AngularLimitMaxDeg")) j.AngularLimitMaxDeg = p->AsVec3(j.AngularLimitMaxDeg);
-                if (const auto* p = FindProp(tree, "LinearSpringFrequency")) j.LinearSpringFrequency = p->AsVec3(j.LinearSpringFrequency);
-                if (const auto* p = FindProp(tree, "LinearSpringDamping")) j.LinearSpringDamping = p->AsVec3(j.LinearSpringDamping);
-            },
-            [&](const SixDOFJoint3D& j, std::ostream& out) {
-                out << "    SixDOFJoint3D:\n";
-                writeJointCommonYaml(j, out);
-                CodecYaml::WriteVec3(out, "LocalAxisXA", j.LocalAxisXA);
-                CodecYaml::WriteVec3(out, "LocalAxisYA", j.LocalAxisYA);
-                CodecYaml::WriteVec3(out, "LocalAxisXB", j.LocalAxisXB);
-                CodecYaml::WriteVec3(out, "LocalAxisYB", j.LocalAxisYB);
-                CodecYaml::WriteIVec3(out, "LinearMotion", glm::ivec3(
-                    static_cast<int>(j.LinearMotion[0]),
-                    static_cast<int>(j.LinearMotion[1]),
-                    static_cast<int>(j.LinearMotion[2])));
-                CodecYaml::WriteIVec3(out, "AngularMotion", glm::ivec3(
-                    static_cast<int>(j.AngularMotion[0]),
-                    static_cast<int>(j.AngularMotion[1]),
-                    static_cast<int>(j.AngularMotion[2])));
-                CodecYaml::WriteVec3(out, "LinearLimitMin", j.LinearLimitMin);
-                CodecYaml::WriteVec3(out, "LinearLimitMax", j.LinearLimitMax);
-                CodecYaml::WriteVec3(out, "AngularLimitMinDeg", j.AngularLimitMinDeg);
-                CodecYaml::WriteVec3(out, "AngularLimitMaxDeg", j.AngularLimitMaxDeg);
-                CodecYaml::WriteVec3(out, "LinearSpringFrequency", j.LinearSpringFrequency);
-                CodecYaml::WriteVec3(out, "LinearSpringDamping", j.LinearSpringDamping);
-            },
-            [&](const std::string& trimmed, SixDOFJoint3D& j) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                auto clampMotion = [](int val) -> SixDOFAxisMotion {
-                    if (val <= 0) return SixDOFAxisMotion::Locked;
-                    if (val >= 2) return SixDOFAxisMotion::Free;
-                    return SixDOFAxisMotion::Limited;
-                };
-                try {
-                    if (tryParseJointCommonYaml(k, v, j)) return;
-                    glm::vec3 v3{ 0.0f };
-                    glm::ivec3 iv3{ 0 };
-                    if (k == "LocalAxisXA" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisXA = v3;
-                    else if (k == "LocalAxisYA" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisYA = v3;
-                    else if (k == "LocalAxisXB" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisXB = v3;
-                    else if (k == "LocalAxisYB" && CodecYaml::ParseVec3(v, v3)) j.LocalAxisYB = v3;
-                    else if (k == "LinearMotion" && CodecYaml::ParseIVec3(v, iv3)) {
-                        for (int a = 0; a < 3; ++a) j.LinearMotion[a] = clampMotion(iv3[a]);
-                    } else if (k == "AngularMotion" && CodecYaml::ParseIVec3(v, iv3)) {
-                        for (int a = 0; a < 3; ++a) j.AngularMotion[a] = clampMotion(iv3[a]);
-                    }
-                    else if (k == "LinearLimitMin" && CodecYaml::ParseVec3(v, v3)) j.LinearLimitMin = v3;
-                    else if (k == "LinearLimitMax" && CodecYaml::ParseVec3(v, v3)) j.LinearLimitMax = v3;
-                    else if (k == "AngularLimitMinDeg" && CodecYaml::ParseVec3(v, v3)) j.AngularLimitMinDeg = v3;
-                    else if (k == "AngularLimitMaxDeg" && CodecYaml::ParseVec3(v, v3)) j.AngularLimitMaxDeg = v3;
-                    else if (k == "LinearSpringFrequency" && CodecYaml::ParseVec3(v, v3)) j.LinearSpringFrequency = v3;
-                    else if (k == "LinearSpringDamping" && CodecYaml::ParseVec3(v, v3)) j.LinearSpringDamping = v3;
-                } catch (...) {}
-            },
-            makeJointCopyFn.operator()<SixDOFJoint3D>());
+            // 35. SixDOFJoint3D
+            {
+                TypeDescriptor desc = initJointDescriptor.operator()<SixDOFJoint3D>("SixDOFJoint3D", "6-DOF Joint 3D");
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LocalAxisXA>("LocalAxisXA", PropertyType::Vec3).WithDisplayName("Local Axis X A"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LocalAxisYA>("LocalAxisYA", PropertyType::Vec3).WithDisplayName("Local Axis Y A"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LocalAxisXB>("LocalAxisXB", PropertyType::Vec3).WithDisplayName("Local Axis X B"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LocalAxisYB>("LocalAxisYB", PropertyType::Vec3).WithDisplayName("Local Axis Y B"));
+                desc.Properties.push_back(
+                    PropertyMeta{ "LinearMotion", "Linear Motion", "LinearMotion", {}, PropertyType::IVec3, kDefaultPropertyFlags,
+                                  sizeof(glm::ivec3), true }
+                        .WithCustomTree(
+                            [](const void* comp) -> PropertyValue {
+                                const auto& j = *static_cast<const SixDOFJoint3D*>(comp);
+                                return PropertyValue::FromIVec3(glm::ivec3(
+                                    static_cast<int>(j.LinearMotion[0]),
+                                    static_cast<int>(j.LinearMotion[1]),
+                                    static_cast<int>(j.LinearMotion[2])));
+                            },
+                            [](void* comp, const PropertyValue& val) -> bool {
+                                auto& j = *static_cast<SixDOFJoint3D*>(comp);
+                                const glm::ivec3 m = val.AsIVec3(glm::ivec3(0));
+                                for (int a = 0; a < 3; ++a) {
+                                    j.LinearMotion[a] = m[a] <= 0 ? SixDOFAxisMotion::Locked
+                                        : (m[a] >= 2 ? SixDOFAxisMotion::Free : SixDOFAxisMotion::Limited);
+                                }
+                                return true;
+                            }));
+                desc.Properties.push_back(
+                    PropertyMeta{ "AngularMotion", "Angular Motion", "AngularMotion", {}, PropertyType::IVec3, kDefaultPropertyFlags,
+                                  sizeof(glm::ivec3), true }
+                        .WithCustomTree(
+                            [](const void* comp) -> PropertyValue {
+                                const auto& j = *static_cast<const SixDOFJoint3D*>(comp);
+                                return PropertyValue::FromIVec3(glm::ivec3(
+                                    static_cast<int>(j.AngularMotion[0]),
+                                    static_cast<int>(j.AngularMotion[1]),
+                                    static_cast<int>(j.AngularMotion[2])));
+                            },
+                            [](void* comp, const PropertyValue& val) -> bool {
+                                auto& j = *static_cast<SixDOFJoint3D*>(comp);
+                                const glm::ivec3 m = val.AsIVec3(glm::ivec3(0));
+                                for (int a = 0; a < 3; ++a) {
+                                    j.AngularMotion[a] = m[a] <= 0 ? SixDOFAxisMotion::Locked
+                                        : (m[a] >= 2 ? SixDOFAxisMotion::Free : SixDOFAxisMotion::Limited);
+                                }
+                                return true;
+                            }));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LinearLimitMin>("LinearLimitMin", PropertyType::Vec3).WithDisplayName("Linear Limit Min"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LinearLimitMax>("LinearLimitMax", PropertyType::Vec3).WithDisplayName("Linear Limit Max"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::AngularLimitMinDeg>("AngularLimitMinDeg", PropertyType::Vec3).WithDisplayName("Angular Limit Min (deg)"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::AngularLimitMaxDeg>("AngularLimitMaxDeg", PropertyType::Vec3).WithDisplayName("Angular Limit Max (deg)"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LinearSpringFrequency>("LinearSpringFrequency", PropertyType::Vec3).WithDisplayName("Linear Spring Frequency"));
+                desc.Properties.push_back(MakeProperty<SixDOFJoint3D, &SixDOFJoint3D::LinearSpringDamping>("LinearSpringDamping", PropertyType::Vec3).WithDisplayName("Linear Spring Damping"));
+                RegisterReflectedCodec<SixDOFJoint3D>(codecs, std::move(desc));
+            }
+        }
 
-        // RagdollComponent
+        // RagdollComponent (Tier 3 CustomCodec + metadata descriptor)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "RagdollComponent";
+            desc.DisplayName = "Ragdoll";
+            desc.Category = "Physics";
+            desc.Tier = ReflectionTier::CustomCodec;
+            desc.CustomInspectorId = "RagdollComponent";
+            BindComponentOps<RagdollComponent>(desc);
+            ReflectionRegistry::Get().RegisterType(std::move(desc));
+        }
         RegisterSimpleTreeCodec<RagdollComponent>(
             codecs, "RagdollComponent",
             [](const ComponentWriteContext&, const RagdollComponent& r, ComponentPropertyTree& out) {
@@ -3486,72 +3190,35 @@ namespace Kite {
                 ctx.DstRegistry.emplace_or_replace<RagdollComponent>(ctx.DstEntity, std::move(copy));
             });
 
-        // PhysicsImpactAudioComponent
-        RegisterSimpleTreeCodec<PhysicsImpactAudioComponent>(
-            codecs, "PhysicsImpactAudioComponent",
-            [](const ComponentWriteContext&, const PhysicsImpactAudioComponent& imp, ComponentPropertyTree& out) {
-                out.Properties["Enabled"] = PropertyValue::FromBool(imp.Enabled);
-                out.Properties["DefaultAudioAssetPath"] = PropertyValue::FromString(imp.DefaultAudioAssetPath);
-                out.Properties["MinImpactSpeed"] = PropertyValue::FromFloat(imp.MinImpactSpeed);
-                out.Properties["MinNormalImpulse"] = PropertyValue::FromFloat(imp.MinNormalImpulse);
-                out.Properties["ReferenceImpulse"] = PropertyValue::FromFloat(imp.ReferenceImpulse);
-                out.Properties["MinVolume"] = PropertyValue::FromFloat(imp.MinVolume);
-                out.Properties["MaxVolume"] = PropertyValue::FromFloat(imp.MaxVolume);
-                out.Properties["CooldownSeconds"] = PropertyValue::FromFloat(imp.CooldownSeconds);
-                out.Properties["MaxVoices"] = PropertyValue::FromUInt64(imp.MaxVoices);
-            },
-            [](const ComponentReadContext&, const ComponentPropertyTree& tree, PhysicsImpactAudioComponent& imp) {
-                if (const auto* p = FindProp(tree, "Enabled")) imp.Enabled = p->AsBool(imp.Enabled);
-                if (const auto* p = FindProp(tree, "DefaultAudioAssetPath")) imp.DefaultAudioAssetPath = p->AsString();
-                if (const auto* p = FindProp(tree, "MinImpactSpeed")) imp.MinImpactSpeed = p->AsFloat(imp.MinImpactSpeed);
-                if (const auto* p = FindProp(tree, "MinNormalImpulse")) imp.MinNormalImpulse = p->AsFloat(imp.MinNormalImpulse);
-                if (const auto* p = FindProp(tree, "ReferenceImpulse")) imp.ReferenceImpulse = p->AsFloat(imp.ReferenceImpulse);
-                if (const auto* p = FindProp(tree, "MinVolume")) imp.MinVolume = p->AsFloat(imp.MinVolume);
-                if (const auto* p = FindProp(tree, "MaxVolume")) imp.MaxVolume = p->AsFloat(imp.MaxVolume);
-                if (const auto* p = FindProp(tree, "CooldownSeconds")) imp.CooldownSeconds = p->AsFloat(imp.CooldownSeconds);
-                if (const auto* p = FindProp(tree, "MaxVoices")) imp.MaxVoices = static_cast<uint32_t>(p->AsUInt64(imp.MaxVoices));
-            },
-            [](const PhysicsImpactAudioComponent& imp, std::ostream& out) {
-                out << "    PhysicsImpactAudioComponent:\n";
-                out << "      Enabled: " << (imp.Enabled ? "true" : "false") << "\n";
-                out << "      DefaultAudioAssetPath: " << imp.DefaultAudioAssetPath << "\n";
-                out << "      MinImpactSpeed: " << imp.MinImpactSpeed << "\n";
-                out << "      MinNormalImpulse: " << imp.MinNormalImpulse << "\n";
-                out << "      ReferenceImpulse: " << imp.ReferenceImpulse << "\n";
-                out << "      MinVolume: " << imp.MinVolume << "\n";
-                out << "      MaxVolume: " << imp.MaxVolume << "\n";
-                out << "      CooldownSeconds: " << imp.CooldownSeconds << "\n";
-                out << "      MaxVoices: " << imp.MaxVoices << "\n";
-            },
-            [](const std::string& trimmed, PhysicsImpactAudioComponent& imp) {
-                std::string k, v;
-                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
-                try {
-                    if (k == "Enabled") imp.Enabled = (v == "true");
-                    else if (k == "DefaultAudioAssetPath") imp.DefaultAudioAssetPath = v;
-                    else if (k == "MinImpactSpeed") imp.MinImpactSpeed = std::stof(v);
-                    else if (k == "MinNormalImpulse") imp.MinNormalImpulse = std::stof(v);
-                    else if (k == "ReferenceImpulse") imp.ReferenceImpulse = std::stof(v);
-                    else if (k == "MinVolume") imp.MinVolume = std::stof(v);
-                    else if (k == "MaxVolume") imp.MaxVolume = std::stof(v);
-                    else if (k == "CooldownSeconds") imp.CooldownSeconds = std::stof(v);
-                    else if (k == "MaxVoices") imp.MaxVoices = static_cast<uint32_t>(std::stoull(v));
-                } catch (...) {}
-            },
-            [](const ComponentCopyContext& ctx) {
-                const auto& src = ctx.SrcRegistry.get<PhysicsImpactAudioComponent>(ctx.SrcEntity);
-                auto& dst = ctx.DstRegistry.emplace_or_replace<PhysicsImpactAudioComponent>(ctx.DstEntity);
-                dst.Enabled = src.Enabled;
-                dst.DefaultAudioAssetPath = src.DefaultAudioAssetPath;
-                dst.MinImpactSpeed = src.MinImpactSpeed;
-                dst.MinNormalImpulse = src.MinNormalImpulse;
-                dst.ReferenceImpulse = src.ReferenceImpulse;
-                dst.MinVolume = src.MinVolume;
-                dst.MaxVolume = src.MaxVolume;
-                dst.CooldownSeconds = src.CooldownSeconds;
-                dst.MaxVoices = src.MaxVoices;
-                dst.SurfaceRules = src.SurfaceRules;
-            });
+        // PhysicsImpactAudioComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "PhysicsImpactAudioComponent";
+            desc.DisplayName = "Physics Impact Audio";
+            desc.Category = "Audio";
+            desc.Tier = ReflectionTier::PureReflected;
+            BindComponentOps<PhysicsImpactAudioComponent>(desc);
+            desc.Properties = {
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::DefaultAudioAssetPath>("DefaultAudioAssetPath", PropertyType::String)
+                    .WithDisplayName("Default Audio Asset Path").WithAssetKind("Audio"),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::MinImpactSpeed>("MinImpactSpeed", PropertyType::Float)
+                    .WithDisplayName("Min Impact Speed").WithRange(0.0f, 1000.0f, 0.1f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::MinNormalImpulse>("MinNormalImpulse", PropertyType::Float)
+                    .WithDisplayName("Min Normal Impulse").WithRange(0.0f, 10000.0f, 0.1f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::ReferenceImpulse>("ReferenceImpulse", PropertyType::Float)
+                    .WithDisplayName("Reference Impulse").WithRange(0.01f, 100000.0f, 0.5f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::MinVolume>("MinVolume", PropertyType::Float)
+                    .WithDisplayName("Min Volume").WithRange(0.0f, 1.0f, 0.05f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::MaxVolume>("MaxVolume", PropertyType::Float)
+                    .WithDisplayName("Max Volume").WithRange(0.0f, 1.0f, 0.05f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::CooldownSeconds>("CooldownSeconds", PropertyType::Float)
+                    .WithDisplayName("Cooldown Seconds").WithRange(0.0f, 10.0f, 0.01f),
+                MakeProperty<PhysicsImpactAudioComponent, &PhysicsImpactAudioComponent::MaxVoices>("MaxVoices", PropertyType::UInt32)
+                    .WithDisplayName("Max Voices").WithRange(1.0f, 64.0f, 1.0f),
+            };
+            RegisterReflectedCodec<PhysicsImpactAudioComponent>(codecs, std::move(desc));
+        }
     }
 
 } // namespace Kite

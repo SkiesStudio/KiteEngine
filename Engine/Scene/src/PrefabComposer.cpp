@@ -4,12 +4,14 @@
 #include <Kite/AnimationSceneBinding.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/CameraComponents.hpp>
+#include <Kite/ComponentCodec.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MaterialComponentCodec.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/PropertyReflection.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
 #include <Kite/SceneRagdollBridge.hpp>
@@ -782,19 +784,8 @@ namespace Kite {
     } // namespace
 
     bool PrefabComposer::IsEntityRefProperty(std::string_view componentName, std::string_view propertyPath) {
-        if (componentName == "PlayerControllerComponent" && propertyPath == "PossessedPawnUUID") return true;
-        if (componentName == "CameraFollowComponent" &&
-            (propertyPath == "FollowTarget" || propertyPath == "LookAtTarget")) return true;
-        if (componentName == "BoneSocketComponent" && propertyPath == "TargetEntityUUID") return true;
-        if (componentName == "UICanvasComponent" && propertyPath == "DataSourceEntityID") return true;
-        if ((componentName == "FixedJoint3D" || componentName == "HingeJoint3D" ||
-             componentName == "SliderJoint3D" || componentName == "DistanceJoint3D" ||
-             componentName == "ConeTwistJoint3D" || componentName == "SixDOFJoint3D") &&
-            propertyPath == "ConnectedEntityUUID") return true;
-        if (componentName == "ScriptStackComponent" && propertyPath.starts_with("Slots[")) {
-            return propertyPath.find("].EntityFields.") != std::string_view::npos;
-        }
-        return false;
+        RegisterRuntimeComponentCodecs();
+        return ReflectionRegistry::Get().IsEntityRefProperty(componentName, propertyPath);
     }
 
     bool PrefabComposer::ComposeDocument(const PrefabDocument& leafDoc, ComposedPrefabResult& outResult) {
