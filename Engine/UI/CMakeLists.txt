@@ -26,6 +26,14 @@ add_library(KiteUI STATIC
     src/NodeCanvasWidget.cpp
     src/MaterialGraphStudioPanel.cpp
     src/AnimationStudioPanel.cpp
+    src/AnimationStudioState.cpp
+    src/AnimationStudioPreview.cpp
+    src/AnimationRigView.cpp
+    src/AnimationClipEditing.cpp
+    src/AnimationClipTimeline.cpp
+    src/AnimationControllerModel.cpp
+    src/AnimationControllerGraphView.cpp
+    src/AnimationRetargetView.cpp
     src/RHIViewportDescriptor.cpp
     src/RectTransformGizmo.cpp
     src/UIPalettePanel.cpp
