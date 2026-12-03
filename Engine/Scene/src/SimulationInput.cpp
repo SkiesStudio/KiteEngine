@@ -2,6 +2,10 @@
 
 namespace Kite {
 
+    SimulationInputAdapter* SimulationInputAdapter::s_ActiveAdapter = nullptr;
+
+    SimulationInputAdapter* SimulationInputAdapter::GetActiveAdapter() { return s_ActiveAdapter; }
+
     SimulationInputAdapter::SimulationInputAdapter() {
         m_TickInputContext.IsKeyJustPressedFn = [](KeyCode key) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsKeyJustPressed(key); };
         m_TickInputContext.IsKeyJustReleasedFn = [](KeyCode key) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsKeyJustReleased(key); };

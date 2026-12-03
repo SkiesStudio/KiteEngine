@@ -79,8 +79,8 @@ namespace Kite {
         KITE_API static std::pair<f32, f32> GetAxis2D(std::string_view axisName, u8 playerIndex = 0);
 
     private:
-        inline static GLFWwindow* s_WindowContext = nullptr;
-        inline static const InputContext* s_SharedContext = nullptr;
+        static GLFWwindow* s_WindowContext;
+        static const InputContext* s_SharedContext;
     };
 
 }

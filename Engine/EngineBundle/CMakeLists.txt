@@ -15,6 +15,10 @@ else()
     add_library(KiteEngine STATIC
         src/EngineBundle.cpp
     )
+    target_compile_definitions(KiteEngine
+        PUBLIC
+            SPDLOG_COMPILED_LIB
+    )
 endif()
 
 add_library(Kite::Engine ALIAS KiteEngine)

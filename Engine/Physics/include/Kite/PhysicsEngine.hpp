@@ -9,10 +9,10 @@ namespace Kite {
         KITE_API static void Init();
         KITE_API static void Shutdown();
 
-        static bool IsInitialized() { return s_Initialized; }
+        KITE_API static bool IsInitialized();
 
     private:
-        inline static bool s_Initialized = false;
+        static bool s_Initialized;
     };
 
 }

@@ -14,6 +14,10 @@
 
 namespace Kite {
 
+    bool PhysicsEngine::s_Initialized = false;
+
+    bool PhysicsEngine::IsInitialized() { return s_Initialized; }
+
     // Jolt trace callback mapped to Kite::Log
     static void JoltTraceImpl(const char* inFMT, ...) {
         va_list list;

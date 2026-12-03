@@ -9,8 +9,57 @@ add_test(
 )
 set_tests_properties(ArchitectureBoundaryChecks PROPERTIES LABELS "architecture;cpu" TIMEOUT 60)
 
-# Future M24+ native test suites link solely Kite::Engine (+ Level-5 siblings
-# where applicable) and stage runtime DLLs via kite_stage_runtime_dlls():
-#   - KiteEngineHostBoundaryTests  (M24-B2.3, extended M24-D2.3)
-#   - KiteProfilerCoreTests        (M24-D2.3)
-#   - KiteRenderDiagnosticsTests   (M24-C3.3, extended M24-E1.2 / E2.1 / F1.2)
+if(KITE_BUILD_SHARED_ENGINE)
+    add_library(KiteTestScriptsValid SHARED
+        src/Test_EngineHostBoundary_ValidScriptDll.cpp
+    )
+    target_compile_definitions(KiteTestScriptsValid PRIVATE
+        KITE_SCRIPTS_DLL
+        KITE_SCRIPT_BUILD_DLL
+    )
+    target_link_libraries(KiteTestScriptsValid PRIVATE
+        Kite::Engine
+    )
+    if(MSVC)
+        target_compile_options(KiteTestScriptsValid PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestScriptsBadBuildId SHARED
+        src/Test_EngineHostBoundary_BadBuildIdDll.cpp
+    )
+    target_compile_definitions(KiteTestScriptsBadBuildId PRIVATE
+        KITE_SCRIPTS_DLL
+        KITE_SCRIPT_BUILD_DLL
+    )
+    target_link_libraries(KiteTestScriptsBadBuildId PRIVATE
+        Kite::Engine
+    )
+    if(MSVC)
+        target_compile_options(KiteTestScriptsBadBuildId PRIVATE /FS)
+    endif()
+
+    add_executable(KiteEngineHostBoundaryTests
+        src/Test_EngineHostBoundary.cpp
+    )
+    target_link_libraries(KiteEngineHostBoundaryTests PRIVATE
+        Kite::Engine
+    )
+    target_compile_definitions(KiteEngineHostBoundaryTests PRIVATE
+        KITE_TEST_VALID_SCRIPTS_DLL="$<TARGET_FILE:KiteTestScriptsValid>"
+        KITE_TEST_BAD_BUILD_ID_SCRIPTS_DLL="$<TARGET_FILE:KiteTestScriptsBadBuildId>"
+    )
+    add_dependencies(KiteEngineHostBoundaryTests
+        KiteTestScriptsValid
+        KiteTestScriptsBadBuildId
+    )
+    kite_stage_runtime_dlls(KiteEngineHostBoundaryTests)
+    if(MSVC)
+        target_compile_options(KiteEngineHostBoundaryTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteEngineHostBoundaryTests
+        COMMAND KiteEngineHostBoundaryTests
+    )
+    set_tests_properties(KiteEngineHostBoundaryTests PROPERTIES LABELS "boundary;cpu" TIMEOUT 120)
+endif()

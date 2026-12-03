@@ -797,4 +797,14 @@ namespace Kite::RHI {
         return static_cast<uint32_t>(nri::nriConvertNRIFormatToVK(format));
     }
 
+    std::string_view& ScopedRHIOperation::CurrentResource() {
+        thread_local std::string_view resource;
+        return resource;
+    }
+
+    ScopedRHIFault::Hook& ScopedRHIFault::CurrentHook() {
+        thread_local Hook hook;
+        return hook;
+    }
+
 }

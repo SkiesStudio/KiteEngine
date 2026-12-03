@@ -40,7 +40,7 @@ namespace Kite {
 #ifdef JPH_DOUBLE_PRECISION
         | (uint64_t(1) << 58)
 #endif
-#ifdef KITE_USE_ENGINE_DLL
+#if defined(KITE_USE_ENGINE_DLL) || defined(KITE_BUILDING_ENGINE_DLL)
         | (uint64_t(1) << 59)
 #endif
         ;

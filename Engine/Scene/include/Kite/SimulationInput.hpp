@@ -80,7 +80,7 @@ namespace Kite {
         KITE_API const SimulationInputSnapshot& GetCurrentSnapshot() const;
         const SimulationInputSnapshot& GetHardwareState() const { return m_CurrentHardwareState; }
 
-        static SimulationInputAdapter* GetActiveAdapter() { return s_ActiveAdapter; }
+        KITE_API static SimulationInputAdapter* GetActiveAdapter();
 
     private:
         SimulationInputSnapshot m_CurrentHardwareState;
@@ -104,7 +104,7 @@ namespace Kite {
         CursorMode m_LastCursorMode = CursorMode::Normal;
         InputContext m_TickInputContext;
 
-        inline static SimulationInputAdapter* s_ActiveAdapter = nullptr;
+        static SimulationInputAdapter* s_ActiveAdapter;
     };
 
 }

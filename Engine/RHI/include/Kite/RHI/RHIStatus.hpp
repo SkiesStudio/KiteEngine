@@ -27,13 +27,13 @@ namespace Kite::RHI {
     // Operation scopes attach the caller's resource/pass to a native failure.
     class ScopedRHIOperation final {
     public:
-        explicit ScopedRHIOperation(std::string_view resource) : m_Previous(std::exchange(s_Resource, resource)) {}
-        ~ScopedRHIOperation() { s_Resource = m_Previous; }
+        explicit ScopedRHIOperation(std::string_view resource) : m_Previous(std::exchange(CurrentResource(), resource)) {}
+        ~ScopedRHIOperation() { CurrentResource() = m_Previous; }
         ScopedRHIOperation(const ScopedRHIOperation&) = delete;
         ScopedRHIOperation& operator=(const ScopedRHIOperation&) = delete;
-        static std::string_view Resource() { return s_Resource; }
+        static std::string_view Resource() { return CurrentResource(); }
+        KITE_API static std::string_view& CurrentResource();
     private:
-        inline static thread_local std::string_view s_Resource;
         std::string_view m_Previous;
     };
 

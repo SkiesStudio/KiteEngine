@@ -3,6 +3,9 @@
 
 namespace Kite {
 
+    GLFWwindow* Input::s_WindowContext = nullptr;
+    const InputContext* Input::s_SharedContext = nullptr;
+
     static InputContext s_LocalContext;
     static f32 s_MouseScrollY = 0.0f;
     static std::pair<f32, f32> s_MouseDelta{ 0.0f, 0.0f };
