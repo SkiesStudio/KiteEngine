@@ -602,6 +602,7 @@ if(KITE_BUILD_EDITOR)
     add_library(KiteTestTerrainEditorDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainAutoSplat.cpp
     )
     target_include_directories(KiteTestTerrainEditorDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"

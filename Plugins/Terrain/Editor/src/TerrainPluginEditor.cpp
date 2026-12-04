@@ -1,4 +1,5 @@
 #include <Kite/PluginSDK.hpp>
+#include <KiteTerrainEditor/TerrainAutoSplat.hpp>
 #include <KiteTerrainEditor/TerrainBrushes.hpp>
 #include <algorithm>
 #include <array>
@@ -45,6 +46,7 @@ struct TerrainEditorToolState {
     std::array<float, 3> HoverWorldPos{0.0f, 0.0f, 0.0f};
     std::array<float, 3> HoverWorldNormal{0.0f, 1.0f, 0.0f};
     std::string KtdcSavePath = "terrain/edited_terrain.kiteterrain";
+    char StampPathBuf[260]{};
 } g_ToolState{};
 
 struct TerrainStrokeUndoPayload {
@@ -239,12 +241,27 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
             viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Brush Strength", &g_ToolState.Brush.Strength, 0.05f, 20.0f);
             viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Brush Falloff", &g_ToolState.Brush.Falloff, 0.0f, 1.0f);
             viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Flatten Height", &g_ToolState.Brush.FlattenHeight, -100.0f, 200.0f);
+            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Noise Frequency", &g_ToolState.Brush.NoiseFrequency, 0.005f, 1.0f);
+            viewportTools->SliderFloat(viewportTools->User, g_EditorOwner, "Stamp Rotation", &g_ToolState.Brush.StampRotationDeg, -180.0f, 180.0f);
+        }
+        if (viewportTools->AssetPicker &&
+            viewportTools->AssetPicker(viewportTools->User, g_EditorOwner, "Alpha Stamp",
+                                       g_ToolState.StampPathBuf, sizeof(g_ToolState.StampPathBuf), ".png;.r16;.raw")) {
+            g_ToolState.HasAlphaStamp = KiteTerrainEditor::TerrainBrushEngine::LoadAlphaStamp(
+                assetIO, g_EditorOwner, g_ToolState.StampPathBuf, g_ToolState.AlphaStamp);
+        }
+    }
+    if (editor->Button && editor->Button(editor->User, "Auto-Splat (Height/Slope)")) {
+        KiteTerrainEditor::TerrainStrokeDelta delta{};
+        delta.SceneId = entity.Scene;
+        delta.EntityId = entity.Entity;
+        if (KiteTerrainEditor::TerrainAutoSplat::GenerateFromHeightAndSlope(value, delta)) {
+            PushDeltaUndo(entity.Scene, entity.Entity, "Terrain Auto-Splat", std::move(delta));
         }
     }
     if (editor->Button && editor->Button(editor->User, "Save KTDC Terrain")) {
         (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
     }
-    (void)entity;
 }
 
 } // namespace
@@ -315,6 +332,27 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_end_stroke(std::uint64_t sc
     PushDeltaUndo(sceneId, entityId, "Terrain Sculpt Stroke", std::move(g_ToolState.ActiveDelta));
     g_ToolState.StrokeActive = false;
     g_ToolState.ActiveDelta = {};
+    return bytes;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_editor_load_alpha_stamp(const char* virtualPath) noexcept {
+    g_ToolState.HasAlphaStamp = KiteTerrainEditor::TerrainBrushEngine::LoadAlphaStamp(
+        assetIO, g_EditorOwner, virtualPath, g_ToolState.AlphaStamp);
+    return g_ToolState.HasAlphaStamp;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_run_autosplat(std::uint64_t sceneId,
+                                                                    std::uint64_t entityId) noexcept {
+    void* comp = LookupTerrainComp(sceneId, entityId);
+    if (!comp) return 0u;
+    KiteTerrainEditor::TerrainStrokeDelta delta{};
+    delta.SceneId = sceneId;
+    delta.EntityId = entityId;
+    if (!KiteTerrainEditor::TerrainAutoSplat::GenerateFromHeightAndSlope(comp, delta)) {
+        return 0u;
+    }
+    const std::uint32_t bytes = delta.EstimatedBytes();
+    PushDeltaUndo(sceneId, entityId, "Terrain Auto-Splat", std::move(delta));
     return bytes;
 }
 

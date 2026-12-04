@@ -13,6 +13,7 @@ if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(TerrainEditor editor
         Editor/src/TerrainPluginEditor.cpp
         Editor/src/TerrainBrushes.cpp
+        Editor/src/TerrainAutoSplat.cpp
     )
     if(TARGET TerrainEditor)
         target_include_directories(TerrainEditor PRIVATE

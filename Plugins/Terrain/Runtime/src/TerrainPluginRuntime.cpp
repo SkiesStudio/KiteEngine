@@ -35,6 +35,9 @@ std::mutex instancesMutex;
 std::vector<TrackedTerrain> trackedInstances;
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
+std::vector<Kite::SDK::DebugLineDesc> scratchChunkBoundLines;
+std::vector<Kite::SDK::DebugLineDesc> scratchLodColorLines;
+std::vector<Kite::SDK::DebugLineDesc> scratchSlopeLines;
 
 void TrackInstance(Kite::SDK::EntityRef entity, Data* instance) {
     if(!instance) return;
@@ -233,20 +236,39 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
     scratchTransforms.resize(count);
     services->BatchGetTransforms(services->User,owner,entities,scratchTransforms.data(),count);
     scratchLines.clear();
+    scratchChunkBoundLines.clear();
+    scratchLodColorLines.clear();
+    scratchSlopeLines.clear();
     std::uint64_t currentScene=0u;
     auto flushScene=[&]() {
-        if(currentScene!=0u&&!scratchLines.empty()) {
+        if(currentScene==0u) return;
+        if(!scratchLines.empty()) {
             services->SubmitDebugLines(services->User,owner,currentScene,"Terrain",scratchLines.data(),static_cast<std::uint32_t>(scratchLines.size()));
             scratchLines.clear();
         }
+        if(!scratchChunkBoundLines.empty()) {
+            services->SubmitDebugLines(services->User,owner,currentScene,"TerrainChunkBounds",scratchChunkBoundLines.data(),static_cast<std::uint32_t>(scratchChunkBoundLines.size()));
+            scratchChunkBoundLines.clear();
+        }
+        if(!scratchLodColorLines.empty()) {
+            services->SubmitDebugLines(services->User,owner,currentScene,"TerrainLODColors",scratchLodColorLines.data(),static_cast<std::uint32_t>(scratchLodColorLines.size()));
+            scratchLodColorLines.clear();
+        }
+        if(!scratchSlopeLines.empty()) {
+            services->SubmitDebugLines(services->User,owner,currentScene,"TerrainSlopeHeatmap",scratchSlopeLines.data(),static_cast<std::uint32_t>(scratchSlopeLines.size()));
+            scratchSlopeLines.clear();
+        }
     };
-    auto pushDesc=[&](const Kite::SDK::Transform& t,const float* a,const float* b) {
+    auto pushColored=[&](std::vector<Kite::SDK::DebugLineDesc>& dst, const Kite::SDK::Transform& t,const float* a,const float* b, float r, float g, float bl) {
         Kite::SDK::DebugLineDesc desc{};
         TransformPoint(t,a,desc.From);
         TransformPoint(t,b,desc.To);
-        desc.Color[0]=0.3f; desc.Color[1]=1.f; desc.Color[2]=0.2f; desc.Color[3]=1.f;
+        desc.Color[0]=r; desc.Color[1]=g; desc.Color[2]=bl; desc.Color[3]=1.f;
         desc.DepthTest=1u;
-        scratchLines.push_back(desc);
+        dst.push_back(desc);
+    };
+    auto pushDesc=[&](const Kite::SDK::Transform& t,const float* a,const float* b) {
+        pushColored(scratchLines, t, a, b, 0.3f, 1.f, 0.2f);
     };
     for(std::uint32_t idx=0;idx<count;++idx) {
         auto* data=static_cast<Data*>(instances[idx]);
@@ -270,6 +292,40 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
             float a[3],b[3]; point(x,z,a);
             if(x+stride<data->Width) { point(x+stride,z,b); pushDesc(t,a,b); }
             if(z+stride<data->Depth) { point(x,z+stride,b); pushDesc(t,a,b); }
+            // M24 TerrainSlopeHeatmap channel: color-coded slope normal ticks
+            if(x+1u<data->Width && z+1u<data->Depth) {
+                const float hx = (data->Heights[z*data->Width+(x+1u)] - data->Heights[z*data->Width+x]) / std::max(1e-4f, data->Spacing);
+                const float hz = (data->Heights[(z+1u)*data->Width+x] - data->Heights[z*data->Width+x]) / std::max(1e-4f, data->Spacing);
+                const float slopeNorm = std::min(1.0f, std::hypot(hx, hz) / 1.0f);
+                const float top[3]{a[0], a[1] + 1.5f, a[2]};
+                pushColored(scratchSlopeLines, t, a, top, slopeNorm, 1.0f - slopeNorm * 0.8f, 0.1f);
+            }
+        }
+        // M24 TerrainChunkBounds & TerrainLODColors channels
+        const std::uint32_t cxCount = data->ChunksX();
+        const std::uint32_t czCount = data->ChunksZ();
+        const std::uint32_t cStep = (data->ChunkSize > 1u) ? (data->ChunkSize - 1u) : 1u;
+        for(std::uint32_t cz = 0u; cz < czCount; ++cz) {
+            for(std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+                const float minX = static_cast<float>(cx * cStep) * data->Spacing;
+                const float minZ = static_cast<float>(cz * cStep) * data->Spacing;
+                const float maxX = static_cast<float>(std::min((cx + 1u) * cStep, data->Width - 1u)) * data->Spacing;
+                const float maxZ = static_cast<float>(std::min((cz + 1u) * cStep, data->Depth - 1u)) * data->Spacing;
+                const float yLo = data->Elevation + data->MinHeight;
+                const float yHi = data->Elevation + data->MaxHeight;
+                const float c0[3]{minX, yLo, minZ}, c1[3]{maxX, yLo, minZ}, c2[3]{maxX, yLo, maxZ}, c3[3]{minX, yLo, maxZ};
+                const float u0[3]{minX, yHi, minZ}, u1[3]{maxX, yHi, minZ}, u2[3]{maxX, yHi, maxZ}, u3[3]{minX, yHi, maxZ};
+                pushColored(scratchChunkBoundLines, t, c0, c1, 0.9f, 0.7f, 0.1f);
+                pushColored(scratchChunkBoundLines, t, c1, c2, 0.9f, 0.7f, 0.1f);
+                pushColored(scratchChunkBoundLines, t, c2, c3, 0.9f, 0.7f, 0.1f);
+                pushColored(scratchChunkBoundLines, t, c3, c0, 0.9f, 0.7f, 0.1f);
+                pushColored(scratchChunkBoundLines, t, c0, u0, 0.9f, 0.7f, 0.1f);
+                pushColored(scratchChunkBoundLines, t, c2, u2, 0.9f, 0.7f, 0.1f);
+                const float rCol = ((cx + cz) % 2u == 0u) ? 0.2f : 0.9f;
+                const float bCol = ((cx + cz) % 2u == 0u) ? 0.9f : 0.3f;
+                pushColored(scratchLodColorLines, t, u0, u1, rCol, 0.85f, bCol);
+                pushColored(scratchLodColorLines, t, u1, u2, rCol, 0.85f, bCol);
+            }
         }
     }
     flushScene();
@@ -816,5 +872,6 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
+    scratchChunkBoundLines.clear(); scratchLodColorLines.clear(); scratchSlopeLines.clear();
     busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; physicsService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }
