@@ -216,8 +216,13 @@ namespace Kite {
             return result;
         }
 
+        size_t instancedVisibleCount = 0u;
+        for (const auto& batch : world.InstancedBatches) {
+            if (!batch.Visible || !batch.Instances || !batch.NativeView || !batch.NativeView->IsValid()) continue;
+            instancedVisibleCount += batch.Instances->size();
+        }
         Slot& slot = m_Slots[chosenSlotIdx];
-        const uint32_t neededInstances = std::max(1u, static_cast<uint32_t>(world.Meshes.size()));
+        const uint32_t neededInstances = std::max(1u, static_cast<uint32_t>(world.Meshes.size() + instancedVisibleCount));
         if (!slot.Buffer.IsValid() || slot.InstanceCapacity < neededInstances) {
             uint32_t newCap = std::max(m_Desc.InitialInstanceCapacity, slot.InstanceCapacity * 2u);
             while (newCap < neededInstances) {
@@ -231,7 +236,7 @@ namespace Kite {
         }
 
         std::vector<GPUInstanceData> packed;
-        packed.reserve(world.Meshes.size());
+        packed.reserve(world.Meshes.size() + instancedVisibleCount);
         std::vector<uint32_t> worldToInst(world.Meshes.size(), UINT32_MAX);
         std::vector<ArenaGeometryHandle> worldArena(world.Meshes.size());
 
@@ -363,6 +368,24 @@ namespace Kite {
             packed.push_back(data);
         }
 
+        if (!world.InstancedBatches.empty()) {
+            const size_t beforeCount = packed.size();
+            BuildInstancedBatchGPUData(world, packed, arena, uploadCmd);
+            if (packed.size() > beforeCount) {
+                for (const auto& batch : world.InstancedBatches) {
+                    if (!batch.Visible || !batch.Instances || !batch.NativeView || !batch.NativeView->IsValid()) continue;
+                    retainedMeshes.push_back(batch.NativeView);
+                    if (batch.Material.RHIMaterialAsset) {
+                        retainedMaterials.push_back(batch.Material.RHIMaterialAsset);
+                    }
+                    if (arena && arena->IsValid()) {
+                        const ArenaGeometryHandle h = arena->AdmitMeshView(batch.NativeView, uploadCmd);
+                        if (h.Valid) arenaAdmittedAny = true;
+                    }
+                }
+            }
+        }
+
         if (arena && arenaAdmittedAny && arena->IsValid()) {
             retainedArenaLeases.push_back(arena->AcquireBufferLease());
         }
@@ -492,6 +515,136 @@ namespace Kite {
                 slot.RetainedMeshViews.size() + slot.RetainedMaterials.size() + slot.RetainedArenaLeases.size();
         }
         return stats;
+    }
+
+    bool GPUInstanceStream::IsInstancedMemberVisible(const RenderInstancedBatch& batch, size_t instanceIndex) {
+        if (!batch.Visible || !batch.Instances || instanceIndex >= batch.Instances->size()) return false;
+        const auto& pod = (*batch.Instances)[instanceIndex];
+        if ((pod.DensityAndMaskFlags & 0x1u) == 0u) return false;
+        if (!batch.VisibilityBitmask.empty()) {
+            const size_t wordIdx = instanceIndex >> 6u;
+            const size_t bitIdx = instanceIndex & 63u;
+            if (wordIdx < batch.VisibilityBitmask.size()) {
+                return ((batch.VisibilityBitmask[wordIdx] >> bitIdx) & 1ull) != 0ull;
+            }
+        }
+        return true;
+    }
+
+    void GPUInstanceStream::BuildInstancedBatchGPUData(const RenderWorld& world,
+                                                       std::vector<GPUInstanceData>& outInstances,
+                                                       UnifiedGeometryArena* arena,
+                                                       RHI::RHICommandBuffer* uploadCmd) {
+        for (const auto& batch : world.InstancedBatches) {
+            if (!batch.Visible || !batch.Instances || batch.Instances->empty()) continue;
+
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::None;
+            uint32_t matGen = 0u;
+            if (batch.Material.RHIMaterialAsset) {
+                const auto& rhiMat = batch.Material.RHIMaterialAsset;
+                surf = rhiMat->GetSurfaceType();
+                cull = rhiMat->GetDesc().CullMode;
+                const uint64_t matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
+                matGen = static_cast<uint32_t>(matGen64 ^ (matGen64 >> 32u));
+            }
+
+            uint32_t baseFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagInstancedFoliage;
+            if (batch.ShadowPolicy == RenderFoliageShadowPolicy::Full) {
+                baseFlags |= kGPUInstanceFlagCastsShadows;
+            } else if (batch.ShadowPolicy == RenderFoliageShadowPolicy::NearOnly) {
+                baseFlags |= kGPUInstanceFlagCastsShadows | kGPUInstanceFlagShadowNearOnly;
+            }
+            if (cull == CullMode::None) baseFlags |= kGPUInstanceFlagTwoSided;
+            if (surf == SurfaceType::Cutout) baseFlags |= kGPUInstanceFlagCutout;
+
+            ArenaGeometryHandle geo{};
+            uint8_t lodCount = static_cast<uint8_t>(std::max<uint32_t>(1u, batch.LODCount));
+            uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
+            uint32_t baseVertex = 0u;
+            uint32_t baseIndex = 0u;
+            uint32_t indexCount = 0u;
+            uint32_t geomGen = static_cast<uint32_t>(batch.ContentRevision & 0xFFFFFFFFu);
+
+            glm::vec3 localMin(-0.5f, 0.0f, -0.5f);
+            glm::vec3 localMax(0.5f, 1.0f, 0.5f);
+            if (batch.NativeView && batch.NativeView->IsValid()) {
+                localMin = batch.NativeView->GetBoundingMin();
+                localMax = batch.NativeView->GetBoundingMax();
+                lodCount = static_cast<uint8_t>(std::min<uint32_t>(batch.NativeView->GetLODCount(), 255u));
+                geomGen = static_cast<uint32_t>(batch.NativeView->GetGeometryGeneration() & 0xFFFFFFFFull);
+                indexCount = batch.NativeView->GetLODIndexCount(0u);
+                if (arena) {
+                    geo = arena->AdmitMeshView(batch.NativeView, uploadCmd);
+                    if (geo.Valid) {
+                        baseFlags |= kGPUInstanceFlagArenaResident;
+                        const auto& slices = batch.NativeView->GetLODSlices();
+                        indexCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
+                        baseIndex = geo.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
+                        baseVertex = static_cast<uint32_t>(geo.BaseVertex + (!slices.empty() ? static_cast<int32_t>(slices[0].VertexOffset) : 0));
+                        const uint32_t cullIdx = (cull == CullMode::Back)
+                            ? 1u
+                            : ((cull == CullMode::Front) ? 2u : 0u);
+                        bucketKey = (surf == SurfaceType::Cutout) ? (3u + cullIdx) : cullIdx;
+                    }
+                }
+            }
+
+            const glm::vec3 localCenter = 0.5f * (localMin + localMax);
+            const float localRadius = glm::length(localMax - localCenter);
+
+            outInstances.reserve(outInstances.size() + batch.Instances->size());
+            for (size_t i = 0; i < batch.Instances->size(); ++i) {
+                if (!IsInstancedMemberVisible(batch, i)) continue;
+                const auto& pod = (*batch.Instances)[i];
+
+                // Build column-major mat4 from 3x4 affine rows
+                glm::mat4 worldM(1.0f);
+                worldM[0] = glm::vec4(pod.TransformRow0[0], pod.TransformRow1[0], pod.TransformRow2[0], 0.0f);
+                worldM[1] = glm::vec4(pod.TransformRow0[1], pod.TransformRow1[1], pod.TransformRow2[1], 0.0f);
+                worldM[2] = glm::vec4(pod.TransformRow0[2], pod.TransformRow1[2], pod.TransformRow2[2], 0.0f);
+                worldM[3] = glm::vec4(pod.TransformRow0[3], pod.TransformRow1[3], pod.TransformRow2[3], 1.0f);
+
+                const float sx = glm::length(glm::vec3(worldM[0]));
+                const float sy = glm::length(glm::vec3(worldM[1]));
+                const float sz = glm::length(glm::vec3(worldM[2]));
+                const float maxScale = std::max({ sx, sy, sz, 1e-4f });
+                const glm::vec3 worldCenter = glm::vec3(worldM * glm::vec4(localCenter, 1.0f));
+
+                GPUInstanceData data{};
+                PackMatrixColumns(worldM, data.WorldCol0, data.WorldCol1, data.WorldCol2, data.WorldCol3);
+                PackMatrixColumns(worldM, data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
+                data.WorldBoundsSphere = glm::vec4(worldCenter, localRadius * maxScale);
+                data.LocalBoundsMinAndScale = glm::vec4(localMin, maxScale);
+                data.LocalBoundsMaxAndPad = glm::vec4(localMax, batch.CullDistance);
+                data.IdentityAndGeneration = glm::uvec4(
+                    static_cast<uint32_t>(i),
+                    static_cast<uint32_t>(batch.BatchId & 0xFFFFFFFFull),
+                    static_cast<uint32_t>(pod.Seed),
+                    geomGen);
+                if (geo.Valid) {
+                    data.ArenaOffsets = glm::uvec4(
+                        static_cast<uint32_t>(geo.VertexByteOffset),
+                        static_cast<uint32_t>(geo.IndexByteOffset),
+                        geo.HasMeshlets ? static_cast<uint32_t>(geo.MeshletDescByteOffset) : 0u,
+                        static_cast<uint32_t>(geo.LODRecordByteOffset));
+                    data.ClusterAndReserved = glm::uvec4(
+                        geo.HasMeshlets ? geo.MeshletCount : 0u,
+                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
+                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteSize) : 0u,
+                        pod.GroundColorTintRGBA8);
+                } else {
+                    data.ClusterAndReserved.w = pod.GroundColorTintRGBA8;
+                }
+                data.MaterialAndFlags = glm::uvec4(
+                    static_cast<uint32_t>(batch.OwnerId & 0xFFFFFFFFull),
+                    PackLODSurfaceCull(lodCount, 0u, surf, cull),
+                    baseFlags,
+                    bucketKey);
+                data.PrimaryGeometryAndMatGen = glm::uvec4(baseIndex, indexCount, baseVertex, matGen);
+                outInstances.push_back(data);
+            }
+        }
     }
 
 } // namespace Kite

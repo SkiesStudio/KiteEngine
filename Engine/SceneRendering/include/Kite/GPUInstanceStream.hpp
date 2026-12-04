@@ -95,6 +95,12 @@ namespace Kite {
 
         GPUInstanceStreamStats GetStats() const;
 
+        static bool IsInstancedMemberVisible(const RenderInstancedBatch& batch, size_t instanceIndex);
+        static void BuildInstancedBatchGPUData(const RenderWorld& world,
+                                               std::vector<GPUInstanceData>& outInstances,
+                                               UnifiedGeometryArena* arena = nullptr,
+                                               RHI::RHICommandBuffer* uploadCmd = nullptr);
+
     private:
         struct Slot {
             RHI::RHIBuffer Buffer;
