@@ -52,6 +52,7 @@ namespace Kite {
         if (str == "AnimatorController") return AssetKind::AnimatorController;
         if (str == "AnimationRetargetProfile") return AssetKind::AnimationRetargetProfile;
         if (str == "Prefab") return AssetKind::Prefab;
+        if (str == "NavMesh") return AssetKind::NavMesh;
         return AssetKind::Unknown;
     }
 
@@ -71,6 +72,7 @@ namespace Kite {
             case AssetKind::AnimatorController: return "AnimatorController";
             case AssetKind::AnimationRetargetProfile: return "AnimationRetargetProfile";
             case AssetKind::Prefab: return "Prefab";
+            case AssetKind::NavMesh: return "NavMesh";
             case AssetKind::Unknown:
             default:
                 return "Unknown";

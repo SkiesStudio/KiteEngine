@@ -28,7 +28,8 @@ namespace Kite {
         SkeletalMesh,
         AnimationClip,
         AnimatorController,
-        AnimationRetargetProfile
+        AnimationRetargetProfile,
+        NavMesh
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -51,6 +52,7 @@ namespace Kite {
             case AssetType::AnimationClip:   return "AnimationClip";
             case AssetType::AnimatorController: return "AnimatorController";
             case AssetType::AnimationRetargetProfile: return "AnimationRetargetProfile";
+            case AssetType::NavMesh:         return "NavMesh";
             case AssetType::None:
             default:                         return "None";
         }
@@ -75,6 +77,7 @@ namespace Kite {
         if (typeStr == "AnimationClip" || typeStr == "Animation") return AssetType::AnimationClip;
         if (typeStr == "AnimatorController" || typeStr == "Animator") return AssetType::AnimatorController;
         if (typeStr == "AnimationRetargetProfile" || typeStr == "RetargetProfile") return AssetType::AnimationRetargetProfile;
+        if (typeStr == "NavMesh")                                return AssetType::NavMesh;
         return AssetType::None;
     }
 
@@ -100,6 +103,7 @@ namespace Kite {
                 case AssetKind::AnimatorController: return AssetType::AnimatorController;
                 case AssetKind::AnimationRetargetProfile: return AssetType::AnimationRetargetProfile;
                 case AssetKind::Prefab:          return AssetType::Prefab;
+                case AssetKind::NavMesh:         return AssetType::NavMesh;
                 default:                         return AssetType::None;
             }
         }
@@ -107,6 +111,7 @@ namespace Kite {
         if (ext == ".physmat") return AssetType::PhysicsMaterial;
         if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
         if (ext == ".kiteterrain") return AssetType::Terrain;
+        if (ext == ".kitenav") return AssetType::NavMesh;
         if (ext == ".hpp" || ext == ".cpp" || ext == ".cs" || ext == ".lua") return AssetType::Script;
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") return AssetType::Texture;
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") return AssetType::Audio;

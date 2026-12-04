@@ -3,6 +3,7 @@ add_library(KiteCookerLib STATIC
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
     src/GeometryCooker.cpp
+    src/NavigationCooker.cpp
     src/NavigationGeometryAdapter.cpp
     src/PhysicsShapeCooker.cpp
     src/ProjectCooker.cpp

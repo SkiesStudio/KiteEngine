@@ -15,6 +15,8 @@
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/GeometryCooker.hpp>
+#include <Kite/NavigationCooker.hpp>
+#include <Kite/NavigationGeometryAdapter.hpp>
 #include <Kite/PhysicsShapeCooker.hpp>
 #include <Kite/PhysicsShapeSerializer.hpp>
 #include <Kite/SkeletalGeometryCooker.hpp>
@@ -765,6 +767,9 @@ namespace Kite {
                     if (assetType == static_cast<uint16_t>(AssetType::AnimationRetargetProfile)) {
                         continue;
                     }
+                    if (settings.CookNavMeshes && ext == ".kitenav") {
+                        continue;
+                    }
 
                     if ((ext == ".kite" || ext == ".kitemesh") && settings.BakeMeshesToBinary) {
                         const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".kitebin");
@@ -1185,6 +1190,132 @@ namespace Kite {
                             result.PhysicsShapesCooked++;
                         }
                         cookManifest.AddPhysicsShape(std::move(physEntry));
+                    }
+                }
+
+                if (settings.CookNavMeshes) {
+                    std::unordered_set<std::string> emittedNavPaths;
+                    for (const auto& sceneDisk : assetFiles) {
+                        if (IsCancelled(settings)) {
+                            result.Cancelled = true;
+                            result.ErrorMessage = "Cook cancelled";
+                            return result;
+                        }
+                        std::string sExt = PathToUtf8(sceneDisk.extension());
+                        std::transform(sExt.begin(), sExt.end(), sExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (sExt != ".kitescene") {
+                            continue;
+                        }
+                        const auto sceneRel = std::filesystem::relative(sceneDisk, assetDir, ec);
+                        if (ec) {
+                            ec.clear();
+                            continue;
+                        }
+                        const std::string sceneNormVirt = NormalizeCookRef(PathToUtf8(sceneRel));
+                        if (editorOnlySet.count(sceneNormVirt) && !requiredRuntimeSet.count(sceneNormVirt)) {
+                            continue;
+                        }
+
+                        ExtractedSceneNavigation extractedNav;
+                        std::string navExtErr;
+                        if (!NavigationGeometryAdapter::ExtractFromSceneFile(sceneDisk, extractedNav, &navExtErr) ||
+                            extractedNav.Volumes.empty()) {
+                            continue;
+                        }
+
+                        std::uint64_t sceneUuid = 0;
+                        FileSystem::ReadFileIdentity(sceneDisk, sceneUuid);
+
+                        for (const auto& vol : extractedNav.Volumes) {
+                            if (IsCancelled(settings)) {
+                                result.Cancelled = true;
+                                result.ErrorMessage = "Cook cancelled";
+                                return result;
+                            }
+
+                            std::string navVirtPath = !vol.BakedAssetPath.empty()
+                                ? NormalizeCookRef(vol.BakedAssetPath)
+                                : ("derived/nav/" + std::to_string(vol.VolumeEntityUUID) + ".kitenav");
+                            if (navVirtPath.empty()) {
+                                navVirtPath = "derived/nav/" + std::to_string(vol.VolumeEntityUUID) + ".kitenav";
+                            }
+                            if (!emittedNavPaths.insert(navVirtPath).second || packagedNormPaths.count(navVirtPath)) {
+                                continue;
+                            }
+
+                            std::vector<uint8_t> navKtdcBytes;
+                            bool usedPrebakedExternal = false;
+
+                            if (extractedNav.HasTerrainPluginComponents && !vol.BakedAssetPath.empty()) {
+                                std::filesystem::path prebakedDisk = assetDir / PathFromUtf8(vol.BakedAssetPath);
+                                if (!std::filesystem::is_regular_file(prebakedDisk, ec)) {
+                                    ec.clear();
+                                    prebakedDisk = sceneDisk.parent_path() / PathFromUtf8(vol.BakedAssetPath);
+                                }
+                                if (!std::filesystem::is_regular_file(prebakedDisk, ec)) {
+                                    ec.clear();
+                                    prebakedDisk = FileSystem::ResolveAssetPath(PathFromUtf8(vol.BakedAssetPath));
+                                }
+                                if (std::filesystem::is_regular_file(prebakedDisk, ec)) {
+                                    std::vector<uint8_t> prebakedBytes = FileSystem::ReadBinaryFile(prebakedDisk);
+                                    std::string valErr;
+                                    if (!prebakedBytes.empty() &&
+                                        NavigationCooker::ValidatePrebakedNavMesh(prebakedBytes, vol, true, &valErr)) {
+                                        navKtdcBytes = std::move(prebakedBytes);
+                                        usedPrebakedExternal = true;
+                                    }
+                                }
+                            }
+
+                            if (!usedPrebakedExternal) {
+                                const SHA256Digest productKey = NavigationCooker::ComputeNavMeshProductKey(
+                                    sceneUuid,
+                                    vol.VolumeEntityUUID,
+                                    sceneNormVirt,
+                                    vol.Geometry.SceneGeometryHash,
+                                    vol.Geometry.ConfigAndLinksHash,
+                                    profileHash);
+
+                                std::string cacheErr;
+                                auto produceNav = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                    const NavMeshCookResult cookRes = NavigationCooker::CookVolumeToKTDC(vol);
+                                    if (!cookRes.Succeeded) {
+                                        outErr = cookRes.ErrorMessage;
+                                        return false;
+                                    }
+                                    outBytes = std::move(cookRes.CookedBytes);
+                                    return true;
+                                };
+
+                                if (derivedCache) {
+                                    bool fromCache = false;
+                                    if (!derivedCache->GetOrBuild(productKey, "NAVM", produceNav, navKtdcBytes, &fromCache, &cacheErr)) {
+                                        KITE_WARN("ProjectCooker: Skipping NavMesh cook for volume {} in '{}': {}",
+                                                  vol.VolumeEntityUUID, sceneNormVirt, cacheErr);
+                                        continue;
+                                    }
+                                    if (fromCache) ++result.DerivedCacheHits;
+                                    else ++result.DerivedCacheMisses;
+                                } else {
+                                    if (!produceNav(navKtdcBytes, cacheErr)) {
+                                        KITE_WARN("ProjectCooker: Skipping NavMesh cook for volume {} in '{}': {}",
+                                                  vol.VolumeEntityUUID, sceneNormVirt, cacheErr);
+                                        continue;
+                                    }
+                                }
+                            }
+
+                            const UUID navUuid = (vol.BakedAssetUUID != 0ull)
+                                ? UUID(vol.BakedAssetUUID)
+                                : UUID(vol.VolumeEntityUUID);
+                            if (!writer.AddData(navVirtPath, navKtdcBytes.data(), navKtdcBytes.size(),
+                                                navUuid, static_cast<uint16_t>(AssetType::NavMesh))) {
+                                throw std::runtime_error("Failed to append cooked NavMesh: " + navVirtPath);
+                            }
+                            packagedNormPaths.insert(navVirtPath);
+                            result.TotalAssetsCooked++;
+                            result.NavMeshesCooked++;
+                        }
                     }
                 }
 

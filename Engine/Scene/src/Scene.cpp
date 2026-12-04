@@ -735,6 +735,7 @@ namespace Kite {
         SceneScriptBridge::OnRuntimeStart(*this);
         SceneCharacterBridge::OnRuntimeStart(*this, physicsScene);
         SceneAudioBridge::OnRuntimeStart(*this);
+        SceneNavigationBridge::OnRuntimeStart(*this);
         if (!StartExtensions()) {
             OnRuntimeStop(physicsScene); m_SimulationFaulted = true;
             KITE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
@@ -1040,6 +1041,7 @@ namespace Kite {
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
+        SceneNavigationBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
         if (activePhysics) {
             SceneJointBridge::TeardownAllJoints(*this, activePhysics, true);
