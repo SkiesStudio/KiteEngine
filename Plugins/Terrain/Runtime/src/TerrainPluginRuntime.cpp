@@ -619,6 +619,141 @@ KITE_PLUGIN_EXPORT bool kite_terrain_load_ktdc(void* value, const char* virtualP
 KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_chunk_count(const void* value) noexcept {
     return value ? static_cast<const Data*>(value)->ChunkCount() : 0u;
 }
+KITE_PLUGIN_EXPORT bool kite_terrain_get_dimensions(const void* value,
+                                                    std::uint32_t* outWidth,
+                                                    std::uint32_t* outDepth,
+                                                    std::uint32_t* outChunkSize,
+                                                    std::uint32_t* outSplatRes,
+                                                    std::uint32_t* outLayerCount,
+                                                    float* outSpacing,
+                                                    float* outElevation) noexcept {
+    if(!value) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if(outWidth) *outWidth = data.Width;
+    if(outDepth) *outDepth = data.Depth;
+    if(outChunkSize) *outChunkSize = data.ChunkSize;
+    if(outSplatRes) *outSplatRes = data.SplatResolutionPerChunk;
+    if(outLayerCount) *outLayerCount = static_cast<std::uint32_t>(data.Layers.size());
+    if(outSpacing) *outSpacing = data.Spacing;
+    if(outElevation) *outElevation = data.Elevation;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_get_height(const void* value, std::uint32_t x, std::uint32_t z, float* outHeight) noexcept {
+    if(!value || !outHeight) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if(x >= data.Width || z >= data.Depth || data.Heights.size() != std::size_t(data.Width) * data.Depth) return false;
+    *outHeight = data.Heights[std::size_t(z) * data.Width + x];
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_get_hole(const void* value, std::uint32_t qx, std::uint32_t qz, bool* outHole) noexcept {
+    if(!value || !outHole) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if(data.Width < 2u || data.Depth < 2u || qx >= data.Width - 1u || qz >= data.Depth - 1u) return false;
+    const std::size_t idx = std::size_t(qz) * (data.Width - 1u) + qx;
+    *outHole = (!data.HoleQuads.empty() && idx < data.HoleQuads.size() && data.HoleQuads[idx] != 0u);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_get_splat_pixel(const void* value,
+                                                    std::uint32_t chunkIdx,
+                                                    std::uint32_t px,
+                                                    std::uint32_t py,
+                                                    std::uint8_t* outWeights8) noexcept {
+    if(!value || !outWeights8) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if(chunkIdx >= data.Chunks.size()) return false;
+    const std::uint32_t res = data.SplatResolutionPerChunk;
+    if(px >= res || py >= res) return false;
+    const auto& c = data.Chunks[chunkIdx];
+    const std::size_t base = (std::size_t(py) * res + px) * 4u;
+    if(c.Splat0RGBA.size() < base + 4u || c.Splat1RGBA.size() < base + 4u) return false;
+    std::memcpy(outWeights8, c.Splat0RGBA.data() + base, 4u);
+    std::memcpy(outWeights8 + 4u, c.Splat1RGBA.data() + base, 4u);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_set_splat_pixel(void* value,
+                                                    std::uint32_t chunkIdx,
+                                                    std::uint32_t px,
+                                                    std::uint32_t py,
+                                                    const std::uint8_t* weights8) noexcept {
+    if(!value || !weights8) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(chunkIdx >= data.Chunks.size()) return false;
+    const std::uint32_t res = data.SplatResolutionPerChunk;
+    if(px >= res || py >= res) return false;
+    auto& c = data.Chunks[chunkIdx];
+    const std::size_t base = (std::size_t(py) * res + px) * 4u;
+    std::memcpy(c.Splat0RGBA.data() + base, weights8, 4u);
+    std::memcpy(c.Splat1RGBA.data() + base, weights8 + 4u, 4u);
+    c.DirtyFlags |= (0x4u | (0x4u << 3u));
+    data.SplatsDirty = true;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_get_layer_rules(const void* value,
+                                                    std::uint32_t layerIdx,
+                                                    float* outSlopeMinDeg,
+                                                    float* outSlopeMaxDeg,
+                                                    float* outHeightMin,
+                                                    float* outHeightMax) noexcept {
+    if(!value) return false;
+    const auto& data = *static_cast<const Data*>(value);
+    if(layerIdx >= data.Layers.size()) return false;
+    const auto& l = data.Layers[layerIdx];
+    if(outSlopeMinDeg) *outSlopeMinDeg = l.SlopeMinDeg;
+    if(outSlopeMaxDeg) *outSlopeMaxDeg = l.SlopeMaxDeg;
+    if(outHeightMin) *outHeightMin = l.HeightMin;
+    if(outHeightMax) *outHeightMax = l.HeightMax;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_rules(void* value,
+                                                    std::uint32_t layerIdx,
+                                                    float slopeMinDeg,
+                                                    float slopeMaxDeg,
+                                                    float heightMin,
+                                                    float heightMax) noexcept {
+    if(!value || layerIdx >= 8u) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(layerIdx >= data.Layers.size()) data.Layers.resize(layerIdx + 1u);
+    auto& l = data.Layers[layerIdx];
+    l.SlopeMinDeg = slopeMinDeg;
+    l.SlopeMaxDeg = slopeMaxDeg;
+    l.HeightMin = heightMin;
+    l.HeightMax = heightMax;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_sync_preview_dirty(void* value) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!data.Valid()) return false;
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_commit_bounds(void* value,
+                                                   const float* localMin3,
+                                                   const float* localMax3,
+                                                   std::uint32_t modMask) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!data.Valid()) return false;
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    if(data.Running) {
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
+    }
+    const std::uint32_t effectiveMask = (modMask != 0u) ? modMask : 0x7u;
+    if(localMin3 && localMax3) {
+        NotifyTerrainModified(data, localMin3, localMax3, effectiveMask);
+    } else {
+        const float defMin[3]{0.0f, data.Elevation + data.MinHeight, 0.0f};
+        const float defMax[3]{
+            float(data.Width > 0u ? data.Width - 1u : 0u) * data.Spacing,
+            data.Elevation + data.MaxHeight,
+            float(data.Depth > 0u ? data.Depth - 1u : 0u) * data.Spacing
+        };
+        NotifyTerrainModified(data, defMin, defMax, effectiveMask);
+    }
+    return true;
+}
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)
 #endif

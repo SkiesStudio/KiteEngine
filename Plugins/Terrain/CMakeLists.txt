@@ -10,8 +10,15 @@ if(COMMAND kite_add_plugin_module)
     if(TARGET TerrainRuntime)
         target_include_directories(TerrainRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")
     endif()
-    kite_add_plugin_module(TerrainEditor editor Editor/src/TerrainPluginEditor.cpp)
+    kite_add_plugin_module(TerrainEditor editor
+        Editor/src/TerrainPluginEditor.cpp
+        Editor/src/TerrainBrushes.cpp
+    )
     if(TARGET TerrainEditor)
+        target_include_directories(TerrainEditor PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/include"
+        )
         target_link_libraries(TerrainEditor PRIVATE TerrainRuntime)
     endif()
     return()
