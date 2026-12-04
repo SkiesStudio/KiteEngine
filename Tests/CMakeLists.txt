@@ -528,4 +528,49 @@ if(KITE_BUILD_EDITOR)
     if(MSVC)
         target_compile_options(KiteTestSplineEditorDll PRIVATE /FS)
     endif()
+
+    add_executable(KiteSplinePluginTests
+        src/Test_SplinePlugin.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+    )
+    add_dependencies(KiteSplinePluginTests
+        KiteTestSplineRuntimeDll
+        KiteTestSplineEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteSplinePluginTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteSplinePluginTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteSplinePluginTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_SPLINE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestSplineEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteSplinePluginTests)
+    endif()
+    add_custom_command(TARGET KiteSplinePluginTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteSplinePluginTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteSplinePluginTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteSplinePluginTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME SplinePluginTests
+        COMMAND KiteSplinePluginTests
+    )
+    set_tests_properties(SplinePluginTests PROPERTIES LABELS "plugins;spline;cpu" TIMEOUT 90)
 endif()

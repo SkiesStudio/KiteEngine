@@ -242,12 +242,15 @@ void InitAssetIOService(PluginServiceSession::State& state) {
             return SDK::AssetIOStatus::InvalidArgument;
 
         const std::filesystem::path reqPath = PathFromUtf8(meshAssetPath);
-        if (!FileSystem::Exists(reqPath)) {
+        const std::filesystem::path resolved = FileSystem::IsStrictPackageMode() ? reqPath : FileSystem::ResolveAssetPath(reqPath);
+        const bool existsDirect = FileSystem::Exists(reqPath);
+        const bool existsResolved = !FileSystem::IsStrictPackageMode() && !resolved.empty() && FileSystem::Exists(resolved);
+        if (!existsDirect && !existsResolved) {
             return SDK::AssetIOStatus::NotFound;
         }
-        const std::filesystem::path resolved = FileSystem::ResolveAssetPath(reqPath);
+        const std::filesystem::path effectivePath = existsDirect ? reqPath : resolved;
 
-        KiteLoadedPackage pkg = AssetSerializer::LoadPackage(resolved);
+        KiteLoadedPackage pkg = AssetSerializer::LoadPackage(effectivePath);
         if (!pkg.Success || pkg.Parts.empty()) {
             pkg = AssetSerializer::LoadPackage(reqPath);
         }
@@ -305,7 +308,7 @@ void InitAssetIOService(PluginServiceSession::State& state) {
                 appendSource(part.LoadedMesh.SourceData, trs);
             }
         } else {
-            KiteLoadedMesh single = AssetSerializer::LoadMesh(resolved);
+            KiteLoadedMesh single = AssetSerializer::LoadMesh(effectivePath);
             if (!single.Success) {
                 single = AssetSerializer::LoadMesh(reqPath);
             }
