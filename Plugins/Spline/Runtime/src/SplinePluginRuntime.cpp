@@ -6,6 +6,7 @@
 #include <KiteSpline/SplineFollower.hpp>
 #include <KiteSpline/SplineJunction.hpp>
 #include <KiteSpline/SplineMeshDeformer.hpp>
+#include <KiteSpline/SplineWaterRibbon.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -18,6 +19,7 @@ namespace {
 using Data = KiteSpline::NativeSpline;
 using FollowerData = KiteSpline::NativeSplineFollower;
 using JunctionData = KiteSpline::NativeSplineJunction;
+using WaterRibbonData = KiteSpline::NativeWaterRibbon;
 
 const Kite::SDK::RuntimeServices* services = nullptr;
 const Kite::SDK::PluginBusService* busService = nullptr;
@@ -45,6 +47,7 @@ struct SceneEntityKeyHash {
 
 std::unordered_map<SceneEntityKey, Data*, SceneEntityKeyHash> g_SceneSplines;
 std::unordered_map<SceneEntityKey, JunctionData*, SceneEntityKeyHash> g_SceneJunctions;
+std::unordered_map<SceneEntityKey, WaterRibbonData*, SceneEntityKeyHash> g_SceneWaterRibbons;
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::Transform> followerTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
@@ -522,6 +525,83 @@ void NotifyJunctionModifiedImpl(JunctionData& junction) {
     }
 }
 
+void DestroyWaterRibbonRuntimeHandles(WaterRibbonData& ribbon) {
+    if (procGeoService && procGeoService->DestroyMeshProxy && ribbon.SceneId != 0u && ribbon.RenderProxyId != 0u) {
+        procGeoService->DestroyMeshProxy(procGeoService->User, owner, ribbon.SceneId, ribbon.RenderProxyId);
+        ribbon.RenderProxyId = 0u;
+    }
+    if (physicsService && physicsService->DestroyPluginBody && ribbon.SceneId != 0u && ribbon.SensorBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, ribbon.SceneId, ribbon.SensorBodyId);
+        ribbon.SensorBodyId = 0u;
+    }
+}
+
+void RebuildWaterRibbonPresentation(WaterRibbonData& ribbon) {
+    if (!ribbon.Valid() || ribbon.SceneId == 0u || ribbon.EntityId == 0u) return;
+    const std::uint64_t splineEid = (ribbon.TargetSplineEntityUUID != 0u)
+        ? ribbon.TargetSplineEntityUUID
+        : ribbon.EntityId;
+    const auto it = g_SceneSplines.find({ribbon.SceneId, splineEid});
+    if (it == g_SceneSplines.end() || !it->second || !it->second->Valid()) return;
+
+    Kite::SDK::Transform ribbonXf{{0,0,0},{1,0,0,0},{1,1,1}};
+    Kite::SDK::Transform splineXf{{0,0,0},{1,0,0,0},{1,1,1}};
+    if (services && services->GetTransform) {
+        (void)services->GetTransform(services->User, owner, {ribbon.SceneId, ribbon.EntityId}, &ribbonXf);
+        (void)services->GetTransform(services->User, owner, {ribbon.SceneId, splineEid}, &splineXf);
+    }
+
+    KiteSpline::BuiltWaterRibbonMesh built{};
+    if (!KiteSpline::SplineWaterRibbonBuilder::Build(
+            ribbon, *it->second, ribbonXf, splineXf, worldQueryService, owner,
+            ComputeSplineSurfaceTagId(ribbon.SurfaceTag), built)) {
+        return;
+    }
+
+    ribbon.CachedVertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+    ribbon.CachedIndexCount = static_cast<std::uint32_t>(built.Indices.size());
+    ribbon.CachedSegments = std::move(built.WorldSegments);
+    std::memcpy(ribbon.CachedBoundsMin.data(), built.LocalBoundsMin, sizeof(built.LocalBoundsMin));
+    std::memcpy(ribbon.CachedBoundsMax.data(), built.LocalBoundsMax, sizeof(built.LocalBoundsMax));
+
+    if (procGeoService) {
+        if (ribbon.RenderProxyId == 0u && procGeoService->CreateMeshProxy) {
+            Kite::SDK::ProceduralMeshProxyDescPOD desc{};
+            desc.StructSize = sizeof(desc);
+            desc.Version = Kite::SDK::Version;
+            desc.AttachedEntity = {ribbon.SceneId, ribbon.EntityId};
+            desc.RotationWxyz[0] = 1.0f;
+            desc.Scale[0] = desc.Scale[1] = desc.Scale[2] = 1.0f;
+            std::memcpy(desc.LocalBoundsMin, built.LocalBoundsMin, sizeof(desc.LocalBoundsMin));
+            std::memcpy(desc.LocalBoundsMax, built.LocalBoundsMax, sizeof(desc.LocalBoundsMax));
+            desc.UseEntityTransform = 1u;
+            desc.Visible = 1u;
+            desc.CastsShadows = 0u;
+            desc.MaterialPath = ribbon.MaterialPath.empty() ? nullptr : ribbon.MaterialPath.c_str();
+            procGeoService->CreateMeshProxy(
+                procGeoService->User, owner, ribbon.SceneId, &desc, &ribbon.RenderProxyId);
+        }
+        if (ribbon.RenderProxyId != 0u && procGeoService->UpdateMeshProxy) {
+            Kite::SDK::ProceduralMeshLODDescPOD lod0{};
+            lod0.StructSize = sizeof(lod0);
+            lod0.Version = Kite::SDK::Version;
+            lod0.Vertices = built.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+            lod0.Indices = built.Indices.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
+            lod0.MaxDistance = 600.0f;
+            procGeoService->UpdateMeshProxy(procGeoService->User, owner, ribbon.SceneId, ribbon.RenderProxyId, &lod0);
+            const float pos[3]{0,0,0}, rot[4]{1,0,0,0}, scl[3]{1,1,1};
+            procGeoService->SetProxyTransformAndBounds(
+                procGeoService->User, owner, ribbon.SceneId, ribbon.RenderProxyId,
+                pos, rot, scl, built.LocalBoundsMin, built.LocalBoundsMax, true);
+            procGeoService->SetProxyVisibility(
+                procGeoService->User, owner, ribbon.SceneId, ribbon.RenderProxyId, true, false);
+        }
+    }
+    ribbon.GeometryDirty = false;
+}
+
 void NotifySplineModifiedImpl(Data& spline) {
     if (!spline.Valid()) return;
     RebuildSplinePresentation(spline, spline.Running);
@@ -563,6 +643,15 @@ void NotifySplineModifiedImpl(Data& spline) {
     }
     for (JunctionData* jPtr : linkedJunctions) {
         NotifyJunctionModifiedImpl(*jPtr);
+    }
+
+    // Auto-rebuild any WaterRibbons referencing this spline (explicit UUID or sibling entity)
+    for (const auto& [wKey, wPtr] : g_SceneWaterRibbons) {
+        if (wKey.SceneId == spline.SceneId && wPtr &&
+            (wPtr->TargetSplineEntityUUID == spline.EntityId ||
+             (wPtr->TargetSplineEntityUUID == 0u && wPtr->EntityId == spline.EntityId))) {
+            RebuildWaterRibbonPresentation(*wPtr);
+        }
     }
 }
 
@@ -1261,6 +1350,96 @@ void JunctionUpdate(void*, void* value, Kite::SDK::EntityRef, Kite::SDK::Phase p
     }
 }
 
+// ---------- SplineWaterRibbon Component Hooks ----------
+
+void* WaterRibbonCreate(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_t count) {
+    try {
+        auto value = std::make_unique<WaterRibbonData>();
+        if (count && (!bytes || !value->Read(std::string(bytes, count)))) return nullptr;
+        value->SceneId = entity.Scene;
+        value->EntityId = entity.Entity;
+        if (entity.Scene != 0u && entity.Entity != 0u) {
+            g_SceneWaterRibbons[{entity.Scene, entity.Entity}] = value.get();
+            RebuildWaterRibbonPresentation(*value);
+        }
+        return value.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void WaterRibbonDestroy(void*, void* value) {
+    auto* data = static_cast<WaterRibbonData*>(value);
+    if (data) {
+        DestroyWaterRibbonRuntimeHandles(*data);
+        if (data->SceneId != 0u && data->EntityId != 0u) {
+            const auto it = g_SceneWaterRibbons.find({data->SceneId, data->EntityId});
+            if (it != g_SceneWaterRibbons.end() && it->second == data) g_SceneWaterRibbons.erase(it);
+        }
+    }
+    delete data;
+}
+
+bool WaterRibbonSerialize(void*, const void* value, Kite::SDK::TextSink sink, void* user) {
+    try {
+        if (!value || !sink) return false;
+        const std::string text = static_cast<const WaterRibbonData*>(value)->Write();
+        return !text.empty() && sink(user, text.data(), static_cast<std::uint32_t>(text.size()));
+    } catch (...) {
+        return false;
+    }
+}
+
+void* WaterRibbonClone(void*,
+                       const void* value,
+                       Kite::SDK::EntityRef destination,
+                       const Kite::SDK::EntityRemap* remaps,
+                       std::uint32_t remapCount) {
+    try {
+        if (!value) return nullptr;
+        auto copy = std::make_unique<WaterRibbonData>(*static_cast<const WaterRibbonData*>(value));
+        copy->Running = false;
+        copy->SceneId = destination.Scene;
+        copy->EntityId = destination.Entity;
+        copy->RenderProxyId = 0u;
+        copy->SensorBodyId = 0u;
+        copy->GeometryDirty = true;
+        copy->RemapEntities(remaps, remapCount);
+        if (destination.Scene != 0u && destination.Entity != 0u) {
+            g_SceneWaterRibbons[{destination.Scene, destination.Entity}] = copy.get();
+            RebuildWaterRibbonPresentation(*copy);
+        }
+        return copy.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void WaterRibbonStart(void*, void* value, Kite::SDK::EntityRef entity) {
+    auto* data = static_cast<WaterRibbonData*>(value);
+    data->Running = true;
+    data->SceneId = entity.Scene;
+    data->EntityId = entity.Entity;
+    RebuildWaterRibbonPresentation(*data);
+}
+
+void WaterRibbonStop(void*, void* value, Kite::SDK::EntityRef) {
+    auto* data = static_cast<WaterRibbonData*>(value);
+    data->Running = false;
+    if (physicsService && physicsService->DestroyPluginBody && data->SceneId != 0u && data->SensorBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, data->SceneId, data->SensorBodyId);
+        data->SensorBodyId = 0u;
+    }
+}
+
+void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef, Kite::SDK::Phase phase, float) {
+    if (!services || !value || phase != Kite::SDK::Phase::Late) return;
+    auto& data = *static_cast<WaterRibbonData*>(value);
+    if (data.Running && data.GeometryDirty) {
+        RebuildWaterRibbonPresentation(data);
+    }
+}
+
 } // namespace
 
 KITE_PLUGIN_EXPORT float* kite_spline_width(void* value) noexcept { return value ? &static_cast<Data*>(value)->Width : nullptr; }
@@ -1491,6 +1670,26 @@ KITE_PLUGIN_EXPORT float* kite_junction_island_ptr(void* value) noexcept {
     return value ? &static_cast<JunctionData*>(value)->InnerIslandRadius : nullptr;
 }
 
+KITE_PLUGIN_EXPORT void kite_water_rebuild_now(void* value) noexcept {
+    if (auto* w = static_cast<WaterRibbonData*>(value)) {
+        RebuildWaterRibbonPresentation(*w);
+    }
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_water_get_vertex_count(const void* value) noexcept {
+    return value ? static_cast<const WaterRibbonData*>(value)->CachedVertexCount : 0u;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_water_get_index_count(const void* value) noexcept {
+    return value ? static_cast<const WaterRibbonData*>(value)->CachedIndexCount : 0u;
+}
+
+KITE_PLUGIN_EXPORT float* kite_water_width_ptr(void* value) noexcept { return value ? &static_cast<WaterRibbonData*>(value)->Width : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_water_depth_ptr(void* value) noexcept { return value ? &static_cast<WaterRibbonData*>(value)->Depth : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_water_flow_speed_ptr(void* value) noexcept { return value ? &static_cast<WaterRibbonData*>(value)->FlowSpeed : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_water_buoyancy_ptr(void* value) noexcept { return value ? &static_cast<WaterRibbonData*>(value)->BuoyancyDensity : nullptr; }
+KITE_PLUGIN_EXPORT float* kite_water_drag_ptr(void* value) noexcept { return value ? &static_cast<WaterRibbonData*>(value)->DragCoefficient : nullptr; }
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -1565,6 +1764,21 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         junctionType.Update = JunctionUpdate;
         if (!services->RegisterComponent(services->User, owner, &junctionType)) return false;
 
+        Kite::SDK::ComponentType waterType{};
+        waterType.StructSize = sizeof(waterType);
+        waterType.TypeId = "kite.spline/WaterRibbon";
+        waterType.Schema = 1;
+        waterType.Required = true;
+        waterType.ContainsEntityReferences = true;
+        waterType.Create = WaterRibbonCreate;
+        waterType.Destroy = WaterRibbonDestroy;
+        waterType.Serialize = WaterRibbonSerialize;
+        waterType.Clone = WaterRibbonClone;
+        waterType.Start = WaterRibbonStart;
+        waterType.Stop = WaterRibbonStop;
+        waterType.Update = WaterRibbonUpdate;
+        if (!services->RegisterComponent(services->User, owner, &waterType)) return false;
+
         if (busService && busService->RegisterPluginInterface) {
             busService->RegisterPluginInterface(
                 busService->User, owner,
@@ -1603,6 +1817,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kSplineCurveInterfaceV1);
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kSplineJunctionInterfaceV1);
     }
+    g_SceneWaterRibbons.clear();
     g_SceneJunctions.clear();
     g_SceneSplines.clear();
     scratchTransforms.clear();

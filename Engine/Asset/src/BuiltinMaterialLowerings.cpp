@@ -398,6 +398,48 @@ namespace {
         };
         return true;
     }
+
+    bool WaterRibbonSurface(const MaterialHLSLNodeContext& context,
+                            MaterialHLSLNodeEmission& output,
+                            MaterialGraphDiagnostic&) {
+        const std::string& p = context.Temporary;
+        const std::string& inUV = context.Inputs.at("uv");
+        const std::string& inFlowSpd = context.Inputs.at("flowSpeed");
+        const std::string& inDepth = context.Inputs.at("depth");
+        const std::string& inShallow = context.Inputs.at("shallowColor");
+        const std::string& inDeep = context.Inputs.at("deepColor");
+        const std::string& inAbsorb = context.Inputs.at("absorption");
+        const std::string& inFoamThresh = context.Inputs.at("foamThreshold");
+        const std::string& inRipple = context.Inputs.at("rippleStrength");
+        std::ostringstream ss;
+        ss << "    float3 " << p << "_wind = KiteSampleEngineWind(g_KiteGraphWorldPos, g_KiteGraphTime);\n"
+           << "    float  " << p << "_windSpd = length(" << p << "_wind);\n"
+           << "    float2 " << p << "_flowUV = (" << inUV << ") + float2(0.0, -(" << inFlowSpd << ") * g_KiteGraphTime);\n"
+           << "    float  " << p << "_wAmp = clamp(" << inRipple << " * (1.0 + " << p << "_windSpd * 0.08), 0.0, 1.5);\n"
+           << "    float2 " << p << "_pA = " << p << "_flowUV * float2(18.0, 26.0) + " << p << "_wind.xz * g_KiteGraphTime * 0.35;\n"
+           << "    float2 " << p << "_pB = " << p << "_flowUV * float2(31.0, -19.0) + float2(0.0, -(" << inFlowSpd << ") * g_KiteGraphTime * 1.4);\n"
+           << "    float  " << p << "_dHx = (cos(" << p << "_pA.x + " << p << "_pA.y * 0.6) * 0.6 + cos(" << p << "_pB.x - " << p << "_pB.y * 0.4) * 0.4) * " << p << "_wAmp * 0.28;\n"
+           << "    float  " << p << "_dHy = (sin(" << p << "_pA.y * 0.8 - " << p << "_pA.x * 0.3) * 0.6 + sin(" << p << "_pB.y + " << p << "_pB.x * 0.5) * 0.4) * " << p << "_wAmp * 0.28;\n"
+           << "    float3 " << p << "_outNrm = KiteSafeNormal(float3(-(" << p << "_dHx), -(" << p << "_dHy), 1.0), float3(0.0, 0.0, 1.0));\n"
+           << "    float  " << p << "_bankT = sin(saturate((" << inUV << ").x) * 3.14159265);\n"
+           << "    float  " << p << "_effDepth = max(0.02, (" << inDepth << ") * max(0.05, " << p << "_bankT));\n"
+           << "    float  " << p << "_trans = exp(-(" << p << "_effDepth) * max(0.05, " << inAbsorb << "));\n"
+           << "    float  " << p << "_crest = saturate((abs(" << p << "_dHx) + abs(" << p << "_dHy)) * 1.4 - 0.45);\n"
+           << "    float  " << p << "_foam = saturate(max(1.0 - (" << p << "_effDepth) / max(0.05, " << inFoamThresh << "), " << p << "_crest));\n"
+           << "    float3 " << p << "_waterCol = lerp(" << inDeep << ", " << inShallow << ", " << p << "_trans);\n"
+           << "    float3 " << p << "_outAlb = lerp(" << p << "_waterCol, float3(0.92, 0.96, 0.99), " << p << "_foam);\n"
+           << "    float  " << p << "_outRgh = lerp(0.06, 0.55, " << p << "_foam);\n"
+           << "    float  " << p << "_outOpa = saturate(max(1.0 - exp(-(" << p << "_effDepth) * max(0.05, " << inAbsorb << ") * 1.6), " << p << "_foam * 0.9));\n";
+        output.Statements = ss.str();
+        output.Outputs = {
+            {"baseColor", p + "_outAlb"},
+            {"normal", p + "_outNrm"},
+            {"roughness", p + "_outRgh"},
+            {"opacity", p + "_outOpa"},
+            {"foamMask", p + "_foam"}
+        };
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -445,6 +487,7 @@ namespace {
                 {"SplatWeightArray0", "Linear", "LinearClamp", "White", true},
                 {"SplatWeightArray1", "Linear", "LinearClamp", "White", true}
             }});
+            add({"WaterRibbonSurface", 1, 1, WaterRibbonSurface, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

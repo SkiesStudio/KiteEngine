@@ -97,7 +97,7 @@ namespace {
                 }
                 return false;
             }
-            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || IsParticleOnlyGraphNode(n.Type)) {
+            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || n.Type == "WaterRibbonSurface" || IsParticleOnlyGraphNode(n.Type)) {
                 if (outError) {
                     *outError = {"MG_WPO_UNSUPPORTED_NODE",
                         "Node '" + n.Type + "' is unsupported in WorldPositionOffset subgraph",
