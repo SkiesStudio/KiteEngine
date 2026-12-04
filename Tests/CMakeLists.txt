@@ -800,4 +800,57 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(SplineNetworkAndWaterTests_GPU PROPERTIES LABELS "plugins;spline;gpu;m34" TIMEOUT 180)
+
+    add_executable(KiteWorldStreamingTests
+        src/Test_WorldStreaming.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteWorldStreamingTests
+        KiteTestTerrainRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteWorldStreamingTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteWorldStreamingTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteWorldStreamingTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteWorldStreamingTests)
+    endif()
+    add_custom_command(TARGET KiteWorldStreamingTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldStreamingTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteWorldStreamingTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteWorldStreamingTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME WorldStreamingTests
+        COMMAND KiteWorldStreamingTests
+    )
+    set_tests_properties(WorldStreamingTests PROPERTIES LABELS "plugins;terrain;cpu;m34" TIMEOUT 180)
+
+    add_test(
+        NAME WorldStreamingTests_GPU
+        COMMAND KiteWorldStreamingTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(WorldStreamingTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m34" TIMEOUT 180)
 endif()
