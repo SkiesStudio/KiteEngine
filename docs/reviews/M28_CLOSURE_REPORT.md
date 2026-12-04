@@ -3,7 +3,7 @@
 **Milestone**: Milestone 28 (`M28` — Phases `57.0`–`57.4`)  
 **Status**: **Completed & Verified (`25/25` Canonical Leaves Complete)**  
 **Pre-Pause Baseline**: `79c3b90f` (Waves 0–2 & `C28-07.1`)  
-**Completion Commits (Wave 3A–Wave 4)**: `eea766cc`, `81e1a020`, `d2990895`, `5d534ff2`, `3f1839c4`, `1af4abc8`, `8cffda69`, `29e0dddc`, `3dc48f13`, `18ff95b3`, plus closure commit on `main`  
+**Completion Commits (Wave 3A–Wave 4)**: `eea766cc`, `81e1a020`, `d2990895`, `5d534ff2`, `3f1839c4`, `1af4abc8`, `8cffda69`, `29e0dddc`, `3dc48f13`, `18ff95b3`, `d75995e5` (plus verification ledger alignment on `main`)  
 **Reviews & Scorecards**:
 - [Octahedral Evaluation](M28_OCTAHEDRAL_EVALUATION.md) (`Hold (Cubemap Default)`)
 - [Scene Rendering Scorecard](M28_SCENE_RENDERING_SCORECARD.md) (`1,000`-frame `1920x1080` D3D12 + Vulkan soak & validation matrix)
@@ -18,7 +18,7 @@ Milestone 28 completed post-M24/M25/M26/M31/M32 hardening, regression restoratio
 - **Decoupled DBuffer Layout**: `DBufferNormal` (`t14, space4`, `R16G16B16A16_FLOAT` / `R16G16` oct normal + `.b` replace weight + `.a` normal opacity) and `DBufferRoughMetal` (`t15, space4`, `R8G8B8A8_UNORM` independent Roughness `.rg` + Metallic `.ba`) with `DecalChannelMask::Metallic`, `OverrideRoughness`, `OverrideMetallic`, M17 `LayerComponent` bitmasking, and `AffectStaticMeshes` / `AffectSkeletalMeshes` receiver filtering (`eea766cc`).
 - **Nanite × Decal Convergence**: `VisBufferStage1ExtractWPO` evaluates displaced WPO vertices via `EngineWind` (`b12, space0`) without bloating static Nanite draws (`d2990895`), and `MotionVectorsVisComposite` copies dual-time validity + `g_DecalCorrespondenceHash` (`t8, space8`) into `Velocity`/`MotionPreviousDepth` while skipping redundant `MotionVectorsStage` CPU re-rasterization (`5d534ff2`).
 - **Lifecycle & Transient Policy**: `allowAlias = true` enabled across all 5 M28 transient targets in `RHISceneRendererPasses.cpp` (ready for M29B placed-heap qualification), `CaptureViewStateGuard` isolates main-view decal/route state from sub-captures, and `m_DecalViewHistories` keys on `(viewKey, width, height)` with clean `RetireView(viewKey)` teardown (`81e1a020`).
-- **Invariant Engine/Editor Source**: `git diff --stat 3dc48f13..HEAD` shows zero changes to `Engine/`, `Editor/`, `Tools/`, `scripts/`, or `Test_M28ContractAndPolicy`..`Test_M28CompatAndLifecycle` after the commit-9 baseline; only `Test_M28AcceptanceAndScorecard.cpp` (GPU boost warmup refinement) and closure/scorecard docs changed thereafter.
+- **Invariant Engine/Editor Source**: `git diff --stat 3dc48f13..HEAD` shows zero changes to `Engine/`, `Editor/`, `Tools/`, `scripts/`, or `Test_M28ContractAndPolicy`..`Test_M28CompatAndLifecycle` after Commit 9 (`3dc48f13`); only `Test_M28AcceptanceAndScorecard.cpp` (GPU boost warmup refinement) and closure/scorecard/roadmap docs changed across Commits 10–11 (`18ff95b3`, `d75995e5`).
 
 ---
 
@@ -50,19 +50,18 @@ Milestone 28 completed post-M24/M25/M26/M31/M32 hardening, regression restoratio
 | **C28-08.2** (Downgrades, live hot-reload, invalid edits, resize, `RetireView`, `DeviceEpoch`) | `29e0dddc` | `RenderBackendPolicy`, `RHISceneRenderer.cpp`, `Tests/src/Test_M28CompatAndLifecycle.cpp` | `KiteM28CompatAndLifecycleTests` (Debug & Release D3D12/Vulkan, `0` `[NRI Error]`) | **PASS** |
 | **C28-09.1** (Section 4 Matrix, `verify_runtime_export.py`, GPU PNG captures) | `3dc48f13` | `Tests/src/Test_M28AcceptanceAndScorecard.cpp`, `scripts/verify_runtime_export.py` | `KiteM28AcceptanceAndScorecardTests`, `verify_runtime_export.py --configuration Release` (`5/5 PASS`), PNG captures inspected | **PASS** |
 | **C28-09.2** (`1,000`-frame `1920x1080` soak & `M28_SCENE_RENDERING_SCORECARD.md`) | `18ff95b3` | `Tests/src/Test_M28AcceptanceAndScorecard.cpp`, `docs/reviews/M28_SCENE_RENDERING_SCORECARD.md` | `1,000`-frame Release 1080p soak (`472.75 s`, `mem_delta_bytes=0`, D3D12 `0.189 ms` / VK `0.145 ms` DecalBuffer) + Release/Debug CTest (`0` `[NRI Error]`) | **PASS** |
-| **C28-09.3** (Final audit, `M28_CLOSURE_REPORT.md`, `PLAN.md` & `ROADMAP.md`) | Closure commit | `docs/reviews/M28_CLOSURE_REPORT.md`, `PLAN.md`, `ROADMAP.md` | Full 25-leaf audit + `python scripts/check_architecture.py --root .` (`PASS`) | **PASS** |
+| **C28-09.3** (Final audit, `M28_CLOSURE_REPORT.md`, `PLAN.md` & `ROADMAP.md`) | `d75995e5` | `docs/reviews/M28_CLOSURE_REPORT.md`, `PLAN.md`, `ROADMAP.md` | Full 25-leaf audit + `python scripts/check_architecture.py --root .` (`PASS`) | **PASS** |
 
 ---
 
 ## 3. Final Verification & Explicit Scope Ledger
 
 ### 3.1 Verification Executed on Current Final Code State
-- **Post-final-edit tests after `18ff95b3` (zero edits to `Engine/`, `Editor/`, `Tools/`, `scripts/`, or `Test_M28ContractAndPolicy..CompatAndLifecycle` since `3dc48f13`)**:
-  - `.\build\Tests\Release\KiteM28AcceptanceAndScorecardTests.exe --soak --frames 1000 --width 1920 --height 1080 --no-validation` -> **PASS** (`472.75 s`, D3D12 + Vulkan, `mem_delta_bytes = 0`, `DecalBufferPass` `0.18944 ms` DX12 / `0.145408 ms` VK).
-  - `.\build\Tests\Release\KiteM28AcceptanceAndScorecardTests.exe --backend d3d12 --frames 16 --width 1920 --height 1080` (`EnableValidation = true`) -> **PASS** (`0` `[NRI Error]`).
-  - `.\build\Tests\Release\KiteM28AcceptanceAndScorecardTests.exe --backend vulkan --frames 16 --width 1920 --height 1080` (`EnableValidation = true`) -> **PASS** (`192.72 s`, `0` `[NRI Error]`).
-  - `ctest --test-dir build -C Release -R "^KiteM28AcceptanceAndScorecardTests$" --output-on-failure -V -j 1` -> **PASS** (`307.22 s`, D3D12 + Vulkan `validation=1`, `0` `[NRI Error]`).
-  - `ctest --test-dir build -C Debug -R "^KiteM28AcceptanceAndScorecardTests$" --output-on-failure -V -j 1` -> **PASS** (`326.78 s`, D3D12 + Vulkan `validation=1`, `0` `[NRI Error]`).
+- **Post-final-edit tests after `Test_M28AcceptanceAndScorecard.cpp` (`18ff95b3`) (zero edits to `Engine/`, `Editor/`, `Tools/`, `scripts/`, or `Test_M28ContractAndPolicy..CompatAndLifecycle` since `3dc48f13`)**:
+  - `.\build\Tests\Release\KiteM28AcceptanceAndScorecardTests.exe --soak --frames 1000 --width 1920 --height 1080 --no-validation` -> **PASS** (`472.75 s`, D3D12 + Vulkan, `mem_delta_bytes = 0`, `DecalBufferPass` `0.18944 ms` D3D12 / `0.145408 ms` VK).
+  - `.\build\Tests\Release\KiteM28AcceptanceAndScorecardTests.exe --frames 16 --width 1920 --height 1080` (`EnableValidation = true`) -> **PASS** (`411.17 s`, D3D12 `DecalBufferPass_p50_ms = 0.541696 ms` / VK `0.314880 ms`, `0` `[NRI Error]`).
+  - `ctest --test-dir build -C Release -R "^KiteM28AcceptanceAndScorecardTests$" --output-on-failure -V -j 1` -> **PASS** (`346.40 s`, `512x288`, D3D12 + Vulkan `validation=1`, `0` `[NRI Error]`).
+  - `ctest --test-dir build -C Debug -R "^KiteM28AcceptanceAndScorecardTests$" --output-on-failure -V -j 1` -> **PASS** (`294.95 s`, `512x288`, D3D12 + Vulkan `validation=1`, `0` `[NRI Error]`).
 - **Pre-`18ff95b3` tests on unchanged engine/packaging targets**:
   - `KiteM28ContractAndPolicyTests`, `KiteM28ReflectionProbesTests`, `KiteM28OctahedralEvalTests`, `KiteM28DecalBufferTests`, `KiteM28RouteUnificationTests`, and `KiteM28CompatAndLifecycleTests` passed in Debug & Release across commits `eea766cc`..`3dc48f13` (`0` `[NRI Error]`).
   - `python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --configuration Release` -> **`5/5 PASS`** (`empty`, `vehicle`, `spline`, `terrain`, `project`; verified at `3dc48f13` with identical `Engine/`, `Editor/`, `Tools/` sources).
