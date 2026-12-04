@@ -482,3 +482,47 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(WorldAuthoringGPUParityTests PROPERTIES LABELS "world;gpu" TIMEOUT 240)
+
+if(KITE_BUILD_EDITOR)
+    add_library(KiteTestSplineRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplinePluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+    )
+    target_include_directories(KiteTestSplineRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteTestSplineRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestSplineRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.spline"
+        KITE_PLUGIN_MODULE_NAME="SplineRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestSplineRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestSplineEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Editor/src/SplinePluginEditor.cpp
+    )
+    target_include_directories(KiteTestSplineEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteTestSplineEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestSplineRuntimeDll
+    )
+    target_compile_definitions(KiteTestSplineEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.spline"
+        KITE_PLUGIN_MODULE_NAME="SplineEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestSplineEditorDll PRIVATE /FS)
+    endif()
+endif()
