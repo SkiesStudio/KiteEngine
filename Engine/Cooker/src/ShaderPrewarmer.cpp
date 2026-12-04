@@ -640,17 +640,25 @@ namespace Kite {
                         { "KITE_BINDLESS_CUBE_CAPACITY", v.CubeCap },
                         { "KITE_VIS_WAVE_FAST_PATH", v.WaveFast }
                     };
+                    auto visCutoutMacros = visMacros;
+                    visCutoutMacros.push_back({ "KITE_VIS_CUTOUT", "1" });
                     if (hasVisRaster && !prewarmVisEntries(fmt, visRasterLoaded, "VisBufferRaster.hlsl", {
                             { "VSMain", RHI::RHIShaderStage::Vertex, visMacros },
                             { "VSIndirectMain", RHI::RHIShaderStage::Vertex, visMacros },
-                            { "PSMain", RHI::RHIShaderStage::Fragment, visMacros }
+                            { "PSMain", RHI::RHIShaderStage::Fragment, visMacros },
+                            { "VSMain", RHI::RHIShaderStage::Vertex, visCutoutMacros },
+                            { "VSIndirectMain", RHI::RHIShaderStage::Vertex, visCutoutMacros },
+                            { "PSMain", RHI::RHIShaderStage::Fragment, visCutoutMacros }
                         }, "VisBufferRaster")) {
                         return result;
                     }
                     if (hasVisMesh && !prewarmVisEntries(fmt, visMeshLoaded, "VisBufferMeshShader.hlsl", {
                             { "TSMain", RHI::RHIShaderStage::Task, visMacros, "6_5" },
                             { "MSMain", RHI::RHIShaderStage::Mesh, visMacros, "6_5" },
-                            { "PSMain", RHI::RHIShaderStage::Fragment, visMacros, "6_5" }
+                            { "PSMain", RHI::RHIShaderStage::Fragment, visMacros, "6_5" },
+                            { "TSMain", RHI::RHIShaderStage::Task, visCutoutMacros, "6_5" },
+                            { "MSMain", RHI::RHIShaderStage::Mesh, visCutoutMacros, "6_5" },
+                            { "PSMain", RHI::RHIShaderStage::Fragment, visCutoutMacros, "6_5" }
                         }, "VisBufferMeshShader")) {
                         return result;
                     }

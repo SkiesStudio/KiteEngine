@@ -67,7 +67,8 @@ namespace Kite {
             case M23PipelineFamily::VisibilityRasterIndexed:
             case M23PipelineFamily::VisibilityRasterMeshShader:
                 return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
-                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility) |
+                       SpaceBit(ShaderRegisterSpace::BindlessMaterials);
             case M23PipelineFamily::VisibilityResolveCompute:
                 return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
                        SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
@@ -566,9 +567,6 @@ namespace Kite {
         if (isSkeletal && route.SkinningRoute != EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer) {
             return MaterialVisibilityEligibility::FallbackForwardSkeletal;
         }
-        if (surface == SurfaceType::Cutout) {
-            return MaterialVisibilityEligibility::FallbackForwardCutout;
-        }
         if (surface == SurfaceType::Transparent || surface == SurfaceType::Additive) {
             return MaterialVisibilityEligibility::FallbackForwardTransparent;
         }
@@ -577,6 +575,11 @@ namespace Kite {
         }
         if (isCustomHLSL && !isMaterialGraph) {
             return MaterialVisibilityEligibility::FallbackForwardCustomHLSL;
+        }
+        if (surface == SurfaceType::Cutout) {
+            return (!isMaterialGraph && route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)
+                ? MaterialVisibilityEligibility::EligibleBuiltInCutout
+                : MaterialVisibilityEligibility::FallbackForwardCutout;
         }
         if (isMaterialGraph) {
             return (isSupportedBindlessGraph && route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)

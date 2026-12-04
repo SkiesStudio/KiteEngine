@@ -633,6 +633,7 @@ namespace Kite::RHI {
 
             if (desc.Stage == RHIShaderStage::Task || desc.Stage == RHIShaderStage::Mesh) {
                 wargs.push_back(L"-fspv-extension=SPV_EXT_mesh_shader");
+                wargs.push_back(L"-fspv-extension=SPV_EXT_descriptor_indexing");
             }
             {
                 unsigned smMajor = 6, smMinor = 0;

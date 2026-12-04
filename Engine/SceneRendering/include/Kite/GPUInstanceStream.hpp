@@ -21,6 +21,7 @@ namespace Kite {
         uint32_t BucketKey = UINT32_MAX;
         uint8_t  TwoSided  = 0u;
         uint8_t  Valid     = 0u;
+        uint8_t  IsCutout  = 0u;
     };
 
     class ViewContext;

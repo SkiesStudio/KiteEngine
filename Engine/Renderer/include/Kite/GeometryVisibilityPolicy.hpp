@@ -130,6 +130,7 @@ namespace Kite {
     enum class MaterialVisibilityEligibility : uint8_t {
         EligibleBuiltInOpaque = 0,
         EligibleSupportedMaterialGraph,
+        EligibleBuiltInCutout,
         FallbackForwardCutout,
         FallbackForwardTransparent,
         FallbackForwardUnsupportedGraph,
@@ -207,7 +208,7 @@ namespace Kite {
     EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
                                                  std::string probeStorageSummary = {});
 
-    MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
+    KITE_API MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
                                                                         SurfaceType surface,
                                                                         bool isSkeletal,
                                                                         bool isCustomHLSL,

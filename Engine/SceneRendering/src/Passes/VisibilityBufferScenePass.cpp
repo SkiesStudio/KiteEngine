@@ -18,13 +18,19 @@ namespace Kite::Passes {
     using namespace Kite::RHI;
 
     namespace {
-        uint32_t BucketIndexForCullMode(CullMode cull) {
-            return (cull == CullMode::Back) ? 1u : ((cull == CullMode::Front) ? 2u : 0u);
+        uint32_t BucketIndexForSurfaceAndCull(SurfaceType surf, CullMode cull) {
+            const uint32_t cullIdx = (cull == CullMode::Back) ? 1u : ((cull == CullMode::Front) ? 2u : 0u);
+            return (surf == SurfaceType::Cutout) ? (3u + cullIdx) : cullIdx;
+        }
+
+        bool IsCutoutBucket(uint32_t bucketIdx) {
+            return bucketIdx >= 3u;
         }
 
         CullMode CullModeForBucketIndex(uint32_t idx) {
-            if (idx == 1u) return CullMode::Back;
-            if (idx == 2u) return CullMode::Front;
+            const uint32_t c = idx % 3u;
+            if (c == 1u) return CullMode::Back;
+            if (c == 2u) return CullMode::Front;
             return CullMode::None;
         }
 
@@ -668,15 +674,15 @@ namespace Kite::Passes {
                 surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
                 cull = mat ? mat->GetDesc().CullMode : CullMode::None;
             }
-            if (surf != SurfaceType::Opaque) continue;
-            const uint32_t cullIdx = BucketIndexForCullMode(cull);
+            if (surf != SurfaceType::Opaque && !(surf == SurfaceType::Cutout && !mi.Material.UseMaterialGraph)) continue;
+            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(surf, cull);
             if (!m_Owner->EnsureCullerInitialized(cullIdx)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing cluster culler for cull mode");
             }
             m_Owner->m_DeclaredCullMask |= (1u << cullIdx);
         }
         if (m_Owner->m_DeclaredCullMask != 0u) {
-            for (uint32_t c = 0u; c < 3u; ++c) {
+            for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_DeclaredCullMask & (1u << c)) != 0u) {
                     m_Owner->m_HiZBuilderIdx = c;
                     break;
@@ -750,6 +756,18 @@ namespace Kite::Passes {
         seenInstanceSubmesh.reserve(fs.DrawList.OpaqueQueue.size());
         const uint32_t maxInstances = m_Owner->m_DAGSelector.GetMaxInstances();
 
+        const bool wantsMeshShader = b.EffectiveRoute &&
+            (b.EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh);
+        if (wantsMeshShader && !m_Owner->m_Pass.HasMeshShaderPipeline()) {
+            if (context.View) {
+                context.View->Diagnostics().AddFallback(
+                    "visibility_mesh_shader_downgraded: " + m_Owner->m_Pass.GetMeshShaderDiagnostic());
+            }
+        }
+        const bool useMeshShaderForFrame = wantsMeshShader && m_Owner->m_Pass.HasMeshShaderPipeline();
+        const bool cutoutRasterReady = m_Owner->m_Pass.HasCutoutRasterPipelines() &&
+            (!useMeshShaderForFrame || m_Owner->m_Pass.HasCutoutMeshRasterPipelines());
+
         uint32_t eligibleCount = 0u;
         uint32_t fallbackCount = 0u;
         uint32_t skeletalCount = 0u;
@@ -773,8 +791,10 @@ namespace Kite::Passes {
             const auto elig = ClassifyMaterialVisibilityEligibility(
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
                 item.UseCustomShader, isMaterialGraph, isSupportedBindlessGraph, itemIsSSS);
+            const bool isCutoutEligible = (elig == MaterialVisibilityEligibility::EligibleBuiltInCutout) && cutoutRasterReady;
             if ((elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque &&
-                 elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) ||
+                 elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
+                 !isCutoutEligible) ||
                 (!isMaterialGraph && itemDualCoatAndSheen)) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;
@@ -799,7 +819,7 @@ namespace Kite::Passes {
                 ++fallbackCount;
                 continue;
             }
-            const uint32_t cullIdx = BucketIndexForCullMode(item.CullMode);
+            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(item.SurfaceType, item.CullMode);
             if ((m_Owner->m_DeclaredCullMask & (1u << cullIdx)) == 0u) {
                 ++fallbackCount;
                 continue;
@@ -989,6 +1009,9 @@ namespace Kite::Passes {
                 if (shadingMode == 6u && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
                     texFlags |= kVisMaterialFlagPackedORM;
                 }
+                if (item.SurfaceType == SurfaceType::Cutout) {
+                    texFlags |= kVisMaterialFlagCutout;
+                }
 
                 GPUBindlessMaterialRecord matRec{};
                 matRec.BaseColor = item.PushConsts.ColorPrimary;
@@ -1011,6 +1034,9 @@ namespace Kite::Passes {
                     surf.SheenEnabled ? surf.SheenRoughness : -1.0f
                 };
                 matRec.SheenAndSSS = surf.SheenEnabled ? glm::vec4(surf.SheenColor, 0.0f) : glm::vec4(0.0f);
+                if (item.SurfaceType == SurfaceType::Cutout) {
+                    matRec.SheenAndSSS.w = std::clamp(surf.AlphaCutoff, 0.0f, 1.0f);
+                }
                 matRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
                 matRec.TextureIndices1AndMeta = {
                     aoIdx,
@@ -1053,7 +1079,12 @@ namespace Kite::Passes {
                 : 0u;
             dagInputs.push_back(dagIn);
             if (instIdx < bucketPatches.size()) {
-                bucketPatches[instIdx] = { cullIdx, static_cast<uint8_t>(item.CullMode == CullMode::None ? 1u : 0u), 1u };
+                bucketPatches[instIdx] = {
+                    cullIdx,
+                    static_cast<uint8_t>(item.CullMode == CullMode::None ? 1u : 0u),
+                    1u,
+                    static_cast<uint8_t>(item.SurfaceType == SurfaceType::Cutout ? 1u : 0u)
+                };
             }
 
             m_Owner->m_ActiveCullMask |= (1u << cullIdx);
@@ -1080,15 +1111,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass BeginFrame failed");
         }
 
-        const bool wantsMeshShader = b.EffectiveRoute &&
-            (b.EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh);
-        if (wantsMeshShader && !m_Owner->m_Pass.HasMeshShaderPipeline()) {
-            if (context.View) {
-                context.View->Diagnostics().AddFallback(
-                    "visibility_mesh_shader_downgraded: " + m_Owner->m_Pass.GetMeshShaderDiagnostic());
-            }
-        }
-        m_Owner->m_UseMeshShaderForFrame = wantsMeshShader && m_Owner->m_Pass.HasMeshShaderPipeline();
+        m_Owner->m_UseMeshShaderForFrame = useMeshShaderForFrame;
         m_Owner->m_PreparedEligibleCount = eligibleCount;
         m_Owner->m_LastDAGInputCount = static_cast<uint32_t>(dagInputs.size());
         m_Owner->m_LastActiveCullMask = m_Owner->m_ActiveCullMask;
@@ -1139,8 +1162,13 @@ namespace Kite::Passes {
             cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
             cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned;
 
-            for (uint32_t c = 0u; c < 3u; ++c) {
+            for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u) continue;
+                const bool isCutout = IsCutoutBucket(c);
+                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident |
+                                           (isCutout ? kGPUInstanceFlagCutout : 0u);
+                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned |
+                                           (isCutout ? 0u : kGPUInstanceFlagCutout);
                 cullParams.BucketFilter = c;
                 if (!m_Owner->m_Cullers[c].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,
@@ -1155,14 +1183,24 @@ namespace Kite::Passes {
                     const auto* p1Lkp = m_Owner->m_Cullers[c].GetActivePhase1LookupBuffer();
                     const auto* p2Arg = m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer();
                     const auto* p2Lkp = m_Owner->m_Cullers[c].GetActivePhase2LookupBuffer();
-                    if (!m_Owner->m_Pass.PrepareMeshIndirectSlot(
-                            c, b.ViewProjectionZO, context.Camera->GetPosition(),
-                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) ||
-                        !m_Owner->m_Pass.PrepareMeshIndirectSlot(
-                            3u + c, b.ViewProjectionZO, context.Camera->GetPosition(),
-                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp)) {
+                    const bool preparedMeshSlots = isCutout
+                        ? (m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
+                               c - 3u, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) &&
+                           m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
+                               c, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp))
+                        : (m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                               c, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) &&
+                           m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                               3u + c, b.ViewProjectionZO, context.Camera->GetPosition(),
+                               fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp));
+                    if (!preparedMeshSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
                 }
@@ -1244,7 +1282,7 @@ namespace Kite::Passes {
         const auto& viewRes = *m_Owner->m_ActiveViewRes;
         const bool histValid = viewRes.OcclusionHiZ.IsHistoryValid(
             viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
             m_Owner->m_Cullers[c].DeclarePhase1CullTextures(
@@ -1257,7 +1295,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase1Cull: missing binding");
         }
         m_Recorder.Reset(&context);
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
@@ -1273,7 +1311,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase1Cull: missing record inputs");
         }
         m_Recorder.SetContext(&context);
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
             if (!m_Recorder.BeginPass(passName)) {
@@ -1327,7 +1365,7 @@ namespace Kite::Passes {
             return {};
         }
 
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
             if (m_Owner->m_UseMeshShaderForFrame) {
                 if (!m_Owner->m_Pass.DeclareMeshRasterReads(
@@ -1345,6 +1383,10 @@ namespace Kite::Passes {
                     return RenderPassResult::Failed("VisBufferRaster: Phase 1 indirect read declaration failed");
                 }
             }
+        }
+        if ((m_Owner->m_ActiveCullMask & 0x38u) != 0u &&
+            !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
+            return RenderPassResult::Failed("VisBufferRaster: Phase 1 cutout bindless read declaration failed");
         }
         return {};
     }
@@ -1385,20 +1427,30 @@ namespace Kite::Passes {
                 m_Recorder.EndRendering();
                 return RenderPassResult::Failed("VisBufferRaster: GeometryArena bind failed");
             }
-            for (uint32_t c = 0u; c < 3u; ++c) {
+            for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
                 const CullMode cullMode = CullModeForBucketIndex(c);
+                const bool isCutout = IsCutoutBucket(c);
                 if (m_Owner->m_UseMeshShaderForFrame) {
                     const auto* argBuf = m_Owner->m_Cullers[c].GetActivePhase1MeshTaskArgBuffer();
-                    if (!argBuf || !m_Owner->m_Pass.RecordMeshShaderIndirect(
-                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, c)) {
+                    const bool recorded = isCutout
+                        ? (argBuf && m_Owner->m_Pass.RecordCutoutMeshShaderIndirect(
+                               cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding, c - 3u))
+                        : (argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
+                               cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, c));
+                    if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferRaster: RecordMeshShaderIndirect (Phase 1) failed");
                     }
                 } else {
-                    if (!m_Owner->m_Pass.RecordIndirectRaster(
-                            cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase1Batch(),
-                            m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding)) {
+                    const bool recorded = isCutout
+                        ? m_Owner->m_Pass.RecordCutoutIndirectRaster(
+                              cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase1Batch(),
+                              m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding)
+                        : m_Owner->m_Pass.RecordIndirectRaster(
+                              cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase1Batch(),
+                              m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
+                    if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferRaster: RecordIndirectRaster (Phase 1) failed");
                     }
@@ -1486,7 +1538,7 @@ namespace Kite::Passes {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
             m_Owner->m_Cullers[c].DeclarePhase2RetestTextures(
@@ -1499,7 +1551,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase2Retest: missing binding");
         }
         m_Recorder.Reset(&context);
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
@@ -1515,7 +1567,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase2Retest: missing record inputs");
         }
         m_Recorder.SetContext(&context);
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
             if (!m_Recorder.BeginPass(passName)) {
@@ -1574,7 +1626,7 @@ namespace Kite::Passes {
             return {};
         }
 
-        for (uint32_t c = 0u; c < 3u; ++c) {
+        for (uint32_t c = 0u; c < 6u; ++c) {
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
             if (m_Owner->m_UseMeshShaderForFrame) {
                 if (!m_Owner->m_Pass.DeclareMeshRasterReads(
@@ -1592,6 +1644,10 @@ namespace Kite::Passes {
                     return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 indirect read declaration failed");
                 }
             }
+        }
+        if ((m_Owner->m_ActiveCullMask & 0x38u) != 0u &&
+            !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
+            return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 cutout bindless read declaration failed");
         }
         return {};
     }
@@ -1630,20 +1686,30 @@ namespace Kite::Passes {
                 m_Recorder.EndRendering();
                 return RenderPassResult::Failed("VisBufferPhase2Raster: GeometryArena bind failed");
             }
-            for (uint32_t c = 0u; c < 3u; ++c) {
+            for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
                 const CullMode cullMode = CullModeForBucketIndex(c);
+                const bool isCutout = IsCutoutBucket(c);
                 if (m_Owner->m_UseMeshShaderForFrame) {
                     const auto* argBuf = m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer();
-                    if (!argBuf || !m_Owner->m_Pass.RecordMeshShaderIndirect(
-                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 3u + c)) {
+                    const bool recorded = isCutout
+                        ? (argBuf && m_Owner->m_Pass.RecordCutoutMeshShaderIndirect(
+                               cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding, c))
+                        : (argBuf && m_Owner->m_Pass.RecordMeshShaderIndirect(
+                               cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 3u + c));
+                    if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferPhase2Raster: RecordMeshShaderIndirect (Phase 2) failed");
                     }
                 } else {
-                    if (!m_Owner->m_Pass.RecordIndirectRaster(
-                            cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase2Batch(),
-                            m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding)) {
+                    const bool recorded = isCutout
+                        ? m_Owner->m_Pass.RecordCutoutIndirectRaster(
+                              cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase2Batch(),
+                              m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), cullMode, fs.ReverseWinding)
+                        : m_Owner->m_Pass.RecordIndirectRaster(
+                              cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase2Batch(),
+                              m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding);
+                    if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferPhase2Raster: RecordIndirectRaster (Phase 2) failed");
                     }

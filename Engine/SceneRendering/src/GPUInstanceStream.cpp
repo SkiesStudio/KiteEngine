@@ -433,6 +433,11 @@ namespace Kite {
             } else {
                 mapped[i].MaterialAndFlags.z &= ~kGPUInstanceFlagTwoSided;
             }
+            if (patch.IsCutout != 0u) {
+                mapped[i].MaterialAndFlags.z |= kGPUInstanceFlagCutout;
+            } else {
+                mapped[i].MaterialAndFlags.z &= ~kGPUInstanceFlagCutout;
+            }
         }
         slot.Buffer.Unmap();
         return true;

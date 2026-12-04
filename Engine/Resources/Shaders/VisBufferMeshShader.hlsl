@@ -28,6 +28,22 @@ ByteAddressBuffer                      g_GeometryArena         : register(t2, sp
 StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, space8);
 StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
 
+#ifdef KITE_VIS_CUTOUT
+struct GPUBindlessMaterialRecord {
+    float4 BaseColor;
+    float4 SecondaryColor;
+    float4 PBRParams;
+    float4 UVAndCoat;
+    float4 ExtraMaterial;
+    float4 SheenAndSSS; // w = AlphaCutoff on Cutout materials
+    uint4  TextureIndices0;
+    uint4  TextureIndices1AndMeta;
+};
+StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials    : register(t0, space9);
+Texture2D                                   g_BindlessTextures2D[] : register(t2048, space9);
+SamplerState                                g_BindlessSamplers[]   : register(s2600, space9);
+#endif
+
 #define KITE_VIS_MESH_MODE_INDIRECT_LIST 0x80000000u
 #define KITE_MESH_CLUSTERS_PER_TASK      32u
 #define KITE_MESH_MAX_VERTS              64u
@@ -70,10 +86,16 @@ void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
 struct MeshVertexOut {
     float4 PositionCS : SV_Position;
+#ifdef KITE_VIS_CUTOUT
+    float2 TexCoord   : TEXCOORD1;
+#endif
 };
 
 struct MeshPrimOut {
     nointerpolation uint VisID : TEXCOORD0;
+#ifdef KITE_VIS_CUTOUT
+    nointerpolation uint MaterialIndex : TEXCOORD2;
+#endif
 };
 
 groupshared uint   gs_HashKey[KITE_MESH_HASH_SLOTS];
@@ -83,6 +105,9 @@ groupshared uint   gs_UniqueVertCount;
 groupshared uint   gs_OverflowFallback;
 groupshared uint3  gs_TriLocalIndices[KITE_MESH_MAX_TRIS];
 groupshared float4 gs_ClipPos[KITE_MESH_MAX_VERTS];
+#ifdef KITE_VIS_CUTOUT
+groupshared float2 gs_TexCoord[KITE_MESH_MAX_VERTS];
+#endif
 groupshared uint   gs_VisibleTriCount;
 groupshared uint3  gs_SurvivingTris[KITE_MESH_MAX_TRIS];
 groupshared uint   gs_SurvivingTriID[KITE_MESH_MAX_TRIS];
@@ -224,6 +249,9 @@ void MSMain(
         float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
         float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
         gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+#ifdef KITE_VIS_CUTOUT
+        gs_TexCoord[gtid] = asfloat(g_GeometryArena.Load2(posByte + 40u)); // TexCoord at offset 40
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -253,16 +281,40 @@ void MSMain(
     if (gtid < outVCount) {
         MeshVertexOut mv;
         mv.PositionCS = gs_ClipPos[gtid];
+#ifdef KITE_VIS_CUTOUT
+        mv.TexCoord = gs_TexCoord[gtid];
+#endif
         outVerts[gtid] = mv;
     }
     if (gtid < outTCount) {
         outTris[gtid] = gs_SurvivingTris[gtid];
         MeshPrimOut mp;
         mp.VisID = ((selectedIdx + 1u) << 7u) | (gs_SurvivingTriID[gtid] & 0x7Fu);
+#ifdef KITE_VIS_CUTOUT
+        mp.MaterialIndex = sc.MaterialIndex;
+#endif
         outPrims[gtid] = mp;
     }
 }
 
 uint PSMain(MeshVertexOut input, MeshPrimOut prim) : SV_Target0 {
+#ifdef KITE_VIS_CUTOUT
+    GPUBindlessMaterialRecord mat = g_BindlessMaterials[prim.MaterialIndex];
+    uint packedMeta = mat.TextureIndices1AndMeta.z;
+    uint smpIdx = packedMeta & 0xFFu;
+    uint shadingMode = (packedMeta >> 8u) & 0xFFu;
+    uint texFlags = (packedMeta >> 16u) & 0xFFFFu;
+    float2 uv = (shadingMode >= 5u)
+        ? (input.TexCoord * mat.UVAndCoat.xy + mat.UVAndCoat.zw)
+        : (input.TexCoord * max(0.01, mat.UVAndCoat.x));
+    float alpha = mat.BaseColor.a;
+    if (shadingMode >= 5u && (texFlags & 8u) != 0u) {
+        alpha *= g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.x)].Sample(
+            g_BindlessSamplers[NonUniformResourceIndex(smpIdx)], uv).a;
+    }
+    if (alpha < saturate(mat.SheenAndSSS.w)) {
+        discard;
+    }
+#endif
     return prim.VisID;
 }

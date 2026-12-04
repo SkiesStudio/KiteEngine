@@ -89,6 +89,8 @@ namespace Kite {
         m_PreparedBinTileCapacity = 0u;
         m_PreparedBinModeFlags = 0u;
         m_MeshRasterAvailable = false;
+        m_CutoutRasterAvailable = false;
+        m_CutoutMeshRasterAvailable = false;
         m_WaveClearAvailable = false;
         m_BinningAvailable = false;
         m_MeshRasterDiagnostic.clear();
@@ -100,12 +102,16 @@ namespace Kite {
         m_ActiveMeshTaskArgLease.Reset();
         for (auto& l : m_ActiveMeshVariantArgLeases) l.Reset();
         for (auto& l : m_ActiveMeshVariantVisibleIndicesLeases) l.Reset();
+        for (auto& l : m_ActiveCutoutMeshVariantArgLeases) l.Reset();
+        for (auto& l : m_ActiveCutoutMeshVariantVisibleIndicesLeases) l.Reset();
         m_ActiveInstancesSRV = nullptr;
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
         m_RasterPSOs.clear();
+        m_CutoutRasterPSOs.clear();
         m_MeshRasterPSOs.clear();
+        m_CutoutMeshRasterPSOs.clear();
         m_MatGraphPSOs.clear();
         m_ResolvePSO = nullptr;
         m_MatEvalPSO = nullptr;
@@ -120,9 +126,15 @@ namespace Kite {
         m_RasterVSDirect = {};
         m_RasterVSIndirect = {};
         m_RasterPS = {};
+        m_CutoutRasterVSDirect = {};
+        m_CutoutRasterVSIndirect = {};
+        m_CutoutRasterPS = {};
         m_MeshRasterTS = {};
         m_MeshRasterMS = {};
         m_MeshRasterPS = {};
+        m_CutoutMeshRasterTS = {};
+        m_CutoutMeshRasterMS = {};
+        m_CutoutMeshRasterPS = {};
         m_ResolveCS = {};
         m_MatEvalCS = {};
         m_DeferredLightCS = {};
@@ -138,7 +150,9 @@ namespace Kite {
             cs = {};
         }
         m_RasterLayout.Shutdown();
+        m_CutoutRasterLayout.Shutdown();
         m_MeshRasterLayout.Shutdown();
+        m_CutoutMeshRasterLayout.Shutdown();
         m_ResolveLayout.Shutdown();
         m_MatEvalLayout.Shutdown();
         m_DeferredLightLayout.Shutdown();
@@ -293,6 +307,39 @@ namespace Kite {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating raster pipeline layout.";
                 return false;
             }
+
+            // 1a-cutout. Cutout Visibility Raster Graphics Layout (space0 + space8 + space9 PS)
+            if (m_Space9Budget.Supported) {
+                std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
+                    m_Space9Budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                nri::DescriptorSetDesc cutoutSets[2]{};
+                cutoutSets[0] = { 8u, &space8Range, 1u };
+                cutoutSets[1] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
+
+                nri::PipelineLayoutDesc cpl{};
+                cpl.rootRegisterSpace = 0u;
+                cpl.rootConstants = &rootConst;
+                cpl.rootConstantNum = 1u;
+                cpl.rootDescriptors = &rootCamCB;
+                cpl.rootDescriptorNum = 1u;
+                cpl.descriptorSets = cutoutSets;
+                cpl.descriptorSetNum = 2u;
+                cpl.shaderStages = rasterStages;
+
+                RHI::RHIAutoPipelineLayout cAutoCheck = autoCheck;
+                RHI::RHIAutoPipelineLayout::DescriptorSetStorage s9{};
+                s9.RegisterSpace = 9u;
+                s9.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
+                cAutoCheck.DescriptorSets.push_back(std::move(s9));
+                const auto cutoutVal = ValidateM23PipelineRootSignature(cAutoCheck, M23PipelineFamily::VisibilityRasterIndexed);
+                if (!cutoutVal.Valid || !m_CutoutRasterLayout.Init(cpl)) {
+                    m_Diagnostic = cutoutVal.Valid
+                        ? "VIS_BUFFER_PASS_INIT: failed creating cutout raster pipeline layout."
+                        : ("VIS_CUTOUT_RASTER_LAYOUT_INVALID: " + cutoutVal.Diagnostic);
+                    return false;
+                }
+            }
         }
 
         // 1b. Optional Task/Mesh Visibility Raster Graphics Layout (space0 + space8)
@@ -329,6 +376,33 @@ namespace Kite {
                 m_MeshRasterDiagnostic = "VIS_MESH_RASTER_LAYOUT_INVALID: " + m_MeshRasterValidation.Diagnostic;
             } else if (!m_MeshRasterLayout.Init(pl)) {
                 m_MeshRasterDiagnostic = "VIS_MESH_RASTER_LAYOUT_INIT_FAILED: failed creating mesh raster pipeline layout.";
+            } else if (m_Space9Budget.Supported) {
+                std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
+                    m_Space9Budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                nri::DescriptorSetDesc cutoutMeshSets[2]{};
+                cutoutMeshSets[0] = { 8u, &space8Range, 1u };
+                cutoutMeshSets[1] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
+
+                nri::PipelineLayoutDesc cmpl{};
+                cmpl.rootRegisterSpace = 0u;
+                cmpl.rootConstants = &rootConst;
+                cmpl.rootConstantNum = 1u;
+                cmpl.rootDescriptors = &rootCamCB;
+                cmpl.rootDescriptorNum = 1u;
+                cmpl.descriptorSets = cutoutMeshSets;
+                cmpl.descriptorSetNum = 2u;
+                cmpl.shaderStages = meshStages;
+
+                RHI::RHIAutoPipelineLayout cmAutoCheck = autoCheck;
+                RHI::RHIAutoPipelineLayout::DescriptorSetStorage s9{};
+                s9.RegisterSpace = 9u;
+                s9.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
+                cmAutoCheck.DescriptorSets.push_back(std::move(s9));
+                const auto cmVal = ValidateM23PipelineRootSignature(cmAutoCheck, M23PipelineFamily::VisibilityRasterMeshShader);
+                if (cmVal.Valid) {
+                    (void)m_CutoutMeshRasterLayout.Init(cmpl);
+                }
             }
         } else {
             m_MeshRasterDiagnostic = "MeshShaderInterface unavailable on active RHI device; using VisibilityIndexedIndirect.";
@@ -609,7 +683,7 @@ namespace Kite {
             : RHI::RHIShaderFormat::DXIL;
 
         const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
-        auto compile = [&](const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr) -> bool {
+        auto compile = [&](const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr, std::span<const RHI::RHIShaderMacro> extraMacros = {}) -> bool {
             RHI::LoadedShaderSource loaded;
             std::string loadErr;
             if (!RHI::RHIShaderLibrary::Get().LoadShader(path, loaded, &loadErr)) {
@@ -629,6 +703,9 @@ namespace Kite {
             cd.HLSLVersion = "2021";
             cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
             cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            for (const auto& m : extraMacros) {
+                cd.Macros.push_back(m);
+            }
             const auto res = compiler.Compile(cd);
             if (!res.Success) {
                 std::string msg = std::string("VIS_BUFFER_SHADER(") + path + ":" + entry + "): " + res.ErrorMessage;
@@ -650,7 +727,24 @@ namespace Kite {
             return false;
         }
 
+        m_CutoutRasterAvailable = false;
+        if (m_CutoutRasterLayout.IsValid()) {
+            const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
+            const std::array<RHI::RHIShaderMacro, 1> cutoutMacros{ cutoutMacro };
+            std::string cutoutErr;
+            if (compile("VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_CutoutRasterVSDirect, "6_0", &cutoutErr, cutoutMacros) &&
+                compile("VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_CutoutRasterVSIndirect, "6_0", &cutoutErr, cutoutMacros) &&
+                compile("VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_CutoutRasterPS, "6_0", &cutoutErr, cutoutMacros)) {
+                m_CutoutRasterAvailable = true;
+            } else {
+                m_CutoutRasterVSDirect = {};
+                m_CutoutRasterVSIndirect = {};
+                m_CutoutRasterPS = {};
+            }
+        }
+
         m_MeshRasterAvailable = false;
+        m_CutoutMeshRasterAvailable = false;
         if (RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface && m_MeshRasterLayout.IsValid()) {
             std::string meshErr;
             if (compile("VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_MeshRasterTS, "6_5", &meshErr) &&
@@ -658,6 +752,20 @@ namespace Kite {
                 compile("VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_MeshRasterPS, "6_5", &meshErr)) {
                 m_MeshRasterAvailable = true;
                 m_MeshRasterDiagnostic.clear();
+                if (m_CutoutMeshRasterLayout.IsValid()) {
+                    const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
+                    const std::array<RHI::RHIShaderMacro, 1> cutoutMacros{ cutoutMacro };
+                    std::string cmErr;
+                    if (compile("VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_CutoutMeshRasterTS, "6_5", &cmErr, cutoutMacros) &&
+                        compile("VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_CutoutMeshRasterMS, "6_5", &cmErr, cutoutMacros) &&
+                        compile("VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_CutoutMeshRasterPS, "6_5", &cmErr, cutoutMacros)) {
+                        m_CutoutMeshRasterAvailable = true;
+                    } else {
+                        m_CutoutMeshRasterTS = {};
+                        m_CutoutMeshRasterMS = {};
+                        m_CutoutMeshRasterPS = {};
+                    }
+                }
             } else {
                 m_MeshRasterTS = {};
                 m_MeshRasterMS = {};
@@ -708,12 +816,12 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-            m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 128u,
-            48u);
+            3u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 128u,
+            72u);
         ringDesc.PoolDesc.MaxStorageTextures = 40u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 160u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 256u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
-        ringDesc.PoolDesc.MaxSamplers = std::max(64u, m_Space9Budget.MaxSamplers + 16u);
+        ringDesc.PoolDesc.MaxSamplers = std::max(128u, 4u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed initializing descriptor ring.";
@@ -752,6 +860,14 @@ namespace Kite {
                 return false;
             }
             s.RasterSpace8Set = pool->AllocateDescriptorSet(m_RasterLayout, 0u);
+            if (m_CutoutRasterLayout.IsValid()) {
+                s.CutoutRasterSpace8Set = pool->AllocateDescriptorSet(m_CutoutRasterLayout, 0u);
+                s.CutoutRasterSpace9Set = pool->AllocateDescriptorSet(m_CutoutRasterLayout, 1u);
+                if (!s.CutoutRasterSpace8Set || !s.CutoutRasterSpace9Set) {
+                    m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating cutout raster descriptor sets.";
+                    return false;
+                }
+            }
             if (m_MeshRasterLayout.IsValid()) {
                 s.MeshRasterSpace8Set = pool->AllocateDescriptorSet(m_MeshRasterLayout, 0u);
                 for (auto& varSet : s.MeshRasterIndirectSpace8Sets) {
@@ -759,6 +875,16 @@ namespace Kite {
                     if (!varSet) {
                         m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating mesh indirect descriptor sets.";
                         return false;
+                    }
+                }
+                if (m_CutoutMeshRasterLayout.IsValid()) {
+                    s.CutoutMeshRasterSpace9Set = pool->AllocateDescriptorSet(m_CutoutMeshRasterLayout, 1u);
+                    for (auto& varSet : s.CutoutMeshRasterIndirectSpace8Sets) {
+                        varSet = pool->AllocateDescriptorSet(m_CutoutMeshRasterLayout, 0u);
+                        if (!varSet || !s.CutoutMeshRasterSpace9Set) {
+                            m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating cutout mesh indirect descriptor sets.";
+                            return false;
+                        }
                     }
                 }
             }
@@ -1075,6 +1201,10 @@ namespace Kite {
             return false;
         }
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
+        if (m_ActiveSlot < m_Slots.size()) {
+            m_Slots[m_ActiveSlot].CutoutRasterSpace9Populated = false;
+            m_Slots[m_ActiveSlot].CutoutMeshRasterSpace9Populated = false;
+        }
         m_PreparedFrame = true;
         m_PreparedBinning = false;
         return m_ActiveSlot < m_Slots.size();
@@ -1116,6 +1246,11 @@ namespace Kite {
             m_Diagnostic = "VIS_BUFFER_PREPARE: failed updating RasterSpace8Set.";
             return false;
         }
+        if (slot.CutoutRasterSpace8Set &&
+            !pool->UpdateBufferRange(slot.CutoutRasterSpace8Set, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_BUFFER_PREPARE: failed updating CutoutRasterSpace8Set.";
+            return false;
+        }
         m_PreparedRecordCount = static_cast<uint32_t>(records.size());
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
         m_ActiveDrawRecordsLease = slot.DrawRecordsBuffer.AcquireLease();
@@ -1152,6 +1287,11 @@ namespace Kite {
         };
         if (!pool->UpdateBufferRange(slot.RasterSpace8Set, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: failed updating RasterSpace8Set.";
+            return false;
+        }
+        if (slot.CutoutRasterSpace8Set &&
+            !pool->UpdateBufferRange(slot.CutoutRasterSpace8Set, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: failed updating CutoutRasterSpace8Set.";
             return false;
         }
         m_PreparedRecordCount = m_Desc.MaxDrawRecords;
@@ -1206,6 +1346,51 @@ namespace Kite {
         return pso;
     }
 
+    nri::Pipeline* VisibilityBufferPass::GetOrCreateCutoutRasterPipeline(nri::Format depthFormat,
+                                                                         CullMode cullMode,
+                                                                         bool reverseWinding,
+                                                                         bool indirectLookupStream) {
+        if (!IsValid() || !m_CutoutRasterAvailable || !m_CutoutRasterLayout.IsValid()) return nullptr;
+        const uint64_t key = MakeRasterPSOKey(depthFormat, cullMode, reverseWinding, indirectLookupStream);
+        if (auto it = m_CutoutRasterPSOs.find(key); it != m_CutoutRasterPSOs.end()) {
+            return it->second;
+        }
+
+        RHI::RHIGraphicsPipelineDesc gfx{};
+        gfx.Layout = &m_CutoutRasterLayout;
+        gfx.Shaders = { indirectLookupStream ? m_CutoutRasterVSIndirect : m_CutoutRasterVSDirect, m_CutoutRasterPS };
+        gfx.VertexInput.Streams.push_back({ 0u, static_cast<uint16_t>(sizeof(RHI::RHIVertex3D)), nri::VertexStreamStepRate::PER_VERTEX });
+        gfx.VertexInput.Attributes = {
+            { "POSITION", 0u, 0u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, Position)), nri::Format::RGB32_SFLOAT,  0u },
+            { "NORMAL",   0u, 1u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, Normal)),   nri::Format::RGB32_SFLOAT,  0u },
+            { "TANGENT",  0u, 2u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, Tangent)),  nri::Format::RGBA32_SFLOAT, 0u },
+            { "TEXCOORD", 0u, 3u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, TexCoord)), nri::Format::RG32_SFLOAT,   0u },
+            { "COLOR",    0u, 4u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, Color)),    nri::Format::RGBA32_SFLOAT, 0u }
+        };
+        if (indirectLookupStream) {
+            gfx.VertexInput.Streams.push_back({ 1u, static_cast<uint16_t>(sizeof(uint32_t)), nri::VertexStreamStepRate::PER_INSTANCE });
+            gfx.VertexInput.Attributes.push_back({ "TEXCOORD", 5u, 5u, 0u, nri::Format::R32_UINT, 1u });
+        }
+        gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
+        gfx.Rasterizer.CullMode = (cullMode == CullMode::Back) ? nri::CullMode::BACK :
+                                  (cullMode == CullMode::Front) ? nri::CullMode::FRONT :
+                                  nri::CullMode::NONE;
+        gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
+        gfx.DepthStencil.DepthTestEnable = true;
+        gfx.DepthStencil.DepthWriteEnable = true;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthStencilFormat = depthFormat;
+        gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
+        gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
+        gfx.SampleCount = 1u;
+
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
+        if (pso) {
+            m_CutoutRasterPSOs.emplace(key, pso);
+        }
+        return pso;
+    }
+
     nri::Pipeline* VisibilityBufferPass::GetOrCreateMeshRasterPipeline(nri::Format depthFormat,
                                                                        CullMode cullMode,
                                                                        bool reverseWinding) {
@@ -1240,6 +1425,42 @@ namespace Kite {
             m_MeshRasterPSOs.emplace(key, pso);
         } else {
             m_MeshRasterDiagnostic = "VIS_MESH_RASTER_PSO_FAILED: failed creating Task/Mesh PSO.";
+        }
+        return pso;
+    }
+
+    nri::Pipeline* VisibilityBufferPass::GetOrCreateCutoutMeshRasterPipeline(nri::Format depthFormat,
+                                                                             CullMode cullMode,
+                                                                             bool reverseWinding) {
+        if (!IsValid() || !m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() ||
+            !m_CutoutMeshRasterTS.IsValid() || !m_CutoutMeshRasterMS.IsValid() || !m_CutoutMeshRasterPS.IsValid()) {
+            return nullptr;
+        }
+        const uint64_t key = MakeMeshRasterPSOKey(depthFormat, cullMode, reverseWinding);
+        if (auto it = m_CutoutMeshRasterPSOs.find(key); it != m_CutoutMeshRasterPSOs.end()) {
+            return it->second;
+        }
+
+        RHI::RHIGraphicsPipelineDesc gfx{};
+        gfx.Layout = &m_CutoutMeshRasterLayout;
+        gfx.Shaders = { m_CutoutMeshRasterTS, m_CutoutMeshRasterMS, m_CutoutMeshRasterPS };
+        gfx.InputAssembly.Topology = nri::Topology::TRIANGLE_LIST;
+        gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
+        gfx.Rasterizer.CullMode = (cullMode == CullMode::Back) ? nri::CullMode::BACK :
+                                  (cullMode == CullMode::Front) ? nri::CullMode::FRONT :
+                                  nri::CullMode::NONE;
+        gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
+        gfx.DepthStencil.DepthTestEnable = true;
+        gfx.DepthStencil.DepthWriteEnable = true;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthStencilFormat = depthFormat;
+        gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
+        gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
+        gfx.SampleCount = 1u;
+
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
+        if (pso) {
+            m_CutoutMeshRasterPSOs.emplace(key, pso);
         }
         return pso;
     }
@@ -1418,6 +1639,74 @@ namespace Kite {
         return indirectBatch.RecordDrawIndexed(commands, batchSlot, drawCapOverride);
     }
 
+    bool VisibilityBufferPass::DeclareCutoutRasterBindlessReads(RenderGraph& graph, std::string_view passName) const {
+        if (!IsValid()) return false;
+        auto& bindless = RHI::RHIBindlessRegistry::Get();
+        if (!bindless.IsInitialized()) return true;
+        bool ok = graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
+            if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
+        }
+        return ok;
+    }
+
+    bool VisibilityBufferPass::RecordCutoutIndirectRaster(RHI::RHICommandBuffer& commands,
+                                                          nri::Format depthFormat,
+                                                          const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                                          uint32_t batchSlot,
+                                                          uint32_t viewportWidth,
+                                                          uint32_t viewportHeight,
+                                                          RHI::RHIBindlessRegistry& bindless,
+                                                          CullMode cullMode,
+                                                          bool reverseWinding,
+                                                          uint32_t drawCapOverride) {
+        if (!IsValid() || !m_CutoutRasterAvailable || !m_CutoutRasterLayout.IsValid() ||
+            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() ||
+            !indirectBatch.IsValid() || !indirectBatch.HasInstanceLookupBuffer() || !bindless.IsInitialized()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        const auto* lookupBuf = indirectBatch.GetInstanceLookupBuffer(batchSlot);
+        if (!pool || !lookupBuf || !lookupBuf->IsValid() || !slot.CutoutRasterSpace8Set || !slot.CutoutRasterSpace9Set) {
+            return false;
+        }
+        nri::Pipeline* pso = GetOrCreateCutoutRasterPipeline(depthFormat, cullMode, reverseWinding, true);
+        if (!pso) return false;
+
+        if (!slot.CutoutRasterSpace9Populated) {
+            if (!bindless.PopulateSpace9DescriptorSet(*pool, slot.CutoutRasterSpace9Set)) {
+                return false;
+            }
+            slot.CutoutRasterSpace9Populated = true;
+        }
+
+        commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveDrawRecordsLease);
+        commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
+        if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+        }
+        commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(indirectBatch.AcquireInstanceLookupLease(batchSlot));
+
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutRasterLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.CutoutRasterSpace8Set, nri::BindPoint::GRAPHICS);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutRasterSpace9Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        const uint32_t pushConsts[4] = { 0u, 1u, 0u, 0u };
+        commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
+        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
+        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
+        commands.SetVertexBuffer(1u, lookupBuf->GetNative(), 0ull, sizeof(uint32_t));
+        commands.SetPipeline(pso);
+        return indirectBatch.RecordDrawIndexed(commands, batchSlot, drawCapOverride);
+    }
+
     bool VisibilityBufferPass::PrepareMeshDrawData(const glm::mat4& viewProjection,
                                                     const glm::vec3& cameraPos,
                                                     const RHI::RHIBuffer* geometryArena,
@@ -1565,6 +1854,61 @@ namespace Kite {
         m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
         m_ActiveMeshVariantArgLeases[variantSlot] = meshTaskArgBuffer->AcquireLease();
         m_ActiveMeshVariantVisibleIndicesLeases[variantSlot] = visibleClusterIndicesBuffer->AcquireLease();
+        m_ActiveInstancesSRV = instancesBuffer->GetSRV();
+        return true;
+    }
+
+    bool VisibilityBufferPass::PrepareCutoutMeshIndirectSlot(uint32_t cutoutVariantSlot,
+                                                             const glm::mat4& viewProjection,
+                                                             const glm::vec3& cameraPos,
+                                                             const RHI::RHIBuffer* geometryArena,
+                                                             const RHI::RHIBuffer* instancesBuffer,
+                                                             const RHI::RHIBuffer* selectedClustersBuffer,
+                                                             const RHI::RHIBuffer* meshTaskArgBuffer,
+                                                             const RHI::RHIBuffer* visibleClusterIndicesBuffer) {
+        if (!m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || cutoutVariantSlot >= 6u) {
+            m_Diagnostic = "VIS_CUTOUT_MESH_UNAVAILABLE";
+            return false;
+        }
+        if (!m_PreparedFrame && !BeginFrame()) {
+            return false;
+        }
+        if (!geometryArena || !geometryArena->IsValid() ||
+            !instancesBuffer || !instancesBuffer->IsValid() ||
+            !selectedClustersBuffer || !selectedClustersBuffer->IsValid() ||
+            !meshTaskArgBuffer || !meshTaskArgBuffer->IsValid() ||
+            !visibleClusterIndicesBuffer || !visibleClusterIndicesBuffer->IsValid()) {
+            m_Diagnostic = "VIS_CUTOUT_MESH_PREPARE_SLOT: missing required mesh indirect buffer.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        nri::DescriptorSet* targetSet = slot.CutoutMeshRasterIndirectSpace8Sets[cutoutVariantSlot];
+        if (!pool || !targetSet) return false;
+
+        VisRasterCameraCB camCB{};
+        camCB.ViewProjection = viewProjection;
+        camCB.CameraPos = glm::vec4(cameraPos, 1.0f);
+        if (!slot.RasterCameraCB.UpdateData(&camCB, sizeof(camCB))) {
+            m_Diagnostic = "VIS_CUTOUT_MESH_PREPARE_SLOT: failed updating RasterCameraCB.";
+            return false;
+        }
+        std::vector<nri::Descriptor*> space8SRVs = {
+            instancesBuffer->GetSRV(),
+            selectedClustersBuffer->GetSRV(),
+            geometryArena->GetSRV(),
+            meshTaskArgBuffer->GetSRV(),
+            visibleClusterIndicesBuffer->GetSRV()
+        };
+        if (!pool->UpdateBufferRange(targetSet, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_CUTOUT_MESH_PREPARE_SLOT: failed updating CutoutMeshRasterIndirectSpace8Set.";
+            return false;
+        }
+        m_ActiveInstancesLease = instancesBuffer->AcquireLease();
+        m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
+        m_ActiveCutoutMeshVariantArgLeases[cutoutVariantSlot] = meshTaskArgBuffer->AcquireLease();
+        m_ActiveCutoutMeshVariantVisibleIndicesLeases[cutoutVariantSlot] = visibleClusterIndicesBuffer->AcquireLease();
         m_ActiveInstancesSRV = instancesBuffer->GetSRV();
         return true;
     }
@@ -1740,6 +2084,64 @@ namespace Kite {
                                     (cullMode == CullMode::Front) ? 2u : 0u;
         const uint32_t packedCull = shaderCull | (reverseWinding ? 4u : 0u);
         const uint32_t pushConsts[4] = { 0u, useIndirectList ? kVisMeshModeIndirectList : 0u, packedViewport, packedCull };
+        commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
+        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
+        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
+        commands.SetPipeline(pso);
+        return commands.DrawMeshTasksIndirect(meshTaskArgBuffer, argOffset, 1u, sizeof(GPUMeshTaskArg), nullptr, 0ull);
+    }
+
+    bool VisibilityBufferPass::RecordCutoutMeshShaderIndirect(RHI::RHICommandBuffer& commands,
+                                                              nri::Format depthFormat,
+                                                              const RHI::RHIBuffer& meshTaskArgBuffer,
+                                                              uint64_t argOffset,
+                                                              uint32_t viewportWidth,
+                                                              uint32_t viewportHeight,
+                                                              RHI::RHIBindlessRegistry& bindless,
+                                                              CullMode cullMode,
+                                                              bool reverseWinding,
+                                                              uint32_t cutoutSpace8VariantSlot) {
+        if (!IsValid() || !m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() ||
+            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || cutoutSpace8VariantSlot >= 6u ||
+            !bindless.IsInitialized()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        nri::DescriptorSet* space8Set = slot.CutoutMeshRasterIndirectSpace8Sets[cutoutSpace8VariantSlot];
+        if (!pool || !space8Set || !slot.CutoutMeshRasterSpace9Set) return false;
+
+        nri::Pipeline* pso = GetOrCreateCutoutMeshRasterPipeline(depthFormat, cullMode, reverseWinding);
+        if (!pso) return false;
+
+        if (!slot.CutoutMeshRasterSpace9Populated) {
+            if (!bindless.PopulateSpace9DescriptorSet(*pool, slot.CutoutMeshRasterSpace9Set)) {
+                return false;
+            }
+            slot.CutoutMeshRasterSpace9Populated = true;
+        }
+
+        commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshClustersLease);
+        commands.KeepAlive(m_ActiveCutoutMeshVariantArgLeases[cutoutSpace8VariantSlot]);
+        commands.KeepAlive(m_ActiveCutoutMeshVariantVisibleIndicesLeases[cutoutSpace8VariantSlot]);
+        commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
+        if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+            commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
+        }
+        commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutMeshRasterLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, space8Set, nri::BindPoint::GRAPHICS);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutMeshRasterSpace9Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        const uint32_t packedViewport = (viewportWidth & 0xFFFFu) | ((viewportHeight & 0xFFFFu) << 16u);
+        const uint32_t shaderCull = (cullMode == CullMode::Back) ? 1u :
+                                    (cullMode == CullMode::Front) ? 2u : 0u;
+        const uint32_t packedCull = shaderCull | (reverseWinding ? 4u : 0u);
+        const uint32_t pushConsts[4] = { 0u, kVisMeshModeIndirectList, packedViewport, packedCull };
         commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
         commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });

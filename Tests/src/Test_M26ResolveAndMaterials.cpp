@@ -281,6 +281,7 @@ namespace {
     }
 
     bool RunMultiGraphLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer);
+    bool RunCutoutVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer);
 
     bool TestVisMaterialEvaluateAndDualLobeFallback() {
         using namespace Kite;
@@ -871,6 +872,8 @@ namespace {
 
             // 5. Run Multi-Graph VisResolve live parity inside the same renderer session to avoid duplicating shader/PSO startup
             ok &= RunMultiGraphLiveGPUChecks(device, renderer);
+            // 6. Run Cutout Programmable VisBuffer raster live parity inside the same session
+            ok &= RunCutoutVisRasterLiveGPUChecks(device, renderer);
         }
 
         return ok;
@@ -1353,6 +1356,218 @@ namespace {
         return ok;
     }
 
+    bool RunCutoutVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer) {
+        using namespace Kite;
+        bool ok = true;
+
+        // 1. Policy checks for Cutout eligibility
+        {
+            EffectiveViewRouteDecision bindlessRoute{};
+            bindlessRoute.VisibilityBufferActive = true;
+            bindlessRoute.MaterialRoute = EffectiveMaterialBindingRoute::BindlessSpace9;
+            ok &= Check(ClassifyMaterialVisibilityEligibility(
+                            bindlessRoute, SurfaceType::Cutout, false, false, false, false, false) ==
+                            MaterialVisibilityEligibility::EligibleBuiltInCutout,
+                        "Built-in Cutout under BindlessSpace9 must classify as EligibleBuiltInCutout");
+            ok &= Check(ClassifyMaterialVisibilityEligibility(
+                            bindlessRoute, SurfaceType::Cutout, false, false, true, true, false) ==
+                            MaterialVisibilityEligibility::FallbackForwardCutout,
+                        "MaterialGraph Cutout must still classify as FallbackForwardCutout in M26-B2.1");
+
+            EffectiveViewRouteDecision fixedRoute = bindlessRoute;
+            fixedRoute.MaterialRoute = EffectiveMaterialBindingRoute::FixedSlotSpace1;
+            ok &= Check(ClassifyMaterialVisibilityEligibility(
+                            fixedRoute, SurfaceType::Cutout, false, false, false, false, false) ==
+                            MaterialVisibilityEligibility::FallbackForwardCutout,
+                        "Built-in Cutout under FixedSlotSpace1 must fall back to ForwardOpaquePass");
+        }
+
+        // 2. Create 64x64 procedural cutout lattice texture (solid leaves + alpha=0 holes)
+        constexpr uint32_t kTexSize = 64u;
+        std::vector<uint8_t> texBytes(static_cast<size_t>(kTexSize) * kTexSize * 4u, 0u);
+        for (uint32_t y = 0u; y < kTexSize; ++y) {
+            for (uint32_t x = 0u; x < kTexSize; ++x) {
+                const uint32_t cellX = (x / 8u) & 3u;
+                const uint32_t cellY = (y / 8u) & 3u;
+                const bool hole = (cellX == 1u || cellX == 2u) && (cellY == 1u || cellY == 2u);
+                const size_t idx = (static_cast<size_t>(y) * kTexSize + x) * 4u;
+                texBytes[idx + 0u] = 75u;
+                texBytes[idx + 1u] = 195u;
+                texBytes[idx + 2u] = 65u;
+                texBytes[idx + 3u] = hole ? 0u : 255u;
+            }
+        }
+
+        auto cutoutTex = std::make_shared<RHI::RHITexture>();
+        RHI::RHITextureDesc tDesc{};
+        tDesc.Width = kTexSize;
+        tDesc.Height = kTexSize;
+        tDesc.Format = RHI::RHITextureFormat::RGBA8_UNORM;
+        tDesc.Usage = RHI::RHITextureUsage::ShaderResource;
+        tDesc.DebugName = "M26B21CutoutLatticeTex";
+        if (!cutoutTex->Init(tDesc)) {
+            return false;
+        }
+        {
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = texBytes.data();
+            sub.sliceNum = 1u;
+            sub.rowPitch = kTexSize * 4u;
+            sub.slicePitch = kTexSize * kTexSize * 4u;
+            nri::TextureUploadDesc upload{};
+            upload.subresources = &sub;
+            upload.texture = cutoutTex->GetNative();
+            upload.planes = nri::PlaneBits::COLOR;
+            upload.after.access = nri::AccessBits::SHADER_RESOURCE;
+            upload.after.layout = nri::Layout::SHADER_RESOURCE;
+            upload.after.stages = nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER;
+            if (device.UploadData(&upload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                return false;
+            }
+        }
+
+        constexpr uint32_t kW = 256u;
+        constexpr uint32_t kH = 256u;
+        RHI::RHITexture col, dep;
+        auto colDesc = RHI::RHITextureDesc::RenderTarget2D(kW, kH, RHI::RHITextureFormat::RGBA8_UNORM, "M26B21CutoutCol");
+        colDesc.Usage = RHI::RHITextureUsage::ColorAttachment | RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopySource;
+        if (!col.Init(colDesc) ||
+            !dep.Init(RHI::RHITextureDesc::DepthStencil2D(kW, kH, RHI::RHITextureFormat::D32_FLOAT, "M26B21CutoutDep"))) {
+            return false;
+        }
+
+        auto cube = RHI::RHIMesh::CreateCube(1.0f);
+        if (!cube) return false;
+        auto cubeView = cube->CaptureView();
+
+        RHI::RHIMaterialDesc bgDesc{};
+        bgDesc.Name = "M26B21OpaqueBackdrop";
+        bgDesc.ShadingModel = RHI::RHIShadingModel::SolidColor;
+        bgDesc.SurfaceType = SurfaceType::Opaque;
+        bgDesc.CullMode = CullMode::Back;
+        bgDesc.BaseColor = { 0.85f, 0.22f, 0.25f, 1.0f };
+        bgDesc.Roughness = 0.45f;
+        bgDesc.Metallic = 0.25f;
+        auto bgMat = std::make_shared<RHI::RHIMaterial>(bgDesc);
+
+        RHI::RHIMaterialDesc fgDesc{};
+        fgDesc.Name = "M26B21CutoutLattice";
+        fgDesc.ShadingModel = RHI::RHIShadingModel::TexturedPBR;
+        fgDesc.TextureMode = TextureMode::SeparateMaps;
+        fgDesc.SurfaceType = SurfaceType::Cutout;
+        fgDesc.CullMode = CullMode::None;
+        fgDesc.AlphaCutoff = 0.5f;
+        fgDesc.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+        fgDesc.Roughness = 0.55f;
+        fgDesc.Metallic = 0.05f;
+        auto fgMat = std::make_shared<RHI::RHIMaterial>(fgDesc);
+        fgMat->SetAlbedoTexture(cutoutTex, "synthetic/m26_cutout_lattice.png");
+
+        RenderWorld world{};
+        {
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.35f, 0.7f, 0.6f));
+            sun.Color = { 1.0f, 0.96f, 0.9f };
+            sun.Intensity = 2.5f;
+            sun.AmbientIntensity = 0.25f;
+            sun.CastsShadows = false;
+            world.DirectionalLight = sun;
+
+            RenderMeshInstance bg{};
+            bg.EntityID = 401u;
+            bg.StableUUID = 401ull;
+            bg.NativeMesh = cube;
+            bg.NativeView = cubeView;
+            bg.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.8f)), glm::vec3(2.2f, 2.2f, 0.5f));
+            bg.PrevWorldTransform = bg.WorldTransform;
+            bg.Material.RHIMaterialAsset = bgMat;
+            bg.Material.AlbedoColor = bgDesc.BaseColor;
+            bg.Material.PatternMode = 3;
+            world.Meshes.push_back(std::move(bg));
+
+            RenderMeshInstance fg{};
+            fg.EntityID = 402u;
+            fg.StableUUID = 402ull;
+            fg.NativeMesh = cube;
+            fg.NativeView = cubeView;
+            fg.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -1.2f));
+            fg.PrevWorldTransform = fg.WorldTransform;
+            fg.Material.RHIMaterialAsset = fgMat;
+            fg.Material.AlbedoColor = fgDesc.BaseColor;
+            fg.Material.PatternMode = 5;
+            world.Meshes.push_back(std::move(fg));
+        }
+
+        PerspectiveCamera cam;
+        cam.SetPosition({ 0.0f, 0.0f, 2.2f });
+        cam.SetPerspective(60.0f, 1.0f, 0.1f, 100.0f);
+
+        SceneRenderSettings settings{};
+        settings.EnableClusteredLighting = true;
+        settings.EnableBindlessMaterials = true;
+        settings.EnableShadows = false;
+        settings.EnableSkybox = false;
+        settings.EnableGTAO = false;
+        settings.EnableSSR = false;
+        settings.EnableBloom = false;
+        settings.EnableTAA = false;
+        settings.EnableFXAA = false;
+        settings.EnableToneMapping = false;
+
+        auto renderAndReadColor = [&](GeometryVisibilityMode mode, std::vector<uint32_t>& outPixels) -> bool {
+            settings.GeometryRouteMode = mode;
+            for (int f = 0; f < 2; ++f) {
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, f == 0);
+            }
+            if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) {
+                return false;
+            }
+            const auto lease = device.GetResources().AcquireNative(col.GetNative());
+            const auto state = lease
+                ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                : std::nullopt;
+            const RHI::RHIResourceLayout curLayout = state.has_value()
+                ? FromNRILayout(state->layout)
+                : RHI::RHIResourceLayout::ShaderResource;
+            return ReadbackTexturePixels(device, col, curLayout, outPixels);
+        };
+
+        std::vector<uint32_t> fwdPixels, idxPixels;
+        ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, fwdPixels),
+                    "Cutout CPUForward parity reference render must succeed");
+        ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, idxPixels),
+                    "Cutout VisibilityIndexed render must succeed");
+
+        const auto& idxStats = renderer.GetLastReceiverSurfaceStats();
+        const double psnrIdx = ComputeImagePSNR(fwdPixels, idxPixels);
+        std::cout << "[INFO] Cutout VisIndexed: eligible=" << idxStats.EligibleVisDrawCount
+                  << " fwdFallback=" << idxStats.FallbackForwardDrawCount
+                  << " PSNR=" << psnrIdx << " dB\n";
+
+        ok &= Check(idxStats.EligibleVisDrawCount >= 2u && idxStats.FallbackForwardDrawCount == 0u,
+                    "Opaque backdrop + Cutout lattice must both route into VisBuffer with 0 Forward fallbacks");
+        ok &= Check(psnrIdx >= 45.0,
+                    "Cutout VisibilityIndexed must achieve PSNR >= 45.0 dB vs CPUForward");
+
+        if (device.GetCapabilities().IsMeshShaderSupported &&
+            device.GetCapabilities().SupportsMeshShaderInterface) {
+            std::vector<uint32_t> meshPixels;
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, meshPixels),
+                        "Cutout VisibilityMeshShader render must succeed");
+            const auto& meshStats = renderer.GetLastReceiverSurfaceStats();
+            const double psnrMesh = ComputeImagePSNR(fwdPixels, meshPixels);
+            std::cout << "[INFO] Cutout VisMeshShader: eligible=" << meshStats.EligibleVisDrawCount
+                      << " fwdFallback=" << meshStats.FallbackForwardDrawCount
+                      << " PSNR=" << psnrMesh << " dB\n";
+            ok &= Check(meshStats.EligibleVisDrawCount >= 2u && meshStats.FallbackForwardDrawCount == 0u,
+                        "Cutout VisibilityMeshShader must route opaque + cutout into VisBuffer with 0 Forward fallbacks");
+            ok &= Check(psnrMesh >= 45.0,
+                        "Cutout VisibilityMeshShader must achieve PSNR >= 45.0 dB vs CPUForward");
+        }
+
+        return ok;
+    }
+
     bool TestMaterialGraphPrewarmContracts() {
         using namespace Kite;
         bool ok = true;
@@ -1388,6 +1603,49 @@ namespace {
                                 doc, fmt, refls, &diag,
                                 MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
                             "ValidatePrewarmedReflections must pass with VisMaterialGraphEvaluate compute reflection");
+
+                RHI::LoadedShaderSource vrLoaded, vmLoaded;
+                std::string loadErr;
+                ok &= Check(RHI::RHIShaderLibrary::Get().LoadShader("VisBufferRaster.hlsl", vrLoaded, &loadErr) &&
+                            RHI::RHIShaderLibrary::Get().LoadShader("VisBufferMeshShader.hlsl", vmLoaded, &loadErr),
+                            "Cutout VisBuffer shader files must load for prewarm check");
+                const std::vector<RHI::RHIShaderMacro> cutoutMacros = {
+                    { "KITE_BINDLESS_CUBE_CAPACITY", "32" },
+                    { "KITE_VIS_CUTOUT", "1" }
+                };
+                for (const char* entry : { "VSMain", "VSIndirectMain", "PSMain" }) {
+                    RHI::RHIShaderCompileDesc cd{};
+                    cd.Source = vrLoaded.Source;
+                    cd.SourcePath = vrLoaded.VirtualPath;
+                    cd.IncludeDirs = vrLoaded.IncludeDirs;
+                    cd.EntryPoint = entry;
+                    cd.Stage = (std::string_view(entry) == "PSMain") ? RHI::RHIShaderStage::Fragment : RHI::RHIShaderStage::Vertex;
+                    cd.Format = fmt;
+                    cd.ShaderModel = "6_0";
+                    cd.HLSLVersion = "2021";
+                    cd.Macros = cutoutMacros;
+                    const auto res = shaderCompiler.Compile(cd);
+                    ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                "KITE_VIS_CUTOUT VisBufferRaster permutation must compile on DXIL and SPIR-V");
+                }
+                for (const auto& [entry, stage] : std::array<std::pair<const char*, RHI::RHIShaderStage>, 3>{{
+                        { "TSMain", RHI::RHIShaderStage::Task },
+                        { "MSMain", RHI::RHIShaderStage::Mesh },
+                        { "PSMain", RHI::RHIShaderStage::Fragment } }}) {
+                    RHI::RHIShaderCompileDesc cd{};
+                    cd.Source = vmLoaded.Source;
+                    cd.SourcePath = vmLoaded.VirtualPath;
+                    cd.IncludeDirs = vmLoaded.IncludeDirs;
+                    cd.EntryPoint = entry;
+                    cd.Stage = stage;
+                    cd.Format = fmt;
+                    cd.ShaderModel = "6_5";
+                    cd.HLSLVersion = "2021";
+                    cd.Macros = cutoutMacros;
+                    const auto res = shaderCompiler.Compile(cd);
+                    ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                "KITE_VIS_CUTOUT VisBufferMeshShader permutation must compile on DXIL and SPIR-V");
+                }
             }
             if (compilerInitHere) {
                 shaderCompiler.Shutdown();

@@ -148,6 +148,8 @@ namespace Kite {
         const RootSignatureValidationResult& GetBinningLayoutValidation() const { return m_BinningValidation; }
         bool HasMeshShaderPipeline() const { return m_MeshRasterAvailable; }
         const std::string& GetMeshShaderDiagnostic() const { return m_MeshRasterDiagnostic; }
+        bool HasCutoutRasterPipelines() const { return m_CutoutRasterAvailable; }
+        bool HasCutoutMeshRasterPipelines() const { return m_CutoutMeshRasterAvailable; }
         bool HasBinnedResolvePipelines() const { return m_BinningAvailable; }
         const std::string& GetBinnedDiagnostic() const { return m_BinningDiagnostic; }
         KITE_API bool IsTwoStageMaterialEvalAvailable() const;
@@ -197,10 +199,24 @@ namespace Kite {
                                      const RHI::RHIBuffer* meshTaskArgBuffer,
                                      const RHI::RHIBuffer* visibleClusterIndicesBuffer);
 
+        bool PrepareCutoutMeshIndirectSlot(uint32_t cutoutVariantSlot,
+                                           const glm::mat4& viewProjection,
+                                           const glm::vec3& cameraPos,
+                                           const RHI::RHIBuffer* geometryArena,
+                                           const RHI::RHIBuffer* instancesBuffer,
+                                           const RHI::RHIBuffer* selectedClustersBuffer,
+                                           const RHI::RHIBuffer* meshTaskArgBuffer,
+                                           const RHI::RHIBuffer* visibleClusterIndicesBuffer);
+
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
                                                  bool reverseWinding,
                                                  bool indirectLookupStream = false);
+
+        nri::Pipeline* GetOrCreateCutoutRasterPipeline(nri::Format depthFormat,
+                                                       CullMode cullMode,
+                                                       bool reverseWinding,
+                                                       bool indirectLookupStream = false);
 
         bool DeclareRasterPass(RenderGraph& graph,
                                std::string_view passName,
@@ -250,6 +266,19 @@ namespace Kite {
                                   bool reverseWinding = false,
                                   uint32_t drawCapOverride = 0u);
 
+        bool DeclareCutoutRasterBindlessReads(RenderGraph& graph, std::string_view passName) const;
+
+        bool RecordCutoutIndirectRaster(RHI::RHICommandBuffer& commands,
+                                        nri::Format depthFormat,
+                                        const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                        uint32_t batchSlot,
+                                        uint32_t viewportWidth,
+                                        uint32_t viewportHeight,
+                                        RHI::RHIBindlessRegistry& bindless,
+                                        CullMode cullMode = CullMode::Back,
+                                        bool reverseWinding = false,
+                                        uint32_t drawCapOverride = 0u);
+
         bool DeclareMeshRasterPass(RenderGraph& graph,
                                    std::string_view passName,
                                    const RHI::RHITexture& visBuffer,
@@ -285,6 +314,17 @@ namespace Kite {
                                       bool reverseWinding = false,
                                       bool useIndirectList = false,
                                       uint32_t space8VariantSlot = 0u);
+
+        bool RecordCutoutMeshShaderIndirect(RHI::RHICommandBuffer& commands,
+                                            nri::Format depthFormat,
+                                            const RHI::RHIBuffer& meshTaskArgBuffer,
+                                            uint64_t argOffset,
+                                            uint32_t viewportWidth,
+                                            uint32_t viewportHeight,
+                                            RHI::RHIBindlessRegistry& bindless,
+                                            CullMode cullMode = CullMode::Back,
+                                            bool reverseWinding = false,
+                                            uint32_t cutoutSpace8VariantSlot = 0u);
 
         bool DeclareResolvePass(RenderGraph& graph,
                                 std::string_view passName,
@@ -407,8 +447,14 @@ namespace Kite {
             RHI::RHIBuffer Stage1ExtractCB;
             uint32_t BinTileCapacity = 0u;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
+            nri::DescriptorSet* CutoutRasterSpace8Set = nullptr;
+            nri::DescriptorSet* CutoutRasterSpace9Set = nullptr;
             nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
             std::array<nri::DescriptorSet*, 6> MeshRasterIndirectSpace8Sets{};
+            nri::DescriptorSet* CutoutMeshRasterSpace9Set = nullptr;
+            std::array<nri::DescriptorSet*, 6> CutoutMeshRasterIndirectSpace8Sets{};
+            bool CutoutRasterSpace9Populated = false;
+            bool CutoutMeshRasterSpace9Populated = false;
             nri::DescriptorSet* ResolveSpace2Set = nullptr;
             nri::DescriptorSet* ResolveSpace3Set = nullptr;
             nri::DescriptorSet* ResolveSpace4Set = nullptr;
@@ -463,6 +509,7 @@ namespace Kite {
                               RHI::RHIDescriptorPool& pool,
                               const VisResolveDispatchInputs& inputs);
         nri::Pipeline* GetOrCreateMeshRasterPipeline(nri::Format depthFormat, CullMode cullMode, bool reverseWinding);
+        nri::Pipeline* GetOrCreateCutoutMeshRasterPipeline(nri::Format depthFormat, CullMode cullMode, bool reverseWinding);
 
         VisibilityBufferPassDesc m_Desc{};
         std::string m_Diagnostic;
@@ -472,6 +519,8 @@ namespace Kite {
         bool m_Initialized = false;
         bool m_PreparedFrame = false;
         bool m_MeshRasterAvailable = false;
+        bool m_CutoutRasterAvailable = false;
+        bool m_CutoutMeshRasterAvailable = false;
         bool m_WaveClearAvailable = false;
         bool m_BinningAvailable = false;
         bool m_PreparedBinning = false;
@@ -488,7 +537,9 @@ namespace Kite {
         RootSignatureValidationResult m_BinningValidation{};
 
         RHI::RHIPipelineLayout m_RasterLayout;
+        RHI::RHIPipelineLayout m_CutoutRasterLayout;
         RHI::RHIPipelineLayout m_MeshRasterLayout;
+        RHI::RHIPipelineLayout m_CutoutMeshRasterLayout;
         RHI::RHIPipelineLayout m_ResolveLayout;
         RHI::RHIPipelineLayout m_MatEvalLayout;
         RHI::RHIPipelineLayout m_DeferredLightLayout;
@@ -498,9 +549,15 @@ namespace Kite {
         RHI::RHIShaderBytecode m_RasterVSDirect;
         RHI::RHIShaderBytecode m_RasterVSIndirect;
         RHI::RHIShaderBytecode m_RasterPS;
+        RHI::RHIShaderBytecode m_CutoutRasterVSDirect;
+        RHI::RHIShaderBytecode m_CutoutRasterVSIndirect;
+        RHI::RHIShaderBytecode m_CutoutRasterPS;
         RHI::RHIShaderBytecode m_MeshRasterTS;
         RHI::RHIShaderBytecode m_MeshRasterMS;
         RHI::RHIShaderBytecode m_MeshRasterPS;
+        RHI::RHIShaderBytecode m_CutoutMeshRasterTS;
+        RHI::RHIShaderBytecode m_CutoutMeshRasterMS;
+        RHI::RHIShaderBytecode m_CutoutMeshRasterPS;
         RHI::RHIShaderBytecode m_ResolveCS;
         RHI::RHIShaderBytecode m_MatEvalCS;
         RHI::RHIShaderBytecode m_DeferredLightCS;
@@ -522,7 +579,9 @@ namespace Kite {
         std::array<nri::Pipeline*, kVisBinFamilyCount> m_BinnedFamilyPSOs{};
         std::array<nri::Pipeline*, kVisBinFamilyCount> m_BinnedMatEvalPSOs{};
         std::unordered_map<uint64_t, nri::Pipeline*> m_RasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_CutoutRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MeshRasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_CutoutMeshRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MatGraphPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
@@ -551,6 +610,8 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveMeshTaskArgLease;
         std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantArgLeases;
         std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantVisibleIndicesLeases;
+        std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantArgLeases;
+        std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantVisibleIndicesLeases;
         nri::Descriptor* m_ActiveInstancesSRV = nullptr;
     };
 

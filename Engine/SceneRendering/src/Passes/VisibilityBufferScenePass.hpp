@@ -373,7 +373,7 @@ namespace Kite::Passes {
 
         VisibilityBufferPass m_Pass;
         GPUClusterDAGSelector m_DAGSelector;
-        std::array<GPUClusterCuller, 3> m_Cullers;
+        std::array<GPUClusterCuller, 6> m_Cullers;
         std::unordered_map<uint64_t, ViewVisibilityResources> m_ViewResources;
         std::optional<VisibilityBufferSceneBinding> m_Binding;
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
