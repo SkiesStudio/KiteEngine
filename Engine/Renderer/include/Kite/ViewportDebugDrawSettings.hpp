@@ -27,7 +27,8 @@ namespace Kite {
             {"TerrainChunkBounds", false},
             {"TerrainLODColors", false},
             {"TerrainSlopeHeatmap", false},
-            {"SplineFrames", false}
+            {"SplineFrames", false},
+            {"WaterFlow", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {

@@ -67,7 +67,8 @@ struct StaticMeshBodyDescPOD {
     float Friction;
     float Restitution;
     std::uint8_t LayerIndex;
-    std::uint8_t Reserved[3];
+    std::uint8_t IsTrigger;
+    std::uint8_t Reserved[2];
     std::uint64_t UserData;
 };
 

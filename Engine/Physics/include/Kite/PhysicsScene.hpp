@@ -79,6 +79,7 @@ namespace Kite {
         f32 Friction = 0.6f;
         f32 Restitution = 0.0f;
         u8 LayerIndex = 0;
+        bool IsTrigger = false;
         u64 UserData = 0;
     };
 

@@ -167,6 +167,7 @@ void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
         nativeDesc.Friction = std::isfinite(desc->Friction) ? desc->Friction : 0.6f;
         nativeDesc.Restitution = std::isfinite(desc->Restitution) ? desc->Restitution : 0.0f;
         nativeDesc.LayerIndex = desc->LayerIndex;
+        nativeDesc.IsTrigger = (desc->IsTrigger != 0u);
         nativeDesc.UserData = desc->UserData;
 
         const PhysicsBodyHandle handle = physics->CreateStaticMeshBody(nativeDesc);

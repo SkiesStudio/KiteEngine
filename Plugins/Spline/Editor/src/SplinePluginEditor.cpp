@@ -32,6 +32,17 @@ MODULE_IMPORT std::uint32_t kite_spline_get_deformer_mesh(void*, char*, std::uin
 MODULE_IMPORT void kite_spline_set_deformer_mesh(void*, const char*) noexcept;
 MODULE_IMPORT std::uint32_t kite_spline_serialize_snapshot(void*, char*, std::uint32_t) noexcept;
 MODULE_IMPORT bool kite_spline_apply_snapshot(void*, const char*, std::uint32_t) noexcept;
+MODULE_IMPORT std::uint8_t kite_junction_get_topology(const void*) noexcept;
+MODULE_IMPORT bool kite_junction_set_topology(void*, std::uint8_t) noexcept;
+MODULE_IMPORT float* kite_junction_fillet_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_junction_island_ptr(void*) noexcept;
+MODULE_IMPORT void kite_junction_rebuild_now(void*) noexcept;
+MODULE_IMPORT float* kite_water_width_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_water_depth_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_water_flow_speed_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_water_buoyancy_ptr(void*) noexcept;
+MODULE_IMPORT float* kite_water_drag_ptr(void*) noexcept;
+MODULE_IMPORT void kite_water_rebuild_now(void*) noexcept;
 
 namespace {
 
@@ -414,6 +425,42 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
     }
 }
 
+void DrawJunction(void*, Kite::SDK::EntityRef, void* value) {
+    if (!editor || !value) return;
+    editor->Text(editor->User, "Road Junction (T / X / Y / Roundabout)");
+    bool changed = false;
+    if (viewportTools && viewportTools->Combo) {
+        static const char* kTopos[] = {"T-Junction", "X-Junction", "Y-Junction", "Roundabout"};
+        std::int32_t topo = static_cast<std::int32_t>(kite_junction_get_topology(value));
+        if (viewportTools->Combo(viewportTools->User, g_EditorOwner, "Topology", &topo, kTopos, 4u)) {
+            changed |= kite_junction_set_topology(value, static_cast<std::uint8_t>(std::clamp(topo, 0, 3)));
+        }
+    }
+    if (float* fillet = kite_junction_fillet_ptr(value)) {
+        changed |= editor->DragFloat(editor->User, "Fillet Radius", fillet, 0.1f);
+    }
+    if (float* island = kite_junction_island_ptr(value)) {
+        changed |= editor->DragFloat(editor->User, "Inner Island Radius", island, 0.1f);
+    }
+    if (changed || (editor->Button && editor->Button(editor->User, "Rebuild Junction"))) {
+        kite_junction_rebuild_now(value);
+    }
+}
+
+void DrawWaterRibbon(void*, Kite::SDK::EntityRef, void* value) {
+    if (!editor || !value) return;
+    editor->Text(editor->User, "Spline Water Ribbon & Buoyancy Volume");
+    bool changed = false;
+    if (float* w = kite_water_width_ptr(value)) changed |= editor->DragFloat(editor->User, "Override Width", w, 0.2f);
+    if (float* d = kite_water_depth_ptr(value)) changed |= editor->DragFloat(editor->User, "Water Depth", d, 0.1f);
+    if (float* s = kite_water_flow_speed_ptr(value)) changed |= editor->DragFloat(editor->User, "Flow Speed", s, 0.1f);
+    if (float* b = kite_water_buoyancy_ptr(value)) changed |= editor->DragFloat(editor->User, "Buoyancy Density", b, 10.0f);
+    if (float* dr = kite_water_drag_ptr(value)) changed |= editor->DragFloat(editor->User, "Drag Coeff", dr, 0.05f);
+    if (changed || (editor->Button && editor->Button(editor->User, "Rebuild Water Ribbon"))) {
+        kite_water_rebuild_now(value);
+    }
+}
+
 } // namespace
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
@@ -431,6 +478,12 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data, Kite::SDK::EditorService, sizeof(Kite::SDK::EditorServices)));
         if (!editor || editor != KiteEditorHost_GetV1()) return false;
         if (!editor->RegisterInspector(editor->User, g_EditorOwner, "kite.spline/Spline", Draw, nullptr)) {
+            return false;
+        }
+        if (!editor->RegisterInspector(editor->User, g_EditorOwner, "kite.spline/Junction", DrawJunction, nullptr)) {
+            return false;
+        }
+        if (!editor->RegisterInspector(editor->User, g_EditorOwner, "kite.spline/WaterRibbon", DrawWaterRibbon, nullptr)) {
             return false;
         }
 

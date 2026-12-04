@@ -31,7 +31,8 @@ const Kite::SDK::NavigationService* navService = nullptr;
 std::uint64_t owner = 0u;
 constexpr std::uint64_t kWorldQueryProviderId = 1u;
 constexpr std::uint64_t kNavProviderId = 1u;
-constexpr std::uint8_t kNavAreaRoad = 2u; // Matches Kite::Navigation::NavAreaId::Road
+constexpr std::uint8_t kNavAreaRoad = 2u;  // Matches Kite::Navigation::NavAreaId::Road
+constexpr std::uint8_t kNavAreaWater = 5u; // Matches Kite::Navigation::NavAreaId::Water
 
 struct SceneEntityKey {
     std::uint64_t SceneId = 0u;
@@ -108,7 +109,8 @@ void CreateOrReplaceStaticMeshCollider(std::uint64_t sceneId,
                                        const std::vector<float>& localVerticesXYZ,
                                        const std::vector<std::uint32_t>& indices,
                                        const std::vector<std::uint32_t>* surfaceTagIds,
-                                       std::uint64_t& inOutBodyId) {
+                                       std::uint64_t& inOutBodyId,
+                                       bool isTrigger = false) {
     if (!physicsService) return;
     if (inOutBodyId != 0u && physicsService->DestroyPluginBody) {
         physicsService->DestroyPluginBody(physicsService->User, owner, sceneId, inOutBodyId);
@@ -145,6 +147,7 @@ void CreateOrReplaceStaticMeshCollider(std::uint64_t sceneId,
     }
     bodyDesc.ActiveEdgeCosThreshold = 0.9659258f;
     bodyDesc.Friction = 0.6f;
+    bodyDesc.IsTrigger = isTrigger ? 1u : 0u;
     bodyDesc.UserData = entityId;
     (void)physicsService->CreateStaticMeshBody(physicsService->User, owner, sceneId, &bodyDesc, &inOutBodyId);
 }
@@ -599,6 +602,22 @@ void RebuildWaterRibbonPresentation(WaterRibbonData& ribbon) {
                 procGeoService->User, owner, ribbon.SceneId, ribbon.RenderProxyId, true, false);
         }
     }
+
+    if (ribbon.Running && ribbon.EnableSensor && !built.SensorVerticesXYZ.empty() && !built.SensorIndices.empty()) {
+        CreateOrReplaceStaticMeshCollider(
+            ribbon.SceneId,
+            ribbon.EntityId,
+            built.SensorVerticesXYZ,
+            built.SensorIndices,
+            &built.SensorSurfaceTagIds,
+            ribbon.SensorBodyId,
+            /*isTrigger=*/true);
+    } else if ((!ribbon.Running || !ribbon.EnableSensor) && physicsService && physicsService->DestroyPluginBody &&
+               ribbon.SensorBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, ribbon.SceneId, ribbon.SensorBodyId);
+        ribbon.SensorBodyId = 0u;
+    }
+
     ribbon.GeometryDirty = false;
 }
 
@@ -942,6 +961,61 @@ void NavWalkableSplineProvider(void*,
         chunk.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
         chunk.PerTriangleSurfaceTags = built.PhysicsSurfaceTagIds.data();
         chunk.PerTriangleAreaOverrides = areaOverrides.data();
+        chunk.TriangleCount = triCount;
+        emit(emitUser, &chunk);
+    }
+
+    for (const auto& [key, ribbon] : g_SceneWaterRibbons) {
+        if (key.SceneId != sceneId || !ribbon || !ribbon->Valid() || !ribbon->ExportNavWater) continue;
+        const std::uint64_t splineEid = (ribbon->TargetSplineEntityUUID != 0u)
+            ? ribbon->TargetSplineEntityUUID
+            : ribbon->EntityId;
+        const auto sIt = g_SceneSplines.find({sceneId, splineEid});
+        if (sIt == g_SceneSplines.end() || !sIt->second || !sIt->second->Valid()) continue;
+
+        Kite::SDK::Transform ribbonXf{{0,0,0},{1,0,0,0},{1,1,1}};
+        Kite::SDK::Transform splineXf{{0,0,0},{1,0,0,0},{1,1,1}};
+        if (services) {
+            if (services->GetTransform) {
+                (void)services->GetTransform(services->User, owner, {sceneId, key.EntityId}, &ribbonXf);
+                (void)services->GetTransform(services->User, owner, {sceneId, splineEid}, &splineXf);
+            }
+        }
+        KiteSpline::BuiltWaterRibbonMesh built{};
+        const std::uint32_t waterTag = ComputeSplineSurfaceTagId(ribbon->SurfaceTag);
+        if (!KiteSpline::SplineWaterRibbonBuilder::Build(
+                *ribbon, *sIt->second, ribbonXf, splineXf, worldQueryService, owner, waterTag, built)) {
+            continue;
+        }
+        std::vector<float> worldXYZ(built.Vertices.size() * 3u);
+        float wmin[3]{1e20f, 1e20f, 1e20f};
+        float wmax[3]{-1e20f, -1e20f, -1e20f};
+        for (std::size_t v = 0u; v < built.Vertices.size(); ++v) {
+            TransformPoint(ribbonXf, built.Vertices[v].Position, worldXYZ.data() + v * 3u);
+            for (int c = 0; c < 3; ++c) {
+                wmin[c] = std::min(wmin[c], worldXYZ[v * 3u + c]);
+                wmax[c] = std::max(wmax[c], worldXYZ[v * 3u + c]);
+            }
+        }
+        if (clipMin3 && clipMax3) {
+            if (wmax[0] < clipMin3[0] || wmin[0] > clipMax3[0] ||
+                wmax[1] < clipMin3[1] || wmin[1] > clipMax3[1] ||
+                wmax[2] < clipMin3[2] || wmin[2] > clipMax3[2]) {
+                continue;
+            }
+        }
+        const std::uint32_t triCount = static_cast<std::uint32_t>(built.Indices.size() / 3u);
+        std::vector<std::uint32_t> tags(triCount, waterTag);
+        std::vector<std::uint8_t> areas(triCount, kNavAreaWater);
+        Kite::SDK::NavTriangleChunkPOD chunk{};
+        chunk.StructSize = sizeof(chunk);
+        chunk.Version = Kite::SDK::Version;
+        chunk.VerticesXYZ = worldXYZ.data();
+        chunk.VertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+        chunk.Indices = built.Indices.data();
+        chunk.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
+        chunk.PerTriangleSurfaceTags = tags.data();
+        chunk.PerTriangleAreaOverrides = areas.data();
         chunk.TriangleCount = triCount;
         emit(emitUser, &chunk);
     }
@@ -1432,11 +1506,86 @@ void WaterRibbonStop(void*, void* value, Kite::SDK::EntityRef) {
     }
 }
 
-void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef, Kite::SDK::Phase phase, float) {
-    if (!services || !value || phase != Kite::SDK::Phase::Late) return;
+void WaterRibbonUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::Phase phase, float) {
+    if (!services || !value) return;
     auto& data = *static_cast<WaterRibbonData*>(value);
-    if (data.Running && data.GeometryDirty) {
+    if (!data.Running || !data.Valid()) return;
+
+    if (phase == Kite::SDK::Phase::FixedControls && data.EnableSensor && physicsService &&
+        physicsService->OverlapSphere && physicsService->AddForce && !data.CachedSegments.empty()) {
+        std::vector<std::uint64_t> boostedEntities;
+        Kite::SDK::EntityRef hits[32]{};
+        for (std::size_t si = 0u; si < data.CachedSegments.size(); si += 2u) {
+            const auto& seg = data.CachedSegments[si];
+            const float probeCenter[3]{
+                seg.WorldCenter[0],
+                seg.WorldCenter[1] - seg.Depth * 0.45f,
+                seg.WorldCenter[2]
+            };
+            const float probeR = std::max(seg.HalfWidth, seg.Depth * 0.6f) + 0.5f;
+            std::uint32_t hitCount = 0u;
+            if (physicsService->OverlapSphere(
+                    physicsService->User, owner, entity.Scene,
+                    probeCenter, probeR, 0xFFFFFFFFu, /*ignoreTriggers=*/true,
+                    hits, 32u, &hitCount) != Kite::SDK::PhysicsStatus::Ok || hitCount == 0u) {
+                continue;
+            }
+            const std::uint32_t n = std::min<std::uint32_t>(hitCount, 32u);
+            for (std::uint32_t h = 0u; h < n; ++h) {
+                const Kite::SDK::EntityRef& target = hits[h];
+                if (target.Entity == 0u || target.Entity == entity.Entity) continue;
+                if (std::find(boostedEntities.begin(), boostedEntities.end(), target.Entity) != boostedEntities.end()) {
+                    continue;
+                }
+                Kite::SDK::Transform bXf{};
+                if (!services->GetTransform(services->User, owner, target, &bXf)) continue;
+                if (bXf.Position[1] > seg.WorldCenter[1] + 0.5f ||
+                    bXf.Position[1] < seg.WorldCenter[1] - seg.Depth - 1.0f) {
+                    continue;
+                }
+                boostedEntities.push_back(target.Entity);
+                const float submerged = std::clamp(
+                    (seg.WorldCenter[1] + 0.35f - bXf.Position[1]) / std::max(0.5f, seg.Depth),
+                    0.15f, 1.0f);
+                const float buoyForceY = std::max(15.0f, data.BuoyancyDensity * 0.025f * submerged);
+                const float flowPush = data.FlowSpeed * data.DragCoefficient * submerged * 2.5f;
+                const float force3[3]{
+                    seg.TangentXZ[0] * flowPush,
+                    buoyForceY,
+                    seg.TangentXZ[1] * flowPush
+                };
+                (void)physicsService->AddForce(physicsService->User, owner, target, force3);
+            }
+        }
+        return;
+    }
+
+    if (phase != Kite::SDK::Phase::Late) return;
+    if (data.GeometryDirty) {
         RebuildWaterRibbonPresentation(data);
+    }
+    if (services->SubmitDebugLines && !data.CachedSegments.empty()) {
+        std::vector<Kite::SDK::DebugLineDesc> flowLines;
+        const std::size_t stride = std::max<std::size_t>(1u, data.CachedSegments.size() / 16u);
+        for (std::size_t i = 0u; i < data.CachedSegments.size(); i += stride) {
+            const auto& seg = data.CachedSegments[i];
+            const float arrowLen = std::clamp(std::abs(data.FlowSpeed) * 0.9f, 0.8f, 3.0f);
+            Kite::SDK::DebugLineDesc shaft{};
+            shaft.From[0] = seg.WorldCenter[0];
+            shaft.From[1] = seg.WorldCenter[1] + 0.15f;
+            shaft.From[2] = seg.WorldCenter[2];
+            shaft.To[0] = seg.WorldCenter[0] + seg.TangentXZ[0] * arrowLen;
+            shaft.To[1] = seg.WorldCenter[1] + 0.15f;
+            shaft.To[2] = seg.WorldCenter[2] + seg.TangentXZ[1] * arrowLen;
+            shaft.Color[0] = 0.15f; shaft.Color[1] = 0.78f; shaft.Color[2] = 1.0f; shaft.Color[3] = 1.0f;
+            shaft.DepthTest = 1u;
+            flowLines.push_back(shaft);
+        }
+        if (!flowLines.empty()) {
+            services->SubmitDebugLines(
+                services->User, owner, entity.Scene, "WaterFlow",
+                flowLines.data(), static_cast<std::uint32_t>(flowLines.size()));
+        }
     }
 }
 

@@ -4122,7 +4122,7 @@ namespace Kite {
             0.25f * 3.14159265359f * 60.0f,
             desc.LayerIndex,
             true,
-            false,
+            desc.IsTrigger,
             desc.UserData,
             "StaticMesh");
         return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
