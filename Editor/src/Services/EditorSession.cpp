@@ -763,6 +763,7 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_ReflectionCaptureMaxFacesPerFrame = defaults.ReflectionCaptureMaxFacesPerFrame;
     m_ReflectionCaptureCacheBudgetMB = 64;
     m_HiZVisualizationLevel = -1;
+    m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     SyncEditorRenderSettingsToProject();
 }
 

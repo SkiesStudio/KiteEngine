@@ -124,10 +124,126 @@ namespace Kite {
         return true;
     }
 
+    bool SectionedBinaryReader::ParseHeaderAndTable(std::span<const uint8_t> headerPrefixBytes,
+                                                    const char* expectedDomainFourCC,
+                                                    std::string* outError) {
+        m_Parsed = false;
+        m_HeaderOnly = false;
+        m_Header = {};
+        m_Sections.clear();
+        m_Buffer = {};
+        if (outError) outError->clear();
+
+        if (headerPrefixBytes.size() < sizeof(KTDCHeader)) {
+            if (outError) *outError = "Buffer smaller than 80-byte KTDCHeader";
+            return false;
+        }
+
+        KTDCHeader hdr{};
+        std::memcpy(&hdr, headerPrefixBytes.data(), sizeof(KTDCHeader));
+        if (std::memcmp(hdr.Magic, "KTDC", 4) != 0) {
+            if (outError) *outError = "Invalid KTDC magic";
+            return false;
+        }
+        if (hdr.ContainerVersion != 1) {
+            if (outError) *outError = "Unsupported KTDC container version " + std::to_string(hdr.ContainerVersion);
+            return false;
+        }
+        if (expectedDomainFourCC && std::memcmp(hdr.DomainFourCC, expectedDomainFourCC, 4) != 0) {
+            if (outError) {
+                *outError = "Unexpected KTDC domain '" + FourCCString(hdr.DomainFourCC) +
+                            "' (expected '" + FourCCString(expectedDomainFourCC) + "')";
+            }
+            return false;
+        }
+        if (hdr.TotalSize64 < sizeof(KTDCHeader)) {
+            if (outError) *outError = "KTDC TotalSize64 smaller than KTDCHeader";
+            return false;
+        }
+        if (hdr.SectionCount > 1024u) {
+            if (outError) *outError = "KTDC SectionCount exceeds safety limit";
+            return false;
+        }
+
+        const uint64_t expectedPayloadOffset =
+            sizeof(KTDCHeader) + static_cast<uint64_t>(hdr.SectionCount) * sizeof(KTDCSectionEntry);
+        if (expectedPayloadOffset > hdr.TotalSize64) {
+            if (outError) *outError = "KTDC SectionCount exceeds container bounds";
+            return false;
+        }
+        if (hdr.PayloadOffset64 != expectedPayloadOffset) {
+            if (outError) *outError = "KTDC PayloadOffset64 mismatch";
+            return false;
+        }
+        if (static_cast<uint64_t>(headerPrefixBytes.size()) < expectedPayloadOffset) {
+            if (outError) *outError = "KTDC header prefix smaller than declared section table";
+            return false;
+        }
+
+        std::vector<KTDCSectionEntry> entries(hdr.SectionCount);
+        if (hdr.SectionCount > 0) {
+            std::memcpy(entries.data(),
+                        headerPrefixBytes.data() + sizeof(KTDCHeader),
+                        hdr.SectionCount * sizeof(KTDCSectionEntry));
+        }
+
+        const uint32_t computedHdrCRC = ComputeHeaderAndTableCRC(hdr, entries);
+        if (computedHdrCRC != hdr.HeaderCRC32) {
+            if (outError) *outError = "KTDC HeaderCRC32 mismatch";
+            return false;
+        }
+
+        std::vector<std::pair<uint64_t, uint64_t>> ranges;
+        ranges.reserve(entries.size());
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto& e = entries[i];
+            if (e.Offset64 < expectedPayloadOffset || e.Offset64 > hdr.TotalSize64 ||
+                e.Size64 > hdr.TotalSize64 - e.Offset64) {
+                if (outError) *outError = "KTDC section '" + FourCCString(e.SectionFourCC) + "' out of bounds";
+                return false;
+            }
+            for (size_t j = i + 1; j < entries.size(); ++j) {
+                if (std::memcmp(e.SectionFourCC, entries[j].SectionFourCC, 4) == 0) {
+                    if (outError) *outError = "Duplicate KTDC section '" + FourCCString(e.SectionFourCC) + "'";
+                    return false;
+                }
+            }
+            ranges.emplace_back(e.Offset64, e.Offset64 + e.Size64);
+        }
+        std::sort(ranges.begin(), ranges.end());
+        for (size_t i = 1; i < ranges.size(); ++i) {
+            if (ranges[i].first < ranges[i - 1].second) {
+                if (outError) *outError = "Overlapping KTDC section ranges";
+                return false;
+            }
+        }
+
+        m_Header = hdr;
+        m_Sections = std::move(entries);
+        m_Buffer = {};
+        m_Parsed = true;
+        m_HeaderOnly = true;
+        return true;
+    }
+
+    bool SectionedBinaryReader::HasSectionInBuffer(std::span<const uint8_t> bytes,
+                                                   const char fourCC[4],
+                                                   const char* expectedDomainFourCC) {
+        if (!fourCC) {
+            return false;
+        }
+        SectionedBinaryReader reader;
+        if (!reader.ParseHeaderAndTable(bytes, expectedDomainFourCC, nullptr)) {
+            return false;
+        }
+        return reader.FindSection(fourCC) != nullptr;
+    }
+
     bool SectionedBinaryReader::Parse(std::span<const uint8_t> bytes,
                                       const char* expectedDomainFourCC,
                                       std::string* outError) {
         m_Parsed = false;
+        m_HeaderOnly = false;
         m_Header = {};
         m_Sections.clear();
         m_Buffer = {};
@@ -221,6 +337,10 @@ namespace Kite {
             if (outError) *outError = "KTDC container not parsed";
             return false;
         }
+        if (m_HeaderOnly) {
+            if (outError) *outError = "KTDC payload bytes not loaded (header-only parse)";
+            return false;
+        }
         for (const auto& sec : m_Sections) {
             if ((sec.SectionFlags & KTDC_SECTION_MANDATORY) == 0) continue;
             const uint32_t calc = sec.Size64 == 0
@@ -239,6 +359,10 @@ namespace Kite {
     bool SectionedBinaryReader::ValidateAllSections(std::string* outError) const {
         if (!m_Parsed) {
             if (outError) *outError = "KTDC container not parsed";
+            return false;
+        }
+        if (m_HeaderOnly) {
+            if (outError) *outError = "KTDC payload bytes not loaded (header-only parse)";
             return false;
         }
         for (const auto& sec : m_Sections) {
@@ -281,6 +405,10 @@ namespace Kite {
 
         if (!m_Parsed) {
             if (outDiagnostic) *outDiagnostic = "KTDC container not parsed";
+            return SectionReadStatus::OutOfBounds;
+        }
+        if (m_HeaderOnly) {
+            if (outDiagnostic) *outDiagnostic = "KTDC payload bytes not loaded (header-only parse)";
             return SectionReadStatus::OutOfBounds;
         }
 

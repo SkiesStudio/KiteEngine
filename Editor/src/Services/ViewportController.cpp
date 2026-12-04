@@ -100,6 +100,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         authoredDDGI.has_value(),
         std::nullopt);
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
+    renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
     renderSettings.ShowPhysicsDebug = m_ShowPhysicsDebug;
     renderSettings.PhysicsDrawSettings = m_PhysicsDrawSettings;
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
@@ -429,6 +430,16 @@ void EditorLayer::RenderViewportHeaderBar() {
             ImGui::OpenPopup("ViewportDebugOverlayPopup");
         }
 
+        ImGui::SameLine();
+        const bool naniteOpen = ImGui::IsPopupOpen("NaniteVisualizePopup");
+        const bool naniteActive = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None);
+        if (Kite::EditorWidgets::HudIconButton("##HudNaniteVisBtn",
+                "Nanite " KITE_ICON_CHEVRON_DOWN,
+                naniteActive || naniteOpen,
+                "Select Nanite Virtual Geometry Diagnostic Visualization Mode", {}, ImVec2(66.0f, rowH))) {
+            ImGui::OpenPopup("NaniteVisualizePopup");
+        }
+
         ImGui::SameLine(0.0f, 4.0f);
         Kite::EditorWidgets::ToolbarSeparator(16.0f);
         ImGui::SameLine(0.0f, 4.0f);
@@ -516,6 +527,35 @@ void EditorLayer::RenderViewportHeaderBar() {
 
     RenderFXPopup();
     RenderDebugOverlayPopup();
+    RenderNaniteVisualizePopup();
+}
+
+void EditorLayer::RenderNaniteVisualizePopup() {
+    if (!ImGui::BeginPopup("NaniteVisualizePopup")) {
+        return;
+    }
+    ImGui::TextColored(Kite::EditorTheme::CompileCyan, KITE_ICON_CUBOID " Nanite Visualization");
+    ImGui::Separator();
+    for (uint32_t i = 0u; i < Kite::kNaniteVisualizeModeCount; ++i) {
+        const auto mode = static_cast<Kite::NaniteVisualizeMode>(i);
+        const bool selected = (m_NaniteVisualizeMode == mode);
+        if (ImGui::RadioButton(Kite::NaniteVisualizeModeName(mode), selected)) {
+            m_NaniteVisualizeMode = mode;
+        }
+    }
+    ImGui::Separator();
+    const auto diag = Kite::RenderService::Get().GetLastFrameDiagnostics();
+    const auto& nt = diag.NaniteTelemetry;
+    ImGui::Text("Route: %s (%s)",
+                nt.Active ? "VisibilityBuffer" : "Fallback",
+                nt.MeshShaderRouteActive ? "MeshShader" : "Indexed");
+    ImGui::Text("SW Raster: %s | VisDraws: %u | FwdFallback: %u",
+                nt.SWRasterActive ? (nt.SWUsesBufferFallback ? "Buffer64" : "R64_UINT") : "OFF",
+                nt.EligibleVisDrawCount, nt.FallbackForwardDrawCount);
+    ImGui::TextDisabled("PagePool: %.2f MB | VisBuffer: %.2f MB",
+                        static_cast<double>(nt.PagePoolUsedBytes) / (1024.0 * 1024.0),
+                        static_cast<double>(nt.VisBufferBytes) / (1024.0 * 1024.0));
+    ImGui::EndPopup();
 }
 
 void EditorLayer::RenderDebugOverlayPopup() {
@@ -749,6 +789,19 @@ void EditorLayer::RenderFXPopup() {
             static_cast<int>(Kite::RHI::RHIViewTargets::MaxHiZLevels) - 1);
     }
     fxTooltip("Inspect conservative min-depth Hi-Z mip level in the viewport (-1 disables debug view).");
+    {
+        static constexpr const char* kNaniteVisLabels[] = {
+            "None", "Triangles", "Clusters", "DAG Levels",
+            "HW vs SW Raster", "Overdraw Heatmap", "Page Streaming"
+        };
+        int naniteIdx = static_cast<int>(m_NaniteVisualizeMode);
+        if (ImGui::Combo("Nanite Debug View", &naniteIdx, kNaniteVisLabels,
+                         static_cast<int>(Kite::kNaniteVisualizeModeCount))) {
+            m_NaniteVisualizeMode = static_cast<Kite::NaniteVisualizeMode>(
+                std::clamp(naniteIdx, 0, static_cast<int>(Kite::kNaniteVisualizeModeCount) - 1));
+        }
+        fxTooltip("Visualize Nanite triangles, clusters, DAG levels, SW vs HW rasterizers, overdraw, or page streaming.");
+    }
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();
         fxChanged = true;
@@ -874,6 +927,10 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
         m_MSAASamples = (s == 2 || s == 4 || s == 8) ? s : 1;
     }
     if (state.HiZLevel.has_value()) m_HiZVisualizationLevel = *state.HiZLevel;
+    if (state.NaniteVisualizeMode.has_value()) {
+        const int clamped = std::clamp(*state.NaniteVisualizeMode, 0, static_cast<int>(Kite::kNaniteVisualizeModeCount) - 1);
+        m_NaniteVisualizeMode = static_cast<Kite::NaniteVisualizeMode>(clamped);
+    }
     if (state.PinRenderFXPopup.has_value()) m_PinRenderFXPopup = *state.PinRenderFXPopup;
     if (state.FogQuality.has_value()) m_FogQuality = std::clamp(*state.FogQuality, 0, 3);
     if (state.GTAOSliceCount.has_value()) m_GTAOSliceCount = std::clamp(*state.GTAOSliceCount, 2, 8);
@@ -1061,6 +1118,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseS
     pipSettings.EnableSSR = false;
     pipSettings.MSAASamples = 1u;
     pipSettings.ShowPhysicsDebug = false;
+    pipSettings.NaniteVisualize = Kite::NaniteVisualizeMode::None;
     camComp.ApplyPostProcessOverrides(pipSettings);
 
     Kite::ViewRequest req;

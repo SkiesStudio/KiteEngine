@@ -127,7 +127,8 @@ namespace Kite {
                     return false;
                 }
                 const bool colorOrStorageFormat = texture->Format == RHI::RHITextureFormat::RGBA8_UNORM ||
-                    texture->Format == RHI::RHITextureFormat::RGBA16_FLOAT;
+                    texture->Format == RHI::RHITextureFormat::RGBA16_FLOAT ||
+                    texture->Format == RHI::RHITextureFormat::R64_UINT;
                 const bool depthFormat = texture->Format == RHI::RHITextureFormat::D32_FLOAT ||
                     texture->Format == RHI::RHITextureFormat::D24_UNORM_S8_UINT;
                 if (colorOrStorageFormat) {
@@ -185,6 +186,35 @@ namespace Kite {
                 commands.TransitionBuffer(view.Buffer, Access::None, access);
             } else return false;
             return commands.IsRecording();
+        }
+
+        bool ResolveAliasPreviousAccess(const Graph::Plan& plan,
+                                        const Graph::AliasEvent& event,
+                                        RHI::RHIAccess& outPrevAccess,
+                                        std::string& outError) {
+            const auto lifeIt = std::find_if(plan.Lifetimes.begin(), plan.Lifetimes.end(),
+                [&](const auto& life) { return life.Id == event.Previous; });
+            if (lifeIt == plan.Lifetimes.end()) {
+                outError = "Transient alias previous lifetime metadata missing";
+                return false;
+            }
+            const auto& prevUses = plan.Passes[plan.PassOrder[lifeIt->LastPass]].Uses;
+            const auto finalUse = std::find_if(prevUses.begin(), prevUses.end(),
+                [&](const auto& use) { return use.Id == event.Previous; });
+            if (finalUse == prevUses.end()) {
+                outError = "Transient alias previous final use missing";
+                return false;
+            }
+            outPrevAccess = AccessForUse(*finalUse);
+            return true;
+        }
+
+        RHI::RHIAccess InferAliasNextAccess(const Graph::Plan& plan,
+                                            const Graph::AliasEvent& event) {
+            const auto& nextUses = plan.Passes[plan.PassOrder[event.AfterPass]].Uses;
+            const auto initial = std::find_if(nextUses.begin(), nextUses.end(),
+                [&](const auto& use) { return use.Id == event.Next; });
+            return (initial != nextUses.end()) ? AccessForUse(*initial) : RHI::RHIAccess::None;
         }
 
         struct CachedSlot {
@@ -587,6 +617,17 @@ namespace Kite {
         return frame->CachedAllocationSlot->Resources.GetTexture(frame->Slots[resource]);
     }
 
+    RHI::RHIBuffer* RenderTransientBorrowScope::GetBuffer(Graph::Resource resource) const {
+        auto& device = RHI::RHIDevice::Get();
+        const auto* frame = m_Pending ? m_Pending.get() : m_Published.get();
+        if (!device.IsOwnerThread() || !frame || frame->Epoch != device.GetEpoch() ||
+            !frame->CachedAllocationSlot || resource >= frame->Slots.size() ||
+            frame->Slots[resource] == UINT32_MAX) {
+            return nullptr;
+        }
+        return frame->CachedAllocationSlot->Resources.GetBuffer(frame->Slots[resource]);
+    }
+
     bool RenderTransientBorrowScope::EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
                                                             const std::vector<nri::Texture*>& textures,
                                                             const std::vector<RHI::RHIResourceLayout>& layouts) {
@@ -602,7 +643,12 @@ namespace Kite {
             const auto& event = frame.Plan.AliasEvents[eventIndex];
             const uint32_t nextSlot = frame.Slots[event.Next];
             const auto* nextView = resources.Get(nextSlot);
-            if (!nextView || !nextView->Texture) {
+            if (!nextView) {
+                m_Error = "Transient alias destination view missing";
+                return false;
+            }
+            if (!nextView->Texture) {
+                if (nextView->Buffer) continue;
                 m_Error = "Transient alias destination texture missing";
                 return false;
             }
@@ -615,30 +661,13 @@ namespace Kite {
             }
             if (matchIndex == SIZE_MAX) continue;
 
-            const auto lifeIt = std::find_if(frame.Plan.Lifetimes.begin(), frame.Plan.Lifetimes.end(),
-                [&](const auto& life) { return life.Id == event.Previous; });
-            if (lifeIt == frame.Plan.Lifetimes.end()) {
-                m_Error = "Transient alias previous lifetime metadata missing";
-                return false;
-            }
-            const auto& prevUses = frame.Plan.Passes[frame.Plan.PassOrder[lifeIt->LastPass]].Uses;
-            const auto finalUse = std::find_if(prevUses.begin(), prevUses.end(),
-                [&](const auto& use) { return use.Id == event.Previous; });
-            if (finalUse == prevUses.end()) {
-                m_Error = "Transient alias previous final use missing";
-                return false;
-            }
-            const auto prevAccess = AccessForUse(*finalUse);
+            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
+            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
             RHI::RHIAccess nextAccess = RHI::RHIAccess::None;
             if (matchIndex < layouts.size() && layouts[matchIndex] != RHI::RHIResourceLayout::Undefined) {
                 nextAccess = AccessForLayout(layouts[matchIndex]);
             }
-            if (nextAccess == RHI::RHIAccess::None) {
-                const auto& nextUses = frame.Plan.Passes[frame.Plan.PassOrder[event.AfterPass]].Uses;
-                const auto initial = std::find_if(nextUses.begin(), nextUses.end(),
-                    [&](const auto& use) { return use.Id == event.Next; });
-                if (initial != nextUses.end()) nextAccess = AccessForUse(*initial);
-            }
+            if (nextAccess == RHI::RHIAccess::None) nextAccess = InferAliasNextAccess(frame.Plan, event);
             if (nextAccess == RHI::RHIAccess::None) {
                 m_Error = "Transient alias initial access metadata missing";
                 return false;
@@ -649,6 +678,56 @@ namespace Kite {
                 : resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, prevAccess, nextAccess);
             if (!recorded) {
                 m_Error = "Transient borrow scope alias barrier failed";
+                return false;
+            }
+            frame.AliasEmitted[eventIndex] = true;
+        }
+        return true;
+    }
+
+    bool RenderTransientBorrowScope::EmitAliasesForBuffers(RHI::RHICommandBuffer& commands,
+                                                           const std::vector<nri::Buffer*>& buffers,
+                                                           const std::vector<RHI::RHIAccess>& accesses) {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanSubmit() || !m_Pending || m_Pending->Epoch != device.GetEpoch() || !m_Pending->CachedAllocationSlot) {
+            m_Error = "No active transient borrow scope for buffer alias barriers";
+            return false;
+        }
+        auto& frame = *m_Pending;
+        auto& resources = frame.CachedAllocationSlot->Resources;
+        for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
+            if (frame.AliasEmitted[eventIndex]) continue;
+            const auto& event = frame.Plan.AliasEvents[eventIndex];
+            const uint32_t nextSlot = frame.Slots[event.Next];
+            const auto* nextView = resources.Get(nextSlot);
+            if (!nextView) {
+                m_Error = "Transient alias destination buffer view missing";
+                return false;
+            }
+            if (!nextView->Buffer) {
+                if (nextView->Texture) continue;
+                m_Error = "Transient alias destination buffer missing";
+                return false;
+            }
+            size_t matchIndex = SIZE_MAX;
+            for (size_t k = 0; k < buffers.size(); ++k) {
+                if (buffers[k] == nextView->Buffer) {
+                    matchIndex = k;
+                    break;
+                }
+            }
+            if (matchIndex == SIZE_MAX) continue;
+
+            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
+            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
+            RHI::RHIAccess nextAccess = (matchIndex < accesses.size()) ? accesses[matchIndex] : RHI::RHIAccess::None;
+            if (nextAccess == RHI::RHIAccess::None) nextAccess = InferAliasNextAccess(frame.Plan, event);
+            if (nextAccess == RHI::RHIAccess::None) {
+                m_Error = "Transient alias initial buffer access metadata missing";
+                return false;
+            }
+            if (!resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, prevAccess, nextAccess)) {
+                m_Error = "Transient borrow scope buffer alias barrier failed";
                 return false;
             }
             frame.AliasEmitted[eventIndex] = true;

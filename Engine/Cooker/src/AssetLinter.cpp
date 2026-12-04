@@ -5,6 +5,8 @@
 #include <Kite/DecodedImage.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/NavigationGeometryAdapter.hpp>
 #include <Kite/Navigation/NavMeshSerializer.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
@@ -13,7 +15,10 @@
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
 #include <Kite/TextureDescriptor.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
 
 #include <glm/glm.hpp>
 
@@ -1334,6 +1339,462 @@ namespace Kite {
             }
         }
 
+        struct NaniteMeshGeometryStats {
+            uint32_t TotalTriangles = 0u;
+            uint32_t ValidTriangles = 0u;
+            uint32_t ZeroAreaTriangles = 0u;
+            uint32_t OutOfBoundsTriangles = 0u;
+            uint32_t NonFiniteTriangles = 0u;
+            uint32_t NonManifoldEdgeCount = 0u;
+            bool HasTrailingIndices = false;
+        };
+
+        NaniteMeshGeometryStats InspectStaticMeshForNanite(const KiteMeshSource& mesh) {
+            NaniteMeshGeometryStats stats{};
+            stats.HasTrailingIndices = (mesh.Indices.size() % 3u) != 0u;
+            stats.TotalTriangles = static_cast<uint32_t>(mesh.Indices.size() / 3u);
+            if (mesh.Vertices.empty() || stats.TotalTriangles == 0u) {
+                return stats;
+            }
+
+            std::unordered_map<uint64_t, uint32_t> edgeCounts;
+            edgeCounts.reserve(stats.TotalTriangles * 2u);
+
+            auto isFiniteVec3 = [](const glm::vec3& v) {
+                return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+            };
+            auto addUndirectedEdge = [&](uint32_t a, uint32_t b) {
+                const uint32_t lo = (a < b) ? a : b;
+                const uint32_t hi = (a < b) ? b : a;
+                const uint64_t key = (static_cast<uint64_t>(lo) << 32u) | static_cast<uint64_t>(hi);
+                ++edgeCounts[key];
+            };
+
+            for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3u) {
+                const uint32_t i0 = mesh.Indices[i];
+                const uint32_t i1 = mesh.Indices[i + 1];
+                const uint32_t i2 = mesh.Indices[i + 2];
+                if (i0 >= mesh.Vertices.size() || i1 >= mesh.Vertices.size() || i2 >= mesh.Vertices.size()) {
+                    ++stats.OutOfBoundsTriangles;
+                    continue;
+                }
+                if (i0 == i1 || i1 == i2 || i0 == i2) {
+                    ++stats.ZeroAreaTriangles;
+                    continue;
+                }
+                const glm::vec3& v0 = mesh.Vertices[i0];
+                const glm::vec3& v1 = mesh.Vertices[i1];
+                const glm::vec3& v2 = mesh.Vertices[i2];
+                if (!isFiniteVec3(v0) || !isFiniteVec3(v1) || !isFiniteVec3(v2)) {
+                    ++stats.NonFiniteTriangles;
+                    continue;
+                }
+                const float areaLen = glm::length(glm::cross(v1 - v0, v2 - v0));
+                if (!std::isfinite(areaLen) || areaLen <= 1e-8f) {
+                    ++stats.ZeroAreaTriangles;
+                    continue;
+                }
+                ++stats.ValidTriangles;
+                addUndirectedEdge(i0, i1);
+                addUndirectedEdge(i1, i2);
+                addUndirectedEdge(i2, i0);
+            }
+
+            for (const auto& [edgeKey, triCount] : edgeCounts) {
+                (void)edgeKey;
+                if (triCount > 2u) {
+                    ++stats.NonManifoldEdgeCount;
+                }
+            }
+            return stats;
+        }
+
+        std::string BuildG001FailureMessage(const std::string& relPath, const NaniteMeshGeometryStats& stats) {
+            std::ostringstream oss;
+            oss << "Static mesh '" << relPath << "' failed Nanite geometry validation (";
+            bool first = true;
+            auto appendClause = [&](const std::string& clause) {
+                if (!first) oss << ", ";
+                oss << clause;
+                first = false;
+            };
+            if (stats.TotalTriangles == 0u || stats.ValidTriangles == 0u) {
+                appendClause("no valid triangles");
+            }
+            if (stats.HasTrailingIndices) {
+                appendClause("trailing non-multiple-of-3 indices");
+            }
+            if (stats.NonManifoldEdgeCount > 0u) {
+                appendClause(std::to_string(stats.NonManifoldEdgeCount) + " non-manifold edges (>2 incident triangles)");
+            }
+            if (stats.ZeroAreaTriangles > 0u) {
+                appendClause(std::to_string(stats.ZeroAreaTriangles) + " zero-area/degenerate triangles");
+            }
+            if (stats.OutOfBoundsTriangles > 0u) {
+                appendClause(std::to_string(stats.OutOfBoundsTriangles) + " out-of-bounds triangles");
+            }
+            if (stats.NonFiniteTriangles > 0u) {
+                appendClause(std::to_string(stats.NonFiniteTriangles) + " triangles with NaN/Inf vertices");
+            }
+            oss << ")";
+            return oss.str();
+        }
+
+        void ValidateNaniteGeometryAndMaterials(const CookSnapshot& snapshot,
+                                                 const CookGraph& graph,
+                                                 const ProjectCookProfileConfig& profile,
+                                                 const std::string& resolvedProfileName,
+                                                 bool profileValid,
+                                                 const std::string& projRelName,
+                                                 const AssetLintOptions& options,
+                                                 std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            constexpr uint32_t kMinNanitePagePoolBudgetMB = 32u;
+            constexpr uint32_t kMaxNanitePagePoolBudgetMB = 4096u;
+            constexpr uint64_t kSlotBytes = kVirtualGeometryPhysicalSlotBytes;
+
+            if (profileValid &&
+                (profile.NanitePagePoolBudgetMB < kMinNanitePagePoolBudgetMB ||
+                 profile.NanitePagePoolBudgetMB > kMaxNanitePagePoolBudgetMB)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error,
+                    "G003",
+                    projRelName,
+                    "CookProfiles." + resolvedProfileName + ".NanitePagePoolBudgetMB",
+                    std::to_string(profile.NanitePagePoolBudgetMB),
+                    "Nanite FixedSlotPagePool budget (" + std::to_string(profile.NanitePagePoolBudgetMB) +
+                        " MB) in CookProfile '" + resolvedProfileName + "' must be in [" +
+                        std::to_string(kMinNanitePagePoolBudgetMB) + ".." +
+                        std::to_string(kMaxNanitePagePoolBudgetMB) + "] MB (128 KB physical slots)",
+                    { projRelName }
+                });
+            }
+
+            // Determine whether any material is exclusively referenced by ParticleEmitter / VFXComponent.
+            std::unordered_map<std::string, uint32_t> totalMaterialRefs;
+            std::unordered_map<std::string, uint32_t> particleMaterialRefs;
+            for (const auto& edge : graph.Edges) {
+                if (edge.Requirement == AssetEdgeRequirement::EditorOnly) continue;
+                if (edge.TargetKind != CookTargetKind::Material &&
+                    edge.TargetKind != CookTargetKind::MaterialGraph) {
+                    continue;
+                }
+                const std::string targetNorm = NormalizeLookupKey(edge.TargetPath);
+                if (targetNorm.empty()) continue;
+                ++totalMaterialRefs[targetNorm];
+
+                bool isParticleEdge = (edge.SourceFieldOrNode.find("VFXComponent") != std::string::npos);
+                if (!isParticleEdge) {
+                    const std::string srcNorm = NormalizeLookupKey(edge.SourcePath);
+                    if (const auto srcIt = snapshot.FileIndexByKey.find(srcNorm);
+                        srcIt != snapshot.FileIndexByKey.end() && srcIt->second < snapshot.Files.size()) {
+                        const CookSnapshotFile& srcFile = snapshot.Files[srcIt->second];
+                        const std::string srcExt = ToLowerAscii(PathToUtf8(PathFromUtf8(srcFile.RelativePath).extension()));
+                        if (srcExt == ".kiteasset" &&
+                            AssetDSL::PeekAssetKindFromFile(srcFile.AbsolutePath) == AssetKind::ParticleEmitter) {
+                            isParticleEdge = true;
+                        }
+                    }
+                }
+                if (isParticleEdge) {
+                    ++particleMaterialRefs[targetNorm];
+                }
+            }
+
+            uint64_t totalMandatoryRootSlotBytes = 0ull;
+            uint64_t totalEstimatedPagePoolBytes = 0ull;
+            uint32_t reachableStaticMeshCount = 0u;
+
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) {
+                    continue;
+                }
+                const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension()));
+                const std::vector<std::string> fallbackProv = { file.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                if (extLower == ".kitebin") {
+                    ++reachableStaticMeshCount;
+                    const std::vector<uint8_t> rawBytes = FileSystem::ReadBinaryFile(file.AbsolutePath);
+                    const bool hasRawCDAG = !rawBytes.empty() &&
+                        SectionedBinaryReader::HasSectionInBuffer(rawBytes, "CDAG", "MESH");
+
+                    KiteMeshSource mesh;
+                    KiteBinaryLoadDiagnostics binDiag;
+                    if (!AssetSerializer::LoadFromKiteBinary(file.AbsolutePath, mesh, &binDiag) || mesh.Vertices.empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "G001",
+                            file.RelativePath,
+                            "StaticMesh",
+                            file.RelativePath,
+                            "Failed decoding cooked static mesh binary '" + file.RelativePath + "'",
+                            prov
+                        });
+                        continue;
+                    }
+
+                    const NaniteMeshGeometryStats stats = InspectStaticMeshForNanite(mesh);
+                    if (stats.TotalTriangles == 0u || stats.ValidTriangles == 0u ||
+                        stats.HasTrailingIndices || stats.NonManifoldEdgeCount > 0u ||
+                        stats.ZeroAreaTriangles > 0u || stats.OutOfBoundsTriangles > 0u ||
+                        stats.NonFiniteTriangles > 0u) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "G001",
+                            file.RelativePath,
+                            "StaticMesh",
+                            file.RelativePath,
+                            BuildG001FailureMessage(file.RelativePath, stats),
+                            prov
+                        });
+                    }
+
+                    if (hasRawCDAG) {
+                        std::string dagErr;
+                        if (!binDiag.HasDerivedClusterDAG) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "G001",
+                                file.RelativePath,
+                                "CDAG",
+                                file.RelativePath,
+                                "KTDC CDAG section in '" + file.RelativePath + "' failed decode/validation: " +
+                                    binDiag.ClusterDAGFallbackReason,
+                                prov
+                            });
+                        } else if (!StaticClusterDAGBuilder::Validate(mesh.DerivedClusterDAG, &mesh, &dagErr)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "G001",
+                                file.RelativePath,
+                                "CDAG",
+                                file.RelativePath,
+                                "KTDC CDAG section in '" + file.RelativePath + "' is invalid: " + dagErr,
+                                prov
+                            });
+                        }
+                    }
+
+                    const bool hasValidCDAGv2 = binDiag.HasDerivedClusterDAG &&
+                        !binDiag.ClusterDAGFallbackToDiscreteLOD &&
+                        mesh.DerivedClusterDAG.SchemaVersion >= kStaticClusterDAGSchemaVersion;
+                    const bool hasValidVPAG = binDiag.HasDerivedVirtualGeometryPages &&
+                        !binDiag.VirtualGeometryFallbackToNonStreaming &&
+                        !mesh.DerivedVirtualGeometryPages.Empty();
+
+                    if (stats.ValidTriangles >= options.NaniteStreamingWarningTriangleThreshold &&
+                        (!hasValidCDAGv2 || !hasValidVPAG)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "G002",
+                            file.RelativePath,
+                            "VirtualGeometry",
+                            std::to_string(stats.ValidTriangles) + " tris",
+                            "Oversized static mesh '" + file.RelativePath + "' (" + std::to_string(stats.ValidTriangles) +
+                                " triangles >= threshold " + std::to_string(options.NaniteStreamingWarningTriangleThreshold) +
+                                ") lacks valid ClusterDAG v2 / VPAG streaming pages",
+                            prov
+                        });
+                    }
+
+                    if (hasValidVPAG) {
+                        totalMandatoryRootSlotBytes += static_cast<uint64_t>(mesh.DerivedVirtualGeometryPages.RootPageCount) * kSlotBytes;
+                        totalEstimatedPagePoolBytes += static_cast<uint64_t>(mesh.DerivedVirtualGeometryPages.PageCount()) * kSlotBytes;
+                    } else if (stats.ValidTriangles > 0u) {
+                        totalMandatoryRootSlotBytes += kSlotBytes;
+                        const uint64_t estPages = 1ull +
+                            (static_cast<uint64_t>(stats.ValidTriangles) * 24ull + kVirtualGeometryDefaultTargetPageBytes - 1ull) /
+                            kVirtualGeometryDefaultTargetPageBytes;
+                        totalEstimatedPagePoolBytes += estPages * kSlotBytes;
+                    }
+                    continue;
+                }
+
+                if (extLower == ".kite" || extLower == ".kitemesh") {
+                    ++reachableStaticMeshCount;
+                    KiteMeshSource singleMesh;
+                    uint64_t totalValidTris = 0ull;
+                    bool loadedAny = false;
+                    if (AssetSerializer::LoadFromKiteText(file.AbsolutePath, singleMesh) && !singleMesh.Vertices.empty()) {
+                        loadedAny = true;
+                        const NaniteMeshGeometryStats stats = InspectStaticMeshForNanite(singleMesh);
+                        if (stats.TotalTriangles == 0u || stats.ValidTriangles == 0u ||
+                            stats.HasTrailingIndices || stats.NonManifoldEdgeCount > 0u ||
+                            stats.ZeroAreaTriangles > 0u || stats.OutOfBoundsTriangles > 0u ||
+                            stats.NonFiniteTriangles > 0u) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "G001",
+                                file.RelativePath,
+                                "StaticMesh",
+                                file.RelativePath,
+                                BuildG001FailureMessage(file.RelativePath, stats),
+                                prov
+                            });
+                        }
+                        totalValidTris = stats.ValidTriangles;
+                    } else {
+                        const auto pkg = AssetSerializer::LoadPackage(file.AbsolutePath);
+                        if (pkg.Success && !pkg.Parts.empty()) {
+                            loadedAny = true;
+                            for (const auto& part : pkg.Parts) {
+                                const NaniteMeshGeometryStats stats = InspectStaticMeshForNanite(part.LoadedMesh.SourceData);
+                                if (stats.TotalTriangles == 0u || stats.ValidTriangles == 0u ||
+                                    stats.HasTrailingIndices || stats.NonManifoldEdgeCount > 0u ||
+                                    stats.ZeroAreaTriangles > 0u || stats.OutOfBoundsTriangles > 0u ||
+                                    stats.NonFiniteTriangles > 0u) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "G001",
+                                        file.RelativePath,
+                                        part.Name.empty() ? "StaticMesh" : ("Part:" + part.Name),
+                                        file.RelativePath,
+                                        BuildG001FailureMessage(file.RelativePath, stats),
+                                        prov
+                                    });
+                                }
+                                totalValidTris += stats.ValidTriangles;
+                            }
+                        }
+                    }
+
+                    if (!loadedAny) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "G001",
+                            file.RelativePath,
+                            "StaticMesh",
+                            file.RelativePath,
+                            "Failed loading static mesh source '" + file.RelativePath + "' for Nanite validation",
+                            prov
+                        });
+                        continue;
+                    }
+
+                    if (profileValid &&
+                        totalValidTris >= options.NaniteStreamingWarningTriangleThreshold &&
+                        (!profile.GenerateVirtualGeometryPages || !profile.GenerateMeshlets)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "G002",
+                            file.RelativePath,
+                            "CookProfiles." + resolvedProfileName + ".GenerateVirtualGeometryPages",
+                            std::to_string(totalValidTris) + " tris",
+                            "Oversized static mesh '" + file.RelativePath + "' (" + std::to_string(totalValidTris) +
+                                " triangles >= threshold " + std::to_string(options.NaniteStreamingWarningTriangleThreshold) +
+                                ") will cook without Nanite VPAG streaming pages under profile '" + resolvedProfileName + "'",
+                            prov
+                        });
+                    }
+
+                    if (totalValidTris > 0u &&
+                        (!profileValid || (profile.GenerateVirtualGeometryPages && profile.GenerateMeshlets))) {
+                        totalMandatoryRootSlotBytes += kSlotBytes;
+                        const uint64_t estPages = 1ull +
+                            (totalValidTris * 24ull + kVirtualGeometryDefaultTargetPageBytes - 1ull) /
+                            kVirtualGeometryDefaultTargetPageBytes;
+                        totalEstimatedPagePoolBytes += estPages * kSlotBytes;
+                    }
+                    continue;
+                }
+
+                if (extLower == ".kiteasset" &&
+                    AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) == AssetKind::Material) {
+                    const auto totIt = totalMaterialRefs.find(normKey);
+                    const auto ptIt = particleMaterialRefs.find(normKey);
+                    if (totIt != totalMaterialRefs.end() && ptIt != particleMaterialRefs.end() &&
+                        totIt->second > 0u && totIt->second == ptIt->second) {
+                        continue;
+                    }
+
+                    const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                    AssetDocument assetDoc;
+                    std::string parseErr;
+                    if (!AssetDSL::ParseSource(text, assetDoc, &parseErr) || !assetDoc.Root ||
+                        ToLowerAscii(assetDoc.Root->GetString("type", "")) != "graph") {
+                        continue;
+                    }
+
+                    MaterialGraphDocument graphDoc;
+                    MaterialGraphDiagnostic mgErr;
+                    if (!MaterialGraph::Parse(text, graphDoc, &mgErr)) {
+                        continue;
+                    }
+
+                    MaterialGraphBindlessEligibility computeElig{};
+                    MaterialGraphHLSL::EvaluateBindlessComputeEligibility(graphDoc, computeElig, &mgErr);
+                    if (!mgErr.Code.empty()) {
+                        continue;
+                    }
+
+                    if (!computeElig.Eligible) {
+                        std::string reason = computeElig.Reason;
+                        if (graphDoc.SurfaceType == "Transparent") {
+                            MaterialGraphBindlessEligibility bindlessElig{};
+                            MaterialGraphHLSL::EvaluateBindlessEligibility(graphDoc, bindlessElig, &mgErr);
+                            if (!mgErr.Code.empty()) {
+                                continue;
+                            }
+                            if (bindlessElig.Eligible) {
+                                // Intentionally Transparent surface uses ForwardTransparency cleanly.
+                                continue;
+                            }
+                            reason = bindlessElig.Reason;
+                        }
+
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "G004",
+                            file.RelativePath,
+                            "MaterialGraph",
+                            "VisBufferForwardFallback",
+                            "MaterialGraph '" + file.RelativePath +
+                                "' is ineligible for VisBuffer compute resolve and will fall back to Forward pass (" +
+                                reason + ")",
+                            prov
+                        });
+                    }
+                }
+            }
+
+            if (profileValid &&
+                profile.NanitePagePoolBudgetMB >= kMinNanitePagePoolBudgetMB &&
+                profile.NanitePagePoolBudgetMB <= kMaxNanitePagePoolBudgetMB &&
+                reachableStaticMeshCount > 0u) {
+                const uint64_t budgetBytes = static_cast<uint64_t>(profile.NanitePagePoolBudgetMB) * 1024ull * 1024ull;
+                if (totalMandatoryRootSlotBytes > budgetBytes) {
+                    const uint64_t rootMB = (totalMandatoryRootSlotBytes + (1024ull * 1024ull) - 1ull) / (1024ull * 1024ull);
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G003",
+                        projRelName,
+                        "CookProfiles." + resolvedProfileName + ".NanitePagePoolBudgetMB",
+                        std::to_string(profile.NanitePagePoolBudgetMB),
+                        "Nanite FixedSlotPagePool budget (" + std::to_string(profile.NanitePagePoolBudgetMB) +
+                            " MB) cannot hold always-resident Root Pages (~" + std::to_string(rootMB) +
+                            " MB across " + std::to_string(reachableStaticMeshCount) + " static meshes)",
+                        { projRelName }
+                    });
+                } else if (totalEstimatedPagePoolBytes > budgetBytes) {
+                    const uint64_t estMB = (totalEstimatedPagePoolBytes + (1024ull * 1024ull) - 1ull) / (1024ull * 1024ull);
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "G003",
+                        projRelName,
+                        "CookProfiles." + resolvedProfileName + ".NanitePagePoolBudgetMB",
+                        std::to_string(profile.NanitePagePoolBudgetMB),
+                        "Nanite FixedSlotPagePool budget (" + std::to_string(profile.NanitePagePoolBudgetMB) +
+                            " MB) is under-provisioned for full static geometry working set (~" + std::to_string(estMB) +
+                            " MB across " + std::to_string(reachableStaticMeshCount) + " static meshes); streaming thrashing may occur",
+                        { projRelName }
+                    });
+                }
+            }
+        }
+
     } // namespace
 
     bool AssetLinter::ResolveProfile(const ProjectConfig& config,
@@ -1662,6 +2123,11 @@ namespace Kite {
         ValidatePhysicsAssets(snapshot, graph, report.Diagnostics);
         const bool isShippingProfile = (ToLowerAscii(report.ProfileName) == "shipping");
         ValidateNavigationAssets(snapshot, graph, isShippingProfile, report.Diagnostics);
+
+        if (options.ValidateNaniteGeometry) {
+            ValidateNaniteGeometryAndMaterials(
+                snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, options, report.Diagnostics);
+        }
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

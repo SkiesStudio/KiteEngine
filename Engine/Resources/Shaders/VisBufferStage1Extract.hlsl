@@ -6,21 +6,11 @@
 // =============================================================================
 
 #include "GPUInstanceCommon.hlsli"
+#include "ClusterDAGCommon.hlsli"
 
 cbuffer Stage1ExtractConstants : register(b0, space0) {
     float4x4 u_ViewProjection;
     uint4    u_DimsAndCount; // x = Width, y = Height, z = DrawRecordCount, w = Reserved
-};
-
-struct VisDrawRecord {
-    uint InstanceIndex;
-    uint ClusterIndex;
-    uint BaseIndex;
-    int  BaseVertex;
-    uint MaterialIndex;
-    uint MaterialFlags;
-    uint PartitionID;
-    uint GeometryGeneration;
 };
 
 Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
@@ -105,11 +95,38 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
 
-    uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
-    uint3 triIdx = g_GeometryArena.Load3(iByte0);
-    ArenaVertex v0 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.x));
-    ArenaVertex v1 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.y));
-    ArenaVertex v2 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.z));
+    ArenaVertex v0;
+    ArenaVertex v1;
+    ArenaVertex v2;
+    if ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u &&
+        rec.ClusterIndex != KITE_CDAG_INVALID_INDEX) {
+        KiteQuantizedClusterPayloadHeader qPayload =
+            KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, rec.BaseIndex);
+        if (qPayload.Magic == KITE_CDGQ_MAGIC &&
+            qPayload.Version == KITE_CDGQ_VERSION &&
+            rec.ClusterIndex < qPayload.NodeCount) {
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_GeometryArena, rec.BaseIndex, qPayload.HeadersByteOffset, rec.ClusterIndex);
+            uint safeTri = min(visPrimID, max(qCluster.TriangleCount, 1u) - 1u);
+            uint3 lIdx = KiteLoadClusterLocalTriangleIndices(g_GeometryArena, rec.BaseIndex, qCluster, safeTri);
+            KiteDecodedClusterVertex qv0 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.x);
+            KiteDecodedClusterVertex qv1 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.y);
+            KiteDecodedClusterVertex qv2 = KiteDecodeQuantizedClusterVertex(g_GeometryArena, rec.BaseIndex, qCluster, lIdx.z);
+            v0.Position = qv0.Position; v0.Normal = qv0.Normal;
+            v1.Position = qv1.Position; v1.Normal = qv1.Normal;
+            v2.Position = qv2.Position; v2.Normal = qv2.Normal;
+        } else {
+            v0 = LoadStage1ArenaVertex(rec.BaseVertex);
+            v1 = v0;
+            v2 = v0;
+        }
+    } else {
+        uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
+        uint3 triIdx = g_GeometryArena.Load3(iByte0);
+        v0 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.x));
+        v1 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.y));
+        v2 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.z));
+    }
 
     float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
     float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);

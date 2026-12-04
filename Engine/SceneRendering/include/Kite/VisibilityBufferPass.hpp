@@ -239,24 +239,24 @@ namespace Kite {
                                                     CullMode cullMode,
                                                     bool reverseWinding);
 
-        bool DeclareRasterPass(RenderGraph& graph,
-                               std::string_view passName,
-                               const RHI::RHITexture& visBuffer,
-                               const RHI::RHITexture& sceneDepth,
-                               const RHI::RHIBuffer& geometryArena,
-                               const RHI::RHIBuffer& instancesBuffer,
-                               bool clearTargets = true) const;
+        KITE_API bool DeclareRasterPass(RenderGraph& graph,
+                                        std::string_view passName,
+                                        const RHI::RHITexture& visBuffer,
+                                        const RHI::RHITexture& sceneDepth,
+                                        const RHI::RHIBuffer& geometryArena,
+                                        const RHI::RHIBuffer& instancesBuffer,
+                                        bool clearTargets = true) const;
 
-        bool DeclareRasterReads(RenderGraph& graph,
-                                std::string_view passName,
-                                const RHI::RHIBuffer& geometryArena,
-                                const RHI::RHIBuffer& instancesBuffer) const;
+        KITE_API bool DeclareRasterReads(RenderGraph& graph,
+                                         std::string_view passName,
+                                         const RHI::RHIBuffer& geometryArena,
+                                         const RHI::RHIBuffer& instancesBuffer) const;
 
-        bool RecordRasterDraws(RHI::RHICommandBuffer& commands,
-                               nri::Format depthFormat,
-                               std::span<const VisRasterDrawItem> draws,
-                               uint32_t viewportWidth,
-                               uint32_t viewportHeight);
+        KITE_API bool RecordRasterDraws(RHI::RHICommandBuffer& commands,
+                                        nri::Format depthFormat,
+                                        std::span<const VisRasterDrawItem> draws,
+                                        uint32_t viewportWidth,
+                                        uint32_t viewportHeight);
 
         bool DeclareIndirectRasterPass(RenderGraph& graph,
                                        std::string_view passName,
@@ -427,11 +427,11 @@ namespace Kite {
                                               std::string_view passName) const;
 
         bool IsStage1ExtractAvailable() const { return m_Stage1ExtractPSO != nullptr && m_Stage1ExtractLayout.IsValid(); }
-        bool DeclareStage1ExtractReads(RenderGraph& graph,
-                                       std::string_view passName,
-                                       const VisStage1ExtractDispatchInputs& inputs) const;
-        bool RecordStage1Extract(RHI::RHICommandBuffer& commands,
-                                 const VisStage1ExtractDispatchInputs& inputs);
+        KITE_API bool DeclareStage1ExtractReads(RenderGraph& graph,
+                                                std::string_view passName,
+                                                const VisStage1ExtractDispatchInputs& inputs) const;
+        KITE_API bool RecordStage1Extract(RHI::RHICommandBuffer& commands,
+                                          const VisStage1ExtractDispatchInputs& inputs);
 
         bool PrepareBinnedResolve(const VisResolveDispatchInputs& inputs,
                                   uint32_t specializedBinCap = kVisBinDefaultTileCapacity,

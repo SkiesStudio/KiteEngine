@@ -42,12 +42,16 @@ add_library(KiteSceneRendering OBJECT
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
     src/UnifiedGeometryArena.cpp
+    src/FixedSlotPagePool.cpp
+    src/VirtualGeometryStreamer.cpp
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
     src/GPUClusterCuller.cpp
     src/GPUClusterDAGSelector.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
+    src/VisBufferSWRasterizer.cpp
+    src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/DecalBufferPass.cpp
     src/VFXMaterialBinding.cpp

@@ -285,6 +285,8 @@ namespace Kite {
                 { "BVHTraverseLevel.hlsl", {
                     { "CSClear", S::Compute },
                     { "CSSeedRootQueue", S::Compute },
+                    { "CSPreparePhase2", S::Compute },
+                    { "CSSeedPhase2Queue", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },
                     { "CSPrepareIndirectArgs", S::Compute },
                     { "CSBVHTraverseLevel", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },
                     { "CSFinalizeMeshTaskArg", S::Compute }
@@ -313,6 +315,18 @@ namespace Kite {
                 { "CSClearVisBuffer64.hlsl", {
                     { "CSClearVisBuffer64", S::Compute, {}, "6_6", true },
                     { "CSClearVisBuffer64", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+                } },
+                { "VisBufferSWRaster.hlsl", {
+                    { "CSClearSWRasterStats", S::Compute, {}, "6_6", true },
+                    { "CSClearSWRasterStats", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
+                    { "CSVisBufferSWRaster", S::Compute, {}, "6_6", true },
+                    { "CSVisBufferSWRaster", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+                } },
+                { "VisBufferDepthExport.hlsl", {
+                    { "VSMain", S::Vertex, {}, "6_6", true },
+                    { "PSMain", S::Fragment, {}, "6_6", true },
+                    { "VSMain", S::Vertex, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
+                    { "PSMain", S::Fragment, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
                 } }
             };
         }

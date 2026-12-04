@@ -45,6 +45,13 @@ namespace Kite {
         // Read entire binary file into byte buffer
         KITE_API static std::vector<uint8_t> ReadBinaryFile(const std::filesystem::path& filepath);
 
+        // O(1) random-access byte-range read from mounted store-only KTPK v2 entry or loose disk file (thread-safe).
+        KITE_API static bool ReadFileRange(const std::filesystem::path& filepath,
+                                           uint64_t offset,
+                                           uint64_t byteCount,
+                                           std::vector<uint8_t>& outBytes,
+                                           std::string* outError = nullptr);
+
         // Write string content to text file (atomically replaces target, preserving prior file on failure)
         KITE_API static bool WriteTextFile(const std::filesystem::path& filepath, const std::string& content);
 

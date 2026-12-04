@@ -6,8 +6,11 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/GPUClusterCuller.hpp>
 #include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/NaniteVisualizePass.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
@@ -34,6 +37,12 @@ namespace Kite::Passes {
         RHI::RHITexture ReceiverMotionValidity;
         std::array<RHI::RHITexture, 2> Correspondence;
         std::array<RHI::RHITexture, 4> FallbackGBuffer;
+        RHI::RHITexture FallbackVisBuffer64Image;
+        RHI::RHIBuffer  FallbackVisBuffer64Buffer;
+        uint32_t FallbackVis64Width = 0u;
+        uint32_t FallbackVis64Height = 0u;
+        uint64_t FallbackVis64Epoch = 0ull;
+        bool     FallbackVis64UseBuffer = false;
         ConservativeHiZPyramid OcclusionHiZ;
         uint64_t HiZTargetGeneration = 1ull;
         uint32_t Width = 0u;
@@ -110,6 +119,15 @@ namespace Kite::Passes {
         const RHI::RHITexture* DecalCorrespondenceHashTex = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
         glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };
+        bool EnableSWRasterAndDepthExport = false;
+        bool VisBuffer64UsesBufferFallback = false;
+        RenderGraph::Resource VisBuffer64ImageRes = UINT32_MAX;
+        const RHI::RHITexture* VisBuffer64ImageTex = nullptr;
+        const RHI::RHIBuffer*  VisBuffer64Buffer = nullptr;
+        NaniteVisualizeMode VisualizeMode = NaniteVisualizeMode::None;
+        RenderGraph::Resource VisualizeTargetRes = UINT32_MAX;
+        nri::Descriptor* VisualizeTargetRTV = nullptr;
+        nri::Format VisualizeTargetFormat = nri::Format::RGBA8_UNORM;
     };
 
     /**
@@ -193,6 +211,34 @@ namespace Kite::Passes {
         public:
             explicit Phase2RasterStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
             const char* GetName() const override { return "VisBufferPhase2Raster"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class SWRasterStagePass final : public IRenderPass {
+        public:
+            explicit SWRasterStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferSWRaster"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class DepthExportStagePass final : public IRenderPass {
+        public:
+            explicit DepthExportStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferDepthExport"; }
             RenderPassResult Configure(const RenderPassContext& context) override;
             void Declare(RenderGraph& graph) override;
             RenderPassResult Prepare(const RenderPassContext& context) override;
@@ -287,6 +333,21 @@ namespace Kite::Passes {
             PassRecorder m_Recorder;
         };
 
+        class NaniteVisualizeStagePass final : public IRenderPass {
+        public:
+            explicit NaniteVisualizeStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "NaniteVisualize"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+            NaniteVisualizeDispatchInputs m_PreparedInputs{};
+        };
+
         VisibilityBufferScenePass();
         ~VisibilityBufferScenePass();
 
@@ -299,6 +360,7 @@ namespace Kite::Passes {
 
         ViewVisibilityResources* EnsureViewResources(uint64_t viewKey, uint32_t width, uint32_t height, uint64_t deviceEpoch);
         bool EnsureFallbackGBuffer(ViewVisibilityResources& viewRes);
+        bool EnsureFallbackVisBuffer64(ViewVisibilityResources& viewRes);
         void ResetViewHistory(uint64_t viewKey);
         void RetireView(uint64_t viewKey);
         void SetFrameInputs(const VisibilityBufferSceneBinding& binding);
@@ -310,13 +372,19 @@ namespace Kite::Passes {
         HiZMaxStagePass& HiZMaxStage() { return m_HiZMaxStage; }
         Phase2RetestStagePass& Phase2RetestStage() { return m_Phase2RetestStage; }
         Phase2RasterStagePass& Phase2RasterStage() { return m_Phase2RasterStage; }
+        SWRasterStagePass& SWRasterStage() { return m_SWRasterStage; }
+        DepthExportStagePass& DepthExportStage() { return m_DepthExportStage; }
         Stage1ExtractStagePass& Stage1ExtractStage() { return m_Stage1ExtractStage; }
         BinClassifyStagePass& BinClassifyStage() { return m_BinClassifyStage; }
         ResolveStagePass& ResolveStage() { return m_ResolveStage; }
         MaterialEvaluateStagePass& MaterialEvaluateStage() { return m_MaterialEvaluateStage; }
         DeferredLightingStagePass& DeferredLightingStage() { return m_DeferredLightingStage; }
         CompositeStagePass& CompositeStage() { return m_CompositeStage; }
+        NaniteVisualizeStagePass& NaniteVisualizeStage() { return m_NaniteVisualizeStage; }
         bool IsTwoStageResolveAvailable() const { return m_Pass.IsTwoStageResolveAvailable(); }
+        bool IsSWRasterAvailable() const { return m_SWRasterAvailable && m_SWRasterizer.IsValid() && m_SWRasterizer.HasDepthExportPipelines(); }
+        bool UsesSWBufferFallback() const { return m_SWRasterizer.UsesBufferFallbackByDefault(); }
+        bool IsNaniteVisualizeAvailable() const { return m_NaniteVisualizeAvailable && m_NaniteVisualizePass.IsValid(); }
 
         void StampCompletion(RHI::RHICompletionToken token);
 
@@ -324,8 +392,11 @@ namespace Kite::Passes {
         void SetLastStats(const ReceiverSurfaceStats& stats) { m_LastStats = stats; }
         bool WasLastBinnedResolveUsed() const { return m_LastUsedBinnedResolve; }
         bool WasLastTwoPhaseHiZUsed() const { return m_LastUsedTwoPhaseHiZ; }
+        bool WasLastSWRasterActive() const { return m_LastSWRasterActive; }
+        bool WasLastMeshShaderUsed() const { return m_LastUsedMeshShader; }
         uint32_t GetLastDAGCandidateCount() const { return m_LastDAGInputCount; }
         uint32_t GetLastActiveCullMask() const { return m_LastActiveCullMask; }
+        uint32_t GetLastActiveWPOCount() const { return m_LastActiveWPOCount; }
         size_t GetCachedMaterialCount() const { return m_ActiveCachedMaterials; }
         size_t GetCachedTextureCount() const { return m_TextureCache.size(); }
         const VisibilityBufferPass& GetPass() const { return m_Pass; }
@@ -380,6 +451,9 @@ namespace Kite::Passes {
         void PruneBindlessCaches(RHI::RHIBindlessRegistry& reg, uint32_t reserveSlots);
 
         VisibilityBufferPass m_Pass;
+        VisBufferSWRasterizer m_SWRasterizer;
+        NaniteVisualizePass m_NaniteVisualizePass;
+        RHI::RHIBuffer m_SWRasterDummyBuffer;
         GPUClusterDAGSelector m_DAGSelector;
         std::array<GPUClusterCuller, 6> m_Cullers;
         std::array<GPUClusterCuller, kMaxActiveWPOPassSlots> m_WPOCullers;
@@ -400,11 +474,17 @@ namespace Kite::Passes {
         bool m_FramePrepared = false;
         bool m_HasEligibleDraws = false;
         bool m_UseMeshShaderForFrame = false;
+        bool m_SWRasterAvailable = false;
+        bool m_SWRasterActiveForFrame = false;
+        bool m_NaniteVisualizeAvailable = false;
         bool m_BinnedResolveActive = false;
         bool m_LastUsedBinnedResolve = false;
         bool m_LastUsedTwoPhaseHiZ = false;
+        bool m_LastSWRasterActive = false;
+        bool m_LastUsedMeshShader = false;
         uint32_t m_LastDAGInputCount = 0u;
         uint32_t m_LastActiveCullMask = 0u;
+        uint32_t m_LastActiveWPOCount = 0u;
         uint32_t m_DeclaredCullMask = 0u;
         uint32_t m_ActiveCullMask = 0u;
         uint32_t m_DeclaredWPOMask = 0u;
@@ -438,12 +518,15 @@ namespace Kite::Passes {
         HiZMaxStagePass m_HiZMaxStage;
         Phase2RetestStagePass m_Phase2RetestStage;
         Phase2RasterStagePass m_Phase2RasterStage;
+        SWRasterStagePass m_SWRasterStage;
+        DepthExportStagePass m_DepthExportStage;
         Stage1ExtractStagePass m_Stage1ExtractStage;
         BinClassifyStagePass m_BinClassifyStage;
         ResolveStagePass m_ResolveStage;
         MaterialEvaluateStagePass m_MaterialEvaluateStage;
         DeferredLightingStagePass m_DeferredLightingStage;
         CompositeStagePass m_CompositeStage;
+        NaniteVisualizeStagePass m_NaniteVisualizeStage;
     };
 
 } // namespace Kite::Passes

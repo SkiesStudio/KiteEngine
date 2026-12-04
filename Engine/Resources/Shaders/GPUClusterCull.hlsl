@@ -34,6 +34,7 @@ struct GPUClusterCullViewDesc {
 #define KITE_CLUSTER_CULL_ENABLE_HIZ         4u
 #define KITE_CLUSTER_CULL_ZERO_UNUSED_FIXED  8u
 #define KITE_CLUSTER_CULL_DAG_SELECTED_MODE  16u
+#define KITE_CLUSTER_CULL_SKIP_SW_RASTER     32u
 
 #if defined(__spirv__)
 struct ClusterCullPushConstants_t {
@@ -331,7 +332,9 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         float3 bMax = inst.LocalBoundsMaxAndPad.xyz;
 
         if (dagMode) {
-            if (dagSC.IndexCount == 0u) {
+            if (dagSC.IndexCount == 0u ||
+                ((modeFlags & KITE_CLUSTER_CULL_SKIP_SW_RASTER) != 0u &&
+                 (dagSC.Flags & KITE_SELECTED_CLUSTER_SW_RASTER) != 0u)) {
                 passFilter = false;
             } else if (dagSC.ClusterIndex != KITE_CDAG_INVALID_INDEX &&
                        (flags & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {

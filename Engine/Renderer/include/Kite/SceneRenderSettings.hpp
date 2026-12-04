@@ -29,6 +29,31 @@ namespace Kite {
         VisibilityMeshShader = 4
     };
 
+    enum class NaniteVisualizeMode : uint8_t {
+        None               = 0,
+        Triangles          = 1,
+        Clusters           = 2,
+        DAGLevels          = 3,
+        HWRasterVsSWRaster = 4,
+        OverdrawHeatmap    = 5,
+        PageStreaming      = 6
+    };
+
+    inline constexpr uint32_t kNaniteVisualizeModeCount = 7u;
+
+    inline const char* NaniteVisualizeModeName(NaniteVisualizeMode mode) {
+        switch (mode) {
+            case NaniteVisualizeMode::None:               return "None";
+            case NaniteVisualizeMode::Triangles:          return "Triangles";
+            case NaniteVisualizeMode::Clusters:           return "Clusters";
+            case NaniteVisualizeMode::DAGLevels:          return "DAG Levels";
+            case NaniteVisualizeMode::HWRasterVsSWRaster: return "HW vs SW Raster";
+            case NaniteVisualizeMode::OverdrawHeatmap:    return "Overdraw Heatmap";
+            case NaniteVisualizeMode::PageStreaming:      return "Page Streaming";
+            default:                                      return "None";
+        }
+    }
+
     struct SceneRenderSettings {
         bool EnableShadows = true;
         uint32_t LocalShadowResolution = 512; // One tile; bounded 4x4 atlas.
@@ -135,6 +160,10 @@ namespace Kite {
         bool EnableDecals = true;
         uint32_t MaxDecalsPerView = 256u;
         ReflectionProbeStorageMode ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
+
+        // M26 Nanite Virtual Geometry
+        float NaniteSWThresholdPx = 4.0f;
+        NaniteVisualizeMode NaniteVisualize = NaniteVisualizeMode::None;
     };
 
 }

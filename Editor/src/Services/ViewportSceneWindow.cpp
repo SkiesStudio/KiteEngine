@@ -49,7 +49,8 @@ void EditorLayer::RenderSceneViewportWindow() {
                                  pointInHudRect(m_ViewportHudRightRect) ||
                                  pointInHudRect(m_ViewportHudPilotRect) ||
                                  pointInHudRect(m_CameraPiPRect) ||
-                                 ImGui::IsPopupOpen("RenderFXPopup");
+                                 ImGui::IsPopupOpen("RenderFXPopup") ||
+                                 ImGui::IsPopupOpen("NaniteVisualizePopup");
 
     m_ViewportFocused = ImGui::IsWindowFocused();
     m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
@@ -920,6 +921,27 @@ void EditorLayer::RenderSceneViewportWindow() {
 
     // Collapsible Camera PiP Preview Inset
     RenderCameraPiPOverlay(viewportMin, viewportMax);
+
+    if (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None &&
+        (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f) {
+        ImGui::PushClipRect(viewportMin, viewportMax, true);
+        ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + 12.0f, viewportMin.y + 12.0f));
+        ImDrawListSplitter naniteBadgeSplitter;
+        Kite::EditorWidgets::BeginFloatingHudPill(naniteBadgeSplitter, ImVec2(6.0f, 3.0f));
+        {
+            ImGui::BeginGroup();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(Kite::EditorTheme::CompileCyan, "Nanite: %s",
+                               Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode));
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ImGui::SmallButton("Off##ClearNaniteVis")) {
+                m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
+            }
+            ImGui::EndGroup();
+        }
+        Kite::EditorWidgets::EndFloatingHudPill(naniteBadgeSplitter, ImVec2(6.0f, 3.0f), 6.0f);
+        ImGui::PopClipRect();
+    }
 
     ImGui::End();
     ImGui::PopStyleVar();

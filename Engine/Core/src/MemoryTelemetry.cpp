@@ -100,6 +100,7 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::RHI_MemoryBlocks, "RHI_MemoryBlocks", MemoryDomainKind::PhysicalBacking);
 
                 AddBuiltin(MemoryDomain::UnifiedGeometryArena, "UnifiedGeometryArena", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::NaniteFixedSlotPagePool, "NaniteFixedSlotPagePool", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);
             }

@@ -595,6 +595,12 @@ namespace Kite {
             m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
             m_GeometryArena && m_GeometryArena->IsValid();
         std::array<RHITexture*, 4> visGBufferTex{};
+        const bool wantVisBufferSW = wantVisBufferGBuffer &&
+            m_VisibilityBufferScenePass->IsSWRasterAvailable() &&
+            settings.NaniteSWThresholdPx > 0.0f;
+        const bool swUsesBufferFallback = wantVisBufferSW && m_VisibilityBufferScenePass->UsesSWBufferFallback();
+        RHITexture* visBuffer64ImageTex = nullptr;
+        RHIBuffer* visBuffer64Buf = nullptr;
 
         RenderTransientBorrowScope* activeTransientScope = nullptr;
         struct TransientBorrowGuard {
@@ -627,6 +633,7 @@ namespace Kite {
             TGraph::Resource resDBufferNormal = kInvalidTRes;
             TGraph::Resource resDBufferRoughMetal = kInvalidTRes;
             std::array<TGraph::Resource, 4> resVisGBuffers{ kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes };
+            TGraph::Resource resVisBuffer64 = kInvalidTRes;
             TGraph::Resource resSSSTemp = kInvalidTRes;
             TGraph::Resource resScreenStorage = kInvalidTRes;
             TGraph::Resource resFXAA = kInvalidTRes;
@@ -634,7 +641,7 @@ namespace Kite {
             std::array<TGraph::Resource, 6> resBloomLevels{kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes};
 
             auto addTransientTex = [&](std::string name, RHITextureDesc desc, bool allowAlias = true) {
-                const uint64_t bpp = desc.Format == RHITextureFormat::RGBA16_FLOAT ? 8ull :
+                const uint64_t bpp = (desc.Format == RHITextureFormat::RGBA16_FLOAT || desc.Format == RHITextureFormat::R64_UINT) ? 8ull :
                                      desc.Format == RHITextureFormat::RGBA32_FLOAT ? 16ull : 4ull;
                 const uint64_t estBytes = static_cast<uint64_t>(std::max(desc.Width, 1u)) *
                                           static_cast<uint64_t>(std::max(desc.Height, 1u)) * bpp;
@@ -693,6 +700,25 @@ namespace Kite {
                     resVisGBuffers[gi] = addTransientTex("VisGBuffer" + std::to_string(gi), std::move(gbDesc));
                 }
             }
+            if (wantVisBufferSW) {
+                if (swUsesBufferFallback) {
+                    auto bufDesc = VisBufferSWRasterizer::MakeTransientBufferDesc(
+                        width, height, "Transient_VisBuffer64Buf");
+                    const uint64_t estBytes = ComputeVisBuffer64SwizzledElementCount(width, height) * sizeof(uint64_t);
+                    resVisBuffer64 = tgraph.AddResource({
+                        "VisBuffer64",
+                        TGraph::Kind::TransientBuffer,
+                        std::move(bufDesc),
+                        { estBytes, 1, 1, 0, false },
+                        false,
+                        false
+                    });
+                } else {
+                    auto imgDesc = VisBufferSWRasterizer::MakeTransientImageDesc(
+                        width, height, "Transient_VisBuffer64");
+                    resVisBuffer64 = addTransientTex("VisBuffer64", std::move(imgDesc), true);
+                }
+            }
             if (useSSS) {
                 auto desc = RHITextureDesc::RenderTarget2D(width, height, RHITextureFormat::RGBA16_FLOAT, "Transient_SSSTemp");
                 desc.Usage = kAliasedHDRUsage;
@@ -740,6 +766,18 @@ namespace Kite {
             const bool canPingPongPreTransp = useToneMap || (useFXAA && needsTransientFXAA && !useBloom && !useTAA && !useAutoExposure);
             const bool forwardWritesOpaqueColor = needsTransientOpaqueColor &&
                 (canPingPongPreTransp ? (preTransparentSwaps % 2u == 1u) : (preTransparentSwaps >= 1u));
+
+            if (wantVisBufferSW && resVisBuffer64 != kInvalidTRes) {
+                addSeqPass("VisBufferSWRaster", {
+                    { resVisBuffer64, TUsage::Storage, TAccess::Write, TLoad::None }
+                });
+                addSeqPass("VisBufferDepthExport", {
+                    { resVisBuffer64,
+                      swUsesBufferFallback ? TUsage::ShaderResource : TUsage::Storage,
+                      swUsesBufferFallback ? TAccess::Read : TAccess::ReadWrite,
+                      TLoad::None }
+                });
+            }
 
             if (useDecals && resStage1GeomNormal != kInvalidTRes && resStage1LayerMask != kInvalidTRes) {
                 addSeqPass("Stage1Write", {
@@ -1067,7 +1105,7 @@ namespace Kite {
                 mixFlag(useBloom, 6); mixFlag(useAutoExposure, 7); mixFlag(useTAA, 8);
                 mixFlag(useToneMap, 9); mixFlag(useFXAA, 10); mixFlag(useHiZVisual, 11);
                 mixFlag(postOpaqueNeedsOwnDepth, 12); mixFlag(useDecals, 13); mixFlag(useSurfaceNormalPrepass, 14);
-                mixFlag(wantVisBufferGBuffer, 15);
+                mixFlag(wantVisBufferGBuffer, 15); mixFlag(wantVisBufferSW, 16); mixFlag(swUsesBufferFallback, 17);
                 sig ^= static_cast<uint64_t>(sceneTargetFormat) << 24;
                 sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
                 sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;
@@ -1087,6 +1125,13 @@ namespace Kite {
                 for (size_t gi = 0u; gi < 4u; ++gi) {
                     if (resVisGBuffers[gi] != kInvalidTRes) {
                         visGBufferTex[gi] = m_TransientScope.GetTexture(resVisGBuffers[gi]);
+                    }
+                }
+                if (resVisBuffer64 != kInvalidTRes) {
+                    if (swUsesBufferFallback) {
+                        visBuffer64Buf = m_TransientScope.GetBuffer(resVisBuffer64);
+                    } else {
+                        visBuffer64ImageTex = m_TransientScope.GetTexture(resVisBuffer64);
                     }
                 }
                 if (resStage1GeomNormal != kInvalidTRes) stage1GeomNormalTex = m_TransientScope.GetTexture(resStage1GeomNormal);
@@ -1978,6 +2023,12 @@ namespace Kite {
             visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
             visBinding.TimeParams = { world.SceneTime, world.PrevSceneTime, view.DeltaTime, 0.0f };
+            visBinding.VisualizeMode = (!captureActive && !planarActive)
+                ? settings.NaniteVisualize
+                : NaniteVisualizeMode::None;
+            visBinding.VisualizeTargetRes = output;
+            visBinding.VisualizeTargetRTV = colorRTV;
+            visBinding.VisualizeTargetFormat = m_CurrentColorFormat;
             if (visGBufferTex[0] && visGBufferTex[1] && visGBufferTex[2] && visGBufferTex[3]) {
                 for (size_t gi = 0u; gi < 4u; ++gi) {
                     visBinding.GBuffer[gi] = visGBufferTex[gi];
@@ -1992,9 +2043,44 @@ namespace Kite {
                     visBinding.GBufferRes[gi] = graph.Import("VisGBuffer_" + std::to_string(gi), viewVis->FallbackGBuffer[gi].GetNative());
                 }
             }
+            const bool useVisBufferSW =
+                m_VisibilityBufferScenePass->IsSWRasterAvailable() &&
+                settings.NaniteSWThresholdPx > 0.0f;
+            if (useVisBufferSW) {
+                visBinding.EnableSWRasterAndDepthExport = true;
+                visBinding.VisBuffer64UsesBufferFallback = m_VisibilityBufferScenePass->UsesSWBufferFallback();
+                if (visBinding.VisBuffer64UsesBufferFallback) {
+                    if (visBuffer64Buf && visBuffer64Buf->IsValid()) {
+                        visBinding.VisBuffer64Buffer = visBuffer64Buf;
+                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis)) {
+                        visBinding.VisBuffer64Buffer = &viewVis->FallbackVisBuffer64Buffer;
+                    } else {
+                        visBinding.EnableSWRasterAndDepthExport = false;
+                    }
+                } else {
+                    if (visBuffer64ImageTex && visBuffer64ImageTex->IsValid()) {
+                        visBinding.VisBuffer64ImageTex = visBuffer64ImageTex;
+                        visBinding.VisBuffer64ImageRes = graph.Import(
+                            "VisBuffer64", visBuffer64ImageTex->GetNative(), false);
+                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis)) {
+                        visBinding.VisBuffer64ImageTex = &viewVis->FallbackVisBuffer64Image;
+                        visBinding.VisBuffer64ImageRes = graph.Import(
+                            "VisBuffer64", viewVis->FallbackVisBuffer64Image.GetNative(), false);
+                    } else {
+                        visBinding.EnableSWRasterAndDepthExport = false;
+                    }
+                }
+            }
         }
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->SetFrameInputs(visBinding);
+        }
+        if (!captureActive && !planarActive &&
+            settings.NaniteVisualize != NaniteVisualizeMode::None &&
+            (!useVisibilityBuffer || !m_VisibilityBufferScenePass ||
+             !m_VisibilityBufferScenePass->IsNaniteVisualizeAvailable())) {
+            viewCtx.Diagnostics().AddFallback(
+                "nanite_visualize_unavailable: VisibilityBuffer route inactive (MSAA 1x and Visibility route required)");
         }
         struct VisSceneScopeGuard {
             Passes::VisibilityBufferScenePass* Pass = nullptr;
@@ -2360,6 +2446,8 @@ namespace Kite {
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->HiZMaxStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RetestStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RasterStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->SWRasterStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DepthExportStage());
             if (useDecals) {
                 m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Stage1ExtractStage());
             }
@@ -2404,6 +2492,10 @@ namespace Kite {
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage());
         m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->ReactiveMaskStage());
         m_PassScheduler.AddBorrowed(*m_PostProcessPass);
+        if (useVisibilityBuffer && m_VisibilityBufferScenePass &&
+            visBinding.VisualizeMode != NaniteVisualizeMode::None) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->NaniteVisualizeStage());
+        }
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->PhysicsDebugOverlayStage());
         m_PassScheduler.AddBorrowed(*m_ReflectionCapturePass);
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ExportStage());
@@ -2427,6 +2519,10 @@ namespace Kite {
             passOrder.push_back(M23Pass::BuildConservativeHiZ);
             passOrder.push_back(M23Pass::Phase2RetestDeferred);
             passOrder.push_back(M23Pass::Phase2VisibilityRaster);
+            if (visBinding.EnableSWRasterAndDepthExport) {
+                passOrder.push_back(M23Pass::SoftwareVisibilityRaster);
+                passOrder.push_back(M23Pass::VisibilityDepthExport);
+            }
             passOrder.push_back(M23Pass::ForwardFallbackAndSkeletalCoverage);
             passOrder.push_back(M23Pass::ReceiverSurfacePrep);
             passOrder.push_back(M23Pass::VisibilityResolve);
@@ -2441,7 +2537,11 @@ namespace Kite {
         }
         if (useDecals) {
             using P4 = M23GraphContract::M24PassKind;
-            std::vector<P4> m24Order = { P4::PreOpaqueReceiverPrep };
+            std::vector<P4> m24Order;
+            if (visBinding.EnableSWRasterAndDepthExport) {
+                m24Order.push_back(P4::VisibilityDepthExport);
+            }
+            m24Order.push_back(P4::PreOpaqueReceiverPrep);
             if (useGTAO) m24Order.push_back(P4::GTAO);
             m24Order.push_back(P4::DecalTileCull);
             m24Order.push_back(P4::DecalProject);
@@ -2592,6 +2692,26 @@ namespace Kite {
                 fwdStats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount;
                 m_LastReceiverSurfaceStats = fwdStats;
             }
+        }
+        {
+            RenderNaniteDiagnostic naniteDiag{};
+            naniteDiag.Active = useVisibilityBuffer && (m_VisibilityBufferScenePass != nullptr);
+            naniteDiag.TwoStageResolveActive = naniteDiag.Active && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable();
+            naniteDiag.SWRasterActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastSWRasterActive();
+            naniteDiag.SWUsesBufferFallback = naniteDiag.Active && m_VisibilityBufferScenePass->UsesSWBufferFallback();
+            naniteDiag.MeshShaderRouteActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastMeshShaderUsed();
+            naniteDiag.VisualizeMode = NaniteVisualizeModeName(settings.NaniteVisualize);
+            naniteDiag.EligibleVisDrawCount = m_LastReceiverSurfaceStats.EligibleVisDrawCount;
+            naniteDiag.FallbackForwardDrawCount = m_LastReceiverSurfaceStats.FallbackForwardDrawCount;
+            naniteDiag.SkeletalForwardDrawCount = m_LastReceiverSurfaceStats.SkeletalForwardDrawCount;
+            naniteDiag.MaterialGraphBindlessDrawCount = m_LastReceiverSurfaceStats.MaterialGraphBindlessDrawCount;
+            naniteDiag.DAGCandidateInstances = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastDAGCandidateCount() : 0u;
+            naniteDiag.ActiveCullBucketMask = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastActiveCullMask() : 0u;
+            naniteDiag.ActiveWPOPassCount = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastActiveWPOCount() : 0u;
+            naniteDiag.VisBufferBytes = m_LastReceiverSurfaceStats.VisBufferBytes;
+            naniteDiag.PagePoolUsedBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes;
+            naniteDiag.StreamingActive = (naniteDiag.PagePoolUsedBytes > 0ull);
+            viewCtx.Diagnostics().SetNaniteDiagnostic(std::move(naniteDiag));
         }
         if (clusterCullGuard.Prepared && m_ClusterLightCuller) {
             m_ClusterLightCuller->StampCompletion(frameCompletion);

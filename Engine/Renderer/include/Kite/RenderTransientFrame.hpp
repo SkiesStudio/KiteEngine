@@ -24,16 +24,16 @@ namespace Kite {
             uint64_t DeviceEpoch = 0;
         };
 
-        RenderTransientCache();
-        ~RenderTransientCache();
+        KITE_API RenderTransientCache();
+        KITE_API ~RenderTransientCache();
         RenderTransientCache(const RenderTransientCache&) = delete;
         RenderTransientCache& operator=(const RenderTransientCache&) = delete;
-        RenderTransientCache(RenderTransientCache&&) noexcept;
-        RenderTransientCache& operator=(RenderTransientCache&&) noexcept;
+        KITE_API RenderTransientCache(RenderTransientCache&&) noexcept;
+        KITE_API RenderTransientCache& operator=(RenderTransientCache&&) noexcept;
 
-        void Clear();
-        void RetireGeneration(uint64_t targetGeneration);
-        CacheStats GetStats() const;
+        KITE_API void Clear();
+        KITE_API void RetireGeneration(uint64_t targetGeneration);
+        KITE_API CacheStats GetStats() const;
 
     private:
         friend class RenderTransientFrame;
@@ -65,33 +65,33 @@ namespace Kite {
         // Trusted owner callback: record only declared work; do not end, reset,
         // submit or retain the borrowed command wrapper beyond this call.
         using Recorder = std::function<bool(RHI::RHICommandBuffer&)>;
-        RenderTransientFrame();
-        ~RenderTransientFrame();
+        KITE_API RenderTransientFrame();
+        KITE_API ~RenderTransientFrame();
         RenderTransientFrame(const RenderTransientFrame&) = delete;
         RenderTransientFrame& operator=(const RenderTransientFrame&) = delete;
-        bool Prepare(const RenderTransientGraph::Plan& declarations, const std::vector<Import>& imports = {},
-                     AllocationMode mode = AllocationMode::Committed);
-        bool PrepareCached(RenderTransientCache& cache,
-                           const RHI::RHIViewTargetDesc& targetDesc,
-                           uint64_t targetGeneration,
-                           const RenderTransientGraph::Plan& declarations,
-                           const std::vector<Import>& imports = {},
-                           AllocationMode mode = AllocationMode::AliasingIfValidated,
-                           uint64_t graphSignature = 0);
-        bool Record(RenderTransientGraph::PassId pass, const Recorder& recorder);
-        bool Submit();
-        bool Abandon();
+        KITE_API bool Prepare(const RenderTransientGraph::Plan& declarations, const std::vector<Import>& imports = {},
+                              AllocationMode mode = AllocationMode::Committed);
+        KITE_API bool PrepareCached(RenderTransientCache& cache,
+                                    const RHI::RHIViewTargetDesc& targetDesc,
+                                    uint64_t targetGeneration,
+                                    const RenderTransientGraph::Plan& declarations,
+                                    const std::vector<Import>& imports = {},
+                                    AllocationMode mode = AllocationMode::AliasingIfValidated,
+                                    uint64_t graphSignature = 0);
+        KITE_API bool Record(RenderTransientGraph::PassId pass, const Recorder& recorder);
+        KITE_API bool Submit();
+        KITE_API bool Abandon();
         // Borrow only for declared work in the current callback. Aliased views
         // are unavailable outside their declared pass; external outputs must be
         // imported persistent generations. Never export/capture an aliased view.
-        const RHI::RHITransientView* Get(RenderTransientGraph::Resource resource) const;
-        const RenderTransientGraph::Plan* GetPlan() const;
+        KITE_API const RHI::RHITransientView* Get(RenderTransientGraph::Resource resource) const;
+        KITE_API const RenderTransientGraph::Plan* GetPlan() const;
         // Owner-thread value snapshot. Byte totals describe this generation's
         // explicit native allocation requests, not whole-device physical VRAM.
-        Diagnostics GetDiagnostics() const;
+        KITE_API Diagnostics GetDiagnostics() const;
         uint64_t GetPublishedGeneration() const { return m_Generation; }
         RHI::RHICompletionToken GetCompletion() const { return m_Completion; }
-        bool IsPoisoned() const;
+        KITE_API bool IsPoisoned() const;
         const std::string& GetError() const { return m_Error; }
     private:
         struct Storage;
@@ -120,28 +120,32 @@ namespace Kite {
             std::string Diagnostic, FirstError;
         };
 
-        RenderTransientBorrowScope();
-        ~RenderTransientBorrowScope();
+        KITE_API RenderTransientBorrowScope();
+        KITE_API ~RenderTransientBorrowScope();
         RenderTransientBorrowScope(const RenderTransientBorrowScope&) = delete;
         RenderTransientBorrowScope& operator=(const RenderTransientBorrowScope&) = delete;
 
-        bool Prepare(RenderTransientCache& cache,
-                     const RHI::RHIViewTargetDesc& targetDesc,
-                     uint64_t targetGeneration,
-                     const RenderTransientGraph::Plan& declarations,
-                     RenderTransientFrame::AllocationMode mode = RenderTransientFrame::AllocationMode::AliasingIfValidated,
-                     uint64_t graphSignature = 0);
-        RHI::RHITexture* GetTexture(RenderTransientGraph::Resource resource) const;
-        bool EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
-                                    const std::vector<nri::Texture*>& textures,
-                                    const std::vector<RHI::RHIResourceLayout>& layouts);
-        bool KeepAliveAll(RHI::RHICommandBuffer& commands) const;
-        bool MarkSubmitted(const RHI::RHICompletionToken& token);
-        void Abandon();
-        void ClearPublished();
+        KITE_API bool Prepare(RenderTransientCache& cache,
+                              const RHI::RHIViewTargetDesc& targetDesc,
+                              uint64_t targetGeneration,
+                              const RenderTransientGraph::Plan& declarations,
+                              RenderTransientFrame::AllocationMode mode = RenderTransientFrame::AllocationMode::AliasingIfValidated,
+                              uint64_t graphSignature = 0);
+        KITE_API RHI::RHITexture* GetTexture(RenderTransientGraph::Resource resource) const;
+        KITE_API RHI::RHIBuffer* GetBuffer(RenderTransientGraph::Resource resource) const;
+        KITE_API bool EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
+                                             const std::vector<nri::Texture*>& textures,
+                                             const std::vector<RHI::RHIResourceLayout>& layouts);
+        KITE_API bool EmitAliasesForBuffers(RHI::RHICommandBuffer& commands,
+                                            const std::vector<nri::Buffer*>& buffers,
+                                            const std::vector<RHI::RHIAccess>& accesses);
+        KITE_API bool KeepAliveAll(RHI::RHICommandBuffer& commands) const;
+        KITE_API bool MarkSubmitted(const RHI::RHICompletionToken& token);
+        KITE_API void Abandon();
+        KITE_API void ClearPublished();
 
-        Diagnostics GetDiagnostics() const;
-        const RenderTransientGraph::Plan* GetPlan() const;
+        KITE_API Diagnostics GetDiagnostics() const;
+        KITE_API const RenderTransientGraph::Plan* GetPlan() const;
         const std::string& GetError() const { return m_Error; }
 
     private:

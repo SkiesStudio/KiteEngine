@@ -20,8 +20,19 @@
 #define KITE_CBVH_SLOT_STRIDE              64u
 #define KITE_CBVH_SLOT_FLAG_VALID          1u
 #define KITE_CBVH_SLOT_FLAG_LEAF           2u
-#define KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM   1u
-#define KITE_BVH_QUEUE_LEGACY_CDAG_BIT     0x80000000u
+#define KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM     1u
+#define KITE_DAG_CUT_FLAG_ENABLE_NORMAL_CONE 2u
+#define KITE_DAG_CUT_FLAG_ENABLE_HIZ         4u
+#define KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE 8u
+#define KITE_BVH_QUEUE_LEGACY_CDAG_BIT       0x80000000u
+#define KITE_BVH_QUEUE_LEAF_SLOT_BIT         0x40000000u
+#define KITE_BVH_QUEUE_SINGLE_CLUSTER_BIT    0x20000000u
+#define KITE_BVH_QUEUE_TAG_MASK              0xE0000000u
+#define KITE_CLUSTER_QUEUE_SW                0u
+#define KITE_CLUSTER_QUEUE_HW                1u
+#define KITE_CLUSTER_QUEUE_PROGRAMMABLE      2u
+#define KITE_VIS_MATERIAL_FLAG_CUTOUT         1024u
+#define KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG 2048u
 #define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
 #define KITE_CDAG_MAX_GPU_NODES            4096u
 #define KITE_CDAG_MAX_GPU_GROUPS           2048u
@@ -32,6 +43,8 @@
 
 #define KITE_SELECTED_CLUSTER_DISCRETE_FB  1u
 #define KITE_SELECTED_CLUSTER_COARSER_CUT  2u
+#define KITE_SELECTED_CLUSTER_QUANTIZED_CDAG 4u
+#define KITE_SELECTED_CLUSTER_SW_RASTER      8u
 
 struct GPUClusterDAGHeader {
     uint Magic;
@@ -125,6 +138,16 @@ struct DAGCutConstants {
     float4 ViewProjCol1;
     float4 ViewProjCol2;
     float4 ViewProjCol3;
+    float4 PrevViewProjCol0;
+    float4 PrevViewProjCol1;
+    float4 PrevViewProjCol2;
+    float4 PrevViewProjCol3;
+    float4 ViewCol0;
+    float4 ViewCol1;
+    float4 ViewCol2;
+    float4 ViewCol3;
+    float4 HiZParams;        // x=width, y=height, z=levelCount, w=historyValid
+    float4 CullThresholds;   // x=hiZDepthEps, y=coneEps, z=swThresholdPx, w=viewW
 };
 
 struct DrawIndexedCommand {
@@ -470,6 +493,16 @@ inline bool KiteClusterMatchesExactCut(
     return (parProjErr > cut.ProjectionParams.y);
 }
 
+inline void KiteDAGInflateLocalAABB(GPUInstanceData inst, inout float3 bMin, inout float3 bMax) {
+    float maxWPO = max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+    if (maxWPO > 0.0f) {
+        float minAxisScale = max(min(length(inst.WorldCol0.xyz), min(length(inst.WorldCol1.xyz), length(inst.WorldCol2.xyz))), 1e-4f);
+        float localWPO = maxWPO / minAxisScale;
+        bMin -= float3(localWPO, localWPO, localWPO);
+        bMax += float3(localWPO, localWPO, localWPO);
+    }
+}
+
 inline bool KiteBVHFrustumTestLocalAABB(DAGCutConstants cut, GPUInstanceData inst, float3 bMin, float3 bMax) {
     if ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM) == 0u) {
         return true;
@@ -478,13 +511,7 @@ inline bool KiteBVHFrustumTestLocalAABB(DAGCutConstants cut, GPUInstanceData ins
         bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
         return true;
     }
-    float maxWPO = max(inst.LocalBoundsMaxAndPad.w, 0.0f);
-    if (maxWPO > 0.0f) {
-        float minAxisScale = max(min(length(inst.WorldCol0.xyz), min(length(inst.WorldCol1.xyz), length(inst.WorldCol2.xyz))), 1e-4f);
-        float localWPO = maxWPO / minAxisScale;
-        bMin -= float3(localWPO, localWPO, localWPO);
-        bMax += float3(localWPO, localWPO, localWPO);
-    }
+    KiteDAGInflateLocalAABB(inst, bMin, bMax);
     float4 clips[8];
     [unroll]
     for (uint i = 0u; i < 8u; ++i) {
@@ -518,6 +545,109 @@ inline bool KiteBVHFrustumTestLocalAABB(DAGCutConstants cut, GPUInstanceData ins
         if (outside) return false;
     }
     return true;
+}
+
+inline bool KiteIsDAGNodeConeCulled(GPUClusterDAGNode node, GPUInstanceData inst, DAGCutConstants cut) {
+    uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_TWO_SIDED | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+        inst.LocalBoundsMaxAndPad.w > 0.0f ||
+        cullMode != 0u) {
+        return false;
+    }
+    float cutoff = node.ConeApexAndCutoff.w;
+    float3 localAxis = node.ConeAxisAndError.xyz;
+    if (cutoff >= 0.999f || length(localAxis) < 0.5f) {
+        return false;
+    }
+
+    float3 c0 = inst.WorldCol0.xyz;
+    float3 c1 = inst.WorldCol1.xyz;
+    float3 c2 = inst.WorldCol2.xyz;
+    float s0 = length(c0);
+    float s1 = length(c1);
+    float s2 = length(c2);
+    float sMin = min(s0, min(s1, s2));
+    float sMax = max(s0, max(s1, s2));
+    float det = dot(c0, cross(c1, c2));
+    if (sMin <= 1e-6f || det <= 1e-12f || sMax > sMin * 1.001f) {
+        return false;
+    }
+    if (abs(dot(c0, c1)) > 1e-3f * s0 * s1 ||
+        abs(dot(c1, c2)) > 1e-3f * s1 * s2 ||
+        abs(dot(c2, c0)) > 1e-3f * s2 * s0) {
+        return false;
+    }
+
+    float3 worldCenter = KiteInstanceTransformPoint(inst, node.SelfSphere.xyz).xyz;
+    float worldRadius = max(node.SelfSphere.w * s0, 0.0f);
+    float3 viewPos = (cut.ViewCol0 * worldCenter.x +
+                      cut.ViewCol1 * worldCenter.y +
+                      cut.ViewCol2 * worldCenter.z +
+                      cut.ViewCol3).xyz;
+    float depth = -viewPos.z;
+    float safeNear = max(cut.CameraPosAndNear.w, 0.001f);
+    if ((depth - worldRadius) <= safeNear * 1.05f ||
+        length(worldCenter - cut.CameraPosAndNear.xyz) <= worldRadius * 1.05f) {
+        return false;
+    }
+
+    float3 worldAxis = normalize(c0 * localAxis.x + c1 * localAxis.y + c2 * localAxis.z);
+    if (cut.ProjectionParams.w > 0.5f) {
+        float3 worldApex = KiteInstanceTransformPoint(inst, node.ConeApexAndCutoff.xyz).xyz;
+        float3 viewVec = worldApex - cut.CameraPosAndNear.xyz;
+        float dist = length(viewVec);
+        if (dist <= 1e-4f) return false;
+        return dot(viewVec, worldAxis) >= (cutoff + cut.CullThresholds.y) * dist;
+    }
+    float3 worldForward = normalize(-float3(cut.ViewCol0.z, cut.ViewCol1.z, cut.ViewCol2.z));
+    return dot(worldForward, worldAxis) >= (cutoff + cut.CullThresholds.y);
+}
+
+inline uint KiteClassifyClusterQueue(GPUClusterDAGNode node, GPUInstanceData inst, DAGInstanceInput inp, DAGCutConstants cut) {
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+        (inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u ||
+        inst.LocalBoundsMaxAndPad.w > 0.0f) {
+        return KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+    }
+    float swThresh = cut.CullThresholds.z;
+    if (swThresh <= 0.0f) {
+        return KITE_CLUSTER_QUEUE_HW;
+    }
+
+    float r = max(node.SelfSphere.w, 0.0f);
+    float3 bMin = node.SelfSphere.xyz - float3(r, r, r);
+    float3 bMax = node.SelfSphere.xyz + float3(r, r, r);
+    float2 minNDC = float2(1e9f, 1e9f);
+    float2 maxNDC = float2(-1e9f, -1e9f);
+    [unroll]
+    for (uint i = 0u; i < 8u; ++i) {
+        float3 lp = float3(
+            (i & 1u) != 0u ? bMax.x : bMin.x,
+            (i & 2u) != 0u ? bMax.y : bMin.y,
+            (i & 4u) != 0u ? bMax.z : bMin.z);
+        float4 wp = KiteInstanceTransformPoint(inst, lp);
+        float4 clip =
+            cut.ViewProjCol0 * wp.x +
+            cut.ViewProjCol1 * wp.y +
+            cut.ViewProjCol2 * wp.z +
+            cut.ViewProjCol3 * wp.w;
+        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f) {
+            return KITE_CLUSTER_QUEUE_HW;
+        }
+        float2 ndc = clip.xy / clip.w;
+        minNDC = min(minNDC, ndc);
+        maxNDC = max(maxNDC, ndc);
+    }
+
+    float2 ndcExtent = max(maxNDC - minNDC, float2(0.0f, 0.0f));
+    float2 viewport = float2(max(cut.CullThresholds.w, 1.0f), max(cut.ProjectionParams.z, 1.0f));
+    float2 screenExtentPx = ndcExtent * 0.5f * viewport;
+    float triCount = max(float(node.IndexRangeAndMeta.y / 3u), 1.0f);
+    float avgTriEdgePx = sqrt(max(screenExtentPx.x * screenExtentPx.y, 0.0f) / triCount);
+    float maxExtentPx = max(screenExtentPx.x, screenExtentPx.y);
+    return (avgTriEdgePx <= swThresh && maxExtentPx <= max(64.0f, swThresh * 32.0f))
+        ? KITE_CLUSTER_QUEUE_SW
+        : KITE_CLUSTER_QUEUE_HW;
 }
 
 #endif // KITE_CLUSTER_DAG_COMMON_HLSLI

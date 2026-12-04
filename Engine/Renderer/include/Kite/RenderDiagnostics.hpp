@@ -91,6 +91,29 @@ namespace Kite {
         std::string ProbeStorageSummary = "Cubemap";
     };
 
+    struct RenderNaniteDiagnostic {
+        bool Active = false;
+        bool TwoStageResolveActive = false;
+        bool SWRasterActive = false;
+        bool SWUsesBufferFallback = false;
+        bool MeshShaderRouteActive = false;
+        bool StreamingActive = false;
+        std::string VisualizeMode = "None";
+        uint32_t EligibleVisDrawCount = 0;
+        uint32_t FallbackForwardDrawCount = 0;
+        uint32_t SkeletalForwardDrawCount = 0;
+        uint32_t MaterialGraphBindlessDrawCount = 0;
+        uint32_t DAGCandidateInstances = 0;
+        uint32_t ActiveCullBucketMask = 0;
+        uint32_t ActiveWPOPassCount = 0;
+        uint64_t VisBufferBytes = 0;
+        uint64_t PagePoolUsedBytes = 0;
+        uint64_t PagePoolBudgetBytes = 0;
+        uint32_t ResidentPages = 0;
+        uint32_t TotalPagesEvicted = 0;
+        uint32_t WaitingDependencyPages = 0;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -120,6 +143,7 @@ namespace Kite {
         RenderSkinningRTDiagnostic SkinningRT{};
         EffectiveRouteReport EffectiveRoute{};
         RenderDecalDiagnostic DecalTelemetry{};
+        RenderNaniteDiagnostic NaniteTelemetry{};
     };
 
     class RenderDiagnostics {
@@ -163,6 +187,7 @@ namespace Kite {
         void SetSkinningRTDiagnostic(RenderSkinningRTDiagnostic diag) { m_Frame.SkinningRT = std::move(diag); }
         void SetEffectiveRoute(EffectiveRouteReport route) { m_Frame.EffectiveRoute = std::move(route); }
         void SetDecalDiagnostic(RenderDecalDiagnostic diag) { m_Frame.DecalTelemetry = std::move(diag); }
+        void SetNaniteDiagnostic(RenderNaniteDiagnostic diag) { m_Frame.NaniteTelemetry = std::move(diag); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

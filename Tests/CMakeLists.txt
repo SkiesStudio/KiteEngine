@@ -293,6 +293,75 @@ add_test(
 )
 set_tests_properties(KiteM26RasterAndCullTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 240)
 
+add_executable(KiteM26StreamingTests
+    src/Test_M26Streaming.cpp
+)
+target_link_libraries(KiteM26StreamingTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM26StreamingTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26StreamingTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26StreamingTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26StreamingTests
+    COMMAND KiteM26StreamingTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26StreamingTests PROPERTIES LABELS "m26;nanite;streaming;gpu;validation" TIMEOUT 240)
+
+add_executable(KiteM26DiagnosticsAndLintTests
+    src/Test_M26DiagnosticsAndLint.cpp
+)
+target_link_libraries(KiteM26DiagnosticsAndLintTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM26DiagnosticsAndLintTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26DiagnosticsAndLintTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26DiagnosticsAndLintTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26DiagnosticsAndLintTests
+    COMMAND KiteM26DiagnosticsAndLintTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanite;diagnostics;lint;gpu;validation" TIMEOUT 360)
+
+add_executable(KiteCookerLintTests
+    src/Test_CookerLint.cpp
+)
+target_link_libraries(KiteCookerLintTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteCookerLintTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteCookerLintTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteCookerLintTests
+    COMMAND KiteCookerLintTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteCookerLintTests PROPERTIES LABELS "cooker;lint;m26;cpu" TIMEOUT 120)
+
 add_executable(KiteNavigationCoreTests
     src/Test_NavigationCore.cpp
 )

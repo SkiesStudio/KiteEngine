@@ -184,6 +184,8 @@ namespace Kite {
                 fout << "      GenerateMeshLODs: " << (prof.GenerateMeshLODs ? "true" : "false") << "\n";
                 fout << "      MaxMeshLODLevels: " << std::clamp<u32>(prof.MaxMeshLODLevels, 1u, 4u) << "\n";
                 fout << "      GenerateMeshlets: " << (prof.GenerateMeshlets ? "true" : "false") << "\n";
+                fout << "      GenerateVirtualGeometryPages: " << (prof.GenerateVirtualGeometryPages ? "true" : "false") << "\n";
+                fout << "      NanitePagePoolBudgetMB: " << prof.NanitePagePoolBudgetMB << "\n";
             }
         }
         AppendRenderSettingsYaml(fout, config.RenderSettings);
@@ -403,6 +405,15 @@ namespace Kite {
                                 prof.MaxMeshLODLevels = static_cast<u32>(std::clamp<unsigned long>(parsedLevels, 1ul, 4ul));
                             } else if (key == "GenerateMeshlets") {
                                 prof.GenerateMeshlets = parseBool(val);
+                            } else if (key == "GenerateVirtualGeometryPages") {
+                                prof.GenerateVirtualGeometryPages = parseBool(val);
+                            } else if (key == "NanitePagePoolBudgetMB") {
+                                if (val.empty() || val[0] == '-') {
+                                    KITE_WARN("ProjectSerializer: invalid NanitePagePoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
+                                    return false;
+                                }
+                                const unsigned long parsedMB = std::stoul(val);
+                                prof.NanitePagePoolBudgetMB = static_cast<u32>(parsedMB);
                             }
                         } catch (...) {
                             KITE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));

@@ -51,9 +51,16 @@ namespace Kite {
 
     std::string ClassifyRenderPassGroup(std::string_view passName) {
         if (ContainsInsensitive(passName, "Shadow")) return "Shadow";
-        if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "HiZ") ||
-            ContainsInsensitive(passName, "Cluster") || ContainsInsensitive(passName, "Cull") ||
-            ContainsInsensitive(passName, "Instance")) {
+        if (ContainsInsensitive(passName, "NaniteVisualize") ||
+            ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
+            return "Debug";
+        }
+        if (ContainsInsensitive(passName, "VisDeferred")) return "Lighting";
+        if (ContainsInsensitive(passName, "VisMaterial")) return "Geometry";
+        if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "VisBuffer") ||
+            ContainsInsensitive(passName, "VisBin") || ContainsInsensitive(passName, "VisHiZ") ||
+            ContainsInsensitive(passName, "HiZ") || ContainsInsensitive(passName, "Cluster") ||
+            ContainsInsensitive(passName, "Cull") || ContainsInsensitive(passName, "Instance")) {
             return "Visibility";
         }
         if (ContainsInsensitive(passName, "Decal")) return "Decal";
@@ -75,9 +82,6 @@ namespace Kite {
         }
         if (ContainsInsensitive(passName, "VFX") || ContainsInsensitive(passName, "Particle")) {
             return "VFX";
-        }
-        if (ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
-            return "Debug";
         }
         if (ContainsInsensitive(passName, "Forward") || ContainsInsensitive(passName, "Geometry") ||
             ContainsInsensitive(passName, "Depth") || ContainsInsensitive(passName, "Opaque") ||

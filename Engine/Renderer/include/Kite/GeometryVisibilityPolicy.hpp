@@ -242,6 +242,8 @@ namespace Kite {
             BuildConservativeHiZ,
             Phase2RetestDeferred,
             Phase2VisibilityRaster,
+            SoftwareVisibilityRaster,
+            VisibilityDepthExport,
             ForwardFallbackAndSkeletalCoverage,
             ReceiverSurfacePrep,
             GatedM16RTTrace,
@@ -276,12 +278,13 @@ namespace Kite {
                                bool contentsDefined = true,
                                std::string* outError = nullptr);
 
-        bool ValidateHybridPassOrder(const std::vector<M23PassKind>& order,
-                                     const EffectiveViewRouteDecision& route,
-                                     std::string& outError);
+        KITE_API bool ValidateHybridPassOrder(const std::vector<M23PassKind>& order,
+                                              const EffectiveViewRouteDecision& route,
+                                              std::string& outError);
 
         enum class M24PassKind : uint8_t {
-            PreOpaqueReceiverPrep = 0,
+            VisibilityDepthExport = 0,
+            PreOpaqueReceiverPrep,
             GTAO,
             DecalTileCull,
             DecalProject,
@@ -292,9 +295,9 @@ namespace Kite {
             PostProcess
         };
 
-        bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
-                                  const EffectiveViewRouteDecision& route,
-                                  std::string& outError);
+        KITE_API bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
+                                           const EffectiveViewRouteDecision& route,
+                                           std::string& outError);
     }
 
 } // namespace Kite

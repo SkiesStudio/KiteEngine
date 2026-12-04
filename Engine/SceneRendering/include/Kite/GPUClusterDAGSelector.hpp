@@ -10,6 +10,7 @@
 #include <Kite/RHI/RHIIndirectCommandBatch.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 
 #include <cstdint>
 #include <span>
@@ -18,6 +19,8 @@
 #include <vector>
 
 namespace Kite {
+
+    class ConservativeHiZPyramid;
 
     struct GPUClusterDAGSelectorDesc {
         uint32_t MaxInstances = 4096u;
@@ -58,7 +61,14 @@ namespace Kite {
         KITE_API bool Prepare(const DAGCutConstants& constants,
                               std::span<const DAGInstanceInput> inputs,
                               const RHI::RHIBuffer& geometryArena,
-                              const RHI::RHIBuffer& instancesBuffer);
+                              const RHI::RHIBuffer& instancesBuffer,
+                              const ConservativeHiZPyramid* hiZPyramid = nullptr);
+
+        KITE_API bool DeclareSelectTextures(RenderGraph& graph,
+                                            std::string_view passName,
+                                            std::span<const RenderGraph::Resource> hiZResources,
+                                            RenderGraph::Resource failOpenHiZResource,
+                                            bool usePyramidLevels) const;
 
         KITE_API bool DeclareSelectPass(RenderGraph& graph,
                                         std::string_view passName,
@@ -70,7 +80,21 @@ namespace Kite {
                                          const RHI::RHIBuffer& geometryArena,
                                          const RHI::RHIBuffer& instancesBuffer) const;
 
+        KITE_API bool DeclarePhase2SelectPass(RenderGraph& graph,
+                                              std::string_view passName,
+                                              const RHI::RHIBuffer& geometryArena,
+                                              const RHI::RHIBuffer& instancesBuffer,
+                                              std::span<const RenderGraph::Resource> currentHiZResources,
+                                              RenderGraph::Resource failOpenHiZResource,
+                                              bool useCurrentPyramidLevels = true) const;
+
+        KITE_API bool DeclarePhase2SelectReads(RenderGraph& graph,
+                                               std::string_view passName,
+                                               const RHI::RHIBuffer& geometryArena,
+                                               const RHI::RHIBuffer& instancesBuffer) const;
+
         KITE_API bool RecordSelect(RHI::RHICommandBuffer& commands);
+        KITE_API bool RecordSelectPhase2(RHI::RHICommandBuffer& commands);
 
         KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
@@ -79,12 +103,24 @@ namespace Kite {
         KITE_API const RHI::RHIBuffer* GetVisDrawRecordsBuffer() const;
         KITE_API const RHI::RHIBuffer* GetSelectedClustersBuffer() const;
         KITE_API const RHI::RHIBuffer* GetMeshTaskArgBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetSWClusterQueueBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetHWClusterQueueBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetProgrammableQueueBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetQueueDispatchArgsBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetQueueCountsBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetDeferredNodeQueueBuffer() const;
 
-        /// Test/diagnostic helper (NEVER called during frame submission).
+        /// Test/diagnostic helpers (NEVER called during frame submission).
         KITE_API bool ReadbackSelection(DAGCutTelemetry& outTelemetry,
                                         std::vector<GPUSelectedCluster>& outClusters,
                                         std::vector<VisDrawRecord>& outVisRecords,
                                         std::vector<nri::DrawIndexedDesc>& outArgs) const;
+
+        KITE_API bool ReadbackQueueRouting(DAGQueueRoutingTelemetry& outQueueStats,
+                                           std::vector<uint32_t>& outSWQueue,
+                                           std::vector<uint32_t>& outHWQueue,
+                                           std::vector<uint32_t>& outProgQueue,
+                                           std::vector<GPUBVHDispatchArg>* outDispatchArgs = nullptr) const;
 
     private:
         struct SlotResources {
@@ -96,15 +132,22 @@ namespace Kite {
             RHI::RHIBuffer NodeQueueABuffer;
             RHI::RHIBuffer NodeQueueBBuffer;
             RHI::RHIBuffer QueueCountsBuffer;
+            RHI::RHIBuffer DeferredNodeQueueBuffer;
+            RHI::RHIBuffer SWClusterQueueBuffer;
+            RHI::RHIBuffer HWClusterQueueBuffer;
+            RHI::RHIBuffer ProgrammableQueueBuffer;
             RHI::RHIBuffer BVHDispatchArgsBuffer;
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* Space2TraverseSet = nullptr;
             nri::DescriptorSet* Space8Set = nullptr;
             nri::DescriptorSet* Space8TraverseSet = nullptr;
+            nri::DescriptorSet* Space8Phase2Set = nullptr;
+            nri::DescriptorSet* Space8Phase2TraverseSet = nullptr;
         };
 
         bool CreatePipeline();
         bool InitSlots();
+        bool RecordBVHTraversalPasses(RHI::RHICommandBuffer& commands, uint32_t phase);
 
         GPUClusterDAGSelectorDesc m_Desc{};
         uint32_t m_EffectiveMaxQueueNodes = 65536u;
@@ -114,17 +157,23 @@ namespace Kite {
         bool m_Prepared = false;
         size_t m_ActiveSlot = 0u;
         uint32_t m_PreparedInstanceCount = 0u;
+        bool m_HasHistoryHiZ = false;
+        bool m_HasCurrentHiZ = false;
 
         RootSignatureValidationResult m_LayoutValidation{};
         RHI::RHIPipelineLayout m_Layout;
         RHI::RHIPipelineLayout m_TraverseLayout;
         RHI::RHIShaderBytecode m_ClearCS;
         RHI::RHIShaderBytecode m_SeedRootsCS;
+        RHI::RHIShaderBytecode m_PreparePhase2CS;
+        RHI::RHIShaderBytecode m_SeedPhase2CS;
         RHI::RHIShaderBytecode m_PrepArgsCS;
         RHI::RHIShaderBytecode m_TraverseLevelCS;
         RHI::RHIShaderBytecode m_FinalizeMeshTaskCS;
         nri::Pipeline* m_ClearPSO = nullptr;
         nri::Pipeline* m_SeedRootsPSO = nullptr;
+        nri::Pipeline* m_PreparePhase2PSO = nullptr;
+        nri::Pipeline* m_SeedPhase2PSO = nullptr;
         nri::Pipeline* m_PrepArgsPSO = nullptr;
         nri::Pipeline* m_TraverseLevelPSO = nullptr;
         nri::Pipeline* m_FinalizeMeshTaskPSO = nullptr;
@@ -132,9 +181,14 @@ namespace Kite {
         RHI::RHIIndirectCommandBatch m_IndirectBatch;
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotResources> m_Slots;
+        RHI::RHITexture m_FailOpenHiZTex;
 
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
+        std::vector<RHI::RHIResourceLease> m_ActiveHistoryHiZLeases;
+        std::vector<RHI::RHIResourceLease> m_ActiveCurrentHiZLeases;
+        std::vector<nri::Texture*> m_ActiveHistoryHiZNatives;
+        std::vector<nri::Texture*> m_ActiveCurrentHiZNatives;
         nri::Buffer* m_ActiveArenaNative = nullptr;
         nri::Buffer* m_ActiveInstancesNative = nullptr;
     };

@@ -8,6 +8,7 @@
 #include <Extensions/NRIStreamer.h>
 
 #include <cstdint>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -73,22 +74,22 @@ namespace Kite::RHI {
     class RHIStreamer {
     public:
         RHIStreamer() = default;
-        ~RHIStreamer();
+        KITE_API ~RHIStreamer();
 
         RHIStreamer(const RHIStreamer&) = delete;
         RHIStreamer& operator=(const RHIStreamer&) = delete;
 
-        RHIStreamer(RHIStreamer&& other) noexcept;
-        RHIStreamer& operator=(RHIStreamer&& other) noexcept;
+        KITE_API RHIStreamer(RHIStreamer&& other) noexcept;
+        KITE_API RHIStreamer& operator=(RHIStreamer&& other) noexcept;
 
         // Initialize streamer with active RHIDevice singleton
-        bool Init(const RHIStreamerDesc& desc = RHIStreamerDesc());
+        KITE_API bool Init(const RHIStreamerDesc& desc = RHIStreamerDesc());
 
         // Initialize streamer with custom RHIDevice
-        bool Init(RHIDevice& device, const RHIStreamerDesc& desc = RHIStreamerDesc());
+        KITE_API bool Init(RHIDevice& device, const RHIStreamerDesc& desc = RHIStreamerDesc());
 
         // Release streamer resources
-        void Shutdown();
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Streamer && m_Lease.IsLive(); }
         nri::Streamer* GetNative() const { return IsValid() ? m_Streamer : nullptr; }
@@ -97,11 +98,11 @@ namespace Kite::RHI {
         const RHIStreamerDesc& GetDesc() const { return m_Desc; }
 
         // Statically allocated constant ring-buffer
-        nri::Buffer* GetConstantBuffer() const;
+        KITE_API nri::Buffer* GetConstantBuffer() const;
 
         // Returns a byte offset, or UINT32_MAX under pressure. Never wraps onto
         // ranges returned in the current frame; EndFrame requires checked drain.
-        uint32_t StreamConstantData(const void* data, uint32_t size);
+        KITE_API uint32_t StreamConstantData(const void* data, uint32_t size);
 
         template <typename T>
         uint32_t StreamConstant(const T& val) {
@@ -109,24 +110,24 @@ namespace Kite::RHI {
         }
 
         // Streams CPU data into bounded, append-only blocks valid until EndFrame.
-        void* StreamHostData(const void* data, uint64_t size, uint32_t alignment = 16);
+        KITE_API void* StreamHostData(const void* data, uint64_t size, uint32_t alignment = 16);
 
         // Begin a batch of destination copy requests (consumed by CmdCopyStreamedData)
-        RHICopyBatch BeginCopyBatch();
+        KITE_API RHICopyBatch BeginCopyBatch();
 
         // Stream data to dynamic ring buffer for immediate drawing/binding without copy
-        RHIStreamedBuffer StreamBufferData(const void* data, uint64_t size, uint32_t alignment = 16);
+        KITE_API RHIStreamedBuffer StreamBufferData(const void* data, uint64_t size, uint32_t alignment = 16);
 
         // Stream data into dynamic staging buffer and enqueue copy to destination buffer in copyBatch
-        RHIStreamedBuffer StreamBufferUpload(RHICopyBatch copyBatch, nri::Buffer* dstBuffer, uint64_t dstOffset, const void* data, uint64_t size, uint32_t alignment = 16);
-        RHIStreamedBuffer StreamBufferUpload(RHICopyBatch copyBatch, RHIBuffer& dstBuffer, uint64_t dstOffset, const void* data, uint64_t size, uint32_t alignment = 16);
+        KITE_API RHIStreamedBuffer StreamBufferUpload(RHICopyBatch copyBatch, nri::Buffer* dstBuffer, uint64_t dstOffset, const void* data, uint64_t size, uint32_t alignment = 16);
+        KITE_API RHIStreamedBuffer StreamBufferUpload(RHICopyBatch copyBatch, RHIBuffer& dstBuffer, uint64_t dstOffset, const void* data, uint64_t size, uint32_t alignment = 16);
 
         // Stream multiple data chunks concatenated into dynamic staging buffer and enqueue copy
-        RHIStreamedBuffer StreamBufferUploadChunks(RHICopyBatch copyBatch, nri::Buffer* dstBuffer, uint64_t dstOffset, const std::vector<RHIStreamChunk>& chunks, uint32_t alignment = 16);
-        RHIStreamedBuffer StreamBufferUploadChunks(RHICopyBatch copyBatch, RHIBuffer& dstBuffer, uint64_t dstOffset, const std::vector<RHIStreamChunk>& chunks, uint32_t alignment = 16);
+        KITE_API RHIStreamedBuffer StreamBufferUploadChunks(RHICopyBatch copyBatch, nri::Buffer* dstBuffer, uint64_t dstOffset, const std::vector<RHIStreamChunk>& chunks, uint32_t alignment = 16);
+        KITE_API RHIStreamedBuffer StreamBufferUploadChunks(RHICopyBatch copyBatch, RHIBuffer& dstBuffer, uint64_t dstOffset, const std::vector<RHIStreamChunk>& chunks, uint32_t alignment = 16);
 
         // Stream texture mipmap/subresource data into staging ring buffer and enqueue copy
-        static RHIStreamTextureDesc MakeStreamTextureDesc(RHICopyBatch copyBatch,
+        KITE_API static RHIStreamTextureDesc MakeStreamTextureDesc(RHICopyBatch copyBatch,
                                                           const RHITexture& dstTexture,
                                                           uint16_t mipLevel,
                                                           uint16_t arrayLayer,
@@ -134,19 +135,26 @@ namespace Kite::RHI {
                                                           uint32_t width = 0,
                                                           uint32_t height = 0,
                                                           uint32_t depth = 1);
-        RHIStreamedBuffer StreamTextureData(const RHIStreamTextureDesc& desc);
-        RHIStreamedBuffer StreamTextureMip(RHICopyBatch copyBatch,
+        KITE_API RHIStreamedBuffer StreamTextureData(const RHIStreamTextureDesc& desc);
+        KITE_API RHIStreamedBuffer StreamTextureMip(RHICopyBatch copyBatch,
                                            const RHITexture& dstTexture,
                                            uint16_t mipLevel,
                                            uint16_t arrayLayer,
                                            const void* data);
 
         // Record copies of all batched staging requests into command buffer (destinations must be in CopyDest state)
-        void CmdCopyStreamedData(nri::CommandBuffer& cmdBuffer, RHICopyBatch copyBatch);
-        void CmdCopyStreamedData(RHICommandBuffer& cmdBuffer, RHICopyBatch copyBatch);
+        KITE_API void CmdCopyStreamedData(nri::CommandBuffer& cmdBuffer, RHICopyBatch copyBatch);
+        KITE_API void CmdCopyStreamedData(RHICommandBuffer& cmdBuffer, RHICopyBatch copyBatch);
 
         // Must be called once at the end of every frame (advances ring buffer slot & recycles garbage)
-        bool EndFrame();
+        KITE_API bool EndFrame();
+
+        // Non-blocking check whether at least one internal NRIStreamer frame ring slot is available.
+        KITE_API bool CanEndFrameAsync() const;
+
+        // Non-blocking frame advance gated by RHICompletionToken (never calls WaitIdle).
+        // Returns false under backpressure if all QueuedFrameNum ring slots are still in flight on GPU.
+        KITE_API bool EndFrameAsync(RHICompletionToken submittedFrameToken);
 
     private:
         bool Build(RHIDevice& device, const RHIStreamerDesc& desc);
@@ -160,6 +168,7 @@ namespace Kite::RHI {
         uint64_t m_ConstantEnd = 0, m_HostUsed = 0;
         bool m_CanWrapConstants = true;
         std::vector<std::unique_ptr<unsigned char[]>> m_HostBlocks;
+        std::deque<RHICompletionToken> m_InFlightFrameTokens;
     };
 
 }

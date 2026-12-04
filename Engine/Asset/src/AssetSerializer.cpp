@@ -427,7 +427,10 @@ namespace Kite {
         StaticMeshletData* outBuiltMeshlets,
         const StaticClusterDAGProfile& clusterDAGProfile,
         bool generateClusterDAG,
-        StaticClusterDAGData* outBuiltClusterDAG) {
+        StaticClusterDAGData* outBuiltClusterDAG,
+        const VirtualGeometryPageProfile& vpagProfile,
+        bool generateVirtualGeometryPages,
+        VirtualGeometryPageData* outBuiltVPAG) {
         if (outBuiltChain) {
             *outBuiltChain = {};
         }
@@ -436,6 +439,9 @@ namespace Kite {
         }
         if (outBuiltClusterDAG) {
             *outBuiltClusterDAG = {};
+        }
+        if (outBuiltVPAG) {
+            *outBuiltVPAG = {};
         }
 
         std::vector<SectionedBinaryWriter::SectionInput> combined = extraOptionalSections;
@@ -447,6 +453,9 @@ namespace Kite {
         });
         const bool hasCallerCDAG = std::any_of(combined.begin(), combined.end(), [](const auto& s) {
             return std::memcmp(s.FourCC, "CDAG", 4) == 0;
+        });
+        const bool hasCallerVPAG = std::any_of(combined.begin(), combined.end(), [](const auto& s) {
+            return std::memcmp(s.FourCC, "VPAG", 4) == 0;
         });
 
         if (generateLODs && !hasCallerLODS && !mesh.Vertices.empty() && !mesh.Indices.empty() && (mesh.Indices.size() % 3u) == 0) {
@@ -492,6 +501,27 @@ namespace Kite {
                 std::string secErr;
                 if (StaticClusterDAGBuilder::MakeClusterDAGSectionInput(dagBuild.Data, cdagSec, &secErr)) {
                     combined.push_back(std::move(cdagSec));
+                    if (generateVirtualGeometryPages && !hasCallerVPAG &&
+                        dagBuild.Data.SchemaVersion == kStaticClusterDAGSchemaVersion) {
+                        VirtualGeometryPageBuildResult vpagBuild =
+                            VirtualGeometryPageBuilder::Build(dagBuild.Data, vpagProfile);
+                        if (vpagBuild.Success) {
+                            SectionedBinaryWriter::SectionInput vpagSec{};
+                            std::string vpagErr;
+                            if (VirtualGeometryPageBuilder::MakeVPAGSectionInput(vpagBuild.Data, vpagSec, &vpagErr)) {
+                                combined.push_back(std::move(vpagSec));
+                                if (outBuiltVPAG) {
+                                    *outBuiltVPAG = std::move(vpagBuild.Data);
+                                }
+                            } else {
+                                KITE_WARN("AssetSerializer: Failed encoding VPAG section for '{0}': {1}",
+                                          mesh.Name, vpagErr);
+                            }
+                        } else if (!vpagBuild.ErrorMessage.empty()) {
+                            KITE_WARN("AssetSerializer: VPAG generation skipped for '{0}': {1}",
+                                      mesh.Name, vpagBuild.ErrorMessage);
+                        }
+                    }
                     if (outBuiltClusterDAG) {
                         *outBuiltClusterDAG = std::move(dagBuild.Data);
                     }
@@ -626,6 +656,9 @@ namespace Kite {
         bool cdagDecodedOk = false;
         bool cdagAttempted = false;
         std::string cdagFallbackReason;
+        bool vpagDecodedOk = false;
+        bool vpagAttempted = false;
+        std::string vpagFallbackReason;
         for (const auto& sec : reader.Sections()) {
             if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
             if ((sec.SectionFlags & KTDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
@@ -637,6 +670,8 @@ namespace Kite {
                 (sec.SectionSchemaVersion == kStaticClusterDAGSchemaVersionV1 ||
                  sec.SectionSchemaVersion == kStaticClusterDAGSchemaVersion)) {
                 expectedOptSchema = sec.SectionSchemaVersion;
+            } else if (std::memcmp(sec.SectionFourCC, "VPAG", 4) == 0) {
+                expectedOptSchema = kVirtualGeometryPageSchemaVersion;
             }
             const auto st = reader.ReadSection(
                 sec.SectionFourCC, expectedOptSchema, optPayload, &optDiag);
@@ -688,6 +723,43 @@ namespace Kite {
                     optDiag = cdagErr.empty() ? "CDAG does not match BASE geometry" : cdagErr;
                 }
                 cdagFallbackReason = optDiag;
+            } else if (std::memcmp(sec.SectionFourCC, "VPAG", 4) == 0) {
+                vpagAttempted = true;
+                if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
+                    VirtualGeometryPageDirectory decodedDir;
+                    std::string vpagErr;
+                    bool dirOk = VirtualGeometryPageBuilder::ParseVPAGDirectory(optPayload, decodedDir, &vpagErr) &&
+                                 (decodedDir.TotalVPAGSectionBytes == optPayload.size());
+                    if (dirOk) {
+                        for (uint32_t r = 0u; r < decodedDir.RootPageCount; ++r) {
+                            const auto& rDesc = decodedDir.PageDescs[r];
+                            std::vector<uint8_t> rootDecoded;
+                            if (!VirtualGeometryPageBuilder::DecodePagePayload(
+                                    decodedDir,
+                                    r,
+                                    optPayload.subspan(static_cast<size_t>(rDesc.FileByteOffset), rDesc.CompressedSize),
+                                    rootDecoded,
+                                    &vpagErr)) {
+                                dirOk = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (dirOk && cdagDecodedOk &&
+                        (decodedDir.TotalClusterCount != outMesh.DerivedClusterDAG.Nodes.size() ||
+                         decodedDir.TotalGroupCount != outMesh.DerivedClusterDAG.Groups.size() ||
+                         decodedDir.SourceGeometryHash != outMesh.DerivedClusterDAG.SourceGeometryHash)) {
+                        dirOk = false;
+                        vpagErr = "VPAG directory disagrees with CDAG section";
+                    }
+                    if (dirOk) {
+                        outMesh.DerivedVirtualGeometryPages = std::move(decodedDir);
+                        vpagDecodedOk = true;
+                        continue;
+                    }
+                    optDiag = vpagErr.empty() ? "VPAG section validation failed" : vpagErr;
+                }
+                vpagFallbackReason = optDiag;
             } else if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
                 continue;
             }
@@ -726,6 +798,16 @@ namespace Kite {
                 outDiagnostics->ClusterDAGFallbackReason = cdagAttempted
                     ? (cdagFallbackReason.empty() ? "CDAG section invalid; routed to discrete LOD" : cdagFallbackReason)
                     : "CDAG section absent; routed to discrete LOD";
+            }
+            outDiagnostics->HasDerivedVirtualGeometryPages = vpagDecodedOk;
+            outDiagnostics->DerivedVPAGPageCount = vpagDecodedOk ? outMesh.DerivedVirtualGeometryPages.PageCount() : 0u;
+            outDiagnostics->DerivedVPAGRootPageCount = vpagDecodedOk ? outMesh.DerivedVirtualGeometryPages.RootPageCount : 0u;
+            outDiagnostics->DerivedVPAGStreamingPageCount = vpagDecodedOk ? outMesh.DerivedVirtualGeometryPages.StreamingPageCount : 0u;
+            outDiagnostics->VirtualGeometryFallbackToNonStreaming = !vpagDecodedOk;
+            if (!vpagDecodedOk) {
+                outDiagnostics->VirtualGeometryFallbackReason = vpagAttempted
+                    ? (vpagFallbackReason.empty() ? "VPAG section invalid; routed to non-streaming CDAG/LOD" : vpagFallbackReason)
+                    : "VPAG section absent; routed to non-streaming CDAG/LOD";
             }
         }
         return true;

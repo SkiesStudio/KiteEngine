@@ -22,6 +22,8 @@ namespace Kite {
         std::string ProfileName;
         bool WarningsAsErrors = false;
         bool ValidateTextures = true;
+        bool ValidateNaniteGeometry = true;
+        uint32_t NaniteStreamingWarningTriangleThreshold = 50000u;
         CookGraphBuildOptions GraphOptions;
     };
 

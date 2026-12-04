@@ -45,6 +45,6 @@ namespace Kite {
         size_t m_BufferLen = 0;
     };
 
-    uint32_t ComputeCRC32(const void* data, size_t size, uint32_t seed = 0);
+    KITE_API uint32_t ComputeCRC32(const void* data, size_t size, uint32_t seed = 0);
 
 } // namespace Kite
