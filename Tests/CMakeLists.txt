@@ -539,3 +539,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM28RouteUnificationTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM28CompatAndLifecycleTests
+    src/Test_M28CompatAndLifecycle.cpp
+)
+target_link_libraries(KiteM28CompatAndLifecycleTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28CompatAndLifecycleTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28CompatAndLifecycleTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28CompatAndLifecycleTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28CompatAndLifecycleTests
+    COMMAND KiteM28CompatAndLifecycleTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28CompatAndLifecycleTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 900)
