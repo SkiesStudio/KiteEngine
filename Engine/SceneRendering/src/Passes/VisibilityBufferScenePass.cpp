@@ -660,6 +660,7 @@ namespace Kite::Passes {
         in.LocalShadowCBV = fs.ShadowsPass->GetLocalShadows().GetConstantsCBV();
         in.ReflectionProbeCBV = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
         in.DDGICBV = fs.ActiveForwardDDGICBV;
+        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
         in.IrradianceSRV = fs.EnvCoordinator->ActiveIrradiance() ? fs.EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
         in.PrefilterSRV = fs.EnvCoordinator->ActivePrefilter() ? fs.EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
         in.BRDFLUTSRV = fs.EnvCoordinator->ActiveBRDF() ? fs.EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
@@ -1269,6 +1270,9 @@ namespace Kite::Passes {
         }
         if (!m_Owner->m_Pass.BeginFrame()) {
             return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass BeginFrame failed");
+        }
+        if (fs.World && !m_Owner->m_Pass.SetWindEnvironment(fs.World->Wind)) {
+            return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass SetWindEnvironment failed");
         }
 
         m_Owner->m_UseMeshShaderForFrame = useMeshShaderForFrame;

@@ -41,10 +41,14 @@ namespace Kite {
         float OcclusionGain = 0.35f;
         float OcclusionSmoothing = 10.0f;
         uint32_t OcclusionLayerMask = 0xFFFFFFFFu;
+        float WindVolumeScale = 0.0f;
+        float WindPitchScale = 0.0f;
 
         // Runtime playback & occlusion state (excluded from serialization)
         bool IsOccluded = false;
         float CurrentOcclusionFactor = 1.0f;
+        float CurrentWindVolumeFactor = 1.0f;
+        float CurrentWindPitchFactor = 1.0f;
         std::shared_ptr<AudioSource> Source;
 
         AudioSourceComponent() = default;
@@ -101,8 +105,8 @@ namespace Kite {
 
         void SyncProperties() {
             if (!Source) return;
-            Source->SetVolume(Volume * CurrentOcclusionFactor);
-            Source->SetPitch(Pitch);
+            Source->SetVolume(Volume * CurrentOcclusionFactor * CurrentWindVolumeFactor);
+            Source->SetPitch(Pitch * CurrentWindPitchFactor);
             Source->SetLooping(Loop);
             Source->SetSpatial(Spatialized);
             Source->SetAttenuationModel(Attenuation);

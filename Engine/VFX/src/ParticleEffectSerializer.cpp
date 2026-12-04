@@ -299,6 +299,7 @@ namespace Kite {
         block.SetVec3("curlNoiseScroll", config.CurlNoise.ScrollSpeed);
         block.SetVec3("wind", config.Wind);
         block.SetFloat("windInfluence", config.WindInfluence);
+        block.SetBool("followSceneWind", config.FollowSceneWind);
         block.SetFloat("buoyancy", config.Buoyancy);
         block.SetBool("useVelocityOverLifetime", config.UseVelocityOverLifetime);
         block.SetBool("velocityOverLifetimeLocalSpace", config.VelocityOverLifetimeLocalSpace);
@@ -681,6 +682,7 @@ namespace Kite {
 
         outConfig.Wind = block.GetVec3("wind", outConfig.Wind);
         outConfig.WindInfluence = block.GetFloat("windInfluence", outConfig.WindInfluence);
+        outConfig.FollowSceneWind = block.GetBool("followSceneWind", outConfig.FollowSceneWind);
         outConfig.Buoyancy = block.GetFloat("buoyancy", outConfig.Buoyancy);
         outConfig.UseVelocityOverLifetime = block.GetBool("useVelocityOverLifetime", outConfig.UseVelocityOverLifetime);
         outConfig.VelocityOverLifetimeLocalSpace = block.GetBool("velocityOverLifetimeLocalSpace", outConfig.VelocityOverLifetimeLocalSpace);

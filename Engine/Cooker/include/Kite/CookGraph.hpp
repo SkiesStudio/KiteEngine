@@ -41,6 +41,7 @@ namespace Kite {
         PhysicsMaterial,
         CookedPhysicsShape,
         PhysicsRagdoll,
+        NavMesh,
         Audio,
         Font,
         Shader,

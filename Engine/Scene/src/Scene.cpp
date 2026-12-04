@@ -23,6 +23,11 @@
 #include <Kite/Input.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/WindComponents.hpp>
+#include <Kite/WindField.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
+#include <Kite/Navigation/NavMeshBaker.hpp>
 #include <Kite/SceneJointBridge.hpp>
 #include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/PhysicsRagdoll.hpp>
@@ -67,7 +72,9 @@ namespace Kite {
           m_SpatialGrid(std::make_unique<SceneSpatialGrid>()),
           m_Significance(std::make_unique<SceneSignificance>(*this)),
           m_Scheduler(std::make_unique<SceneScheduler>(*this)),
-          m_TransformHistory(std::make_unique<SceneTransformHistory>()) {
+          m_TransformHistory(std::make_unique<SceneTransformHistory>()),
+          m_NavigationWorld(std::make_unique<Navigation::NavigationWorld>()),
+          m_WindField(std::make_unique<WindField>()) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
         EnableWorldTransformChangeTracking();
         m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
@@ -241,7 +248,9 @@ namespace Kite {
         SceneScriptBridge::OnRuntimeStop(*this);
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
+        SceneNavigationBridge::OnRuntimeStop(*this);
         if (m_VFXSystem) m_VFXSystem->Clear();
+        if (m_WindField) m_WindField->Reset();
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
         m_EventBus.Clear();
@@ -261,6 +270,54 @@ namespace Kite {
         m_PendingJointEntities.clear();
         if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Significance) m_Significance->ResetSession();
+    }
+
+    Navigation::NavigationWorld* Scene::GetNavigationWorld() {
+        return m_NavigationWorld.get();
+    }
+
+    const Navigation::NavigationWorld* Scene::GetNavigationWorld() const {
+        return m_NavigationWorld.get();
+    }
+
+    WindField& Scene::GetWindField() {
+        return *m_WindField;
+    }
+
+    const WindField& Scene::GetWindField() const {
+        return *m_WindField;
+    }
+
+    double Scene::GetDeterministicSimTimeSeconds() const noexcept {
+        return m_ActiveFixedTick
+            ? (m_CommittedSimTime + static_cast<double>(m_LastFixedDt))
+            : m_CommittedSimTime;
+    }
+
+    double Scene::GetInterpolatedWindSimTimeSeconds() const noexcept {
+        return m_CommittedSimTime +
+               static_cast<double>(m_PresentationAlpha) * static_cast<double>(m_LastFixedDt);
+    }
+
+    void Scene::CancelActiveNavMeshBake() {
+        m_NavBakeOwner.Invalidate();
+        if (m_NavBakeJob.IsValid()) {
+            m_NavBakeJob.Cancel();
+            if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+                m_NavBakeJob.Wait();
+            }
+            m_NavBakeJob.Detach();
+        }
+        m_NavBakeRunning = false;
+    }
+
+    std::shared_ptr<Navigation::NavBakeProgress> Scene::GetActiveNavBakeProgress() const {
+        return m_ActiveNavBakeProgress;
+    }
+
+    bool Scene::IsNavMeshBakeInProgress() const {
+        return m_NavBakeRunning && m_ActiveNavBakeProgress &&
+               !m_ActiveNavBakeProgress->Finished.load(std::memory_order_acquire);
     }
 
     void Scene::QueueSpatialEntity(entt::registry&, entt::entity entity) {
@@ -401,6 +458,8 @@ namespace Kite {
         }
         if (dormant != wasDormant) {
             SceneScriptBridge::OnEntityDormancyChanged(*this, entity, dormant);
+            SceneNavigationBridge::OnEntityDormancyChanged(*this, entity, dormant);
+            SceneCharacterBridge::OnEntityDormancyChanged(*this, entity, dormant);
             if (m_TransformHistory) {
                 m_TransformHistory->NotifyEntityDiscontinuity(entity);
             }
@@ -701,6 +760,8 @@ namespace Kite {
         SceneScriptBridge::OnRuntimeStart(*this);
         SceneCharacterBridge::OnRuntimeStart(*this, physicsScene);
         SceneAudioBridge::OnRuntimeStart(*this);
+        SceneNavigationBridge::OnRuntimeStart(*this);
+        if (m_WindField) m_WindField->SyncFromScene(*this);
         if (!StartExtensions()) {
             OnRuntimeStop(physicsScene); m_SimulationFaulted = true;
             KITE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
@@ -762,11 +823,15 @@ namespace Kite {
         if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
+        if (m_WindField) m_WindField->SyncFromScene(*this);
+        SceneNavigationBridge::SyncDynamicObstacles(*this, fixedDt.GetSeconds());
+        SceneNavigationBridge::UpdateCrowdAndAgents(*this, fixedDt.GetSeconds());
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
         SceneAnimationSystem::PreparePrePhysicsTargetPoses(*this, fixedDt);
         if (ps) SceneRagdollBridge::DrivePrePhysicsPoses(*this, ps, fixedDt.GetSeconds());
         RunExtensionPhase(ExtensionPhase::FixedControls, fixedDt.GetSeconds());
+        ScenePhysicsBridge::ApplyWindForces(*this, ps);
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         if (ps) SceneJointBridge::SyncJointsBeforeStep(*this, ps);
     }
@@ -792,6 +857,7 @@ namespace Kite {
         else UpdateWorldTransformsParallel(64);
         if (ps) SceneRagdollBridge::WriteBackRagdollPoses(*this, ps);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
+        SceneNavigationBridge::SyncAgentsFromPhysics(*this);
         ScenePhysicsBridge::DispatchContactEvents(*this, ps);
         if (ps) SceneJointBridge::EvaluateBreakageAndSync(*this, ps, m_ExtensionFixedDelta);
         m_EventBus.Drain(4);
@@ -836,6 +902,7 @@ namespace Kite {
         if (!CanMutate() || m_SimulationFaulted || m_ActiveFixedTick || !std::isfinite(dt) || dt <= 0.0f) return;
         if (m_PreviousFixedDt != 0.0f && m_PreviousFixedDt != dt) InvalidateFixedTickContinuity();
         m_PreviousFixedDt = dt;
+        m_LastFixedDt = dt;
         m_ActiveFixedTick = FixedTickContext{++m_SimulationTickCounter, fixedDt,
             m_SessionGeneration, m_DiscontinuityEpoch};
         struct CloseTick {
@@ -866,6 +933,7 @@ namespace Kite {
             }
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
+            m_CommittedSimTime += static_cast<double>(dt);
         }
     }
 
@@ -875,6 +943,7 @@ namespace Kite {
         m_CommittedTickCount = 0;
         m_SimulationTickCounter = 0;
         m_PreviousFixedDt = 0.0f;
+        m_CommittedSimTime = 0.0;
         m_ObservedClock = nullptr;
         m_ObservedClockEpoch = 0;
         m_TickMovedEntities.clear();
@@ -1006,7 +1075,12 @@ namespace Kite {
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
+        SceneNavigationBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
+        if (m_WindField) {
+            m_WindField->ClearAllWeatherOverrides();
+            m_WindField->SyncFromScene(*this);
+        }
         if (activePhysics) {
             SceneJointBridge::TeardownAllJoints(*this, activePhysics, true);
             SceneRagdollBridge::TeardownAllRagdolls(*this, false);

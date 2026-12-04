@@ -28,7 +28,8 @@ namespace Kite {
         AnimationClip,
         AnimatorController,
         AnimationRetargetProfile,
-        Prefab
+        Prefab,
+        NavMesh
     };
 
     using AssetSourceLocation = TextSourceLocation;

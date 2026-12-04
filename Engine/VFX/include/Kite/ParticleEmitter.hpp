@@ -163,6 +163,7 @@ namespace Kite {
         // Environmental Forces, Velocity/Force Curves & Orbital Velocity
         glm::vec3 Wind = glm::vec3(0.0f);
         float WindInfluence = 0.5f;
+        bool FollowSceneWind = false;
         float Buoyancy = 0.0f;
         std::vector<ParticleForceField> ForceFields;
 

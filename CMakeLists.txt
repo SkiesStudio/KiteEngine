@@ -107,6 +107,7 @@ add_subdirectory(ThirdParty/NRI)
 add_subdirectory(ThirdParty/bc7enc_rdo)
 add_subdirectory(ThirdParty/lz4)
 add_subdirectory(ThirdParty/meshoptimizer)
+add_subdirectory(ThirdParty/recastnavigation)
 
 
 # Load engine modules according to architectural hierarchy
@@ -123,6 +124,7 @@ add_subdirectory(Engine/Project)
 add_subdirectory(Engine/Plugin)
 add_subdirectory(Engine/UI2D)
 add_subdirectory(Engine/Physics)
+add_subdirectory(Engine/Navigation)
 add_subdirectory(Engine/PhysicsDebug)
 add_subdirectory(Engine/SceneData)
 add_subdirectory(Engine/Scene)

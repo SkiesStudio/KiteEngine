@@ -447,6 +447,7 @@ void EditorLayer::RenderMainMenuBar() {
             }
             ImGui::MenuItem("Plugins", nullptr, &m_ShowPluginsPanel);
             ImGui::MenuItem("Profiler & Diagnostics", nullptr, &m_ShowTelemetry);
+            ImGui::MenuItem("NavMesh Baker", nullptr, &m_ShowNavMeshBaker);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);
             if (ImGui::BeginMenu("Nanite Visualization")) {
                 for (uint32_t i = 0u; i < Kite::kNaniteVisualizeModeCount; ++i) {

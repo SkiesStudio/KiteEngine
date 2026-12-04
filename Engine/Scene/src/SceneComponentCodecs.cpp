@@ -18,6 +18,8 @@
 #include <Kite/MaterialComponentCodec.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/MeshResourceResolver.hpp>
+#include <Kite/NavigationComponents.hpp>
+#include <Kite/WindComponents.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/JointComponents.hpp>
@@ -1525,6 +1527,8 @@ namespace Kite {
                     .WithDisplayName("Max Angular Velocity").WithRange(0.0f, 1000.0f, 0.5f),
                 MakeProperty<RigidBody3D, &RigidBody3D::AllowSleeping>("AllowSleeping", PropertyType::Bool)
                     .WithDisplayName("Allow Sleeping"),
+                MakeProperty<RigidBody3D, &RigidBody3D::WindDragCoefficient>("WindDragCoefficient", PropertyType::Float)
+                    .WithDisplayName("Wind Drag Coefficient").WithRange(0.0f, 100.0f, 0.05f),
             };
 
             ReflectedCodecOverrides overrides;
@@ -1881,12 +1885,18 @@ namespace Kite {
                     .WithRange(0.0f, 1.0f, 0.01f),
                 MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionSmoothing>("OcclusionSmoothing", PropertyType::Float)
                     .WithRange(0.1f, 60.0f, 0.25f),
-                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionLayerMask>("OcclusionLayerMask", PropertyType::Bitmask)
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionLayerMask>("OcclusionLayerMask", PropertyType::Bitmask),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::WindVolumeScale>("WindVolumeScale", PropertyType::Float)
+                    .WithDisplayName("Wind Volume Scale").WithRange(0.0f, 10.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::WindPitchScale>("WindPitchScale", PropertyType::Float)
+                    .WithDisplayName("Wind Pitch Scale").WithRange(-1.0f, 1.0f, 0.01f)
             };
             desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
                 auto& dst = *static_cast<AudioSourceComponent*>(dstComponent);
                 dst.IsOccluded = false;
                 dst.CurrentOcclusionFactor = 1.0f;
+                dst.CurrentWindVolumeFactor = 1.0f;
+                dst.CurrentWindPitchFactor = 1.0f;
                 dst.Source.reset();
             };
             RegisterReflectedCodec<AudioSourceComponent>(codecs, std::move(desc));
@@ -3220,6 +3230,508 @@ namespace Kite {
                     .WithDisplayName("Max Voices").WithRange(1.0f, 64.0f, 1.0f),
             };
             RegisterReflectedCodec<PhysicsImpactAudioComponent>(codecs, std::move(desc));
+        }
+
+        // Navigation Components (M31-C1.1)
+        // 1) NavMeshVolumeComponent (Tier 2 HookedReflected + dynamic profiles/costs/rules + BakedNavBytes snapshot)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "NavMeshVolumeComponent";
+            desc.DisplayName = "NavMesh Volume";
+            desc.Category = "Navigation";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.CustomInspectorId = "NavMeshVolumeComponent";
+            BindComponentOps<NavMeshVolumeComponent>(desc);
+            desc.Properties = {
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::HalfExtents>("HalfExtents", PropertyType::Vec3)
+                    .WithDisplayName("Half Extents"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::Priority>("Priority", PropertyType::Int32)
+                    .WithDisplayName("Priority"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::EnableDynamicObstacles>("EnableDynamicObstacles", PropertyType::Bool)
+                    .WithDisplayName("Enable Dynamic Obstacles"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::GeometrySourceMask>("GeometrySourceMask", PropertyType::Bitmask)
+                    .WithDisplayName("Geometry Source Mask"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::BakedAssetPath>("BakedAssetPath", PropertyType::String,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithDisplayName("Baked Asset Path").WithAssetKind("NavMesh"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::BakedAssetUUID>("BakedAssetUUID", PropertyType::AssetUUID,
+                    kDefaultPropertyFlags | PropertyFlags::AssetRef).WithDisplayName("Baked Asset UUID").WithAssetKind("NavMesh"),
+                MakeProperty<NavMeshVolumeComponent, &NavMeshVolumeComponent::MaxTileRebuildsPerTick>("MaxTileRebuildsPerTick", PropertyType::UInt32)
+                    .WithDisplayName("Max Tile Rebuilds Per Tick").WithRange(1.0f, 64.0f, 1.0f),
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComp) {
+                auto& dst = *static_cast<NavMeshVolumeComponent*>(dstComp);
+                // Keep immutable BakedNavBytes shared pointer intact for O(1) Edit<->Play snapshot;
+                // reset runtime mount flag only.
+                dst.RuntimeMounted = false;
+            };
+            desc.PostDeserializeClampFn = [](void* compPtr) {
+                auto& v = *static_cast<NavMeshVolumeComponent*>(compPtr);
+                v.HalfExtents = glm::max(v.HalfExtents, glm::vec3{0.5f});
+                v.MaxTileRebuildsPerTick = std::clamp(v.MaxTileRebuildsPerTick, 1u, 64u);
+                if (v.AgentProfiles.empty()) {
+                    v.AgentProfiles.push_back(Navigation::NavAgentProfile{});
+                }
+            };
+
+            ReflectedCodecOverrides overrides;
+            overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+                const auto* d = ReflectionRegistry::Get().FindType("NavMeshVolumeComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity) || !ctx.Registry.all_of<NavMeshVolumeComponent>(ctx.Entity)) {
+                    return false;
+                }
+                const auto& v = ctx.Registry.get<NavMeshVolumeComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::WritePropertyTreeFromDescriptor(*d, &v, out)) {
+                    return false;
+                }
+                out.Properties["AgentProfileCount"] = PropertyValue::FromUInt64(v.AgentProfiles.size());
+                for (size_t i = 0; i < v.AgentProfiles.size(); ++i) {
+                    const auto& p = v.AgentProfiles[i];
+                    const std::string pre = "AgentProfiles[" + std::to_string(i) + "].";
+                    out.Properties[pre + "AgentTypeId"] = PropertyValue::FromUInt64(p.AgentTypeId);
+                    out.Properties[pre + "Name"] = PropertyValue::FromString(p.Name);
+                    out.Properties[pre + "Radius"] = PropertyValue::FromFloat(p.Radius);
+                    out.Properties[pre + "Height"] = PropertyValue::FromFloat(p.Height);
+                    out.Properties[pre + "MaxClimb"] = PropertyValue::FromFloat(p.MaxClimb);
+                    out.Properties[pre + "MaxSlopeDeg"] = PropertyValue::FromFloat(p.MaxSlopeDeg);
+                    out.Properties[pre + "CellSize"] = PropertyValue::FromFloat(p.CellSize);
+                    out.Properties[pre + "CellHeight"] = PropertyValue::FromFloat(p.CellHeight);
+                    out.Properties[pre + "TileSizeVoxels"] = PropertyValue::FromInt(p.TileSizeVoxels);
+                    out.Properties[pre + "MaxTiles"] = PropertyValue::FromUInt64(p.MaxTiles);
+                    out.Properties[pre + "MaxPolysPerTile"] = PropertyValue::FromUInt64(p.MaxPolysPerTile);
+                    out.Properties[pre + "MaxAgents"] = PropertyValue::FromUInt64(p.MaxAgents);
+                    out.Properties[pre + "MaxLayersPerTile"] = PropertyValue::FromUInt64(p.MaxLayersPerTile);
+                    out.Properties[pre + "MaxObstacles"] = PropertyValue::FromUInt64(p.MaxObstacles);
+                    out.Properties[pre + "MaxSimplificationError"] = PropertyValue::FromFloat(p.MaxSimplificationError);
+                    out.Properties[pre + "MinRegionArea"] = PropertyValue::FromInt(p.MinRegionArea);
+                    out.Properties[pre + "MergeRegionArea"] = PropertyValue::FromInt(p.MergeRegionArea);
+                    out.Properties[pre + "DetailSampleDist"] = PropertyValue::FromFloat(p.DetailSampleDist);
+                    out.Properties[pre + "DetailSampleMaxError"] = PropertyValue::FromFloat(p.DetailSampleMaxError);
+                }
+                for (size_t i = 0; i < v.AreaCosts.size(); ++i) {
+                    const float defCost = (i == 0) ? 0.0f : 1.0f;
+                    if (std::abs(v.AreaCosts[i] - defCost) > 1e-4f) {
+                        out.Properties["AreaCosts[" + std::to_string(i) + "]"] = PropertyValue::FromFloat(v.AreaCosts[i]);
+                    }
+                }
+                out.Properties["SurfaceRuleCount"] = PropertyValue::FromUInt64(v.SurfaceAreaRules.size());
+                for (size_t i = 0; i < v.SurfaceAreaRules.size(); ++i) {
+                    const std::string pre = "SurfaceRules[" + std::to_string(i) + "].";
+                    out.Properties[pre + "SurfaceTag"] = PropertyValue::FromString(v.SurfaceAreaRules[i].SurfaceTag);
+                    out.Properties[pre + "AreaId"] = PropertyValue::FromUInt64(v.SurfaceAreaRules[i].AreaId);
+                }
+                return true;
+            };
+
+            overrides.CustomReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
+                const auto* d = ReflectionRegistry::Get().FindType("NavMeshVolumeComponent");
+                if (!d || !ctx.Registry.valid(ctx.Entity)) {
+                    return false;
+                }
+                auto& v = ctx.Registry.get_or_emplace<NavMeshVolumeComponent>(ctx.Entity);
+                if (!ReflectedCodecDetail::ReadPropertyTreeToDescriptor(*d, ctx, &v, tree)) {
+                    return false;
+                }
+                if (const auto* cntProp = FindProp(tree, "AgentProfileCount")) {
+                    const size_t cnt = static_cast<size_t>(std::min<u64>(cntProp->AsUInt64(1ull), 32ull));
+                    v.AgentProfiles.assign(std::max<size_t>(1u, cnt), Navigation::NavAgentProfile{});
+                }
+                for (const auto& [path, val] : tree.Properties) {
+                    if (path.starts_with("AgentProfiles[")) {
+                        const size_t close = path.find("].", 14);
+                        if (close == std::string::npos) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(path.substr(14, close - 14)); } catch (...) { continue; }
+                        if (idx >= 32u) continue;
+                        if (idx >= v.AgentProfiles.size()) v.AgentProfiles.resize(idx + 1);
+                        auto& p = v.AgentProfiles[idx];
+                        const std::string_view rem = std::string_view(path).substr(close + 2);
+                        if (rem == "AgentTypeId") p.AgentTypeId = static_cast<uint32_t>(val.AsUInt64(p.AgentTypeId));
+                        else if (rem == "Name") p.Name = val.AsString();
+                        else if (rem == "Radius") p.Radius = val.AsFloat(p.Radius);
+                        else if (rem == "Height") p.Height = val.AsFloat(p.Height);
+                        else if (rem == "MaxClimb") p.MaxClimb = val.AsFloat(p.MaxClimb);
+                        else if (rem == "MaxSlopeDeg") p.MaxSlopeDeg = val.AsFloat(p.MaxSlopeDeg);
+                        else if (rem == "CellSize") p.CellSize = val.AsFloat(p.CellSize);
+                        else if (rem == "CellHeight") p.CellHeight = val.AsFloat(p.CellHeight);
+                        else if (rem == "TileSizeVoxels") p.TileSizeVoxels = static_cast<int32_t>(val.AsInt(p.TileSizeVoxels));
+                        else if (rem == "MaxTiles") p.MaxTiles = static_cast<uint32_t>(val.AsUInt64(p.MaxTiles));
+                        else if (rem == "MaxPolysPerTile") p.MaxPolysPerTile = static_cast<uint32_t>(val.AsUInt64(p.MaxPolysPerTile));
+                        else if (rem == "MaxAgents") p.MaxAgents = static_cast<uint32_t>(val.AsUInt64(p.MaxAgents));
+                        else if (rem == "MaxLayersPerTile") p.MaxLayersPerTile = static_cast<uint32_t>(val.AsUInt64(p.MaxLayersPerTile));
+                        else if (rem == "MaxObstacles") p.MaxObstacles = static_cast<uint32_t>(val.AsUInt64(p.MaxObstacles));
+                        else if (rem == "MaxSimplificationError") p.MaxSimplificationError = val.AsFloat(p.MaxSimplificationError);
+                        else if (rem == "MinRegionArea") p.MinRegionArea = static_cast<int32_t>(val.AsInt(p.MinRegionArea));
+                        else if (rem == "MergeRegionArea") p.MergeRegionArea = static_cast<int32_t>(val.AsInt(p.MergeRegionArea));
+                        else if (rem == "DetailSampleDist") p.DetailSampleDist = val.AsFloat(p.DetailSampleDist);
+                        else if (rem == "DetailSampleMaxError") p.DetailSampleMaxError = val.AsFloat(p.DetailSampleMaxError);
+                    } else if (path.starts_with("AreaCosts[") && path.back() == ']') {
+                        size_t idx = 0;
+                        try { idx = std::stoul(path.substr(10, path.size() - 11)); } catch (...) { continue; }
+                        if (idx < v.AreaCosts.size()) {
+                            v.AreaCosts[idx] = val.AsFloat(v.AreaCosts[idx]);
+                        }
+                    } else if (path == "SurfaceRuleCount") {
+                        const size_t cnt = static_cast<size_t>(std::min<u64>(val.AsUInt64(0), 256ull));
+                        v.SurfaceAreaRules.resize(cnt);
+                    } else if (path.starts_with("SurfaceRules[")) {
+                        const size_t close = path.find("].", 13);
+                        if (close == std::string::npos) continue;
+                        size_t idx = 0;
+                        try { idx = std::stoul(path.substr(13, close - 13)); } catch (...) { continue; }
+                        if (idx >= 256u) continue;
+                        if (idx >= v.SurfaceAreaRules.size()) v.SurfaceAreaRules.resize(idx + 1);
+                        const std::string_view rem = std::string_view(path).substr(close + 2);
+                        if (rem == "SurfaceTag") v.SurfaceAreaRules[idx].SurfaceTag = val.AsString();
+                        else if (rem == "AreaId") v.SurfaceAreaRules[idx].AreaId = static_cast<uint32_t>(val.AsUInt64(1ull));
+                    }
+                }
+                if (d->PostDeserializeClampFn) {
+                    d->PostDeserializeClampFn(&v);
+                }
+                return true;
+            };
+
+            overrides.CustomWriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
+                const auto* he = FindProp(tree, "HalfExtents");
+                const auto* pri = FindProp(tree, "Priority");
+                const auto* dyn = FindProp(tree, "EnableDynamicObstacles");
+                const auto* gsm = FindProp(tree, "GeometrySourceMask");
+                const auto* path = FindProp(tree, "BakedAssetPath");
+                const auto* uuid = FindProp(tree, "BakedAssetUUID");
+                const auto* mtr = FindProp(tree, "MaxTileRebuildsPerTick");
+                out << "    NavMeshVolumeComponent:\n";
+                CodecYaml::WriteVec3(out, "HalfExtents", he ? he->AsVec3(glm::vec3{25.0f, 10.0f, 25.0f}) : glm::vec3{25.0f, 10.0f, 25.0f});
+                out << "      Priority: " << (pri ? pri->AsInt(0) : 0) << "\n";
+                out << "      EnableDynamicObstacles: " << ((dyn ? dyn->AsBool(true) : true) ? "true" : "false") << "\n";
+                out << "      GeometrySourceMask: " << (gsm ? gsm->AsUInt64(NavGeoSource_All) : NavGeoSource_All) << "\n";
+                if (path && !path->AsString().empty()) {
+                    out << "      BakedAssetPath: " << path->AsString() << "\n";
+                }
+                if (uuid && uuid->AsUInt64() != 0ull) {
+                    out << "      BakedAssetUUID: " << uuid->AsUInt64() << "\n";
+                }
+                out << "      MaxTileRebuildsPerTick: " << (mtr ? mtr->AsUInt64(4ull) : 4ull) << "\n";
+                const size_t profCount = static_cast<size_t>(std::min<u64>(
+                    FindProp(tree, "AgentProfileCount") ? FindProp(tree, "AgentProfileCount")->AsUInt64(1ull) : 1ull, 32ull));
+                out << "      AgentProfileCount: " << profCount << "\n";
+                for (size_t i = 0; i < profCount; ++i) {
+                    const std::string tp = "AgentProfiles[" + std::to_string(i) + "].";
+                    const std::string yp = "AgentProfile_" + std::to_string(i) + "_";
+                    auto wp = [&](const char* k, const auto& defVal) {
+                        const auto* pv = FindProp(tree, tp + k);
+                        if constexpr (std::is_same_v<std::decay_t<decltype(defVal)>, std::string>) {
+                            out << "      " << yp << k << ": " << (pv ? pv->AsString() : defVal) << "\n";
+                        } else if constexpr (std::is_floating_point_v<std::decay_t<decltype(defVal)>>) {
+                            out << "      " << yp << k << ": " << (pv ? pv->AsFloat(defVal) : defVal) << "\n";
+                        } else if constexpr (std::is_signed_v<std::decay_t<decltype(defVal)>>) {
+                            out << "      " << yp << k << ": " << (pv ? pv->AsInt(defVal) : defVal) << "\n";
+                        } else {
+                            out << "      " << yp << k << ": " << (pv ? pv->AsUInt64(defVal) : defVal) << "\n";
+                        }
+                    };
+                    wp("AgentTypeId", static_cast<u64>(i));
+                    wp("Name", std::string("Humanoid"));
+                    wp("Radius", 0.4f);
+                    wp("Height", 1.8f);
+                    wp("MaxClimb", 0.4f);
+                    wp("MaxSlopeDeg", 45.0f);
+                    wp("CellSize", 0.2f);
+                    wp("CellHeight", 0.2f);
+                    wp("TileSizeVoxels", int64_t(48));
+                    wp("MaxTiles", u64(1024));
+                    wp("MaxPolysPerTile", u64(1024));
+                    wp("MaxAgents", u64(256));
+                    wp("MaxLayersPerTile", u64(8));
+                    wp("MaxObstacles", u64(256));
+                    wp("MaxSimplificationError", 1.3f);
+                    wp("MinRegionArea", int64_t(8));
+                    wp("MergeRegionArea", int64_t(20));
+                    wp("DetailSampleDist", 6.0f);
+                    wp("DetailSampleMaxError", 1.0f);
+                }
+                for (size_t i = 0; i < 64u; ++i) {
+                    if (const auto* ac = FindProp(tree, "AreaCosts[" + std::to_string(i) + "]")) {
+                        out << "      AreaCost_" << i << ": " << ac->AsFloat(1.0f) << "\n";
+                    }
+                }
+                const size_t ruleCount = static_cast<size_t>(std::min<u64>(
+                    FindProp(tree, "SurfaceRuleCount") ? FindProp(tree, "SurfaceRuleCount")->AsUInt64(0ull) : 0ull, 256ull));
+                out << "      SurfaceRuleCount: " << ruleCount << "\n";
+                for (size_t i = 0; i < ruleCount; ++i) {
+                    const std::string tp = "SurfaceRules[" + std::to_string(i) + "].";
+                    const std::string yp = "SurfaceRule_" + std::to_string(i) + "_";
+                    const auto* tagP = FindProp(tree, tp + "SurfaceTag");
+                    const auto* areaP = FindProp(tree, tp + "AreaId");
+                    out << "      " << yp << "SurfaceTag: " << (tagP && !tagP->AsString().empty() ? tagP->AsString() : "Default") << "\n";
+                    out << "      " << yp << "AreaId: " << (areaP ? areaP->AsUInt64(1ull) : 1ull) << "\n";
+                }
+                return true;
+            };
+
+            overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& outTree) {
+                std::string k, v;
+                for (const auto& line : lines) {
+                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                    if (k == "HalfExtents") { glm::vec3 gv{}; if (CodecYaml::ParseVec3(v, gv)) outTree.Properties[k] = PropertyValue::FromVec3(gv); }
+                    else if (k == "Priority") { try { outTree.Properties[k] = PropertyValue::FromInt(std::stoll(v)); } catch (...) {} }
+                    else if (k == "EnableDynamicObstacles") { bool b = true; if (CodecYaml::ParseBool(v, b)) outTree.Properties[k] = PropertyValue::FromBool(b); }
+                    else if (k == "GeometrySourceMask" || k == "BakedAssetUUID" || k == "MaxTileRebuildsPerTick" ||
+                             k == "AgentProfileCount" || k == "SurfaceRuleCount") {
+                        try { outTree.Properties[k] = PropertyValue::FromUInt64(std::stoull(v)); } catch (...) {}
+                    } else if (k == "BakedAssetPath") {
+                        outTree.Properties[k] = PropertyValue::FromString(v);
+                    } else if (k.starts_with("AreaCost_")) {
+                        try {
+                            const size_t idx = std::stoul(k.substr(9));
+                            if (idx < 64u) outTree.Properties["AreaCosts[" + std::to_string(idx) + "]"] = PropertyValue::FromFloat(std::stof(v));
+                        } catch (...) {}
+                    } else if (k.starts_with("AgentProfile_")) {
+                        const size_t us = k.find('_', 13);
+                        if (us == std::string::npos) continue;
+                        const std::string idxStr = k.substr(13, us - 13);
+                        const std::string field = k.substr(us + 1);
+                        const std::string dstKey = "AgentProfiles[" + idxStr + "]." + field;
+                        if (field == "Name") {
+                            outTree.Properties[dstKey] = PropertyValue::FromString(v);
+                        } else if (field == "Radius" || field == "Height" || field == "MaxClimb" ||
+                                   field == "MaxSlopeDeg" || field == "CellSize" || field == "CellHeight" ||
+                                   field == "MaxSimplificationError" || field == "DetailSampleDist" ||
+                                   field == "DetailSampleMaxError") {
+                            try { outTree.Properties[dstKey] = PropertyValue::FromFloat(std::stof(v)); } catch (...) {}
+                        } else if (field == "TileSizeVoxels" || field == "MinRegionArea" || field == "MergeRegionArea") {
+                            try { outTree.Properties[dstKey] = PropertyValue::FromInt(std::stoll(v)); } catch (...) {}
+                        } else {
+                            try { outTree.Properties[dstKey] = PropertyValue::FromUInt64(std::stoull(v)); } catch (...) {}
+                        }
+                    } else if (k.starts_with("SurfaceRule_")) {
+                        const size_t us = k.find('_', 12);
+                        if (us == std::string::npos) continue;
+                        const std::string idxStr = k.substr(12, us - 12);
+                        const std::string field = k.substr(us + 1);
+                        const std::string dstKey = "SurfaceRules[" + idxStr + "]." + field;
+                        if (field == "SurfaceTag") outTree.Properties[dstKey] = PropertyValue::FromString(v);
+                        else if (field == "AreaId") { try { outTree.Properties[dstKey] = PropertyValue::FromUInt64(std::stoull(v)); } catch (...) {} }
+                    }
+                }
+                return true;
+            };
+
+            RegisterReflectedCodec<NavMeshVolumeComponent>(codecs, std::move(desc), std::move(overrides));
+        }
+
+        // 2) NavModifierVolumeComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "NavModifierVolumeComponent";
+            desc.DisplayName = "Nav Modifier Volume";
+            desc.Category = "Navigation";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Box", "Cylinder" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string { return (r == 1ull) ? "Cylinder" : "Box"; },
+                        [](std::string_view s, uint64_t& o) -> bool { o = (s == "Cylinder" || s == "1") ? 1ull : 0ull; return true; }),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::HalfExtents>("HalfExtents", PropertyType::Vec3),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.05f, 1000.0f, 0.1f),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::Height>("Height", PropertyType::Float)
+                    .WithRange(0.05f, 1000.0f, 0.1f),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::AreaId>("AreaId", PropertyType::UInt32)
+                    .WithRange(0.0f, 63.0f, 1.0f),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<NavModifierVolumeComponent, &NavModifierVolumeComponent::AgentTypeMask>("AgentTypeMask", PropertyType::Bitmask),
+            };
+            RegisterReflectedCodec<NavModifierVolumeComponent>(codecs, std::move(desc));
+        }
+
+        // 3) NavAgentComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "NavAgentComponent";
+            desc.DisplayName = "Nav Agent";
+            desc.Category = "Navigation";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<NavAgentComponent, &NavAgentComponent::AgentTypeId>("AgentTypeId", PropertyType::UInt32),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::DriveMode>("DriveMode", PropertyType::Enum)
+                    .WithEnumNames({ "TransformOnly", "CharacterControllerInput", "RootMotion" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 0ull) return "TransformOnly";
+                            if (r == 2ull) return "RootMotion";
+                            return "CharacterControllerInput";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "TransformOnly" || s == "0") o = 0ull;
+                            else if (s == "RootMotion" || s == "2") o = 2ull;
+                            else o = 1ull;
+                            return true;
+                        }),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::Radius>("Radius", PropertyType::Float).WithRange(0.05f, 50.0f, 0.05f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::Height>("Height", PropertyType::Float).WithRange(0.1f, 50.0f, 0.1f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::Speed>("Speed", PropertyType::Float).WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::Acceleration>("Acceleration", PropertyType::Float).WithRange(0.1f, 200.0f, 0.5f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::StoppingDistance>("StoppingDistance", PropertyType::Float).WithRange(0.01f, 50.0f, 0.05f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::AutoBrake>("AutoBrake", PropertyType::Bool),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::YieldToPawnInput>("YieldToPawnInput", PropertyType::Bool),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::RepathDeviationThreshold>("RepathDeviationThreshold", PropertyType::Float).WithRange(0.05f, 20.0f, 0.05f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::ObstacleAvoidanceQuality>("ObstacleAvoidanceQuality", PropertyType::UInt32).WithRange(0.0f, 7.0f, 1.0f),
+                MakeProperty<NavAgentComponent, &NavAgentComponent::SeparationWeight>("SeparationWeight", PropertyType::Float).WithRange(0.0f, 16.0f, 0.1f),
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComp) {
+                auto& a = *static_cast<NavAgentComponent*>(dstComp);
+                a.HasDestination = false;
+                a.Destination = glm::vec3{0.0f};
+                a.CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
+                a.DormantDetached = false;
+                a.LastRepathTick = 0;
+                a.LastState = {};
+                a.WasOnOffMeshLink = false;
+                a.PathCompleteEmitted = false;
+                a.PathFailedEmitted = false;
+            };
+            RegisterReflectedCodec<NavAgentComponent>(codecs, std::move(desc));
+        }
+
+        // 4) NavObstacleComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "NavObstacleComponent";
+            desc.DisplayName = "Nav Obstacle";
+            desc.Category = "Navigation";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Cylinder", "OrientedBox" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string { return (r == 1ull) ? "OrientedBox" : "Cylinder"; },
+                        [](std::string_view s, uint64_t& o) -> bool { o = (s == "OrientedBox" || s == "1") ? 1ull : 0ull; return true; }),
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::HalfExtents>("HalfExtents", PropertyType::Vec3),
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::Radius>("Radius", PropertyType::Float).WithRange(0.05f, 100.0f, 0.05f),
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::Height>("Height", PropertyType::Float).WithRange(0.05f, 100.0f, 0.05f),
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::CarveEnabled>("CarveEnabled", PropertyType::Bool),
+                MakeProperty<NavObstacleComponent, &NavObstacleComponent::MoveThreshold>("MoveThreshold", PropertyType::Float).WithRange(0.0f, 10.0f, 0.05f),
+            };
+            desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComp) {
+                auto& o = *static_cast<NavObstacleComponent*>(dstComp);
+                o.LastSyncedPos = glm::vec3{0.0f};
+                o.LastSyncedYaw = 0.0f;
+                o.RegisteredInWorld = false;
+            };
+            RegisterReflectedCodec<NavObstacleComponent>(codecs, std::move(desc));
+        }
+
+        // 5) NavLinkComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "NavLinkComponent";
+            desc.DisplayName = "Nav Off-Mesh Link";
+            desc.Category = "Navigation";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<NavLinkComponent, &NavLinkComponent::StartOffset>("StartOffset", PropertyType::Vec3),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::EndOffset>("EndOffset", PropertyType::Vec3),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::Radius>("Radius", PropertyType::Float).WithRange(0.05f, 50.0f, 0.05f),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::Bidirectional>("Bidirectional", PropertyType::Bool),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::AreaId>("AreaId", PropertyType::UInt32).WithRange(0.0f, 63.0f, 1.0f),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::UserId>("UserId", PropertyType::UInt32),
+                MakeProperty<NavLinkComponent, &NavLinkComponent::AgentTypeMask>("AgentTypeMask", PropertyType::Bitmask),
+            };
+            RegisterReflectedCodec<NavLinkComponent>(codecs, std::move(desc));
+        }
+
+        // GlobalWindComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "GlobalWindComponent";
+            desc.DisplayName = "Global Wind";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::Direction>("Direction", PropertyType::Vec3),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::BaseSpeed>("BaseSpeed", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::TurbulenceStrength>("TurbulenceStrength", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::TurbulenceFrequency>("TurbulenceFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::GustStrength>("GustStrength", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::GustFrequency>("GustFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::Enabled>("Enabled", PropertyType::Bool),
+            };
+            RegisterReflectedCodec<GlobalWindComponent>(codecs, std::move(desc));
+        }
+
+        // WindZoneComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "WindZoneComponent";
+            desc.DisplayName = "Wind Zone";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Directional", "Spherical", "Box" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 0ull) return "Directional";
+                            if (r == 2ull) return "Box";
+                            return "Spherical";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "Directional" || s == "0") o = 0ull;
+                            else if (s == "Box" || s == "2") o = 2ull;
+                            else o = 1ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Mode>("Mode", PropertyType::Enum)
+                    .WithEnumNames({ "Additive", "Override", "Vortex" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 1ull) return "Override";
+                            if (r == 2ull) return "Vortex";
+                            return "Additive";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "Override" || s == "1") o = 1ull;
+                            else if (s == "Vortex" || s == "2") o = 2ull;
+                            else o = 0ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Falloff>("Falloff", PropertyType::Enum)
+                    .WithEnumNames({ "None", "Linear", "InverseSquare" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 0ull) return "None";
+                            if (r == 2ull) return "InverseSquare";
+                            return "Linear";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "None" || s == "0") o = 0ull;
+                            else if (s == "InverseSquare" || s == "2") o = 2ull;
+                            else o = 1ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Direction>("Direction", PropertyType::Vec3),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Strength>("Strength", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.1f, 500.0f, 0.25f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::HalfExtents>("HalfExtents", PropertyType::Vec3),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Turbulence>("Turbulence", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::GustFrequency>("GustFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::GustAmplitude>("GustAmplitude", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::AffectLayerMask>("AffectLayerMask", PropertyType::Bitmask),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Enabled>("Enabled", PropertyType::Bool),
+            };
+            RegisterReflectedCodec<WindZoneComponent>(codecs, std::move(desc));
         }
     }
 

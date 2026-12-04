@@ -76,6 +76,9 @@ void EditorLayer::OnScenePlay() {
                 Kite::Input::GetActionMap().LoadDefaultBindings();
             }
         }
+        if (m_EditorScene) {
+            m_EditorScene->CancelActiveNavMeshBake();
+        }
         candidate = Kite::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Kite::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Kite::Application::Get().GetWindow().GetNativeWindow()));

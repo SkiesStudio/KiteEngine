@@ -13,6 +13,7 @@ struct NativeTerrain {
     std::uint32_t Width=16, Depth=16;
     float Spacing=1, Elevation=0, Friction=0.85f, Restitution=0.05f;
     std::vector<float> Heights=std::vector<float>(Width*Depth,0);
+    std::string SurfaceTag="Terrain";
     bool Running=false;
     bool Valid() const {
         if(Width<2||Depth<2||Width>256||Depth>256||Heights.size()!=std::size_t(Width)*Depth) return false;
@@ -27,7 +28,16 @@ struct NativeTerrain {
             parsed.Width<2||parsed.Depth<2||parsed.Width>256||parsed.Depth>256) return false;
         parsed.Heights.resize(std::size_t(parsed.Width)*parsed.Depth);
         for(auto& v:parsed.Heights) if(!(in>>v)) return false;
-        in>>std::ws; if(!in.eof()||!parsed.Valid()) return false;
+        in>>std::ws;
+        if(!in.eof()) {
+            std::string opt;
+            if(!(in>>opt) || opt.rfind("surfaceTag=", 0) != 0) return false;
+            parsed.SurfaceTag = opt.substr(11);
+            if(parsed.SurfaceTag.empty()) parsed.SurfaceTag = "Terrain";
+            in>>std::ws;
+            if(!in.eof()) return false;
+        }
+        if(!parsed.Valid()) return false;
         *this=std::move(parsed); return true;
     }
     std::string Write() const {
@@ -35,6 +45,16 @@ struct NativeTerrain {
         std::ostringstream out; out.imbue(std::locale::classic()); out<<std::setprecision(9)<<"terrain-native-v1 "<<Width<<' '<<Depth<<' '
             <<Spacing<<' '<<Elevation<<' '<<Friction<<' '<<Restitution;
         for(float v:Heights) out<<' '<<v;
+        if(!SurfaceTag.empty() && SurfaceTag!="Terrain") {
+            std::string cleanTag;
+            cleanTag.reserve(SurfaceTag.size());
+            for(char ch : SurfaceTag) {
+                if(ch!=' '&&ch!='\t'&&ch!='\r'&&ch!='\n') cleanTag.push_back(ch);
+            }
+            if(!cleanTag.empty() && cleanTag!="Terrain") {
+                out<<" surfaceTag="<<cleanTag;
+            }
+        }
         return out.str();
     }
 };

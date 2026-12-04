@@ -6,6 +6,7 @@
 #include <Kite/CharacterController.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/WindField.hpp>
 #include <Kite/VFXHashPRNG.hpp>
 #include <Kite/VFXProgramIR.hpp>
 #include <Kite/VFXRoutePolicy.hpp>
@@ -1068,6 +1069,32 @@ namespace Kite {
             }
             if (stack.Enabled && stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                struct WindSamplerContext {
+                    const WindField* Field = nullptr;
+                    double SimTime = 0.0;
+                } windCtx;
+                struct WindSamplerGuard {
+                    ParticleSystem* System = nullptr;
+                    ~WindSamplerGuard() {
+                        if (System) {
+                            System->SetSceneWindSampler({});
+                        }
+                    }
+                } windGuard;
+                if (stack.System->GetConfig().FollowSceneWind && scene) {
+                    if (const Scene* runtimeScene = scene->GetRuntimeScene()) {
+                        windCtx.Field = &runtimeScene->GetWindField();
+                        windCtx.SimTime = runtimeScene->GetDeterministicSimTimeSeconds();
+                        SceneWindSampler sampler{};
+                        sampler.User = &windCtx;
+                        sampler.SampleFn = [](void* user, const glm::vec3& worldPos) -> glm::vec3 {
+                            const auto* ctx = static_cast<const WindSamplerContext*>(user);
+                            return (ctx && ctx->Field) ? ctx->Field->Sample(worldPos, ctx->SimTime).Velocity : glm::vec3(0.0f);
+                        };
+                        stack.System->SetSceneWindSampler(sampler);
+                        windGuard.System = stack.System.get();
+                    }
+                }
                 const uint64_t droppedBefore = stack.System->GetDroppedCollisionQueryCount();
                 stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
                 const uint64_t droppedAfter = stack.System->GetDroppedCollisionQueryCount();

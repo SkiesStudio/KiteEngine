@@ -1,5 +1,7 @@
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
+#include <Kite/NavigationComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/ScenePhysicsQueries.hpp>
 #include <Kite/Components.hpp>
@@ -630,6 +632,106 @@ namespace Kite {
         if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
         return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
             ToVFXHandle(handle), paramId, VFXTypedValue::FromColor(value));
+    }
+
+    Navigation::NavPathResult ScriptableEntity::FindNavPath(
+        const glm::vec3& start,
+        const glm::vec3& end,
+        uint32_t agentTypeId,
+        const Navigation::NavQueryFilter& filter,
+        const glm::vec3& halfExtents) const {
+        auto* scene = m_Entity.GetScene();
+        const auto* navWorld = scene ? scene->GetNavigationWorld() : nullptr;
+        if (!navWorld) {
+            return {};
+        }
+        return navWorld->FindPath(agentTypeId, start, end, filter, halfExtents);
+    }
+
+    Navigation::NavRaycastHit ScriptableEntity::RaycastNavMesh(
+        const glm::vec3& start,
+        const glm::vec3& end,
+        uint32_t agentTypeId,
+        const Navigation::NavQueryFilter& filter,
+        const glm::vec3& halfExtents) const {
+        auto* scene = m_Entity.GetScene();
+        const auto* navWorld = scene ? scene->GetNavigationWorld() : nullptr;
+        if (!navWorld) {
+            return {};
+        }
+        return navWorld->RaycastNavMesh(agentTypeId, start, end, filter, halfExtents);
+    }
+
+    Navigation::NavPointSample ScriptableEntity::SampleNavMeshPoint(
+        const glm::vec3& point,
+        uint32_t agentTypeId,
+        const Navigation::NavQueryFilter& filter,
+        const glm::vec3& halfExtents) const {
+        auto* scene = m_Entity.GetScene();
+        const auto* navWorld = scene ? scene->GetNavigationWorld() : nullptr;
+        if (!navWorld) {
+            return {};
+        }
+        return navWorld->FindNearestPoint(agentTypeId, point, filter, halfExtents);
+    }
+
+    bool ScriptableEntity::SetNavDestination(const glm::vec3& target) {
+        if (!m_Entity || !m_Entity.HasComponent<NavAgentComponent>()) {
+            return false;
+        }
+        if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) {
+            return false;
+        }
+        auto& agent = m_Entity.GetComponent<NavAgentComponent>();
+        agent.Destination = target;
+        agent.HasDestination = true;
+        agent.HasSubmittedDestination = false;
+        agent.PathCompleteEmitted = false;
+        agent.PathFailedEmitted = false;
+        return true;
+    }
+
+    bool ScriptableEntity::StopNavAgent() {
+        if (!m_Entity || !m_Entity.HasComponent<NavAgentComponent>()) {
+            return false;
+        }
+        auto& agent = m_Entity.GetComponent<NavAgentComponent>();
+        agent.HasDestination = false;
+        agent.HasSubmittedDestination = false;
+        agent.PathCompleteEmitted = false;
+        agent.PathFailedEmitted = false;
+        if (auto* scene = m_Entity.GetScene()) {
+            if (auto* navWorld = scene->GetNavigationWorld();
+                navWorld && agent.CrowdHandle != Navigation::kInvalidCrowdAgentHandle) {
+                navWorld->ResetMoveTarget(agent.CrowdHandle);
+            }
+        }
+        return true;
+    }
+
+    Navigation::NavCrowdAgentState ScriptableEntity::GetNavAgentState() const {
+        if (!m_Entity || !m_Entity.HasComponent<NavAgentComponent>()) {
+            return {};
+        }
+        const auto& agent = m_Entity.GetComponent<NavAgentComponent>();
+        if (auto* scene = m_Entity.GetScene()) {
+            if (const auto* navWorld = scene->GetNavigationWorld();
+                navWorld && agent.CrowdHandle != Navigation::kInvalidCrowdAgentHandle) {
+                Navigation::NavCrowdAgentState liveState{};
+                if (navWorld->GetAgentState(agent.CrowdHandle, liveState)) {
+                    return liveState;
+                }
+            }
+        }
+        return agent.LastState;
+    }
+
+    WindSample ScriptableEntity::SampleWind(const glm::vec3& worldPos, uint32_t layerMask) const {
+        if (!m_Entity) return {};
+        if (const auto* scene = m_Entity.GetScene()) {
+            return scene->GetWindField().Sample(worldPos, scene->GetDeterministicSimTimeSeconds(), layerMask);
+        }
+        return {};
     }
 
 }

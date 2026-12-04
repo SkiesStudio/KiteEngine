@@ -1551,6 +1551,9 @@ namespace Kite::Passes {
                                 if (!desc && address == ShaderAddress{0, 8}) {
                                     desc = fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV();
                                 }
+                                if (!desc && address == ShaderAddress{0, 12}) {
+                                    desc = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+                                }
                             } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 3u) {
                                 if (address.RegisterIndex == 1u) desc = fs.ClusterHeaderSRV;
                                 else if (address.RegisterIndex == 2u) desc = fs.ClusterGridSRV;
@@ -1828,6 +1831,7 @@ namespace Kite::Passes {
         }
 
         if (!graph.DeclareRead(targetPassName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+            !graph.DeclareRead(targetPassName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fogCBV) ||
@@ -1980,6 +1984,7 @@ namespace Kite::Passes {
         }
         if (!forVelocity) {
             if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, m_DisabledFogCBV.GetCBV()) ||
@@ -2339,6 +2344,7 @@ namespace Kite::Passes {
             ? fs.TransparentFogCBV : m_DisabledFogCBV.GetCBV();
 
         if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+            !graph.DeclareRead(passName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fogCBV) ||

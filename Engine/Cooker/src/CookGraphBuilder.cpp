@@ -202,6 +202,7 @@ namespace Kite {
             if (ext == ".kite" || ext == ".kitemesh" || ext == ".kitebin") return CookTargetKind::Mesh;
             if (ext == ".physmat") return CookTargetKind::PhysicsMaterial;
             if (ext == ".kitephys") return CookTargetKind::CookedPhysicsShape;
+            if (ext == ".kitenav") return CookTargetKind::NavMesh;
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
             if (ext == ".hlsl" || ext == ".hlsli") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
@@ -227,6 +228,7 @@ namespace Kite {
                         case AssetKind::Mesh: return CookTargetKind::Mesh;
                         case AssetKind::PhysicsMaterial: return CookTargetKind::PhysicsMaterial;
                         case AssetKind::PhysicsRagdoll: return CookTargetKind::PhysicsRagdoll;
+                        case AssetKind::NavMesh: return CookTargetKind::NavMesh;
                         default: break;
                     }
                 }
@@ -773,6 +775,15 @@ namespace Kite {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::PhysicsRagdoll, req);
                         }
                     }
+                } else if (sectionName == "NavMeshVolumeComponent") {
+                    const AssetEdgeRequirement navReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "BakedAssetPath" && !v.empty()) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".BakedAssetPath", v, CookTargetKind::NavMesh, navReq);
+                        }
+                    }
                 }
             }
 
@@ -888,6 +899,10 @@ namespace Kite {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::CookedPhysicsShape, req);
                         } else if (compName == "RagdollComponent" && (k == "AssetPath" || k == "RagdollAssetPath")) {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::PhysicsRagdoll, req);
+                        } else if (compName == "NavMeshVolumeComponent" && k == "BakedAssetPath") {
+                            const AssetEdgeRequirement navReq = isEditorOnly
+                                ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".BakedAssetPath", val, CookTargetKind::NavMesh, navReq);
                         }
                     }
                 }

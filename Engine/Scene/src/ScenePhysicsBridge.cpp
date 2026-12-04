@@ -10,6 +10,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneCharacterBridge.hpp>
 #include <Kite/SceneData.hpp>
+#include <Kite/WindField.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
@@ -1323,6 +1324,53 @@ namespace Kite {
                     }
                 }
             }
+        }
+    }
+
+    void ScenePhysicsBridge::ApplyWindForces(SceneData& scene, PhysicsScene* physicsScene) {
+        if (!physicsScene) return;
+        const Scene* runtimeScene = scene.GetRuntimeScene();
+        if (!runtimeScene) return;
+
+        auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const WindField& windField = runtimeScene->GetWindField();
+        const double simTime = runtimeScene->GetDeterministicSimTimeSeconds();
+
+        constexpr float kWakeForceThreshold = 0.5f;
+        constexpr float kWakeForceThresholdSq = kWakeForceThreshold * kWakeForceThreshold;
+        constexpr float kMaxWindDragForce = 1.0e5f;
+
+        for (auto entityID : registry.view<RigidBody3D>()) {
+            const auto& rb = registry.get<RigidBody3D>(entityID);
+            if (!(rb.WindDragCoefficient > 0.0f) || !std::isfinite(rb.WindDragCoefficient)) continue;
+            if (rb.MotionType != BodyMotionType::Dynamic) continue;
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
+            if (runtimeScene->IsSimulationDormant(entityID)) continue;
+            if (rb.RuntimeBodyID.IsInvalid()) continue;
+            if (!physicsScene->IsBodyAlive(rb.RuntimeBodyID)) continue;
+            if (!physicsScene->IsBodyInSimulation(rb.RuntimeBodyID)) continue;
+            if (!physicsScene->IsBodyDynamic(rb.RuntimeBodyID)) continue;
+
+            const glm::vec3 com = physicsScene->GetCenterOfMassPosition(rb.RuntimeBodyID);
+            if (!IsFiniteVec3(com)) continue;
+
+            const WindSample ws = windField.Sample(com, simTime, 0xFFFFFFFFu);
+            const glm::vec3 bodyVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+            glm::vec3 force = rb.WindDragCoefficient * (ws.Velocity - bodyVel);
+            if (!IsFiniteVec3(force)) continue;
+
+            const float forceMagSq = glm::dot(force, force);
+            if (forceMagSq <= 1e-8f) continue;
+
+            if (forceMagSq > kMaxWindDragForce * kMaxWindDragForce) {
+                force *= (kMaxWindDragForce / std::sqrt(forceMagSq));
+            }
+
+            if (!physicsScene->IsActive(rb.RuntimeBodyID) && forceMagSq < kWakeForceThresholdSq) {
+                continue;
+            }
+            physicsScene->AddForce(rb.RuntimeBodyID, force);
         }
     }
 

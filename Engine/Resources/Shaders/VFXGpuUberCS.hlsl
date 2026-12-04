@@ -6,6 +6,7 @@
 // =============================================================================
 
 #include "VFXHashPRNG.hlsli"
+#include "WindCommon.hlsli"
 
 struct VFXGpuParticleState {
     float3 Position;
@@ -252,6 +253,23 @@ void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID) {
         u_ConstantAccelAndGravity.x,
         u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
         u_ConstantAccelAndGravity.z);
+    if ((u_FlagsAndBridge.w & 16u) != 0u) {
+        float windInf = float(u_FlagsAndBridge.w >> 16u) / 4095.0;
+        bool isLocalSim = (u_FlagsAndBridge.x != 0u);
+        float3 pWorld = isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
+        float3 windWS = KiteSampleEngineWind(pWorld, g_WindSimTime);
+        float3 windSim = windWS;
+        if (isLocalSim) {
+            float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+            float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+            float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+            windSim = float3(
+                dot(windWS, c0) / max(dot(c0, c0), 1e-6),
+                dot(windWS, c1) / max(dot(c1, c1), 1e-6),
+                dot(windWS, c2) / max(dot(c2, c2), 1e-6));
+        }
+        accel += (windSim - s.Velocity) * windInf;
+    }
     s.Velocity += accel * dt;
     float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
     s.Velocity *= dragFactor;

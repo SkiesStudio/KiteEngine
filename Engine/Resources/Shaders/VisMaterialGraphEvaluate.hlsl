@@ -240,6 +240,8 @@ float3 KiteEvaluateWorldNormalFromTBN(float3 worldNormal, float4 worldTangent, f
         geometricNormal);
 }
 
+#include "WindCommon.hlsli"
+
 // @KITE_GRAPH_DECLARATIONS@
 // @KITE_GRAPH_FUNCTION@
 

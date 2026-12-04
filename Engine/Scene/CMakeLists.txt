@@ -5,6 +5,8 @@ add_library(KiteScene OBJECT
     src/RuntimeComponentCodec.cpp
     src/SceneComponentCodecs.cpp
     src/ScenePhysicsBridge.cpp
+    src/SceneNavigationBridge.cpp
+    src/WindField.cpp
     src/SceneJointBridge.cpp
     src/SceneRagdollBridge.cpp
     src/ScenePhysicsQueries.cpp
@@ -51,6 +53,7 @@ target_link_libraries(KiteScene
         Kite::MaterialGraphCompiler
         Kite::Animation
         Kite::Physics
+        Kite::Navigation
         Kite::Asset
         Kite::Audio
         Kite::VFX

@@ -13,6 +13,19 @@ namespace {
     bool InputWorldPosition(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["position"] = "g_KiteGraphWorldPos"; return true;
     }
+    bool SceneWind(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const std::string vecVar = context.Temporary + "_vec";
+        const std::string spdVar = context.Temporary + "_spd";
+        const std::string dirVar = context.Temporary + "_dir";
+        output.Statements =
+            "    float3 " + vecVar + " = KiteSampleEngineWind(g_KiteGraphWorldPos, g_KiteGraphTime);\n"
+            "    float " + spdVar + " = length(" + vecVar + ");\n"
+            "    float3 " + dirVar + " = (" + spdVar + " > 1e-5) ? (" + vecVar + " / " + spdVar + ") : float3(1.0, 0.0, 0.0);\n";
+        output.Outputs["windVector"] = vecVar;
+        output.Outputs["windSpeed"] = spdVar;
+        output.Outputs["windDirection"] = dirVar;
+        return true;
+    }
     bool Parameter(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         if (!context.Definition.ParameterAttribute) return false;
         for (const auto& [name, value] : context.Node.Attributes) if (name == *context.Definition.ParameterAttribute) {
@@ -242,6 +255,7 @@ namespace {
             add({"InputUV", 1, 1, UV, {}, {}, {}});
             add({"InputTime", 1, 1, InputTime, {}, {}, {}});
             add({"InputWorldPosition", 1, 1, InputWorldPosition, {}, {}, {}});
+            add({"SceneWind", 1, 1, SceneWind, {}, {}, {}});
             add({"ParameterRef", 1, 1, Parameter, {}, {}, {}});
             add({"Constant", 1, 1, Constant, {}, {}, {}});
             add({"Multiply", 1, 1, Multiply, {}, {}, {}});

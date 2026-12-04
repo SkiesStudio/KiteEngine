@@ -5,6 +5,7 @@
 #include <Kite/BuiltinMesh.hpp>
 #include <Kite/ShaderPropertyReflection.hpp>
 #include <Kite/VFXRenderTypes.hpp>
+#include <Kite/WindRenderTypes.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <string>
@@ -402,6 +403,7 @@ namespace Kite {
             Decals.clear();
             VolumetricFog.reset();
             DDGIProbeGrid.reset();
+            Wind = {};
             EntityToStableUUID.clear();
             Camera = RenderCamera{};
             Skybox = RenderSkyboxData{};
@@ -448,6 +450,7 @@ namespace Kite {
         std::optional<RenderVolumetricFog> VolumetricFog;
         std::optional<RenderDDGIProbeGrid> DDGIProbeGrid;
         RenderSkyboxData Skybox;
+        RenderWindEnvironment Wind{};
 
         std::unordered_map<uint32_t, UUID> EntityToStableUUID;
         float SceneTime = 0.0f;

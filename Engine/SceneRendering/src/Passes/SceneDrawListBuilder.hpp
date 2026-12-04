@@ -221,6 +221,7 @@ namespace Kite::Passes {
         nri::Descriptor* LocalShadowCBV = nullptr;
         nri::Descriptor* ReflectionProbeCBV = nullptr;
         nri::Descriptor* ActiveForwardDDGICBV = nullptr;
+        nri::Descriptor* WindCBV = nullptr;
         nri::Descriptor* DisabledFogCBV = nullptr;
         nri::Descriptor* TransparentFogCBV = nullptr;
         nri::Descriptor* AdditiveFogCBV = nullptr;

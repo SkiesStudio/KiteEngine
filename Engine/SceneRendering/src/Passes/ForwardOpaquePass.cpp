@@ -169,8 +169,16 @@ namespace Kite::Passes {
         }
         if (!slot.SceneConstantBuffer.Init(RHIBufferDesc::Constant(
                 sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
-            !slot.LightBuffer.Init(*m_Device)) {
+            !slot.LightBuffer.Init(*m_Device) ||
+            !slot.WindConstantBuffer.Init(RHIBufferDesc::Constant(
+                (sizeof(RenderWindEnvironment) + 255u) & ~255u, RHIMemoryLocation::HostUpload, "ForwardWindCB"))) {
             return false;
+        }
+        {
+            std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+            if (!slot.WindConstantBuffer.UpdateData(paddedWind.data(), paddedWind.size())) {
+                return false;
+            }
         }
 
         slot.DefaultDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
@@ -542,6 +550,7 @@ namespace Kite::Passes {
             slot.IndirectMaterialCapacity = 0u;
             slot.LightBuffer.Shutdown();
             slot.SceneConstantBuffer.Shutdown();
+            slot.WindConstantBuffer.Shutdown();
             slot.DescriptorPool.Shutdown();
         }
         m_Slots.clear();
@@ -1201,6 +1210,15 @@ namespace Kite::Passes {
         if (!m_Owner->GetSceneConstantBuffer().IsValid() ||
             !m_Owner->GetSceneConstantBuffer().UpdateData(&fs.SceneConstants, sizeof(RHISceneConstants))) {
             return RenderPassResult::Failed("scene uniform update failed");
+        }
+
+        {
+            std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+            std::memcpy(paddedWind.data(), &world.Wind, sizeof(RenderWindEnvironment));
+            if (!m_Owner->GetWindConstantBuffer().IsValid() ||
+                !m_Owner->GetWindConstantBuffer().UpdateData(paddedWind.data(), paddedWind.size())) {
+                return RenderPassResult::Failed("wind uniform update failed");
+            }
         }
 
         return resolvedReflection.State == ReflectionState::Fallback

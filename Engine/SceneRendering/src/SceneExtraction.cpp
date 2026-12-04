@@ -4,6 +4,8 @@
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/SimulationClock.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DecalComponents.hpp>
@@ -11,6 +13,8 @@
 #include <Kite/CameraComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/VFXComponents.hpp>
+#include <Kite/WindField.hpp>
+#include <Kite/WindRenderTypes.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/VFXHashPRNG.hpp>
@@ -1929,6 +1933,10 @@ namespace Kite {
                 if (stack.Config.Modules.Size) simFlags |= 1u;
                 if (stack.Config.Modules.Color || stack.Config.Modules.Alpha) simFlags |= 2u;
                 if (step.ResetPool) simFlags |= 4u;
+                if (stack.Config.FollowSceneWind && stack.Config.Modules.Forces) simFlags |= 16u;
+                const uint32_t packedWindInf = static_cast<uint32_t>(
+                    std::clamp(stack.Config.WindInfluence, 0.0f, 16.0f) * 4095.0f + 0.5f);
+                simFlags |= (packedWindInf & 0xFFFFu) << 16u;
                 params.FlagsAndBridge = glm::uvec4(
                     (stack.Config.SimulationSpace == ParticleSimulationSpace::Local) ? 1u : 0u,
                     static_cast<uint32_t>(stack.Config.Shape.Type),
@@ -2040,6 +2048,74 @@ namespace Kite {
                 if (!inst) continue;
                 for (const auto& stack : inst->Emitters) {
                     if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
+                }
+            }
+        }
+
+        // Pack deterministic Wind environment & top-16 spatial zones into RenderWorld::Wind.
+        {
+            const WindField& windField = scene.GetWindField();
+            const GlobalWindComponent effGlobal = windField.GetEffectiveGlobalWind();
+            world.Wind = {};
+            world.Wind.GlobalDirAndSpeed = glm::vec4(effGlobal.Direction, effGlobal.BaseSpeed);
+            world.Wind.GlobalGustAndTurb = glm::vec4(
+                effGlobal.GustStrength,
+                effGlobal.GustFrequency,
+                effGlobal.TurbulenceStrength,
+                effGlobal.TurbulenceFrequency);
+            world.Wind.Enabled = effGlobal.Enabled ? 1u : 0u;
+            world.Wind.WindSimTime = static_cast<float>(scene.GetInterpolatedWindSimTimeSeconds());
+
+            const auto& allZones = windField.GetSortedZones();
+            if (!allZones.empty()) {
+                struct RankedWindZone {
+                    size_t Index = 0;
+                    int32_t Priority = 0;
+                    float DistSqToCamera = 0.0f;
+                    uint64_t UUID = 0;
+                };
+                std::vector<RankedWindZone> ranked;
+                ranked.reserve(allZones.size());
+                for (size_t i = 0; i < allZones.size(); ++i) {
+                    const auto& z = allZones[i];
+                    const glm::vec3 diff = z.WorldPos - world.Camera.Position;
+                    ranked.push_back(RankedWindZone{
+                        i,
+                        z.Priority,
+                        glm::dot(diff, diff),
+                        z.EntityUUID
+                    });
+                }
+                const size_t keepCount = std::min<size_t>(ranked.size(), kMaxRenderWindZones);
+                if (ranked.size() > keepCount) {
+                    std::nth_element(ranked.begin(), ranked.begin() + keepCount, ranked.end(),
+                        [](const RankedWindZone& a, const RankedWindZone& b) {
+                            if (a.Priority != b.Priority) return a.Priority > b.Priority;
+                            if (a.DistSqToCamera != b.DistSqToCamera) return a.DistSqToCamera < b.DistSqToCamera;
+                            return a.UUID < b.UUID;
+                        });
+                    ranked.resize(keepCount);
+                }
+                // Re-sort the retained zones in ascending Priority (+ UUID tie-break) so GPU evaluation order matches CPU.
+                std::sort(ranked.begin(), ranked.end(), [](const RankedWindZone& a, const RankedWindZone& b) {
+                    if (a.Priority != b.Priority) return a.Priority < b.Priority;
+                    return a.UUID < b.UUID;
+                });
+
+                world.Wind.ZoneCount = static_cast<uint32_t>(ranked.size());
+                for (size_t i = 0; i < ranked.size(); ++i) {
+                    const WindZoneSnapshot& src = allZones[ranked[i].Index];
+                    RenderWindZoneGPU& dst = world.Wind.Zones[i];
+                    dst.WorldPosAndRadius = glm::vec4(src.WorldPos, src.Radius);
+                    dst.WorldDirAndStrength = glm::vec4(src.WorldDir, src.Strength);
+                    dst.HalfExtentsAndTurb = glm::vec4(src.HalfExtents, src.Turbulence);
+                    dst.GustFrequency = src.GustFrequency;
+                    dst.GustAmplitude = src.GustAmplitude;
+                    dst.PackedFlags =
+                        (src.Shape & 0x3u) |
+                        ((src.Mode & 0x3u) << 2u) |
+                        ((src.Falloff & 0x3u) << 4u);
+                    dst.AffectLayerMask = src.AffectLayerMask;
                 }
             }
         }
@@ -2174,6 +2250,74 @@ namespace Kite {
                     pushLine(rp.Position - glm::vec3(kCross, 0.0f, 0.0f), rp.Position + glm::vec3(kCross, 0.0f, 0.0f), probeXRay, false);
                     pushLine(rp.Position - glm::vec3(0.0f, kCross, 0.0f), rp.Position + glm::vec3(0.0f, kCross, 0.0f), probeXRay, false);
                     pushLine(rp.Position - glm::vec3(0.0f, 0.0f, kCross), rp.Position + glm::vec3(0.0f, 0.0f, kCross), probeXRay, false);
+                }
+            }
+
+            if (options.DebugDraw.ShowNavMesh) {
+                if (const Navigation::NavigationWorld* navWorld = scene.GetNavigationWorld()) {
+                    uint32_t drawMask = Navigation::NavDebugDraw_None;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshPolys"))       drawMask |= Navigation::NavDebugDraw_Polys;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshTileBorders")) drawMask |= Navigation::NavDebugDraw_TileBorders;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshObstacles"))   drawMask |= Navigation::NavDebugDraw_Obstacles;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavOffMeshLinks"))    drawMask |= Navigation::NavDebugDraw_OffMeshLinks;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavAgentPaths"))      drawMask |= Navigation::NavDebugDraw_AgentPaths;
+                    if (drawMask != Navigation::NavDebugDraw_None) {
+                        std::vector<Navigation::NavDebugLine> navLines;
+                        navWorld->ExtractDebugLines(drawMask, navLines);
+                        for (const auto& line : navLines) {
+                            const float r = static_cast<float>(line.ColorABGR & 0xFFu) / 255.0f;
+                            const float g = static_cast<float>((line.ColorABGR >> 8u) & 0xFFu) / 255.0f;
+                            const float b = static_cast<float>((line.ColorABGR >> 16u) & 0xFFu) / 255.0f;
+                            const float a = static_cast<float>((line.ColorABGR >> 24u) & 0xFFu) / 255.0f;
+                            pushLine(line.Start, line.End, glm::vec4(r, g, b, a), true);
+                        }
+                    }
+                }
+            }
+
+            if (options.DebugDraw.IsWindChannelEnabled()) {
+                if (const Scene* runtimeScene = scene.GetRuntimeScene()) {
+                    const WindField& wf = runtimeScene->GetWindField();
+                    const double windTime = runtimeScene->GetInterpolatedWindSimTimeSeconds();
+                    constexpr float kGridSpacing = 4.0f;
+                    const glm::vec3 gridOrigin = glm::floor(world.Camera.Position / kGridSpacing) * kGridSpacing;
+                    for (int iy = -1; iy <= 1; ++iy) {
+                        for (int iz = -3; iz <= 3; ++iz) {
+                            for (int ix = -3; ix <= 3; ++ix) {
+                                const glm::vec3 p = gridOrigin + glm::vec3(
+                                    static_cast<float>(ix) * kGridSpacing,
+                                    static_cast<float>(iy) * kGridSpacing,
+                                    static_cast<float>(iz) * kGridSpacing);
+                                const WindSample ws = wf.Sample(p, windTime);
+                                if (!(ws.Speed > 1e-3f) || !std::isfinite(ws.Speed)) continue;
+                                const glm::vec3 dir = ws.Velocity / ws.Speed;
+                                const float arrowLen = std::clamp(ws.Speed * 0.25f, 0.35f, 3.0f);
+                                const glm::vec3 tip = p + dir * arrowLen;
+                                const float tCol = std::clamp(ws.Speed / 25.0f, 0.0f, 1.0f);
+                                const glm::vec4 col = (tCol < 0.5f)
+                                    ? glm::mix(glm::vec4(0.20f, 0.85f, 1.00f, 0.90f), glm::vec4(1.00f, 0.90f, 0.20f, 0.95f), tCol * 2.0f)
+                                    : glm::mix(glm::vec4(1.00f, 0.90f, 0.20f, 0.95f), glm::vec4(1.00f, 0.25f, 0.20f, 1.00f), (tCol - 0.5f) * 2.0f);
+                                pushLine(p, tip, col, true);
+                                const glm::vec3 upRef = (std::abs(dir.y) < 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+                                const glm::vec3 side = glm::normalize(glm::cross(dir, upRef));
+                                const glm::vec3 headBase = tip - dir * (arrowLen * 0.25f);
+                                const float headWidth = arrowLen * 0.14f;
+                                pushLine(tip, headBase + side * headWidth, col, true);
+                                pushLine(tip, headBase - side * headWidth, col, true);
+                            }
+                        }
+                    }
+
+                    const glm::vec4 zoneCol(0.25f, 0.90f, 0.95f, 0.70f);
+                    for (const auto& z : wf.GetSortedZones()) {
+                        if (z.Shape == static_cast<uint32_t>(WindZoneShape::Spherical)) {
+                            emitWireCircle(z.WorldPos, z.Radius, {1.0f, 0.0f, 0.0f}, zoneCol, 20, true);
+                            emitWireCircle(z.WorldPos, z.Radius, {0.0f, 1.0f, 0.0f}, zoneCol, 20, true);
+                            emitWireCircle(z.WorldPos, z.Radius, {0.0f, 0.0f, 1.0f}, zoneCol, 20, true);
+                        } else {
+                            emitWireBox(z.WorldPos - z.HalfExtents, z.WorldPos + z.HalfExtents, zoneCol, true);
+                        }
+                    }
                 }
             }
         }

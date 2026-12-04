@@ -9,6 +9,7 @@
 #include <Kite/SceneEventBus.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
 #include <Kite/Entity.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/ScenePhase.hpp>
 #include <Kite/CameraDirector.hpp>
 #include <Kite/UI/UIDataContext.hpp>
@@ -33,6 +34,13 @@ namespace Kite {
     class SceneSignificance;
     class SceneScheduler;
     class SceneTransformHistory;
+    class WindField;
+    class SceneNavigationBridge;
+
+    namespace Navigation {
+        class NavigationWorld;
+        struct NavBakeProgress;
+    }
     struct SimulationDecision;
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
@@ -237,6 +245,16 @@ namespace Kite {
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
+        KITE_API Navigation::NavigationWorld* GetNavigationWorld();
+        KITE_API const Navigation::NavigationWorld* GetNavigationWorld() const;
+        KITE_API WindField& GetWindField();
+        KITE_API const WindField& GetWindField() const;
+        KITE_API double GetDeterministicSimTimeSeconds() const noexcept;
+        KITE_API double GetInterpolatedWindSimTimeSeconds() const noexcept;
+        KITE_API void CancelActiveNavMeshBake();
+        KITE_API std::shared_ptr<Navigation::NavBakeProgress> GetActiveNavBakeProgress() const;
+        KITE_API bool IsNavMeshBakeInProgress() const;
+
         void SetAnimationPresentationCameraHint(const AnimationPresentationCameraHint& hint) {
             m_PresentationCameraHint = hint;
         }
@@ -292,6 +310,8 @@ namespace Kite {
         uint64_t m_SessionGeneration = 1;
         uint64_t m_DiscontinuityEpoch = 1;
         float m_PreviousFixedDt = 0.0f;
+        float m_LastFixedDt = 1.0f / 60.0f;
+        double m_CommittedSimTime = 0.0;
         const SimulationClock* m_ObservedClock = nullptr;
         uint64_t m_ObservedClockEpoch = 0;
         bool m_PhaseTimingsEnabled = false;
@@ -309,8 +329,16 @@ namespace Kite {
         AnimationPresentationQualitySettings m_AnimationPresentationSettings{};
         const CollisionDetail* m_ActiveCollisionDetail = nullptr;
 
+        std::unique_ptr<Navigation::NavigationWorld> m_NavigationWorld;
+        std::unique_ptr<WindField> m_WindField;
+        OperationOwner m_NavBakeOwner;
+        JobHandle m_NavBakeJob;
+        std::shared_ptr<Navigation::NavBakeProgress> m_ActiveNavBakeProgress;
+        bool m_NavBakeRunning = false;
+
         friend class Entity;
         friend class ScenePhysicsBridge;
+        friend class SceneNavigationBridge;
         friend class SimulationDriver;
     };
 

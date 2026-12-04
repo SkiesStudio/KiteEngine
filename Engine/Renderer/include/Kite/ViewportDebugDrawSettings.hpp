@@ -13,9 +13,18 @@ namespace Kite {
         bool ShowEntityBounds = false;
         bool ShowLightVolumes = false;
         bool ShowReflectionProbes = false;
+        bool ShowNavMesh = false;
+        bool ShowWindFieldGrid = false;
         bool ShowExtensionDebug = true;
         bool DepthTestEnabled = true;
-        std::unordered_map<std::string, bool> CustomChannels;
+        std::unordered_map<std::string, bool> CustomChannels{
+            {"NavMeshPolys", false},
+            {"NavMeshTileBorders", false},
+            {"NavMeshObstacles", false},
+            {"NavOffMeshLinks", false},
+            {"NavAgentPaths", false},
+            {"WindFieldGrid", false}
+        };
 
         static ViewportDebugDrawSettings Disabled() {
             ViewportDebugDrawSettings s{};
@@ -24,13 +33,15 @@ namespace Kite {
             s.ShowEntityBounds = false;
             s.ShowLightVolumes = false;
             s.ShowReflectionProbes = false;
+            s.ShowNavMesh = false;
+            s.ShowWindFieldGrid = false;
             s.ShowExtensionDebug = false;
             return s;
         }
 
         bool HasAnyOverlayEnabled() const {
             if (!Enabled) return false;
-            if (ShowPhysicsDebug || ShowEntityBounds || ShowLightVolumes || ShowReflectionProbes) {
+            if (ShowPhysicsDebug || ShowEntityBounds || ShowLightVolumes || ShowReflectionProbes || ShowNavMesh || ShowWindFieldGrid) {
                 return true;
             }
             for (const auto& [name, on] : CustomChannels) {
@@ -51,6 +62,20 @@ namespace Kite {
                 return it->second;
             }
             return true;
+        }
+
+        bool IsNavChannelEnabled(std::string_view channel) const {
+            if (channel.empty()) {
+                return false;
+            }
+            if (const auto it = CustomChannels.find(std::string(channel)); it != CustomChannels.end()) {
+                return it->second;
+            }
+            return false;
+        }
+
+        bool IsWindChannelEnabled() const {
+            return ShowWindFieldGrid || IsNavChannelEnabled("WindFieldGrid");
         }
 
         void SetChannelEnabled(std::string channel, bool enabled) {

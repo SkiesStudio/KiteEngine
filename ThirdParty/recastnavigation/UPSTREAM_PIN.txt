@@ -1,0 +1,54 @@
+Upstream repository: https://github.com/recastnavigation/recastnavigation.git
+Pinned tag: v1.6.0
+Pinned tag object SHA: b4554541b658630816dba41466eb1cefb624519e
+Pinned commit SHA: 6dc1667f580357e8a2154c28b7867bea7e8ad3a7
+Compile configuration: DT_POLYREF64=1
+License: Zlib (see LICENSE in this directory, copied from License.txt)
+Library files copied cleanly:
+  - LICENSE
+  - Recast/Include/Recast.h
+  - Recast/Include/RecastAlloc.h
+  - Recast/Include/RecastAssert.h
+  - Recast/Source/Recast.cpp
+  - Recast/Source/RecastAlloc.cpp
+  - Recast/Source/RecastArea.cpp
+  - Recast/Source/RecastAssert.cpp
+  - Recast/Source/RecastContour.cpp
+  - Recast/Source/RecastFilter.cpp
+  - Recast/Source/RecastLayers.cpp
+  - Recast/Source/RecastMesh.cpp
+  - Recast/Source/RecastMeshDetail.cpp
+  - Recast/Source/RecastRasterization.cpp
+  - Recast/Source/RecastRegion.cpp
+  - Detour/Include/DetourAlloc.h
+  - Detour/Include/DetourAssert.h
+  - Detour/Include/DetourCommon.h
+  - Detour/Include/DetourMath.h
+  - Detour/Include/DetourNavMesh.h
+  - Detour/Include/DetourNavMeshBuilder.h
+  - Detour/Include/DetourNavMeshQuery.h
+  - Detour/Include/DetourNode.h
+  - Detour/Include/DetourStatus.h
+  - Detour/Source/DetourAlloc.cpp
+  - Detour/Source/DetourAssert.cpp
+  - Detour/Source/DetourCommon.cpp
+  - Detour/Source/DetourNavMesh.cpp
+  - Detour/Source/DetourNavMeshBuilder.cpp
+  - Detour/Source/DetourNavMeshQuery.cpp
+  - Detour/Source/DetourNode.cpp
+  - DetourTileCache/Include/DetourTileCache.h
+  - DetourTileCache/Include/DetourTileCacheBuilder.h
+  - DetourTileCache/Source/DetourTileCache.cpp
+  - DetourTileCache/Source/DetourTileCacheBuilder.cpp
+  - DetourCrowd/Include/DetourCrowd.h
+  - DetourCrowd/Include/DetourLocalBoundary.h
+  - DetourCrowd/Include/DetourObstacleAvoidance.h
+  - DetourCrowd/Include/DetourPathCorridor.h
+  - DetourCrowd/Include/DetourPathQueue.h
+  - DetourCrowd/Include/DetourProximityGrid.h
+  - DetourCrowd/Source/DetourCrowd.cpp
+  - DetourCrowd/Source/DetourLocalBoundary.cpp
+  - DetourCrowd/Source/DetourObstacleAvoidance.cpp
+  - DetourCrowd/Source/DetourPathCorridor.cpp
+  - DetourCrowd/Source/DetourPathQueue.cpp
+  - DetourCrowd/Source/DetourProximityGrid.cpp

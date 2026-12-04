@@ -7,7 +7,14 @@
 #include <Kite/PluginSDK.hpp>
 #include <Kite/PluginServices.hpp>
 #include <Kite/Profiler.hpp>
+#include <Kite/Scene.hpp>
 #include <Kite/SceneData.hpp>
+#include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/NavigationComponents.hpp>
+#include <Kite/Navigation/NavMeshSerializer.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/WindComponents.hpp>
+#include <Kite/WindField.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -755,6 +762,342 @@ bool Test_ZeroAllocSteadyStateAndBatchSpeedup(Kite::PluginServiceSession& sessio
     return ok;
 }
 
+struct MockNavAIModule {
+    static constexpr const char* kPluginId = "test.nav.ai";
+    static constexpr const char* kModuleId = "TestNavAIRuntime";
+    inline static const Kite::SDK::RuntimeServices* s_Services = nullptr;
+    inline static const Kite::SDK::NavigationService* s_Nav = nullptr;
+    inline static std::uint64_t s_Owner = 0u;
+    inline static std::uint32_t s_ProviderCalls = 0u;
+
+    static void ProvideTerrainPatch(void*,
+                                    std::uint64_t sceneId,
+                                    const float* clipMin3,
+                                    const float* clipMax3,
+                                    Kite::SDK::NavWalkableEmitFn emit,
+                                    void* emitUser) {
+        (void)sceneId;
+        (void)clipMin3;
+        (void)clipMax3;
+        ++s_ProviderCalls;
+        if (!emit) return;
+        // Emit a 20m x 20m ground grid [-10, +10] with Y=0 and Terrain SurfaceTagId (+Y normal)
+        constexpr float kVerts[12] = {
+            -10.0f, 0.0f, -10.0f,
+             10.0f, 0.0f, -10.0f,
+            -10.0f, 0.0f,  10.0f,
+             10.0f, 0.0f,  10.0f
+        };
+        constexpr std::uint32_t kIndices[6] = { 0u, 2u, 1u, 1u, 2u, 3u };
+        const std::uint32_t tagId = Kite::Navigation::ComputeNavSurfaceTagId("Terrain");
+        const std::uint32_t kTags[2] = { tagId, tagId };
+        Kite::SDK::NavTriangleChunkPOD chunk{};
+        chunk.StructSize = sizeof(chunk);
+        chunk.Version = Kite::SDK::Version;
+        chunk.VerticesXYZ = kVerts;
+        chunk.VertexCount = 4u;
+        chunk.Indices = kIndices;
+        chunk.IndexCount = 6u;
+        chunk.PerTriangleSurfaceTags = kTags;
+        chunk.TriangleCount = 2u;
+        emit(emitUser, &chunk);
+    }
+
+    static bool StartPlugin(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
+        s_Services = static_cast<const Kite::SDK::RuntimeServices*>(
+            host->get_service(host->user_data, Kite::SDK::RuntimeService, Kite::SDK::kRuntimeServicesV1Size));
+        s_Nav = static_cast<const Kite::SDK::NavigationService*>(
+            host->get_service(host->user_data, Kite::SDK::NavigationServiceId, sizeof(Kite::SDK::NavigationService)));
+        if (!s_Services || !s_Nav) return false;
+        s_Owner = host->owner_id;
+        return s_Nav->RegisterWalkableGeometryProvider(
+            s_Nav->User, s_Owner, 1001u, &ProvideTerrainPatch, nullptr) == Kite::SDK::NavStatus::Ok;
+    }
+
+    static void StopPlugin() noexcept {
+        // Deliberately DO NOT manually unregister here so owner teardown barrier is exercised!
+        s_Services = nullptr;
+        s_Nav = nullptr;
+        s_Owner = 0u;
+    }
+};
+
+bool Test_NavigationServiceBatchAndProviderTeardown(Kite::PluginServiceSession& session,
+                                                    Kite::PluginRuntime::RegistrationRegistry& registry) {
+    bool ok = true;
+    MockNavAIModule::s_ProviderCalls = 0u;
+
+    Kite::PluginRuntime::NativePlugin plugin;
+    ok &= Check(LoadMockStaticPlugin<MockNavAIModule>(session, registry, plugin),
+                "Load mock NavigationService + WalkableProvider plugin");
+    ok &= Check(MockNavAIModule::s_Nav != nullptr &&
+                MockNavAIModule::s_Nav->StructSize == sizeof(Kite::SDK::NavigationService) &&
+                MockNavAIModule::s_Nav->Version == Kite::SDK::Version,
+                "SDK::NavigationServiceId=5 resolved with valid header");
+    ok &= Check(Kite::SceneNavigationBridge::GetRegisteredWalkableProviderCount() == 1u,
+                "WalkableGeometryProvider registered on bridge");
+
+    Kite::Scene navScene;
+    auto volEnt = navScene.CreateEntity("TerrainNavVolume");
+    volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+    auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+    vol.HalfExtents = glm::vec3{ 14.0f, 5.0f, 14.0f };
+    vol.GeometrySourceMask = Kite::NavGeoSource_ExternalProviders;
+    vol.AgentProfiles[0].MaxAgents = 300u;
+    vol.SurfaceAreaRules.push_back(Kite::NavSurfaceAreaMapping{
+        "Terrain", static_cast<uint32_t>(Kite::Navigation::NavAreaId::Grass) });
+
+    navScene.PropagateEntityState();
+    navScene.UpdateWorldTransforms();
+
+    std::string bakeErr;
+    ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(navScene, static_cast<entt::entity>(volEnt), &bakeErr),
+                "BakeVolumeSync succeeds using ONLY C-ABI WalkableGeometryProvider");
+    ok &= Check(MockNavAIModule::s_ProviderCalls >= 1u, "WalkableGeometryProvider callback invoked during bake");
+    ok &= Check(vol.BakedNavBytes && !vol.BakedNavBytes->empty() && vol.LastLoadedExternalHash != 0u,
+                "External provider produced non-empty BakedNavBytes & non-zero ExternalProviderHash");
+
+    Kite::Navigation::NavMeshAssetData decoded;
+    ok &= Check(Kite::Navigation::NavMeshSerializer::DeserializeFromKTDC(*vol.BakedNavBytes, decoded) &&
+                (decoded.Meta.Flags & Kite::Navigation::kNavMetaFlag_HasExternalProviders) != 0u,
+                "KTDC NAVM Meta flags record HasExternalProviders");
+
+    constexpr std::uint32_t kNavAgents = 256u;
+    std::vector<Kite::SDK::EntityRef> agentRefs(kNavAgents);
+    std::vector<float> targetsXYZ(kNavAgents * 3u);
+    std::vector<Kite::SDK::NavAgentStatePOD> agentStates(kNavAgents);
+    const std::uint64_t sceneId = navScene.GetInstanceId();
+    for (std::uint32_t i = 0u; i < kNavAgents; ++i) {
+        const float x = -6.0f + static_cast<float>(i % 16u) * 0.8f;
+        const float z = -6.0f + static_cast<float>(i / 16u) * 0.8f;
+        auto e = navScene.CreateEntity("NavAgent");
+        e.AddComponent<Kite::TransformComponent>(glm::vec3{ x, 0.0f, z });
+        auto& ag = e.AddComponent<Kite::NavAgentComponent>();
+        ag.DriveMode = static_cast<std::uint32_t>(Kite::NavAgentDriveMode::TransformOnly);
+        agentRefs[i] = Kite::SDK::EntityRef{ sceneId, static_cast<std::uint64_t>(e.GetUUID()) };
+        targetsXYZ[i * 3u + 0u] = -x;
+        targetsXYZ[i * 3u + 1u] = 0.0f;
+        targetsXYZ[i * 3u + 2u] = -z;
+    }
+
+    navScene.OnRuntimeStart(nullptr);
+    navScene.ExecuteFixedTick(0.016f, nullptr);
+
+    const auto* nav = MockNavAIModule::s_Nav;
+    const std::uint64_t navOwner = MockNavAIModule::s_Owner;
+
+    // Single query checks
+    float pts[96]{};
+    std::uint32_t ptCount = 0u;
+    std::uint32_t pathStatus = 99u;
+    const float start3[3] = { -6.0f, 0.0f, -6.0f };
+    const float end3[3] = { 6.0f, 0.0f, 6.0f };
+    ok &= Check(nav->FindPath(nav->User, navOwner, sceneId, 0u, start3, end3, nullptr, nullptr, pts, 32u, &ptCount, &pathStatus) == Kite::SDK::NavStatus::Ok &&
+                ptCount >= 2u && pathStatus == static_cast<std::uint32_t>(Kite::Navigation::NavPathStatus::Success),
+                "NavigationService::FindPath succeeds across external Terrain provider mesh");
+
+    Kite::SDK::NavRaycastHitPOD rayHit{};
+    ok &= Check(nav->Raycast(nav->User, navOwner, sceneId, 0u, start3, end3, nullptr, nullptr, &rayHit) == Kite::SDK::NavStatus::Ok &&
+                rayHit.Hit == 0u,
+                "NavigationService::Raycast succeeds across open terrain");
+
+    Kite::SDK::NavPointSamplePOD nearest{};
+    const float queryPt[3] = { 0.0f, 1.0f, 0.0f };
+    ok &= Check(nav->FindNearestPoint(nav->User, navOwner, sceneId, 0u, queryPt, nullptr, nullptr, &nearest) == Kite::SDK::NavStatus::Ok &&
+                nearest.Valid == 1u &&
+                nearest.AreaId == static_cast<std::uint8_t>(Kite::Navigation::NavAreaId::Grass),
+                "NavigationService::FindNearestPoint preserves Grass area from Terrain SurfaceTag");
+
+    Kite::SDK::NavPointSamplePOD randPt{};
+    ok &= Check(nav->FindRandomPoint(nav->User, navOwner, sceneId, 0u, nullptr, 42u, &randPt) == Kite::SDK::NavStatus::Ok &&
+                randPt.Valid == 1u,
+                "NavigationService::FindRandomPoint succeeds");
+
+    // Warmup batch calls before zero-alloc measurement
+    for (int w = 0; w < 3; ++w) {
+        (void)nav->BatchSetAgentDestinations(nav->User, navOwner, agentRefs.data(), targetsXYZ.data(), kNavAgents);
+        (void)nav->BatchGetAgentStates(nav->User, navOwner, agentRefs.data(), agentStates.data(), kNavAgents);
+        (void)nav->BatchStopAgents(nav->User, navOwner, agentRefs.data(), kNavAgents);
+    }
+
+    g_AllocCount.store(0u, std::memory_order_relaxed);
+    g_AllocBytes.store(0u, std::memory_order_relaxed);
+    g_TrackAllocs.store(true, std::memory_order_seq_cst);
+    std::uint32_t sumSet = 0u, sumGet = 0u, sumStop = 0u;
+    for (int it = 0; it < 20; ++it) {
+        sumSet += nav->BatchSetAgentDestinations(nav->User, navOwner, agentRefs.data(), targetsXYZ.data(), kNavAgents);
+        sumGet += nav->BatchGetAgentStates(nav->User, navOwner, agentRefs.data(), agentStates.data(), kNavAgents);
+        sumStop += nav->BatchStopAgents(nav->User, navOwner, agentRefs.data(), kNavAgents);
+    }
+    g_TrackAllocs.store(false, std::memory_order_seq_cst);
+    const std::uint64_t navSteadyAllocs = g_AllocCount.load(std::memory_order_relaxed);
+    std::cout << "[ZERO_ALLOC] NavigationService Batch (N=256 x 20): set=" << sumSet
+              << ", get=" << sumGet << ", stop=" << sumStop << ", allocs=" << navSteadyAllocs << "\n";
+    ok &= Check(sumSet == kNavAgents * 20u && sumGet == kNavAgents * 20u && sumStop == kNavAgents * 20u,
+                "BatchSetAgentDestinations/BatchGetAgentStates/BatchStopAgents processed all 256 agents");
+    ok &= Check(navSteadyAllocs == 0u, "Zero steady-state heap allocations in NavigationService batch C-ABI");
+
+    ok &= Check(nav->BatchSetAgentDestinations(nav->User, navOwner, agentRefs.data(), targetsXYZ.data(), kNavAgents) == kNavAgents,
+                "BatchSetAgentDestinations re-arms 256 targets");
+    navScene.ExecuteFixedTick(0.02f, nullptr);
+    ok &= Check(nav->BatchGetAgentStates(nav->User, navOwner, agentRefs.data(), agentStates.data(), kNavAgents) == kNavAgents &&
+                agentStates[0].Active == 1u && agentStates[0].HasTarget == 1u,
+                "BatchGetAgentStates observes active DetourCrowd target after FixedUpdate");
+
+    navScene.OnRuntimeStop();
+
+    // Unload plugin -> PluginServiceSession::State::StopOwner must clean up walkable providers automatically
+    const std::uint32_t callsBeforeUnload = MockNavAIModule::s_ProviderCalls;
+    plugin.Stop();
+    ok &= Check(Kite::SceneNavigationBridge::GetRegisteredWalkableProviderCount() == 0u,
+                "Owner teardown automatically unregisters WalkableGeometryProvider without dangling callback");
+    vol.BakedNavBytes.reset();
+    std::string afterUnloadErr;
+    ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(navScene, static_cast<entt::entity>(volEnt), &afterUnloadErr) &&
+                MockNavAIModule::s_ProviderCalls == callsBeforeUnload &&
+                vol.LastLoadedExternalHash == 0u,
+                "Bake after unload never invokes unloaded provider and clears ExternalProviderHash");
+    return ok;
+}
+
+struct MockWeatherPluginModule {
+    static constexpr const char* kPluginId = "test.weather.env";
+    static constexpr const char* kModuleId = "TestWeatherRuntime";
+    inline static const Kite::SDK::RuntimeServices* s_Services = nullptr;
+    inline static const Kite::SDK::EnvironmentService* s_Env = nullptr;
+    inline static std::uint64_t s_Owner = 0u;
+
+    static bool StartPlugin(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
+        s_Services = static_cast<const Kite::SDK::RuntimeServices*>(
+            host->get_service(host->user_data, Kite::SDK::RuntimeService, Kite::SDK::kRuntimeServicesV1Size));
+        s_Env = static_cast<const Kite::SDK::EnvironmentService*>(
+            host->get_service(host->user_data, Kite::SDK::EnvironmentServiceId, sizeof(Kite::SDK::EnvironmentService)));
+        s_Owner = host->owner_id;
+        return s_Services != nullptr && s_Env != nullptr;
+    }
+
+    static void StopPlugin() noexcept {
+        // Deliberately leave active weather overrides to verify automatic StopOwner teardown.
+        s_Services = nullptr;
+        s_Env = nullptr;
+        s_Owner = 0u;
+    }
+};
+
+bool Test_EnvironmentServiceBatchAndOverrideTeardown(Kite::PluginServiceSession& session,
+                                                    Kite::PluginRuntime::RegistrationRegistry& registry) {
+    bool ok = true;
+
+    Kite::PluginRuntime::NativePlugin plugin;
+    ok &= Check(LoadMockStaticPlugin<MockWeatherPluginModule>(session, registry, plugin),
+                "Load service-only Weather plugin");
+    const auto* env = MockWeatherPluginModule::s_Env;
+    const std::uint64_t owner = MockWeatherPluginModule::s_Owner;
+    ok &= Check(env != nullptr &&
+                env->StructSize == sizeof(Kite::SDK::EnvironmentService) &&
+                env->Version == Kite::SDK::Version,
+                "SDK::EnvironmentServiceId=6 resolved with valid header");
+    if (!env) return false;
+
+    Kite::Scene sceneA;
+    Kite::Scene sceneB;
+    {
+        auto gw = sceneA.CreateEntity("WindA");
+        auto& g = gw.AddComponent<Kite::GlobalWindComponent>();
+        g.Enabled = true;
+        g.Direction = glm::vec3{ 1.0f, 0.0f, 0.0f };
+        g.BaseSpeed = 8.0f;
+        g.GustStrength = 0.0f;
+        g.TurbulenceStrength = 0.0f;
+    }
+    {
+        auto gw = sceneB.CreateEntity("WindB");
+        auto& g = gw.AddComponent<Kite::GlobalWindComponent>();
+        g.Enabled = true;
+        g.Direction = glm::vec3{ 0.0f, 0.0f, 1.0f };
+        g.BaseSpeed = 5.0f;
+        g.GustStrength = 0.0f;
+        g.TurbulenceStrength = 0.0f;
+    }
+
+    sceneA.OnRuntimeStart(nullptr);
+    sceneB.OnRuntimeStart(nullptr);
+    sceneA.ExecuteFixedTick(1.0f / 60.0f, nullptr);
+    sceneB.ExecuteFixedTick(1.0f / 60.0f, nullptr);
+
+    const std::uint64_t sceneAId = sceneA.GetInstanceId();
+    const float probePos[3] = { 1.0f, 2.0f, 3.0f };
+    Kite::SDK::WindSamplePOD sample{};
+    ok &= Check(env->SampleWind(env->User, owner, sceneAId, probePos, 0xFFFFFFFFu, &sample) == Kite::SDK::EnvironmentStatus::Ok &&
+                std::abs(sample.Speed - 8.0f) < 1e-3f &&
+                std::abs(sample.Velocity[0] - 8.0f) < 1e-3f,
+                "EnvironmentService::SampleWind returns scene A baseline wind");
+
+    constexpr std::uint32_t kBatchCount = 10000u;
+    std::vector<float> batchPos(static_cast<size_t>(kBatchCount) * 3u);
+    std::vector<float> batchVel(static_cast<size_t>(kBatchCount) * 3u, 0.0f);
+    for (std::uint32_t i = 0; i < kBatchCount; ++i) {
+        batchPos[i * 3u + 0u] = static_cast<float>(i) * 0.25f;
+        batchPos[i * 3u + 1u] = 2.0f;
+        batchPos[i * 3u + 2u] = -1.5f;
+    }
+
+    // Warmup before allocation measurement
+    for (int w = 0; w < 2; ++w) {
+        (void)env->BatchSampleWind(env->User, owner, sceneAId, batchPos.data(), batchVel.data(), kBatchCount, 0xFFFFFFFFu);
+    }
+
+    g_AllocCount.store(0u, std::memory_order_relaxed);
+    g_AllocBytes.store(0u, std::memory_order_relaxed);
+    g_TrackAllocs.store(true, std::memory_order_seq_cst);
+    const std::uint32_t sampledCount = env->BatchSampleWind(
+        env->User, owner, sceneAId, batchPos.data(), batchVel.data(), kBatchCount, 0xFFFFFFFFu);
+    g_TrackAllocs.store(false, std::memory_order_seq_cst);
+    const std::uint64_t envBatchAllocs = g_AllocCount.load(std::memory_order_relaxed);
+    std::cout << "[ZERO_ALLOC] EnvironmentService::BatchSampleWind (N=10000): count=" << sampledCount
+              << ", allocs=" << envBatchAllocs << "\n";
+    ok &= Check(sampledCount == kBatchCount && envBatchAllocs == 0u &&
+                std::abs(batchVel[0] - 8.0f) < 1e-3f,
+                "EnvironmentService::BatchSampleWind completes 10,000 points with zero heap allocations");
+
+    Kite::SDK::WeatherWindOverridePOD ov{};
+    ov.StructSize = sizeof(ov);
+    ov.Version = Kite::SDK::Version;
+    ov.Direction[0] = 0.0f; ov.Direction[1] = 1.0f; ov.Direction[2] = 0.0f;
+    ov.BaseSpeed = 30.0f;
+    ov.Enabled = 1u;
+    ok &= Check(env->SetWeatherWindOverride(env->User, owner, sceneAId, &ov) == Kite::SDK::EnvironmentStatus::Ok,
+                "EnvironmentService::SetWeatherWindOverride succeeds on sceneA");
+    ok &= Check(sceneA.GetWindField().HasWeatherOverride() && !sceneB.GetWindField().HasWeatherOverride(),
+                "WeatherWindOverride stays scoped strictly to target sceneA (sceneB isolated)");
+
+    Kite::SDK::WindSamplePOD ovSample{};
+    ok &= Check(env->SampleWind(env->User, owner, sceneAId, probePos, 0xFFFFFFFFu, &ovSample) == Kite::SDK::EnvironmentStatus::Ok &&
+                std::abs(ovSample.Speed - 30.0f) < 1e-3f && std::abs(ovSample.Velocity[1] - 30.0f) < 1e-3f,
+                "EnvironmentService::SampleWind observes active weather wind override");
+
+    // Unload service-only plugin without clearing override -> StopOwner must clear override automatically
+    plugin.Stop();
+    ok &= Check(!sceneA.GetWindField().HasWeatherOverride() &&
+                std::abs(sceneA.GetWindField().Sample({ 1.0f, 2.0f, 3.0f }, sceneA.GetDeterministicSimTimeSeconds()).Speed - 8.0f) < 1e-3f,
+                "Owner teardown automatically clears active WeatherWindOverride for service-only plugin");
+
+    // Reload plugin, re-apply override, and confirm Scene::OnRuntimeStop clears active overrides
+    ok &= Check(LoadMockStaticPlugin<MockWeatherPluginModule>(session, registry, plugin),
+                "Reload Weather plugin for OnRuntimeStop check");
+    env = MockWeatherPluginModule::s_Env;
+    ok &= Check(env->SetWeatherWindOverride(env->User, MockWeatherPluginModule::s_Owner, sceneAId, &ov) == Kite::SDK::EnvironmentStatus::Ok &&
+                sceneA.GetWindField().HasWeatherOverride(),
+                "Re-applied WeatherWindOverride active prior to OnRuntimeStop");
+    sceneA.OnRuntimeStop();
+    ok &= Check(!sceneA.GetWindField().HasWeatherOverride(),
+                "Scene::OnRuntimeStop clears active WeatherWindOverride so Edit scene reverts to baseline");
+
+    sceneB.OnRuntimeStop();
+    plugin.Stop();
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -781,6 +1124,8 @@ int main() {
     ok &= Test_SoASwapAndPopAndLinearDestroy(session, registry);
     ok &= Test_BatchDebugLinesAndChannels(session, registry);
     ok &= Test_ZeroAllocSteadyStateAndBatchSpeedup(session, registry);
+    ok &= Test_NavigationServiceBatchAndProviderTeardown(session, registry);
+    ok &= Test_EnvironmentServiceBatchAndOverrideTeardown(session, registry);
 
     session.Stop();
     subsystems.ShutdownAll();

@@ -4,6 +4,7 @@
 #include <Kite/PerspectiveCameraController.hpp>
 #include <Kite/Skybox.hpp>
 #include <Kite/ProfilerPanel.hpp>
+#include <Kite/NavMeshBakerPanel.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ConsolePanel.hpp>
 #include <Kite/ContentBrowserPanel.hpp>
@@ -324,6 +325,7 @@ private:
     Kite::AssetPreviewPanel m_AssetPreviewPanel;
     Kite::PrefabStudioPanel m_PrefabStudioPanel;
     Kite::ProfilerPanel m_ProfilerPanel;
+    Kite::NavMeshBakerPanel m_NavMeshBakerPanel;
     Kite::UIPalettePanel m_UIPalettePanel;
     Kite::RectTransformGizmo m_Viewport2DGizmo;
     Kite::HLSLStudioPanel m_HLSLStudioPanel;
@@ -363,6 +365,7 @@ private:
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
     bool m_ShowTelemetry = false;
+    bool m_ShowNavMeshBaker = false;
     bool m_ResetLayout = true;
     Kite::ViewportDebugDrawSettings m_ViewportDebugDraw;
     bool m_PinDebugOverlayPopup = false;

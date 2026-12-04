@@ -652,6 +652,8 @@ namespace Kite {
 
         float dragFactor = (m_Config.Drag > 0.0f) ? glm::clamp(1.0f - m_Config.Drag * dt, 0.0f, 1.0f) : 1.0f;
         uint32_t emitterQueriesUsed = 0;
+        const bool simLocal = (m_Config.SimulationSpace == ParticleSimulationSpace::Local);
+        const glm::quat invEmitterRot = simLocal ? glm::inverse(emitterWorldRot) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
         while (i < m_Pool.GetActiveCount()) {
             const uint32_t particleUID = m_Pool.GetParticleUIDs()[i];
@@ -673,6 +675,14 @@ namespace Kite {
                 glm::vec3 relWind = m_Config.Wind - velocities[i];
                 particleAccel += relWind * m_Config.WindInfluence;
             }
+            if (m_Config.Modules.Forces && m_Config.FollowSceneWind && m_SceneWindSampler.SampleFn) {
+                const glm::vec3 worldPos = simLocal
+                    ? (emitterWorldPos + emitterWorldRot * (positions[i] * emitterWorldScale))
+                    : positions[i];
+                const glm::vec3 windWS = m_SceneWindSampler.SampleFn(m_SceneWindSampler.User, worldPos);
+                const glm::vec3 windSim = simLocal ? (invEmitterRot * windWS) : windWS;
+                particleAccel += (windSim - velocities[i]) * m_Config.WindInfluence;
+            }
 
             // Force Fields (Wind, Buoyancy, Attractor, Vortex)
             if (m_Config.Modules.Forces) for (const auto& field : m_Config.ForceFields) {
@@ -684,10 +694,9 @@ namespace Kite {
                 particleAccel += CurlNoise::EvaluateAnimated(positions[i], m_TotalSimulationTime, m_Config.CurlNoise);
             }
 
-            const bool simLocal = (m_Config.SimulationSpace == ParticleSimulationSpace::Local);
             auto toSimSpace = [&](const glm::vec3& vec, bool vecIsLocal) -> glm::vec3 {
                 if (vecIsLocal == simLocal) return vec;
-                return vecIsLocal ? (emitterWorldRot * vec) : (glm::inverse(emitterWorldRot) * vec);
+                return vecIsLocal ? (emitterWorldRot * vec) : (invEmitterRot * vec);
             };
 
             if (m_Config.UseForceOverLifetime) {

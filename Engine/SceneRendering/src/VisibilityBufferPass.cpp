@@ -322,17 +322,21 @@ namespace Kite {
                 cutoutSets[0] = { 8u, &space8Range, 1u };
                 cutoutSets[1] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
 
+                nri::RootDescriptorDesc rootWindCB{ 12u, nri::DescriptorType::CONSTANT_BUFFER, rasterStages };
+                nri::RootDescriptorDesc cutoutRootCBs[2] = { rootCamCB, rootWindCB };
+
                 nri::PipelineLayoutDesc cpl{};
                 cpl.rootRegisterSpace = 0u;
                 cpl.rootConstants = &rootConst;
                 cpl.rootConstantNum = 1u;
-                cpl.rootDescriptors = &rootCamCB;
-                cpl.rootDescriptorNum = 1u;
+                cpl.rootDescriptors = cutoutRootCBs;
+                cpl.rootDescriptorNum = 2u;
                 cpl.descriptorSets = cutoutSets;
                 cpl.descriptorSetNum = 2u;
                 cpl.shaderStages = rasterStages;
 
                 RHI::RHIAutoPipelineLayout cAutoCheck = autoCheck;
+                cAutoCheck.RootDescriptors.push_back(rootWindCB);
                 RHI::RHIAutoPipelineLayout::DescriptorSetStorage s9{};
                 s9.RegisterSpace = 9u;
                 s9.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
@@ -389,17 +393,21 @@ namespace Kite {
                 cutoutMeshSets[0] = { 8u, &space8Range, 1u };
                 cutoutMeshSets[1] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
 
+                nri::RootDescriptorDesc rootMeshWindCB{ 12u, nri::DescriptorType::CONSTANT_BUFFER, meshStages };
+                nri::RootDescriptorDesc cutoutMeshRootCBs[2] = { rootCamCB, rootMeshWindCB };
+
                 nri::PipelineLayoutDesc cmpl{};
                 cmpl.rootRegisterSpace = 0u;
                 cmpl.rootConstants = &rootConst;
                 cmpl.rootConstantNum = 1u;
-                cmpl.rootDescriptors = &rootCamCB;
-                cmpl.rootDescriptorNum = 1u;
+                cmpl.rootDescriptors = cutoutMeshRootCBs;
+                cmpl.rootDescriptorNum = 2u;
                 cmpl.descriptorSets = cutoutMeshSets;
                 cmpl.descriptorSetNum = 2u;
                 cmpl.shaderStages = meshStages;
 
                 RHI::RHIAutoPipelineLayout cmAutoCheck = autoCheck;
+                cmAutoCheck.RootDescriptors.push_back(rootMeshWindCB);
                 RHI::RHIAutoPipelineLayout::DescriptorSetStorage s9{};
                 s9.RegisterSpace = 9u;
                 s9.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
@@ -493,9 +501,13 @@ namespace Kite {
                 return false;
             }
 
-            // 2a. Two-Stage Stage 1 Material Evaluate Compute Layout (12 Root DWORDs: space0 + space2,4,8,9)
+            // 2a. Two-Stage Stage 1 Material Evaluate Compute Layout (14 Root DWORDs: space0 + space2,4,8,9)
             {
-                nri::RootDescriptorDesc meCBs[2] = { rootCBs[0], rootCBs[1] };
+                nri::RootDescriptorDesc meCBs[3] = {
+                    rootCBs[0],
+                    rootCBs[1],
+                    { 12u, nri::DescriptorType::CONSTANT_BUFFER, cs }
+                };
                 nri::DescriptorRangeDesc meS2Ranges[2]{};
                 meS2Ranges[0] = { 0u, 8u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 meS2Ranges[1] = { 10u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
@@ -511,7 +523,7 @@ namespace Kite {
                 mePl.rootConstants = &rootBinPush;
                 mePl.rootConstantNum = 1u;
                 mePl.rootDescriptors = meCBs;
-                mePl.rootDescriptorNum = 2u;
+                mePl.rootDescriptorNum = 3u;
                 mePl.rootSamplers = rootSamplers;
                 mePl.rootSamplerNum = 4u;
                 mePl.descriptorSets = meSets;
@@ -521,7 +533,7 @@ namespace Kite {
                 RHI::RHIAutoPipelineLayout meAuto;
                 meAuto.ShaderStages = cs;
                 meAuto.RootConstants.push_back(rootBinPush);
-                meAuto.RootDescriptors.assign(meCBs, meCBs + 2u);
+                meAuto.RootDescriptors.assign(meCBs, meCBs + 3u);
                 meAuto.RootSamplers.assign(rootSamplers, rootSamplers + 4u);
                 for (const auto& ds : meSets) {
                     RHI::RHIAutoPipelineLayout::DescriptorSetStorage storage{};
@@ -849,6 +861,9 @@ namespace Kite {
                 !s.RasterCameraCB.Init(RHI::RHIBufferDesc::Constant(
                     256u, RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_RasterCamCB_" + std::to_string(i))) ||
+                !s.WindCB.Init(RHI::RHIBufferDesc::Constant(
+                    (sizeof(RenderWindEnvironment) + 255u) & ~255u, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_WindCB_" + std::to_string(i))) ||
                 !s.ResolveCB.Init(RHI::RHIBufferDesc::Constant(
                     512u, RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_ResolveCB_" + std::to_string(i))) ||
@@ -863,6 +878,13 @@ namespace Kite {
                     m_Desc.DebugName + "_Stage1ExtractCB_" + std::to_string(i)))) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot buffers.";
                 return false;
+            }
+            {
+                std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+                if (!s.WindCB.UpdateData(paddedWind.data(), paddedWind.size())) {
+                    m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed initializing WindCB.";
+                    return false;
+                }
             }
             s.RasterSpace8Set = pool->AllocateDescriptorSet(m_RasterLayout, 0u);
             if (m_CutoutRasterLayout.IsValid()) {
@@ -1221,6 +1243,19 @@ namespace Kite {
         m_PreparedBinning = false;
         m_ActiveTimeParams = glm::vec4(0.0f);
         return m_ActiveSlot < m_Slots.size();
+    }
+
+    bool VisibilityBufferPass::SetWindEnvironment(const RenderWindEnvironment& wind) {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.WindCB.IsValid()) {
+            return false;
+        }
+        std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+        std::memcpy(paddedWind.data(), &wind, sizeof(RenderWindEnvironment));
+        return slot.WindCB.UpdateData(paddedWind.data(), paddedWind.size());
     }
 
     bool VisibilityBufferPass::PrepareDrawData(const glm::mat4& viewProjection,
@@ -1750,9 +1785,13 @@ namespace Kite {
 
     bool VisibilityBufferPass::DeclareCutoutRasterBindlessReads(RenderGraph& graph, std::string_view passName) const {
         if (!IsValid()) return false;
+        bool ok = true;
+        if (m_ActiveSlot < m_Slots.size() && m_Slots[m_ActiveSlot].WindCB.IsValid()) {
+            ok = graph.DeclareBuffer(passName, m_Slots[m_ActiveSlot].WindCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+        }
         auto& bindless = RHI::RHIBindlessRegistry::Get();
-        if (!bindless.IsInitialized()) return true;
-        bool ok = graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (!bindless.IsInitialized()) return ok;
+        ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
             ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
@@ -1800,6 +1839,7 @@ namespace Kite {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(slot.WindCB.AcquireLease());
         commands.KeepAlive(indirectBatch.AcquireInstanceLookupLease(batchSlot));
 
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutRasterLayout);
@@ -1807,6 +1847,7 @@ namespace Kite {
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.CutoutRasterSpace8Set, nri::BindPoint::GRAPHICS);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutRasterSpace9Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        commands.SetRootDescriptor(1u, slot.WindCB.GetCBV());
         const uint32_t pushConsts[4] = { 0u, 1u, 0u, 0u };
         commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
@@ -1856,6 +1897,7 @@ namespace Kite {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(slot.WindCB.AcquireLease());
         commands.KeepAlive(indirectBatch.AcquireInstanceLookupLease(batchSlot));
 
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutRasterLayout);
@@ -1863,6 +1905,7 @@ namespace Kite {
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.CutoutRasterSpace8Set, nri::BindPoint::GRAPHICS);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutRasterSpace9Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        commands.SetRootDescriptor(1u, slot.WindCB.GetCBV());
         const uint32_t pushConsts[4] = { 0u, 1u, 0u, 0u };
         commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
@@ -2359,12 +2402,14 @@ namespace Kite {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(slot.WindCB.AcquireLease());
 
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutMeshRasterLayout);
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, space8Set, nri::BindPoint::GRAPHICS);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutMeshRasterSpace9Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        commands.SetRootDescriptor(1u, slot.WindCB.GetCBV());
         const uint32_t packedViewport = (viewportWidth & 0xFFFFu) | ((viewportHeight & 0xFFFFu) << 16u);
         const uint32_t shaderCull = (cullMode == CullMode::Back) ? 1u :
                                     (cullMode == CullMode::Front) ? 2u : 0u;
@@ -2419,12 +2464,14 @@ namespace Kite {
             commands.KeepAlive(bindless.GetMaterialGraphParamHeapBuffer().AcquireLease());
         }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(slot.WindCB.AcquireLease());
 
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_CutoutMeshRasterLayout);
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, space8Set, nri::BindPoint::GRAPHICS);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.CutoutMeshRasterSpace9Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        commands.SetRootDescriptor(1u, slot.WindCB.GetCBV());
         const uint32_t packedViewport = (viewportWidth & 0xFFFFu) | ((viewportHeight & 0xFFFFu) << 16u);
         const uint32_t shaderCull = (cullMode == CullMode::Back) ? 1u :
                                     (cullMode == CullMode::Front) ? 2u : 0u;
@@ -2832,6 +2879,7 @@ namespace Kite {
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
         const nri::Descriptor* readDescs[] = {
             inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(),
+            inputs.WindCBV ? inputs.WindCBV : slot.WindCB.GetCBV(),
             (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid()) ? inputs.PrevCorrespondence->GetSRV() : m_FallbackUIntSRV.GetSRV(),
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV(),
             inputs.DecalDBufferBaseColorSRV ? inputs.DecalDBufferBaseColorSRV : transparentBlack->GetSRV(),
@@ -2926,6 +2974,9 @@ namespace Kite {
                                                 const VisResolveDispatchInputs& inputs) {
         commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
         commands.KeepAlive(slot.ResolveCB.AcquireLease());
+        if (!inputs.WindCBV) {
+            commands.KeepAlive(slot.WindCB.AcquireLease());
+        }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_MatEvalLayout);
         pool.Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.MatEvalSpace2Set, nri::BindPoint::COMPUTE);
@@ -2934,6 +2985,7 @@ namespace Kite {
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 3u, slot.ResolveSpace9Set, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(0u, slot.ResolveCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(1u, inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+        commands.SetRootDescriptor(2u, inputs.WindCBV ? inputs.WindCBV : slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
     }
 
     bool VisibilityBufferPass::RecordMaterialEvaluate(RHI::RHICommandBuffer& commands,

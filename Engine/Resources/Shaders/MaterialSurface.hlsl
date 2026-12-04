@@ -110,6 +110,7 @@ cbuffer EngineRefraction : register(b9, space0) {
 #define KITE_FOG_SAMPLER u_EnvironmentSampler
 #include "ClusteredLightingCommon.hlsli"
 #include "SurfaceLightingCommon.hlsli"
+#include "WindCommon.hlsli"
 
 // Per-invocation surface context populated before KiteEvaluateMaterial(float2)
 // so context-aware nodes such as Fresnel keep the 1-arg surface ABI compatible.

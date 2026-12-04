@@ -6,6 +6,7 @@
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/AnimationComponents.hpp>
+#include <Kite/NavigationComponents.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <algorithm>
 #include <cmath>
@@ -83,22 +84,32 @@ namespace {
             auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
             auto& tc = ccView.get<TransformComponent>(entityID);
 
-            if (!IsEntityActive(registry, entityID, isRuntime)) {
+            if (!IsEntityActive(registry, entityID, isRuntime) ||
+                (runtimeScene && runtimeScene->IsSimulationDormant(entityID))) {
                 ccc.PurgePendingRootMotion();
                 continue;
             }
 
             if (auto* pawnInput = registry.try_get<PawnControlInputComponent>(entityID)) {
-                const float yawRad = glm::radians(pawnInput->ControlEulerDeg.y);
-                const glm::vec3 forward(std::sin(yawRad), 0.0f, std::cos(yawRad));
-                const glm::vec3 right(std::cos(yawRad), 0.0f, -std::sin(yawRad));
-                glm::vec3 wish = right * pawnInput->MoveAxis.x + forward * pawnInput->MoveAxis.y;
-                if (glm::length(wish) > 1.0f) wish = glm::normalize(wish);
-                ccc.MoveDirection = wish;
-                ccc.IsRunning = pawnInput->SprintHeld;
-                if (pawnInput->JumpRequested) {
-                    ccc.JumpRequested = true;
-                    pawnInput->JumpRequested = false;
+                const bool pawnActive = (glm::length(pawnInput->MoveAxis) > 1e-3f) || pawnInput->JumpRequested;
+                const auto* navAgent = registry.try_get<NavAgentComponent>(entityID);
+                const bool navPrioritySteering = navAgent && navAgent->HasDestination &&
+                    navAgent->DriveMode == static_cast<uint32_t>(NavAgentDriveMode::CharacterControllerInput) &&
+                    (!navAgent->YieldToPawnInput || !pawnActive);
+                if (!navPrioritySteering) {
+                    const float yawRad = glm::radians(pawnInput->ControlEulerDeg.y);
+                    const glm::vec3 forward(std::sin(yawRad), 0.0f, std::cos(yawRad));
+                    const glm::vec3 right(std::cos(yawRad), 0.0f, -std::sin(yawRad));
+                    glm::vec3 wish = right * pawnInput->MoveAxis.x + forward * pawnInput->MoveAxis.y;
+                    if (glm::length(wish) > 1.0f) wish = glm::normalize(wish);
+                    ccc.MoveDirection = wish;
+                    ccc.IsRunning = pawnInput->SprintHeld;
+                    ccc.DesiredSpeedOverride = -1.0f;
+                    ccc.BypassLocomotionRamp = false;
+                    if (pawnInput->JumpRequested) {
+                        ccc.JumpRequested = true;
+                        pawnInput->JumpRequested = false;
+                    }
                 }
             }
 
@@ -240,6 +251,26 @@ namespace {
         }
         if (auto* buf = registry.try_get<AnimationEventBufferComponent>(entityID)) {
             buf->Clear();
+        }
+    }
+
+    void SceneCharacterBridge::OnEntityDormancyChanged(SceneData& scene, entt::entity entityID, bool dormant) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<CharacterControllerComponent>(entityID)) {
+            return;
+        }
+        auto& ccc = registry.get<CharacterControllerComponent>(entityID);
+        if (dormant) {
+            ccc.MoveDirection = glm::vec3{ 0.0f };
+            ccc.DesiredSpeedOverride = -1.0f;
+            ccc.BypassLocomotionRamp = false;
+            ccc.JumpRequested = false;
+            ccc.PurgePendingRootMotion();
+        }
+        if (ccc.RuntimeController &&
+            registry.all_of<SimulationPolicyComponent>(entityID) &&
+            registry.get<SimulationPolicyComponent>(entityID).AllowPhysicsDetachment) {
+            ccc.RuntimeController->SetEnabledInSimulation(!dormant);
         }
     }
 

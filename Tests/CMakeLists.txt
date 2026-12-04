@@ -385,3 +385,42 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26NaniteScorecardTests PROPERTIES LABELS "m26;nanite;scorecard;gpu;validation" TIMEOUT 1200)
+
+add_executable(KiteNavigationCoreTests
+    src/Test_NavigationCore.cpp
+)
+target_link_libraries(KiteNavigationCoreTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteNavigationCoreTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteNavigationCoreTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME NavigationCoreUnitTests
+    COMMAND KiteNavigationCoreTests
+)
+set_tests_properties(NavigationCoreUnitTests PROPERTIES LABELS "navigation;cpu" TIMEOUT 120)
+
+add_executable(KiteWindFieldTests
+    src/Test_WindField.cpp
+)
+target_link_libraries(KiteWindFieldTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWindFieldTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteWindFieldTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WindFieldUnitTests
+    COMMAND KiteWindFieldTests
+)
+set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)

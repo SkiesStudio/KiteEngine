@@ -11,6 +11,7 @@
 #include <Kite/FileSystem.hpp>
 #include <Kite/JointComponents.hpp>
 #include <Kite/LightingComponents.hpp>
+#include <Kite/NavigationComponents.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/PropertyReflection.hpp>
@@ -660,6 +661,127 @@ Entities:
             Kite::FileSystem::SetAssetDirectory(originalAssetDir);
             std::filesystem::current_path(originalCwd, cwdEc);
         }
+    }
+
+    // 7. M31 Navigation Components Reflection, YAML Round-Trip & BakedNavBytes Snapshot
+    {
+        ok &= Check(refl.FindType("NavMeshVolumeComponent") != nullptr &&
+                    refl.FindType("NavMeshVolumeComponent")->Tier == Kite::ReflectionTier::HookedReflected,
+                    "NavMeshVolumeComponent must be Tier-2 HookedReflected");
+        for (const char* t1 : { "NavModifierVolumeComponent", "NavAgentComponent", "NavObstacleComponent", "NavLinkComponent" }) {
+            const auto* d = refl.FindType(t1);
+            ok &= Check(d != nullptr && d->Tier == Kite::ReflectionTier::PureReflected,
+                        (std::string(t1) + " must be Tier-1 PureReflected").c_str());
+        }
+
+        auto srcScene = std::make_shared<Kite::Scene>();
+        auto volEnt = srcScene->CreateEntity("NavVolume");
+        auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = { 40.0f, 12.0f, 35.0f };
+        vol.Priority = 7;
+        vol.EnableDynamicObstacles = false;
+        vol.GeometrySourceMask = Kite::NavGeoSource_Meshes | Kite::NavGeoSource_ExternalProviders;
+        vol.BakedAssetPath = "assets/nav/TestScene.kitenav";
+        vol.BakedAssetUUID = Kite::UUID(0xABCD12345678ULL);
+        vol.MaxTileRebuildsPerTick = 6u;
+        Kite::Navigation::NavAgentProfile bigAgent;
+        bigAgent.AgentTypeId = 1u;
+        bigAgent.Name = "Ogre";
+        bigAgent.Radius = 1.1f;
+        bigAgent.Height = 2.6f;
+        vol.AgentProfiles.push_back(bigAgent);
+        vol.AreaCosts[static_cast<size_t>(Kite::Navigation::NavAreaId::Road)] = 0.25f;
+        vol.AreaCosts[static_cast<size_t>(Kite::Navigation::NavAreaId::Mud)] = 4.5f;
+        vol.SurfaceAreaRules.push_back({ "Road", static_cast<uint32_t>(Kite::Navigation::NavAreaId::Road) });
+        vol.SurfaceAreaRules.push_back({ "Swamp", static_cast<uint32_t>(Kite::Navigation::NavAreaId::Mud) });
+        vol.RuntimeMounted = true;
+        auto snapshotBytes = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{ 1, 2, 3, 4 });
+        vol.BakedNavBytes = snapshotBytes;
+
+        auto modEnt = srcScene->CreateEntity("NavMod");
+        auto& mod = modEnt.AddComponent<Kite::NavModifierVolumeComponent>();
+        mod.Shape = static_cast<uint32_t>(Kite::Navigation::NavModifierShape::Cylinder);
+        mod.Radius = 3.5f;
+        mod.Height = 4.0f;
+        mod.AreaId = static_cast<uint32_t>(Kite::Navigation::NavAreaId::Water);
+        mod.Priority = 3;
+        mod.AgentTypeMask = 0x3u;
+
+        auto agEnt = srcScene->CreateEntity("NavAgent");
+        auto& ag = agEnt.AddComponent<Kite::NavAgentComponent>();
+        ag.AgentTypeId = 1u;
+        ag.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::RootMotion);
+        ag.Speed = 6.5f;
+        ag.YieldToPawnInput = false;
+        ag.RepathDeviationThreshold = 1.25f;
+        ag.CrowdHandle = 999ull;
+        ag.HasDestination = true;
+
+        auto obsEnt = srcScene->CreateEntity("NavObstacle");
+        auto& obs = obsEnt.AddComponent<Kite::NavObstacleComponent>();
+        obs.Shape = static_cast<uint32_t>(Kite::Navigation::NavObstacleShape::OrientedBox);
+        obs.HalfExtents = { 2.0f, 1.5f, 0.75f };
+        obs.CarveEnabled = false;
+        obs.MoveThreshold = 0.35f;
+        obs.RegisteredInWorld = true;
+
+        auto lnkEnt = srcScene->CreateEntity("NavLink");
+        auto& lnk = lnkEnt.AddComponent<Kite::NavLinkComponent>();
+        lnk.StartOffset = { -2.0f, 0.0f, 0.0f };
+        lnk.EndOffset = { 2.0f, 1.5f, 0.0f };
+        lnk.Bidirectional = false;
+        lnk.AreaId = static_cast<uint32_t>(Kite::Navigation::NavAreaId::Door);
+        lnk.UserId = 77u;
+
+        // Scene::Copy shares immutable BakedNavBytes O(1) while clearing runtime flags/handles
+        auto copied = Kite::Scene::Copy(srcScene);
+        auto cVol = copied->GetEntityByUUID(volEnt.GetUUID());
+        auto cAg = copied->GetEntityByUUID(agEnt.GetUUID());
+        auto cObs = copied->GetEntityByUUID(obsEnt.GetUUID());
+        ok &= Check(cVol && cVol.HasComponent<Kite::NavMeshVolumeComponent>(), "Copied scene must have NavMeshVolumeComponent");
+        const auto& cVolComp = cVol.GetComponent<Kite::NavMeshVolumeComponent>();
+        ok &= Check(cVolComp.BakedNavBytes.get() == snapshotBytes.get() && !cVolComp.RuntimeMounted,
+                    "Scene::Copy must share immutable BakedNavBytes pointer and clear RuntimeMounted");
+        ok &= Check(cVolComp.AgentProfiles.size() == 2u && cVolComp.AgentProfiles[1].Name == "Ogre" &&
+                    ApproxEq(cVolComp.AreaCosts[static_cast<size_t>(Kite::Navigation::NavAreaId::Mud)], 4.5f),
+                    "Scene::Copy must preserve dynamic profiles and AreaCosts");
+        ok &= Check(cAg.GetComponent<Kite::NavAgentComponent>().CrowdHandle == Kite::Navigation::kInvalidCrowdAgentHandle &&
+                    !cAg.GetComponent<Kite::NavAgentComponent>().HasDestination,
+                    "NavAgentComponent PostCopyFn must reset transient CrowdHandle/HasDestination");
+        ok &= Check(!cObs.GetComponent<Kite::NavObstacleComponent>().RegisteredInWorld,
+                    "NavObstacleComponent PostCopyFn must reset transient RegisteredInWorld");
+
+        // Full SceneSerializer 2-cycle YAML round-trip (per-entity block parity + 2-cycle idempotency)
+        const std::string navYaml0 = Kite::SceneSerializer(srcScene.get()).SerializeToString();
+        Kite::Scene navRestored;
+        ok &= Check(Kite::SceneSerializer(&navRestored).DeserializeFromString(navYaml0), "Nav scene YAML deserialize succeeds");
+        const std::string navYaml1 = Kite::SceneSerializer(&navRestored).SerializeToString();
+        Kite::Scene navRestored2;
+        ok &= Check(Kite::SceneSerializer(&navRestored2).DeserializeFromString(navYaml1), "Nav scene YAML 2nd deserialize succeeds");
+        const std::string navYaml2 = Kite::SceneSerializer(&navRestored2).SerializeToString();
+        Kite::Scene navRestored3;
+        ok &= Check(Kite::SceneSerializer(&navRestored3).DeserializeFromString(navYaml2), "Nav scene YAML 3rd deserialize succeeds");
+        const std::string navYaml3 = Kite::SceneSerializer(&navRestored3).SerializeToString();
+
+        const auto nb1 = SplitEntityBlocksByUUID(navYaml1);
+        const auto nb2 = SplitEntityBlocksByUUID(navYaml2);
+        ok &= Check(nb1 == nb2, "Nav components per-entity YAML blocks must match on round-trip");
+        ok &= Check(navYaml1 == navYaml3, "Nav components 2-cycle YAML round-trip must be idempotent");
+
+        auto rVol = navRestored.GetEntityByUUID(volEnt.GetUUID());
+        auto rMod = navRestored.GetEntityByUUID(modEnt.GetUUID());
+        auto rAg = navRestored.GetEntityByUUID(agEnt.GetUUID());
+        auto rObs = navRestored.GetEntityByUUID(obsEnt.GetUUID());
+        auto rLnk = navRestored.GetEntityByUUID(lnkEnt.GetUUID());
+        ok &= Check(rVol && rVol.GetComponent<Kite::NavMeshVolumeComponent>().Priority == 7 &&
+                    rVol.GetComponent<Kite::NavMeshVolumeComponent>().AgentProfiles.size() == 2u &&
+                    rVol.GetComponent<Kite::NavMeshVolumeComponent>().SurfaceAreaRules.size() == 2u &&
+                    ApproxEq(rVol.GetComponent<Kite::NavMeshVolumeComponent>().AreaCosts[static_cast<size_t>(Kite::Navigation::NavAreaId::Road)], 0.25f) &&
+                    rMod && rMod.GetComponent<Kite::NavModifierVolumeComponent>().Shape == 1u &&
+                    rAg && rAg.GetComponent<Kite::NavAgentComponent>().DriveMode == static_cast<uint32_t>(Kite::NavAgentDriveMode::RootMotion) &&
+                    rObs && rObs.GetComponent<Kite::NavObstacleComponent>().Shape == 1u &&
+                    rLnk && rLnk.GetComponent<Kite::NavLinkComponent>().UserId == 77u,
+                    "All 5 Navigation components must round-trip faithfully via SceneSerializer");
     }
 
     subsystems.ShutdownAll();

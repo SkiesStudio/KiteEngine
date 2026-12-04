@@ -24,6 +24,7 @@
     "Audio": "Engine/Audio",
     "Asset": "Engine/Asset",
     "Physics": "Engine/Physics",
+    "Navigation": "Engine/Navigation",
     "Animation": "Engine/Animation",
     "VFX": "Engine/VFX",
     "Project": "Engine/Project",
@@ -58,7 +59,8 @@
       "Platform",
       "RHI",
       "Audio",
-      "Physics"
+      "Physics",
+      "Navigation"
     ],
     "Level2_Resources_Visuals": [
       "Asset",
@@ -133,6 +135,10 @@
       "Kite::Core",
       "Jolt"
     ],
+    "Navigation": [
+      "Kite::Core",
+      "KiteRecastNavigation"
+    ],
     "Animation": [
       "Kite::Core",
       "Kite::Asset",
@@ -158,6 +164,7 @@
       "Kite::Renderer",
       "Kite::Animation",
       "Kite::Physics",
+      "Kite::Navigation",
       "Kite::Asset",
       "Kite::Audio",
       "Kite::VFX",
@@ -268,6 +275,7 @@
       "Kite::RHI",
       "Kite::Audio",
       "Kite::Physics",
+      "Kite::Navigation",
       "Kite::Asset",
       "Kite::Renderer",
       "Kite::Animation",
@@ -292,6 +300,7 @@
         "Audio",
         "Asset",
         "Physics",
+        "Navigation",
         "Animation",
         "VFX",
         "Project",
@@ -322,6 +331,7 @@
       "forbidden_to": [
         "Renderer",
         "RHI",
+        "Navigation",
         "Scene",
         "UI",
         "Editor",
@@ -348,6 +358,7 @@
         "RHI",
         "Asset",
         "Scene",
+        "Navigation",
         "UI",
         "Editor",
         "Runtime",
@@ -364,7 +375,43 @@
         "MaterialGraphCompiler",
         "EngineBundle"
       ],
-      "description": "Physics subsystem must not depend directly on rendering, GPU resources, asset DSL, scene, or UI."
+      "description": "Physics subsystem must not depend directly on rendering, GPU resources, asset DSL, scene, navigation, or UI."
+    },
+    {
+      "from": "Navigation",
+      "forbidden_to": [
+        "Platform",
+        "RHI",
+        "Renderer",
+        "Audio",
+        "Asset",
+        "Physics",
+        "Animation",
+        "VFX",
+        "Project",
+        "UI2D",
+        "UI",
+        "Scene",
+        "Spline",
+        "Terrain",
+        "Vehicle",
+        "Editor",
+        "Runtime",
+        "Scripts",
+        "ScriptTooling",
+        "SceneData",
+        "Plugin",
+        "PluginRuntime",
+        "PluginSDK",
+        "PluginServices",
+        "PhysicsDebug",
+        "Cooker",
+        "KiteCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler",
+        "EngineBundle"
+      ],
+      "description": "Navigation subsystem must remain pure CPU at Level 1 depending only on Core and Recast/Detour."
     },
     {
       "from": "Animation",
@@ -382,6 +429,7 @@
         "PluginSDK",
         "PluginServices",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
@@ -408,6 +456,7 @@
         "PluginSDK",
         "PluginServices",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
@@ -481,6 +530,7 @@
         "Audio",
         "Asset",
         "Physics",
+        "Navigation",
         "Animation",
         "VFX",
         "Project",
@@ -514,6 +564,7 @@
         "Audio",
         "Asset",
         "Physics",
+        "Navigation",
         "Animation",
         "VFX",
         "Project",
@@ -547,6 +598,7 @@
         "Audio",
         "Asset",
         "Physics",
+        "Navigation",
         "Animation",
         "VFX",
         "Project",
@@ -579,6 +631,7 @@
         "Audio",
         "Asset",
         "Physics",
+        "Navigation",
         "Animation",
         "VFX",
         "Project",
@@ -653,6 +706,7 @@
         "Scene",
         "SceneData",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "UI",
         "UI2D",
@@ -674,6 +728,7 @@
         "Scene",
         "SceneData",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "UI",
         "UI2D",
@@ -694,6 +749,7 @@
     {
       "from": "Renderer",
       "forbidden_to": [
+        "Navigation",
         "Scene",
         "UI",
         "Editor",
@@ -715,6 +771,7 @@
       "forbidden_to": [
         "RHI",
         "Renderer",
+        "Navigation",
         "Scene",
         "SceneData",
         "UI",
@@ -785,6 +842,7 @@
       "forbidden_to": [
         "RHI",
         "Renderer",
+        "Navigation",
         "Scene",
         "SceneData",
         "UI",
@@ -831,6 +889,7 @@
         "Renderer",
         "RHI",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "Scene",
         "SceneRendering"
@@ -843,6 +902,7 @@
         "Scene",
         "SceneRendering",
         "Physics",
+        "Navigation",
         "PhysicsDebug",
         "Audio",
         "Animation",
@@ -928,32 +988,62 @@
       "Jolt/",
       "NRI",
       "NRD",
-      "Extensions/"
+      "Extensions/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "SceneData": [
       "GLFW/",
       "imgui.h",
       "Jolt/",
       "NRI",
-      "NRD"
+      "NRD",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Platform": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Renderer": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Audio": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Asset": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Physics": [
       "GLFW/",
       "imgui.h",
       "NRI",
-      "NRD"
+      "NRD",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
+    ],
+    "Navigation": [
+      "GLFW/",
+      "imgui.h",
+      "Jolt/",
+      "NRI",
+      "NRD",
+      "Extensions/",
+      "entt/"
     ],
     "Animation": [
       "GLFW/",
@@ -962,7 +1052,10 @@
       "NRD",
       "Extensions/",
       "Jolt/",
-      "entt/"
+      "entt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "VFX": [
       "GLFW/",
@@ -971,83 +1064,148 @@
       "NRD",
       "Extensions/",
       "Jolt/",
-      "entt/"
+      "entt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Project": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "UI": [
-      "Jolt/"
+      "Jolt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "UI2D": [
       "imgui.h",
-      "Jolt/"
+      "Jolt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Scene": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Runtime": [
       "imgui.h",
-      "Jolt/"
+      "Jolt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Scripts": [
       "imgui.h",
-      "Jolt/"
+      "Jolt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "ScriptTooling": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Plugin": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "PluginRuntime": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "RHI": [
       "entt/",
       "Jolt/",
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "PluginSDK": [
       "entt/",
       "Jolt/",
       "GLFW/",
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "PluginServices": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "PhysicsDebug": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Vehicle": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "Cooker": [
       "imgui.h",
       "ImGuizmo.h",
-      "GLFW/"
+      "GLFW/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "KiteCooker": [
       "imgui.h",
       "ImGuizmo.h",
       "GLFW/",
       "NRI",
-      "NRD"
+      "NRD",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "MaterialGraphCompiler": [
       "imgui.h",
       "ImGuizmo.h",
       "GLFW/",
       "Jolt/",
-      "entt/"
+      "entt/",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "SceneRendering": [
-      "imgui.h"
+      "imgui.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
+    ],
+    "Editor": [
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ],
     "EngineBundle": [
       "imgui.h",
-      "ImGuizmo.h"
+      "ImGuizmo.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
     ]
   },
   "vendor_include_roots": {
@@ -1055,7 +1213,8 @@
     "ThirdParty/JoltPhysics/Jolt": "Jolt/",
     "ThirdParty/glfw/include/GLFW": "GLFW/",
     "ThirdParty/imgui": "imgui.h/",
-    "ThirdParty/NRI": "NRI/"
+    "ThirdParty/NRI": "NRI/",
+    "ThirdParty/recastnavigation": "recastnavigation/"
   },
   "forbidden_source_patterns": [
     {

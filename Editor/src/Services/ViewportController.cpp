@@ -108,7 +108,9 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     m_ViewportDebugDraw.Enabled = m_ShowPhysicsDebug ||
                                   m_ViewportDebugDraw.ShowEntityBounds ||
                                   m_ViewportDebugDraw.ShowLightVolumes ||
-                                  m_ViewportDebugDraw.ShowReflectionProbes;
+                                  m_ViewportDebugDraw.ShowReflectionProbes ||
+                                  m_ViewportDebugDraw.ShowNavMesh ||
+                                  m_ViewportDebugDraw.ShowWindFieldGrid;
     renderSettings.DebugDraw = m_ViewportDebugDraw;
     m_LastRenderSettings = renderSettings;
     m_LastMainViewFallbacks.clear();
@@ -417,7 +419,9 @@ void EditorLayer::RenderViewportHeaderBar() {
         const bool anyDebugOverlayActive = m_ShowPhysicsDebug ||
                                            m_ViewportDebugDraw.ShowEntityBounds ||
                                            m_ViewportDebugDraw.ShowLightVolumes ||
-                                           m_ViewportDebugDraw.ShowReflectionProbes;
+                                           m_ViewportDebugDraw.ShowReflectionProbes ||
+                                           m_ViewportDebugDraw.ShowNavMesh ||
+                                           m_ViewportDebugDraw.ShowWindFieldGrid;
         if (Kite::EditorWidgets::HudIconButton("##HudDebugOverlayBtn",
                 "Debug " KITE_ICON_CHEVRON_DOWN,
                 anyDebugOverlayActive || debugOpen || m_PinDebugOverlayPopup,
@@ -569,6 +573,43 @@ void EditorLayer::RenderDebugOverlayPopup() {
     ImGui::Checkbox("Reflection Probes", &m_ViewportDebugDraw.ShowReflectionProbes);
     ImGui::Checkbox("Extension Debug Lines", &m_ViewportDebugDraw.ShowExtensionDebug);
 
+    const bool wasShowNavMesh = m_ViewportDebugDraw.ShowNavMesh;
+    if (ImGui::Checkbox("NavMesh Overlay", &m_ViewportDebugDraw.ShowNavMesh)) {
+        if (!wasShowNavMesh && m_ViewportDebugDraw.ShowNavMesh) {
+            const bool anyChannelOn =
+                m_ViewportDebugDraw.IsNavChannelEnabled("NavMeshPolys") ||
+                m_ViewportDebugDraw.IsNavChannelEnabled("NavMeshTileBorders") ||
+                m_ViewportDebugDraw.IsNavChannelEnabled("NavMeshObstacles") ||
+                m_ViewportDebugDraw.IsNavChannelEnabled("NavOffMeshLinks") ||
+                m_ViewportDebugDraw.IsNavChannelEnabled("NavAgentPaths");
+            if (!anyChannelOn) {
+                m_ViewportDebugDraw.SetChannelEnabled("NavMeshPolys", true);
+                m_ViewportDebugDraw.SetChannelEnabled("NavMeshObstacles", true);
+                m_ViewportDebugDraw.SetChannelEnabled("NavOffMeshLinks", true);
+                m_ViewportDebugDraw.SetChannelEnabled("NavAgentPaths", true);
+            }
+        }
+    }
+    if (m_ViewportDebugDraw.ShowNavMesh) {
+        ImGui::Indent(10.0f);
+        auto drawNavChannel = [&](const char* label, const char* key) {
+            bool on = m_ViewportDebugDraw.IsNavChannelEnabled(key);
+            if (ImGui::Checkbox(label, &on)) {
+                m_ViewportDebugDraw.SetChannelEnabled(key, on);
+            }
+        };
+        drawNavChannel("NavMesh Polys", "NavMeshPolys");
+        drawNavChannel("Tile Borders", "NavMeshTileBorders");
+        drawNavChannel("Dynamic Obstacles", "NavMeshObstacles");
+        drawNavChannel("Off-Mesh Links", "NavOffMeshLinks");
+        drawNavChannel("Agent Paths", "NavAgentPaths");
+        ImGui::Unindent(10.0f);
+    }
+
+    if (ImGui::Checkbox("Wind Field Grid", &m_ViewportDebugDraw.ShowWindFieldGrid)) {
+        m_ViewportDebugDraw.SetChannelEnabled("WindFieldGrid", m_ViewportDebugDraw.ShowWindFieldGrid);
+    }
+
     ImGui::Separator();
     ImGui::Checkbox("Physics Wireframe [F1]", &m_ShowPhysicsDebug);
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
@@ -599,7 +640,9 @@ void EditorLayer::RenderDebugOverlayPopup() {
     m_ViewportDebugDraw.Enabled = m_ShowPhysicsDebug ||
                                   m_ViewportDebugDraw.ShowEntityBounds ||
                                   m_ViewportDebugDraw.ShowLightVolumes ||
-                                  m_ViewportDebugDraw.ShowReflectionProbes;
+                                  m_ViewportDebugDraw.ShowReflectionProbes ||
+                                  m_ViewportDebugDraw.ShowNavMesh ||
+                                  m_ViewportDebugDraw.ShowWindFieldGrid;
 
     ImGui::Separator();
     ImGui::TextDisabled("Submitted Lines: %u", Kite::RenderService::Get().GetPhysicsDebugLineCount());
