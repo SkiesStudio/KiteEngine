@@ -16,6 +16,7 @@ add_library(KiteAsset OBJECT
     src/StaticMeshLODBuilder.cpp
     src/StaticMeshletBuilder.cpp
     src/StaticClusterDAGBuilder.cpp
+    src/VirtualGeometryPageBuilder.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )
 add_library(Kite::Asset ALIAS KiteAsset)

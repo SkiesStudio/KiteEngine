@@ -2,6 +2,7 @@
 #include <Kite/CryptoHash.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 
 #include <lz4.h>
 #include <lz4hc.h>
@@ -651,6 +652,110 @@ namespace Kite {
         return TryReadEntry(*entry, outBytes, outError);
     }
 
+    bool Package::TryReadEntryRangeInto(const PackageEntry& entry,
+                                        uint64_t relativeOffset,
+                                        void* dst,
+                                        uint64_t byteCount,
+                                        std::string* outError) const {
+        if (outError) outError->clear();
+
+        if (!m_IsOpen) {
+            SetErr(outError, "Package is not open");
+            return false;
+        }
+
+        std::string boundsErr;
+        if (!ValidateEntryBounds(m_Header, entry, m_FileSize, &boundsErr)) {
+            SetErr(outError, boundsErr);
+            KITE_CORE_ERROR("Package: {0}", boundsErr);
+            return false;
+        }
+
+        if (entry.Compression != static_cast<uint32_t>(PackageCompressionCodec::None)) {
+            const std::string msg =
+                "Range read requires uncompressed (PackageCompressionCodec::None) entry for '" + entry.VirtualPath + "'";
+            SetErr(outError, msg);
+            return false;
+        }
+
+        uint64_t rangeEnd = 0;
+        if (!SafeAddU64(relativeOffset, byteCount, rangeEnd) || rangeEnd > entry.Size) {
+            const std::string msg =
+                "Entry range [" + std::to_string(relativeOffset) + ", +" + std::to_string(byteCount) +
+                ") exceeds entry size " + std::to_string(entry.Size) + " for '" + entry.VirtualPath + "'";
+            SetErr(outError, msg);
+            return false;
+        }
+
+        if (byteCount == 0) {
+            return true;
+        }
+        if (!dst) {
+            SetErr(outError, "Range read destination buffer cannot be null");
+            return false;
+        }
+
+        uint64_t absOffset = 0;
+        uint64_t absEnd = 0;
+        if (!SafeAddU64(entry.Offset, relativeOffset, absOffset) ||
+            !SafeAddU64(absOffset, byteCount, absEnd) ||
+            absEnd > m_FileSize) {
+            SetErr(outError, "Computed physical package offset out of bounds for '" + entry.VirtualPath + "'");
+            return false;
+        }
+
+        return ReadAtOffset(absOffset, dst, byteCount, outError);
+    }
+
+    bool Package::TryReadEntryRange(const PackageEntry& entry,
+                                    uint64_t relativeOffset,
+                                    uint64_t byteCount,
+                                    std::vector<uint8_t>& outBytes,
+                                    std::string* outError) const {
+        outBytes.clear();
+        if (byteCount > PackageLimits::kMaxEntryUncompressedBytes) {
+            SetErr(outError, "Requested range exceeds PackageLimits::kMaxEntryUncompressedBytes");
+            return false;
+        }
+        if (byteCount == 0) {
+            return TryReadEntryRangeInto(entry, relativeOffset, nullptr, 0, outError);
+        }
+        outBytes.resize(static_cast<size_t>(byteCount));
+        if (!TryReadEntryRangeInto(entry, relativeOffset, outBytes.data(), byteCount, outError)) {
+            outBytes.clear();
+            return false;
+        }
+        return true;
+    }
+
+    bool Package::TryReadEntryRange(const std::string& virtualPath,
+                                    uint64_t relativeOffset,
+                                    uint64_t byteCount,
+                                    std::vector<uint8_t>& outBytes,
+                                    std::string* outError) const {
+        const auto* entry = GetEntry(virtualPath);
+        if (!entry) {
+            outBytes.clear();
+            SetErr(outError, "Entry not found: '" + virtualPath + "'");
+            return false;
+        }
+        return TryReadEntryRange(*entry, relativeOffset, byteCount, outBytes, outError);
+    }
+
+    bool Package::TryReadEntryRange(UUID uuid,
+                                    uint64_t relativeOffset,
+                                    uint64_t byteCount,
+                                    std::vector<uint8_t>& outBytes,
+                                    std::string* outError) const {
+        const auto* entry = GetEntry(uuid);
+        if (!entry) {
+            outBytes.clear();
+            SetErr(outError, "Entry UUID not found");
+            return false;
+        }
+        return TryReadEntryRange(*entry, relativeOffset, byteCount, outBytes, outError);
+    }
+
     std::vector<uint8_t> Package::ReadEntry(const PackageEntry& entry) const {
         std::vector<uint8_t> bytes;
         if (!TryReadEntry(entry, bytes, nullptr)) {
@@ -758,7 +863,11 @@ namespace Kite {
         return true;
     }
 
-    bool PackageWriter::AddFile(const std::string& virtualPath, const std::filesystem::path& sourceDiskPath, UUID uuid, uint16_t type) {
+    bool PackageWriter::AddFile(const std::string& virtualPath,
+                                const std::filesystem::path& sourceDiskPath,
+                                UUID uuid,
+                                uint16_t type,
+                                bool allowCompression) {
         if (!m_IsWriting) return false;
 
         const std::string norm = Package::NormalizePath(virtualPath);
@@ -789,12 +898,18 @@ namespace Kite {
         pending.Entry.Type = type;
         pending.SourceFilePath = sourceDiskPath;
         pending.IsFromDisk = true;
+        pending.AllowCompression = allowCompression;
 
         m_PendingEntries.push_back(std::move(pending));
         return true;
     }
 
-    bool PackageWriter::AddData(const std::string& virtualPath, const void* data, size_t size, UUID uuid, uint16_t type) {
+    bool PackageWriter::AddData(const std::string& virtualPath,
+                                const void* data,
+                                size_t size,
+                                UUID uuid,
+                                uint16_t type,
+                                bool allowCompression) {
         if (!m_IsWriting) return false;
 
         if (size > PackageLimits::kMaxEntryUncompressedBytes || (size > 0 && !data)) {
@@ -825,6 +940,7 @@ namespace Kite {
         pending.Entry.Size = size;
         pending.Entry.CompressedSize = size;
         pending.IsFromDisk = false;
+        pending.AllowCompression = allowCompression;
 
         if (data && size > 0) {
             pending.Data.resize(size);
@@ -966,7 +1082,19 @@ namespace Kite {
             const uint8_t* writePtr = rawData;
             uint64_t writeSize = rawSize;
 
-            if (m_CompressionEnabled &&
+            // Keep VPAG .kitebin containers uncompressed in KTPK v2 (PackageCompressionCodec::None) to avoid double-LZ4
+            // and allow O(1) direct random-access reads of individual streaming pages via Package::TryReadEntryRange.
+            bool allowEntryCompression = m_CompressionEnabled && pending.AllowCompression;
+            if (allowEntryCompression &&
+                rawData != nullptr &&
+                rawSize >= sizeof(KTDCHeader) &&
+                std::memcmp(rawData, "KTDC", 4) == 0 &&
+                SectionedBinaryReader::HasSectionInBuffer(
+                    std::span<const uint8_t>(rawData, static_cast<size_t>(rawSize)), "VPAG", "MESH")) {
+                allowEntryCompression = false;
+            }
+
+            if (allowEntryCompression &&
                 rawSize >= PackageLimits::kMinCompressionInputBytes &&
                 rawSize <= static_cast<uint64_t>(LZ4_MAX_INPUT_SIZE)) {
                 const int srcInt = static_cast<int>(rawSize);

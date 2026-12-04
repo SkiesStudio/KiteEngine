@@ -5,6 +5,7 @@
 #include <Kite/StaticMeshLOD.hpp>
 #include <Kite/StaticMeshlet.hpp>
 #include <Kite/StaticClusterDAG.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -34,6 +35,7 @@ namespace Kite {
         StaticMeshLODChain DerivedLODs;
         StaticMeshletData DerivedMeshlets;
         StaticClusterDAGData DerivedClusterDAG;
+        VirtualGeometryPageDirectory DerivedVirtualGeometryPages;
     };
 
     struct KiteLoadedMesh {
@@ -64,6 +66,7 @@ namespace Kite {
         StaticMeshLODChain DerivedLODs;
         StaticMeshletData DerivedMeshlets;
         StaticClusterDAGData DerivedClusterDAG;
+        VirtualGeometryPageDirectory DerivedVirtualGeometryPages;
     };
 
     struct KitePackagePart {
@@ -99,6 +102,12 @@ namespace Kite {
         uint32_t DerivedClusterDAGLevelCount = 0;
         bool ClusterDAGFallbackToDiscreteLOD = false;
         std::string ClusterDAGFallbackReason;
+        bool HasDerivedVirtualGeometryPages = false;
+        uint32_t DerivedVPAGPageCount = 0;
+        uint32_t DerivedVPAGRootPageCount = 0;
+        uint32_t DerivedVPAGStreamingPageCount = 0;
+        bool VirtualGeometryFallbackToNonStreaming = false;
+        std::string VirtualGeometryFallbackReason;
         std::vector<std::string> Warnings;
     };
 
@@ -191,7 +200,10 @@ namespace Kite {
             StaticMeshletData* outBuiltMeshlets = nullptr,
             const StaticClusterDAGProfile& clusterDAGProfile = {},
             bool generateClusterDAG = true,
-            StaticClusterDAGData* outBuiltClusterDAG = nullptr);
+            StaticClusterDAGData* outBuiltClusterDAG = nullptr,
+            const VirtualGeometryPageProfile& vpagProfile = {},
+            bool generateVirtualGeometryPages = true,
+            VirtualGeometryPageData* outBuiltVPAG = nullptr);
         KITE_API static bool DeserializeKiteBinaryFromMemory(
             std::span<const uint8_t> bytes,
             KiteMeshSource& outMesh,

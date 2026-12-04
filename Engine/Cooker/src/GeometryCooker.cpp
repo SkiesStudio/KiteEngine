@@ -29,15 +29,20 @@ namespace Kite {
                                                              const StaticMeshletProfile& meshletProfile,
                                                              bool generateMeshlets,
                                                              const StaticClusterDAGProfile& clusterDAGProfile,
-                                                             bool generateClusterDAG) {
+                                                             bool generateClusterDAG,
+                                                             const VirtualGeometryPageProfile& vpagProfile,
+                                                             bool generateVirtualGeometryPages) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("KITE_STATIC_GEOM_DEPS_V3");
+        depsHasher.Update("KITE_STATIC_GEOM_DEPS_V4");
         depsHasher.Update(StaticMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
         depsHasher.Update(StaticMeshletBuilder::ComputeProfileHash(meshletProfile).Bytes.data(), 32u);
         depsHasher.Update(StaticClusterDAGBuilder::ComputeProfileHash(clusterDAGProfile).Bytes.data(), 32u);
         depsHasher.UpdateU32(generateClusterDAG ? 1u : 0u);
         depsHasher.UpdateU32(kStaticClusterDAGSchemaVersion);
         depsHasher.UpdateU32(kStaticClusterDAGBVHVersion);
+        depsHasher.Update(VirtualGeometryPageBuilder::ComputeProfileHash(vpagProfile).Bytes.data(), 32u);
+        depsHasher.UpdateU32(generateVirtualGeometryPages ? 1u : 0u);
+        depsHasher.UpdateU32(kVirtualGeometryPageSchemaVersion);
 
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalUUID;
@@ -45,12 +50,16 @@ namespace Kite {
         keyInput.SourceContentHash = sourceContentHash;
         keyInput.TransitiveDepsHash = depsHasher.Finalize();
         keyInput.CookProfileHash = cookProfileHash;
-        if (generateLODs && generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL_CDAG";
+        if (generateLODs && generateMeshlets && generateClusterDAG && generateVirtualGeometryPages) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL_CDAG_VPAG";
+        else if (generateLODs && generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL_CDAG";
         else if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL";
+        else if (generateLODs && generateClusterDAG && generateVirtualGeometryPages) keyInput.ProducerTag = "MeshKiteBin_LODS_CDAG_VPAG";
         else if (generateLODs && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_LODS_CDAG";
         else if (generateLODs) keyInput.ProducerTag = "MeshKiteBin_LODS";
+        else if (generateMeshlets && generateClusterDAG && generateVirtualGeometryPages) keyInput.ProducerTag = "MeshKiteBin_MSHL_CDAG_VPAG";
         else if (generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_MSHL_CDAG";
         else if (generateMeshlets) keyInput.ProducerTag = "MeshKiteBin_MSHL";
+        else if (generateClusterDAG && generateVirtualGeometryPages) keyInput.ProducerTag = "MeshKiteBin_CDAG_VPAG";
         else if (generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_CDAG";
         else keyInput.ProducerTag = "MeshKiteBin_BASE";
         keyInput.ProducerSchemaVersion =
@@ -85,6 +94,11 @@ namespace Kite {
             source, request.ClusterDAGProfile, request.MaterialRanges, request.LockedVertexMask);
     }
 
+    VirtualGeometryPageBuildResult GeometryCooker::BuildVirtualGeometryPages(const StaticClusterDAGData& dag,
+                                                                             const VirtualGeometryPageProfile& profile) {
+        return VirtualGeometryPageBuilder::Build(dag, profile);
+    }
+
     bool GeometryCooker::CookStaticMeshBinary(const KiteMeshSource& source,
                                               const SHA256Digest& productKey,
                                               const GeometryCookRequest& request,
@@ -95,11 +109,14 @@ namespace Kite {
                                               bool generateMeshlets,
                                               StaticMeshletData* outMeshlets,
                                               bool generateClusterDAG,
-                                              StaticClusterDAGData* outClusterDAG) {
+                                              StaticClusterDAGData* outClusterDAG,
+                                              bool generateVirtualGeometryPages,
+                                              VirtualGeometryPageData* outVirtualGeometryPages) {
         if (!AssetSerializer::SerializeKiteBinaryWithDerived(
                 source, outBytes, productKey, request.LODProfile, generateLODs,
                 request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets,
-                request.ClusterDAGProfile, generateClusterDAG, outClusterDAG)) {
+                request.ClusterDAGProfile, generateClusterDAG, outClusterDAG,
+                request.VPAGProfile, generateVirtualGeometryPages, outVirtualGeometryPages)) {
             outError = "Failed serializing KTDC v3 static mesh binary for '" + source.Name + "'";
             return false;
         }

@@ -76,6 +76,28 @@ namespace Kite {
         KITE_API bool TryReadEntry(const std::string& virtualPath, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
         KITE_API bool TryReadEntry(UUID uuid, std::vector<uint8_t>& outBytes, std::string* outError = nullptr) const;
 
+        /// O(1) thread-safe random-access byte-range read for uncompressed (PackageCompressionCodec::None) KTPK v2 entries.
+        KITE_API bool TryReadEntryRangeInto(const PackageEntry& entry,
+                                            uint64_t relativeOffset,
+                                            void* dst,
+                                            uint64_t byteCount,
+                                            std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntryRange(const PackageEntry& entry,
+                                        uint64_t relativeOffset,
+                                        uint64_t byteCount,
+                                        std::vector<uint8_t>& outBytes,
+                                        std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntryRange(const std::string& virtualPath,
+                                        uint64_t relativeOffset,
+                                        uint64_t byteCount,
+                                        std::vector<uint8_t>& outBytes,
+                                        std::string* outError = nullptr) const;
+        KITE_API bool TryReadEntryRange(UUID uuid,
+                                        uint64_t relativeOffset,
+                                        uint64_t byteCount,
+                                        std::vector<uint8_t>& outBytes,
+                                        std::string* outError = nullptr) const;
+
         KITE_API std::vector<uint8_t> ReadEntry(const PackageEntry& entry) const;
         KITE_API std::vector<uint8_t> ReadEntry(const std::string& virtualPath) const;
         KITE_API std::vector<uint8_t> ReadEntry(UUID uuid) const;
@@ -119,8 +141,17 @@ namespace Kite {
         KITE_API ~PackageWriter();
 
         KITE_API bool Begin(const std::filesystem::path& outputPath);
-        KITE_API bool AddFile(const std::string& virtualPath, const std::filesystem::path& sourceDiskPath, UUID uuid = 0, uint16_t type = 0);
-        KITE_API bool AddData(const std::string& virtualPath, const void* data, size_t size, UUID uuid = 0, uint16_t type = 0);
+        KITE_API bool AddFile(const std::string& virtualPath,
+                              const std::filesystem::path& sourceDiskPath,
+                              UUID uuid = 0,
+                              uint16_t type = 0,
+                              bool allowCompression = true);
+        KITE_API bool AddData(const std::string& virtualPath,
+                              const void* data,
+                              size_t size,
+                              UUID uuid = 0,
+                              uint16_t type = 0,
+                              bool allowCompression = true);
         KITE_API bool Finish();
 
         void SetCompressionEnabled(bool enabled) { m_CompressionEnabled = enabled; }
@@ -135,6 +166,7 @@ namespace Kite {
             std::vector<uint8_t> Data;
             std::filesystem::path SourceFilePath;
             bool IsFromDisk = false;
+            bool AllowCompression = true;
         };
 
         std::filesystem::path m_OutputPath;

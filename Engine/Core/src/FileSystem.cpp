@@ -20,6 +20,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace Kite {
@@ -264,6 +269,200 @@ namespace Kite {
         }
 
         return buffer;
+    }
+
+    bool FileSystem::ReadFileRange(const std::filesystem::path& filepath,
+                                   uint64_t offset,
+                                   uint64_t byteCount,
+                                   std::vector<uint8_t>& outBytes,
+                                   std::string* outError) {
+        outBytes.clear();
+        if (outError) outError->clear();
+
+        if (filepath.empty()) {
+            if (outError) *outError = "Filepath cannot be empty";
+            return false;
+        }
+
+        // 1. Check mounted VFS package first (store-only O(1) range read)
+        if (s_MountedPackage && s_MountedPackage->IsOpen()) {
+            const std::string norm = PackageKey(filepath);
+            if (!norm.empty()) {
+                if (const PackageEntry* entry = s_MountedPackage->GetEntry(norm)) {
+                    return s_MountedPackage->TryReadEntryRange(*entry, offset, byteCount, outBytes, outError);
+                }
+            }
+        }
+        if (IsStrictPackageMode()) {
+            if (outError) {
+                *outError = "Binary asset missing from mounted package (strict package mode): " + PathToUtf8(filepath);
+            }
+            return false;
+        }
+
+        // 2. Physical disk O(1) random-access read (thread-safe per-call OS handle + OVERLAPPED / pread)
+        std::filesystem::path diskPath = filepath;
+        std::error_code existEc;
+        if (!std::filesystem::exists(diskPath, existEc) || existEc) {
+            const std::filesystem::path resolved = ResolveAssetPath(filepath);
+            if (!resolved.empty() && std::filesystem::exists(resolved, existEc) && !existEc) {
+                diskPath = resolved;
+            }
+        }
+
+#ifdef _WIN32
+        HANDLE handle = CreateFileW(
+            diskPath.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_OVERLAPPED,
+            nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            if (outError) {
+                *outError = "Failed opening file for range read '" + PathToUtf8(diskPath) +
+                            "' (Win32 error " + std::to_string(GetLastError()) + ")";
+            }
+            return false;
+        }
+
+        auto closeGuard = [&]() {
+            if (handle != INVALID_HANDLE_VALUE) {
+                CloseHandle(handle);
+                handle = INVALID_HANDLE_VALUE;
+            }
+        };
+
+        LARGE_INTEGER fileSizeLi{};
+        if (!GetFileSizeEx(handle, &fileSizeLi) || fileSizeLi.QuadPart < 0) {
+            closeGuard();
+            if (outError) *outError = "Failed querying file size for '" + PathToUtf8(diskPath) + "'";
+            return false;
+        }
+        const uint64_t fileSize = static_cast<uint64_t>(fileSizeLi.QuadPart);
+        if (offset > fileSize || byteCount > fileSize - offset) {
+            closeGuard();
+            if (outError) {
+                *outError = "Requested range [" + std::to_string(offset) + ", +" + std::to_string(byteCount) +
+                            ") exceeds file size " + std::to_string(fileSize) + " for '" + PathToUtf8(diskPath) + "'";
+            }
+            return false;
+        }
+
+        if (byteCount == 0ull) {
+            closeGuard();
+            return true;
+        }
+
+        struct ThreadRangeReadEvent {
+            HANDLE Event = nullptr;
+            ThreadRangeReadEvent() : Event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+            ~ThreadRangeReadEvent() {
+                if (Event) CloseHandle(Event);
+            }
+        };
+        thread_local ThreadRangeReadEvent t_Event;
+        if (!t_Event.Event) {
+            closeGuard();
+            if (outError) *outError = "Failed creating thread-local OVERLAPPED event";
+            return false;
+        }
+
+        outBytes.resize(static_cast<size_t>(byteCount));
+        uint8_t* dstPtr = outBytes.data();
+        uint64_t remaining = byteCount;
+        uint64_t pos = offset;
+        constexpr uint64_t kMaxChunkBytes = 32ULL * 1024ULL * 1024ULL;
+        while (remaining > 0ull) {
+            const DWORD chunk = static_cast<DWORD>((std::min)(remaining, kMaxChunkBytes));
+            OVERLAPPED ov{};
+            ov.Offset = static_cast<DWORD>(pos & 0xFFFFFFFFULL);
+            ov.OffsetHigh = static_cast<DWORD>((pos >> 32) & 0xFFFFFFFFULL);
+            ov.hEvent = t_Event.Event;
+            ResetEvent(ov.hEvent);
+
+            DWORD bytesRead = 0;
+            const BOOL ok = ReadFile(handle, dstPtr, chunk, &bytesRead, &ov);
+            if (!ok) {
+                const DWORD err = GetLastError();
+                if (err == ERROR_IO_PENDING) {
+                    if (!GetOverlappedResult(handle, &ov, &bytesRead, TRUE)) {
+                        closeGuard();
+                        outBytes.clear();
+                        if (outError) *outError = "Overlapped ReadFile failed for '" + PathToUtf8(diskPath) + "'";
+                        return false;
+                    }
+                } else {
+                    closeGuard();
+                    outBytes.clear();
+                    if (outError) *outError = "ReadFile failed for '" + PathToUtf8(diskPath) + "'";
+                    return false;
+                }
+            }
+            if (bytesRead == 0) {
+                closeGuard();
+                outBytes.clear();
+                if (outError) *outError = "Unexpected EOF reading range from '" + PathToUtf8(diskPath) + "'";
+                return false;
+            }
+            dstPtr += bytesRead;
+            pos += bytesRead;
+            remaining -= bytesRead;
+        }
+        closeGuard();
+        return true;
+#else
+        const int fd = open(diskPath.c_str(), O_RDONLY);
+        if (fd < 0) {
+            if (outError) *outError = "Failed opening file for range read '" + PathToUtf8(diskPath) + "'";
+            return false;
+        }
+        struct stat st{};
+        if (fstat(fd, &st) != 0 || st.st_size < 0) {
+            close(fd);
+            if (outError) *outError = "Failed stating file '" + PathToUtf8(diskPath) + "'";
+            return false;
+        }
+        const uint64_t fileSize = static_cast<uint64_t>(st.st_size);
+        if (offset > fileSize || byteCount > fileSize - offset) {
+            close(fd);
+            if (outError) {
+                *outError = "Requested range exceeds file size for '" + PathToUtf8(diskPath) + "'";
+            }
+            return false;
+        }
+        if (byteCount == 0ull) {
+            close(fd);
+            return true;
+        }
+        outBytes.resize(static_cast<size_t>(byteCount));
+        uint8_t* dstPtr = outBytes.data();
+        uint64_t remaining = byteCount;
+        uint64_t pos = offset;
+        while (remaining > 0ull) {
+            const size_t chunk = static_cast<size_t>((std::min<uint64_t>)(remaining, 32ULL * 1024ULL * 1024ULL));
+            const ssize_t n = pread(fd, dstPtr, chunk, static_cast<off_t>(pos));
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                close(fd);
+                outBytes.clear();
+                if (outError) *outError = "pread failed on '" + PathToUtf8(diskPath) + "'";
+                return false;
+            }
+            if (n == 0) {
+                close(fd);
+                outBytes.clear();
+                if (outError) *outError = "Unexpected EOF in pread on '" + PathToUtf8(diskPath) + "'";
+                return false;
+            }
+            dstPtr += n;
+            pos += static_cast<uint64_t>(n);
+            remaining -= static_cast<uint64_t>(n);
+        }
+        close(fd);
+        return true;
+#endif
     }
 
     bool FileSystem::WriteTextFile(const std::filesystem::path& filepath, const std::string& content) {

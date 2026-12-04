@@ -82,6 +82,16 @@ namespace Kite {
                    const char* expectedDomainFourCC = nullptr,
                    std::string* outError = nullptr);
 
+        /// Parses and validates only KTDCHeader + KTDCSectionEntry table from a byte prefix without requiring the full file payload.
+        KITE_API bool ParseHeaderAndTable(std::span<const uint8_t> headerPrefixBytes,
+                                          const char* expectedDomainFourCC = nullptr,
+                                          std::string* outError = nullptr);
+
+        /// Probes a prefix or full buffer for an expected KTDC domain and section FourCC without decoding payloads.
+        KITE_API static bool HasSectionInBuffer(std::span<const uint8_t> bytes,
+                                                const char fourCC[4],
+                                                const char* expectedDomainFourCC = nullptr);
+
         KITE_API bool ValidateMandatorySections(std::string* outError = nullptr) const;
         KITE_API bool ValidateAllSections(std::string* outError = nullptr) const;
 
@@ -100,6 +110,7 @@ namespace Kite {
         std::vector<KTDCSectionEntry> m_Sections;
         std::span<const uint8_t> m_Buffer;
         bool m_Parsed = false;
+        bool m_HeaderOnly = false;
     };
 
 } // namespace Kite

@@ -8,6 +8,7 @@ add_library(KiteCore OBJECT
     src/UUID.cpp
     src/JobSystem.cpp
     src/Package.cpp
+    src/Compression.cpp
     src/CryptoHash.cpp
     src/SectionedBinaryContainer.cpp
     src/CookManifest.cpp

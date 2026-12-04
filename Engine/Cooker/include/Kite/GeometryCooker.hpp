@@ -6,6 +6,7 @@
 #include <Kite/StaticMeshLOD.hpp>
 #include <Kite/StaticMeshlet.hpp>
 #include <Kite/StaticClusterDAG.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
 
 #include <cstdint>
 #include <string>
@@ -19,6 +20,7 @@ namespace Kite {
         std::vector<uint8_t> LockedVertexMask;
         StaticMeshletProfile MeshletProfile{};
         StaticClusterDAGProfile ClusterDAGProfile{};
+        VirtualGeometryPageProfile VPAGProfile{};
     };
 
     struct GeometryCookResult {
@@ -28,6 +30,7 @@ namespace Kite {
         StaticMeshLODChain LODChain;
         StaticMeshletData Meshlets;
         StaticClusterDAGData ClusterDAG;
+        VirtualGeometryPageData VirtualGeometryPages;
         std::string ErrorMessage;
         std::vector<std::string> Diagnostics;
     };
@@ -51,7 +54,9 @@ namespace Kite {
                                                         const StaticMeshletProfile& meshletProfile = {},
                                                         bool generateMeshlets = true,
                                                         const StaticClusterDAGProfile& clusterDAGProfile = {},
-                                                        bool generateClusterDAG = true);
+                                                        bool generateClusterDAG = true,
+                                                        const VirtualGeometryPageProfile& vpagProfile = {},
+                                                        bool generateVirtualGeometryPages = true);
 
         static GeometryCookResult BuildStaticMeshLODs(const KiteMeshSource& source,
                                                       const GeometryCookRequest& request = {});
@@ -61,6 +66,9 @@ namespace Kite {
 
         static StaticClusterDAGBuildResult BuildStaticClusterDAG(const KiteMeshSource& source,
                                                                  const GeometryCookRequest& request = {});
+
+        static VirtualGeometryPageBuildResult BuildVirtualGeometryPages(const StaticClusterDAGData& dag,
+                                                                        const VirtualGeometryPageProfile& profile = {});
 
         static bool CookStaticMeshBinary(const KiteMeshSource& source,
                                          const SHA256Digest& productKey,
@@ -72,7 +80,9 @@ namespace Kite {
                                          bool generateMeshlets = true,
                                          StaticMeshletData* outMeshlets = nullptr,
                                          bool generateClusterDAG = true,
-                                         StaticClusterDAGData* outClusterDAG = nullptr);
+                                         StaticClusterDAGData* outClusterDAG = nullptr,
+                                         bool generateVirtualGeometryPages = true,
+                                         VirtualGeometryPageData* outVirtualGeometryPages = nullptr);
     };
 
 } // namespace Kite

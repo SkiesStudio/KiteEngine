@@ -812,7 +812,8 @@ namespace Kite {
                             }
                         }
 
-                        if (!writer.AddData(PathToUtf8(cacheRel), ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
+                        const bool hasVPAG = SectionedBinaryReader::HasSectionInBuffer(ktdcBytes, "VPAG", "MESH");
+                        if (!writer.AddData(PathToUtf8(cacheRel), ktdcBytes.data(), ktdcBytes.size(), uuid, assetType, !hasVPAG)) {
                             throw std::runtime_error("Failed to append baked mesh");
                         }
                         result.TotalAssetsCooked++;
