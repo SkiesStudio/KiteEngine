@@ -99,6 +99,24 @@ struct MeshPrimOut {
 #endif
 };
 
+// Fragment input struct with explicit PerPrimitiveEXT decoration for SPIR-V (DXC #6862).
+struct MeshPrimPSIn {
+#if defined(__spirv__)
+    [[vk::ext_extension("SPV_EXT_mesh_shader")]]
+    [[vk::ext_capability(5283)]]
+    [[vk::ext_decorate(5271)]]
+#endif
+    nointerpolation uint VisID : TEXCOORD0;
+#ifdef KITE_VIS_CUTOUT
+#if defined(__spirv__)
+    [[vk::ext_extension("SPV_EXT_mesh_shader")]]
+    [[vk::ext_capability(5283)]]
+    [[vk::ext_decorate(5271)]]
+#endif
+    nointerpolation uint MaterialIndex : TEXCOORD2;
+#endif
+};
+
 groupshared uint   gs_HashKey[KITE_MESH_HASH_SLOTS];
 groupshared uint   gs_HashVal[KITE_MESH_HASH_SLOTS];
 groupshared uint   gs_UniqueVertGlobalIdx[KITE_MESH_MAX_VERTS];
@@ -298,7 +316,7 @@ void MSMain(
     }
 }
 
-uint PSMain(MeshVertexOut input, MeshPrimOut prim) : SV_Target0 {
+uint PSMain(MeshVertexOut input, MeshPrimPSIn prim) : SV_Target0 {
 #ifdef KITE_VIS_CUTOUT
     GPUBindlessMaterialRecord mat = g_BindlessMaterials[prim.MaterialIndex];
     uint packedMeta = mat.TextureIndices1AndMeta.z;

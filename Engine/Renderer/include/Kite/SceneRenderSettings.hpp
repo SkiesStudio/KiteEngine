@@ -163,6 +163,7 @@ namespace Kite {
 
         // M26 Nanite Virtual Geometry
         float NaniteSWThresholdPx = 4.0f;
+        bool ForceNaniteSWBufferFallback = false;
         NaniteVisualizeMode NaniteVisualize = NaniteVisualizeMode::None;
     };
 

@@ -1132,213 +1132,6 @@ namespace Kite {
             }
         }
 
-        void ValidateNavigationAssets(const CookSnapshot& snapshot,
-                                      const CookGraph& graph,
-                                      bool isShippingProfile,
-                                      std::vector<CookGraphDiagnostic>& outDiagnostics) {
-            for (const auto& relPath : graph.ReachableRuntimeAssets) {
-                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(relPath).extension()));
-                if (extLower != ".kitescene") {
-                    continue;
-                }
-                const std::string normKey = NormalizeLookupKey(relPath);
-                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
-                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) {
-                    continue;
-                }
-                const CookSnapshotFile& sceneFile = snapshot.Files[idxIt->second];
-                const std::vector<std::string> fallbackProv = { sceneFile.RelativePath };
-                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
-
-                ExtractedSceneNavigation extracted;
-                std::string extErr;
-                if (!NavigationGeometryAdapter::ExtractFromSceneFile(sceneFile.AbsolutePath, extracted, &extErr)) {
-                    continue;
-                }
-                if (extracted.Volumes.empty() &&
-                    extracted.ReferencedAgentTypeIds.empty() &&
-                    !extracted.HasTerrainPluginComponents) {
-                    continue;
-                }
-
-                std::unordered_set<uint32_t> configuredAgents;
-                for (const auto& vol : extracted.Volumes) {
-                    for (const auto& prof : vol.AgentProfiles) {
-                        configuredAgents.insert(prof.AgentTypeId);
-                    }
-                }
-
-                std::vector<uint32_t> sortedRefs(extracted.ReferencedAgentTypeIds.begin(),
-                                                 extracted.ReferencedAgentTypeIds.end());
-                std::sort(sortedRefs.begin(), sortedRefs.end());
-                for (const uint32_t agentTypeId : sortedRefs) {
-                    if (!configuredAgents.contains(agentTypeId)) {
-                        outDiagnostics.push_back(CookGraphDiagnostic{
-                            CookGraphDiagnosticSeverity::Warning,
-                            "N004",
-                            sceneFile.RelativePath,
-                            "NavAgentComponent.AgentTypeId",
-                            std::to_string(agentTypeId),
-                            "NavAgentComponent references unconfigured NavAgentProfile AgentTypeId " + std::to_string(agentTypeId),
-                            prov
-                        });
-                    }
-                }
-
-                if (extracted.Volumes.empty() && !extracted.ReferencedAgentTypeIds.empty() && isShippingProfile) {
-                    outDiagnostics.push_back(CookGraphDiagnostic{
-                        CookGraphDiagnosticSeverity::Error,
-                        "N001",
-                        sceneFile.RelativePath,
-                        "NavAgentComponent",
-                        "",
-                        "Shipping scene uses NavAgentComponent without any active NavMeshVolumeComponent",
-                        prov
-                    });
-                }
-
-                for (const auto& vol : extracted.Volumes) {
-                    const std::string fieldPrefix = "NavMeshVolume[" + std::to_string(vol.VolumeEntityUUID) + "]";
-                    std::filesystem::path navDiskPath;
-                    const CookSnapshotFile* snapNavFile = nullptr;
-
-                    if (!vol.BakedAssetPath.empty()) {
-                        const std::string navNorm = NormalizeLookupKey(vol.BakedAssetPath);
-                        if (const auto nit = snapshot.FileIndexByKey.find(navNorm);
-                            nit != snapshot.FileIndexByKey.end() && nit->second < snapshot.Files.size()) {
-                            snapNavFile = &snapshot.Files[nit->second];
-                            navDiskPath = snapNavFile->AbsolutePath;
-                        } else {
-                            std::error_code ec;
-                            const std::filesystem::path relToScene = (sceneFile.AbsolutePath.parent_path() / PathFromUtf8(vol.BakedAssetPath)).lexically_normal();
-                            const std::filesystem::path relToAsset = (snapshot.AssetDirectory / PathFromUtf8(vol.BakedAssetPath)).lexically_normal();
-                            if (std::filesystem::is_regular_file(relToScene, ec)) navDiskPath = relToScene;
-                            else if (std::filesystem::is_regular_file(relToAsset, ec)) navDiskPath = relToAsset;
-                        }
-                    }
-                    if (navDiskPath.empty() && vol.BakedAssetUUID != 0ull) {
-                        if (const auto uit = snapshot.FileIndexByUUID.find(vol.BakedAssetUUID);
-                            uit != snapshot.FileIndexByUUID.end() && uit->second < snapshot.Files.size()) {
-                            snapNavFile = &snapshot.Files[uit->second];
-                            navDiskPath = snapNavFile->AbsolutePath;
-                        }
-                    }
-
-                    std::vector<uint8_t> navBytes;
-                    if (!navDiskPath.empty()) {
-                        navBytes = FileSystem::ReadBinaryFile(navDiskPath);
-                    }
-
-                    if (navBytes.empty()) {
-                        if (isShippingProfile || !vol.BakedAssetPath.empty() || !extracted.ReferencedAgentTypeIds.empty()) {
-                            outDiagnostics.push_back(CookGraphDiagnostic{
-                                CookGraphDiagnosticSeverity::Error,
-                                "N001",
-                                sceneFile.RelativePath,
-                                fieldPrefix + ".BakedAssetPath",
-                                vol.BakedAssetPath,
-                                "Missing or empty baked .kitenav asset '" + vol.BakedAssetPath + "' for NavMeshVolumeComponent",
-                                prov
-                            });
-                        }
-                        continue;
-                    }
-
-                    Navigation::NavMeshAssetData assetData;
-                    std::string deserErr;
-                    if (!Navigation::NavMeshSerializer::DeserializeFromKTDC(navBytes, assetData, &deserErr)) {
-                        outDiagnostics.push_back(CookGraphDiagnostic{
-                            CookGraphDiagnosticSeverity::Error,
-                            "N001",
-                            sceneFile.RelativePath,
-                            fieldPrefix + ".BakedAssetPath",
-                            vol.BakedAssetPath,
-                            "Corrupt or unreadable .kitenav asset '" + vol.BakedAssetPath + "': " + deserErr,
-                            prov
-                        });
-                        continue;
-                    }
-
-                    if (extracted.HasTerrainPluginComponents &&
-                        (assetData.Meta.Flags & Navigation::kNavMetaFlag_HasExternalProviders) == 0u) {
-                        outDiagnostics.push_back(CookGraphDiagnostic{
-                            CookGraphDiagnosticSeverity::Error,
-                            "N001",
-                            sceneFile.RelativePath,
-                            fieldPrefix + ".BakedAssetPath",
-                            vol.BakedAssetPath,
-                            "Scene contains Terrain plugin component(s) but baked .kitenav lacks external provider geometry (HasExternalProviders == 0)",
-                            prov
-                        });
-                    }
-
-                    // N002: Split-hash check excludes ExternalProviderHash so plugin-backed Terrain scenes get zero false N002
-                    if (assetData.Meta.SceneGeometryHash != vol.Geometry.SceneGeometryHash ||
-                        assetData.Meta.ConfigAndLinksHash != vol.Geometry.ConfigAndLinksHash) {
-                        outDiagnostics.push_back(CookGraphDiagnostic{
-                            CookGraphDiagnosticSeverity::Warning,
-                            "N002",
-                            sceneFile.RelativePath,
-                            fieldPrefix + ".BakedAssetPath",
-                            vol.BakedAssetPath,
-                            "Baked .kitenav split hashes (SceneGeometryHash/ConfigAndLinksHash) are stale relative to current scene/prefab geometry",
-                            prov
-                        });
-                    }
-
-                    if (!vol.Geometry.OffMeshLinks.empty()) {
-                        Navigation::NavigationWorld tmpWorld;
-                        Navigation::NavVolumeMountDesc md{};
-                        md.VolumeId = vol.VolumeEntityUUID;
-                        md.Priority = vol.Priority;
-                        md.BoundsMin = vol.BoundsMin;
-                        md.BoundsMax = vol.BoundsMax;
-                        std::string mErr;
-                        if (tmpWorld.MountVolume(md, assetData, &mErr)) {
-                            const uint32_t probeAgentId = !vol.AgentProfiles.empty() ? vol.AgentProfiles[0].AgentTypeId : 0u;
-                            const float probeRadius = !vol.AgentProfiles.empty() ? vol.AgentProfiles[0].Radius : 0.4f;
-                            for (size_t li = 0; li < vol.Geometry.OffMeshLinks.size(); ++li) {
-                                const auto& link = vol.Geometry.OffMeshLinks[li];
-                                uint32_t agentId = probeAgentId;
-                                float agentRad = probeRadius;
-                                for (const auto& p : vol.AgentProfiles) {
-                                    if (p.AgentTypeId < 32u && (link.AgentTypeMask & (1u << p.AgentTypeId)) != 0u) {
-                                        agentId = p.AgentTypeId;
-                                        agentRad = p.Radius;
-                                        break;
-                                    }
-                                }
-                                const float maxDist = std::max(0.25f, link.Radius) + agentRad;
-                                const glm::vec3 extents{ maxDist, 2.5f, maxDist };
-                                const Navigation::NavPointSample sSample = tmpWorld.FindNearestPoint(
-                                    agentId, link.Start, Navigation::NavQueryFilter{}, extents);
-                                const Navigation::NavPointSample eSample = tmpWorld.FindNearestPoint(
-                                    agentId, link.End, Navigation::NavQueryFilter{}, extents);
-                                auto withinXZ = [maxDist](const glm::vec3& a, const glm::vec3& b) {
-                                    const float dx = a.x - b.x;
-                                    const float dz = a.z - b.z;
-                                    return (dx * dx + dz * dz) <= (maxDist * maxDist + 1e-3f);
-                                };
-                                if (!sSample.Valid || !eSample.Valid ||
-                                    !withinXZ(link.Start, sSample.Position) ||
-                                    !withinXZ(link.End, eSample.Position)) {
-                                    outDiagnostics.push_back(CookGraphDiagnostic{
-                                        CookGraphDiagnosticSeverity::Warning,
-                                        "N003",
-                                        sceneFile.RelativePath,
-                                        "NavLink[" + std::to_string(li) + "]",
-                                        vol.BakedAssetPath,
-                                        "NavLink endpoint fails projection onto walkable NavMesh within link radius",
-                                        prov
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         struct NaniteMeshGeometryStats {
             uint32_t TotalTriangles = 0u;
             uint32_t ValidTriangles = 0u;
@@ -1791,6 +1584,214 @@ namespace Kite {
                             " MB across " + std::to_string(reachableStaticMeshCount) + " static meshes); streaming thrashing may occur",
                         { projRelName }
                     });
+                }
+            }
+        }
+
+
+        void ValidateNavigationAssets(const CookSnapshot& snapshot,
+                                      const CookGraph& graph,
+                                      bool isShippingProfile,
+                                      std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(relPath).extension()));
+                if (extLower != ".kitescene") {
+                    continue;
+                }
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) {
+                    continue;
+                }
+                const CookSnapshotFile& sceneFile = snapshot.Files[idxIt->second];
+                const std::vector<std::string> fallbackProv = { sceneFile.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                ExtractedSceneNavigation extracted;
+                std::string extErr;
+                if (!NavigationGeometryAdapter::ExtractFromSceneFile(sceneFile.AbsolutePath, extracted, &extErr)) {
+                    continue;
+                }
+                if (extracted.Volumes.empty() &&
+                    extracted.ReferencedAgentTypeIds.empty() &&
+                    !extracted.HasTerrainPluginComponents) {
+                    continue;
+                }
+
+                std::unordered_set<uint32_t> configuredAgents;
+                for (const auto& vol : extracted.Volumes) {
+                    for (const auto& prof : vol.AgentProfiles) {
+                        configuredAgents.insert(prof.AgentTypeId);
+                    }
+                }
+
+                std::vector<uint32_t> sortedRefs(extracted.ReferencedAgentTypeIds.begin(),
+                                                 extracted.ReferencedAgentTypeIds.end());
+                std::sort(sortedRefs.begin(), sortedRefs.end());
+                for (const uint32_t agentTypeId : sortedRefs) {
+                    if (!configuredAgents.contains(agentTypeId)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "N004",
+                            sceneFile.RelativePath,
+                            "NavAgentComponent.AgentTypeId",
+                            std::to_string(agentTypeId),
+                            "NavAgentComponent references unconfigured NavAgentProfile AgentTypeId " + std::to_string(agentTypeId),
+                            prov
+                        });
+                    }
+                }
+
+                if (extracted.Volumes.empty() && !extracted.ReferencedAgentTypeIds.empty() && isShippingProfile) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "N001",
+                        sceneFile.RelativePath,
+                        "NavAgentComponent",
+                        "",
+                        "Shipping scene uses NavAgentComponent without any active NavMeshVolumeComponent",
+                        prov
+                    });
+                }
+
+                for (const auto& vol : extracted.Volumes) {
+                    const std::string fieldPrefix = "NavMeshVolume[" + std::to_string(vol.VolumeEntityUUID) + "]";
+                    std::filesystem::path navDiskPath;
+                    const CookSnapshotFile* snapNavFile = nullptr;
+
+                    if (!vol.BakedAssetPath.empty()) {
+                        const std::string navNorm = NormalizeLookupKey(vol.BakedAssetPath);
+                        if (const auto nit = snapshot.FileIndexByKey.find(navNorm);
+                            nit != snapshot.FileIndexByKey.end() && nit->second < snapshot.Files.size()) {
+                            snapNavFile = &snapshot.Files[nit->second];
+                            navDiskPath = snapNavFile->AbsolutePath;
+                        } else {
+                            std::error_code ec;
+                            const std::filesystem::path relToScene = (sceneFile.AbsolutePath.parent_path() / PathFromUtf8(vol.BakedAssetPath)).lexically_normal();
+                            const std::filesystem::path relToAsset = (snapshot.AssetDirectory / PathFromUtf8(vol.BakedAssetPath)).lexically_normal();
+                            if (std::filesystem::is_regular_file(relToScene, ec)) navDiskPath = relToScene;
+                            else if (std::filesystem::is_regular_file(relToAsset, ec)) navDiskPath = relToAsset;
+                        }
+                    }
+                    if (navDiskPath.empty() && vol.BakedAssetUUID != 0ull) {
+                        if (const auto uit = snapshot.FileIndexByUUID.find(vol.BakedAssetUUID);
+                            uit != snapshot.FileIndexByUUID.end() && uit->second < snapshot.Files.size()) {
+                            snapNavFile = &snapshot.Files[uit->second];
+                            navDiskPath = snapNavFile->AbsolutePath;
+                        }
+                    }
+
+                    std::vector<uint8_t> navBytes;
+                    if (!navDiskPath.empty()) {
+                        navBytes = FileSystem::ReadBinaryFile(navDiskPath);
+                    }
+
+                    if (navBytes.empty()) {
+                        if (isShippingProfile || !vol.BakedAssetPath.empty() || !extracted.ReferencedAgentTypeIds.empty()) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "N001",
+                                sceneFile.RelativePath,
+                                fieldPrefix + ".BakedAssetPath",
+                                vol.BakedAssetPath,
+                                "Missing or empty baked .kitenav asset '" + vol.BakedAssetPath + "' for NavMeshVolumeComponent",
+                                prov
+                            });
+                        }
+                        continue;
+                    }
+
+                    Navigation::NavMeshAssetData assetData;
+                    std::string deserErr;
+                    if (!Navigation::NavMeshSerializer::DeserializeFromKTDC(navBytes, assetData, &deserErr)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "N001",
+                            sceneFile.RelativePath,
+                            fieldPrefix + ".BakedAssetPath",
+                            vol.BakedAssetPath,
+                            "Corrupt or unreadable .kitenav asset '" + vol.BakedAssetPath + "': " + deserErr,
+                            prov
+                        });
+                        continue;
+                    }
+
+                    if (extracted.HasTerrainPluginComponents &&
+                        (assetData.Meta.Flags & Navigation::kNavMetaFlag_HasExternalProviders) == 0u) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "N001",
+                            sceneFile.RelativePath,
+                            fieldPrefix + ".BakedAssetPath",
+                            vol.BakedAssetPath,
+                            "Scene contains Terrain plugin component(s) but baked .kitenav lacks external provider geometry (HasExternalProviders == 0)",
+                            prov
+                        });
+                    }
+
+                    // N002: Split-hash check excludes ExternalProviderHash so plugin-backed Terrain scenes get zero false N002
+                    if (assetData.Meta.SceneGeometryHash != vol.Geometry.SceneGeometryHash ||
+                        assetData.Meta.ConfigAndLinksHash != vol.Geometry.ConfigAndLinksHash) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "N002",
+                            sceneFile.RelativePath,
+                            fieldPrefix + ".BakedAssetPath",
+                            vol.BakedAssetPath,
+                            "Baked .kitenav split hashes (SceneGeometryHash/ConfigAndLinksHash) are stale relative to current scene/prefab geometry",
+                            prov
+                        });
+                    }
+
+                    if (!vol.Geometry.OffMeshLinks.empty()) {
+                        Navigation::NavigationWorld tmpWorld;
+                        Navigation::NavVolumeMountDesc md{};
+                        md.VolumeId = vol.VolumeEntityUUID;
+                        md.Priority = vol.Priority;
+                        md.BoundsMin = vol.BoundsMin;
+                        md.BoundsMax = vol.BoundsMax;
+                        std::string mErr;
+                        if (tmpWorld.MountVolume(md, assetData, &mErr)) {
+                            const uint32_t probeAgentId = !vol.AgentProfiles.empty() ? vol.AgentProfiles[0].AgentTypeId : 0u;
+                            const float probeRadius = !vol.AgentProfiles.empty() ? vol.AgentProfiles[0].Radius : 0.4f;
+                            for (size_t li = 0; li < vol.Geometry.OffMeshLinks.size(); ++li) {
+                                const auto& link = vol.Geometry.OffMeshLinks[li];
+                                uint32_t agentId = probeAgentId;
+                                float agentRad = probeRadius;
+                                for (const auto& p : vol.AgentProfiles) {
+                                    if (p.AgentTypeId < 32u && (link.AgentTypeMask & (1u << p.AgentTypeId)) != 0u) {
+                                        agentId = p.AgentTypeId;
+                                        agentRad = p.Radius;
+                                        break;
+                                    }
+                                }
+                                const float maxDist = std::max(0.25f, link.Radius) + agentRad;
+                                const glm::vec3 extents{ maxDist, 2.5f, maxDist };
+                                const Navigation::NavPointSample sSample = tmpWorld.FindNearestPoint(
+                                    agentId, link.Start, Navigation::NavQueryFilter{}, extents);
+                                const Navigation::NavPointSample eSample = tmpWorld.FindNearestPoint(
+                                    agentId, link.End, Navigation::NavQueryFilter{}, extents);
+                                auto withinXZ = [maxDist](const glm::vec3& a, const glm::vec3& b) {
+                                    const float dx = a.x - b.x;
+                                    const float dz = a.z - b.z;
+                                    return (dx * dx + dz * dz) <= (maxDist * maxDist + 1e-3f);
+                                };
+                                if (!sSample.Valid || !eSample.Valid ||
+                                    !withinXZ(link.Start, sSample.Position) ||
+                                    !withinXZ(link.End, eSample.Position)) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning,
+                                        "N003",
+                                        sceneFile.RelativePath,
+                                        "NavLink[" + std::to_string(li) + "]",
+                                        vol.BakedAssetPath,
+                                        "NavLink endpoint fails projection onto walkable NavMesh within link radius",
+                                        prov
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

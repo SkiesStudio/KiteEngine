@@ -493,9 +493,9 @@ namespace Kite::Passes {
         return true;
     }
 
-    bool VisibilityBufferScenePass::EnsureFallbackVisBuffer64(ViewVisibilityResources& res) {
+    bool VisibilityBufferScenePass::EnsureFallbackVisBuffer64(ViewVisibilityResources& res, bool forceBufferFallback) {
         if (res.Width == 0u || res.Height == 0u || !IsSWRasterAvailable()) return false;
-        const bool wantBuf = m_SWRasterizer.UsesBufferFallbackByDefault();
+        const bool wantBuf = forceBufferFallback || m_SWRasterizer.UsesBufferFallbackByDefault();
         if (res.FallbackVis64Width == res.Width &&
             res.FallbackVis64Height == res.Height &&
             res.FallbackVis64Epoch == res.DeviceEpoch &&
