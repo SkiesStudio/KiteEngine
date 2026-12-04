@@ -18,6 +18,14 @@ namespace Kite {
         std::string Reason;
     };
 
+    struct MaterialHLSLParamField {
+        std::string Name;
+        std::string Symbol;
+        MaterialValueType Type = MaterialValueType::Float;
+        uint32_t ByteOffset = 0u;
+        uint32_t ByteSize = 0u;
+    };
+
     struct MaterialHLSLParameter {
         std::string Name;
         std::string Symbol;
@@ -50,6 +58,12 @@ namespace Kite {
         bool UsesSubsurface = false;
         bool UsesAbsorptionOrDispersion = false;
         bool UsesBindlessSpace9 = false;
+        bool UsesBindlessCompute = false;
+        bool UsesDualCoatAndSheen = false;
+        std::vector<MaterialHLSLParamField> ComputeParamLayout;
+        uint32_t ComputeParamPayloadBytes = 64u;
+        uint64_t ComputeLayoutHash = 0ull;
+        std::string ComputeLayoutHashHex;
     };
 
     struct MaterialHLSLNodeContext {
@@ -63,6 +77,8 @@ namespace Kite {
         std::string Temporary;
         bool UseBindlessSpace9 = false;
         uint32_t BindlessTextureSlot = 0u;
+        bool UseBindlessCompute = false;
+        const std::map<std::string, std::pair<std::string, std::string>>* InputUVGrads = nullptr;
     };
 
     struct MaterialHLSLNodeEmission {
@@ -145,6 +161,16 @@ namespace Kite {
                                   MaterialGraphDiagnostic* error = nullptr,
                                   const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                                   const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        KITE_API static bool EvaluateBindlessComputeEligibility(const MaterialGraphDocument& document,
+                                                               MaterialGraphBindlessEligibility& outEligibility,
+                                                               MaterialGraphDiagnostic* error = nullptr,
+                                                               const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                               const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        KITE_API static bool LowerBindlessCompute(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+                                                  MaterialGraphBindlessEligibility* outEligibility = nullptr,
+                                                  MaterialGraphDiagnostic* error = nullptr,
+                                                  const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                  const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
         KITE_API static bool ValidateDecalMaterialEligibility(const MaterialGraphDocument& document,
                                                    DecalMaterialEligibility& outEligibility,
                                                    MaterialGraphDiagnostic* error = nullptr,

@@ -234,4 +234,61 @@ bool MaterialGraphProgram::ValidateBindlessLayout(const MaterialHLSLSource& grap
     outKey = std::move(key);
     return true;
 }
+
+bool MaterialGraphProgram::ValidateVisMaterialEvalLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+                                                         std::string& outKey, MaterialGraphDiagnostic* error) {
+    using namespace RHI;
+    if (error) *error = {};
+    auto fail = [&](std::string message) {
+        if (error) *error = {"MG_VIS_EVAL_LAYOUT", std::move(message), {}, 0, {}, "Layout"};
+        return false;
+    };
+    if (!graph.UsesBindlessCompute || !graph.UsesBindlessSpace9) {
+        return fail("VisMaterialEvaluate layout requires UsesBindlessCompute HLSL source");
+    }
+    if ((reflection.Format != RHIShaderFormat::DXIL && reflection.Format != RHIShaderFormat::SPIRV) ||
+        reflection.Stage != RHIShaderStage::Compute) {
+        return fail("VisMaterialEvaluate layout requires a compute shader reflection");
+    }
+
+    std::vector<std::string> records;
+    for (const auto& resource : reflection.Resources) {
+        if (resource.Space == 1u) {
+            return fail("VisMaterialEvaluate compute shader must not reference fixed-slot space1 descriptor: " + resource.Name);
+        }
+        bool allowed = false;
+        if (resource.Space == 0u) {
+            allowed = (resource.Type == RHIResourceType::ConstantBuffer &&
+                       (resource.BindPoint == 0u || resource.BindPoint == 1u || resource.BindPoint == 9u)) ||
+                      (resource.Type == RHIResourceType::Sampler && resource.BindPoint <= 3u);
+        } else if (resource.Space == 2u) {
+            allowed = (resource.Type == RHIResourceType::StorageTexture && resource.BindPoint <= 7u) ||
+                      (resource.Type == RHIResourceType::StorageBuffer && resource.BindPoint == 10u);
+        } else if (resource.Space == 4u) {
+            allowed = (resource.Type == RHIResourceType::Texture && resource.BindPoint <= 15u);
+        } else if (resource.Space == 8u) {
+            allowed = (resource.Type == RHIResourceType::Texture && (resource.BindPoint <= 2u || resource.BindPoint == 8u)) ||
+                      (resource.Type == RHIResourceType::StructuredBuffer && resource.BindPoint >= 3u && resource.BindPoint <= 7u);
+        } else if (resource.Space == 9u) {
+            allowed = (resource.Type == RHIResourceType::StructuredBuffer && (resource.BindPoint == 0u || resource.BindPoint == 1u)) ||
+                      (resource.Type == RHIResourceType::Texture && (resource.BindPoint == 16u || resource.BindPoint == 2048u)) ||
+                      (resource.Type == RHIResourceType::Sampler && resource.BindPoint == 2600u);
+        }
+        if (!allowed) {
+            return fail("Unexpected resource binding in VisMaterialEvaluate compute layout: " + resource.Name);
+        }
+        std::string record = "res";
+        Field(record, resource.Name);
+        Number(record, resource.Type);
+        Number(record, resource.Space);
+        Number(record, resource.BindPoint);
+        records.push_back(std::move(record));
+    }
+
+    std::sort(records.begin(), records.end());
+    std::string key = "MaterialGraphVisEvalLayout:1:" + graph.ComputeLayoutHashHex;
+    for (const auto& record : records) Field(key, record);
+    outKey = std::move(key);
+    return true;
+}
 }

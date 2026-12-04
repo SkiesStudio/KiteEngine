@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -13,7 +14,8 @@ namespace Kite::RHI {
 namespace Kite {
     // Embeds the same PBR BRDF source used by ForwardPBR. No disk includes are
     // required at runtime; graph declarations/evaluation contain only surface logic.
-    std::string AssembleMaterialSurfaceShader(std::string_view declarations, std::string_view surfaceFunction);
+    KITE_API std::string AssembleMaterialSurfaceShader(std::string_view declarations, std::string_view surfaceFunction);
+    KITE_API std::string AssembleVisMaterialGraphEvaluateShader(std::string_view declarations, std::string_view surfaceFunction);
     // Reserved lighting/visibility inputs are supplied by the renderer, never
     // exposed as editable material properties. Keep physical reflection intact.
     bool IsMaterialSurfaceEngineResource(const RHI::RHIShaderResourceBinding& resource);

@@ -1550,11 +1550,13 @@ namespace Kite::Passes {
                     item.UseBindlessMaterialGraph = useBindlessGraph;
                     item.PreparedPipeline = pipeline;
                     item.PipelineLease = ctx.Device->GetResources().AcquireNative(pipeline);
-                    if (useBindlessGraph) {
-                        if (ctx.AnyBindlessGraphDraws) *ctx.AnyBindlessGraphDraws = true;
-                        if (ctx.BindlessGraphDrawCount) ++(*ctx.BindlessGraphDrawCount);
-                    } else if (ctx.EnableBindlessMaterials && item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) {
-                        if (ctx.BindlessGraphFallbackCount) ++(*ctx.BindlessGraphFallbackCount);
+                    if (!item.HandledByVisibilityBuffer) {
+                        if (useBindlessGraph) {
+                            if (ctx.AnyBindlessGraphDraws) *ctx.AnyBindlessGraphDraws = true;
+                            if (ctx.BindlessGraphDrawCount) ++(*ctx.BindlessGraphDrawCount);
+                        } else if (ctx.EnableBindlessMaterials && item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) {
+                            if (ctx.BindlessGraphFallbackCount) ++(*ctx.BindlessGraphFallbackCount);
+                        }
                     }
                     if (useBindlessGraph && resource.BindlessIndicesCB.IsValid() &&
                         !graph.DeclareRead(passName, resource.BindlessIndicesCB.GetCBV())) {

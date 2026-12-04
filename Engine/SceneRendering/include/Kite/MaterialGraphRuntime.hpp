@@ -90,9 +90,10 @@ namespace Kite {
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment, ReceiverPrepFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
             RHI::RHIShaderBytecode BindlessFragment, BindlessReceiverPrepFragment;
+            RHI::RHIShaderBytecode VisMaterialEvalCS;
             RHI::RHIShaderReflection Reflection, SkinnedReflection, ReceiverPrepReflection, SkinnedReceiverPrepReflection;
             RHI::RHIShaderReflection ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
-            RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection;
+            RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection, VisMaterialEvalReflection;
         };
         uint64_t m_Identity;
         MaterialGraphTarget m_Target;

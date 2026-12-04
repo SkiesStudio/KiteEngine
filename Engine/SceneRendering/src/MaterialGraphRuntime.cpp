@@ -285,6 +285,16 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                 return Fail(error,"MG_RELOAD_PIPELINE","Native particle mesh pipeline validation failed",{},"NativePipeline");
         }
     }
+    if (candidate.Program.VisMaterialEvalEligibility.Eligible &&
+        candidate.Program.VisMaterialEvalCS.IsValid() &&
+        candidate.Program.VisMaterialEvalLayoutHash32 != 0u) {
+        native->VisMaterialEvalCSBytecode = candidate.Program.VisMaterialEvalCS;
+        native->VisMaterialEvalLayoutHash = candidate.Program.VisMaterialEvalLayoutHash;
+        native->VisMaterialEvalLayoutHash32 = candidate.Program.VisMaterialEvalLayoutHash32;
+        native->VisMaterialEvalParamPayloadBytes = candidate.Program.VisMaterialEvalGraph.ComputeParamPayloadBytes;
+        native->VisMaterialEvalParamLayout = candidate.Program.VisMaterialEvalGraph.ComputeParamLayout;
+        native->HasVisMaterialEvalPass = true;
+    }
     if(resolveCpuResources) {
         std::vector<std::string> symbols;
         for(const auto& texture:candidate.Program.BindingPlan.Textures)symbols.push_back(texture.ResourceName);
@@ -328,6 +338,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleNormalFragment=code->second.ParticleNormalFragment;
             program.BindlessFragment=code->second.BindlessFragment;
             program.BindlessReceiverPrepFragment=code->second.BindlessReceiverPrepFragment;
+            program.VisMaterialEvalCS=code->second.VisMaterialEvalCS;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
             program.ReceiverPrepReflection=code->second.ReceiverPrepReflection;
             program.SkinnedReceiverPrepReflection=code->second.SkinnedReceiverPrepReflection;
@@ -336,6 +347,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleMeshReflection=code->second.ParticleMeshReflection;
             program.BindlessReflection=code->second.BindlessReflection;
             program.BindlessReceiverPrepReflection=code->second.BindlessReceiverPrepReflection;
+            program.VisMaterialEvalReflection=code->second.VisMaterialEvalReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -358,9 +370,10 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
                 program.BindlessFragment,program.BindlessReceiverPrepFragment,
+                program.VisMaterialEvalCS,
                 program.Reflection,program.SkinnedReflection,program.ReceiverPrepReflection,program.SkinnedReceiverPrepReflection,
                 program.ParticleBillboardReflection,program.ParticleRibbonReflection,program.ParticleMeshReflection,
-                program.BindlessReflection,program.BindlessReceiverPrepReflection});
+                program.BindlessReflection,program.BindlessReceiverPrepReflection,program.VisMaterialEvalReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&

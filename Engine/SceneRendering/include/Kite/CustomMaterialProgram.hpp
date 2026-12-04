@@ -1,7 +1,9 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/MaterialBindingPlan.hpp>
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/VFXRenderTypes.hpp>
@@ -108,6 +110,14 @@ namespace Kite {
         std::shared_ptr<RHI::RHIPipelineLayout> SkinnedReceiverPrepPipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> BindlessReceiverPrepPipelineLayout;
 
+        // M26-B1.2: Compute VisBuffer MaterialGraph evaluation variant
+        RHI::RHIShaderBytecode VisMaterialEvalCSBytecode;
+        bool HasVisMaterialEvalPass = false;
+        uint64_t VisMaterialEvalLayoutHash = 0ull;
+        uint32_t VisMaterialEvalLayoutHash32 = 0u;
+        uint32_t VisMaterialEvalParamPayloadBytes = 64u;
+        std::vector<MaterialHLSLParamField> VisMaterialEvalParamLayout;
+
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
     };
@@ -213,8 +223,8 @@ namespace Kite {
             std::unordered_map<std::string, std::string>& frameFingerprints);
         bool PeekMaterialGraphFeatures(const std::string& rawAssetPath, RHI::RHIType backend,
             bool& outRefraction, bool& outSubsurface, bool& outAbsorptionOrDispersion) const;
-        void SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document);
-        void ClearPublishedMaterialGraph(const std::string& rawAssetPath);
+        KITE_API void SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document);
+        KITE_API void ClearPublishedMaterialGraph(const std::string& rawAssetPath);
         std::string ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const;
 
         const ProgramEntry* FindEntry(const CustomProgramKey& key) const;

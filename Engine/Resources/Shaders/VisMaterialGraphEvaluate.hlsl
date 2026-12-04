@@ -1,0 +1,505 @@
+#include "VisBufferBinningCommon.hlsli"
+#include "VisGBufferCommon.hlsli"
+#include "GPUInstanceCommon.hlsli"
+#include "PBRCommon.hlsli"
+
+#define KITE_DECAL_ENABLE_DBUFFER_READ 1
+#include "DecalCommon.hlsli"
+
+// =============================================================================
+// space0: Minimal Root CBVs + Push Constants + Static Samplers (10 DWORDs)
+// =============================================================================
+cbuffer VisResolveConstantsBuffer : register(b0, space0) {
+    float4x4 u_ResolveViewProjection;
+    float4x4 u_ResolvePrevViewProjection;
+    float4x4 u_ResolveProjection;
+    float4   u_ResolveCameraPosAndHDR;
+    float4   u_ResolveViewportParams; // x=width, y=height, z=1/width, w=1/height
+    uint4    u_ResolveConfigParams;   // x=drawRecordCount, y=flags, z=frameSeed, w=routeTag
+    float4x4 u_ResolveInvViewProjection;
+    float4   u_ResolveTimeParams;     // x=time, y=prevTime, z=deltaTime, w=0
+};
+
+cbuffer SceneConstants : register(b1, space0) {
+    float4x4 u_ViewProjection;
+    float4x4 u_View;
+    float4x4 u_Projection;
+    float4   u_CameraPosition;
+    float4   u_AmbientLight;
+    float4   u_SunDirection;
+    float4   u_SunColor;
+};
+
+#if defined(__spirv__)
+[[vk::push_constant]]
+VisResolveBinPushConstants u_ResolveBinPush;
+#else
+cbuffer VisResolveBinPushBuffer : register(b9, space0) {
+    VisResolveBinPushConstants u_ResolveBinPush;
+};
+#endif
+
+SamplerState           u_Sampler            : register(s0, space0);
+SamplerState           u_EnvironmentSampler : register(s1, space0);
+SamplerComparisonState u_ShadowSampler      : register(s2, space0);
+SamplerState           u_LinearClampSampler : register(s3, space0);
+
+// =============================================================================
+// space2: Transient Extended GBuffer (u0..u3), Receivers (u4..u7), Telemetry (u10)
+// =============================================================================
+#if defined(__spirv__)
+[[vk::image_format("rgba8")]]
+#endif
+RWTexture2D<float4> out_GBuffer0               : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_GBuffer1               : register(u1, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_GBuffer2               : register(u2, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_GBuffer3               : register(u3, space2);
+
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReceiverNormal         : register(u4, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReceiverMaterial       : register(u5, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReceiverMotionValidity : register(u6, space2);
+#if defined(__spirv__)
+[[vk::image_format("r32ui")]]
+#endif
+RWTexture2D<uint>   out_CorrespondenceID       : register(u7, space2);
+RWStructuredBuffer<uint> out_WaveTelemetry     : register(u10, space2);
+
+// =============================================================================
+// space8: Visibility Buffer, Scene Depth, Arena, Instances & Draw Records
+// =============================================================================
+#define KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK        1u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS   2u
+#define KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE  4u
+
+struct VisDrawRecord {
+    uint InstanceIndex;
+    uint ClusterIndex;
+    uint BaseIndex;
+    int  BaseVertex;
+    uint MaterialIndex;
+    uint MaterialFlags;
+    uint PartitionID;
+    uint GeometryGeneration;
+};
+
+Texture2D<uint>                   g_VisBuffer               : register(t0, space8);
+Texture2D<float>                  g_SceneDepth              : register(t1, space8);
+Texture2D<uint>                   g_PrevCorrespondence      : register(t2, space8);
+ByteAddressBuffer                 g_GeometryArena           : register(t3, space8);
+StructuredBuffer<GPUInstanceData> g_Instances               : register(t4, space8);
+StructuredBuffer<VisDrawRecord>   g_VisDrawRecords          : register(t5, space8);
+StructuredBuffer<uint>            g_BinnedTileList          : register(t6, space8);
+StructuredBuffer<uint>            g_BinTelemetrySRV         : register(t7, space8);
+Texture2D<uint>                   g_DecalCorrespondenceHash : register(t8, space8);
+
+// =============================================================================
+// space9: Persistent Bindless Material, MaterialGraph ParamHeap & Texture Tables
+// =============================================================================
+struct GPUBindlessMaterialRecord {
+    float4 BaseColor;
+    float4 SecondaryColor;
+    float4 PBRParams;
+    float4 UVAndCoat;
+    float4 ExtraMaterial;
+    float4 SheenAndSSS;
+    uint4  TextureIndices0;
+    uint4  TextureIndices1AndMeta; // x = ParamByteOffset, y = GraphLayoutHash32, z = PackedMeta, w = MaterialGeneration
+};
+
+#ifndef KITE_BINDLESS_CUBE_CAPACITY
+#define KITE_BINDLESS_CUBE_CAPACITY 64
+#endif
+
+StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials      : register(t0, space9);
+ByteAddressBuffer                           g_MaterialGraphParamHeap : register(t1, space9);
+TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
+Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
+SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
+
+// =============================================================================
+// MaterialGraph Surface ABI Helpers (Shared with MaterialSurface.hlsl)
+// =============================================================================
+struct MaterialSurface {
+    float3 BaseColor;
+    float Metallic;
+    float Roughness;
+    float3 Normal;
+    float3 Emission;
+    float AO;
+    float Clearcoat;
+    float ClearcoatRoughness;
+    float Anisotropy;
+    float AnisotropyRotation;
+    float3 SheenColor;
+    float SheenRoughness;
+    float3 SubsurfaceColor;
+    float SubsurfaceRadius;
+    float3 AbsorptionColor;
+    float IOR;
+    float Dispersion;
+    uint FeatureFlags;
+    float Opacity;
+    float RefractionStrength;
+    float Thickness;
+    float3 RefractionTint;
+    uint SurfaceType;
+};
+
+static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
+static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
+static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
+
+float3 KiteSafeNormal(float3 value, float3 fallback) {
+    return dot(value, value) > 1e-12 ? normalize(value) : fallback;
+}
+
+void KiteComputeOrthonormalTBN(
+    float3 worldNormal,
+    float4 worldTangent,
+    out float3 geometricNormal,
+    out float3 tangent,
+    out float3 bitangent) {
+    geometricNormal = KiteSafeNormal(worldNormal, float3(0, 1, 0));
+    float3 fallbackTangent = abs(geometricNormal.z) < 0.99
+        ? cross(float3(0, 0, 1), geometricNormal)
+        : cross(float3(0, 1, 0), geometricNormal);
+    tangent = KiteSafeNormal(worldTangent.xyz - geometricNormal * dot(worldTangent.xyz, geometricNormal),
+                             normalize(fallbackTangent));
+    bitangent = normalize(cross(geometricNormal, tangent)) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
+}
+
+void KiteRotateAnisotropicBasis(
+    inout float3 tangent,
+    inout float3 bitangent,
+    float rotationTurns) {
+    float sn, cs;
+    sincos(rotationTurns * 2.0 * PI, sn, cs);
+    float3 rotatedT = tangent * cs + bitangent * sn;
+    bitangent = bitangent * cs - tangent * sn;
+    tangent = rotatedT;
+}
+
+void KiteBuildShadingBasis(float3 shadedNormal, float4 worldTangent, out float3 tangent, out float3 bitangent) {
+    float3 t = worldTangent.xyz - shadedNormal * dot(shadedNormal, worldTangent.xyz);
+    if (dot(t, t) < 1e-8) {
+        t = cross(abs(shadedNormal.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), shadedNormal);
+    }
+    tangent = normalize(t);
+    bitangent = normalize(cross(shadedNormal, tangent)) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
+}
+
+float3 KiteEvaluateWorldNormalFromTBN(float3 worldNormal, float4 worldTangent, float3 surfaceNormalTS) {
+    float3 geometricNormal, tangent, bitangent;
+    KiteComputeOrthonormalTBN(worldNormal, worldTangent, geometricNormal, tangent, bitangent);
+    return KiteSafeNormal(
+        tangent * surfaceNormalTS.x + bitangent * surfaceNormalTS.y + geometricNormal * surfaceNormalTS.z,
+        geometricNormal);
+}
+
+// @KITE_GRAPH_DECLARATIONS@
+// @KITE_GRAPH_FUNCTION@
+
+struct ArenaVertex {
+    float3 Position;
+    float3 Normal;
+    float4 Tangent;
+    float2 TexCoord;
+    float4 Color;
+};
+
+ArenaVertex LoadArenaVertex(int vertexIndex) {
+    uint byteAddr = uint(max(vertexIndex, 0)) * 64u;
+    float4 w0 = asfloat(g_GeometryArena.Load4(byteAddr + 0u));
+    float4 w1 = asfloat(g_GeometryArena.Load4(byteAddr + 16u));
+    float4 w2 = asfloat(g_GeometryArena.Load4(byteAddr + 32u));
+    float4 w3 = asfloat(g_GeometryArena.Load4(byteAddr + 48u));
+    ArenaVertex v;
+    v.Position = w0.xyz;
+    v.Normal   = float3(w0.w, w1.x, w1.y);
+    v.Tangent  = float4(w1.z, w1.w, w2.x, w2.y);
+    v.TexCoord = w2.zw;
+    v.Color    = w3;
+    return v;
+}
+
+float3 KiteSafeNormalizeWS(float3 v, float3 fallbackVal) {
+    float lenSq = dot(v, v);
+    return (lenSq > 1e-12) ? (v * rsqrt(lenSq)) : fallbackVal;
+}
+
+uint ComputeVisCorrespondenceID(uint entityID, uint geometryGeneration, uint routeTag) {
+    uint h = entityID * 0x9E3779B1u;
+    h ^= geometryGeneration * 0x85EBCA77u;
+    h ^= routeTag * 0xC2B2AE3Du;
+    h ^= (h >> 16u);
+    h *= 0x7FEB352Du;
+    h ^= (h >> 15u);
+    return (h == 0u) ? 1u : h;
+}
+
+bool ComputeHomogeneousBarycentrics(
+    float4 c0,
+    float4 c1,
+    float4 c2,
+    float2 pixelCenter,
+    float2 viewportSize,
+    out float3 lambda,
+    out float3 dLambdaDX,
+    out float3 dLambdaDY,
+    out float  depthZO) {
+    lambda = float3(1.0, 0.0, 0.0);
+    dLambdaDX = float3(0.0, 0.0, 0.0);
+    dLambdaDY = float3(0.0, 0.0, 0.0);
+    depthZO = 1.0;
+
+    float ndcX = (pixelCenter.x / viewportSize.x) * 2.0 - 1.0;
+    float ndcY = 1.0 - (pixelCenter.y / viewportSize.y) * 2.0;
+    float dNdcX = 2.0 / viewportSize.x;
+    float dNdcY = -2.0 / viewportSize.y;
+
+    float3 v0 = c0.xyw;
+    float3 v1 = c1.xyw;
+    float3 v2 = c2.xyw;
+    float3 r0 = cross(v1, v2);
+    float3 r1 = cross(v2, v0);
+    float3 r2 = cross(v0, v1);
+
+    float3 ndcPos = float3(ndcX, ndcY, 1.0);
+    float e0 = dot(r0, ndcPos);
+    float e1 = dot(r1, ndcPos);
+    float e2 = dot(r2, ndcPos);
+    float denom = e0 + e1 + e2;
+    if (abs(denom) <= 1e-12) {
+        return false;
+    }
+
+    float invDenom = 1.0 / denom;
+    lambda = float3(e0, e1, e2) * invDenom;
+
+    float3 dE_dNdcX = float3(r0.x, r1.x, r2.x);
+    float3 dE_dNdcY = float3(r0.y, r1.y, r2.y);
+    float dDenomX = dE_dNdcX.x + dE_dNdcX.y + dE_dNdcX.z;
+    float dDenomY = dE_dNdcY.x + dE_dNdcY.y + dE_dNdcY.z;
+
+    dLambdaDX = (dE_dNdcX * invDenom - lambda * (dDenomX * invDenom)) * dNdcX;
+    dLambdaDY = (dE_dNdcY * invDenom - lambda * (dDenomY * invDenom)) * dNdcY;
+
+    float wInterp = lambda.x * c0.w + lambda.y * c1.w + lambda.z * c2.w;
+    float zInterp = lambda.x * c0.z + lambda.y * c1.z + lambda.z * c2.z;
+    depthZO = (abs(wInterp) > 1e-6) ? (zInterp / wInterp) : 1.0;
+    return all(isfinite(lambda)) && all(isfinite(dLambdaDX)) && all(isfinite(dLambdaDY)) && isfinite(depthZO);
+}
+
+void WriteEmptyOrSkippedPixel(int2 px, bool writeReceivers) {
+    out_GBuffer0[px] = float4(0.0, 0.0, 0.0, 0.0);
+    out_GBuffer1[px] = float4(0.0, 0.0, 0.5, 0.0);
+    out_GBuffer2[px] = float4(0.0, 0.0, 0.0, 0.0);
+    out_GBuffer3[px] = float4(0.0, 0.0, 0.0, 0.0);
+    if (writeReceivers) {
+        out_CorrespondenceID[px] = 0u;
+        out_ReceiverNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
+        out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
+        out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
+    }
+}
+
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
+void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
+    uint width = uint(u_ResolveViewportParams.x);
+    uint height = uint(u_ResolveViewportParams.y);
+
+    bool isBinned = (u_ResolveBinPush.ModeFlags & KITE_VIS_RESOLVE_BIN_FLAG_BINNED) != 0u;
+    bool isGlobalFallback = isBinned && ((g_BinTelemetrySRV[15] & KITE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK) != 0u);
+    uint2 tileCoord = gid.xy;
+    if (isBinned && !isGlobalFallback) {
+        uint packedTile = g_BinnedTileList[u_ResolveBinPush.TileListOffset + gid.x];
+        tileCoord = uint2(packedTile & 0xFFFFu, (packedTile >> 16u) & 0xFFFFu);
+    }
+    uint2 pixelCoord = tileCoord * KITE_VIS_BIN_TILE_SIZE + gtid.xy;
+
+    if (pixelCoord.x >= width || pixelCoord.y >= height) {
+        return;
+    }
+
+    int2 px = int2(pixelCoord);
+    bool writeReceivers = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
+    bool depthOwnerCheck = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u;
+
+    uint packedVisID = g_VisBuffer.Load(int3(px, 0));
+    uint visDrawPlus1 = packedVisID >> 7u;
+    uint visPrimID = packedVisID & 0x7Fu;
+    if (visDrawPlus1 == 0u || (visDrawPlus1 - 1u) >= u_ResolveConfigParams.x) {
+        return;
+    }
+
+    VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
+    // Preserve built-in material pixels written by VisMaterialEvaluate
+    if ((rec.MaterialFlags & 2u) == 0u) {
+        return;
+    }
+
+    GPUBindlessMaterialRecord mat = g_BindlessMaterials[rec.MaterialIndex];
+    // Preserve pixels belonging to other compiled MaterialGraph layouts
+    if (mat.TextureIndices1AndMeta.y != u_ResolveBinPush.FamilySlot) {
+        return;
+    }
+
+    GPUInstanceData inst = g_Instances[rec.InstanceIndex];
+
+    uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
+    uint3 triIdx = g_GeometryArena.Load3(iByte0);
+    ArenaVertex v0 = LoadArenaVertex(rec.BaseVertex + int(triIdx.x));
+    ArenaVertex v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y));
+    ArenaVertex v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z));
+
+    float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
+    float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);
+    float4 wPos2 = KiteInstanceTransformPoint(inst, v2.Position);
+
+    float4 c0 = mul(u_ResolveViewProjection, wPos0);
+    float4 c1 = mul(u_ResolveViewProjection, wPos1);
+    float4 c2 = mul(u_ResolveViewProjection, wPos2);
+
+    float2 pixelCenter = float2(pixelCoord) + 0.5;
+    float3 lambda, dLambdaDX, dLambdaDY;
+    float visDepthZO;
+    if (!ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
+                                        lambda, dLambdaDX, dLambdaDY, visDepthZO)) {
+        WriteEmptyOrSkippedPixel(px, writeReceivers);
+        return;
+    }
+
+    if (depthOwnerCheck) {
+        float sceneDepth = g_SceneDepth.Load(int3(px, 0));
+        if (visDepthZO > sceneDepth + 5e-4) {
+            WriteEmptyOrSkippedPixel(px, writeReceivers);
+            return;
+        }
+    }
+
+    float3 worldPos = lambda.x * wPos0.xyz + lambda.y * wPos1.xyz + lambda.z * wPos2.xyz;
+    float3 localNrm = lambda.x * v0.Normal + lambda.y * v1.Normal + lambda.z * v2.Normal;
+    float3 localTan = lambda.x * v0.Tangent.xyz + lambda.y * v1.Tangent.xyz + lambda.z * v2.Tangent.xyz;
+    float  tanSign  = v0.Tangent.w;
+    float2 rawUV    = lambda.x * v0.TexCoord + lambda.y * v1.TexCoord + lambda.z * v2.TexCoord;
+
+    float2 dUVdx = dLambdaDX.x * v0.TexCoord + dLambdaDX.y * v1.TexCoord + dLambdaDX.z * v2.TexCoord;
+    float2 dUVdy = dLambdaDY.x * v0.TexCoord + dLambdaDY.y * v1.TexCoord + dLambdaDY.z * v2.TexCoord;
+
+    float3 aCol = inst.WorldCol0.xyz;
+    float3 bCol = inst.WorldCol1.xyz;
+    float3 cCol = inst.WorldCol2.xyz;
+    float handedness = dot(aCol, cross(bCol, cCol)) < 0.0 ? -1.0 : 1.0;
+    float3 nrmWS = (cross(bCol, cCol) * localNrm.x +
+                    cross(cCol, aCol) * localNrm.y +
+                    cross(aCol, bCol) * localNrm.z) * handedness;
+    nrmWS = KiteSafeNormalizeWS(nrmWS, float3(0.0, 1.0, 0.0));
+    float3 tanWS3 = aCol * localTan.x + bCol * localTan.y + cCol * localTan.z;
+    float4 tangentWS = float4(tanWS3, tanSign * handedness);
+
+    float3 geomN = KiteSafeNormal(nrmWS, float3(0.0, 1.0, 0.0));
+    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
+    float3 V = KiteSafeNormal(camPos - worldPos, geomN);
+    if (dot(geomN, V) < 0.0) {
+        geomN = -geomN;
+    }
+    g_KiteGraphWorldNormal = geomN;
+    g_KiteGraphWorldTangent = tangentWS;
+    g_KiteGraphViewDir = V;
+
+    MaterialSurface surf = KiteEvaluateMaterialCompute(rawUV, dUVdx, dUVdy, mat.TextureIndices1AndMeta.x);
+
+    float3 N = KiteEvaluateWorldNormalFromTBN(nrmWS, tangentWS, surf.Normal);
+    float3 albedo = surf.BaseColor;
+    float roughness = clamp(surf.Roughness, 0.04, 1.0);
+    float metallic = saturate(surf.Metallic);
+    float ao = saturate(surf.AO);
+    KiteApplyDecalDBuffer(px, nrmWS, albedo, N, roughness, metallic);
+    if (dot(N, V) < 0.0) {
+        N = -N;
+    }
+
+    float3 tangent, bitangent;
+    KiteBuildShadingBasis(N, tangentWS, tangent, bitangent);
+    KiteRotateAnisotropicBasis(tangent, bitangent, surf.AnisotropyRotation);
+    bool negBitangent = (dot(cross(N, tangent), bitangent) < 0.0);
+
+    bool hasCoatOrAniso = (surf.Clearcoat > 0.001) || (abs(surf.Anisotropy) > 0.001);
+    bool hasSheen = (surf.SheenRoughness >= 0.0) && any(surf.SheenColor > 1e-4);
+
+    uint shadingModelID = KITE_VIS_SHADING_MODEL_STANDARD_PBR;
+    uint gbufferFlags = KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION | (negBitangent ? KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG : 0u);
+    float4 gb3 = float4(0.0, 0.0, 0.0, 0.0);
+    if (hasCoatOrAniso) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_CLEARCOAT_ANISO;
+        gb3 = float4(
+            surf.Clearcoat,
+            clamp(surf.ClearcoatRoughness, 0.04, 1.0),
+            surf.Anisotropy,
+            KiteEncodeAnisoTangentAngle(N, tangent));
+    } else if (hasSheen) {
+        shadingModelID = KITE_VIS_SHADING_MODEL_SHEEN;
+        gb3 = float4(
+            surf.SheenColor,
+            clamp(surf.SheenRoughness, 0.04, 1.0));
+    }
+
+    out_GBuffer0[px] = float4(saturate(albedo), ao);
+    out_GBuffer1[px] = float4(KiteOctEncodeNormal(N), clamp(roughness, 0.04, 1.0), metallic);
+    out_GBuffer2[px] = float4(clamp(surf.Emission, 0.0, 65000.0), KitePackGBufferShadingMeta(shadingModelID, gbufferFlags));
+    out_GBuffer3[px] = gb3;
+
+    if (writeReceivers) {
+        out_ReceiverNormal[px] = float4(N, 1.0);
+        out_ReceiverMaterial[px] = float4(roughness, metallic, ao, 1.0);
+
+        uint decalCorrHash = g_DecalCorrespondenceHash.Load(int3(px, 0));
+        uint corrID = ComputeVisCorrespondenceID(inst.IdentityAndGeneration.x, rec.GeometryGeneration, u_ResolveConfigParams.w);
+        if (decalCorrHash != 0u) {
+            corrID ^= decalCorrHash;
+            corrID *= 0x85EBCA77u;
+            corrID ^= (corrID >> 16u);
+            if (corrID == 0u) {
+                corrID = 1u;
+            }
+        }
+        out_CorrespondenceID[px] = corrID;
+
+        float4 prevW0 = KiteInstanceTransformPrevPoint(inst, v0.Position);
+        float4 prevW1 = KiteInstanceTransformPrevPoint(inst, v1.Position);
+        float4 prevW2 = KiteInstanceTransformPrevPoint(inst, v2.Position);
+        float3 prevWorldPos = lambda.x * prevW0.xyz + lambda.y * prevW1.xyz + lambda.z * prevW2.xyz;
+        float4 currClip = mul(u_ResolveViewProjection, float4(worldPos, 1.0));
+        float4 prevClip = mul(u_ResolvePrevViewProjection, float4(prevWorldPos, 1.0));
+        float2 currUV = float2((currClip.x / max(currClip.w, 1e-6)) * 0.5 + 0.5,
+                               0.5 - (currClip.y / max(currClip.w, 1e-6)) * 0.5);
+        float2 prevUV = float2((prevClip.x / max(prevClip.w, 1e-6)) * 0.5 + 0.5,
+                               0.5 - (prevClip.y / max(prevClip.w, 1e-6)) * 0.5);
+        float2 motion = prevUV - currUV;
+        float validity = 1.0;
+        if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE) != 0u) {
+            int2 prevPx = clamp(int2(floor(prevUV * float2(width, height))), int2(0, 0), int2(int(width) - 1, int(height) - 1));
+            uint prevCorr = g_PrevCorrespondence.Load(int3(prevPx, 0));
+            validity = (prevCorr == corrID) ? 1.0 : 0.0;
+        }
+        out_ReceiverMotionValidity[px] = float4(motion, validity, clamp(roughness, 0.04, 1.0));
+    }
+}

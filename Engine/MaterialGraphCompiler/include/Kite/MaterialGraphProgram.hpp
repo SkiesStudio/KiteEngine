@@ -57,6 +57,17 @@ namespace Kite {
         std::string BindlessLayoutKey;
         RHI::RHIShaderBytecode BindlessReceiverPrepFragment;
         RHI::RHIShaderReflection BindlessReceiverPrepReflection;
+
+        // M26-B1.2: Bindless Compute VisBuffer Material Evaluation variant
+        MaterialGraphBindlessEligibility VisMaterialEvalEligibility;
+        MaterialHLSLSource VisMaterialEvalGraph;
+        std::string VisMaterialEvalHLSL;
+        RHI::RHIShaderBytecode VisMaterialEvalCS;
+        RHI::RHIShaderReflection VisMaterialEvalReflection;
+        std::string VisMaterialEvalLayoutKey;
+        uint64_t VisMaterialEvalLayoutHash = 0ull;
+        uint32_t VisMaterialEvalLayoutHash32 = 0u;
+        std::string VisMaterialEvalLayoutHashHex;
     };
 
     struct DecalExtractedMaterialRecord {
@@ -93,6 +104,8 @@ namespace Kite {
                                 MaterialBindingPlan& plan, std::string& key, MaterialGraphDiagnostic* error = nullptr);
         KITE_API static bool ValidateBindlessLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
                                            std::string& key, MaterialGraphDiagnostic* error = nullptr);
+        KITE_API static bool ValidateVisMaterialEvalLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+                                                  std::string& key, MaterialGraphDiagnostic* error = nullptr);
         KITE_API static bool EnumerateCompileDescs(
             const MaterialGraphDocument& document,
             RHI::RHIShaderFormat format,

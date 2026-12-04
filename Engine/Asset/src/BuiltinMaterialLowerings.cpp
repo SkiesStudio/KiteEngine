@@ -94,9 +94,24 @@ namespace {
             static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
             const std::string texIdxExpr = std::string("mg_BindlessTex") + vecIdx + "." + kComponents[slot % 4u];
             const std::string smpIdxExpr = std::string("mg_BindlessSmp") + vecIdx + "." + kComponents[slot % 4u];
-            output.Statements = "    float4 " + context.Temporary +
-                " = g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")].Sample(" +
-                "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")], " + context.Inputs.at("uv") + ");\n";
+            if (context.UseBindlessCompute) {
+                std::string duvdx = "float2(0.0, 0.0)";
+                std::string duvdy = "float2(0.0, 0.0)";
+                if (context.InputUVGrads) {
+                    if (auto it = context.InputUVGrads->find("uv"); it != context.InputUVGrads->end()) {
+                        duvdx = it->second.first;
+                        duvdy = it->second.second;
+                    }
+                }
+                output.Statements = "    float4 " + context.Temporary +
+                    " = g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")].SampleGrad(" +
+                    "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")], " +
+                    context.Inputs.at("uv") + ", " + duvdx + ", " + duvdy + ");\n";
+            } else {
+                output.Statements = "    float4 " + context.Temporary +
+                    " = g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")].Sample(" +
+                    "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")], " + context.Inputs.at("uv") + ");\n";
+            }
             output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
             return true;
         }

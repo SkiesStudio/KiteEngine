@@ -3,6 +3,7 @@
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/MaterialBindingPlan.hpp>
 #include <Kite/VisibilityBufferData.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/RHI/RHISlangCompiler.hpp>
 #include <algorithm>
 #include <charconv>
@@ -137,6 +138,18 @@ namespace {
             bindlessPrepDesc.Macros = {{"KITE_STAGE1_RECEIVER_PREP", "1"}};
             outDescs.push_back(std::move(bindlessPrepDesc));
         }
+        if (candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty()) {
+            RHI::RHIShaderCompileDesc visEvalDesc;
+            visEvalDesc.Source = candidate.VisMaterialEvalHLSL;
+            visEvalDesc.SourcePath = "VisMaterialGraphEvaluate_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+            visEvalDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+            visEvalDesc.Format = candidate.VisMaterialEvalCS.Format;
+            visEvalDesc.Stage = RHI::RHIShaderStage::Compute;
+            visEvalDesc.EntryPoint = "CSMain";
+            visEvalDesc.ShaderModel = "6_0";
+            visEvalDesc.HLSLVersion = "2021";
+            outDescs.push_back(std::move(visEvalDesc));
+        }
         return true;
     }
 
@@ -152,7 +165,9 @@ namespace {
         if (!Prepare(document, format, candidate, error, definitions, lowerings, MaterialGraphCompilerBackend::DXC, backend)) {
             return false;
         }
-        const size_t expectedCount = (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) ? 16u : 14u;
+        const bool hasBindlessFrag = candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty();
+        const bool hasVisEvalCS = candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty();
+        const size_t expectedCount = 14u + (hasBindlessFrag ? 2u : 0u) + (hasVisEvalCS ? 1u : 0u);
         if (stageReflections.size() != expectedCount) {
             if (error) {
                 *error = CompileError(
@@ -174,11 +189,16 @@ namespace {
         candidate.ParticleBillboardReflection = RHI::RHIShaderReflection::Merge({ stageReflections[7], stageReflections[10] });
         candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections[8], stageReflections[10] });
         candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections[9], stageReflections[10] });
-        if (expectedCount == 16u) {
+        if (hasBindlessFrag) {
             candidate.BindlessFragment.Data = { 1 };
             candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[14] });
             candidate.BindlessReceiverPrepFragment.Data = { 1 };
             candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[15] });
+        }
+        if (hasVisEvalCS) {
+            const size_t visIdx = hasBindlessFrag ? 16u : 14u;
+            candidate.VisMaterialEvalCS.Data = { 1 };
+            candidate.VisMaterialEvalReflection = stageReflections[visIdx];
         }
         return Finalize(candidate, error);
     }
@@ -208,9 +228,31 @@ namespace {
                     candidate.BindlessEligibility.Reason = bindlessDiag.Message;
                 }
             }
+
+            MaterialGraphDiagnostic visEvalDiag;
+            if (MaterialGraphHLSL::EvaluateBindlessComputeEligibility(document, candidate.VisMaterialEvalEligibility, &visEvalDiag, definitions, lowerings) &&
+                MaterialGraphHLSL::LowerBindlessCompute(document, candidate.VisMaterialEvalGraph, &candidate.VisMaterialEvalEligibility, &visEvalDiag, definitions, lowerings)) {
+                candidate.VisMaterialEvalHLSL = AssembleVisMaterialGraphEvaluateShader(
+                    candidate.VisMaterialEvalGraph.Declarations,
+                    candidate.VisMaterialEvalGraph.SurfaceFunction);
+                candidate.VisMaterialEvalCS.Format = format;
+                candidate.VisMaterialEvalLayoutHash = candidate.VisMaterialEvalGraph.ComputeLayoutHash;
+                candidate.VisMaterialEvalLayoutHashHex = candidate.VisMaterialEvalGraph.ComputeLayoutHashHex;
+                const uint32_t folded = static_cast<uint32_t>(
+                    (candidate.VisMaterialEvalLayoutHash & 0xFFFFFFFFull) ^
+                    (candidate.VisMaterialEvalLayoutHash >> 32u));
+                candidate.VisMaterialEvalLayoutHash32 = (folded == 0u) ? 1u : folded;
+            } else {
+                candidate.VisMaterialEvalEligibility.Eligible = false;
+                if (candidate.VisMaterialEvalEligibility.Reason.empty()) {
+                    candidate.VisMaterialEvalEligibility.Reason = visEvalDiag.Message;
+                }
+            }
         } else {
             candidate.BindlessEligibility.Eligible = false;
             candidate.BindlessEligibility.Reason = "MG_BINDLESS_COMPILER: bindless lowering uses DXC backend";
+            candidate.VisMaterialEvalEligibility.Eligible = false;
+            candidate.VisMaterialEvalEligibility.Reason = candidate.BindlessEligibility.Reason;
         }
         candidate.ParameterSchema=document.Parameters;
         candidate.SurfaceType=document.SurfaceType;
@@ -228,8 +270,9 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:6:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
-            std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+candidate.HLSL;
+        candidate.ShaderKey="MaterialGraphShader:7:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+            std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+":"+
+            candidate.VisMaterialEvalLayoutHashHex+":"+candidate.HLSL;
         return true;
     }
 
@@ -338,6 +381,25 @@ namespace {
                 candidate.BindlessEligibility.Reason = "MG_BINDLESS_SHADER: " + bindlessFrag.ErrorMessage;
             }
         }
+        if (candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty()) {
+            RHI::RHIShaderCompileDesc visEvalDesc;
+            visEvalDesc.Source = candidate.VisMaterialEvalHLSL;
+            visEvalDesc.SourcePath = "VisMaterialGraphEvaluate_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+            visEvalDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+            visEvalDesc.Format = candidate.VisMaterialEvalCS.Format;
+            visEvalDesc.Stage = RHI::RHIShaderStage::Compute;
+            visEvalDesc.EntryPoint = "CSMain";
+            visEvalDesc.ShaderModel = "6_0";
+            visEvalDesc.HLSLVersion = "2021";
+            auto visEvalComp = compiler.Compile(visEvalDesc);
+            if (visEvalComp.Success && visEvalComp.Bytecode.IsValid()) {
+                candidate.VisMaterialEvalCS = std::move(visEvalComp.Bytecode);
+                candidate.VisMaterialEvalReflection = std::move(visEvalComp.Reflection);
+            } else {
+                candidate.VisMaterialEvalEligibility.Eligible = false;
+                candidate.VisMaterialEvalEligibility.Reason = "MG_VIS_EVAL_SHADER: " + visEvalComp.ErrorMessage;
+            }
+        }
         return true;
     }
 
@@ -383,6 +445,17 @@ namespace {
                 candidate.BindlessEligibility.Reason = bindlessLayoutErr.Code + ": " + bindlessLayoutErr.Message;
                 candidate.BindlessFragment = {};
                 candidate.BindlessLayoutKey.clear();
+            }
+        }
+        if (candidate.VisMaterialEvalEligibility.Eligible && candidate.VisMaterialEvalCS.IsValid()) {
+            sortReflection(candidate.VisMaterialEvalReflection);
+            MaterialGraphDiagnostic visLayoutErr;
+            if (!ValidateVisMaterialEvalLayout(candidate.VisMaterialEvalGraph, candidate.VisMaterialEvalReflection,
+                                               candidate.VisMaterialEvalLayoutKey, &visLayoutErr)) {
+                candidate.VisMaterialEvalEligibility.Eligible = false;
+                candidate.VisMaterialEvalEligibility.Reason = visLayoutErr.Code + ": " + visLayoutErr.Message;
+                candidate.VisMaterialEvalCS = {};
+                candidate.VisMaterialEvalLayoutKey.clear();
             }
         }
         candidate.DefaultProperties=Defaults(candidate.Graph,candidate.Reflection);

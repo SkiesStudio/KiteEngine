@@ -14,11 +14,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite::RHI {
 
     inline constexpr uint32_t kBindlessSpace9MatHeapBaseReg = 0u;
+    inline constexpr uint32_t kBindlessSpace9ParamHeapBaseReg = 1u;
     inline constexpr uint32_t kBindlessSpace9TexCubeBaseReg = 16u;
     inline constexpr uint32_t kBindlessSpace9Tex2DBaseReg   = 2048u;
     inline constexpr uint32_t kBindlessSpace9SamplerBaseReg = 2600u;
@@ -28,12 +30,14 @@ namespace Kite::RHI {
     inline constexpr uint32_t kBindlessMaxSamplers          = 16u;
     inline constexpr uint32_t kBindlessDefaultMaxMaterials  = 8192u;
     inline constexpr uint32_t kBindlessMaxMaterials         = 16384u;
+    inline constexpr uint32_t kBindlessDefaultParamHeapBytes = 1024u * 1024u;
 
     enum class BindlessResourceDomain : uint8_t {
         Texture2D = 0,
         TextureCube = 1,
         Sampler = 2,
-        MaterialRecord = 3
+        MaterialRecord = 3,
+        MaterialGraphParamBlock = 4
     };
 
     struct BindlessResourceHandle {
@@ -85,7 +89,9 @@ namespace Kite::RHI {
         uint32_t ActiveTextures2D = 0u;
         uint32_t ActiveTexturesCube = 0u;
         uint32_t ActiveMaterials = 0u;
+        uint32_t ActiveParamBlocks = 0u;
         uint64_t MaterialHeapUploads = 0ull;
+        uint64_t ParamHeapUploads = 0ull;
     };
 
     struct RHIBindlessDesc {
@@ -93,6 +99,7 @@ namespace Kite::RHI {
         uint32_t MaxTexturesCube = kBindlessMaxTexturesCube;
         uint32_t MaxSamplers = kBindlessMaxSamplers;
         uint32_t MaxMaterials = kBindlessDefaultMaxMaterials;
+        uint32_t ParamHeapBytes = kBindlessDefaultParamHeapBytes;
         bool ForceTier1Downgrade = false;
     };
 
@@ -156,6 +163,12 @@ namespace Kite::RHI {
         KITE_API bool UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record);
         KITE_API uint32_t ResolveMaterialIndex(BindlessResourceHandle handle);
         KITE_API bool UnregisterMaterialRecord(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+
+        // Persistent ByteAddress parameter heap (`t1, space9`) for compute MaterialGraph evaluation (`M26-B1.2`)
+        KITE_API BindlessResourceHandle AllocateMaterialGraphParamBlock(const void* data, uint32_t byteSize);
+        KITE_API bool UpdateMaterialGraphParamBlock(BindlessResourceHandle handle, const void* data, uint32_t byteSize);
+        KITE_API bool FreeMaterialGraphParamBlock(BindlessResourceHandle handle, RHICompletionToken inFlightToken = {});
+
         KITE_API bool FlushMaterialHeap();
 
         KITE_API void ReclaimRetiredSlots();
@@ -167,6 +180,7 @@ namespace Kite::RHI {
         RHIDescriptorPool& GetDescriptorPool() { return m_Pool; }
         const RHISampler& GetDefaultSampler() const { return m_AnisoSampler; }
         const RHIBuffer& GetMaterialHeapBuffer() const { return m_MaterialHeapBuffer; }
+        const RHIBuffer& GetMaterialGraphParamHeapBuffer() const { return m_MaterialGraphParamHeapBuffer; }
         const RHIPipelineLayout& GetPipelineLayout() const { return m_Layout; }
 
         // Pre-allocated fallback slots (Texture2D domain)
@@ -207,6 +221,14 @@ namespace Kite::RHI {
             bool PendingRetire = false;
         };
 
+        struct ParamBlockRange {
+            uint32_t Offset = 0u;
+            uint32_t Size = 0u;
+            uint32_t Generation = 1u;
+            bool Occupied = false;
+            bool PendingRetire = false;
+        };
+
         struct DeferredRetirement {
             BindlessResourceDomain Domain = BindlessResourceDomain::Texture2D;
             uint32_t Index = 0u;
@@ -229,6 +251,13 @@ namespace Kite::RHI {
         nri::DescriptorSet* m_DescriptorSet = nullptr;
         RHIBuffer m_MaterialHeapBuffer;
         bool m_MaterialHeapDirty = false;
+
+        RHIBuffer m_MaterialGraphParamHeapBuffer;
+        std::vector<uint8_t> m_ParamHeapShadow;
+        uint32_t m_ParamHeapCursor = 256u;
+        bool m_ParamHeapDirty = false;
+        std::vector<ParamBlockRange> m_ParamBlockRanges;
+        std::unordered_map<uint32_t, size_t> m_ParamBlockByOffset;
 
         RHISampler m_AnisoSampler;
         RHISampler m_LinearClampSampler;

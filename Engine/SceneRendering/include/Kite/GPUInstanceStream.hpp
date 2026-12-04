@@ -17,6 +17,12 @@
 
 namespace Kite {
 
+    struct GPUInstanceBucketPatch {
+        uint32_t BucketKey = UINT32_MAX;
+        uint8_t  TwoSided  = 0u;
+        uint8_t  Valid     = 0u;
+    };
+
     class ViewContext;
 
     struct GPUInstanceStreamDesc {
@@ -78,6 +84,9 @@ namespace Kite {
 
         bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
                                std::span<const uint32_t> reservedTagsByInstance);
+
+        bool PatchMaterialBuckets(const GPUInstanceStreamSlice& slice,
+                                  std::span<const GPUInstanceBucketPatch> patchesByInstance);
 
         void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
         void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");

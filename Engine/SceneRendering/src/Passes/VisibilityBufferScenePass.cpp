@@ -3,7 +3,9 @@
 #include "ForwardOpaquePass.hpp"
 #include "ShadowPass.hpp"
 #include <Kite/ClusterLightCuller.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/LODSelection.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/VisBufferInlineShaders.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -40,6 +42,15 @@ namespace Kite::Passes {
         bool BindlessMaterialContentEquals(const GPUBindlessMaterialRecord& a,
                                            const GPUBindlessMaterialRecord& b) {
             return std::memcmp(&a, &b, 124u) == 0;
+        }
+
+        uint64_t HashGraphParamContent(uint32_t layoutHash32, std::span<const uint8_t> bytes) {
+            uint64_t h = 14695981039346656037ull ^ static_cast<uint64_t>(layoutHash32);
+            for (uint8_t b : bytes) {
+                h ^= b;
+                h *= 1099511628211ull;
+            }
+            return h;
         }
     } // namespace
 
@@ -214,11 +225,30 @@ namespace Kite::Passes {
                         reg.UnregisterMaterialRecord(h, retirementToken);
                     }
                 }
+                for (auto& [hash, bucket] : m_GraphParamCache) {
+                    (void)hash;
+                    for (const auto& entry : bucket) {
+                        if (entry.MatHandle.IsValid() && entry.MatHandle.Index >= 1u) {
+                            reg.UnregisterMaterialRecord(entry.MatHandle, retirementToken);
+                        }
+                        if (entry.ParamHandle.IsValid()) {
+                            reg.FreeMaterialGraphParamBlock(entry.ParamHandle, retirementToken);
+                        }
+                    }
+                }
+                for (const auto& h : m_PendingParamRetirements) {
+                    if (h.IsValid()) {
+                        reg.FreeMaterialGraphParamBlock(h, retirementToken);
+                    }
+                }
             }
         }
         m_MaterialCache.clear();
+        m_GraphParamCache.clear();
+        m_ActiveGraphEvaluators.clear();
         m_TextureCache.clear();
         m_PendingMaterialRetirements.clear();
+        m_PendingParamRetirements.clear();
         m_ActiveCachedMaterials = 0u;
         m_BindlessInitGeneration = 0ull;
     }
@@ -227,6 +257,33 @@ namespace Kite::Passes {
         const uint32_t maxMats = reg.GetTierBudget().MaxMaterials;
         const size_t softLimit = (maxMats > reserveSlots + 64u) ? static_cast<size_t>(maxMats - reserveSlots) : 32u;
         if (m_ActiveCachedMaterials > softLimit) {
+            for (auto& [hash, bucket] : m_MaterialCache) {
+                (void)hash;
+                (void)bucket;
+            }
+            for (auto mapIt = m_GraphParamCache.begin(); mapIt != m_GraphParamCache.end(); ) {
+                auto& bucket = mapIt->second;
+                for (auto it = bucket.begin(); it != bucket.end(); ) {
+                    if (m_CacheFrameCounter > it->LastUsedFrame &&
+                        (m_CacheFrameCounter - it->LastUsedFrame) >= 120ull) {
+                        if (it->MatHandle.IsValid() && it->MatHandle.Index >= 1u) {
+                            m_PendingMaterialRetirements.push_back(it->MatHandle);
+                        }
+                        if (it->ParamHandle.IsValid()) {
+                            m_PendingParamRetirements.push_back(it->ParamHandle);
+                        }
+                        if (m_ActiveCachedMaterials > 0u) --m_ActiveCachedMaterials;
+                        it = bucket.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                if (bucket.empty()) {
+                    mapIt = m_GraphParamCache.erase(mapIt);
+                } else {
+                    ++mapIt;
+                }
+            }
             for (auto mapIt = m_MaterialCache.begin(); mapIt != m_MaterialCache.end(); ) {
                 auto& bucket = mapIt->second;
                 for (auto it = bucket.begin(); it != bucket.end(); ) {
@@ -414,14 +471,20 @@ namespace Kite::Passes {
                 culler.StampCompletion({});
             }
         }
-        if (!m_PendingMaterialRetirements.empty() && RHIBindlessRegistry::Get().IsInitialized() &&
+        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty()) &&
+            RHIBindlessRegistry::Get().IsInitialized() &&
             RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
             for (const auto& h : m_PendingMaterialRetirements) {
                 reg.UnregisterMaterialRecord(h, {});
             }
+            for (const auto& h : m_PendingParamRetirements) {
+                reg.FreeMaterialGraphParamBlock(h, {});
+            }
         }
         m_PendingMaterialRetirements.clear();
+        m_PendingParamRetirements.clear();
+        m_ActiveGraphEvaluators.clear();
         m_Binding.reset();
         m_ActiveViewRes = nullptr;
         m_FramePrepared = false;
@@ -532,6 +595,18 @@ namespace Kite::Passes {
         }
         in.DecalCorrespondenceHash = (b.DecalCorrespondenceHashTex && b.DecalCorrespondenceHashTex->IsValid())
             ? b.DecalCorrespondenceHashTex : nullptr;
+
+        in.MaterialGraphDispatches.clear();
+        if (!m_ActiveGraphEvaluators.empty() && m_Pass.IsTwoStageMaterialEvalAvailable()) {
+            auto& resources = RHIDevice::Get().GetResources();
+            for (const auto& ev : m_ActiveGraphEvaluators) {
+                nri::Pipeline* pso = m_Pass.GetOrCreateMaterialGraphPipeline(ev.LayoutHash, ev.ComputeBytecode);
+                if (!pso) continue;
+                RHIResourceLease lease = resources.AcquireNative(pso);
+                if (!lease.IsLive()) continue;
+                in.MaterialGraphDispatches.push_back({ ev.LayoutHash32, pso, std::move(lease) });
+            }
+        }
         return in;
     }
 
@@ -562,13 +637,38 @@ namespace Kite::Passes {
         m_Owner->m_LastUsedTwoPhaseHiZ = false;
         m_Owner->m_HiZBuilderIdx = 1u;
 
+        auto& dev = RHIDevice::Get();
+        std::unordered_map<std::string, std::string> tmpGraphFingerprints;
         for (const auto& mi : context.World->Meshes) {
             if (!mi.NativeView || !mi.NativeView->IsValid()) continue;
-            if (mi.Material.UseCustomShader || mi.Material.UseMaterialGraph) continue;
-            const auto& mat = mi.Material.RHIMaterialAsset;
-            const SurfaceType surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
+            if (mi.Material.UseCustomShader && !mi.Material.UseMaterialGraph) continue;
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::None;
+            if (mi.Material.UseMaterialGraph) {
+                std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
+                if (b.FrameState->ViewOverrides && b.FrameState->ViewOverrides->MaterialGraphGenerationOverride) {
+                    mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
+                        b.FrameState->ViewOverrides->MaterialGraphGenerationOverride);
+                } else if (b.FrameState->ProgramCache && !mi.Material.MaterialPath.empty()) {
+                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(mi.Material.MaterialPath, dev, tmpGraphFingerprints).Generation;
+                }
+                if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
+                    surf = (mgGen->Program.SurfaceType == "Cutout" || mgGen->Program.SurfaceType == "AlphaCutout") ? SurfaceType::Cutout
+                        : (mgGen->Program.SurfaceType == "Transparent") ? SurfaceType::Transparent
+                        : (mgGen->Program.SurfaceType == "Additive") ? SurfaceType::Additive
+                        : SurfaceType::Opaque;
+                    if (mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty()) {
+                        cull = (mgGen->Program.CullMode == "Back") ? CullMode::Back
+                            : (mgGen->Program.CullMode == "Front") ? CullMode::Front
+                            : CullMode::None;
+                    }
+                }
+            } else {
+                const auto& mat = mi.Material.RHIMaterialAsset;
+                surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
+                cull = mat ? mat->GetDesc().CullMode : CullMode::None;
+            }
             if (surf != SurfaceType::Opaque) continue;
-            const CullMode cull = mat ? mat->GetDesc().CullMode : CullMode::None;
             const uint32_t cullIdx = BucketIndexForCullMode(cull);
             if (!m_Owner->EnsureCullerInitialized(cullIdx)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing cluster culler for cull mode");
@@ -626,6 +726,7 @@ namespace Kite::Passes {
         m_Owner->m_UseMeshShaderForFrame = false;
         m_Owner->m_HasEligibleDraws = false;
         m_Owner->m_ActiveCullMask = 0u;
+        m_Owner->m_ActiveGraphEvaluators.clear();
 
         std::vector<uint8_t> isMultiSubmeshInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
         std::vector<uint32_t> firstSubmeshForInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), UINT32_MAX);
@@ -644,6 +745,7 @@ namespace Kite::Passes {
         }
 
         std::vector<DAGInstanceInput> dagInputs;
+        std::vector<GPUInstanceBucketPatch> bucketPatches(fs.InstanceSlice.InstanceCount);
         std::unordered_map<uint64_t, uint8_t> seenInstanceSubmesh;
         seenInstanceSubmesh.reserve(fs.DrawList.OpaqueQueue.size());
         const uint32_t maxInstances = m_Owner->m_DAGSelector.GetMaxInstances();
@@ -651,19 +753,36 @@ namespace Kite::Passes {
         uint32_t eligibleCount = 0u;
         uint32_t fallbackCount = 0u;
         uint32_t skeletalCount = 0u;
+        uint32_t visBindlessGraphCount = 0u;
+        uint32_t visGraphFallbackCount = 0u;
 
         for (auto& item : fs.DrawList.OpaqueQueue) {
             const bool itemIsSSS = fs.UseSSS && item.Surface.SubsurfaceEnabled && item.Surface.SubsurfaceRadius > 0.0f;
             const bool itemDualCoatAndSheen =
                 ((item.Surface.ClearcoatStrength > 0.001f) || (std::abs(item.Surface.AnisotropyStrength) > 0.001f)) &&
                 item.Surface.SheenEnabled;
+            const bool isMaterialGraph = (item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph);
+            const bool isSupportedBindlessGraph =
+                isMaterialGraph &&
+                item.CustomGeneration &&
+                item.CustomGeneration->HasVisMaterialEvalPass &&
+                item.CustomGeneration->VisMaterialEvalCSBytecode.IsValid() &&
+                item.CustomGeneration->VisMaterialEvalLayoutHash32 != 0u &&
+                item.CustomGeneration->BindlessMinRequiredTier <= reg.GetTierBudget().Tier &&
+                m_Owner->m_Pass.IsTwoStageResolveAvailable();
             const auto elig = ClassifyMaterialVisibilityEligibility(
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
-                item.UseCustomShader, item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph, false, itemIsSSS);
-            if (elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque || itemDualCoatAndSheen) {
+                item.UseCustomShader, isMaterialGraph, isSupportedBindlessGraph, itemIsSSS);
+            if ((elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque &&
+                 elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) ||
+                (!isMaterialGraph && itemDualCoatAndSheen)) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;
                 } else {
+                    if (isMaterialGraph && b.EffectiveRoute->VisibilityBufferActive &&
+                        b.EffectiveRoute->MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9) {
+                        ++visGraphFallbackCount;
+                    }
                     ++fallbackCount;
                 }
                 continue;
@@ -708,113 +827,234 @@ namespace Kite::Passes {
                 continue;
             }
 
-            // Pack space9 GPUBindlessMaterialRecord matching ForwardPBR
-            const uint32_t shadingMode = static_cast<uint32_t>(
-                std::clamp(static_cast<int>(std::lround(item.PushConsts.Params.y)), 0, 6));
-            uint32_t texFlags = 0u;
-            const auto& surf = item.Surface;
-            auto regSlot = [&](RHITextureSlot slot, uint32_t flagBit, uint32_t fallbackIdx) -> uint32_t {
-                const size_t idx = static_cast<size_t>(slot);
-                if ((surf.TextureFlags & (1u << idx)) != 0u &&
-                    idx < surf.Textures.size() && surf.Textures[idx].Native && surf.Textures[idx].Native->IsValid()) {
-                    const RHITexture* tex = surf.Textures[idx].Native.get();
-                    const auto texH = tex->GetHandle();
-                    const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
-                                                static_cast<uint64_t>(texH.Generation);
-                    auto cacheIt = m_Owner->m_TextureCache.find(tex);
-                    if (cacheIt != m_Owner->m_TextureCache.end() &&
-                        cacheIt->second.SRV == tex->GetSRV() &&
-                        cacheIt->second.SlotAndGen == slotAndGen &&
-                        cacheIt->second.Handle.IsValid()) {
-                        cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
-                        texFlags |= flagBit;
-                        return cacheIt->second.Handle.Index;
-                    }
-                    const auto h = reg.RegisterTextureHandle(*tex);
-                    if (h.IsValid()) {
-                        m_Owner->m_TextureCache[tex] = {
-                            h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
-                        };
-                        texFlags |= flagBit;
-                        return h.Index;
-                    }
-                }
-                return fallbackIdx;
-            };
-            const uint32_t albedoIdx   = regSlot(RHITextureSlot::Albedo,    kVisMaterialFlagHasAlbedoTex,   reg.GetFallbackWhiteIndex());
-            const uint32_t normalIdx   = regSlot(RHITextureSlot::Normal,    kVisMaterialFlagHasNormalTex,   reg.GetFallbackFlatNormalIndex());
-            const uint32_t roughIdx    = regSlot(RHITextureSlot::Roughness, kVisMaterialFlagHasRoughTex,    reg.GetFallbackHalfRoughnessIndex());
-            const uint32_t metalIdx    = regSlot(RHITextureSlot::Metallic,  kVisMaterialFlagHasMetalTex,    reg.GetFallbackBlackIndex());
-            const uint32_t aoIdx       = regSlot(RHITextureSlot::AO,        kVisMaterialFlagHasAOTex,       reg.GetFallbackWhiteIndex());
-            const uint32_t emissiveIdx = regSlot(RHITextureSlot::Emissive,  kVisMaterialFlagHasEmissiveTex, reg.GetFallbackBlackIndex());
-            if (shadingMode == 6u && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
-                texFlags |= kVisMaterialFlagPackedORM;
-            }
-            if (item.CullMode == CullMode::None) {
-                texFlags |= kVisMaterialFlagTwoSided;
-            }
-
-            GPUBindlessMaterialRecord matRec{};
-            matRec.BaseColor = item.PushConsts.ColorPrimary;
-            matRec.SecondaryColor = (shadingMode == 3u || shadingMode >= 5u)
-                ? glm::vec4(surf.EmissionColor, surf.EmissionIntensity)
-                : item.PushConsts.ColorSecondary;
-            matRec.PBRParams = {
-                item.PushConsts.Params.z,
-                item.PushConsts.Params.w,
-                1.0f,
-                surf.NormalStrength
-            };
-            matRec.UVAndCoat = (shadingMode < 5u)
-                ? glm::vec4(item.PushConsts.Params.x, item.PushConsts.Params.x, 0.0f, 0.0f)
-                : glm::vec4(surf.UVScale.x, surf.UVScale.y, surf.UVOffset.x, surf.UVOffset.y);
-            matRec.ExtraMaterial = {
-                surf.ClearcoatStrength,
-                surf.ClearcoatRoughness,
-                surf.AnisotropyStrength,
-                surf.SheenEnabled ? surf.SheenRoughness : -1.0f
-            };
-            matRec.SheenAndSSS = surf.SheenEnabled ? glm::vec4(surf.SheenColor, 0.0f) : glm::vec4(0.0f);
-            matRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
-            matRec.TextureIndices1AndMeta = {
-                aoIdx,
-                emissiveIdx,
-                PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, texFlags),
-                1u
-            };
-
-            const uint64_t matHash = HashBindlessMaterialContent(matRec);
+            // Pack space9 GPUBindlessMaterialRecord (either MaterialGraph ParamHeap or built-in PBR)
             BindlessResourceHandle matHandle{};
-            auto& bucket = m_Owner->m_MaterialCache[matHash];
-            for (auto& cached : bucket) {
-                if (cached.Handle.IsValid() && BindlessMaterialContentEquals(cached.Record, matRec)) {
-                    cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
-                    matHandle = cached.Handle;
-                    break;
+            uint32_t texFlags = (item.CullMode == CullMode::None) ? kVisMaterialFlagTwoSided : 0u;
+            uint32_t dagMatFlags = texFlags;
+
+            if (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) {
+                const auto& gen = *item.CustomGeneration;
+                const uint32_t payloadBytes = std::max(64u, gen.VisMaterialEvalParamPayloadBytes);
+                std::vector<uint8_t> paramBlock(payloadBytes, 0u);
+                auto* header = reinterpret_cast<uint32_t*>(paramBlock.data());
+                for (size_t s = 0u; s < 8u; ++s) {
+                    header[s] = reg.GetFallbackWhiteIndex();
+                    header[8u + s] = RHIBindlessRegistry::SamplerAniso16xIndex;
                 }
-            }
-            if (!matHandle.IsValid()) {
-                matHandle = reg.RegisterMaterialRecord(matRec);
+
+                for (size_t ti = 0u; ti < item.TextureRequests.size() && ti < 8u; ++ti) {
+                    const auto& req = item.TextureRequests[ti];
+                    const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, 7u);
+                    if (req.Native && req.Native->IsValid()) {
+                        const RHITexture* tex = req.Native.get();
+                        const auto texH = tex->GetHandle();
+                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                                    static_cast<uint64_t>(texH.Generation);
+                        auto cacheIt = m_Owner->m_TextureCache.find(tex);
+                        if (cacheIt != m_Owner->m_TextureCache.end() &&
+                            cacheIt->second.SRV == tex->GetSRV() &&
+                            cacheIt->second.SlotAndGen == slotAndGen &&
+                            cacheIt->second.Handle.IsValid()) {
+                            cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                            header[slot] = cacheIt->second.Handle.Index;
+                        } else {
+                            const auto h = reg.RegisterTextureHandle(*tex);
+                            if (h.IsValid()) {
+                                m_Owner->m_TextureCache[tex] = {
+                                    h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
+                                };
+                                header[slot] = h.Index;
+                            }
+                        }
+                    }
+                    uint32_t smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex;
+                    for (const auto& sp : gen.BindingPlan.Samplers) {
+                        if (sp.Address == ShaderAddress{ 1u, req.Address.RegisterIndex }) {
+                            switch (sp.Policy) {
+                                case ShaderSamplerPolicy::LinearClamp:  smpIdx = RHIBindlessRegistry::SamplerLinearClampIndex; break;
+                                case ShaderSamplerPolicy::LinearRepeat: smpIdx = RHIBindlessRegistry::SamplerLinearRepeatIndex; break;
+                                case ShaderSamplerPolicy::PointClamp:   smpIdx = RHIBindlessRegistry::SamplerPointClampIndex; break;
+                                case ShaderSamplerPolicy::PointRepeat:  smpIdx = RHIBindlessRegistry::SamplerPointRepeatIndex; break;
+                                default:                                smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex; break;
+                            }
+                            break;
+                        }
+                    }
+                    header[8u + slot] = smpIdx;
+                }
+
+                for (const auto& cb : item.PackedConstants.Buffers) {
+                    if (cb.Address == ShaderAddress{ 0u, 2u } && !cb.Bytes.empty() && payloadBytes > 64u) {
+                        const size_t copyBytes = std::min<size_t>(cb.Bytes.size(), payloadBytes - 64u);
+                        std::memcpy(paramBlock.data() + 64u, cb.Bytes.data(), copyBytes);
+                        break;
+                    }
+                }
+
+                const uint64_t paramHash = HashGraphParamContent(gen.VisMaterialEvalLayoutHash32, paramBlock);
+                auto& gBucket = m_Owner->m_GraphParamCache[paramHash];
+                for (auto& cached : gBucket) {
+                    if (cached.LayoutHash32 == gen.VisMaterialEvalLayoutHash32 &&
+                        cached.ParamBytes == paramBlock &&
+                        cached.MatHandle.IsValid() && cached.ParamHandle.IsValid()) {
+                        cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                        matHandle = cached.MatHandle;
+                        break;
+                    }
+                }
                 if (!matHandle.IsValid()) {
-                    ++fallbackCount;
-                    continue;
+                    const auto paramHandle = reg.AllocateMaterialGraphParamBlock(paramBlock.data(), payloadBytes);
+                    if (!paramHandle.IsValid()) {
+                        ++fallbackCount;
+                        ++visGraphFallbackCount;
+                        continue;
+                    }
+                    GPUBindlessMaterialRecord matRec{};
+                    matRec.TextureIndices1AndMeta = {
+                        paramHandle.Index,
+                        gen.VisMaterialEvalLayoutHash32,
+                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, 0u, static_cast<uint16_t>(texFlags)),
+                        1u
+                    };
+                    matHandle = reg.RegisterMaterialRecord(matRec);
+                    if (!matHandle.IsValid()) {
+                        reg.FreeMaterialGraphParamBlock(paramHandle, {});
+                        ++fallbackCount;
+                        ++visGraphFallbackCount;
+                        continue;
+                    }
+                    if (matHandle.Index >= 1u) {
+                        gBucket.push_back({
+                            gen.VisMaterialEvalLayoutHash32,
+                            std::move(paramBlock),
+                            paramHandle,
+                            matHandle,
+                            m_Owner->m_CacheFrameCounter
+                        });
+                        ++m_Owner->m_ActiveCachedMaterials;
+                    }
                 }
-                if (matHandle.Index >= 1u) {
-                    bucket.push_back({ matRec, matHandle, m_Owner->m_CacheFrameCounter });
-                    ++m_Owner->m_ActiveCachedMaterials;
+
+                const bool alreadyRegistered = std::any_of(
+                    m_Owner->m_ActiveGraphEvaluators.begin(),
+                    m_Owner->m_ActiveGraphEvaluators.end(),
+                    [&](const auto& ev) { return ev.LayoutHash == gen.VisMaterialEvalLayoutHash; });
+                if (!alreadyRegistered) {
+                    m_Owner->m_ActiveGraphEvaluators.push_back({
+                        gen.VisMaterialEvalLayoutHash,
+                        gen.VisMaterialEvalLayoutHash32,
+                        gen.VisMaterialEvalCSBytecode
+                    });
                 }
+                dagMatFlags = kVisMaterialFlagMaterialGraph | texFlags;
+                ++visBindlessGraphCount;
+            } else {
+                const uint32_t shadingMode = static_cast<uint32_t>(
+                    std::clamp(static_cast<int>(std::lround(item.PushConsts.Params.y)), 0, 6));
+                const auto& surf = item.Surface;
+                auto regSlot = [&](RHITextureSlot slot, uint32_t flagBit, uint32_t fallbackIdx) -> uint32_t {
+                    const size_t idx = static_cast<size_t>(slot);
+                    if ((surf.TextureFlags & (1u << idx)) != 0u &&
+                        idx < surf.Textures.size() && surf.Textures[idx].Native && surf.Textures[idx].Native->IsValid()) {
+                        const RHITexture* tex = surf.Textures[idx].Native.get();
+                        const auto texH = tex->GetHandle();
+                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                                    static_cast<uint64_t>(texH.Generation);
+                        auto cacheIt = m_Owner->m_TextureCache.find(tex);
+                        if (cacheIt != m_Owner->m_TextureCache.end() &&
+                            cacheIt->second.SRV == tex->GetSRV() &&
+                            cacheIt->second.SlotAndGen == slotAndGen &&
+                            cacheIt->second.Handle.IsValid()) {
+                            cacheIt->second.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                            texFlags |= flagBit;
+                            return cacheIt->second.Handle.Index;
+                        }
+                        const auto h = reg.RegisterTextureHandle(*tex);
+                        if (h.IsValid()) {
+                            m_Owner->m_TextureCache[tex] = {
+                                h, tex->GetSRV(), slotAndGen, m_Owner->m_CacheFrameCounter
+                            };
+                            texFlags |= flagBit;
+                            return h.Index;
+                        }
+                    }
+                    return fallbackIdx;
+                };
+                const uint32_t albedoIdx   = regSlot(RHITextureSlot::Albedo,    kVisMaterialFlagHasAlbedoTex,   reg.GetFallbackWhiteIndex());
+                const uint32_t normalIdx   = regSlot(RHITextureSlot::Normal,    kVisMaterialFlagHasNormalTex,   reg.GetFallbackFlatNormalIndex());
+                const uint32_t roughIdx    = regSlot(RHITextureSlot::Roughness, kVisMaterialFlagHasRoughTex,    reg.GetFallbackHalfRoughnessIndex());
+                const uint32_t metalIdx    = regSlot(RHITextureSlot::Metallic,  kVisMaterialFlagHasMetalTex,    reg.GetFallbackBlackIndex());
+                const uint32_t aoIdx       = regSlot(RHITextureSlot::AO,        kVisMaterialFlagHasAOTex,       reg.GetFallbackWhiteIndex());
+                const uint32_t emissiveIdx = regSlot(RHITextureSlot::Emissive,  kVisMaterialFlagHasEmissiveTex, reg.GetFallbackBlackIndex());
+                if (shadingMode == 6u && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
+                    texFlags |= kVisMaterialFlagPackedORM;
+                }
+
+                GPUBindlessMaterialRecord matRec{};
+                matRec.BaseColor = item.PushConsts.ColorPrimary;
+                matRec.SecondaryColor = (shadingMode == 3u || shadingMode >= 5u)
+                    ? glm::vec4(surf.EmissionColor, surf.EmissionIntensity)
+                    : item.PushConsts.ColorSecondary;
+                matRec.PBRParams = {
+                    item.PushConsts.Params.z,
+                    item.PushConsts.Params.w,
+                    1.0f,
+                    surf.NormalStrength
+                };
+                matRec.UVAndCoat = (shadingMode < 5u)
+                    ? glm::vec4(item.PushConsts.Params.x, item.PushConsts.Params.x, 0.0f, 0.0f)
+                    : glm::vec4(surf.UVScale.x, surf.UVScale.y, surf.UVOffset.x, surf.UVOffset.y);
+                matRec.ExtraMaterial = {
+                    surf.ClearcoatStrength,
+                    surf.ClearcoatRoughness,
+                    surf.AnisotropyStrength,
+                    surf.SheenEnabled ? surf.SheenRoughness : -1.0f
+                };
+                matRec.SheenAndSSS = surf.SheenEnabled ? glm::vec4(surf.SheenColor, 0.0f) : glm::vec4(0.0f);
+                matRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
+                matRec.TextureIndices1AndMeta = {
+                    aoIdx,
+                    emissiveIdx,
+                    PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, texFlags),
+                    1u
+                };
+
+                const uint64_t matHash = HashBindlessMaterialContent(matRec);
+                auto& bucket = m_Owner->m_MaterialCache[matHash];
+                for (auto& cached : bucket) {
+                    if (cached.Handle.IsValid() && BindlessMaterialContentEquals(cached.Record, matRec)) {
+                        cached.LastUsedFrame = m_Owner->m_CacheFrameCounter;
+                        matHandle = cached.Handle;
+                        break;
+                    }
+                }
+                if (!matHandle.IsValid()) {
+                    matHandle = reg.RegisterMaterialRecord(matRec);
+                    if (!matHandle.IsValid()) {
+                        ++fallbackCount;
+                        continue;
+                    }
+                    if (matHandle.Index >= 1u) {
+                        bucket.push_back({ matRec, matHandle, m_Owner->m_CacheFrameCounter });
+                        ++m_Owner->m_ActiveCachedMaterials;
+                    }
+                }
+                dagMatFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
             }
 
             DAGInstanceInput dagIn{};
             dagIn.InstanceIndex = instIdx;
             dagIn.MaterialIndex = matHandle.Index;
-            dagIn.MaterialFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
+            dagIn.MaterialFlags = dagMatFlags;
             dagIn.PartitionBase = 1u + static_cast<uint32_t>(dagInputs.size());
             dagIn.Reserved0 = 0x80000000u | (item.LODIndex & 0xFFu);
             dagIn.Reserved1 = (isMultiSubmeshInstance[instIdx] != 0u)
                 ? (0x80000000u | (item.SubmeshIndex & 0x7FFFFFFFu))
                 : 0u;
             dagInputs.push_back(dagIn);
+            if (instIdx < bucketPatches.size()) {
+                bucketPatches[instIdx] = { cullIdx, static_cast<uint8_t>(item.CullMode == CullMode::None ? 1u : 0u), 1u };
+            }
 
             m_Owner->m_ActiveCullMask |= (1u << cullIdx);
             seenInstanceSubmesh[submeshKey] = 1u;
@@ -854,6 +1094,9 @@ namespace Kite::Passes {
         m_Owner->m_LastActiveCullMask = m_Owner->m_ActiveCullMask;
 
         if (!dagInputs.empty()) {
+            if (fs.InstanceStream && !fs.InstanceStream->PatchMaterialBuckets(fs.InstanceSlice, bucketPatches)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: PatchMaterialBuckets failed");
+            }
             const glm::mat4 projZO = context.Camera->GetProjectionMatrixZO();
             const bool isPersp = std::abs(projZO[2][3]) > 0.5f;
             const float projScalePx = 0.5f * std::abs(projZO[1][1]) * static_cast<float>(std::max(1u, b.Height));
@@ -941,8 +1184,8 @@ namespace Kite::Passes {
         stats.EligibleVisDrawCount = eligibleCount;
         stats.FallbackForwardDrawCount = fallbackCount;
         stats.SkeletalForwardDrawCount = skeletalCount;
-        stats.MaterialGraphBindlessDrawCount = fs.BindlessGraphDrawCount;
-        stats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount;
+        stats.MaterialGraphBindlessDrawCount = fs.BindlessGraphDrawCount + visBindlessGraphCount;
+        stats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount + visGraphFallbackCount;
         stats.OpaqueBatchPrepCount = fs.OpaqueBatchPrepCount;
         stats.VisBufferBytes = visBytes;
         stats.ReceiverTargetBytes = recBytes;
@@ -2047,14 +2290,20 @@ namespace Kite::Passes {
         if (m_CompositeRing.IsValid()) {
             m_CompositeRing.StampActiveCompletion(token);
         }
-        if (!m_PendingMaterialRetirements.empty() && RHIBindlessRegistry::Get().IsInitialized() &&
+        if ((!m_PendingMaterialRetirements.empty() || !m_PendingParamRetirements.empty()) &&
+            RHIBindlessRegistry::Get().IsInitialized() &&
             RHIBindlessRegistry::Get().GetInitGeneration() == m_BindlessInitGeneration) {
             auto& reg = RHIBindlessRegistry::Get();
             for (const auto& h : m_PendingMaterialRetirements) {
                 reg.UnregisterMaterialRecord(h, token);
             }
+            for (const auto& h : m_PendingParamRetirements) {
+                reg.FreeMaterialGraphParamBlock(h, token);
+            }
         }
         m_PendingMaterialRetirements.clear();
+        m_PendingParamRetirements.clear();
+        m_ActiveGraphEvaluators.clear();
         m_Binding.reset();
         m_FramePrepared = false;
         m_HasEligibleDraws = false;

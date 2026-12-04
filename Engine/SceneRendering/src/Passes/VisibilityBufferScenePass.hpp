@@ -350,6 +350,20 @@ namespace Kite::Passes {
             uint64_t LastUsedFrame = 0ull;
         };
 
+        struct CachedGraphParamEntry {
+            uint32_t LayoutHash32 = 0u;
+            std::vector<uint8_t> ParamBytes;
+            RHI::BindlessResourceHandle ParamHandle{};
+            RHI::BindlessResourceHandle MatHandle{};
+            uint64_t LastUsedFrame = 0ull;
+        };
+
+        struct ActiveGraphEvaluator {
+            uint64_t LayoutHash = 0ull;
+            uint32_t LayoutHash32 = 0u;
+            RHI::RHIShaderBytecode ComputeBytecode;
+        };
+
         bool EnsureCullerInitialized(uint32_t cullIdx);
         VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
@@ -365,7 +379,10 @@ namespace Kite::Passes {
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
         std::unordered_map<const RHI::RHITexture*, CachedTextureEntry> m_TextureCache;
         std::unordered_map<uint64_t, std::vector<CachedMaterialEntry>> m_MaterialCache;
+        std::unordered_map<uint64_t, std::vector<CachedGraphParamEntry>> m_GraphParamCache;
+        std::vector<ActiveGraphEvaluator> m_ActiveGraphEvaluators;
         std::vector<RHI::BindlessResourceHandle> m_PendingMaterialRetirements;
+        std::vector<RHI::BindlessResourceHandle> m_PendingParamRetirements;
         size_t m_ActiveCachedMaterials = 0u;
         uint64_t m_BindlessInitGeneration = 0ull;
         uint64_t m_CacheFrameCounter = 0ull;

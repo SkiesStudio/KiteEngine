@@ -413,6 +413,31 @@ namespace Kite {
         return true;
     }
 
+    bool GPUInstanceStream::PatchMaterialBuckets(const GPUInstanceStreamSlice& slice,
+                                                 std::span<const GPUInstanceBucketPatch> patchesByInstance) {
+        if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return false;
+        Slot& slot = m_Slots[slice.SlotIndex];
+        if (!slot.Recording || slot.SliceGeneration != slice.SliceGeneration) return false;
+        if (patchesByInstance.empty() || slot.InstanceCount == 0u) return true;
+        if (patchesByInstance.size() > slot.InstanceCount) return false;
+
+        const uint64_t patchBytes = static_cast<uint64_t>(patchesByInstance.size()) * sizeof(GPUInstanceData);
+        auto* mapped = static_cast<GPUInstanceData*>(slot.Buffer.Map(0ull, patchBytes));
+        if (!mapped) return false;
+        for (size_t i = 0; i < patchesByInstance.size(); ++i) {
+            const auto& patch = patchesByInstance[i];
+            if (patch.Valid == 0u) continue;
+            mapped[i].MaterialAndFlags.w = patch.BucketKey;
+            if (patch.TwoSided != 0u) {
+                mapped[i].MaterialAndFlags.z |= kGPUInstanceFlagTwoSided;
+            } else {
+                mapped[i].MaterialAndFlags.z &= ~kGPUInstanceFlagTwoSided;
+            }
+        }
+        slot.Buffer.Unmap();
+        return true;
+    }
+
     void GPUInstanceStream::CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token) {
         if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return;
         Slot& slot = m_Slots[slice.SlotIndex];

@@ -76,20 +76,97 @@ namespace {
         return elig;
     }
 
-    MaterialHLSLSource LowerValidated(const MaterialGraphIR& ir, const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings, bool emitBindlessSpace9 = false) {
+    MaterialGraphBindlessEligibility EvaluateBindlessComputeEligibilityFromIR(const MaterialGraphIR& ir, const MaterialHLSLRegistry& lowerings) {
+        MaterialGraphBindlessEligibility elig = EvaluateBindlessEligibilityFromIR(ir, lowerings);
+        if (!elig.Eligible) {
+            return elig;
+        }
+        if (ir.SurfaceType != "Opaque") {
+            elig.Eligible = false;
+            elig.Reason = "MG_VIS_SURFACE_TYPE: compute VisBuffer resolve only handles Opaque graphs in M26-B1.2 (got '" + ir.SurfaceType + "')";
+            return elig;
+        }
+        for (const auto& node : ir.Nodes) {
+            if (node.ID != ir.OutputNode) continue;
+            auto isNonDefault = [&](std::string_view pinName, float expectedScalar) {
+                for (const auto& pin : node.Inputs) {
+                    if (pin.Name != pinName) continue;
+                    if (pin.Connection.has_value()) return true;
+                    if (pin.Default) {
+                        for (float v : pin.Default->Components) {
+                            if (std::abs(v - expectedScalar) > 1e-6f) return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            if (isNonDefault("SubsurfaceRadius", 0.0f) && isNonDefault("SubsurfaceColor", 0.0f)) {
+                elig.Eligible = false;
+                elig.Reason = "MG_VIS_SUBSURFACE: Subsurface MaterialGraph routes cleanly to ForwardOpaquePass sharing SceneDepth";
+                return elig;
+            }
+            const bool hasCoatOrAniso = isNonDefault("Clearcoat", 0.0f) || isNonDefault("Anisotropy", 0.0f);
+            bool hasSheen = isNonDefault("SheenColor", 0.0f);
+            for (const auto& pin : node.Inputs) {
+                if (pin.Name == "SheenRoughness") {
+                    if (pin.Connection.has_value()) {
+                        hasSheen = true;
+                    } else if (pin.Default && !pin.Default->Components.empty() && pin.Default->Components[0] >= 0.0f) {
+                        hasSheen = true;
+                    }
+                }
+            }
+            if (hasCoatOrAniso && hasSheen) {
+                elig.Eligible = false;
+                elig.Reason = "MG_VIS_DUAL_LOBE: Dual-lobe (Clearcoat/Anisotropy + Sheen) MaterialGraph routes cleanly to ForwardOpaquePass";
+                return elig;
+            }
+        }
+        elig.Reason = "space9_vis_compute_eligible";
+        return elig;
+    }
+
+    MaterialHLSLSource LowerValidated(const MaterialGraphIR& ir, const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings, bool emitBindlessSpace9 = false, bool emitBindlessCompute = false) {
         MaterialHLSLSource source;
-        source.UsesBindlessSpace9 = emitBindlessSpace9;
+        source.UsesBindlessSpace9 = emitBindlessSpace9 || emitBindlessCompute;
+        source.UsesBindlessCompute = emitBindlessCompute;
         std::map<std::string, std::string> parameterSymbols;
         std::ostringstream declarations;
+        std::ostringstream computeParamLoads;
         if (!ir.Parameters.empty()) {
-            declarations << "cbuffer MaterialParameters : register(b2, space0) {\n";
-            for (const auto& parameter : ir.Parameters) {
-                const auto symbol = "mg_p" + std::to_string(source.Parameters.size());
-                parameterSymbols.emplace(parameter.Name, symbol);
-                source.Parameters.push_back({parameter.Name, symbol, parameter.Default});
-                declarations << "    " << TypeName(parameter.Default.Type) << ' ' << symbol << ";\n";
+            if (emitBindlessCompute) {
+                uint32_t relOffset = 0u;
+                for (const auto& parameter : ir.Parameters) {
+                    const auto symbol = "mg_p" + std::to_string(source.Parameters.size());
+                    const uint32_t comps = static_cast<uint32_t>(MaterialGraphInternal::Width(parameter.Default.Type));
+                    const uint32_t byteSize = comps * 4u;
+                    if ((relOffset % 16u) + byteSize > 16u) {
+                        relOffset = (relOffset + 15u) & ~15u;
+                    }
+                    const uint32_t heapByteOffset = 64u + relOffset;
+                    relOffset += byteSize;
+
+                    parameterSymbols.emplace(parameter.Name, symbol);
+                    source.Parameters.push_back({parameter.Name, symbol, parameter.Default});
+                    source.ComputeParamLayout.push_back({parameter.Name, symbol, parameter.Default.Type, heapByteOffset, byteSize});
+
+                    const char* loadFn = (comps == 1u) ? "Load" : (comps == 2u) ? "Load2" : (comps == 3u) ? "Load3" : "Load4";
+                    computeParamLoads << "    const " << TypeName(parameter.Default.Type) << ' ' << symbol
+                                      << " = asfloat(g_MaterialGraphParamHeap." << loadFn
+                                      << "(mg_paramBase + " << heapByteOffset << "u));\n";
+                }
+                const uint32_t alignedParams = (relOffset + 15u) & ~15u;
+                source.ComputeParamPayloadBytes = 64u + alignedParams;
+            } else {
+                declarations << "cbuffer MaterialParameters : register(b2, space0) {\n";
+                for (const auto& parameter : ir.Parameters) {
+                    const auto symbol = "mg_p" + std::to_string(source.Parameters.size());
+                    parameterSymbols.emplace(parameter.Name, symbol);
+                    source.Parameters.push_back({parameter.Name, symbol, parameter.Default});
+                    declarations << "    " << TypeName(parameter.Default.Type) << ' ' << symbol << ";\n";
+                }
+                declarations << "};\n";
             }
-            declarations << "};\n";
         }
         bool hasAnyTextureNode = false;
         for (const auto& node : ir.Nodes) {
@@ -99,7 +176,10 @@ namespace {
                 break;
             }
         }
-        if (emitBindlessSpace9) {
+        if (emitBindlessCompute) {
+            declarations << "#ifndef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define KITE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
+            declarations << "#ifndef KITE_MATERIAL_GRAPH_BINDLESS_COMPUTE\n#define KITE_MATERIAL_GRAPH_BINDLESS_COMPUTE 1\n#endif\n";
+        } else if (emitBindlessSpace9) {
             declarations << "#ifndef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define KITE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
             if (hasAnyTextureNode) {
                 declarations << "cbuffer MaterialBindlessIndices : register(b3, space0) {\n"
@@ -113,8 +193,21 @@ namespace {
             }
         }
         std::ostringstream function;
-        function << "#ifndef KITE_MATERIAL_GRAPH_SURFACE\n#define KITE_MATERIAL_GRAPH_SURFACE 1\n#endif\nMaterialSurface KiteEvaluateMaterial(float2 graphUV) {\n";
+        function << "#ifndef KITE_MATERIAL_GRAPH_SURFACE\n#define KITE_MATERIAL_GRAPH_SURFACE 1\n#endif\n";
+        if (emitBindlessCompute) {
+            function << "MaterialSurface KiteEvaluateMaterialCompute(float2 graphUV, float2 graphUVdx, float2 graphUVdy, uint mg_paramBase) {\n";
+            if (hasAnyTextureNode) {
+                function << "    uint4 mg_BindlessTex0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 0u);\n"
+                         << "    uint4 mg_BindlessTex1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 16u);\n"
+                         << "    uint4 mg_BindlessSmp0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 32u);\n"
+                         << "    uint4 mg_BindlessSmp1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 48u);\n";
+            }
+            function << computeParamLoads.str();
+        } else {
+            function << "MaterialSurface KiteEvaluateMaterial(float2 graphUV) {\n";
+        }
         std::map<std::pair<uint64_t, std::string>, std::string> outputs;
+        std::map<std::pair<uint64_t, std::string>, std::pair<std::string, std::string>> outputUVGrads;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
         for (const auto& node : ir.Nodes) {
@@ -125,12 +218,18 @@ namespace {
                 Fail("MG_HLSL_REVISION", "Node definition revision does not match HLSL lowering", node.ID);
             revisionKey << node.ID << ':' << lowering->DefinitionRevision << ':' << lowering->LoweringRevision << ';';
             std::map<std::string, std::string> inputs;
+            std::map<std::string, std::pair<std::string, std::string>> inputUVGrads;
             for (const auto& input : node.Inputs) {
                 std::string expression;
                 if (input.Connection) {
                     const auto found = outputs.find({input.Connection->NodeID, input.Connection->Pin});
                     if (found == outputs.end()) Fail("MG_HLSL_INPUT", "Input is unavailable in topological lowering order", node.ID, input.Name);
                     expression = found->second;
+                    if (emitBindlessCompute) {
+                        if (auto gIt = outputUVGrads.find({input.Connection->NodeID, input.Connection->Pin}); gIt != outputUVGrads.end()) {
+                            inputUVGrads.emplace(input.Name, gIt->second);
+                        }
+                    }
                     if (input.Conversion == MaterialInputConversion::ScalarSplat) {
                         std::string components;
                         for (size_t i=0;i<MaterialGraphInternal::Width(input.Type);++i) {
@@ -157,7 +256,7 @@ namespace {
                     Fail("MG_HLSL_RESOURCE","Unsupported texture fallback",node.ID);
                 if (texture->Fallback=="FlatNormal" && texture->ColorSpace!="Linear")
                     Fail("MG_HLSL_RESOURCE","FlatNormal fallback requires Linear color space",node.ID);
-                if (emitBindlessSpace9) {
+                if (emitBindlessSpace9 || emitBindlessCompute) {
                     if (binding >= kMaxMaterialGraphBindlessTexturesTier2) {
                         Fail("MG_BINDLESS_TEXTURE_LIMIT", "Bindless graph exceeded max 8 texture slots", node.ID);
                     }
@@ -169,10 +268,12 @@ namespace {
                 }
                 source.Textures.push_back(*texture);
             }
+            const std::string nodeTemp = "mg_n" + std::to_string(node.ID) + "_temp";
             MaterialHLSLNodeContext context{node, *definition, inputs, parameterSymbols,
                 texture ? &texture->TextureSymbol : nullptr, texture ? &texture->SamplerSymbol : nullptr,
-                "mg_n" + std::to_string(node.ID) + "_temp",
-                emitBindlessSpace9, texture ? texture->Binding : 0u};
+                nodeTemp,
+                (emitBindlessSpace9 || emitBindlessCompute), texture ? texture->Binding : 0u,
+                emitBindlessCompute, emitBindlessCompute ? &inputUVGrads : nullptr};
             MaterialHLSLNodeEmission emission; MaterialGraphDiagnostic error;
             bool emitted=false;
             try { emitted=lowering->Emit(context, emission, error); }
@@ -196,6 +297,47 @@ namespace {
                 const auto symbol = "mg_n" + std::to_string(node.ID) + "_o" + std::to_string(outputs.size());
                 function << "    " << TypeName(type) << ' ' << symbol << " = " << expression->second << ";\n";
                 outputs.emplace(std::pair{node.ID, name}, symbol);
+                if (emitBindlessCompute && type == MaterialValueType::Float2) {
+                    if (node.Type == "InputUV" && name == "uv") {
+                        outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{"graphUVdx", "graphUVdy"});
+                    } else if (node.Type == "TilingAndOffset" && name == "uv") {
+                        auto uvGradIt = inputUVGrads.find("uv");
+                        if (uvGradIt != inputUVGrads.end()) {
+                            const std::string dxSym = nodeTemp + "_dx";
+                            const std::string dySym = nodeTemp + "_dy";
+                            function << "    float2 " << dxSym << " = (" << uvGradIt->second.first << ") * (" << inputs.at("tiling") << ");\n";
+                            function << "    float2 " << dySym << " = (" << uvGradIt->second.second << ") * (" << inputs.at("tiling") << ");\n";
+                            outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
+                    } else if ((node.Type == "Add" || node.Type == "Subtract") && name == "result") {
+                        auto gA = inputUVGrads.find("a");
+                        auto gB = inputUVGrads.find("b");
+                        if (gA != inputUVGrads.end() || gB != inputUVGrads.end()) {
+                            const char* op = (node.Type == "Add") ? " + " : " - ";
+                            const std::string ax = (gA != inputUVGrads.end()) ? gA->second.first : "float2(0.0, 0.0)";
+                            const std::string ay = (gA != inputUVGrads.end()) ? gA->second.second : "float2(0.0, 0.0)";
+                            const std::string bx = (gB != inputUVGrads.end()) ? gB->second.first : "float2(0.0, 0.0)";
+                            const std::string by = (gB != inputUVGrads.end()) ? gB->second.second : "float2(0.0, 0.0)";
+                            const std::string dxSym = nodeTemp + "_dx";
+                            const std::string dySym = nodeTemp + "_dy";
+                            function << "    float2 " << dxSym << " = (" << ax << ")" << op << "(" << bx << ");\n";
+                            function << "    float2 " << dySym << " = (" << ay << ")" << op << "(" << by << ");\n";
+                            outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
+                    } else if (node.Type == "Multiply" && name == "result") {
+                        auto gA = inputUVGrads.find("a");
+                        auto gB = inputUVGrads.find("b");
+                        if ((gA != inputUVGrads.end()) != (gB != inputUVGrads.end())) {
+                            const auto& g = (gA != inputUVGrads.end()) ? gA->second : gB->second;
+                            const std::string& s = (gA != inputUVGrads.end()) ? inputs.at("b") : inputs.at("a");
+                            const std::string dxSym = nodeTemp + "_dx";
+                            const std::string dySym = nodeTemp + "_dy";
+                            function << "    float2 " << dxSym << " = (" << g.first << ") * (" << s << ");\n";
+                            function << "    float2 " << dySym << " = (" << g.second << ") * (" << s << ");\n";
+                            outputUVGrads.emplace(std::pair{node.ID, name}, std::pair<std::string, std::string>{dxSym, dySym});
+                        }
+                    }
+                }
             }
             if (node.ID == ir.OutputNode) {
                 const std::vector<std::string> requiredFields{"BaseColor", "Metallic", "Roughness", "Normal", "Emission", "AO"};
@@ -292,6 +434,18 @@ namespace {
                 source.UsesAbsorptionOrDispersion = isTransparent && (isNonDefaultPin("AbsorptionColor", 0.0f) || isNonDefaultPin("Dispersion", 0.0f));
                 source.UsesRefraction = isTransparent && (isNonDefaultPin("RefractionStrength", 0.0f) || source.UsesAbsorptionOrDispersion);
                 source.UsesSubsurface = !isTransparent && ir.SurfaceType != "Additive" && isNonDefaultPin("SubsurfaceRadius", 0.0f);
+                const bool hasCoatOrAniso = isNonDefaultPin("Clearcoat", 0.0f) || isNonDefaultPin("Anisotropy", 0.0f);
+                bool hasSheenPin = isNonDefaultPin("SheenColor", 0.0f);
+                for (const auto& pin : node.Inputs) {
+                    if (pin.Name == "SheenRoughness") {
+                        if (pin.Connection.has_value()) {
+                            hasSheenPin = true;
+                        } else if (pin.Default && !pin.Default->Components.empty() && pin.Default->Components[0] >= 0.0f) {
+                            hasSheenPin = true;
+                        }
+                    }
+                }
+                source.UsesDualCoatAndSheen = hasCoatOrAniso && hasSheenPin;
                 surfaceEmitted = true;
             } else if (!emission.Surface.empty()) Fail("MG_HLSL_SURFACE", "Only the surface output can emit surface fields", node.ID);
         }
@@ -302,8 +456,26 @@ namespace {
         }
         function << "#line 1 \"mg_surface_template\"\n";
         source.Declarations = declarations.str(); source.SurfaceFunction = function.str();
-        source.SemanticKey = (emitBindlessSpace9 ? std::string("MaterialHLSLBindlessSpace9:1\n") : std::string("MaterialHLSL:1\n")) + ir.SemanticKey + revisionKey.str();
+        source.SemanticKey = (emitBindlessCompute ? std::string("MaterialHLSLBindlessCompute:1\n")
+                              : (emitBindlessSpace9 ? std::string("MaterialHLSLBindlessSpace9:1\n") : std::string("MaterialHLSL:1\n")))
+                             + ir.SemanticKey + revisionKey.str();
         source.CompilerKey = revisionKey.str();
+        if (emitBindlessCompute) {
+            uint64_t h = 14695981039346656037ull;
+            auto mix = [&](std::string_view sv) {
+                for (unsigned char c : sv) {
+                    h ^= c;
+                    h *= 1099511628211ull;
+                }
+            };
+            mix(source.SemanticKey);
+            mix(source.SurfaceFunction);
+            if (h == 0ull) h = 1ull;
+            source.ComputeLayoutHash = h;
+            std::ostringstream hex;
+            hex << std::hex << std::setfill('0') << std::setw(16) << h;
+            source.ComputeLayoutHashHex = hex.str();
+        }
         return source;
     }
 }
@@ -381,6 +553,59 @@ namespace {
         }
         try {
             auto candidate = LowerValidated(ir, definitions, lowerings, true);
+            outSource = std::move(candidate);
+            return true;
+        } catch (const MaterialGraphDiagnostic& diagnostic) {
+            if (error) {
+                *error = diagnostic;
+                if (error->Stage.empty()) error->Stage = "Lowering";
+                const auto node = std::find_if(document.Nodes.begin(), document.Nodes.end(), [&](const auto& n){return n.ID == error->NodeID;});
+                if (node != document.Nodes.end()) error->Source = node->Source;
+            }
+            return false;
+        } catch (const std::exception& failure) {
+            if (error) *error = {"MG_HLSL_EMIT", failure.what(), {}, 0, {}, "Lowering"};
+            return false;
+        }
+    }
+
+    bool MaterialGraphHLSL::EvaluateBindlessComputeEligibility(const MaterialGraphDocument& document,
+                                                               MaterialGraphBindlessEligibility& outEligibility,
+                                                               MaterialGraphDiagnostic* error,
+                                                               const MaterialNodeRegistry& definitions,
+                                                               const MaterialHLSLRegistry& lowerings) {
+        if (error) *error = {};
+        outEligibility = {};
+        MaterialGraphIR ir;
+        if (!MaterialGraph::Validate(document, ir, error, definitions)) {
+            outEligibility.Reason = error ? error->Message : "Invalid material graph document";
+            return false;
+        }
+        outEligibility = EvaluateBindlessComputeEligibilityFromIR(ir, lowerings);
+        return outEligibility.Eligible;
+    }
+
+    bool MaterialGraphHLSL::LowerBindlessCompute(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+                                                 MaterialGraphBindlessEligibility* outEligibility,
+                                                 MaterialGraphDiagnostic* error,
+                                                 const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings) {
+        if (error) *error = {};
+        MaterialGraphIR ir;
+        if (!MaterialGraph::Validate(document, ir, error, definitions)) {
+            if (outEligibility) {
+                *outEligibility = {};
+                outEligibility->Reason = error ? error->Message : "Invalid material graph document";
+            }
+            return false;
+        }
+        const auto elig = EvaluateBindlessComputeEligibilityFromIR(ir, lowerings);
+        if (outEligibility) *outEligibility = elig;
+        if (!elig.Eligible) {
+            if (error) *error = {"MG_BINDLESS_INELIGIBLE", elig.Reason, {}, 0, {}, "Lowering"};
+            return false;
+        }
+        try {
+            auto candidate = LowerValidated(ir, definitions, lowerings, true, true);
             outSource = std::move(candidate);
             return true;
         } catch (const MaterialGraphDiagnostic& diagnostic) {

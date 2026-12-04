@@ -102,6 +102,13 @@ namespace Kite {
         // Optional M23-I1 wave/binning overrides
         uint32_t BinModeFlagsOverride = 0u;
         bool     HasBinModeFlagsOverride = false;
+
+        struct VisMaterialGraphDispatchItem {
+            uint32_t LayoutHash32 = 0u;
+            nri::Pipeline* Pipeline = nullptr;
+            RHI::RHIResourceLease PipelineLease;
+        };
+        std::vector<VisMaterialGraphDispatchItem> MaterialGraphDispatches;
     };
 
     struct VisStage1ExtractDispatchInputs {
@@ -145,6 +152,8 @@ namespace Kite {
         const std::string& GetBinnedDiagnostic() const { return m_BinningDiagnostic; }
         KITE_API bool IsTwoStageMaterialEvalAvailable() const;
         KITE_API bool IsTwoStageResolveAvailable() const;
+        KITE_API nri::Pipeline* GetOrCreateMaterialGraphPipeline(uint64_t layoutHash,
+                                                                const RHI::RHIShaderBytecode& csBytecode);
         KITE_API uint32_t GetSpecializedFamilyPipelineCount() const;
         KITE_API bool EnsureBinnedResolveInitialized();
         const RHI::RHITexture& GetFallbackFloatUAVTexture() const { return m_FallbackFloatUAV; }
@@ -514,6 +523,7 @@ namespace Kite {
         std::array<nri::Pipeline*, kVisBinFamilyCount> m_BinnedMatEvalPSOs{};
         std::unordered_map<uint64_t, nri::Pipeline*> m_RasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MeshRasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_MatGraphPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotResources> m_Slots;

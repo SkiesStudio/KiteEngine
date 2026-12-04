@@ -106,6 +106,7 @@ namespace Kite {
         m_DescriptorRing.Shutdown();
         m_RasterPSOs.clear();
         m_MeshRasterPSOs.clear();
+        m_MatGraphPSOs.clear();
         m_ResolvePSO = nullptr;
         m_MatEvalPSO = nullptr;
         m_DeferredLightPSO = nullptr;
@@ -797,6 +798,25 @@ namespace Kite {
 
     bool VisibilityBufferPass::IsTwoStageResolveAvailable() const {
         return IsTwoStageMaterialEvalAvailable() && m_DeferredLightLayout.IsValid() && m_DeferredLightPSO != nullptr;
+    }
+
+    nri::Pipeline* VisibilityBufferPass::GetOrCreateMaterialGraphPipeline(uint64_t layoutHash,
+                                                                          const RHI::RHIShaderBytecode& csBytecode) {
+        if (!IsTwoStageMaterialEvalAvailable() || layoutHash == 0ull || !csBytecode.IsValid()) {
+            return nullptr;
+        }
+        const uint64_t cacheKey = layoutHash ^ (static_cast<uint64_t>(csBytecode.Data.size()) * 0x9E3779B97F4A7C15ull);
+        if (auto it = m_MatGraphPSOs.find(cacheKey); it != m_MatGraphPSOs.end()) {
+            return it->second;
+        }
+        RHI::RHIComputePipelineDesc desc{};
+        desc.Layout = &m_MatEvalLayout;
+        desc.ComputeShader = csBytecode;
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
+        if (pso) {
+            m_MatGraphPSOs.emplace(cacheKey, pso);
+        }
+        return pso;
     }
 
     uint32_t VisibilityBufferPass::GetSpecializedFamilyPipelineCount() const {
@@ -1887,6 +1907,9 @@ namespace Kite {
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         if (bindless.IsInitialized()) {
             ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
             for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
                 if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
             }
@@ -2131,6 +2154,9 @@ namespace Kite {
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         if (bindless.IsInitialized()) {
             ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, bindless.GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
             for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
                 if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
             }
@@ -2278,8 +2304,20 @@ namespace Kite {
 
         const uint32_t w = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.x));
         const uint32_t h = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.y));
-        commands.Dispatch((w + kVisBinTileSize - 1u) / kVisBinTileSize,
-                          (h + kVisBinTileSize - 1u) / kVisBinTileSize, 1u);
+        const uint32_t tilesX = (w + kVisBinTileSize - 1u) / kVisBinTileSize;
+        const uint32_t tilesY = (h + kVisBinTileSize - 1u) / kVisBinTileSize;
+        commands.Dispatch(tilesX, tilesY, 1u);
+
+        for (const auto& mg : inputs.MaterialGraphDispatches) {
+            if (!mg.Pipeline || mg.LayoutHash32 == 0u) continue;
+            commands.KeepAlive(mg.PipelineLease);
+            commands.SetPipeline(mg.Pipeline);
+            VisResolveBinPushConstants mgPush = push;
+            mgPush.FamilySlot = mg.LayoutHash32;
+            mgPush.ModeFlags = modeFlags & ~kVisResolveBinFlagRecordWaveStats;
+            commands.SetRootConstants(0u, &mgPush, sizeof(mgPush), nri::BindPoint::COMPUTE);
+            commands.Dispatch(tilesX, tilesY, 1u);
+        }
         return true;
     }
 
@@ -2512,6 +2550,24 @@ namespace Kite {
             commands.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
             if (!commands.RecordDispatchIndirect(slot.BinArgsBuffer, static_cast<uint64_t>(s) * sizeof(VisBinDispatchArg))) {
                 m_BinningDiagnostic = "VIS_BIN_MAT_EVAL: RecordDispatchIndirect failed for slot " + std::to_string(s);
+                return false;
+            }
+        }
+
+        for (const auto& mg : inputs.MaterialGraphDispatches) {
+            if (!mg.Pipeline || mg.LayoutHash32 == 0u) continue;
+            commands.KeepAlive(mg.PipelineLease);
+            commands.SetPipeline(mg.Pipeline);
+            VisResolveBinPushConstants mgPush{};
+            mgPush.FamilySlot = mg.LayoutHash32;
+            mgPush.TileListOffset = kVisBinGenericSlot * m_PreparedBinTileCapacity;
+            mgPush.ModeFlags = (RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute
+                ? modeFlags
+                : (modeFlags & ~kVisResolveBinFlagEnableWave)) & ~kVisResolveBinFlagRecordWaveStats;
+            mgPush.TileCapacity = m_PreparedBinTileCapacity;
+            commands.SetRootConstants(0u, &mgPush, sizeof(mgPush), nri::BindPoint::COMPUTE);
+            if (!commands.RecordDispatchIndirect(slot.BinArgsBuffer, static_cast<uint64_t>(kVisBinGenericSlot) * sizeof(VisBinDispatchArg))) {
+                m_BinningDiagnostic = "VIS_BIN_MAT_EVAL: RecordDispatchIndirect failed for MaterialGraph dispatch.";
                 return false;
             }
         }

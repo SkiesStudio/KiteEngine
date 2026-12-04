@@ -4,6 +4,7 @@
 #include <Kite/Log.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace Kite::RHI {
 
@@ -74,7 +75,7 @@ namespace Kite::RHI {
 
         outRanges[2] = {};
         outRanges[2].baseRegisterIndex = kBindlessSpace9MatHeapBaseReg;
-        outRanges[2].descriptorNum = 1u;
+        outRanges[2].descriptorNum = 2u;
         outRanges[2].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
         outRanges[2].shaderStages = stageBits;
         outRanges[2].flags = nri::DescriptorRangeBits::NONE;
@@ -190,7 +191,7 @@ namespace Kite::RHI {
             return fail();
         }
 
-        // 6. Initialize StructuredBuffer Material Heap (Range 2: t2560)
+        // 6. Initialize StructuredBuffer Material Heap (`t0, space9`) & Param Heap (`t1, space9`)
         std::vector<GPUBindlessMaterialRecord> initMats(m_Budget.MaxMaterials);
         initMats[0].TextureIndices1AndMeta.w = 1u;
         if (!m_MaterialHeapBuffer.Init(RHIBufferDesc::Structured(
@@ -203,7 +204,30 @@ namespace Kite::RHI {
             KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create material heap buffer!");
             return fail();
         }
-        if (!m_Pool.UpdateStructuredBuffer(m_DescriptorSet, 2u, 0u, m_MaterialHeapBuffer.GetSRV())) {
+        const uint32_t paramHeapBytes = std::max(4096u, (desc.ParamHeapBytes + 255u) & ~255u);
+        m_ParamHeapShadow.assign(paramHeapBytes, 0u);
+        m_ParamHeapCursor = 256u;
+        m_ParamHeapDirty = false;
+        m_ParamBlockRanges.clear();
+        m_ParamBlockByOffset.clear();
+        {
+            RHIBufferDesc paramDesc{};
+            paramDesc.Size = paramHeapBytes;
+            paramDesc.StructureStride = 0u;
+            paramDesc.ByteAddress = true;
+            paramDesc.Usage = RHIBufferUsage::ShaderResource;
+            paramDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+            paramDesc.DebugName = "BindlessMaterialGraphParamHeap";
+            if (!m_MaterialGraphParamHeapBuffer.Init(paramDesc, m_ParamHeapShadow.data())) {
+                KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create MaterialGraph param heap buffer!");
+                return fail();
+            }
+        }
+        std::vector<nri::Descriptor*> space9HeapSRVs = {
+            m_MaterialHeapBuffer.GetSRV(),
+            m_MaterialGraphParamHeapBuffer.GetSRV()
+        };
+        if (!m_Pool.UpdateBufferRange(m_DescriptorSet, 2u, 0u, space9HeapSRVs)) {
             return fail();
         }
 
@@ -276,6 +300,12 @@ namespace Kite::RHI {
         m_MaterialSlots.clear();
         m_MaterialFreeList.clear();
         m_MaterialHeapBuffer.Shutdown();
+        m_MaterialGraphParamHeapBuffer.Shutdown();
+        m_ParamHeapShadow.clear();
+        m_ParamHeapCursor = 256u;
+        m_ParamHeapDirty = false;
+        m_ParamBlockRanges.clear();
+        m_ParamBlockByOffset.clear();
         m_Pool.Shutdown();
         m_Layout.Shutdown();
         m_AnisoSampler.Shutdown();
@@ -570,18 +600,129 @@ namespace Kite::RHI {
         return true;
     }
 
-    bool RHIBindlessRegistry::FlushMaterialHeapLocked() {
-        if (!m_MaterialHeapDirty) return true;
-        std::vector<GPUBindlessMaterialRecord> packed(m_MaterialSlots.size());
-        for (size_t i = 0u; i < m_MaterialSlots.size(); ++i) {
-            packed[i] = m_MaterialSlots[i].Record;
+    BindlessResourceHandle RHIBindlessRegistry::AllocateMaterialGraphParamBlock(const void* data, uint32_t byteSize) {
+        if (!IsInitialized() || byteSize == 0u || (!data && byteSize > 0u)) {
+            return {};
         }
-        if (!m_MaterialHeapBuffer.UpdateData(packed.data(), packed.size() * sizeof(GPUBindlessMaterialRecord))) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        const uint32_t alignedSize = std::max(16u, (byteSize + 15u) & ~15u);
+
+        for (auto& range : m_ParamBlockRanges) {
+            if (!range.Occupied && !range.PendingRetire && range.Size >= alignedSize) {
+                range.Occupied = true;
+                ++range.Generation;
+                if (range.Generation == 0u) range.Generation = 1u;
+                std::fill(m_ParamHeapShadow.begin() + range.Offset,
+                          m_ParamHeapShadow.begin() + range.Offset + range.Size,
+                          0u);
+                std::memcpy(m_ParamHeapShadow.data() + range.Offset, data, byteSize);
+                m_ParamHeapDirty = true;
+                ++m_Diagnostics.ActiveParamBlocks;
+                return { range.Offset, range.Generation, BindlessResourceDomain::MaterialGraphParamBlock };
+            }
+        }
+
+        if (alignedSize > m_ParamHeapShadow.size() ||
+            m_ParamHeapCursor > static_cast<uint32_t>(m_ParamHeapShadow.size()) - alignedSize) {
+            ++m_Diagnostics.CapacityExhaustions;
+            return {};
+        }
+
+        const uint32_t offset = m_ParamHeapCursor;
+        m_ParamHeapCursor += alignedSize;
+        std::memcpy(m_ParamHeapShadow.data() + offset, data, byteSize);
+        const size_t rangeIdx = m_ParamBlockRanges.size();
+        m_ParamBlockRanges.push_back({ offset, alignedSize, 1u, true, false });
+        m_ParamBlockByOffset[offset] = rangeIdx;
+        m_ParamHeapDirty = true;
+        ++m_Diagnostics.ActiveParamBlocks;
+        return { offset, 1u, BindlessResourceDomain::MaterialGraphParamBlock };
+    }
+
+    bool RHIBindlessRegistry::UpdateMaterialGraphParamBlock(BindlessResourceHandle handle, const void* data, uint32_t byteSize) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::MaterialGraphParamBlock ||
+            !data || byteSize == 0u) {
             return false;
         }
-        m_MaterialHeapDirty = false;
-        ++m_Diagnostics.MaterialHeapUploads;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_ParamBlockByOffset.find(handle.Index);
+        if (it == m_ParamBlockByOffset.end()) {
+            ++m_Diagnostics.MissingHandleLookups;
+            return false;
+        }
+        ParamBlockRange& range = m_ParamBlockRanges[it->second];
+        if (!range.Occupied || range.PendingRetire || range.Generation != handle.Generation || byteSize > range.Size) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        std::fill(m_ParamHeapShadow.begin() + range.Offset,
+                  m_ParamHeapShadow.begin() + range.Offset + range.Size,
+                  0u);
+        std::memcpy(m_ParamHeapShadow.data() + range.Offset, data, byteSize);
+        m_ParamHeapDirty = true;
         return true;
+    }
+
+    bool RHIBindlessRegistry::FreeMaterialGraphParamBlock(BindlessResourceHandle handle, RHICompletionToken inFlightToken) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::MaterialGraphParamBlock) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_ParamBlockByOffset.find(handle.Index);
+        if (it == m_ParamBlockByOffset.end()) {
+            ++m_Diagnostics.MissingHandleLookups;
+            return false;
+        }
+        const size_t rangeIdx = it->second;
+        ParamBlockRange& range = m_ParamBlockRanges[rangeIdx];
+        if (!range.Occupied || range.Generation != handle.Generation || range.PendingRetire) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        if (!inFlightToken || RHIDevice::Get().IsCompleted(inFlightToken)) {
+            std::fill(m_ParamHeapShadow.begin() + range.Offset,
+                      m_ParamHeapShadow.begin() + range.Offset + range.Size,
+                      0u);
+            range.Occupied = false;
+            ++range.Generation;
+            if (range.Generation == 0u) range.Generation = 1u;
+            if (m_Diagnostics.ActiveParamBlocks > 0u) --m_Diagnostics.ActiveParamBlocks;
+            m_ParamHeapDirty = true;
+            ++m_Diagnostics.ReclaimedRetirements;
+            return true;
+        }
+        range.PendingRetire = true;
+        m_PendingRetirements.push_back({ BindlessResourceDomain::MaterialGraphParamBlock, static_cast<uint32_t>(rangeIdx), inFlightToken, {} });
+        return true;
+    }
+
+    bool RHIBindlessRegistry::FlushMaterialHeapLocked() {
+        bool ok = true;
+        if (m_MaterialHeapDirty) {
+            std::vector<GPUBindlessMaterialRecord> packed(m_MaterialSlots.size());
+            for (size_t i = 0u; i < m_MaterialSlots.size(); ++i) {
+                packed[i] = m_MaterialSlots[i].Record;
+            }
+            if (!m_MaterialHeapBuffer.UpdateData(packed.data(), packed.size() * sizeof(GPUBindlessMaterialRecord))) {
+                ok = false;
+            } else {
+                m_MaterialHeapDirty = false;
+                ++m_Diagnostics.MaterialHeapUploads;
+            }
+        }
+        if (ok && m_ParamHeapDirty && m_ParamHeapCursor > 0u) {
+            const uint32_t uploadBytes = std::min<uint32_t>(
+                static_cast<uint32_t>(m_ParamHeapShadow.size()),
+                std::max(256u, (m_ParamHeapCursor + 255u) & ~255u));
+            if (!m_MaterialGraphParamHeapBuffer.UpdateData(m_ParamHeapShadow.data(), uploadBytes)) {
+                ok = false;
+            } else {
+                m_ParamHeapDirty = false;
+                ++m_Diagnostics.ParamHeapUploads;
+            }
+        }
+        return ok;
     }
 
     bool RHIBindlessRegistry::FlushMaterialHeap() {
@@ -625,7 +766,11 @@ namespace Kite::RHI {
             return false;
         }
 
-        if (!targetPool.UpdateStructuredBuffer(targetSet, 2u, 0u, m_MaterialHeapBuffer.GetSRV())) {
+        std::vector<nri::Descriptor*> space9HeapSRVs = {
+            m_MaterialHeapBuffer.GetSRV(),
+            m_MaterialGraphParamHeapBuffer.GetSRV()
+        };
+        if (!targetPool.UpdateBufferRange(targetSet, 2u, 0u, space9HeapSRVs)) {
             return false;
         }
 
@@ -679,7 +824,8 @@ namespace Kite::RHI {
             m_PendingRetirements.pop_front();
 
             const bool tokenReady = !item.Token || device.IsCompleted(item.Token);
-            if (!tokenReady || (item.Domain != BindlessResourceDomain::MaterialRecord && poolInUse)) {
+            if (!tokenReady || (item.Domain != BindlessResourceDomain::MaterialRecord &&
+                                item.Domain != BindlessResourceDomain::MaterialGraphParamBlock && poolInUse)) {
                 m_PendingRetirements.push_back(std::move(item));
                 continue;
             }
@@ -721,6 +867,18 @@ namespace Kite::RHI {
                 if (m_Diagnostics.ActiveMaterials > 1u) --m_Diagnostics.ActiveMaterials;
                 m_MaterialFreeList.push_back(item.Index);
                 m_MaterialHeapDirty = true;
+                ++m_Diagnostics.ReclaimedRetirements;
+            } else if (item.Domain == BindlessResourceDomain::MaterialGraphParamBlock && item.Index < m_ParamBlockRanges.size()) {
+                ParamBlockRange& range = m_ParamBlockRanges[item.Index];
+                std::fill(m_ParamHeapShadow.begin() + range.Offset,
+                          m_ParamHeapShadow.begin() + range.Offset + range.Size,
+                          0u);
+                range.Occupied = false;
+                range.PendingRetire = false;
+                ++range.Generation;
+                if (range.Generation == 0u) range.Generation = 1u;
+                if (m_Diagnostics.ActiveParamBlocks > 0u) --m_Diagnostics.ActiveParamBlocks;
+                m_ParamHeapDirty = true;
                 ++m_Diagnostics.ReclaimedRetirements;
             }
         }

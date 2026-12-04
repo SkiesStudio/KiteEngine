@@ -1,7 +1,12 @@
+#include <Kite/FileSystem.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RHISceneRenderer.hpp>
@@ -274,6 +279,8 @@ namespace {
         rb.Unmap();
         return true;
     }
+
+    bool RunMultiGraphLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer);
 
     bool TestVisMaterialEvaluateAndDualLobeFallback() {
         using namespace Kite;
@@ -861,8 +868,531 @@ namespace {
                                 "Two-Stage VisibilityMeshShader must achieve PSNR >= 45.0 dB vs CPUForward");
                 }
             }
+
+            // 5. Run Multi-Graph VisResolve live parity inside the same renderer session to avoid duplicating shader/PSO startup
+            ok &= RunMultiGraphLiveGPUChecks(device, renderer);
         }
 
+        return ok;
+    }
+
+    bool RunMultiGraphLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer) {
+        using namespace Kite;
+        struct AssetDirScope {
+            std::filesystem::path Prev;
+            AssetDirScope() : Prev(FileSystem::GetAssetDirectory()) {
+                FileSystem::SetAssetDirectory(std::filesystem::path(KITE_SOURCE_DIR));
+            }
+            ~AssetDirScope() {
+                FileSystem::SetAssetDirectory(Prev);
+            }
+        } assetDirScope;
+        bool ok = true;
+        using Type = MaterialValueType;
+
+        auto makeVal = [](Type t, std::initializer_list<float> vals) {
+            MaterialValue v{};
+            v.Type = t;
+            v.Components.assign(vals.begin(), vals.end());
+            return v;
+        };
+        auto addMaster = [&](MaterialGraphDocument& doc, uint64_t id) {
+            MaterialGraphNode out{};
+            out.ID = id;
+            out.Type = "PBRMasterOutput";
+            const auto* def = MaterialNodeRegistry::Builtins().Find(out.Type);
+            for (const auto& pin : def->Signatures.front().Inputs) {
+                out.Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+            }
+            doc.Nodes.push_back(std::move(out));
+        };
+
+        // Graph A: Parameterized textured Opaque MaterialGraph (TintColor, RoughnessVal, MetallicVal, UVScale)
+        auto buildGraphA = [&]() {
+            MaterialGraphDocument doc{};
+            doc.Identity = 260501ull;
+            doc.Name = "M26GraphA";
+            doc.SurfaceType = "Opaque";
+            doc.CullMode = "Back";
+            doc.Parameters.push_back({ "TintColor", makeVal(Type::Float3, { 0.8f, 0.3f, 0.2f }) });
+            doc.Parameters.push_back({ "RoughnessVal", makeVal(Type::Float, { 0.35f }) });
+            doc.Parameters.push_back({ "MetallicVal", makeVal(Type::Float, { 0.75f }) });
+            doc.Parameters.push_back({ "UVScale", makeVal(Type::Float2, { 2.0f, 2.0f }) });
+
+            addMaster(doc, 1u);
+
+            {
+                MaterialGraphNode uv{};
+                uv.ID = 2u;
+                uv.Type = "InputUV";
+                uv.Outputs.push_back({ "uv", Type::Float2, {} });
+                doc.Nodes.push_back(std::move(uv));
+            }
+            {
+                MaterialGraphNode uvScale{};
+                uvScale.ID = 3u;
+                uvScale.Type = "ParameterRef";
+                uvScale.Attributes.push_back({ "parameter", std::string("UVScale") });
+                uvScale.Outputs.push_back({ "value", Type::Float2, {} });
+                doc.Nodes.push_back(std::move(uvScale));
+            }
+            {
+                MaterialGraphNode tiling{};
+                tiling.ID = 4u;
+                tiling.Type = "TilingAndOffset";
+                tiling.Inputs.push_back({ "uv", Type::Float2, {} });
+                tiling.Inputs.push_back({ "tiling", Type::Float2, makeVal(Type::Float2, { 1.0f, 1.0f }) });
+                tiling.Inputs.push_back({ "offset", Type::Float2, makeVal(Type::Float2, { 0.0f, 0.0f }) });
+                tiling.Outputs.push_back({ "uv", Type::Float2, {} });
+                doc.Nodes.push_back(std::move(tiling));
+            }
+            {
+                MaterialGraphNode tex{};
+                tex.ID = 5u;
+                tex.Type = "SampleTexture2D";
+                tex.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+                tex.Properties.push_back({ "colorSpace", std::string("sRGB") });
+                tex.Properties.push_back({ "sampler", std::string("LinearRepeat") });
+                tex.Properties.push_back({ "fallback", std::string("White") });
+                tex.Inputs.push_back({ "uv", Type::Float2, {} });
+                tex.Outputs.push_back({ "rgba", Type::Float4, {} });
+                tex.Outputs.push_back({ "rgb", Type::Float3, {} });
+                tex.Outputs.push_back({ "a", Type::Float, {} });
+                doc.Nodes.push_back(std::move(tex));
+            }
+            {
+                MaterialGraphNode tint{};
+                tint.ID = 6u;
+                tint.Type = "ParameterRef";
+                tint.Attributes.push_back({ "parameter", std::string("TintColor") });
+                tint.Outputs.push_back({ "value", Type::Float3, {} });
+                doc.Nodes.push_back(std::move(tint));
+            }
+            {
+                MaterialGraphNode mul{};
+                mul.ID = 7u;
+                mul.Type = "Multiply";
+                mul.Inputs.push_back({ "a", Type::Float3, {} });
+                mul.Inputs.push_back({ "b", Type::Float3, {} });
+                mul.Outputs.push_back({ "result", Type::Float3, {} });
+                doc.Nodes.push_back(std::move(mul));
+            }
+            {
+                MaterialGraphNode rough{};
+                rough.ID = 8u;
+                rough.Type = "ParameterRef";
+                rough.Attributes.push_back({ "parameter", std::string("RoughnessVal") });
+                rough.Outputs.push_back({ "value", Type::Float, {} });
+                doc.Nodes.push_back(std::move(rough));
+            }
+            {
+                MaterialGraphNode metal{};
+                metal.ID = 9u;
+                metal.Type = "ParameterRef";
+                metal.Attributes.push_back({ "parameter", std::string("MetallicVal") });
+                metal.Outputs.push_back({ "value", Type::Float, {} });
+                doc.Nodes.push_back(std::move(metal));
+            }
+
+            doc.Connections.push_back({ { 2u, "uv" }, { 4u, "uv" } });
+            doc.Connections.push_back({ { 3u, "value" }, { 4u, "tiling" } });
+            doc.Connections.push_back({ { 4u, "uv" }, { 5u, "uv" } });
+            doc.Connections.push_back({ { 5u, "rgb" }, { 7u, "a" } });
+            doc.Connections.push_back({ { 6u, "value" }, { 7u, "b" } });
+            doc.Connections.push_back({ { 7u, "result" }, { 1u, "BaseColor" } });
+            doc.Connections.push_back({ { 8u, "value" }, { 1u, "Roughness" } });
+            doc.Connections.push_back({ { 9u, "value" }, { 1u, "Metallic" } });
+            return doc;
+        };
+
+        // Graph B: Second distinct MaterialGraph layout (Fresnel + Clearcoat)
+        auto buildGraphB = [&]() {
+            MaterialGraphDocument doc{};
+            doc.Identity = 260502ull;
+            doc.Name = "M26GraphB";
+            doc.SurfaceType = "Opaque";
+            doc.CullMode = "Back";
+            doc.Parameters.push_back({ "CoreColor", makeVal(Type::Float3, { 0.25f, 0.45f, 0.85f }) });
+            doc.Parameters.push_back({ "RimColor", makeVal(Type::Float3, { 0.95f, 0.85f, 0.35f }) });
+            doc.Parameters.push_back({ "CoatStrength", makeVal(Type::Float, { 0.75f }) });
+
+            MaterialGraphNode out{};
+            out.ID = 1u;
+            out.Type = "PBRMasterOutput";
+            const auto* def = MaterialNodeRegistry::Builtins().Find(out.Type);
+            for (const auto& pin : def->Signatures[1].Inputs) {
+                if (pin.Name == "BaseColor" || pin.Name == "Metallic" || pin.Name == "Roughness" ||
+                    pin.Name == "Normal" || pin.Name == "Emission" || pin.Name == "AO" ||
+                    pin.Name == "Clearcoat" || pin.Name == "ClearcoatRoughness" ||
+                    pin.Name == "Anisotropy" || pin.Name == "AnisotropyRotation") {
+                    out.Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+                }
+            }
+            if (out.Inputs.size() < 7u) {
+                out.Inputs.clear();
+                for (const auto& sig : def->Signatures) {
+                    const bool hasCoat = std::any_of(sig.Inputs.begin(), sig.Inputs.end(), [](const auto& p) { return p.Name == "Clearcoat"; });
+                    const bool hasSheen = std::any_of(sig.Inputs.begin(), sig.Inputs.end(), [](const auto& p) { return p.Name == "SheenColor"; });
+                    if (hasCoat && !hasSheen) {
+                        for (const auto& pin : sig.Inputs) {
+                            out.Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+                        }
+                        break;
+                    }
+                }
+            }
+            doc.Nodes.push_back(std::move(out));
+
+            {
+                MaterialGraphNode fr{};
+                fr.ID = 2u;
+                fr.Type = "Fresnel";
+                fr.Inputs.push_back({ "normal", Type::Float3, makeVal(Type::Float3, { 0.0f, 0.0f, 1.0f }) });
+                fr.Inputs.push_back({ "power", Type::Float, makeVal(Type::Float, { 3.0f }) });
+                fr.Outputs.push_back({ "result", Type::Float, {} });
+                doc.Nodes.push_back(std::move(fr));
+            }
+            {
+                MaterialGraphNode c0{};
+                c0.ID = 3u;
+                c0.Type = "ParameterRef";
+                c0.Attributes.push_back({ "parameter", std::string("CoreColor") });
+                c0.Outputs.push_back({ "value", Type::Float3, {} });
+                doc.Nodes.push_back(std::move(c0));
+            }
+            {
+                MaterialGraphNode c1{};
+                c1.ID = 4u;
+                c1.Type = "ParameterRef";
+                c1.Attributes.push_back({ "parameter", std::string("RimColor") });
+                c1.Outputs.push_back({ "value", Type::Float3, {} });
+                doc.Nodes.push_back(std::move(c1));
+            }
+            {
+                MaterialGraphNode lr{};
+                lr.ID = 5u;
+                lr.Type = "Lerp";
+                lr.Inputs.push_back({ "a", Type::Float3, {} });
+                lr.Inputs.push_back({ "b", Type::Float3, {} });
+                lr.Inputs.push_back({ "alpha", Type::Float, {} });
+                lr.Outputs.push_back({ "result", Type::Float3, {} });
+                doc.Nodes.push_back(std::move(lr));
+            }
+            {
+                MaterialGraphNode coat{};
+                coat.ID = 6u;
+                coat.Type = "ParameterRef";
+                coat.Attributes.push_back({ "parameter", std::string("CoatStrength") });
+                coat.Outputs.push_back({ "value", Type::Float, {} });
+                doc.Nodes.push_back(std::move(coat));
+            }
+
+            doc.Connections.push_back({ { 3u, "value" }, { 5u, "a" } });
+            doc.Connections.push_back({ { 4u, "value" }, { 5u, "b" } });
+            doc.Connections.push_back({ { 2u, "result" }, { 5u, "alpha" } });
+            doc.Connections.push_back({ { 5u, "result" }, { 1u, "BaseColor" } });
+            doc.Connections.push_back({ { 6u, "value" }, { 1u, "Clearcoat" } });
+            return doc;
+        };
+
+        const MaterialGraphDocument graphA = buildGraphA();
+        const MaterialGraphDocument graphB = buildGraphB();
+
+        // 1. CPU LowerBindlessCompute & Eligibility Checks
+        {
+            MaterialGraphBindlessEligibility elig{};
+            MaterialHLSLSource computeSrc{};
+            MaterialGraphDiagnostic diag{};
+            ok &= Check(MaterialGraphHLSL::EvaluateBindlessComputeEligibility(graphA, elig, &diag),
+                        "GraphA must be eligible for bindless compute VisResolve");
+            ok &= Check(MaterialGraphHLSL::LowerBindlessCompute(graphA, computeSrc, &elig, &diag),
+                        "LowerBindlessCompute on GraphA must succeed");
+            ok &= Check(computeSrc.UsesBindlessCompute && computeSrc.UsesBindlessSpace9,
+                        "LowerBindlessCompute must flag UsesBindlessCompute & UsesBindlessSpace9");
+            ok &= Check(computeSrc.ComputeLayoutHash != 0ull && computeSrc.ComputeLayoutHashHex.size() == 16u,
+                        "LowerBindlessCompute must produce valid 64-bit layout hash");
+            ok &= Check(computeSrc.SurfaceFunction.find("g_MaterialGraphParamHeap") != std::string::npos,
+                        "LowerBindlessCompute must load params from g_MaterialGraphParamHeap");
+            ok &= Check(computeSrc.SurfaceFunction.find("SampleGrad(") != std::string::npos,
+                        "LowerBindlessCompute must emit analytic SampleGrad() for SampleTexture2D");
+            ok &= Check(computeSrc.Declarations.find("MaterialParameters") == std::string::npos &&
+                        computeSrc.Declarations.find("MaterialBindlessIndices") == std::string::npos,
+                        "LowerBindlessCompute must NOT emit per-draw cbuffer MaterialParameters or MaterialBindlessIndices");
+            ok &= Check(!computeSrc.ComputeParamLayout.empty() &&
+                        computeSrc.ComputeParamLayout.front().ByteOffset == 64u &&
+                        computeSrc.ComputeParamPayloadBytes >= 80u,
+                        "LowerBindlessCompute must pack scalar/vec parameters starting at byte offset 64");
+
+            // Ineligible cases: Transparent, Subsurface, Dual-Lobe
+            MaterialGraphDocument transparentDoc = graphA;
+            transparentDoc.SurfaceType = "Transparent";
+            ok &= Check(!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(transparentDoc, elig),
+                        "Transparent MaterialGraph must be ineligible for M26-B1.2 VisResolve");
+
+            const auto* masterDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+            MaterialGraphDocument sssDoc = MaterialGraph::Create("M26IneligSSS");
+            if (masterDef && masterDef->Signatures.size() > 1u) {
+                sssDoc.Nodes.front().Inputs.clear();
+                for (const auto& pin : masterDef->Signatures[1].Inputs) {
+                    sssDoc.Nodes.front().Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+                }
+            }
+            for (auto& pin : sssDoc.Nodes.front().Inputs) {
+                if (pin.Name == "SubsurfaceRadius") pin.Default = makeVal(Type::Float, { 0.5f });
+                if (pin.Name == "SubsurfaceColor") pin.Default = makeVal(Type::Float3, { 1.0f, 0.2f, 0.2f });
+            }
+            ok &= Check(!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(sssDoc, elig),
+                        "Subsurface MaterialGraph must route to ForwardOpaquePass");
+
+            MaterialGraphDocument dualDoc = MaterialGraph::Create("M26IneligDual");
+            if (masterDef && masterDef->Signatures.size() > 3u) {
+                dualDoc.Nodes.front().Inputs.clear();
+                for (const auto& pin : masterDef->Signatures[3].Inputs) {
+                    dualDoc.Nodes.front().Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+                }
+            }
+            for (auto& pin : dualDoc.Nodes.front().Inputs) {
+                if (pin.Name == "Clearcoat") pin.Default = makeVal(Type::Float, { 0.8f });
+                if (pin.Name == "SheenColor") pin.Default = makeVal(Type::Float3, { 0.9f, 0.3f, 0.2f });
+                if (pin.Name == "SheenRoughness") pin.Default = makeVal(Type::Float, { 0.4f });
+            }
+            ok &= Check(!MaterialGraphHLSL::EvaluateBindlessComputeEligibility(dualDoc, elig),
+                        "Dual-lobe (Clearcoat + Sheen) MaterialGraph must route to ForwardOpaquePass");
+        }
+
+        // 2. Live GPU Multi-Graph Parity (CPUForward vs VisibilityIndexed & VisibilityMeshShader)
+        {
+            struct CacheCleanup {
+                CustomProgramCache& Cache;
+                ~CacheCleanup() {
+                    Cache.ClearPublishedMaterialGraph("m26_graph_a.kitemat");
+                    Cache.ClearPublishedMaterialGraph("m26_graph_b.kitemat");
+                }
+            } cacheCleanup{ renderer.GetCustomProgramCache() };
+
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_a.kitemat", graphA);
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_graph_b.kitemat", graphB);
+
+            constexpr uint32_t kW = 256u;
+            constexpr uint32_t kH = 256u;
+            RHI::RHITexture col, dep;
+            auto colDesc = RHI::RHITextureDesc::RenderTarget2D(kW, kH, RHI::RHITextureFormat::RGBA8_UNORM, "M26B12ParityCol");
+            colDesc.Usage = RHI::RHITextureUsage::ColorAttachment | RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopySource;
+            if (!col.Init(colDesc) ||
+                !dep.Init(RHI::RHITextureDesc::DepthStencil2D(kW, kH, RHI::RHITextureFormat::D32_FLOAT, "M26B12ParityDep"))) {
+                return false;
+            }
+
+            auto cube = RHI::RHIMesh::CreateCube(0.9f);
+            if (!cube) return false;
+            auto cubeView = cube->CaptureView();
+
+            RenderWorld world{};
+            {
+                RenderDirectionalLight sun{};
+                sun.Direction = glm::normalize(glm::vec3(0.35f, 0.7f, 0.6f));
+                sun.Color = { 1.0f, 0.96f, 0.9f };
+                sun.Intensity = 2.5f;
+                sun.AmbientIntensity = 0.25f;
+                sun.CastsShadows = false;
+                world.DirectionalLight = sun;
+
+                RenderPointLight pt{};
+                pt.Position = { -0.8f, 0.9f, -0.5f };
+                pt.Color = { 0.4f, 0.8f, 1.0f };
+                pt.Intensity = 4.0f;
+                pt.Radius = 8.0f;
+                world.PointLights.push_back(pt);
+
+                // Cube 1: Graph A Instance 1
+                {
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 301u;
+                    inst.StableUUID = 301ull;
+                    inst.NativeMesh = cube;
+                    inst.NativeView = cubeView;
+                    inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-1.2f, 0.85f, -2.5f));
+                    inst.PrevWorldTransform = inst.WorldTransform;
+                    inst.Material.UseMaterialGraph = true;
+                    inst.Material.MaterialPath = "m26_graph_a.kitemat";
+                    inst.Material.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.85f, 0.25f, 0.15f, 0.0f } });
+                    inst.Material.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.25f, 0.0f, 0.0f, 0.0f } });
+                    inst.Material.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.85f, 0.0f, 0.0f, 0.0f } });
+                    world.Meshes.push_back(std::move(inst));
+                }
+                // Cube 2: Graph A Instance 2 (different parameter overrides)
+                {
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 302u;
+                    inst.StableUUID = 302ull;
+                    inst.NativeMesh = cube;
+                    inst.NativeView = cubeView;
+                    inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1.2f, 0.85f, -2.5f));
+                    inst.PrevWorldTransform = inst.WorldTransform;
+                    inst.Material.UseMaterialGraph = true;
+                    inst.Material.MaterialPath = "m26_graph_a.kitemat";
+                    inst.Material.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.15f, 0.75f, 0.85f, 0.0f } });
+                    inst.Material.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.65f, 0.0f, 0.0f, 0.0f } });
+                    inst.Material.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.10f, 0.0f, 0.0f, 0.0f } });
+                    world.Meshes.push_back(std::move(inst));
+                }
+                // Cube 3: Graph B (Fresnel + Clearcoat, distinct MaterialGraph layout)
+                {
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 303u;
+                    inst.StableUUID = 303ull;
+                    inst.NativeMesh = cube;
+                    inst.NativeView = cubeView;
+                    inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-1.2f, -0.85f, -2.5f));
+                    inst.PrevWorldTransform = inst.WorldTransform;
+                    inst.Material.UseMaterialGraph = true;
+                    inst.Material.MaterialPath = "m26_graph_b.kitemat";
+                    world.Meshes.push_back(std::move(inst));
+                }
+                // Cube 4: Built-in Solid PBR coexisting alongside MaterialGraphs
+                {
+                    RHI::RHIMaterialDesc md{};
+                    md.Name = "M26B12BuiltinStd";
+                    md.ShadingModel = RHI::RHIShadingModel::SolidColor;
+                    md.BaseColor = { 0.35f, 0.80f, 0.30f, 1.0f };
+                    md.Roughness = 0.40f;
+                    md.Metallic = 0.50f;
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 304u;
+                    inst.StableUUID = 304ull;
+                    inst.NativeMesh = cube;
+                    inst.NativeView = cubeView;
+                    inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1.2f, -0.85f, -2.5f));
+                    inst.PrevWorldTransform = inst.WorldTransform;
+                    inst.Material.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(md);
+                    inst.Material.AlbedoColor = md.BaseColor;
+                    inst.Material.Roughness = md.Roughness;
+                    inst.Material.Metallic = md.Metallic;
+                    inst.Material.PatternMode = 3;
+                    world.Meshes.push_back(std::move(inst));
+                }
+            }
+
+            PerspectiveCamera cam;
+            cam.SetPosition({ 0.0f, 0.0f, 2.8f });
+            cam.SetPerspective(60.0f, 1.0f, 0.1f, 100.0f);
+
+            SceneRenderSettings settings{};
+            settings.EnableClusteredLighting = true;
+            settings.EnableBindlessMaterials = true;
+            settings.EnableShadows = false;
+            settings.EnableSkybox = false;
+            settings.EnableGTAO = false;
+            settings.EnableSSR = false;
+            settings.EnableBloom = false;
+            settings.EnableTAA = false;
+            settings.EnableFXAA = false;
+            settings.EnableToneMapping = false;
+
+            auto renderAndReadColor = [&](GeometryVisibilityMode mode, std::vector<uint32_t>& outPixels) -> bool {
+                settings.GeometryRouteMode = mode;
+                for (int f = 0; f < 2; ++f) {
+                    renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, f == 0);
+                }
+                if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) {
+                    return false;
+                }
+                const auto lease = device.GetResources().AcquireNative(col.GetNative());
+                const auto state = lease
+                    ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                    : std::nullopt;
+                const RHI::RHIResourceLayout curLayout = state.has_value()
+                    ? FromNRILayout(state->layout)
+                    : RHI::RHIResourceLayout::ShaderResource;
+                return ReadbackTexturePixels(device, col, curLayout, outPixels);
+            };
+
+            std::vector<uint32_t> fwdPixels, idxPixels;
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, fwdPixels),
+                        "MaterialGraph CPUForward parity reference render must succeed");
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, idxPixels),
+                        "MaterialGraph VisibilityIndexed render must succeed");
+
+            const auto& idxStats = renderer.GetLastReceiverSurfaceStats();
+            const double psnrIdx = ComputeImagePSNR(fwdPixels, idxPixels);
+            std::cout << "[INFO] Multi-Graph VisIndexed: eligible=" << idxStats.EligibleVisDrawCount
+                      << " fwdFallback=" << idxStats.FallbackForwardDrawCount
+                      << " mgBindless=" << idxStats.MaterialGraphBindlessDrawCount
+                      << " mgFallback=" << idxStats.MaterialGraphFixedFallbackCount
+                      << " PSNR=" << psnrIdx << " dB\n";
+
+            ok &= Check(idxStats.EligibleVisDrawCount >= 4u && idxStats.FallbackForwardDrawCount == 0u,
+                        "All 3 MaterialGraphs + 1 Built-in must route into Visibility Buffer with 0 Forward fallbacks");
+            ok &= Check(idxStats.MaterialGraphBindlessDrawCount >= 3u && idxStats.MaterialGraphFixedFallbackCount == 0u,
+                        "MaterialGraphBindlessDrawCount must count all 3 VisBuffer MaterialGraph draws with 0 fallbacks");
+            ok &= Check(psnrIdx >= 45.0,
+                        "Multi-Graph VisibilityIndexed must achieve PSNR >= 45.0 dB vs CPUForward");
+
+            // Steady-frame ParamHeap upload check (zero churn after warm-up)
+            const uint64_t uploadsBefore = RHI::RHIBindlessRegistry::Get().GetDiagnostics().ParamHeapUploads;
+            settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+            renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, false);
+            renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, false);
+            device.WaitIdle();
+            const uint64_t uploadsAfter = RHI::RHIBindlessRegistry::Get().GetDiagnostics().ParamHeapUploads;
+            ok &= Check(uploadsAfter == uploadsBefore,
+                        "Steady frames with cached MaterialGraph params must incur 0 ParamHeap uploads");
+
+            if (device.GetCapabilities().IsMeshShaderSupported &&
+                device.GetCapabilities().SupportsMeshShaderInterface) {
+                std::vector<uint32_t> meshPixels;
+                ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, meshPixels),
+                            "MaterialGraph VisibilityMeshShader render must succeed");
+                const double psnrMesh = ComputeImagePSNR(fwdPixels, meshPixels);
+                std::cout << "[INFO] Multi-Graph VisMeshShader: PSNR=" << psnrMesh << " dB\n";
+                ok &= Check(psnrMesh >= 45.0,
+                            "Multi-Graph VisibilityMeshShader must achieve PSNR >= 45.0 dB vs CPUForward");
+            }
+        }
+
+        return ok;
+    }
+
+    bool TestMaterialGraphPrewarmContracts() {
+        using namespace Kite;
+        bool ok = true;
+        auto& shaderCompiler = RHI::RHIShaderCompiler::Get();
+        const bool compilerInitHere = !shaderCompiler.IsInitialized() && shaderCompiler.Init();
+        if (shaderCompiler.IsInitialized() || compilerInitHere) {
+            RHI::RHIShaderLibrary::Get().SetShaderRootDirectory(std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders");
+            MaterialGraphDocument doc = MaterialGraph::Create("M26PrewarmDoc");
+            for (const auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
+                const RHI::RHIType backend = (fmt == RHI::RHIShaderFormat::SPIRV)
+                    ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
+                std::vector<RHI::RHIShaderCompileDesc> descs;
+                MaterialGraphDiagnostic diag{};
+                ok &= Check(MaterialGraphProgram::EnumerateCompileDescs(
+                                doc, fmt, descs, &diag,
+                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                            "EnumerateCompileDescs for MaterialGraph prewarm must succeed");
+                bool sawVisEvalCompute = false;
+                std::vector<RHI::RHIShaderReflection> refls(descs.size());
+                for (size_t i = 0u; i < descs.size(); ++i) {
+                    const auto res = shaderCompiler.Compile(descs[i]);
+                    ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                "MaterialGraph prewarm blob compile must succeed");
+                    refls[i] = res.Reflection;
+                    if (descs[i].Stage == RHI::RHIShaderStage::Compute &&
+                        descs[i].SourcePath.find("VisMaterialGraphEvaluate_") != std::string::npos) {
+                        sawVisEvalCompute = true;
+                    }
+                }
+                ok &= Check(sawVisEvalCompute,
+                            "EnumerateCompileDescs must include VisMaterialGraphEvaluate_<Hash> compute shader");
+                ok &= Check(MaterialGraphProgram::ValidatePrewarmedReflections(
+                                doc, fmt, refls, &diag,
+                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                            "ValidatePrewarmedReflections must pass with VisMaterialGraphEvaluate compute reflection");
+            }
+            if (compilerInitHere) {
+                shaderCompiler.Shutdown();
+            }
+        }
         return ok;
     }
 
@@ -872,6 +1402,7 @@ int main() {
     bool ok = true;
     ok &= Check(TestTransientGBufferAliasing(), "TestTransientGBufferAliasing");
     ok &= Check(TestVisMaterialEvaluateAndDualLobeFallback(), "TestVisMaterialEvaluateAndDualLobeFallback");
+    ok &= Check(TestMaterialGraphPrewarmContracts(), "TestMaterialGraphPrewarmContracts");
 
     if (!ok) {
         std::cerr << "[FAIL] KiteM26ResolveAndMaterialsTests failed.\n";
