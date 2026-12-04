@@ -2,7 +2,9 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -62,6 +64,7 @@ struct NativeFoliageVolume {
     std::vector<FoliageSpatialCell> Cells;
     std::vector<Kite::SDK::FoliageBendStampPOD> InteractionStamps;
     FoliageVfsIndex VfsIndex{};
+    std::shared_ptr<std::atomic<bool>> VolumeAlive = std::make_shared<std::atomic<bool>>(true);
 };
 
 } // namespace KiteFoliage

@@ -1,13 +1,16 @@
 #include <Kite/PluginSDK.hpp>
 #include <Kite/Contracts/WorldPluginContracts.hpp>
+#include <KiteFoliage/FoliageCellManager.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
 #include <KiteFoliage/FoliageScatterEngine.hpp>
 #include <KiteFoliage/NativeFoliage.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -31,6 +34,8 @@ std::uint64_t g_SplineModSubId = 0ull;
 
 std::mutex g_VolumesMutex;
 std::vector<Data*> g_TrackedVolumes;
+std::atomic<std::uint32_t> g_SubmittedAsyncJobs{0u};
+std::atomic<std::uint32_t> g_CompletedAsyncJobs{0u};
 
 void SyncVolumeBatchesToGPU(Data& data) {
     if (!procGeoService || !procGeoService->UpsertInstancedBatch || g_Owner == 0ull || data.SceneId == 0ull) {
@@ -171,6 +176,9 @@ void* Create(void*, Kite::SDK::EntityRef entity, const char* payload, std::uint3
 void Destroy(void*, void* raw) {
     auto* d = static_cast<Data*>(raw);
     if (!d) return;
+    if (d->VolumeAlive) {
+        d->VolumeAlive->store(false, std::memory_order_release);
+    }
     DestroyVolumeBatches(*d);
     {
         std::lock_guard<std::mutex> lock(g_VolumesMutex);
@@ -206,6 +214,7 @@ void* Clone(void*, const void* srcRaw, Kite::SDK::EntityRef dstEntity, const Kit
     copy->SceneId = dstEntity.Scene;
     copy->EntityId = dstEntity.Entity;
     copy->Running = false;
+    copy->VolumeAlive = std::make_shared<std::atomic<bool>>(true);
     for (auto& cell : copy->Cells) {
         cell.BatchId = 0ull;
         for (auto& sp : cell.Species) sp.BatchId = 0ull;
@@ -222,11 +231,19 @@ void Start(void*, void* raw, Kite::SDK::EntityRef entity) {
     d->EntityId = entity.Entity;
     d->Running = true;
     if (!d->DataPath.empty() && assetIOService && g_Owner != 0ull && d->Cells.empty()) {
-        float cellSize = d->CellSizeMeters;
-        if (KiteFoliage::FoliageContainer::LoadFromVfsProject(
-                d->DataPath.c_str(), assetIOService, g_Owner, cellSize, d->Cells)) {
-            d->CellSizeMeters = cellSize;
-            for (auto& c : d->Cells) c.Resident = true;
+        if (d->EnableStreaming) {
+            if (KiteFoliage::FoliageContainer::ReadIndexFromVfs(
+                    d->DataPath.c_str(), assetIOService, g_Owner, d->VfsIndex) &&
+                d->VfsIndex.Valid) {
+                d->CellSizeMeters = d->VfsIndex.CellSizeMeters;
+            }
+        } else {
+            float cellSize = d->CellSizeMeters;
+            if (KiteFoliage::FoliageContainer::LoadFromVfsProject(
+                    d->DataPath.c_str(), assetIOService, g_Owner, cellSize, d->Cells)) {
+                d->CellSizeMeters = cellSize;
+                for (auto& c : d->Cells) c.Resident = true;
+            }
         }
     }
     SyncVolumeBatchesToGPU(*d);
@@ -245,6 +262,23 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
     if (!d) return;
     d->SceneId = entity.Scene;
     d->EntityId = entity.Entity;
+
+    if (d->EnableStreaming) {
+        float obsPos[3]{0.0f, 0.0f, 0.0f};
+        std::uint8_t hasObserver = 0u;
+        if (simScaleService &&
+            simScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService) &&
+            simScaleService->GetPrimaryObserverPosition &&
+            g_Owner != 0ull && d->SceneId != 0ull) {
+            simScaleService->GetPrimaryObserverPosition(
+                simScaleService->User, g_Owner, d->SceneId, obsPos, &hasObserver);
+        }
+        if (hasObserver != 0u) {
+            KiteFoliage::FoliageCellManager::UpdateStreamingResidency(
+                *d, procGeoService, assetIOService, g_Owner, obsPos[0], obsPos[2]);
+        }
+    }
+
     bool rebuiltAny = false;
     for (const auto& c : d->Cells) {
         if (c.Dirty) { rebuiltAny = true; break; }
@@ -257,7 +291,7 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
             KiteFoliage::FoliageSpatialCell nextCell{};
             if (KiteFoliage::FoliageScatterEngine::ScatterCellDirect(
                     env, d->SpeciesPalette, c.CellX, c.CellZ, d->CellSizeMeters, 1u, nextCell)) {
-                // Transfer existing batch IDs per species before replacing
+                nextCell.Resident = c.Resident;
                 for (auto& newSp : nextCell.Species) {
                     for (const auto& oldSp : c.Species) {
                         if (oldSp.SpeciesId == newSp.SpeciesId) {
@@ -355,6 +389,41 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_instance_count(const void* com
     return total;
 }
 
+KITE_PLUGIN_EXPORT bool kite_foliage_rebuild_cell_async(void* compPtr,
+                                                        std::int32_t cellX,
+                                                        std::int32_t cellZ,
+                                                        std::uint32_t seedOffset) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return false;
+    const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
+        busService, worldQueryService, g_Owner, d->SceneId);
+    const bool submitted = KiteFoliage::FoliageCellManager::RebuildCellAsync(
+        services, g_Owner, d, d->VolumeAlive, env, cellX, cellZ, seedOffset, &g_CompletedAsyncJobs);
+    if (submitted) {
+        g_SubmittedAsyncJobs.fetch_add(1u, std::memory_order_relaxed);
+    }
+    return submitted;
+}
+
+KITE_PLUGIN_EXPORT void kite_foliage_tick_streaming(void* compPtr,
+                                                    float observerX,
+                                                    float observerZ) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return;
+    KiteFoliage::FoliageCellManager::UpdateStreamingResidency(
+        *d, procGeoService, assetIOService, g_Owner, observerX, observerZ);
+    SyncVolumeBatchesToGPU(*d);
+}
+
+KITE_PLUGIN_EXPORT KiteFoliage::CellStreamingStats kite_foliage_get_streaming_stats(const void* compPtr) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    if (!d) return {};
+    const std::uint32_t submitted = g_SubmittedAsyncJobs.load(std::memory_order_relaxed);
+    const std::uint32_t completed = g_CompletedAsyncJobs.load(std::memory_order_acquire);
+    const std::uint32_t pending = (submitted > completed) ? (submitted - completed) : 0u;
+    return KiteFoliage::FoliageCellManager::ComputeStats(*d, pending);
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -429,7 +498,9 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     {
         std::lock_guard<std::mutex> lock(g_VolumesMutex);
         for (Data* d : g_TrackedVolumes) {
-            if (d) DestroyVolumeBatches(*d);
+            if (!d) continue;
+            if (d->VolumeAlive) d->VolumeAlive->store(false, std::memory_order_release);
+            DestroyVolumeBatches(*d);
         }
         g_TrackedVolumes.clear();
     }
