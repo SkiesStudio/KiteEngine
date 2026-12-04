@@ -315,4 +315,4 @@ add_test(
     COMMAND KiteM26StreamingTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteM26StreamingTests PROPERTIES LABELS "m26;nanite;streaming" TIMEOUT 240)
+set_tests_properties(KiteM26StreamingTests PROPERTIES LABELS "m26;nanite;streaming;gpu;validation" TIMEOUT 240)

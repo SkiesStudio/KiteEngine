@@ -20,6 +20,7 @@ namespace Kite::RHI {
         , m_Device(other.m_Device)
         , m_ConstantEnd(other.m_ConstantEnd), m_HostUsed(other.m_HostUsed)
         , m_CanWrapConstants(other.m_CanWrapConstants), m_HostBlocks(std::move(other.m_HostBlocks))
+        , m_InFlightFrameTokens(std::move(other.m_InFlightFrameTokens))
     {
         other.m_Streamer = nullptr;
         other.m_Device = nullptr;
@@ -36,6 +37,7 @@ namespace Kite::RHI {
             m_Device = other.m_Device;
             m_ConstantEnd = other.m_ConstantEnd; m_HostUsed = other.m_HostUsed;
             m_CanWrapConstants = other.m_CanWrapConstants; m_HostBlocks = std::move(other.m_HostBlocks);
+            m_InFlightFrameTokens = std::move(other.m_InFlightFrameTokens);
 
             other.m_Streamer = nullptr;
             other.m_Device = nullptr;
@@ -100,6 +102,7 @@ namespace Kite::RHI {
 
     void RHIStreamer::Shutdown() {
         m_HostBlocks.clear(); m_HostUsed = m_ConstantEnd = 0; m_CanWrapConstants = true;
+        m_InFlightFrameTokens.clear();
         m_CopyResources.clear();
         m_Backings.clear();
         if (m_Lease) m_Lease.Reset();
@@ -368,10 +371,65 @@ namespace Kite::RHI {
         if (streamerInterface.EndStreamerFrame) {
             streamerInterface.EndStreamerFrame(*m_Streamer);
             m_CopyResources.clear(); // Native retirement also discards unrecorded copy batches.
+            m_InFlightFrameTokens.clear();
             m_CanWrapConstants = true; m_HostBlocks.clear(); m_HostUsed = 0;
+            m_ConstantEnd = 0;
             return true;
         }
         return false;
+    }
+
+    bool RHIStreamer::CanEndFrameAsync() const {
+        if (!IsValid() || !m_Device) {
+            return false;
+        }
+        const size_t maxQueued = static_cast<size_t>((std::max)(1u, m_Desc.QueuedFrameNum));
+        if (m_InFlightFrameTokens.size() < maxQueued) {
+            return true;
+        }
+        m_Device->PollCompletedSubmissions();
+        size_t activeCount = 0;
+        for (const auto& tok : m_InFlightFrameTokens) {
+            if (tok && !m_Device->IsCompleted(tok)) {
+                ++activeCount;
+            }
+        }
+        return activeCount < maxQueued;
+    }
+
+    bool RHIStreamer::EndFrameAsync(RHICompletionToken submittedFrameToken) {
+        if (!IsValid() || !m_Device) {
+            return false;
+        }
+        m_Device->PollCompletedSubmissions();
+        while (!m_InFlightFrameTokens.empty()) {
+            const RHICompletionToken& front = m_InFlightFrameTokens.front();
+            if (!front || m_Device->IsCompleted(front)) {
+                m_InFlightFrameTokens.pop_front();
+            } else {
+                break;
+            }
+        }
+
+        const size_t maxQueued = static_cast<size_t>((std::max)(1u, m_Desc.QueuedFrameNum));
+        if (m_InFlightFrameTokens.size() >= maxQueued) {
+            return false;
+        }
+
+        const auto& streamerInterface = m_Device->GetNRIStreamer();
+        if (!streamerInterface.EndStreamerFrame) {
+            return false;
+        }
+        streamerInterface.EndStreamerFrame(*m_Streamer);
+        m_CopyResources.clear();
+        m_CanWrapConstants = true;
+        m_HostBlocks.clear();
+        m_HostUsed = 0;
+        m_ConstantEnd = 0;
+        if (submittedFrameToken) {
+            m_InFlightFrameTokens.push_back(submittedFrameToken);
+        }
+        return true;
     }
 
     bool RHIStreamer::RegisterBuffer(nri::Buffer* buffer) const {

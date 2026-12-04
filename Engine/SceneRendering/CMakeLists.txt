@@ -42,6 +42,8 @@ add_library(KiteSceneRendering OBJECT
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
     src/UnifiedGeometryArena.cpp
+    src/FixedSlotPagePool.cpp
+    src/VirtualGeometryStreamer.cpp
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
     src/GPUClusterCuller.cpp

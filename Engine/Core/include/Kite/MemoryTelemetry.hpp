@@ -27,6 +27,7 @@ namespace Kite {
 
         // LogicalBreakdown domains (non-additive breakdown views; never summed into TotalPhysicalBytes)
         UnifiedGeometryArena,
+        NaniteFixedSlotPagePool,
         RHITransientUnaliased,
         RHITransientAliased,
 
