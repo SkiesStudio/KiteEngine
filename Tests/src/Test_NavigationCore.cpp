@@ -1,4 +1,8 @@
+#include <Kite/AssetLinter.hpp>
 #include <Kite/Compression.hpp>
+#include <Kite/NavigationCooker.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
@@ -802,6 +806,146 @@ namespace {
         return ok;
     }
 
+    bool TestAssetLinterNavRulesN001ToN004() {
+        std::cout << "[Test] AssetLinterNavRulesN001ToN004...\n";
+        bool ok = true;
+
+        namespace fs = std::filesystem;
+        const fs::path tempRoot = fs::temp_directory_path() / "kite_m31_b21_linter";
+        std::error_code ec;
+        fs::remove_all(tempRoot, ec);
+        fs::create_directories(tempRoot / "Assets" / "Nav", ec);
+        fs::create_directories(tempRoot / "Assets" / "Scenes", ec);
+
+        struct Cleanup {
+            fs::path Root;
+            ~Cleanup() { std::error_code e; fs::remove_all(Root, e); }
+        } cleanup{ tempRoot };
+
+        const fs::path projPath = tempRoot / "NavLintTest.kiteproj";
+        auto proj = std::make_shared<Kite::Project>();
+        auto& projCfg = proj->GetConfig();
+        projCfg.Name = "NavLintTest";
+        projCfg.AssetDirectory = "Assets";
+        projCfg.StartScene = "Scenes/Main.kitescene";
+        projCfg.DefaultCookProfile = "Shipping";
+        projCfg.CookProfiles = {
+            Kite::ProjectCookProfileConfig{ "Shipping" }
+        };
+        ok &= Check(Kite::ProjectSerializer(proj).Serialize(projPath), "Saving test project config must succeed");
+
+        auto hasDiagCode = [](const Kite::AssetLintReport& r, std::string_view code) {
+            for (const auto& d : r.Diagnostics) {
+                if (d.Code == code) return true;
+            }
+            return false;
+        };
+
+        const fs::path scenePath = tempRoot / "Assets" / "Scenes" / "Main.kitescene";
+        const fs::path navPath = tempRoot / "Assets" / "Nav" / "Main.kitenav";
+
+        // Build scene with Volume, floor collider, unconfigured Agent (ID 9), and off-mesh NavLink
+        {
+            Kite::Scene s;
+            Kite::Entity v = s.CreateEntity("NavVol");
+            v.AddComponent<Kite::TransformComponent>();
+            auto& vol = v.AddComponent<Kite::NavMeshVolumeComponent>();
+            vol.HalfExtents = glm::vec3{ 16.0f, 6.0f, 16.0f };
+            vol.BakedAssetPath = "Nav/Main.kitenav";
+
+            Kite::Entity f = s.CreateEntity("Floor");
+            f.AddComponent<Kite::TransformComponent>();
+            f.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+            auto& col = f.AddComponent<Kite::CollisionShape3D>();
+            col.ShapeType = Kite::CollisionShapeType::Plane;
+            col.HalfExtent = glm::vec3{ 10.0f, 0.1f, 10.0f };
+
+            Kite::Entity badAgent = s.CreateEntity("BadAgent");
+            badAgent.AddComponent<Kite::TransformComponent>();
+            badAgent.AddComponent<Kite::NavAgentComponent>().AgentTypeId = 9u;
+
+            Kite::Entity link = s.CreateEntity("FloatingLink");
+            link.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 0.0f, 0.0f });
+            auto& lnk = link.AddComponent<Kite::NavLinkComponent>();
+            lnk.StartOffset = glm::vec3{ 0.0f, 0.0f, 0.0f };
+            lnk.EndOffset = glm::vec3{ 50.0f, 0.0f, 0.0f }; // Far off the 10x10 floor
+            lnk.Radius = 0.5f;
+
+            ok &= Check(Kite::SceneSerializer(&s).Serialize(scenePath), "Serializing lint scene must succeed");
+        }
+
+        // Case 1: Missing .kitenav in Shipping -> N001 + unconfigured agent -> N004
+        Kite::AssetLintOptions lintOpts;
+        lintOpts.ProfileName = "Shipping";
+        lintOpts.ValidateTextures = false;
+        lintOpts.GraphOptions.ValidateScriptSymbols = false;
+        {
+            const Kite::AssetLintReport rep = Kite::AssetLinter::LintProject(projPath, lintOpts);
+            ok &= Check(hasDiagCode(rep, "N001"), "Missing .kitenav in Shipping must emit N001");
+            ok &= Check(hasDiagCode(rep, "N004"), "Unconfigured AgentTypeId must emit N004");
+        }
+
+        // Case 2: Valid cook -> N001 and N002 must clear, while out-of-bounds link triggers N003
+        Kite::ExtractedSceneNavigation extNav;
+        ok &= Check(Kite::NavigationGeometryAdapter::ExtractFromSceneFile(scenePath, extNav) && extNav.Volumes.size() == 1u,
+                    "ExtractFromSceneFile must extract volume for cook");
+        if (extNav.Volumes.size() == 1u) {
+            const Kite::NavMeshCookResult cooked = Kite::NavigationCooker::CookVolumeToKTDC(extNav.Volumes[0]);
+            ok &= Check(cooked.Succeeded, "NavigationCooker::CookVolumeToKTDC must succeed");
+            ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(
+                            navPath, cooked.CookedBytes.data(), cooked.CookedBytes.size()),
+                        "Writing cooked .kitenav must succeed");
+
+            const Kite::AssetLintReport repClean = Kite::AssetLinter::LintProject(projPath, lintOpts);
+            ok &= Check(!hasDiagCode(repClean, "N001"), "Freshly cooked .kitenav must have zero N001");
+            ok &= Check(!hasDiagCode(repClean, "N002"), "Freshly cooked .kitenav must have zero N002");
+            ok &= Check(hasDiagCode(repClean, "N003"), "Out-of-bounds NavLink must emit N003");
+
+            // Case 3: Split-hash ExternalProvider immunity vs scene staleness
+            // Bake with external provider hash set while preserving SceneGeometryHash & ConfigAndLinksHash -> zero N002!
+            NavMeshAssetData assetWithExt;
+            std::string dErr;
+            ok &= Check(NavMeshSerializer::DeserializeFromKTDC(cooked.CookedBytes, assetWithExt, &dErr),
+                        "Deserializing cooked KTDC for split-hash test must succeed");
+            assetWithExt.Meta.Flags |= kNavMetaFlag_HasExternalProviders;
+            assetWithExt.Meta.ExternalProviderHash = 0xCAFEBABE12345678ull;
+            std::vector<uint8_t> extBytes;
+            ok &= Check(NavMeshSerializer::SerializeToKTDC(assetWithExt, extBytes, &dErr),
+                        "Reserializing KTDC with ExternalProviderHash must succeed");
+            ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(navPath, extBytes.data(), extBytes.size()),
+                        "Overwriting .kitenav with ExternalProviderHash must succeed");
+
+            const Kite::AssetLintReport repExtOnly = Kite::AssetLinter::LintProject(projPath, lintOpts);
+            ok &= Check(!hasDiagCode(repExtOnly, "N002"),
+                        "ExternalProviderHash difference alone must NOT trigger false N002");
+
+            // Corrupt SceneGeometryHash -> MUST trigger N002
+            assetWithExt.Meta.SceneGeometryHash ^= 0x1234ull;
+            std::vector<uint8_t> staleBytes;
+            ok &= Check(NavMeshSerializer::SerializeToKTDC(assetWithExt, staleBytes, &dErr),
+                        "Serializing stale SceneGeometryHash KTDC must succeed");
+            ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(navPath, staleBytes.data(), staleBytes.size()),
+                        "Writing stale KTDC must succeed");
+
+            const Kite::AssetLintReport repStale = Kite::AssetLinter::LintProject(projPath, lintOpts);
+            ok &= Check(hasDiagCode(repStale, "N002"), "Stale SceneGeometryHash must emit N002");
+
+            // Case 4: Scene with kite.terrain/Terrain and HasExternalProviders==0 -> MUST trigger N001
+            std::string scText = Kite::FileSystem::ReadTextFile(scenePath);
+            scText += "    kite.terrain/Terrain:\n      Elevation: 0\n";
+            ok &= Check(Kite::FileSystem::WriteIdentifiedTextFile(scenePath, scText),
+                        "Appending kite.terrain/Terrain section to test scene must succeed");
+            ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(
+                            navPath, cooked.CookedBytes.data(), cooked.CookedBytes.size()),
+                        "Restoring .kitenav without HasExternalProviders flag must succeed");
+            const Kite::AssetLintReport repTerrain = Kite::AssetLinter::LintProject(projPath, lintOpts);
+            ok &= Check(hasDiagCode(repTerrain, "N001"),
+                        "Terrain scene with HasExternalProviders==0 must emit N001");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -815,6 +959,7 @@ int main() {
     ok &= TestDynamicObstacleCarvingAndRebuildBudget();
     ok &= TestMultiVolumePriorityAndCrowdSteering();
     ok &= TestDualWalkableAdaptersLiveVsCookerParity();
+    ok &= TestAssetLinterNavRulesN001ToN004();
 
     Kite::MemoryTelemetryRegistry::Get().Shutdown();
 
