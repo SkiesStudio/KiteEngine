@@ -15,21 +15,6 @@ struct SplineCarveSettings {
     float HeightOffset = 0.0f;
 };
 
-struct CarveHeightDelta {
-    std::uint32_t X = 0u;
-    std::uint32_t Z = 0u;
-    float OldHeight = 0.0f;
-    float NewHeight = 0.0f;
-};
-
-struct CarveSplatDelta {
-    std::uint32_t ChunkIdx = 0u;
-    std::uint32_t PX = 0u;
-    std::uint32_t PY = 0u;
-    std::array<std::uint8_t, 8> OldWeights{};
-    std::array<std::uint8_t, 8> NewWeights{};
-};
-
 struct SplineCarveUndoSnapshot {
     std::uint64_t SceneId = 0u;
     std::uint64_t EntityId = 0u;
@@ -44,18 +29,30 @@ struct SplineCarveUndoSnapshot {
         std::numeric_limits<float>::lowest(),
         std::numeric_limits<float>::lowest()
     };
-    std::vector<CarveHeightDelta> HeightDeltas;
-    std::vector<CarveSplatDelta> SplatDeltas;
+
+    bool HadBeforeLayer = false;
+    TerrainEditLayer BeforeLayer{};
+    bool HasAfterLayer = false;
+    TerrainEditLayer AfterLayer{};
+    std::vector<std::uint32_t> AffectedChunks;
 
     bool IsEmpty() const noexcept {
-        return HeightDeltas.empty() && SplatDeltas.empty();
+        return AffectedChunks.empty() && !HasAfterLayer;
     }
 
     std::uint32_t EstimatedBytes() const noexcept {
-        return static_cast<std::uint32_t>(
-            128u +
-            HeightDeltas.size() * sizeof(CarveHeightDelta) +
-            SplatDeltas.size() * sizeof(CarveSplatDelta));
+        std::size_t total = 256u + AffectedChunks.size() * sizeof(std::uint32_t);
+        auto addLayerBytes = [&](const TerrainEditLayer& l) {
+            for (const auto& [_, tile] : l.HeightTiles) {
+                total += tile.Values.size() * sizeof(float) + tile.Masks.size();
+            }
+            for (const auto& [_, stile] : l.SplatTiles) {
+                total += stile.TargetWeights8.size() + stile.Mask.size();
+            }
+        };
+        if (HadBeforeLayer) addLayerBytes(BeforeLayer);
+        if (HasAfterLayer) addLayerBytes(AfterLayer);
+        return static_cast<std::uint32_t>(std::min<std::size_t>(total, std::numeric_limits<std::uint32_t>::max()));
     }
 
     bool Apply(NativeTerrain& terrain, bool redo) const noexcept;
@@ -63,7 +60,7 @@ struct SplineCarveUndoSnapshot {
 
 struct TerrainSplineCarver {
     // Queries "kite.spline.curve/v1" via PluginBusServiceId = 10 ONLY.
-    // Returns false cleanly when kite.spline is disabled or the spline is missing.
+    // Writes non-destructively into a SplineCarve layer keyed by LinkedSplineUUID.
     static bool CarveSplineIntoTerrain(const Kite::SDK::RuntimeServices* services,
                                        const Kite::SDK::PluginBusService* bus,
                                        std::uint64_t owner,
@@ -71,6 +68,17 @@ struct TerrainSplineCarver {
                                        std::uint64_t splineEntityId,
                                        const SplineCarveSettings& settings,
                                        SplineCarveUndoSnapshot& outSnapshot);
+
+    // Recomputes any existing SplineCarve layer linked to splineEntityId when the spline
+    // is edited, moved, or deleted, restoring underlying BaseHeights cleanly.
+    static bool RefreshLinkedSplineLayer(const Kite::SDK::RuntimeServices* services,
+                                         const Kite::SDK::PluginBusService* bus,
+                                         std::uint64_t owner,
+                                         NativeTerrain& terrain,
+                                         std::uint64_t splineEntityId,
+                                         float outLocalMin3[3],
+                                         float outLocalMax3[3],
+                                         std::uint32_t& outModMask);
 };
 
 } // namespace KiteTerrain

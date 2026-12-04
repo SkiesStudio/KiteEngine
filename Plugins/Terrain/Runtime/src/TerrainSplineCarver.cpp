@@ -3,33 +3,12 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
 #include <vector>
 
 namespace KiteTerrain {
 
 namespace {
-
-void MarkVertexAndSharedChunksDirty(NativeTerrain& data, std::uint32_t vx, std::uint32_t vz, std::uint32_t mask) noexcept {
-    const std::uint32_t cxCount = data.ChunksX();
-    const std::uint32_t czCount = data.ChunksZ();
-    if (cxCount == 0u || czCount == 0u) return;
-    const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
-    const std::uint32_t combined = (mask & 0x7u) | ((mask & 0x7u) << 3u);
-    for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
-        const std::uint32_t startZ = cz * step;
-        const std::uint32_t endZ = std::min(startZ + step, data.Depth - 1u);
-        if (vz < startZ || vz > endZ) continue;
-        for (std::uint32_t cx = 0u; cx < cxCount; ++cx) {
-            const std::uint32_t startX = cx * step;
-            const std::uint32_t endX = std::min(startX + step, data.Width - 1u);
-            if (vx < startX || vx > endX) continue;
-            const std::uint32_t idx = cz * cxCount + cx;
-            if (idx < data.Chunks.size()) {
-                data.Chunks[idx].DirtyFlags |= combined;
-            }
-        }
-    }
-}
 
 void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* out) noexcept {
     const float v[]{point[0] * t.Scale[0], point[1] * t.Scale[1], point[2] * t.Scale[2]};
@@ -44,15 +23,15 @@ void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* ou
     out[2] = t.Position[2] + v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
 }
 
-void ExpandBounds3(SplineCarveUndoSnapshot& s,
+void ExpandBounds3(float min3[3], float max3[3],
                    float minX, float minY, float minZ,
                    float maxX, float maxY, float maxZ) noexcept {
-    s.BoundsMin[0] = std::min(s.BoundsMin[0], minX);
-    s.BoundsMin[1] = std::min(s.BoundsMin[1], minY);
-    s.BoundsMin[2] = std::min(s.BoundsMin[2], minZ);
-    s.BoundsMax[0] = std::max(s.BoundsMax[0], maxX);
-    s.BoundsMax[1] = std::max(s.BoundsMax[1], maxY);
-    s.BoundsMax[2] = std::max(s.BoundsMax[2], maxZ);
+    min3[0] = std::min(min3[0], minX);
+    min3[1] = std::min(min3[1], minY);
+    min3[2] = std::min(min3[2], minZ);
+    max3[0] = std::max(max3[0], maxX);
+    max3[1] = std::max(max3[1], maxY);
+    max3[2] = std::max(max3[2], maxZ);
 }
 
 std::array<std::uint8_t, 8> QuantizeRoadBlendSum255(const std::array<float, 8>& weights, std::uint32_t activeLayers) noexcept {
@@ -97,75 +76,25 @@ std::array<std::uint8_t, 8> QuantizeRoadBlendSum255(const std::array<float, 8>& 
     return out;
 }
 
-} // namespace
+bool PopulateSplineLayerTiles(const Kite::SDK::RuntimeServices* services,
+                              const Kite::SDK::Contracts::SplineCurveInterfaceV1* splineApi,
+                              std::uint64_t owner,
+                              NativeTerrain& terrain,
+                              std::uint64_t targetSpline,
+                              TerrainEditLayer& layer,
+                              float outLocalMin3[3],
+                              float outLocalMax3[3],
+                              std::uint32_t& outModMask) {
+    outModMask = 0u;
+    outLocalMin3[0] = outLocalMin3[1] = outLocalMin3[2] = std::numeric_limits<float>::max();
+    outLocalMax3[0] = outLocalMax3[1] = outLocalMax3[2] = std::numeric_limits<float>::lowest();
 
-bool SplineCarveUndoSnapshot::Apply(NativeTerrain& terrain, bool redo) const noexcept {
-    if (IsEmpty() || !terrain.Valid()) return false;
-    terrain.EnsureRuntimeStorage(false);
-
-    for (const auto& h : HeightDeltas) {
-        if (h.X < terrain.Width && h.Z < terrain.Depth) {
-            terrain.Heights[static_cast<std::size_t>(h.Z) * terrain.Width + h.X] =
-                redo ? h.NewHeight : h.OldHeight;
-            MarkVertexAndSharedChunksDirty(terrain, h.X, h.Z, 0x1u);
-        }
-    }
-    const std::uint32_t res = terrain.SplatResolutionPerChunk;
-    const std::size_t sliceBytes = static_cast<std::size_t>(res) * res * 4u;
-    for (const auto& sp : SplatDeltas) {
-        if (sp.ChunkIdx < terrain.Chunks.size() && sp.PX < res && sp.PY < res) {
-            auto& c = terrain.Chunks[sp.ChunkIdx];
-            if (c.Splat0RGBA.size() == sliceBytes && c.Splat1RGBA.size() == sliceBytes) {
-                const auto& w = redo ? sp.NewWeights : sp.OldWeights;
-                const std::size_t off = (static_cast<std::size_t>(sp.PY) * res + sp.PX) * 4u;
-                std::memcpy(c.Splat0RGBA.data() + off, w.data(), 4u);
-                std::memcpy(c.Splat1RGBA.data() + off, w.data() + 4u, 4u);
-                c.DirtyFlags |= (0x4u | (0x4u << 3u));
-                terrain.SplatsDirty = true;
-            }
-        }
-    }
-    return true;
-}
-
-bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeServices* services,
-                                                 const Kite::SDK::PluginBusService* bus,
-                                                 std::uint64_t owner,
-                                                 NativeTerrain& terrain,
-                                                 std::uint64_t splineEntityId,
-                                                 const SplineCarveSettings& settings,
-                                                 SplineCarveUndoSnapshot& outSnapshot) {
-    outSnapshot = {};
-    outSnapshot.SceneId = terrain.SceneId;
-    outSnapshot.EntityId = terrain.EntityId;
-    if (!services || !bus || !bus->QueryPluginInterface || owner == 0u ||
-        terrain.SceneId == 0u || !terrain.Valid()) {
-        return false;
-    }
-
-    const auto* splineApi = static_cast<const Kite::SDK::Contracts::SplineCurveInterfaceV1*>(
-        bus->QueryPluginInterface(
-            bus->User,
-            owner,
-            Kite::SDK::Contracts::kSplineCurveInterfaceV1,
-            sizeof(Kite::SDK::Contracts::SplineCurveInterfaceV1)));
-    if (!splineApi || !splineApi->GetTotalLength || !splineApi->SampleAtDistance) {
-        return false; // Degrades cleanly when kite.spline is disabled
-    }
-
-    std::uint64_t targetSpline = splineEntityId;
-    if (targetSpline == 0u && splineApi->ListSceneSplines) {
-        std::uint64_t ids[1]{0u};
-        if (splineApi->ListSceneSplines(splineApi->User, terrain.SceneId, ids, 1u) > 0u) {
-            targetSpline = ids[0];
-        }
-    }
-    if (targetSpline == 0u) {
-        return false;
-    }
+    layer.HeightTiles.clear();
+    layer.SplatTiles.clear();
 
     float totalLength = 0.0f;
-    if (!splineApi->GetTotalLength(splineApi->User, terrain.SceneId, targetSpline, &totalLength) ||
+    if (!splineApi || !splineApi->GetTotalLength || !splineApi->SampleAtDistance ||
+        !splineApi->GetTotalLength(splineApi->User, terrain.SceneId, targetSpline, &totalLength) ||
         totalLength <= 1e-4f) {
         return false;
     }
@@ -199,11 +128,9 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
             curveMaxZ = std::max(curveMaxZ, s.Position[2]);
         }
     }
-    if (samples.empty()) {
-        return false;
-    }
+    if (samples.empty()) return false;
 
-    const float embank = std::max(0.0f, settings.EmbankmentWidth);
+    const float embank = std::max(0.0f, layer.CarveEmbankmentWidth);
     const float reach = maxHalfWidth + embank;
     curveMinX -= reach;
     curveMaxX += reach;
@@ -211,7 +138,7 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
     curveMaxZ += reach;
 
     Kite::SDK::Transform xf{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
-    if (services->GetTransform && terrain.EntityId != 0u) {
+    if (services && services->GetTransform && terrain.EntityId != 0u) {
         (void)services->GetTransform(services->User, owner, {terrain.SceneId, terrain.EntityId}, &xf);
     }
     const float invScaleY = (std::abs(xf.Scale[1]) > 1e-6f) ? (1.0f / xf.Scale[1]) : 1.0f;
@@ -248,16 +175,19 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
         }
     };
 
-    terrain.EnsureRuntimeStorage(false);
-    bool modified = false;
+    bool anyWritten = false;
+    const auto& baseHeights = (terrain.LayerStack.Initialized &&
+                               terrain.LayerStack.BaseHeights.size() == terrain.Heights.size())
+        ? terrain.LayerStack.BaseHeights
+        : terrain.Heights;
 
     for (std::uint32_t z = 0u; z < terrain.Depth; ++z) {
         const float lz = static_cast<float>(z) * terrain.Spacing;
         for (std::uint32_t x = 0u; x < terrain.Width; ++x) {
             const float lx = static_cast<float>(x) * terrain.Spacing;
             const std::size_t idx = static_cast<std::size_t>(z) * terrain.Width + x;
-            const float oldLocalH = terrain.Heights[idx];
-            const float localPt[3]{lx, terrain.Elevation + oldLocalH, lz};
+            const float baseH = baseHeights[idx];
+            const float localPt[3]{lx, terrain.Elevation + baseH, lz};
             float worldPt[3]{};
             TransformPoint(xf, localPt, worldPt);
 
@@ -282,34 +212,37 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
                 const float t = std::clamp((distXZ - halfRoad) / embank, 0.0f, 1.0f);
                 blend = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
             }
+            const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(blend * 255.0f), 0ll, 255ll));
+            if (maskU8 == 0u) continue;
 
             const float bankOffset = std::clamp(signedLat, -halfRoad, halfRoad) * bestSample->Right[1];
-            const float targetWorldY = bestSample->Position[1] + settings.HeightOffset + bankOffset;
-            const float blendedWorldY = worldPt[1] + (targetWorldY - worldPt[1]) * blend;
-            const float newLocalH = (blendedWorldY - xf.Position[1]) * invScaleY - terrain.Elevation;
+            const float targetWorldY = bestSample->Position[1] + layer.CarveHeightOffset + bankOffset;
+            const float targetLocalH = (targetWorldY - xf.Position[1]) * invScaleY - terrain.Elevation;
 
-            if (std::abs(newLocalH - oldLocalH) > 1e-5f) {
-                terrain.Heights[idx] = newLocalH;
-                MarkVertexAndSharedChunksDirty(terrain, x, z, 0x1u);
-                outSnapshot.HeightDeltas.push_back(CarveHeightDelta{x, z, oldLocalH, newLocalH});
-                outSnapshot.ModificationMask |= 0x1u;
-                ExpandBounds3(outSnapshot,
-                              lx - terrain.Spacing, terrain.Elevation + std::min(oldLocalH, newLocalH), lz - terrain.Spacing,
-                              lx + terrain.Spacing, terrain.Elevation + std::max(oldLocalH, newLocalH), lz + terrain.Spacing);
-                modified = true;
+            if (terrain.LayerStack.WriteHeightDelta(terrain, layer.LayerId, x, z, targetLocalH, maskU8)) {
+                outModMask |= 0x3u;
+                ExpandBounds3(outLocalMin3, outLocalMax3,
+                              lx - terrain.Spacing, terrain.Elevation + std::min(baseH, targetLocalH), lz - terrain.Spacing,
+                              lx + terrain.Spacing, terrain.Elevation + std::max(baseH, targetLocalH), lz + terrain.Spacing);
+                anyWritten = true;
             }
         }
     }
 
-    if (settings.RoadLayerIndex >= 0 &&
-        static_cast<std::uint32_t>(settings.RoadLayerIndex) < terrain.Layers.size()) {
+    if (layer.CarveRoadLayerIndex >= 0 &&
+        static_cast<std::uint32_t>(layer.CarveRoadLayerIndex) < terrain.Layers.size()) {
+        terrain.LayerStack.EnsureBaseSplatsCaptured(terrain);
         const std::uint32_t activeLayers = static_cast<std::uint32_t>(
             std::min<std::size_t>(terrain.Layers.size(), 8u));
-        const std::uint32_t roadLayer = static_cast<std::uint32_t>(settings.RoadLayerIndex);
+        const std::uint32_t roadLayer = static_cast<std::uint32_t>(layer.CarveRoadLayerIndex);
         const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
         const std::uint32_t cxCount = terrain.ChunksX();
         const std::uint32_t czCount = terrain.ChunksZ();
         const std::uint32_t res = terrain.SplatResolutionPerChunk;
+
+        std::array<float, 8> fw{};
+        fw[roadLayer] = 1.0f;
+        const auto roadWeights = QuantizeRoadBlendSum255(fw, activeLayers);
 
         for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
             const float cMinZ = static_cast<float>(cz * step) * terrain.Spacing;
@@ -320,7 +253,6 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
                 const std::uint32_t endX = std::min((cx + 1u) * step, terrain.Width - 1u);
                 const float spanX = static_cast<float>(std::max(1u, endX - cx * step)) * terrain.Spacing;
                 const std::uint32_t chunkIdx = cz * cxCount + cx;
-                auto& chunk = terrain.Chunks[chunkIdx];
 
                 for (std::uint32_t py = 0u; py < res; ++py) {
                     const float lz = cMinZ + (static_cast<float>(py) / static_cast<float>(std::max(1u, res - 1u))) * spanZ;
@@ -350,48 +282,17 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
                             const float t = std::clamp((distXZ - halfRoad) / paintFalloff, 0.0f, 1.0f);
                             alpha = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
                         }
+                        const std::uint8_t maskU8 =
+                            static_cast<std::uint8_t>(std::clamp(std::llround(alpha * 255.0f), 0ll, 255ll));
+                        if (maskU8 == 0u) continue;
 
-                        const std::size_t off = (static_cast<std::size_t>(py) * res + px) * 4u;
-                        std::array<std::uint8_t, 8> oldW{};
-                        std::memcpy(oldW.data(), chunk.Splat0RGBA.data() + off, 4u);
-                        std::memcpy(oldW.data() + 4u, chunk.Splat1RGBA.data() + off, 4u);
-
-                        std::array<float, 8> fw{};
-                        for (std::uint32_t l = 0u; l < activeLayers; ++l) {
-                            fw[l] = static_cast<float>(oldW[l]) / 255.0f;
-                        }
-                        fw[roadLayer] = std::max(fw[roadLayer], alpha);
-                        const float rem = std::max(0.0f, 1.0f - fw[roadLayer]);
-                        float otherSum = 0.0f;
-                        for (std::uint32_t l = 0u; l < activeLayers; ++l) {
-                            if (l != roadLayer) otherSum += fw[l];
-                        }
-                        if (otherSum > 1e-6f) {
-                            const float s = rem / otherSum;
-                            for (std::uint32_t l = 0u; l < activeLayers; ++l) {
-                                if (l != roadLayer) fw[l] *= s;
-                            }
-                        }
-
-                        const auto nextW = QuantizeRoadBlendSum255(fw, activeLayers);
-                        if (std::memcmp(oldW.data(), nextW.data(), 8u) != 0) {
-                            std::memcpy(chunk.Splat0RGBA.data() + off, nextW.data(), 4u);
-                            std::memcpy(chunk.Splat1RGBA.data() + off, nextW.data() + 4u, 4u);
-                            chunk.DirtyFlags |= (0x4u | (0x4u << 3u));
-                            terrain.SplatsDirty = true;
-
-                            CarveSplatDelta sd{};
-                            sd.ChunkIdx = chunkIdx;
-                            sd.PX = px;
-                            sd.PY = py;
-                            sd.OldWeights = oldW;
-                            sd.NewWeights = nextW;
-                            outSnapshot.SplatDeltas.push_back(sd);
-                            outSnapshot.ModificationMask |= 0x4u;
-                            ExpandBounds3(outSnapshot,
+                        if (terrain.LayerStack.WriteSplatDelta(
+                                terrain, layer.LayerId, chunkIdx, px, py, roadWeights.data(), maskU8)) {
+                            outModMask |= 0x4u;
+                            ExpandBounds3(outLocalMin3, outLocalMax3,
                                           lx - terrain.Spacing, terrain.Elevation - 1.0f, lz - terrain.Spacing,
                                           lx + terrain.Spacing, terrain.Elevation + 1.0f, lz + terrain.Spacing);
-                            modified = true;
+                            anyWritten = true;
                         }
                     }
                 }
@@ -399,10 +300,193 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
         }
     }
 
-    if (outSnapshot.ModificationMask & 0x1u) {
-        outSnapshot.ModificationMask |= 0x2u; // ensure downstream physics/nav refreshes cover height edits
+    return anyWritten;
+}
+
+} // namespace
+
+bool SplineCarveUndoSnapshot::Apply(NativeTerrain& terrain, bool redo) const noexcept {
+    if (IsEmpty() || !terrain.Valid()) return false;
+    terrain.EnsureRuntimeStorage(false);
+    terrain.LayerStack.EnsureBaseCaptured(terrain);
+
+    if (redo) {
+        if (HasAfterLayer) {
+            if (auto* existing = terrain.LayerStack.FindLayer(AfterLayer.LayerId)) {
+                *existing = AfterLayer;
+            } else {
+                terrain.LayerStack.EditLayers.push_back(AfterLayer);
+                terrain.LayerStack.NextLayerId = std::max(terrain.LayerStack.NextLayerId, AfterLayer.LayerId + 1u);
+            }
+        }
+    } else {
+        const std::uint32_t targetId = HasAfterLayer ? AfterLayer.LayerId : BeforeLayer.LayerId;
+        if (HadBeforeLayer) {
+            if (auto* existing = terrain.LayerStack.FindLayer(targetId)) {
+                *existing = BeforeLayer;
+            } else {
+                terrain.LayerStack.EditLayers.push_back(BeforeLayer);
+            }
+        } else if (targetId != 0u) {
+            (void)terrain.LayerStack.RemoveLayer(targetId);
+        }
     }
-    return modified && !outSnapshot.IsEmpty();
+
+    terrain.LayerStack.RecompositeChunks(terrain, AffectedChunks);
+    return true;
+}
+
+bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeServices* services,
+                                                 const Kite::SDK::PluginBusService* bus,
+                                                 std::uint64_t owner,
+                                                 NativeTerrain& terrain,
+                                                 std::uint64_t splineEntityId,
+                                                 const SplineCarveSettings& settings,
+                                                 SplineCarveUndoSnapshot& outSnapshot) {
+    outSnapshot = {};
+    outSnapshot.SceneId = terrain.SceneId;
+    outSnapshot.EntityId = terrain.EntityId;
+    if (!services || !bus || !bus->QueryPluginInterface || owner == 0u ||
+        terrain.SceneId == 0u || !terrain.Valid()) {
+        return false;
+    }
+
+    const auto* splineApi = static_cast<const Kite::SDK::Contracts::SplineCurveInterfaceV1*>(
+        bus->QueryPluginInterface(
+            bus->User,
+            owner,
+            Kite::SDK::Contracts::kSplineCurveInterfaceV1,
+            sizeof(Kite::SDK::Contracts::SplineCurveInterfaceV1)));
+    if (!splineApi || !splineApi->GetTotalLength || !splineApi->SampleAtDistance) {
+        return false;
+    }
+
+    std::uint64_t targetSpline = splineEntityId;
+    if (targetSpline == 0u && splineApi->ListSceneSplines) {
+        std::uint64_t ids[1]{0u};
+        if (splineApi->ListSceneSplines(splineApi->User, terrain.SceneId, ids, 1u) > 0u) {
+            targetSpline = ids[0];
+        }
+    }
+    if (targetSpline == 0u) return false;
+
+    terrain.EnsureRuntimeStorage(false);
+    terrain.LayerStack.EnsureBaseCaptured(terrain);
+
+    TerrainEditLayer* layer = terrain.LayerStack.FindLayerBySpline(targetSpline);
+    std::vector<std::uint32_t> oldAffected;
+    const bool createdNew = (layer == nullptr);
+    if (layer) {
+        if (layer->IsLocked()) return false;
+        outSnapshot.HadBeforeLayer = true;
+        outSnapshot.BeforeLayer = *layer;
+        oldAffected = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    } else {
+        const std::string layerName = "SplineCarve_" + std::to_string(targetSpline);
+        const std::uint32_t id = terrain.LayerStack.CreateLayer(
+            layerName.c_str(),
+            TerrainEditLayerKind::SplineCarve,
+            TerrainLayerBlendMode::Alpha,
+            1.0f,
+            targetSpline);
+        layer = terrain.LayerStack.FindLayer(id);
+    }
+    if (!layer) return false;
+
+    layer->CarveEmbankmentWidth = settings.EmbankmentWidth;
+    layer->CarveRoadLayerIndex = settings.RoadLayerIndex;
+    layer->CarveHeightOffset = settings.HeightOffset;
+
+    if (!PopulateSplineLayerTiles(services, splineApi, owner, terrain, targetSpline, *layer,
+                                  outSnapshot.BoundsMin, outSnapshot.BoundsMax, outSnapshot.ModificationMask)) {
+        if (createdNew) {
+            (void)terrain.LayerStack.RemoveLayer(layer->LayerId);
+        } else if (outSnapshot.HadBeforeLayer) {
+            *layer = outSnapshot.BeforeLayer;
+        }
+        return false;
+    }
+
+    std::vector<std::uint32_t> newAffected = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    std::unordered_set<std::uint32_t> unionSet(oldAffected.begin(), oldAffected.end());
+    unionSet.insert(newAffected.begin(), newAffected.end());
+    outSnapshot.AffectedChunks.assign(unionSet.begin(), unionSet.end());
+    std::sort(outSnapshot.AffectedChunks.begin(), outSnapshot.AffectedChunks.end());
+
+    outSnapshot.HasAfterLayer = true;
+    outSnapshot.AfterLayer = *layer;
+
+    terrain.LayerStack.RecompositeChunks(terrain, outSnapshot.AffectedChunks);
+    return !outSnapshot.IsEmpty();
+}
+
+bool TerrainSplineCarver::RefreshLinkedSplineLayer(const Kite::SDK::RuntimeServices* services,
+                                                   const Kite::SDK::PluginBusService* bus,
+                                                   std::uint64_t owner,
+                                                   NativeTerrain& terrain,
+                                                   std::uint64_t splineEntityId,
+                                                   float outLocalMin3[3],
+                                                   float outLocalMax3[3],
+                                                   std::uint32_t& outModMask) {
+    outModMask = 0u;
+    if (splineEntityId == 0u || !terrain.Valid()) return false;
+
+    TerrainEditLayer* layer = terrain.LayerStack.FindLayerBySpline(splineEntityId);
+    if (!layer || layer->IsLocked()) return false;
+
+    const std::vector<std::uint32_t> oldChunks = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    const std::uint32_t layerId = layer->LayerId;
+
+    const Kite::SDK::Contracts::SplineCurveInterfaceV1* splineApi = nullptr;
+    if (bus && bus->QueryPluginInterface && owner != 0u) {
+        splineApi = static_cast<const Kite::SDK::Contracts::SplineCurveInterfaceV1*>(
+            bus->QueryPluginInterface(
+                bus->User,
+                owner,
+                Kite::SDK::Contracts::kSplineCurveInterfaceV1,
+                sizeof(Kite::SDK::Contracts::SplineCurveInterfaceV1)));
+    }
+
+    float len = 0.0f;
+    const bool splineAlive = splineApi && splineApi->GetTotalLength &&
+        splineApi->GetTotalLength(splineApi->User, terrain.SceneId, splineEntityId, &len) && len > 1e-4f;
+
+    if (!splineAlive) {
+        // Spline was removed: delete its carve layer and recomposite affected chunks back to base terrain.
+        (void)terrain.LayerStack.RemoveLayer(layerId);
+        if (!oldChunks.empty()) {
+            terrain.LayerStack.RecompositeChunks(terrain, oldChunks);
+        } else {
+            terrain.LayerStack.RecompositeAll(terrain);
+        }
+        outLocalMin3[0] = 0.0f;
+        outLocalMin3[1] = terrain.Elevation + terrain.MinHeight;
+        outLocalMin3[2] = 0.0f;
+        outLocalMax3[0] = static_cast<float>(terrain.Width > 0u ? terrain.Width - 1u : 0u) * terrain.Spacing;
+        outLocalMax3[1] = terrain.Elevation + terrain.MaxHeight;
+        outLocalMax3[2] = static_cast<float>(terrain.Depth > 0u ? terrain.Depth - 1u : 0u) * terrain.Spacing;
+        outModMask = 0x7u;
+        return true;
+    }
+
+    if (!PopulateSplineLayerTiles(services, splineApi, owner, terrain, splineEntityId, *layer,
+                                  outLocalMin3, outLocalMax3, outModMask)) {
+        // Spline collapsed or moved outside terrain: clear tiles and restore old chunks.
+        layer->HeightTiles.clear();
+        layer->SplatTiles.clear();
+        terrain.LayerStack.RecompositeChunks(terrain, oldChunks);
+        outModMask = 0x7u;
+        return true;
+    }
+
+    std::vector<std::uint32_t> newChunks = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    std::unordered_set<std::uint32_t> unionSet(oldChunks.begin(), oldChunks.end());
+    unionSet.insert(newChunks.begin(), newChunks.end());
+    std::vector<std::uint32_t> unionChunks(unionSet.begin(), unionSet.end());
+    std::sort(unionChunks.begin(), unionChunks.end());
+    terrain.LayerStack.RecompositeChunks(terrain, unionChunks);
+    outModMask |= 0x3u;
+    return true;
 }
 
 } // namespace KiteTerrain

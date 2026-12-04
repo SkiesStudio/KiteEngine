@@ -573,7 +573,15 @@ void* Create(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_
 
 void Destroy(void*, void* value) {
     auto* data = static_cast<Data*>(value);
+    std::uint64_t removedScene = 0u;
+    std::uint64_t removedEntity = 0u;
+    float boundsMin[3]{0.0f, 0.0f, 0.0f};
+    float boundsMax[3]{0.0f, 0.0f, 0.0f};
     if (data) {
+        removedScene = data->SceneId;
+        removedEntity = data->EntityId;
+        std::memcpy(boundsMin, data->CachedBoundsMin.data(), sizeof(boundsMin));
+        std::memcpy(boundsMax, data->CachedBoundsMax.data(), sizeof(boundsMax));
         DestroySplineRuntimeHandles(*data);
         if (data->SceneId != 0u && data->EntityId != 0u) {
             const auto it = g_SceneSplines.find({data->SceneId, data->EntityId});
@@ -583,6 +591,22 @@ void Destroy(void*, void* value) {
         }
     }
     delete data;
+    if (removedScene != 0u && removedEntity != 0u && busService && busService->PublishPluginEvent && owner != 0u) {
+        Kite::SDK::Contracts::SplineModifiedEventV1 ev{};
+        ev.StructSize = sizeof(ev);
+        ev.Version = Kite::SDK::Version;
+        ev.SceneId = removedScene;
+        ev.EntityId = removedEntity;
+        std::memcpy(ev.BoundsMin, boundsMin, sizeof(ev.BoundsMin));
+        std::memcpy(ev.BoundsMax, boundsMax, sizeof(ev.BoundsMax));
+        busService->PublishPluginEvent(
+            busService->User,
+            owner,
+            removedScene,
+            Kite::SDK::Contracts::kSplineModifiedEventTopic,
+            &ev,
+            sizeof(ev));
+    }
 }
 
 bool Serialize(void*, const void* value, Kite::SDK::TextSink sink, void* user) {

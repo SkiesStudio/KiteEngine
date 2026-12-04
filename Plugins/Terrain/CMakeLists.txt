@@ -16,6 +16,7 @@ if(COMMAND kite_add_plugin_module)
         Editor/src/TerrainPluginEditor.cpp
         Editor/src/TerrainBrushes.cpp
         Editor/src/TerrainAutoSplat.cpp
+        Editor/src/TerrainLayerPanel.cpp
     )
     if(TARGET TerrainEditor)
         target_include_directories(TerrainEditor PRIVATE

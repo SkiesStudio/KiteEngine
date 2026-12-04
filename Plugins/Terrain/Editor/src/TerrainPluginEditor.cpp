@@ -1,6 +1,7 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrainEditor/TerrainAutoSplat.hpp>
 #include <KiteTerrainEditor/TerrainBrushes.hpp>
+#include <KiteTerrainEditor/TerrainLayerPanel.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -308,6 +309,7 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
     if (editor->Button && editor->Button(editor->User, "Save KTDC Terrain")) {
         (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
     }
+    KiteTerrainEditor::TerrainLayerPanel::Draw(editor, viewportTools, g_EditorOwner, entity, value);
 }
 
 } // namespace

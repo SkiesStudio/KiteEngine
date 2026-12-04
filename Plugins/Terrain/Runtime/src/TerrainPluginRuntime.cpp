@@ -26,6 +26,7 @@ const Kite::SDK::AssetIOService* assetIOService=nullptr;
 const Kite::SDK::WorldQueryService* worldQueryService=nullptr;
 const Kite::SDK::PluginBusService* busService=nullptr;
 std::uint64_t owner=0;
+std::uint64_t splineModifiedSubId=0u;
 constexpr std::uint64_t kTerrainWalkableProviderId = 1u;
 constexpr std::uint64_t kTerrainWorldQueryProviderId = 1u;
 struct TrackedTerrain {
@@ -512,6 +513,47 @@ void NotifyTerrainModified(const Data& data,
         busService->PublishPluginEvent(
             busService->User, owner, data.SceneId, Kite::SDK::Contracts::kTerrainModifiedEventTopic,
             &evt, sizeof(evt));
+    }
+}
+
+void NotifyTerrainModified(const Data& data,
+                           const float localMin3[3],
+                           const float localMax3[3],
+                           std::uint32_t modMask);
+
+void OnSplineModifiedEvent(void*,
+                           std::uint64_t sceneId,
+                           const char*,
+                           const void* payload,
+                           std::uint32_t payloadSize) {
+    if (!payload || payloadSize < sizeof(Kite::SDK::Contracts::SplineModifiedEventV1) || sceneId == 0u) {
+        return;
+    }
+    Kite::SDK::Contracts::SplineModifiedEventV1 ev{};
+    std::memcpy(&ev, payload, sizeof(ev));
+    if (ev.EntityId == 0u || ev.SceneId != sceneId) return;
+
+    std::vector<Data*> matchingTerrains;
+    {
+        std::lock_guard<std::mutex> lock(instancesMutex);
+        for (const auto& entry : trackedInstances) {
+            if (entry.Entity.Scene == sceneId && entry.Instance && entry.Instance->Valid()) {
+                matchingTerrains.push_back(entry.Instance);
+            }
+        }
+    }
+    for (Data* terrain : matchingTerrains) {
+        float localMin[3]{0.0f, 0.0f, 0.0f};
+        float localMax[3]{0.0f, 0.0f, 0.0f};
+        std::uint32_t modMask = 0u;
+        if (KiteTerrain::TerrainSplineCarver::RefreshLinkedSplineLayer(
+                services, busService, owner, *terrain, ev.EntityId, localMin, localMax, modMask)) {
+            KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *terrain, false);
+            if (terrain->Running) {
+                KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *terrain, false);
+            }
+            NotifyTerrainModified(*terrain, localMin, localMax, modMask);
+        }
     }
 }
 
@@ -1093,10 +1135,19 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                 busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1,
                 &g_TerrainSurfaceInterface, sizeof(g_TerrainSurfaceInterface));
         }
+        if(busService && busService->SubscribePluginEvent) {
+            (void)busService->SubscribePluginEvent(
+                busService->User, owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
+                &OnSplineModifiedEvent, nullptr, &splineModifiedSubId);
+        }
         return true;
     } catch(...) { return false; }
 }
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if(busService && busService->UnsubscribePluginEvent && splineModifiedSubId!=0u && owner!=0u) {
+        busService->UnsubscribePluginEvent(busService->User, owner, splineModifiedSubId);
+        splineModifiedSubId = 0u;
+    }
     if(busService && busService->UnregisterPluginInterface && owner!=0u) {
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1);
     }
