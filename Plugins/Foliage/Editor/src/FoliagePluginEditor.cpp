@@ -20,6 +20,7 @@ namespace {
 const Kite::SDK::EditorServices* editor = nullptr;
 const Kite::SDK::RuntimeServices* runtime = nullptr;
 const Kite::SDK::EditorViewportToolService* viewportTools = nullptr;
+const Kite::SDK::PluginBusService* busService = nullptr;
 std::uint64_t g_EditorOwner = 0ull;
 
 struct FoliageEditorState {
@@ -96,6 +97,14 @@ void DrawInspector(void*, Kite::SDK::EntityRef entity, void* component) {
             PushFoliageDeltaUndo(entity.Scene, entity.Entity, "Foliage Brush Stroke", std::move(delta));
         }
     }
+    if (editor->Button && editor->Button(editor->User, "Re-bake Impostor")) {
+        if (busService && busService->PublishPluginEvent && g_EditorOwner != 0ull) {
+            const char* spId = !data->SpeciesPalette.empty() ? data->SpeciesPalette.front().SpeciesId.c_str() : "Default";
+            busService->PublishPluginEvent(
+                busService->User, g_EditorOwner, entity.Scene, "foliage.editor.rebake_impostor",
+                spId, static_cast<std::uint32_t>(std::char_traits<char>::length(spId) + 1u));
+        }
+    }
     if (editor->Text) {
         char buf[256]{};
         std::snprintf(buf, sizeof(buf), "Cells: %zu | LastUndoBytes: %zu | DataPath: %s",
@@ -155,6 +164,16 @@ KITE_PLUGIN_EXPORT bool kite_foliage_editor_apply_last_undo(void* compPtr, bool 
     return ok;
 }
 
+KITE_PLUGIN_EXPORT bool kite_foliage_editor_request_impostor_rebake(std::uint64_t sceneId,
+                                                                   const char* speciesId) noexcept {
+    if (!busService || !busService->PublishPluginEvent || g_EditorOwner == 0ull) return false;
+    const char* name = (speciesId && speciesId[0] != '\0') ? speciesId : "Default";
+    return busService->PublishPluginEvent(
+               busService->User, g_EditorOwner, sceneId, "foliage.editor.rebake_impostor",
+               name, static_cast<std::uint32_t>(std::char_traits<char>::length(name) + 1u)) ==
+           Kite::SDK::PluginBusStatus::Ok;
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -178,6 +197,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         viewportTools = static_cast<const Kite::SDK::EditorViewportToolService*>(
             host->get_service(host->user_data, Kite::SDK::EditorViewportToolServiceId,
                               sizeof(Kite::SDK::EditorViewportToolService)));
+        busService = static_cast<const Kite::SDK::PluginBusService*>(
+            host->get_service(host->user_data, Kite::SDK::PluginBusServiceId,
+                              sizeof(Kite::SDK::PluginBusService)));
         return true;
     } catch (...) {
         return false;
@@ -185,6 +207,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    busService = nullptr;
     viewportTools = nullptr;
     runtime = nullptr;
     editor = nullptr;
