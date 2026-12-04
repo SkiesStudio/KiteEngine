@@ -882,6 +882,35 @@ namespace Kite {
                                 CookTargetKind::Mesh, splineReq);
                         }
                     }
+                } else if (sectionName == "KitePlugin_6b6974652e73706c696e652f5761746572526962626f6e") {
+                    const AssetEdgeRequirement waterReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    std::string payloadText;
+                    if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText)) {
+                        std::istringstream win(payloadText);
+                        win.imbue(std::locale::classic());
+                        std::string tag, tokMat;
+                        uint64_t u64Skip = 0u;
+                        float fSkip = 0.0f;
+                        if ((win >> tag) && tag == "waterribbon-native-v1" &&
+                            (win >> u64Skip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> tokMat)) {
+                            std::string matPath;
+                            if (TerrainCooker::DecodeHexToken(tokMat, matPath) && !matPath.empty()) {
+                                EmitReferenceEdge(
+                                    sourceUUID, sourcePath, sourceDirRel,
+                                    nodePrefix + ".MaterialPath", matPath,
+                                    CookTargetKind::Material, waterReq);
+                            }
+                        }
+                    }
                 }
             }
 

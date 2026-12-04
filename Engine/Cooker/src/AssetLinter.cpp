@@ -1931,15 +1931,32 @@ namespace Kite {
                                     std::string kErr;
                                     ktdcValid = !ktdcBytes.empty() && TerrainCooker::ParseKtdcTerrain(ktdcBytes, ktdc, &kErr);
                                     if (!ktdcValid) {
-                                        outDiagnostics.push_back(CookGraphDiagnostic{
-                                            CookGraphDiagnosticSeverity::Error,
-                                            "T001",
-                                            sceneFile.RelativePath,
-                                            entLabel + ".DataPath",
-                                            parsed.DataPath,
-                                            "Corrupt .kiteterrain KTDC container '" + parsed.DataPath + "': " + kErr,
-                                            prov
-                                        });
+                                        bool containerHeaderOk = false;
+                                        if (!ktdcBytes.empty()) {
+                                            (void)TerrainCooker::InspectKtdcContainerValidity(ktdcBytes, containerHeaderOk, nullptr);
+                                        }
+                                        if (containerHeaderOk) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "W001",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DataPath",
+                                                parsed.DataPath,
+                                                "KTDC TERR container '" + parsed.DataPath +
+                                                    "' has corrupt chunk directory or compressed chunk payload: " + kErr,
+                                                prov
+                                            });
+                                        } else {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "T001",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DataPath",
+                                                parsed.DataPath,
+                                                "Corrupt .kiteterrain KTDC container '" + parsed.DataPath + "': " + kErr,
+                                                prov
+                                            });
+                                        }
                                     }
                                 }
                             }
@@ -2095,6 +2112,74 @@ namespace Kite {
                                         }
                                     }
                                 }
+
+                                // W003: Distant HLOD staleness check (embedded HLOD section vs sidecar/cache .kitehlod)
+                                const SHA256Digest expectedHlodKey = TerrainCooker::ComputeTerrainHlodProductKey(
+                                    ktdcUuid, NormalizeLookupKey(parsed.DataPath), ktdc.LayrAndHeightHash, profileHash);
+                                if (ktdc.HasHlodSection && ktdc.EmbeddedHlodSourceHash != ktdc.LayrAndHeightHash) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning,
+                                        "W003",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".DistantHLOD",
+                                        parsed.DataPath,
+                                        "Embedded 4x4 Distant HLOD hash is stale relative to KTDC TERR LAYR+CHKH stack '" + parsed.DataPath + "'",
+                                        prov
+                                    });
+                                } else {
+                                    std::error_code hEc;
+                                    std::filesystem::path sidecarHlod = ktdcDisk;
+                                    sidecarHlod.replace_extension(".kitehlod");
+                                    std::filesystem::path appHlod = ktdcDisk;
+                                    appHlod += ".kitehlod";
+                                    std::filesystem::path foundSidecarHlod;
+                                    if (std::filesystem::is_regular_file(sidecarHlod, hEc)) foundSidecarHlod = sidecarHlod;
+                                    else if (std::filesystem::is_regular_file(appHlod, hEc)) foundSidecarHlod = appHlod;
+
+                                    if (!foundSidecarHlod.empty()) {
+                                        const auto hlodBytes = FileSystem::ReadBinaryFile(foundSidecarHlod);
+                                        SectionedBinaryReader hlodReader;
+                                        std::span<const uint8_t> secHlod;
+                                        bool sidecarFresh = !hlodBytes.empty() &&
+                                            hlodReader.Parse(hlodBytes, "HLOD") &&
+                                            hlodReader.ReadSection("HLOD", 1u, secHlod) == SectionedBinaryReader::SectionReadStatus::Ok &&
+                                            secHlod.size() >= 48u;
+                                        if (sidecarFresh) {
+                                            SHA256Digest sidecarHash{};
+                                            std::memcpy(sidecarHash.Bytes.data(), secHlod.data() + 8u, 32u);
+                                            sidecarFresh = (sidecarHash == ktdc.LayrAndHeightHash);
+                                        }
+                                        if (!sidecarFresh) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Warning,
+                                                "W003",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DistantHLOD",
+                                                PathToUtf8(foundSidecarHlod.filename()),
+                                                "Sidecar .kitehlod distant HLOD is stale relative to '" + parsed.DataPath + "'",
+                                                prov
+                                            });
+                                        }
+                                    } else if (isShippingProfile && !ktdc.HasHlodSection) {
+                                        const std::filesystem::path cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(snapshot.ProjectPath);
+                                        if (std::filesystem::is_directory(cacheRoot, hEc)) {
+                                            DerivedCacheStore cache(cacheRoot);
+                                            std::vector<uint8_t> cachedHlod;
+                                            bool wasCorrupt = false;
+                                            if (!cache.TryGet(expectedHlodKey, "HLOD", cachedHlod, &wasCorrupt)) {
+                                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                                    CookGraphDiagnosticSeverity::Warning,
+                                                    "W003",
+                                                    sceneFile.RelativePath,
+                                                    entLabel + ".DistantHLOD",
+                                                    parsed.DataPath,
+                                                    "Pre-cooked Distant HLOD cache entry is missing or stale relative to '" + parsed.DataPath + "'",
+                                                    prov
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else if (sec.SectionName == kSplinePluginPassiveSection) {
                             std::string payloadText;
@@ -2143,6 +2228,58 @@ namespace Kite {
                                     "Spline references invalid SurfaceTag sentinel ID (0xFFFFFFFF)",
                                     prov
                                 });
+                            }
+                        } else if (sec.SectionName == "KitePlugin_6b6974652e73706c696e652f5761746572526962626f6e") {
+                            std::string payloadText;
+                            std::string matPath;
+                            bool parsedOk = false;
+                            if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText)) {
+                                std::istringstream win(payloadText);
+                                win.imbue(std::locale::classic());
+                                std::string tag, tokMat;
+                                uint64_t u64Skip = 0u;
+                                float fSkip = 0.0f;
+                                if ((win >> tag) && tag == "waterribbon-native-v1" &&
+                                    (win >> u64Skip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> tokMat) &&
+                                    TerrainCooker::DecodeHexToken(tokMat, matPath)) {
+                                    parsedOk = true;
+                                }
+                            }
+                            if (parsedOk && !matPath.empty() && !IsVirtualPhysicsRef(matPath)) {
+                                const std::filesystem::path matDisk = resolveSnapshotOrAssetDisk(matPath, sceneFile.AbsolutePath);
+                                std::string w002Reason;
+                                if (matDisk.empty()) {
+                                    w002Reason = "WaterRibbon material graph '" + matPath + "' not found in project assets";
+                                } else {
+                                    const std::string matText = FileSystem::ReadTextFile(matDisk);
+                                    MaterialGraphDocument gDoc{};
+                                    MaterialGraphDiagnostic mgDiag{};
+                                    if (!MaterialGraph::Parse(matText, gDoc, &mgDiag)) {
+                                        w002Reason = "WaterRibbon material graph '" + matPath + "' failed parse: " + mgDiag.Message;
+                                    } else {
+                                        MaterialGraphBindlessEligibility elig{};
+                                        MaterialHLSLSource hlsl{};
+                                        if (!MaterialGraphHLSL::EvaluateBindlessEligibility(gDoc, elig, &mgDiag) || !elig.Eligible) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' exceeds descriptor/bindless limits: " +
+                                                         (!mgDiag.Message.empty() ? mgDiag.Message : elig.Reason);
+                                        } else if (!MaterialGraphHLSL::Lower(gDoc, hlsl, &mgDiag)) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' failed HLSL lowering: " + mgDiag.Message;
+                                        } else if (hlsl.SurfaceFunction.find("KiteSampleEngineWind") == std::string::npos) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' must reference WaterRibbonSurface/SceneWind (KiteSampleEngineWind)";
+                                        }
+                                    }
+                                }
+                                if (!w002Reason.empty()) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "W002",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".MaterialPath",
+                                        matPath,
+                                        w002Reason,
+                                        prov
+                                    });
+                                }
                             }
                         }
                     }

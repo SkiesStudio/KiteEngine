@@ -94,8 +94,12 @@ bool TerrainStreamPager::InitializeFromVfs(const char* virtualPath,
     }
 
     m_RawHlodBytes.clear();
+    m_HlodSet.Clear();
     if (idx.HlodSize64 > 0ull) {
-        (void)TerrainContainer::ReadHlodSectionFromVfs(virtualPath, idx, assetIO, owner, m_RawHlodBytes);
+        if (TerrainContainer::ReadHlodSectionFromVfs(virtualPath, idx, assetIO, owner, m_RawHlodBytes) &&
+            !m_RawHlodBytes.empty()) {
+            (void)m_HlodSet.DeserializeSection(m_RawHlodBytes.data(), m_RawHlodBytes.size());
+        }
     }
 
     terrain.Width = idx.Width;
@@ -149,6 +153,8 @@ bool TerrainStreamPager::InitializeInMemory(NativeTerrain& terrain,
     m_Index = {};
     m_VfsPath.clear();
     m_RawHlodBytes.clear();
+    m_HlodSet.Clear();
+    (void)m_HlodSet.BuildFromTerrain(terrain, {});
     m_VfsBacked = false;
     m_ChunkWorldSize = static_cast<float>(terrain.ChunkSize - 1u) * terrain.Spacing;
     Configure(config);
@@ -472,6 +478,21 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
     }
 
     ReportMemoryTelemetry(simScale, owner);
+    SyncHlodVisibility(procGeo, owner, terrain);
+}
+
+void TerrainStreamPager::SyncHlodVisibility(const Kite::SDK::ProceduralGeometryService* procGeo,
+                                            std::uint64_t owner,
+                                            const NativeTerrain& terrain) {
+    if (!m_Initialized || !m_Config.Enabled) {
+        m_Stats.ResidentHlodCount = 0u;
+        return;
+    }
+    const std::uint32_t cxCount = terrain.ChunksX();
+    const std::uint32_t czCount = terrain.ChunksZ();
+    std::uint32_t visibleHlod = 0u;
+    m_HlodSet.SyncVisibility(procGeo, owner, terrain, cxCount, czCount, BuildResidentMask(), visibleHlod);
+    m_Stats.ResidentHlodCount = visibleHlod;
 }
 
 void TerrainStreamPager::Shutdown(const Kite::SDK::ProceduralGeometryService* procGeo,
@@ -489,6 +510,7 @@ void TerrainStreamPager::Shutdown(const Kite::SDK::ProceduralGeometryService* pr
             EvictChunk(ci, procGeo, owner, terrain, onChunkEvicted);
         }
     }
+    m_HlodSet.DestroyHandles(procGeo, owner, terrain.SceneId);
     m_Stats.PendingLoadCount = 0u;
     m_Stats.ResidentHlodCount = 0u;
     m_Stats.CurrentRamBytes = 0ull;

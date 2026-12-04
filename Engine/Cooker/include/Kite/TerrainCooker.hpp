@@ -75,6 +75,20 @@ namespace Kite {
         std::vector<float> Heights;
         std::vector<uint8_t> HoleQuads;
         std::vector<ParsedTerrainChunkSplat> Chunks;
+        bool HasLayrSection = false;
+        bool HasHlodSection = false;
+        SHA256Digest LayrAndHeightHash{};
+        SHA256Digest EmbeddedHlodSourceHash{};
+    };
+
+    struct TerrainHlodCookResult {
+        bool Success = false;
+        std::string DerivedPath;
+        SHA256Digest ProductKey{};
+        SHA256Digest SourceLayrHash{};
+        std::vector<uint8_t> CookedBytes;
+        uint32_t SuperChunkCount = 0;
+        std::string ErrorMessage;
     };
 
     struct TerrainPhysicsCookResult {
@@ -104,6 +118,10 @@ namespace Kite {
                                      ParsedTerrainKtdc& out,
                                      std::string* outError = nullptr);
 
+        static bool InspectKtdcContainerValidity(std::span<const uint8_t> bytes,
+                                                 bool& outHeaderValid,
+                                                 std::string* outError = nullptr);
+
         static void BuildWalkableTriangles(const ParsedTerrainKtdc& terrain,
                                            std::vector<glm::vec3>& outVertices,
                                            std::vector<uint32_t>& outIndices,
@@ -118,6 +136,15 @@ namespace Kite {
         static bool CookTerrainPhysicsBinary(const ParsedTerrainKtdc& terrain,
                                              const SHA256Digest& productKey,
                                              TerrainPhysicsCookResult& outResult);
+
+        static SHA256Digest ComputeTerrainHlodProductKey(uint64_t canonicalAssetUUID,
+                                                         const std::string& normalizedDataPath,
+                                                         const SHA256Digest& layrAndHeightHash,
+                                                         const SHA256Digest& cookProfileHash);
+
+        static bool CookTerrainHlodBinary(const ParsedTerrainKtdc& terrain,
+                                          const SHA256Digest& productKey,
+                                          TerrainHlodCookResult& outResult);
     };
 
 } // namespace Kite

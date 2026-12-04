@@ -1280,6 +1280,45 @@ namespace Kite {
                                 result.PhysicsShapesCooked++;
                             }
                             cookManifest.AddPhysicsShape(std::move(physEntry));
+
+                            // M34-C1.2: Pre-cook 4x4 distant terrain HLOD into DerivedCacheStore & pack
+                            const auto rawTerrainBytes = FileSystem::ReadBinaryFile(fileDisk);
+                            ParsedTerrainKtdc hlodParsed{};
+                            std::string hlodParseErr;
+                            if (!rawTerrainBytes.empty() && TerrainCooker::ParseKtdcTerrain(rawTerrainBytes, hlodParsed, &hlodParseErr)) {
+                                const SHA256Digest hlodKey = TerrainCooker::ComputeTerrainHlodProductKey(
+                                    terrUuid, normFile, hlodParsed.LayrAndHeightHash, profileHash);
+                                const std::string hlodDerivedPath = "derived/hlod/terrain_" + hlodKey.ToHex().substr(0, 16) + ".kitehlod";
+                                std::vector<uint8_t> ktdcHlod;
+                                std::string hlodCacheErr;
+                                auto produceTerrainHlod = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                    TerrainHlodCookResult hlodRes{};
+                                    if (!TerrainCooker::CookTerrainHlodBinary(hlodParsed, hlodKey, hlodRes)) {
+                                        outErr = hlodRes.ErrorMessage;
+                                        return false;
+                                    }
+                                    outBytes = std::move(hlodRes.CookedBytes);
+                                    return true;
+                                };
+                                bool hlodOk = false;
+                                if (derivedCache) {
+                                    bool fromCache = false;
+                                    hlodOk = derivedCache->GetOrBuild(hlodKey, "HLOD", produceTerrainHlod, ktdcHlod, &fromCache, &hlodCacheErr);
+                                    if (hlodOk) {
+                                        if (fromCache) ++result.DerivedCacheHits;
+                                        else ++result.DerivedCacheMisses;
+                                    }
+                                } else {
+                                    hlodOk = produceTerrainHlod(ktdcHlod, hlodCacheErr);
+                                }
+                                if (hlodOk && !ktdcHlod.empty() && emittedDerivedPhysPaths.insert(hlodDerivedPath).second) {
+                                    if (!writer.AddData(hlodDerivedPath, ktdcHlod.data(), ktdcHlod.size(),
+                                                        UUID(terrUuid), static_cast<uint16_t>(AssetType::Mesh))) {
+                                        throw std::runtime_error("Failed to append cooked terrain HLOD: " + hlodDerivedPath);
+                                    }
+                                    result.TotalAssetsCooked++;
+                                }
+                            }
                         } else if (fExt == ".kitescene") {
                             const std::string sceneText = FileSystem::ReadTextFile(fileDisk);
                             SceneData sceneDocData;

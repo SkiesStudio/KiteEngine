@@ -1,4 +1,5 @@
 #include <KiteTerrain/TerrainContainer.hpp>
+#include <KiteTerrain/TerrainHLOD.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -950,6 +951,47 @@ bool TerrainContainer::SaveToVfsProject(const char* projectRelativePath,
     }
     std::vector<std::uint8_t> bytes;
     if (!SerializeToBytes(terrain, assetIO, owner, bytes, optionalHlodSection) || bytes.empty()) return false;
+    return assetIO->WriteProjectBinary(assetIO->User, owner, projectRelativePath, bytes.data(), bytes.size()) ==
+           Kite::SDK::AssetIOStatus::Ok;
+}
+
+bool TerrainContainer::SerializeToBytesWithHlod(const NativeTerrain& terrain,
+                                                 const Kite::SDK::AssetIOService* assetIO,
+                                                 std::uint64_t owner,
+                                                 std::vector<std::uint8_t>& outBytes) {
+    outBytes.clear();
+    std::vector<std::uint8_t> baseBytes;
+    if (!SerializeToBytes(terrain, assetIO, owner, baseBytes, nullptr)) return false;
+
+    const TerrKTDCSectionEntry* entries = nullptr;
+    std::uint32_t count = 0u;
+    if (!ValidateKTDCSections(baseBytes.data(), baseBytes.size(), entries, count)) return false;
+    const auto* secChkh = FindEntry(entries, count, "CHKH");
+    const auto* secLayr = FindEntry(entries, count, "LAYR");
+    if (!secChkh) return false;
+
+    const auto hash = TerrainHlodSet::ComputeSha256Concat(
+        baseBytes.data() + secChkh->Offset64,
+        static_cast<std::size_t>(secChkh->Size64),
+        secLayr ? (baseBytes.data() + secLayr->Offset64) : nullptr,
+        secLayr ? static_cast<std::size_t>(secLayr->Size64) : 0u);
+
+    TerrainHlodSet hlod;
+    if (!hlod.BuildFromTerrain(terrain, hash)) return false;
+    std::vector<std::uint8_t> hlodBytes;
+    if (!hlod.SerializeSection(hlodBytes) || hlodBytes.empty()) return false;
+    return SerializeToBytes(terrain, assetIO, owner, outBytes, &hlodBytes);
+}
+
+bool TerrainContainer::SaveToVfsProjectWithHlod(const char* projectRelativePath,
+                                                 const NativeTerrain& terrain,
+                                                 const Kite::SDK::AssetIOService* assetIO,
+                                                 std::uint64_t owner) {
+    if (!projectRelativePath || projectRelativePath[0] == '\0' || !assetIO || !assetIO->WriteProjectBinary || owner == 0u) {
+        return false;
+    }
+    std::vector<std::uint8_t> bytes;
+    if (!SerializeToBytesWithHlod(terrain, assetIO, owner, bytes) || bytes.empty()) return false;
     return assetIO->WriteProjectBinary(assetIO->User, owner, projectRelativePath, bytes.data(), bytes.size()) ==
            Kite::SDK::AssetIOStatus::Ok;
 }

@@ -2,6 +2,7 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
+#include <KiteTerrain/TerrainHLOD.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
 #include <array>
 #include <atomic>
@@ -106,6 +107,10 @@ public:
     float EffectiveStreamOutRadius() const noexcept;
     const TerrainStreamingStats& GetStats() const noexcept { return m_Stats; }
     void SetResidentHlodCount(std::uint32_t count) noexcept { m_Stats.ResidentHlodCount = count; }
+    void SyncHlodVisibility(const Kite::SDK::ProceduralGeometryService* procGeo,
+                            std::uint64_t owner,
+                            const NativeTerrain& terrain);
+    const TerrainHlodSet& GetHlodSet() const noexcept { return m_HlodSet; }
 
     struct CompletedBuildItem {
         std::uint32_t ChunkIndex = 0u;
@@ -134,6 +139,7 @@ private:
     TerrainStreamingConfig m_Config{};
     TerrainStreamingStats m_Stats{};
     TerrainStreamIndex m_Index{};
+    TerrainHlodSet m_HlodSet{};
     std::string m_VfsPath;
     std::vector<std::uint8_t> m_RawHlodBytes;
     std::vector<StreamedChunkSlot> m_Slots;

@@ -75,6 +75,16 @@ struct TerrainContainer {
                                  std::vector<std::uint8_t>& outBytes,
                                  const std::vector<std::uint8_t>* optionalHlodSection = nullptr);
 
+    static bool SerializeToBytesWithHlod(const NativeTerrain& terrain,
+                                         const Kite::SDK::AssetIOService* assetIO,
+                                         std::uint64_t owner,
+                                         std::vector<std::uint8_t>& outBytes);
+
+    static bool SaveToVfsProjectWithHlod(const char* projectRelativePath,
+                                         const NativeTerrain& terrain,
+                                         const Kite::SDK::AssetIOService* assetIO,
+                                         std::uint64_t owner);
+
     static bool DeserializeFromBytes(const std::uint8_t* bytes,
                                      std::size_t byteCount,
                                      const Kite::SDK::AssetIOService* assetIO,

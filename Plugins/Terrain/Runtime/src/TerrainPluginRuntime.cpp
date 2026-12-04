@@ -1274,6 +1274,13 @@ KITE_PLUGIN_EXPORT bool kite_terrain_get_streaming_stats(const void* value,
     *outStats = it->second->GetStats();
     return true;
 }
+
+KITE_PLUGIN_EXPORT bool kite_terrain_save_with_hlod(void* value, const char* projectRelativePath) noexcept {
+    if(!value || !projectRelativePath || !assetIOService || owner == 0u) return false;
+    auto& data = *static_cast<Data*>(value);
+    return KiteTerrain::TerrainContainer::SaveToVfsProjectWithHlod(
+        projectRelativePath, data, assetIOService, owner);
+}
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)
 #endif

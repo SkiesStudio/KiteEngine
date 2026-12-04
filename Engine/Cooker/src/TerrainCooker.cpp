@@ -251,7 +251,22 @@ namespace Kite {
         }
 
         in >> std::ws;
-        return in.eof();
+        while (!in.eof()) {
+            std::string opt;
+            if (!(in >> opt)) return false;
+            if (opt.rfind("streaming=", 0) == 0) {
+                float dummyF = 0.0f;
+                uint64_t dummyU64 = 0ull;
+                uint32_t dummyU32 = 0u;
+                if (!(in >> dummyF >> dummyF >> dummyU64 >> dummyU64 >> dummyU32)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            in >> std::ws;
+        }
+        return true;
     }
 
     bool TerrainCooker::ParseKtdcTerrain(std::span<const uint8_t> bytes,
@@ -275,6 +290,27 @@ namespace Kite {
                 *outError = "KTDC TERR missing mandatory META/CHKH/HOLE/SPLA section";
             }
             return false;
+        }
+
+        SHA256Hasher layrHasher;
+        layrHasher.Update(secChkh.data(), secChkh.size());
+        std::span<const uint8_t> secLayr;
+        if (reader.ReadSection("LAYR", 2u, secLayr, nullptr) == SectionedBinaryReader::SectionReadStatus::Ok) {
+            out.HasLayrSection = true;
+            layrHasher.Update(secLayr.data(), secLayr.size());
+        }
+        out.LayrAndHeightHash = layrHasher.Finalize();
+
+        std::span<const uint8_t> secHlod;
+        if (reader.ReadSection("HLOD", 1u, secHlod, nullptr) == SectionedBinaryReader::SectionReadStatus::Ok &&
+            secHlod.size() >= 48u) {
+            uint32_t hlodMagic = 0u, hlodVer = 0u;
+            std::memcpy(&hlodMagic, secHlod.data(), sizeof(hlodMagic));
+            std::memcpy(&hlodVer, secHlod.data() + 4u, sizeof(hlodVer));
+            if (hlodMagic == 0x484C4F44u && hlodVer == 1u) {
+                out.HasHlodSection = true;
+                std::memcpy(out.EmbeddedHlodSourceHash.Bytes.data(), secHlod.data() + 8u, 32u);
+            }
         }
 
         const uint8_t* cur = secMeta.data();
@@ -545,6 +581,177 @@ namespace Kite {
         outResult.JoltVersion = shapeRes.JoltVersion;
         outResult.JoltFeatures = shapeRes.JoltFeatures;
         outResult.TriangleCount = shapeRes.TriangleOrVertexCount;
+        return true;
+    }
+
+    bool TerrainCooker::InspectKtdcContainerValidity(std::span<const uint8_t> bytes,
+                                                     bool& outHeaderValid,
+                                                     std::string* outError) {
+        outHeaderValid = false;
+        SectionedBinaryReader reader;
+        if (!reader.Parse(bytes, "TERR", outError) || !reader.ValidateMandatorySections(outError)) {
+            return false;
+        }
+        std::span<const uint8_t> secMeta, secChkh, secHole, secSpla;
+        if (reader.ReadSection("META", 1u, secMeta, outError) != SectionedBinaryReader::SectionReadStatus::Ok ||
+            reader.ReadSection("CHKH", 1u, secChkh, outError) != SectionedBinaryReader::SectionReadStatus::Ok ||
+            reader.ReadSection("HOLE", 1u, secHole, outError) != SectionedBinaryReader::SectionReadStatus::Ok ||
+            reader.ReadSection("SPLA", 1u, secSpla, outError) != SectionedBinaryReader::SectionReadStatus::Ok) {
+            return false;
+        }
+        outHeaderValid = true;
+        return true;
+    }
+
+    SHA256Digest TerrainCooker::ComputeTerrainHlodProductKey(uint64_t canonicalAssetUUID,
+                                                            const std::string& normalizedDataPath,
+                                                            const SHA256Digest& layrAndHeightHash,
+                                                            const SHA256Digest& cookProfileHash) {
+        SHA256Hasher depsHasher;
+        depsHasher.Update("KITE_TERRAIN_HLOD_V1");
+        depsHasher.UpdateU32(4u);  // 4x4 superchunk span
+        depsHasher.UpdateU32(17u); // 17x17 grid side
+
+        DerivedProductKeyInput input;
+        input.CanonicalAssetUUID = canonicalAssetUUID;
+        input.NormalizedPath = normalizedDataPath;
+        input.SourceContentHash = layrAndHeightHash;
+        input.TransitiveDepsHash = depsHasher.Finalize();
+        input.CookProfileHash = cookProfileHash;
+        input.ProducerTag = "TerrainDistantHLOD_V1";
+        input.ProducerSchemaVersion = ProducerSchemaVersion;
+        input.ProducerToolVersion = 1u;
+        return DerivedCacheStore::ComputeProductKey(input);
+    }
+
+    bool TerrainCooker::CookTerrainHlodBinary(const ParsedTerrainKtdc& terrain,
+                                              const SHA256Digest& productKey,
+                                              TerrainHlodCookResult& outResult) {
+        outResult = {};
+        outResult.ProductKey = productKey;
+        outResult.SourceLayrHash = terrain.LayrAndHeightHash;
+        outResult.DerivedPath = "derived/hlod/terrain_" + productKey.ToHex().substr(0, 16) + ".kitehlod";
+
+        if (terrain.Width < 2u || terrain.Depth < 2u || terrain.ChunksX == 0u || terrain.ChunksZ == 0u ||
+            terrain.Heights.size() != static_cast<size_t>(terrain.Width) * terrain.Depth) {
+            outResult.ErrorMessage = "Invalid terrain dimensions for HLOD cook";
+            return false;
+        }
+
+        const uint32_t sxCount = (terrain.ChunksX + 3u) / 4u;
+        const uint32_t szCount = (terrain.ChunksZ + 3u) / 4u;
+        const uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+        constexpr uint32_t N = 17u;
+        constexpr uint32_t Q = 16u;
+
+        auto sampleH = [&](float gxF, float gzF) noexcept -> float {
+            const float cx = std::clamp(gxF, 0.0f, static_cast<float>(terrain.Width - 1u));
+            const float cz = std::clamp(gzF, 0.0f, static_cast<float>(terrain.Depth - 1u));
+            const uint32_t x0 = static_cast<uint32_t>(std::floor(cx));
+            const uint32_t z0 = static_cast<uint32_t>(std::floor(cz));
+            const uint32_t x1 = std::min(x0 + 1u, terrain.Width - 1u);
+            const uint32_t z1 = std::min(z0 + 1u, terrain.Depth - 1u);
+            const float tx = cx - static_cast<float>(x0);
+            const float tz = cz - static_cast<float>(z0);
+            const float h00 = terrain.Heights[static_cast<size_t>(z0) * terrain.Width + x0];
+            const float h10 = terrain.Heights[static_cast<size_t>(z0) * terrain.Width + x1];
+            const float h01 = terrain.Heights[static_cast<size_t>(z1) * terrain.Width + x0];
+            const float h11 = terrain.Heights[static_cast<size_t>(z1) * terrain.Width + x1];
+            return (h00 + (h10 - h00) * tx) + ((h01 + (h11 - h01) * tx) - (h00 + (h10 - h00) * tx)) * tz;
+        };
+
+        std::vector<uint8_t> hlodPayload;
+        auto pushVal = [&](const void* p, size_t sz) {
+            const auto* b = static_cast<const uint8_t*>(p);
+            hlodPayload.insert(hlodPayload.end(), b, b + sz);
+        };
+        const uint32_t magic = 0x484C4F44u;
+        const uint32_t ver = 1u;
+        pushVal(&magic, sizeof(magic));
+        pushVal(&ver, sizeof(ver));
+        pushVal(terrain.LayrAndHeightHash.Bytes.data(), 32u);
+        pushVal(&sxCount, sizeof(sxCount));
+        pushVal(&szCount, sizeof(szCount));
+
+        struct SimpleVert {
+            float Pos[3];
+            float Nrm[3];
+            float Tan[4];
+            float UV[2];
+            float Col[4];
+        };
+        static_assert(sizeof(SimpleVert) == 64u);
+
+        for (uint32_t sz = 0u; sz < szCount; ++sz) {
+            for (uint32_t sx = 0u; sx < sxCount; ++sx) {
+                const uint32_t startX = sx * 4u * step;
+                const uint32_t startZ = sz * 4u * step;
+                const uint32_t endX = std::min((sx + 1u) * 4u * step, terrain.Width - 1u);
+                const uint32_t endZ = std::min((sz + 1u) * 4u * step, terrain.Depth - 1u);
+
+                float bmin[3]{ static_cast<float>(startX) * terrain.Spacing, 1e20f, static_cast<float>(startZ) * terrain.Spacing };
+                float bmax[3]{ static_cast<float>(endX) * terrain.Spacing, -1e20f, static_cast<float>(endZ) * terrain.Spacing };
+                std::vector<SimpleVert> verts;
+                std::vector<uint32_t> inds;
+                if (endX > startX && endZ > startZ) {
+                    const float worldSpan = static_cast<float>(std::max(endX - startX, endZ - startZ)) * terrain.Spacing;
+                    const float skirtDrop = std::max(terrain.Spacing * 4.0f, worldSpan * 0.08f);
+                    verts.reserve(N * N);
+                    for (uint32_t iz = 0u; iz < N; ++iz) {
+                        const float v = static_cast<float>(iz) / static_cast<float>(Q);
+                        const float gzF = static_cast<float>(startZ) + v * static_cast<float>(endZ - startZ);
+                        for (uint32_t ix = 0u; ix < N; ++ix) {
+                            const float u = static_cast<float>(ix) / static_cast<float>(Q);
+                            const float gxF = static_cast<float>(startX) + u * static_cast<float>(endX - startX);
+                            const float y = terrain.Elevation + sampleH(gxF, gzF);
+                            bmin[1] = std::min(bmin[1], y - skirtDrop);
+                            bmax[1] = std::max(bmax[1], y);
+                            SimpleVert sv{};
+                            sv.Pos[0] = gxF * terrain.Spacing; sv.Pos[1] = y; sv.Pos[2] = gzF * terrain.Spacing;
+                            sv.Nrm[1] = 1.0f;
+                            sv.Tan[0] = 1.0f; sv.Tan[3] = 1.0f;
+                            sv.UV[0] = u; sv.UV[1] = v;
+                            sv.Col[0] = sv.Col[1] = sv.Col[2] = sv.Col[3] = 1.0f;
+                            verts.push_back(sv);
+                        }
+                    }
+                    inds.reserve(Q * Q * 6u);
+                    for (uint32_t qz = 0u; qz < Q; ++qz) {
+                        for (uint32_t qx = 0u; qx < Q; ++qx) {
+                            const uint32_t i00 = qz * N + qx;
+                            inds.push_back(i00); inds.push_back(i00 + N); inds.push_back(i00 + 1u);
+                            inds.push_back(i00 + 1u); inds.push_back(i00 + N); inds.push_back(i00 + N + 1u);
+                        }
+                    }
+                } else {
+                    bmin[1] = terrain.Elevation + terrain.MinHeight;
+                    bmax[1] = terrain.Elevation + terrain.MaxHeight;
+                }
+                const uint32_t vc = static_cast<uint32_t>(verts.size());
+                const uint32_t ic = static_cast<uint32_t>(inds.size());
+                pushVal(&sx, sizeof(sx));
+                pushVal(&sz, sizeof(sz));
+                pushVal(bmin, sizeof(bmin));
+                pushVal(bmax, sizeof(bmax));
+                pushVal(&vc, sizeof(vc));
+                pushVal(&ic, sizeof(ic));
+                if (vc > 0u) pushVal(verts.data(), verts.size() * sizeof(SimpleVert));
+                if (ic > 0u) pushVal(inds.data(), inds.size() * sizeof(uint32_t));
+            }
+        }
+
+        SectionedBinaryWriter::SectionInput sec{};
+        std::memcpy(sec.FourCC, "HLOD", 4u);
+        sec.SchemaVersion = 1u;
+        sec.Flags = KTDC_SECTION_MANDATORY;
+        sec.Data = std::move(hlodPayload);
+        std::string wErr;
+        if (!SectionedBinaryWriter::Serialize("HLOD", productKey, {sec}, outResult.CookedBytes, 0u, &wErr)) {
+            outResult.ErrorMessage = wErr;
+            return false;
+        }
+        outResult.Success = true;
+        outResult.SuperChunkCount = sxCount * szCount;
         return true;
     }
 
