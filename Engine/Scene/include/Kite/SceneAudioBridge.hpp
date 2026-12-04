@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <entt/entt.hpp>
@@ -17,13 +18,16 @@ namespace Kite {
     class SceneAudioBridge {
     public:
         // Initialize audio sources and trigger PlayOnAwake
-        static void OnRuntimeStart(SceneData& scene);
+        KITE_API static void OnRuntimeStart(SceneData& scene);
 
         // Update listener velocity/transform, spatial sources, impact voice pools, and budgeted occlusion
-        static void OnUpdate(SceneData& scene, Timestep ts, PhysicsScene* physicsScene = nullptr);
+        KITE_API static void OnUpdate(SceneData& scene, Timestep ts, PhysicsScene* physicsScene = nullptr);
 
         // Stop all active audio sources and clear runtime impact/occlusion state
-        static void OnRuntimeStop(SceneData& scene);
+        KITE_API static void OnRuntimeStop(SceneData& scene);
+
+        // Return cached scene wind speed (m/s) sampled at the active audio listener on the latest OnUpdate
+        KITE_API static float GetListenerWindSpeed(const SceneData& scene);
 
         // Clean up entity audio on destruction
         static void TeardownEntityAudio(SceneData& scene, entt::entity entityID);

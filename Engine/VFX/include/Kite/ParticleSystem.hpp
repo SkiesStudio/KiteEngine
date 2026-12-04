@@ -81,6 +81,12 @@ namespace Kite {
         uint32_t SourceEmitterIndex = 0;
     };
 
+    struct SceneWindSampler {
+        using SampleFnType = glm::vec3 (*)(void* user, const glm::vec3& worldPos);
+        SampleFnType SampleFn = nullptr;
+        void* User = nullptr;
+    };
+
     class ParticleSystem {
     public:
         using SubEmitterCallback = std::function<void(SubEmitterTrigger trigger, const std::string& targetName, const glm::vec3& pos, const glm::vec3& vel, const glm::vec4& color, uint32_t count)>;
@@ -142,6 +148,7 @@ namespace Kite {
             m_SceneQueryBudgetRemaining = sceneBudgetRemaining;
             m_SceneDroppedQueries = sceneDroppedQueries;
         }
+        void SetSceneWindSampler(SceneWindSampler sampler) { m_SceneWindSampler = sampler; }
         bool GetLastCollisionWorldPosition(glm::vec3& outWorldPos) const {
             if (!m_HasLastCollisionWorldPos) return false;
             outWorldPos = m_LastCollisionWorldPos;
@@ -237,6 +244,7 @@ namespace Kite {
 
         std::vector<BurstRuntimeState> m_BurstRuntime;
         SubEmitterCallback m_SubEmitterCallback;
+        SceneWindSampler m_SceneWindSampler{};
         std::unordered_map<std::string, std::shared_ptr<ParticleSystem>> m_ChildSystems;
         std::vector<ParticleEvent> m_EventQueue;
     };

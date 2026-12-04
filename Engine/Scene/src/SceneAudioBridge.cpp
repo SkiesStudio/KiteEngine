@@ -13,6 +13,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/ScenePhysicsQueries.hpp>
+#include <Kite/WindField.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,7 @@ namespace Kite {
             SceneAudioOcclusionSettings Settings{};
             size_t RoundRobinCursor = 0;
             u32 LastTickQueryCount = 0;
+            float ListenerWindSpeed = 0.0f;
         };
 
         SceneAudioBridgeState& GetOrCreateState(SceneData& scene) {
@@ -73,12 +75,15 @@ namespace Kite {
         auto& state = GetOrCreateState(scene);
         state.RoundRobinCursor = 0;
         state.LastTickQueryCount = 0;
+        state.ListenerWindSpeed = 0.0f;
 
         auto& registry = scene.GetRegistry();
         for (auto entityID : registry.view<AudioSourceComponent>()) {
             auto& asc = registry.get<AudioSourceComponent>(entityID);
             asc.IsOccluded = false;
             asc.CurrentOcclusionFactor = 1.0f;
+            asc.CurrentWindVolumeFactor = 1.0f;
+            asc.CurrentWindPitchFactor = 1.0f;
             if (!IsEntityActive(registry, entityID, true)) continue;
             if (!asc.AssetPath.empty() && asc.PlayOnAwake) {
                 asc.Play();
@@ -166,6 +171,11 @@ namespace Kite {
             }
         }
 
+        state.ListenerWindSpeed = runtimeScene
+            ? runtimeScene->GetWindField().Sample(hasListenerPos ? activeListenerPos : glm::vec3(0.0f),
+                                                  runtimeScene->GetDeterministicSimTimeSeconds()).Speed
+            : 0.0f;
+
         // 2. Advance PhysicsImpactAudioComponent timers & voice pruning
         for (auto entityID : registry.view<PhysicsImpactAudioComponent>()) {
             auto& imp = registry.get<PhysicsImpactAudioComponent>(entityID);
@@ -251,7 +261,37 @@ namespace Kite {
                 asc.CurrentOcclusionFactor = targetGain;
             }
             if (asc.Source) {
-                asc.Source->SetVolume(asc.Volume * asc.CurrentOcclusionFactor);
+                asc.Source->SetVolume(asc.Volume * asc.CurrentOcclusionFactor * asc.CurrentWindVolumeFactor);
+            }
+        }
+
+        // 5. Scene wind modulation on opted-in AudioSourceComponents (spatial + non-spatial)
+        for (auto entityID : registry.view<AudioSourceComponent>()) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
+            auto& asc = registry.get<AudioSourceComponent>(entityID);
+            const bool usesWind = (asc.WindVolumeScale > 0.0f) || (asc.WindPitchScale != 0.0f);
+            if (!usesWind) {
+                asc.CurrentWindVolumeFactor = 1.0f;
+                asc.CurrentWindPitchFactor = 1.0f;
+                continue;
+            }
+            float localWindSpeed = state.ListenerWindSpeed;
+            if (asc.Spatialized && runtimeScene && registry.all_of<TransformComponent>(entityID)) {
+                const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
+                localWindSpeed = runtimeScene->GetWindField().Sample(
+                    glm::vec3(worldMat[3]), runtimeScene->GetDeterministicSimTimeSeconds()).Speed;
+            }
+            asc.CurrentWindVolumeFactor = (asc.WindVolumeScale > 0.0f)
+                ? std::clamp(localWindSpeed * asc.WindVolumeScale, 0.0f, 1.0f)
+                : 1.0f;
+            asc.CurrentWindPitchFactor = (asc.WindPitchScale != 0.0f)
+                ? std::clamp(1.0f + localWindSpeed * asc.WindPitchScale, 0.25f, 4.0f)
+                : 1.0f;
+            if (asc.Source) {
+                asc.Source->SetVolume(asc.Volume * asc.CurrentOcclusionFactor * asc.CurrentWindVolumeFactor);
+                if (asc.WindPitchScale != 0.0f) {
+                    asc.Source->SetPitch(asc.Pitch * asc.CurrentWindPitchFactor);
+                }
             }
         }
     }
@@ -264,6 +304,8 @@ namespace Kite {
             asc.Source = nullptr;
             asc.IsOccluded = false;
             asc.CurrentOcclusionFactor = 1.0f;
+            asc.CurrentWindVolumeFactor = 1.0f;
+            asc.CurrentWindPitchFactor = 1.0f;
         }
         for (auto entityID : registry.view<PhysicsImpactAudioComponent>()) {
             auto& imp = registry.get<PhysicsImpactAudioComponent>(entityID);
@@ -276,7 +318,15 @@ namespace Kite {
         if (auto* state = registry.ctx().find<SceneAudioBridgeState>()) {
             state->LastTickQueryCount = 0;
             state->RoundRobinCursor = 0;
+            state->ListenerWindSpeed = 0.0f;
         }
+    }
+
+    float SceneAudioBridge::GetListenerWindSpeed(const SceneData& scene) {
+        if (const auto* s = FindState(scene)) {
+            return s->ListenerWindSpeed;
+        }
+        return 0.0f;
     }
 
     void SceneAudioBridge::TeardownEntityAudio(SceneData& scene, entt::entity entityID) {

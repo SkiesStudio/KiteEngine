@@ -831,6 +831,7 @@ namespace Kite {
         SceneAnimationSystem::PreparePrePhysicsTargetPoses(*this, fixedDt);
         if (ps) SceneRagdollBridge::DrivePrePhysicsPoses(*this, ps, fixedDt.GetSeconds());
         RunExtensionPhase(ExtensionPhase::FixedControls, fixedDt.GetSeconds());
+        ScenePhysicsBridge::ApplyWindForces(*this, ps);
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         if (ps) SceneJointBridge::SyncJointsBeforeStep(*this, ps);
     }

@@ -1527,6 +1527,8 @@ namespace Kite {
                     .WithDisplayName("Max Angular Velocity").WithRange(0.0f, 1000.0f, 0.5f),
                 MakeProperty<RigidBody3D, &RigidBody3D::AllowSleeping>("AllowSleeping", PropertyType::Bool)
                     .WithDisplayName("Allow Sleeping"),
+                MakeProperty<RigidBody3D, &RigidBody3D::WindDragCoefficient>("WindDragCoefficient", PropertyType::Float)
+                    .WithDisplayName("Wind Drag Coefficient").WithRange(0.0f, 100.0f, 0.05f),
             };
 
             ReflectedCodecOverrides overrides;
@@ -1883,12 +1885,18 @@ namespace Kite {
                     .WithRange(0.0f, 1.0f, 0.01f),
                 MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionSmoothing>("OcclusionSmoothing", PropertyType::Float)
                     .WithRange(0.1f, 60.0f, 0.25f),
-                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionLayerMask>("OcclusionLayerMask", PropertyType::Bitmask)
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::OcclusionLayerMask>("OcclusionLayerMask", PropertyType::Bitmask),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::WindVolumeScale>("WindVolumeScale", PropertyType::Float)
+                    .WithDisplayName("Wind Volume Scale").WithRange(0.0f, 10.0f, 0.01f),
+                MakeProperty<AudioSourceComponent, &AudioSourceComponent::WindPitchScale>("WindPitchScale", PropertyType::Float)
+                    .WithDisplayName("Wind Pitch Scale").WithRange(-1.0f, 1.0f, 0.01f)
             };
             desc.PostCopyFn = [](const ComponentCopyContext&, void* dstComponent) {
                 auto& dst = *static_cast<AudioSourceComponent*>(dstComponent);
                 dst.IsOccluded = false;
                 dst.CurrentOcclusionFactor = 1.0f;
+                dst.CurrentWindVolumeFactor = 1.0f;
+                dst.CurrentWindPitchFactor = 1.0f;
                 dst.Source.reset();
             };
             RegisterReflectedCodec<AudioSourceComponent>(codecs, std::move(desc));

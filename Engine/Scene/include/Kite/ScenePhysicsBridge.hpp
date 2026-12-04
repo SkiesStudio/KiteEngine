@@ -32,6 +32,9 @@ namespace Kite {
         // Drive kinematic physics bodies toward their authored/scripted world poses via MoveKinematic before simulation
         KITE_API static void SyncKinematicBodies(SceneData& scene, PhysicsScene* physicsScene, float fixedDt);
 
+        // Apply relative wind aerodynamic drag forces to opted-in dynamic rigid bodies
+        KITE_API static void ApplyWindForces(SceneData& scene, PhysicsScene* physicsScene);
+
         // Synchronize Jolt dynamic physics simulation body transforms into TransformComponents
         KITE_API static void SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene);
 
