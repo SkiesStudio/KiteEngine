@@ -1001,4 +1001,32 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(FoliageScatterTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
+
+    add_executable(KiteFoliageRenderingTests
+        src/Test_FoliageRendering.cpp
+    )
+    target_link_libraries(KiteFoliageRenderingTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteFoliageRenderingTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteFoliageRenderingTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME FoliageRenderingTests
+        COMMAND KiteFoliageRenderingTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(FoliageRenderingTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
+
+    add_test(
+        NAME FoliageRenderingTests_GPU
+        COMMAND KiteFoliageRenderingTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(FoliageRenderingTests_GPU PROPERTIES LABELS "plugins;foliage;gpu;m35" TIMEOUT 180)
 endif()
