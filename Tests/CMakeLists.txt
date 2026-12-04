@@ -562,3 +562,29 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM28CompatAndLifecycleTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 900)
+
+add_executable(KiteM28AcceptanceAndScorecardTests
+    src/Test_M28AcceptanceAndScorecard.cpp
+)
+target_include_directories(KiteM28AcceptanceAndScorecardTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps
+)
+target_link_libraries(KiteM28AcceptanceAndScorecardTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28AcceptanceAndScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28AcceptanceAndScorecardTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28AcceptanceAndScorecardTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28AcceptanceAndScorecardTests
+    COMMAND KiteM28AcceptanceAndScorecardTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28AcceptanceAndScorecardTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 900)
