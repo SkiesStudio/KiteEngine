@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
@@ -66,40 +67,40 @@ namespace Kite {
     class GPUInstanceStream {
     public:
         GPUInstanceStream() = default;
-        ~GPUInstanceStream();
+        KITE_API ~GPUInstanceStream();
 
         GPUInstanceStream(const GPUInstanceStream&) = delete;
         GPUInstanceStream& operator=(const GPUInstanceStream&) = delete;
 
-        bool Init(const GPUInstanceStreamDesc& desc = {});
-        void Shutdown();
+        KITE_API bool Init(const GPUInstanceStreamDesc& desc = {});
+        KITE_API void Shutdown();
 
         bool IsValid() const { return m_Initialized && !m_Slots.empty(); }
         uint64_t GetDeviceEpoch() const { return m_DeviceEpoch; }
 
-        void ReclaimCompletedSlices();
+        KITE_API void ReclaimCompletedSlices();
 
-        GPUInstanceStreamSlice BeginUploadSlice(const RenderWorld& world,
-                                                UnifiedGeometryArena* arena = nullptr,
-                                                const ViewContext* viewCtx = nullptr,
-                                                RHI::RHICommandBuffer* uploadCmd = nullptr);
+        KITE_API GPUInstanceStreamSlice BeginUploadSlice(const RenderWorld& world,
+                                                         UnifiedGeometryArena* arena = nullptr,
+                                                         const ViewContext* viewCtx = nullptr,
+                                                         RHI::RHICommandBuffer* uploadCmd = nullptr);
 
-        bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
-                               std::span<const uint32_t> reservedTagsByInstance);
+        KITE_API bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
+                                        std::span<const uint32_t> reservedTagsByInstance);
 
-        bool PatchMaterialBuckets(const GPUInstanceStreamSlice& slice,
-                                  std::span<const GPUInstanceBucketPatch> patchesByInstance);
+        KITE_API bool PatchMaterialBuckets(const GPUInstanceStreamSlice& slice,
+                                           std::span<const GPUInstanceBucketPatch> patchesByInstance);
 
-        void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
-        void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
+        KITE_API void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
+        KITE_API void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
 
-        GPUInstanceStreamStats GetStats() const;
+        KITE_API GPUInstanceStreamStats GetStats() const;
 
-        static bool IsInstancedMemberVisible(const RenderInstancedBatch& batch, size_t instanceIndex);
-        static void BuildInstancedBatchGPUData(const RenderWorld& world,
-                                               std::vector<GPUInstanceData>& outInstances,
-                                               UnifiedGeometryArena* arena = nullptr,
-                                               RHI::RHICommandBuffer* uploadCmd = nullptr);
+        KITE_API static bool IsInstancedMemberVisible(const RenderInstancedBatch& batch, size_t instanceIndex);
+        KITE_API static void BuildInstancedBatchGPUData(const RenderWorld& world,
+                                                        std::vector<GPUInstanceData>& outInstances,
+                                                        UnifiedGeometryArena* arena = nullptr,
+                                                        RHI::RHICommandBuffer* uploadCmd = nullptr);
 
     private:
         struct Slot {

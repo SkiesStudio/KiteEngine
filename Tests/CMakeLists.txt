@@ -896,4 +896,56 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(WorldStreamingTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m34" TIMEOUT 180)
+
+    add_executable(KiteFoliageSDKTests
+        src/Test_FoliageSDK.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+    )
+    add_dependencies(KiteFoliageSDKTests
+        KiteTestFoliageRuntimeDll
+        KiteTestFoliageEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteFoliageSDKTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteFoliageSDKTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteFoliageSDKTests PRIVATE
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+        KITE_TEST_FOLIAGE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestFoliageEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteFoliageSDKTests)
+    endif()
+    add_custom_command(TARGET KiteFoliageSDKTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteFoliageSDKTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteFoliageSDKTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteFoliageSDKTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME FoliageSDKTests
+        COMMAND KiteFoliageSDKTests
+    )
+    set_tests_properties(FoliageSDKTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
+
+    add_test(
+        NAME FoliageSDKTests_GPU
+        COMMAND KiteFoliageSDKTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(FoliageSDKTests_GPU PROPERTIES LABELS "plugins;foliage;gpu;m35" TIMEOUT 180)
 endif()
