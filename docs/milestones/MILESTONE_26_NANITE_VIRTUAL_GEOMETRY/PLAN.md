@@ -1,6 +1,6 @@
 # Milestone 26 — Production Nanite Virtual Geometry Plan
 
-- **Status:** Proposed — execution starts only at the explicitly released wave, batch, or checkpoint range.
+- **Status:** Complete (`25/25` checkpoints verified; `C26-01`..`C26-18` closed; archived in [`M26_CLOSURE_REPORT.md`](../../reviews/M26_CLOSURE_REPORT.md)).
 - **Execution Structure:** **6 Release Waves / 12 Batches (`M26-A0`..`M26-F2`) / 25 Atomic Checkpoints (`M26-A0.1` → `M26-F2.2`)** across Phases `55.0`–`55.5`, covering all **18 canonical requirements (`C26-01`..`C26-18`)**.
 - **Baseline:** Post-M24 (`7a94bbeb`), Post-M25 (`ab0e62e7`), Post-M27 (`09bf7f75`), & M28 Partial (`C28-07.1` at `79c3b90f`) — M23 `Engine/SceneRendering`, `Engine/MaterialGraphCompiler`, `UnifiedGeometryArena` (`space8`), `RHIBindlessRegistry` (`space9`), `ClusterLightCulling` (`space3`), `StaticClusterDAGBuilder` (`KTDC` v3 `LODS`/`MSHL`/`CDAG`), and `VisibilityBufferScenePass` + M24 Dual-Mode `Kite::Engine` (`KITE_API` DLL boundary, Shader VFS `RHIShaderLibrary`, `MemoryTelemetryRegistry`, `Profiler`) + M25 Tier-1 `PropertyReflection` (`ReflectedComponentCodec<T>`) & decomposed Editor services + landed M28 Waves 0–2 (`OctahedralPrefilter`, `DecalBufferPass`, `VisBufferStage1Extract.hlsl`, `ApplyDecalDBuffer`, `space4`/`space8`/`u11..u12 space2`/`DecalReceiverMask` contracts) + M27 completed Physics stack.
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -177,8 +177,9 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 - [x] **M26-F2.1 (`C26-17`) — `10M+`-Triangle Multi-Backend Scorecard & Packaged Export Verification (`KiteM26NaniteScorecardTests`):**
   - Execute `KiteM26NaniteScorecardTests` (`10M+` scene triangles across instanced & unique high-poly assets at `1080p`/`1440p`, `1,000` frames D3D12 & Vulkan Release + Debug sanity across `R64_UINT` + buffer-atomic fallback), `CPUForward` compatibility fallback, `verify_runtime_export.py` (`KTPK` v2 streaming), and `check_architecture.py` (`0` violations).
   - **Acceptance:** Verified in Release (`24/24` D3D12+Vulkan cells PASS on `10,608,640` source tris, `16/16` CTest PASS, `0` `[NRI Error]`), Debug (`16/16` CTest PASS, `0` `[NRI Error]`), `verify_runtime_export.py` (`5/5` cases PASS across `empty`/`vehicle` + `spline`/`terrain`/`project`), and `check_architecture.py` (`0` violations).
-- [ ] **M26-F2.2 (`C26-18`) — Archive `M26_NANITE_SCORECARD.md` & `M26_CLOSURE_REPORT.md`:**
+- [x] **M26-F2.2 (`C26-18`) — Archive `M26_NANITE_SCORECARD.md` & `M26_CLOSURE_REPORT.md`:**
   - Publish full `10M+`-triangle per-pass scorecard, `C26-01`..`C26-18` requirement-to-evidence audit, explicit `NOT RUN` ledger for any manual UI checks, and clean handoff state to M28, M29, and M30.
+  - **Accepted:** Archived in [`M26_NANITE_SCORECARD.md`](../../reviews/M26_NANITE_SCORECARD.md) and [`M26_CLOSURE_REPORT.md`](../../reviews/M26_CLOSURE_REPORT.md).
 
 ---
 
@@ -203,7 +204,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 | `C26-15` | Editor `NaniteVisualizeMode` diagnostic overlays (`Triangles`, `Clusters`, `DAGLevels`, `HW vs SW`, `Overdraw`, `PageStreaming`) | `M26-F1.1` | §4.8 | `KiteM26DiagnosticsAndLintTests` | Verified (Debug + Release: D3D12 + Vulkan `100%` PASS, `0` `[NRI Error]`) |
 | `C26-16` | Cooker `AssetLinter` rules `G001`–`G004` + `RenderDiagnostics` Nanite telemetry exposure | `M26-F1.1`, `M26-F1.2` | §4.8 | `KiteM26DiagnosticsAndLintTests`, `KiteCookerLintTests` | Verified (Debug + Release: `KiteCookerLintTests` `1.08s`/`0.42s` & `KiteM26DiagnosticsAndLintTests` `153.05s`/`147.59s` `100%` PASS, `0` `[NRI Error]`) |
 | `C26-17` | Integrated `10M+`-triangle 1,000-frame Debug & Release multi-backend scorecard, `CPUForward` fallback & packaged `KTPK` v2 parity | `M26-F2.1` | §5 | `KiteM26NaniteScorecardTests`, `verify_runtime_export.py` | Verified (Release `24/24` `10.61M` tris & `16/16` CTest, Debug `16/16` CTest, `5/5` runtime exports, `0` `[NRI Error]`, `0` arch violations) |
-| `C26-18` | Archived `M26_NANITE_SCORECARD.md` & `M26_CLOSURE_REPORT.md` with complete `C26-01`..`C26-18` audit | `M26-F2.2` | §1–§5 | `M26_CLOSURE_REPORT.md` | Pending |
+| `C26-18` | Archived `M26_NANITE_SCORECARD.md` & `M26_CLOSURE_REPORT.md` with complete `C26-01`..`C26-18` audit | `M26-F2.2` | §1–§5 | `M26_CLOSURE_REPORT.md`, `M26_NANITE_SCORECARD.md`, `check_architecture.py` | Verified (`25/25` checkpoints closed) |
 
 ---
 
