@@ -7,6 +7,7 @@ namespace Kite::SDK::Contracts {
 
 inline constexpr const char* kTerrainSurfaceInterfaceV1 = "kite.terrain.surface/v1";
 inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
+inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
 inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
 
@@ -91,5 +92,36 @@ struct SplineModifiedEventV1 {
 };
 static_assert(std::is_standard_layout_v<SplineModifiedEventV1> &&
               std::is_trivially_copyable_v<SplineModifiedEventV1>);
+
+struct SplineJunctionFootprintV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Valid;
+    std::uint8_t Topology;
+    std::uint8_t ArmCount;
+    std::uint8_t Reserved;
+    float Center[3];
+    float Radius;
+    float InnerIslandRadius;
+    float FilletRadius;
+    std::uint32_t SurfaceTagId;
+    float ArmDirsXZ[8][2];
+    float ArmWidths[8];
+    std::uint64_t ArmSplineUUIDs[8];
+};
+static_assert(std::is_standard_layout_v<SplineJunctionFootprintV1> &&
+              std::is_trivially_copyable_v<SplineJunctionFootprintV1>);
+
+struct SplineJunctionInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    std::uint32_t (*ListSceneJunctions)(void* user, std::uint64_t sceneId,
+        std::uint64_t* outEntityIds, std::uint32_t maxCount);
+    bool (*GetJunctionFootprint)(void* user, std::uint64_t sceneId, std::uint64_t junctionEntityId,
+        SplineJunctionFootprintV1* outFootprint);
+};
+static_assert(std::is_standard_layout_v<SplineJunctionInterfaceV1> &&
+              std::is_trivially_copyable_v<SplineJunctionInterfaceV1>);
 
 } // namespace Kite::SDK::Contracts

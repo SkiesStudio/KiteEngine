@@ -977,6 +977,26 @@ KITE_PLUGIN_EXPORT void* kite_terrain_carve_spline(void* value,
     NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
     return snap.release();
 }
+KITE_PLUGIN_EXPORT void* kite_terrain_carve_junction(void* value,
+                                                     std::uint64_t junctionEntityId,
+                                                     float embankmentWidth,
+                                                     std::int32_t roadLayerIndex,
+                                                     float heightOffset) noexcept {
+    if(!value) return nullptr;
+    auto& data = *static_cast<Data*>(value);
+    auto snap = std::make_unique<KiteTerrain::SplineCarveUndoSnapshot>();
+    KiteTerrain::SplineCarveSettings cfg{embankmentWidth, roadLayerIndex, heightOffset};
+    if(!KiteTerrain::TerrainSplineCarver::CarveJunctionIntoTerrain(
+            services, busService, owner, data, junctionEntityId, cfg, *snap)) {
+        return nullptr;
+    }
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    if(data.Running) {
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
+    }
+    NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
+    return snap.release();
+}
 KITE_PLUGIN_EXPORT bool kite_terrain_carve_undo_apply(void* value, void* snapshotPtr, bool redo) noexcept {
     if(!value || !snapshotPtr) return false;
     auto& data = *static_cast<Data*>(value);

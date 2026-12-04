@@ -69,6 +69,16 @@ struct TerrainSplineCarver {
                                        const SplineCarveSettings& settings,
                                        SplineCarveUndoSnapshot& outSnapshot);
 
+    // Queries "kite.spline.junction/v1" via PluginBusServiceId = 10 ONLY.
+    // Flattens the road junction hub + arm fillets into a non-destructive SplineCarve layer.
+    static bool CarveJunctionIntoTerrain(const Kite::SDK::RuntimeServices* services,
+                                         const Kite::SDK::PluginBusService* bus,
+                                         std::uint64_t owner,
+                                         NativeTerrain& terrain,
+                                         std::uint64_t junctionEntityId,
+                                         const SplineCarveSettings& settings,
+                                         SplineCarveUndoSnapshot& outSnapshot);
+
     // Recomputes any existing SplineCarve layer linked to splineEntityId when the spline
     // is edited, moved, or deleted, restoring underlying BaseHeights cleanly.
     static bool RefreshLinkedSplineLayer(const Kite::SDK::RuntimeServices* services,

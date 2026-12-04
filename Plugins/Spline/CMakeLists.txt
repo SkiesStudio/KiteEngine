@@ -5,6 +5,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/SplineExtruder.cpp
         Runtime/src/SplineMeshDeformer.cpp
         Runtime/src/SplineFollower.cpp
+        Runtime/src/SplineJunction.cpp
     )
     if(TARGET SplineRuntime)
         target_include_directories(SplineRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")

@@ -4,6 +4,7 @@
 #include <KiteSpline/SplineCurve.hpp>
 #include <KiteSpline/SplineExtruder.hpp>
 #include <KiteSpline/SplineFollower.hpp>
+#include <KiteSpline/SplineJunction.hpp>
 #include <KiteSpline/SplineMeshDeformer.hpp>
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@ namespace {
 
 using Data = KiteSpline::NativeSpline;
 using FollowerData = KiteSpline::NativeSplineFollower;
+using JunctionData = KiteSpline::NativeSplineJunction;
 
 const Kite::SDK::RuntimeServices* services = nullptr;
 const Kite::SDK::PluginBusService* busService = nullptr;
@@ -42,6 +44,7 @@ struct SceneEntityKeyHash {
 };
 
 std::unordered_map<SceneEntityKey, Data*, SceneEntityKeyHash> g_SceneSplines;
+std::unordered_map<SceneEntityKey, JunctionData*, SceneEntityKeyHash> g_SceneJunctions;
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::Transform> followerTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
@@ -56,6 +59,22 @@ void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* ou
     out[0] = t.Position[0] + v[0] + q[0] * cross[0] + q[2] * cross[2] - q[3] * cross[1];
     out[1] = t.Position[1] + v[1] + q[0] * cross[1] + q[3] * cross[0] - q[1] * cross[2];
     out[2] = t.Position[2] + v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
+}
+
+std::uint32_t ComputeSplineSurfaceTagId(std::string_view tagName) noexcept {
+    if (tagName.empty()) return 0u;
+    std::string lower;
+    lower.reserve(tagName.size());
+    for (unsigned char c : tagName) {
+        lower.push_back(static_cast<char>((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c));
+    }
+    if (lower == "default") return 0u;
+    std::uint32_t h = 2166136261u;
+    for (unsigned char c : lower) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return (h == 0u) ? 1u : h;
 }
 
 void DestroySplineRuntimeHandles(Data& spline) {
@@ -331,6 +350,178 @@ bool BuildWorldSplineTable(std::uint64_t sceneId,
     return !outTable.Entries().empty();
 }
 
+bool BuildWorldSplineTable(std::uint64_t sceneId,
+                           std::uint64_t entityId,
+                           KiteSpline::SplineArcLengthTable& outTable);
+
+std::vector<KiteSpline::ResolvedJunctionArm> ResolveJunctionArmsWorldToLocal(const JunctionData& junction) {
+    Kite::SDK::Transform jXf{};
+    jXf.Rotation[0] = 1.0f;
+    jXf.Scale[0] = jXf.Scale[1] = jXf.Scale[2] = 1.0f;
+    if (services && services->GetTransform && junction.SceneId != 0u && junction.EntityId != 0u) {
+        (void)services->GetTransform(services->User, owner, {junction.SceneId, junction.EntityId}, &jXf);
+    }
+
+    std::vector<KiteSpline::ResolvedJunctionArm> resolved;
+    for (const auto& arm : junction.Arms) {
+        KiteSpline::ResolvedJunctionArm ra{};
+        ra.SplineEntityUUID = arm.SplineEntityUUID;
+        ra.Width = (arm.Width > 0.0f) ? arm.Width : junction.DefaultWidth;
+        ra.RollDeg = arm.RollDeg;
+        ra.Crosswalk = arm.Crosswalk;
+
+        KiteSpline::SplineArcLengthTable st;
+        if (arm.SplineEntityUUID != 0u && BuildWorldSplineTable(junction.SceneId, arm.SplineEntityUUID, st)) {
+            const float len = st.TotalLength();
+            const KiteSpline::SplineFrameSample sample = st.SampleAtDistance(arm.AttachEnd == 0u ? 0.0f : len);
+            // Compute arm outward direction away from junction center
+            float dx = sample.Position[0] - jXf.Position[0];
+            float dz = sample.Position[2] - jXf.Position[2];
+            const float dist = std::hypot(dx, dz);
+            if (dist > 0.25f) {
+                dx /= dist;
+                dz /= dist;
+            } else {
+                const float sign = (arm.AttachEnd == 0u) ? 1.0f : -1.0f;
+                dx = sample.Tangent[0] * sign;
+                dz = sample.Tangent[2] * sign;
+            }
+            const float dLen = std::hypot(dx, dz);
+            if (dLen > 1e-4f) {
+                ra.OutDirXZ[0] = dx / dLen;
+                ra.OutDirXZ[1] = dz / dLen;
+            } else {
+                const float rad = arm.FallbackAngleDeg * (3.14159265359f / 180.0f);
+                ra.OutDirXZ[0] = std::cos(rad);
+                ra.OutDirXZ[1] = std::sin(rad);
+            }
+            ra.EndPosOffsetY = sample.Position[1] - jXf.Position[1];
+            if (sample.Width > 0.25f) ra.Width = sample.Width;
+        } else {
+            const float rad = arm.FallbackAngleDeg * (3.14159265359f / 180.0f);
+            ra.OutDirXZ[0] = std::cos(rad);
+            ra.OutDirXZ[1] = std::sin(rad);
+        }
+        resolved.push_back(ra);
+    }
+    return KiteSpline::SplineJunctionBuilder::BuildDefaultOrSortedArms(junction, resolved);
+}
+
+void DestroyJunctionRuntimeHandles(JunctionData& junction) {
+    if (procGeoService && procGeoService->DestroyMeshProxy && junction.SceneId != 0u && junction.RenderProxyId != 0u) {
+        procGeoService->DestroyMeshProxy(procGeoService->User, owner, junction.SceneId, junction.RenderProxyId);
+        junction.RenderProxyId = 0u;
+    }
+    if (physicsService && physicsService->DestroyPluginBody && junction.SceneId != 0u && junction.PhysicsBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, junction.SceneId, junction.PhysicsBodyId);
+        junction.PhysicsBodyId = 0u;
+    }
+}
+
+void RebuildJunctionPresentation(JunctionData& junction, bool buildPhysicsIfReady) {
+    if (!junction.Valid() || junction.SceneId == 0u || junction.EntityId == 0u) return;
+
+    const auto arms = ResolveJunctionArmsWorldToLocal(junction);
+    const std::uint32_t tagId = ComputeSplineSurfaceTagId(junction.SurfaceTag);
+    KiteSpline::BuiltJunctionMesh built{};
+    if (!KiteSpline::SplineJunctionBuilder::Build(junction, arms, tagId, built)) {
+        return;
+    }
+    junction.CachedVertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+    junction.CachedIndexCount = static_cast<std::uint32_t>(built.Indices.size());
+    junction.CachedOuterRadius = built.ComputedOuterRadius;
+    std::memcpy(junction.CachedBoundsMin.data(), built.LocalBoundsMin, sizeof(built.LocalBoundsMin));
+    std::memcpy(junction.CachedBoundsMax.data(), built.LocalBoundsMax, sizeof(built.LocalBoundsMax));
+
+    if (procGeoService) {
+        if (junction.RenderProxyId == 0u && procGeoService->CreateMeshProxy) {
+            Kite::SDK::ProceduralMeshProxyDescPOD desc{};
+            desc.StructSize = sizeof(desc);
+            desc.Version = Kite::SDK::Version;
+            desc.AttachedEntity = {junction.SceneId, junction.EntityId};
+            desc.RotationWxyz[0] = 1.0f;
+            desc.Scale[0] = desc.Scale[1] = desc.Scale[2] = 1.0f;
+            std::memcpy(desc.LocalBoundsMin, built.LocalBoundsMin, sizeof(desc.LocalBoundsMin));
+            std::memcpy(desc.LocalBoundsMax, built.LocalBoundsMax, sizeof(desc.LocalBoundsMax));
+            desc.UseEntityTransform = 1u;
+            desc.Visible = 1u;
+            desc.CastsShadows = 1u;
+            desc.MaterialPath = junction.MaterialPath.empty() ? nullptr : junction.MaterialPath.c_str();
+            procGeoService->CreateMeshProxy(
+                procGeoService->User, owner, junction.SceneId, &desc, &junction.RenderProxyId);
+        }
+        if (junction.RenderProxyId != 0u && procGeoService->UpdateMeshProxy) {
+            Kite::SDK::ProceduralMeshLODDescPOD lod0{};
+            lod0.StructSize = sizeof(lod0);
+            lod0.Version = Kite::SDK::Version;
+            lod0.Vertices = built.Vertices.data();
+            lod0.VertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+            lod0.Indices = built.Indices.data();
+            lod0.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
+            lod0.MaxDistance = 400.0f;
+            procGeoService->UpdateMeshProxy(procGeoService->User, owner, junction.SceneId, junction.RenderProxyId, &lod0);
+            const float pos[3]{0.0f, 0.0f, 0.0f}, rot[4]{1.0f, 0.0f, 0.0f, 0.0f}, scl[3]{1.0f, 1.0f, 1.0f};
+            procGeoService->SetProxyTransformAndBounds(
+                procGeoService->User, owner, junction.SceneId, junction.RenderProxyId,
+                pos, rot, scl, built.LocalBoundsMin, built.LocalBoundsMax, true);
+            procGeoService->SetProxyVisibility(
+                procGeoService->User, owner, junction.SceneId, junction.RenderProxyId, true, true);
+        }
+    }
+
+    if (buildPhysicsIfReady && junction.GenerateCollider) {
+        CreateOrReplaceStaticMeshCollider(
+            junction.SceneId,
+            junction.EntityId,
+            built.PhysicsVerticesXYZ,
+            built.PhysicsIndices,
+            &built.PhysicsSurfaceTagIds,
+            junction.PhysicsBodyId);
+    } else if (!junction.GenerateCollider && physicsService && physicsService->DestroyPluginBody &&
+               junction.PhysicsBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, junction.SceneId, junction.PhysicsBodyId);
+        junction.PhysicsBodyId = 0u;
+    }
+
+    junction.GeometryDirty = false;
+}
+
+void NotifyJunctionModifiedImpl(JunctionData& junction) {
+    if (!junction.Valid()) return;
+    RebuildJunctionPresentation(junction, junction.Running);
+    if (junction.SceneId == 0u || junction.EntityId == 0u) return;
+
+    Kite::SDK::Transform xf{{0,0,0},{1,0,0,0},{1,1,1}};
+    if (services && services->GetTransform) {
+        (void)services->GetTransform(services->User, owner, {junction.SceneId, junction.EntityId}, &xf);
+    }
+    const float wmin[3]{
+        xf.Position[0] - junction.CachedOuterRadius,
+        xf.Position[1] + junction.CachedBoundsMin[1] - 1.0f,
+        xf.Position[2] - junction.CachedOuterRadius
+    };
+    const float wmax[3]{
+        xf.Position[0] + junction.CachedOuterRadius,
+        xf.Position[1] + junction.CachedBoundsMax[1] + 1.0f,
+        xf.Position[2] + junction.CachedOuterRadius
+    };
+    if (navService && navService->InvalidateWalkableBounds) {
+        navService->InvalidateWalkableBounds(navService->User, owner, junction.SceneId, wmin, wmax);
+    }
+    if (busService && busService->PublishPluginEvent) {
+        Kite::SDK::Contracts::SplineModifiedEventV1 ev{};
+        ev.StructSize = sizeof(ev);
+        ev.Version = Kite::SDK::Version;
+        ev.SceneId = junction.SceneId;
+        ev.EntityId = junction.EntityId;
+        std::memcpy(ev.BoundsMin, wmin, sizeof(wmin));
+        std::memcpy(ev.BoundsMax, wmax, sizeof(wmax));
+        busService->PublishPluginEvent(
+            busService->User, owner, junction.SceneId,
+            Kite::SDK::Contracts::kSplineModifiedEventTopic, &ev, sizeof(ev));
+    }
+}
+
 void NotifySplineModifiedImpl(Data& spline) {
     if (!spline.Valid()) return;
     RebuildSplinePresentation(spline, spline.Running);
@@ -361,6 +552,17 @@ void NotifySplineModifiedImpl(Data& spline) {
             Kite::SDK::Contracts::kSplineModifiedEventTopic,
             &ev,
             sizeof(ev));
+    }
+
+    // Auto-rebuild any road junctions connected to this spline
+    std::vector<JunctionData*> linkedJunctions;
+    for (const auto& [jKey, jPtr] : g_SceneJunctions) {
+        if (jKey.SceneId == spline.SceneId && jPtr && jPtr->ReferencesSpline(spline.EntityId)) {
+            linkedJunctions.push_back(jPtr);
+        }
+    }
+    for (JunctionData* jPtr : linkedJunctions) {
+        NotifyJunctionModifiedImpl(*jPtr);
     }
 }
 
@@ -468,6 +670,64 @@ Kite::SDK::Contracts::SplineCurveInterfaceV1 g_SplineBusVTable{
     &BusListSceneSplines
 };
 
+std::uint32_t BusListSceneJunctions(void*,
+                                    std::uint64_t sceneId,
+                                    std::uint64_t* outEntityIds,
+                                    std::uint32_t maxCount) {
+    std::vector<std::uint64_t> ids;
+    for (const auto& [k, jPtr] : g_SceneJunctions) {
+        if (k.SceneId == sceneId && jPtr && jPtr->Valid()) ids.push_back(k.EntityId);
+    }
+    std::sort(ids.begin(), ids.end());
+    const std::uint32_t total = static_cast<std::uint32_t>(ids.size());
+    if (outEntityIds && maxCount > 0u) {
+        const std::uint32_t n = std::min(total, maxCount);
+        for (std::uint32_t i = 0u; i < n; ++i) outEntityIds[i] = ids[i];
+    }
+    return total;
+}
+
+bool BusGetJunctionFootprint(void*,
+                             std::uint64_t sceneId,
+                             std::uint64_t junctionEntityId,
+                             Kite::SDK::Contracts::SplineJunctionFootprintV1* outFootprint) {
+    if (!outFootprint) return false;
+    *outFootprint = {};
+    outFootprint->StructSize = sizeof(*outFootprint);
+    outFootprint->Version = Kite::SDK::Version;
+    const auto it = g_SceneJunctions.find({sceneId, junctionEntityId});
+    if (it == g_SceneJunctions.end() || !it->second || !it->second->Valid()) return false;
+    const JunctionData& j = *it->second;
+    Kite::SDK::Transform xf{{0,0,0},{1,0,0,0},{1,1,1}};
+    if (services && services->GetTransform) {
+        (void)services->GetTransform(services->User, owner, {sceneId, junctionEntityId}, &xf);
+    }
+    const auto arms = ResolveJunctionArmsWorldToLocal(j);
+    outFootprint->Valid = 1u;
+    outFootprint->Topology = static_cast<std::uint8_t>(j.Topology);
+    outFootprint->ArmCount = static_cast<std::uint8_t>(std::min<std::size_t>(arms.size(), 8u));
+    std::memcpy(outFootprint->Center, xf.Position, sizeof(outFootprint->Center));
+    outFootprint->Radius = j.CachedOuterRadius;
+    outFootprint->InnerIslandRadius = j.InnerIslandRadius;
+    outFootprint->FilletRadius = j.FilletRadius;
+    outFootprint->SurfaceTagId = ComputeSplineSurfaceTagId(j.SurfaceTag);
+    for (std::uint8_t i = 0u; i < outFootprint->ArmCount; ++i) {
+        outFootprint->ArmDirsXZ[i][0] = arms[i].OutDirXZ[0];
+        outFootprint->ArmDirsXZ[i][1] = arms[i].OutDirXZ[1];
+        outFootprint->ArmWidths[i] = arms[i].Width;
+        outFootprint->ArmSplineUUIDs[i] = arms[i].SplineEntityUUID;
+    }
+    return true;
+}
+
+Kite::SDK::Contracts::SplineJunctionInterfaceV1 g_JunctionBusVTable{
+    sizeof(Kite::SDK::Contracts::SplineJunctionInterfaceV1),
+    Kite::SDK::Version,
+    nullptr,
+    &BusListSceneJunctions,
+    &BusGetJunctionFootprint
+};
+
 bool WorldQuerySplineAtDistance(void*,
                                 std::uint64_t sceneId,
                                 std::uint64_t entityId,
@@ -549,6 +809,49 @@ void NavWalkableSplineProvider(void*,
         chunk.PerTriangleSurfaceTags = extruded.PhysicsSurfaceTagIds.size() >= triCount
             ? extruded.PhysicsSurfaceTagIds.data()
             : nullptr;
+        chunk.PerTriangleAreaOverrides = areaOverrides.data();
+        chunk.TriangleCount = triCount;
+        emit(emitUser, &chunk);
+    }
+
+    for (const auto& [key, junc] : g_SceneJunctions) {
+        if (key.SceneId != sceneId || !junc || !junc->Valid() || !junc->ExportNavRoad) continue;
+        Kite::SDK::Transform xf{{0,0,0},{1,0,0,0},{1,1,1}};
+        if (services && services->GetTransform) {
+            (void)services->GetTransform(services->User, owner, {sceneId, key.EntityId}, &xf);
+        }
+        const auto arms = ResolveJunctionArmsWorldToLocal(*junc);
+        KiteSpline::BuiltJunctionMesh built{};
+        if (!KiteSpline::SplineJunctionBuilder::Build(*junc, arms, ComputeSplineSurfaceTagId(junc->SurfaceTag), built)) {
+            continue;
+        }
+        std::vector<float> worldXYZ(built.Vertices.size() * 3u);
+        float wmin[3]{1e20f, 1e20f, 1e20f};
+        float wmax[3]{-1e20f, -1e20f, -1e20f};
+        for (std::size_t v = 0u; v < built.Vertices.size(); ++v) {
+            TransformPoint(xf, built.Vertices[v].Position, worldXYZ.data() + v * 3u);
+            for (int c = 0; c < 3; ++c) {
+                wmin[c] = std::min(wmin[c], worldXYZ[v * 3u + c]);
+                wmax[c] = std::max(wmax[c], worldXYZ[v * 3u + c]);
+            }
+        }
+        if (clipMin3 && clipMax3) {
+            if (wmax[0] < clipMin3[0] || wmin[0] > clipMax3[0] ||
+                wmax[1] < clipMin3[1] || wmin[1] > clipMax3[1] ||
+                wmax[2] < clipMin3[2] || wmin[2] > clipMax3[2]) {
+                continue;
+            }
+        }
+        const std::uint32_t triCount = static_cast<std::uint32_t>(built.Indices.size() / 3u);
+        std::vector<std::uint8_t> areaOverrides(triCount, kNavAreaRoad);
+        Kite::SDK::NavTriangleChunkPOD chunk{};
+        chunk.StructSize = sizeof(chunk);
+        chunk.Version = Kite::SDK::Version;
+        chunk.VerticesXYZ = worldXYZ.data();
+        chunk.VertexCount = static_cast<std::uint32_t>(built.Vertices.size());
+        chunk.Indices = built.Indices.data();
+        chunk.IndexCount = static_cast<std::uint32_t>(built.Indices.size());
+        chunk.PerTriangleSurfaceTags = built.PhysicsSurfaceTagIds.data();
         chunk.PerTriangleAreaOverrides = areaOverrides.data();
         chunk.TriangleCount = triCount;
         emit(emitUser, &chunk);
@@ -859,6 +1162,105 @@ void FollowerUpdateBatch(void*,
     services->BatchSetTransforms(services->User, owner, entities, followerTransforms.data(), count);
 }
 
+// ---------- SplineJunction Component Hooks ----------
+
+void* JunctionCreate(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_t count) {
+    try {
+        auto value = std::make_unique<JunctionData>();
+        if (count && (!bytes || !value->Read(std::string(bytes, count)))) return nullptr;
+        value->SceneId = entity.Scene;
+        value->EntityId = entity.Entity;
+        if (entity.Scene != 0u && entity.Entity != 0u) {
+            g_SceneJunctions[{entity.Scene, entity.Entity}] = value.get();
+            RebuildJunctionPresentation(*value, false);
+        }
+        return value.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void JunctionDestroy(void*, void* value) {
+    auto* data = static_cast<JunctionData*>(value);
+    std::uint64_t rmScene = 0u, rmEnt = 0u;
+    if (data) {
+        rmScene = data->SceneId;
+        rmEnt = data->EntityId;
+        DestroyJunctionRuntimeHandles(*data);
+        if (data->SceneId != 0u && data->EntityId != 0u) {
+            const auto it = g_SceneJunctions.find({data->SceneId, data->EntityId});
+            if (it != g_SceneJunctions.end() && it->second == data) g_SceneJunctions.erase(it);
+        }
+    }
+    delete data;
+    if (rmScene != 0u && rmEnt != 0u && busService && busService->PublishPluginEvent && owner != 0u) {
+        Kite::SDK::Contracts::SplineModifiedEventV1 ev{
+            sizeof(Kite::SDK::Contracts::SplineModifiedEventV1), Kite::SDK::Version, rmScene, rmEnt, {0,0,0}, {0,0,0}};
+        busService->PublishPluginEvent(
+            busService->User, owner, rmScene, Kite::SDK::Contracts::kSplineModifiedEventTopic, &ev, sizeof(ev));
+    }
+}
+
+bool JunctionSerialize(void*, const void* value, Kite::SDK::TextSink sink, void* user) {
+    try {
+        if (!value || !sink) return false;
+        const std::string text = static_cast<const JunctionData*>(value)->Write();
+        return !text.empty() && sink(user, text.data(), static_cast<std::uint32_t>(text.size()));
+    } catch (...) {
+        return false;
+    }
+}
+
+void* JunctionClone(void*,
+                    const void* value,
+                    Kite::SDK::EntityRef destination,
+                    const Kite::SDK::EntityRemap* remaps,
+                    std::uint32_t remapCount) {
+    try {
+        if (!value) return nullptr;
+        auto copy = std::make_unique<JunctionData>(*static_cast<const JunctionData*>(value));
+        copy->Running = false;
+        copy->SceneId = destination.Scene;
+        copy->EntityId = destination.Entity;
+        copy->RenderProxyId = 0u;
+        copy->PhysicsBodyId = 0u;
+        copy->GeometryDirty = true;
+        copy->RemapEntities(remaps, remapCount);
+        if (destination.Scene != 0u && destination.Entity != 0u) {
+            g_SceneJunctions[{destination.Scene, destination.Entity}] = copy.get();
+            RebuildJunctionPresentation(*copy, false);
+        }
+        return copy.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void JunctionStart(void*, void* value, Kite::SDK::EntityRef entity) {
+    auto* data = static_cast<JunctionData*>(value);
+    data->Running = true;
+    data->SceneId = entity.Scene;
+    data->EntityId = entity.Entity;
+    RebuildJunctionPresentation(*data, true);
+}
+
+void JunctionStop(void*, void* value, Kite::SDK::EntityRef) {
+    auto* data = static_cast<JunctionData*>(value);
+    data->Running = false;
+    if (physicsService && physicsService->DestroyPluginBody && data->SceneId != 0u && data->PhysicsBodyId != 0u) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, data->SceneId, data->PhysicsBodyId);
+        data->PhysicsBodyId = 0u;
+    }
+}
+
+void JunctionUpdate(void*, void* value, Kite::SDK::EntityRef, Kite::SDK::Phase phase, float) {
+    if (!services || !value || phase != Kite::SDK::Phase::Late) return;
+    auto& data = *static_cast<JunctionData*>(value);
+    if (data.Running && data.GeometryDirty) {
+        RebuildJunctionPresentation(data, true);
+    }
+}
+
 } // namespace
 
 KITE_PLUGIN_EXPORT float* kite_spline_width(void* value) noexcept { return value ? &static_cast<Data*>(value)->Width : nullptr; }
@@ -1025,6 +1427,70 @@ KITE_PLUGIN_EXPORT bool kite_spline_apply_snapshot(void* value, const char* text
     }
 }
 
+KITE_PLUGIN_EXPORT bool kite_junction_set_topology(void* value, std::uint8_t topology) noexcept {
+    auto* j = static_cast<JunctionData*>(value);
+    if (!j || topology > 3u) return false;
+    j->Topology = static_cast<KiteSpline::JunctionTopology>(topology);
+    j->GeometryDirty = true;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_junction_add_arm(void* value,
+                                              std::uint64_t splineEntityUUID,
+                                              std::uint8_t attachEnd,
+                                              float width,
+                                              float fallbackAngleDeg,
+                                              float rollDeg) noexcept {
+    auto* j = static_cast<JunctionData*>(value);
+    if (!j || j->Arms.size() >= 8u) return false;
+    KiteSpline::JunctionArm arm{};
+    arm.SplineEntityUUID = splineEntityUUID;
+    arm.AttachEnd = attachEnd ? 1u : 0u;
+    arm.Width = (std::isfinite(width) && width > 0.25f) ? width : j->DefaultWidth;
+    arm.FallbackAngleDeg = std::isfinite(fallbackAngleDeg) ? fallbackAngleDeg : 0.0f;
+    arm.RollDeg = std::isfinite(rollDeg) ? rollDeg : 0.0f;
+    j->Arms.push_back(arm);
+    j->GeometryDirty = true;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_junction_set_fillet(void* value, float filletRadius, float innerIslandRadius) noexcept {
+    auto* j = static_cast<JunctionData*>(value);
+    if (!j || !std::isfinite(filletRadius) || filletRadius < 0.1f) return false;
+    j->FilletRadius = filletRadius;
+    if (std::isfinite(innerIslandRadius) && innerIslandRadius >= 0.0f) {
+        j->InnerIslandRadius = innerIslandRadius;
+    }
+    j->GeometryDirty = true;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT void kite_junction_rebuild_now(void* value) noexcept {
+    if (auto* j = static_cast<JunctionData*>(value)) {
+        NotifyJunctionModifiedImpl(*j);
+    }
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_junction_get_vertex_count(const void* value) noexcept {
+    return value ? static_cast<const JunctionData*>(value)->CachedVertexCount : 0u;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_junction_get_index_count(const void* value) noexcept {
+    return value ? static_cast<const JunctionData*>(value)->CachedIndexCount : 0u;
+}
+
+KITE_PLUGIN_EXPORT std::uint8_t kite_junction_get_topology(const void* value) noexcept {
+    return value ? static_cast<std::uint8_t>(static_cast<const JunctionData*>(value)->Topology) : 0u;
+}
+
+KITE_PLUGIN_EXPORT float* kite_junction_fillet_ptr(void* value) noexcept {
+    return value ? &static_cast<JunctionData*>(value)->FilletRadius : nullptr;
+}
+
+KITE_PLUGIN_EXPORT float* kite_junction_island_ptr(void* value) noexcept {
+    return value ? &static_cast<JunctionData*>(value)->InnerIslandRadius : nullptr;
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -1084,12 +1550,32 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         followerType.UpdateBatch = FollowerUpdateBatch;
         if (!services->RegisterComponent(services->User, owner, &followerType)) return false;
 
+        Kite::SDK::ComponentType junctionType{};
+        junctionType.StructSize = sizeof(junctionType);
+        junctionType.TypeId = "kite.spline/Junction";
+        junctionType.Schema = 1;
+        junctionType.Required = true;
+        junctionType.ContainsEntityReferences = true;
+        junctionType.Create = JunctionCreate;
+        junctionType.Destroy = JunctionDestroy;
+        junctionType.Serialize = JunctionSerialize;
+        junctionType.Clone = JunctionClone;
+        junctionType.Start = JunctionStart;
+        junctionType.Stop = JunctionStop;
+        junctionType.Update = JunctionUpdate;
+        if (!services->RegisterComponent(services->User, owner, &junctionType)) return false;
+
         if (busService && busService->RegisterPluginInterface) {
             busService->RegisterPluginInterface(
                 busService->User, owner,
                 Kite::SDK::Contracts::kSplineCurveInterfaceV1,
                 &g_SplineBusVTable,
                 sizeof(g_SplineBusVTable));
+            busService->RegisterPluginInterface(
+                busService->User, owner,
+                Kite::SDK::Contracts::kSplineJunctionInterfaceV1,
+                &g_JunctionBusVTable,
+                sizeof(g_JunctionBusVTable));
         }
         if (worldQueryService && worldQueryService->RegisterSplineCurveProvider) {
             worldQueryService->RegisterSplineCurveProvider(
@@ -1115,7 +1601,9 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     }
     if (busService && busService->UnregisterPluginInterface && owner != 0u) {
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kSplineCurveInterfaceV1);
+        busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kSplineJunctionInterfaceV1);
     }
+    g_SceneJunctions.clear();
     g_SceneSplines.clear();
     scratchTransforms.clear();
     followerTransforms.clear();

@@ -303,6 +303,165 @@ bool PopulateSplineLayerTiles(const Kite::SDK::RuntimeServices* services,
     return anyWritten;
 }
 
+float ComputeJunctionExcessDist(const Kite::SDK::Contracts::SplineJunctionFootprintV1& fp,
+                                float wx,
+                                float wz) noexcept {
+    const float dx = wx - fp.Center[0];
+    const float dz = wz - fp.Center[2];
+    const float distC = std::hypot(dx, dz);
+    const float coreR = std::max(2.0f, fp.Radius * 0.72f);
+    float bestExcess = std::max(0.0f, distC - coreR);
+
+    const float reach = std::max(coreR, fp.Radius * 1.15f);
+    const std::uint8_t nArms = std::min<std::uint8_t>(fp.ArmCount, 8u);
+    for (std::uint8_t i = 0u; i < nArms; ++i) {
+        const float dirX = fp.ArmDirsXZ[i][0];
+        const float dirZ = fp.ArmDirsXZ[i][1];
+        const float proj = dx * dirX + dz * dirZ;
+        if (proj < 0.0f || proj > reach) continue;
+        const float lat = std::abs(dx * (-dirZ) + dz * dirX);
+        const float hw = std::max(0.5f, fp.ArmWidths[i] * 0.5f);
+        bestExcess = std::min(bestExcess, std::max(0.0f, lat - hw));
+    }
+    return bestExcess;
+}
+
+bool PopulateJunctionLayerTiles(const Kite::SDK::RuntimeServices* services,
+                                const Kite::SDK::Contracts::SplineJunctionFootprintV1& fp,
+                                std::uint64_t owner,
+                                NativeTerrain& terrain,
+                                TerrainEditLayer& layer,
+                                float outLocalMin3[3],
+                                float outLocalMax3[3],
+                                std::uint32_t& outModMask) {
+    outModMask = 0u;
+    outLocalMin3[0] = outLocalMin3[1] = outLocalMin3[2] = std::numeric_limits<float>::max();
+    outLocalMax3[0] = outLocalMax3[1] = outLocalMax3[2] = std::numeric_limits<float>::lowest();
+    layer.HeightTiles.clear();
+    layer.SplatTiles.clear();
+    if (fp.Valid == 0u || fp.Radius <= 0.1f) return false;
+
+    const float embank = std::max(0.0f, layer.CarveEmbankmentWidth);
+    const float reach = fp.Radius * 1.2f + embank;
+    const float jMinX = fp.Center[0] - reach;
+    const float jMaxX = fp.Center[0] + reach;
+    const float jMinZ = fp.Center[2] - reach;
+    const float jMaxZ = fp.Center[2] + reach;
+
+    Kite::SDK::Transform xf{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    if (services && services->GetTransform && terrain.EntityId != 0u) {
+        (void)services->GetTransform(services->User, owner, {terrain.SceneId, terrain.EntityId}, &xf);
+    }
+    const float invScaleY = (std::abs(xf.Scale[1]) > 1e-6f) ? (1.0f / xf.Scale[1]) : 1.0f;
+    const float targetWorldY = fp.Center[1] + layer.CarveHeightOffset;
+    const float targetLocalH = (targetWorldY - xf.Position[1]) * invScaleY - terrain.Elevation;
+
+    const auto& baseHeights = (terrain.LayerStack.Initialized &&
+                               terrain.LayerStack.BaseHeights.size() == terrain.Heights.size())
+        ? terrain.LayerStack.BaseHeights
+        : terrain.Heights;
+
+    bool anyWritten = false;
+    for (std::uint32_t z = 0u; z < terrain.Depth; ++z) {
+        const float lz = static_cast<float>(z) * terrain.Spacing;
+        for (std::uint32_t x = 0u; x < terrain.Width; ++x) {
+            const float lx = static_cast<float>(x) * terrain.Spacing;
+            const std::size_t idx = static_cast<std::size_t>(z) * terrain.Width + x;
+            const float baseH = baseHeights[idx];
+            const float localPt[3]{lx, terrain.Elevation + baseH, lz};
+            float worldPt[3]{};
+            TransformPoint(xf, localPt, worldPt);
+
+            if (worldPt[0] < jMinX || worldPt[0] > jMaxX || worldPt[2] < jMinZ || worldPt[2] > jMaxZ) {
+                continue;
+            }
+            const float excess = ComputeJunctionExcessDist(fp, worldPt[0], worldPt[2]);
+            if (excess > embank) continue;
+
+            float blend = 1.0f;
+            if (excess > 0.0f) {
+                if (embank <= 1e-4f) continue;
+                const float t = std::clamp(excess / embank, 0.0f, 1.0f);
+                blend = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
+            }
+            const std::uint8_t maskU8 = static_cast<std::uint8_t>(std::clamp(std::llround(blend * 255.0f), 0ll, 255ll));
+            if (maskU8 == 0u) continue;
+
+            if (terrain.LayerStack.WriteHeightDelta(terrain, layer.LayerId, x, z, targetLocalH, maskU8)) {
+                outModMask |= 0x3u;
+                ExpandBounds3(outLocalMin3, outLocalMax3,
+                              lx - terrain.Spacing, terrain.Elevation + std::min(baseH, targetLocalH), lz - terrain.Spacing,
+                              lx + terrain.Spacing, terrain.Elevation + std::max(baseH, targetLocalH), lz + terrain.Spacing);
+                anyWritten = true;
+            }
+        }
+    }
+
+    if (layer.CarveRoadLayerIndex >= 0 &&
+        static_cast<std::uint32_t>(layer.CarveRoadLayerIndex) < terrain.Layers.size()) {
+        terrain.LayerStack.EnsureBaseSplatsCaptured(terrain);
+        const std::uint32_t activeLayers = static_cast<std::uint32_t>(
+            std::min<std::size_t>(terrain.Layers.size(), 8u));
+        const std::uint32_t roadLayer = static_cast<std::uint32_t>(layer.CarveRoadLayerIndex);
+        const std::uint32_t step = (terrain.ChunkSize > 1u) ? (terrain.ChunkSize - 1u) : 1u;
+        const std::uint32_t cxCount = terrain.ChunksX();
+        const std::uint32_t czCount = terrain.ChunksZ();
+        const std::uint32_t res = terrain.SplatResolutionPerChunk;
+
+        std::array<float, 8> fw{};
+        fw[roadLayer] = 1.0f;
+        const auto roadWeights = QuantizeRoadBlendSum255(fw, activeLayers);
+        const float paintFalloff = std::max(0.25f, embank * 0.5f);
+
+        for (std::uint32_t cz = 0u; cz < czCount; ++cz) {
+            const float cMinZ = static_cast<float>(cz * step) * terrain.Spacing;
+            const std::uint32_t endZ = std::min((cz + 1u) * step, terrain.Depth - 1u);
+            const float spanZ = static_cast<float>(std::max(1u, endZ - cz * step)) * terrain.Spacing;
+            for (std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+                const float cMinX = static_cast<float>(cx * step) * terrain.Spacing;
+                const std::uint32_t endX = std::min((cx + 1u) * step, terrain.Width - 1u);
+                const float spanX = static_cast<float>(std::max(1u, endX - cx * step)) * terrain.Spacing;
+                const std::uint32_t chunkIdx = cz * cxCount + cx;
+
+                for (std::uint32_t py = 0u; py < res; ++py) {
+                    const float lz = cMinZ + (static_cast<float>(py) / static_cast<float>(std::max(1u, res - 1u))) * spanZ;
+                    for (std::uint32_t px = 0u; px < res; ++px) {
+                        const float lx = cMinX + (static_cast<float>(px) / static_cast<float>(std::max(1u, res - 1u))) * spanX;
+                        const float localPt[3]{lx, terrain.Elevation, lz};
+                        float worldPt[3]{};
+                        TransformPoint(xf, localPt, worldPt);
+
+                        if (worldPt[0] < jMinX || worldPt[0] > jMaxX || worldPt[2] < jMinZ || worldPt[2] > jMaxZ) {
+                            continue;
+                        }
+                        const float excess = ComputeJunctionExcessDist(fp, worldPt[0], worldPt[2]);
+                        if (excess > paintFalloff) continue;
+
+                        float alpha = 1.0f;
+                        if (excess > 0.0f) {
+                            const float t = std::clamp(excess / paintFalloff, 0.0f, 1.0f);
+                            alpha = 0.5f * (1.0f + std::cos(t * 3.14159265359f));
+                        }
+                        const std::uint8_t maskU8 =
+                            static_cast<std::uint8_t>(std::clamp(std::llround(alpha * 255.0f), 0ll, 255ll));
+                        if (maskU8 == 0u) continue;
+
+                        if (terrain.LayerStack.WriteSplatDelta(
+                                terrain, layer.LayerId, chunkIdx, px, py, roadWeights.data(), maskU8)) {
+                            outModMask |= 0x4u;
+                            ExpandBounds3(outLocalMin3, outLocalMax3,
+                                          lx - terrain.Spacing, terrain.Elevation - 1.0f, lz - terrain.Spacing,
+                                          lx + terrain.Spacing, terrain.Elevation + 1.0f, lz + terrain.Spacing);
+                            anyWritten = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return anyWritten;
+}
+
 } // namespace
 
 bool SplineCarveUndoSnapshot::Apply(NativeTerrain& terrain, bool redo) const noexcept {
@@ -420,6 +579,97 @@ bool TerrainSplineCarver::CarveSplineIntoTerrain(const Kite::SDK::RuntimeService
     return !outSnapshot.IsEmpty();
 }
 
+bool TerrainSplineCarver::CarveJunctionIntoTerrain(const Kite::SDK::RuntimeServices* services,
+                                                   const Kite::SDK::PluginBusService* bus,
+                                                   std::uint64_t owner,
+                                                   NativeTerrain& terrain,
+                                                   std::uint64_t junctionEntityId,
+                                                   const SplineCarveSettings& settings,
+                                                   SplineCarveUndoSnapshot& outSnapshot) {
+    outSnapshot = {};
+    outSnapshot.SceneId = terrain.SceneId;
+    outSnapshot.EntityId = terrain.EntityId;
+    if (!services || !bus || !bus->QueryPluginInterface || owner == 0u ||
+        terrain.SceneId == 0u || !terrain.Valid()) {
+        return false;
+    }
+
+    const auto* junctionApi = static_cast<const Kite::SDK::Contracts::SplineJunctionInterfaceV1*>(
+        bus->QueryPluginInterface(
+            bus->User,
+            owner,
+            Kite::SDK::Contracts::kSplineJunctionInterfaceV1,
+            sizeof(Kite::SDK::Contracts::SplineJunctionInterfaceV1)));
+    if (!junctionApi || !junctionApi->GetJunctionFootprint) {
+        return false;
+    }
+
+    std::uint64_t targetJunction = junctionEntityId;
+    if (targetJunction == 0u && junctionApi->ListSceneJunctions) {
+        std::uint64_t ids[1]{0u};
+        if (junctionApi->ListSceneJunctions(junctionApi->User, terrain.SceneId, ids, 1u) > 0u) {
+            targetJunction = ids[0];
+        }
+    }
+    if (targetJunction == 0u) return false;
+
+    Kite::SDK::Contracts::SplineJunctionFootprintV1 fp{};
+    fp.StructSize = sizeof(fp);
+    fp.Version = Kite::SDK::Version;
+    if (!junctionApi->GetJunctionFootprint(junctionApi->User, terrain.SceneId, targetJunction, &fp) ||
+        fp.Valid == 0u) {
+        return false;
+    }
+
+    terrain.EnsureRuntimeStorage(false);
+    terrain.LayerStack.EnsureBaseCaptured(terrain);
+
+    TerrainEditLayer* layer = terrain.LayerStack.FindLayerBySpline(targetJunction);
+    std::vector<std::uint32_t> oldAffected;
+    const bool createdNew = (layer == nullptr);
+    if (layer) {
+        if (layer->IsLocked()) return false;
+        outSnapshot.HadBeforeLayer = true;
+        outSnapshot.BeforeLayer = *layer;
+        oldAffected = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    } else {
+        const std::string layerName = "JunctionCarve_" + std::to_string(targetJunction);
+        const std::uint32_t id = terrain.LayerStack.CreateLayer(
+            layerName.c_str(),
+            TerrainEditLayerKind::SplineCarve,
+            TerrainLayerBlendMode::Alpha,
+            1.0f,
+            targetJunction);
+        layer = terrain.LayerStack.FindLayer(id);
+    }
+    if (!layer) return false;
+
+    layer->CarveEmbankmentWidth = settings.EmbankmentWidth;
+    layer->CarveRoadLayerIndex = settings.RoadLayerIndex;
+    layer->CarveHeightOffset = settings.HeightOffset;
+
+    if (!PopulateJunctionLayerTiles(services, fp, owner, terrain, *layer,
+                                    outSnapshot.BoundsMin, outSnapshot.BoundsMax, outSnapshot.ModificationMask)) {
+        if (createdNew) {
+            (void)terrain.LayerStack.RemoveLayer(layer->LayerId);
+        } else if (outSnapshot.HadBeforeLayer) {
+            *layer = outSnapshot.BeforeLayer;
+        }
+        return false;
+    }
+
+    std::vector<std::uint32_t> newAffected = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+    std::unordered_set<std::uint32_t> unionSet(oldAffected.begin(), oldAffected.end());
+    unionSet.insert(newAffected.begin(), newAffected.end());
+    outSnapshot.AffectedChunks.assign(unionSet.begin(), unionSet.end());
+    std::sort(outSnapshot.AffectedChunks.begin(), outSnapshot.AffectedChunks.end());
+
+    outSnapshot.HasAfterLayer = true;
+    outSnapshot.AfterLayer = *layer;
+    terrain.LayerStack.RecompositeChunks(terrain, outSnapshot.AffectedChunks);
+    return !outSnapshot.IsEmpty();
+}
+
 bool TerrainSplineCarver::RefreshLinkedSplineLayer(const Kite::SDK::RuntimeServices* services,
                                                    const Kite::SDK::PluginBusService* bus,
                                                    std::uint64_t owner,
@@ -452,7 +702,41 @@ bool TerrainSplineCarver::RefreshLinkedSplineLayer(const Kite::SDK::RuntimeServi
         splineApi->GetTotalLength(splineApi->User, terrain.SceneId, splineEntityId, &len) && len > 1e-4f;
 
     if (!splineAlive) {
-        // Spline was removed: delete its carve layer and recomposite affected chunks back to base terrain.
+        // Also check whether this linked UUID is a road Junction rather than a Spline
+        const Kite::SDK::Contracts::SplineJunctionInterfaceV1* junctionApi = nullptr;
+        if (bus && bus->QueryPluginInterface && owner != 0u) {
+            junctionApi = static_cast<const Kite::SDK::Contracts::SplineJunctionInterfaceV1*>(
+                bus->QueryPluginInterface(
+                    bus->User,
+                    owner,
+                    Kite::SDK::Contracts::kSplineJunctionInterfaceV1,
+                    sizeof(Kite::SDK::Contracts::SplineJunctionInterfaceV1)));
+        }
+        Kite::SDK::Contracts::SplineJunctionFootprintV1 fp{};
+        fp.StructSize = sizeof(fp);
+        fp.Version = Kite::SDK::Version;
+        if (junctionApi && junctionApi->GetJunctionFootprint &&
+            junctionApi->GetJunctionFootprint(junctionApi->User, terrain.SceneId, splineEntityId, &fp) &&
+            fp.Valid != 0u) {
+            if (!PopulateJunctionLayerTiles(services, fp, owner, terrain, *layer,
+                                            outLocalMin3, outLocalMax3, outModMask)) {
+                layer->HeightTiles.clear();
+                layer->SplatTiles.clear();
+                terrain.LayerStack.RecompositeChunks(terrain, oldChunks);
+                outModMask = 0x7u;
+                return true;
+            }
+            std::vector<std::uint32_t> newChunks = terrain.LayerStack.CollectLayerAffectedChunks(terrain, *layer);
+            std::unordered_set<std::uint32_t> unionSet(oldChunks.begin(), oldChunks.end());
+            unionSet.insert(newChunks.begin(), newChunks.end());
+            std::vector<std::uint32_t> unionChunks(unionSet.begin(), unionSet.end());
+            std::sort(unionChunks.begin(), unionChunks.end());
+            terrain.LayerStack.RecompositeChunks(terrain, unionChunks);
+            outModMask |= 0x3u;
+            return true;
+        }
+
+        // Spline/Junction was removed: delete its carve layer and recomposite affected chunks back to base terrain.
         (void)terrain.LayerStack.RemoveLayer(layerId);
         if (!oldChunks.empty()) {
             terrain.LayerStack.RecompositeChunks(terrain, oldChunks);

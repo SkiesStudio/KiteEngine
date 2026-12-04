@@ -490,6 +490,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineFollower.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineJunction.cpp
     )
     target_include_directories(KiteTestSplineRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
