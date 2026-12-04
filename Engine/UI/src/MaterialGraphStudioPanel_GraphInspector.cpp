@@ -582,6 +582,64 @@ using namespace Kite::MaterialGraphStudioInternal;
         ImGui::TextDisabled("Shading Model: %s", doc.ShadingModel.c_str());
         ImGui::TextDisabled("Nodes: %zu | Wires: %zu | Params: %zu",
                             doc.Nodes.size(), doc.Connections.size(), doc.Parameters.size());
+
+        if (ImGui::CollapsingHeader("M28 Route & Decal Diagnostics", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const auto& er = m_LastPreviewResult.EffectiveRoute;
+            if (!er.EffectiveGeometryRoute.empty()) {
+                ImGui::Text("Route: %s", er.EffectiveGeometryRoute.c_str());
+                ImGui::TextDisabled("Light: %s | Mat: %s", er.EffectiveLightingRoute.c_str(), er.EffectiveMaterialRoute.c_str());
+                ImGui::Text("Probes: %s", er.EffectiveProbeStorageMode.c_str());
+                if (!er.ProbeStorageSummary.empty()) {
+                    ImGui::TextDisabled("  %s", er.ProbeStorageSummary.c_str());
+                }
+                if (!er.ProbeStorageReason.empty()) {
+                    ImGui::TextDisabled("  Reason: %s", er.ProbeStorageReason.c_str());
+                }
+                ImGui::Text("Decals: %s (%s)", er.EffectiveDecalRoute.c_str(), er.DecalRouteReason.c_str());
+            } else {
+                ImGui::TextDisabled("Preview route not rendered yet.");
+            }
+            DecalMaterialEligibility eligibility{};
+            std::string decalSummary;
+            const bool decalOk = EvaluateCurrentDecalEligibility(eligibility, &decalSummary);
+            ImGui::TextColored(
+                decalOk ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.62f, 0.34f, 1.0f),
+                "Decal Eligibility: %s", decalSummary.c_str());
+        }
+    }
+
+    bool MaterialGraphStudioPanel::EvaluateCurrentDecalEligibility(DecalMaterialEligibility& outEligibility,
+                                                                       std::string* outSummary) const {
+        MaterialGraphDiagnostic mgDiag{};
+        const bool ok = MaterialGraphHLSL::ValidateDecalMaterialEligibility(
+            m_Session.Document(), outEligibility, &mgDiag) && outEligibility.Eligible;
+        if (outSummary) {
+            if (ok) {
+                std::string s = "Eligible";
+                bool anyMap = false;
+                auto addMap = [&](bool present, const char* label) {
+                    if (!present) return;
+                    s += anyMap ? "+" : " | Maps: ";
+                    s += label;
+                    anyMap = true;
+                };
+                addMap(!outEligibility.Extracted.AlbedoTexturePath.empty(), "Albedo");
+                addMap(!outEligibility.Extracted.NormalTexturePath.empty(), "Normal");
+                addMap(!outEligibility.Extracted.RoughnessTexturePath.empty(), "Rough");
+                addMap(!outEligibility.Extracted.MetallicTexturePath.empty(), "Metal");
+                if (!anyMap) s += " | ConstantsOnly";
+                *outSummary = std::move(s);
+            } else {
+                const std::string code = !outEligibility.DiagnosticCode.empty()
+                    ? outEligibility.DiagnosticCode
+                    : (!mgDiag.Code.empty() ? mgDiag.Code : "DECAL_MAT_INELIGIBLE");
+                const std::string reason = !outEligibility.Reason.empty()
+                    ? outEligibility.Reason
+                    : (!mgDiag.Message.empty() ? mgDiag.Message : "Unsupported for projected decals");
+                *outSummary = "Ineligible [" + code + "]: " + reason;
+            }
+        }
+        return ok;
     }
 
     void MaterialGraphStudioPanel::RenderNodeInspector(uint64_t nodeID) {

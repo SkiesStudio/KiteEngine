@@ -496,6 +496,7 @@ namespace Kite {
         m_LastDecalCorrespondence = nullptr;
         m_LastPrevDecalCorrespondence = nullptr;
         m_DecalViewHistories.clear();
+        m_SubCaptureDecalHash.Shutdown();
         m_LastDecalDBufferLayout = RHIResourceLayout::ShaderResourceStorage;
         m_LastDecalDispatchWidth = 0u;
         m_LastDecalDispatchHeight = 0u;

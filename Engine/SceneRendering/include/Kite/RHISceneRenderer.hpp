@@ -345,7 +345,7 @@ namespace Kite {
         KITE_API const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const;
 
         // Independent mirrored planar reflection capture (M15-U5-46.1..46.3, 46.6)
-        PlanarReflectionCaptureResult CapturePlanarReflection(
+        KITE_API PlanarReflectionCaptureResult CapturePlanarReflection(
             const RenderWorld& world,
             const PerspectiveCamera& mainCamera,
             const RenderPlanarReflector& reflector,
@@ -353,7 +353,7 @@ namespace Kite {
             RHI::RHITexture* targetDepth,
             const SceneRenderSettings& settings = SceneRenderSettings{},
             const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride = nullptr);
-        PlanarReflectionCaptureResult CapturePlanarReflectionToTargets(
+        KITE_API PlanarReflectionCaptureResult CapturePlanarReflectionToTargets(
             const RenderWorld& world,
             const PerspectiveCamera& mainCamera,
             const RenderPlanarReflector& reflector,
@@ -365,15 +365,15 @@ namespace Kite {
         void RequestPlanarReflectionCapture(const std::string& reflectorKey);
         void RequestPlanarReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
         void RequestPlanarReflectionCapture(const RenderPlanarReflector& reflector);
-        void InvalidatePlanarReflection(const std::string& reflectorKey, const std::string& reason = "manual_invalidation");
-        void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
-        void InvalidatePlanarReflection(const RenderPlanarReflector& reflector, const std::string& reason = "manual_invalidation");
-        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const std::string& reflectorKey) const;
-        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(uint64_t entityID, UUID stableUUID = 0) const;
-        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const RenderPlanarReflector& reflector) const;
-        PlanarReflectionCacheStats GetPlanarReflectionCacheStats() const;
-        void ClearPlanarReflectionCaptures();
-        PlanarReflectionDomainStamps ComputePlanarCaptureDomainStamps(
+        KITE_API void InvalidatePlanarReflection(const std::string& reflectorKey, const std::string& reason = "manual_invalidation");
+        KITE_API void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        KITE_API void InvalidatePlanarReflection(const RenderPlanarReflector& reflector, const std::string& reason = "manual_invalidation");
+        KITE_API std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const std::string& reflectorKey) const;
+        KITE_API std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        KITE_API std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const RenderPlanarReflector& reflector) const;
+        KITE_API PlanarReflectionCacheStats GetPlanarReflectionCacheStats() const;
+        KITE_API void ClearPlanarReflectionCaptures();
+        KITE_API PlanarReflectionDomainStamps ComputePlanarCaptureDomainStamps(
             const RenderWorld& world,
             const PerspectiveCamera& mainCamera,
             const RenderPlanarReflector& reflector,
@@ -637,6 +637,7 @@ namespace Kite {
             bool PrevHadActiveDecals = false;
         };
         std::unordered_map<DecalViewHistoryKey, ViewDecalCorrespondenceHistory, DecalViewHistoryKeyHash> m_DecalViewHistories;
+        RHI::RHITexture m_SubCaptureDecalHash;
         uint64_t m_LastViewKey = 0ull;
         uint32_t m_LastDecalDispatchWidth = 0u;
         uint32_t m_LastDecalDispatchHeight = 0u;

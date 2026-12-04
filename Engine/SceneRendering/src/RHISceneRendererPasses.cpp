@@ -522,36 +522,39 @@ namespace Kite {
             for (uint32_t level = 0; level < 6u; ++level) bloomTargets[level] = viewTargets->GetBloom(level);
         }
 
+        const bool isSubCaptureView = captureActive || planarActive;
         const uint64_t viewKey = (!captureLinearHdr && m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u)
             ? ((static_cast<uint64_t>(view.Kind) << 56u) ^ m_ActiveViewOverrides->ViewInstanceKey)
             : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
-        if (!captureLinearHdr) {
+        if (!isSubCaptureView) {
             m_LastViewKey = viewKey;
         }
         const DecalViewHistoryKey decalViewKey{ viewKey, width, height };
         const uint64_t curEpoch = m_Device->GetEpoch();
         ViewDecalCorrespondenceHistory* decalHist = nullptr;
-        if (auto it = m_DecalViewHistories.find(decalViewKey); it != m_DecalViewHistories.end()) {
-            decalHist = &it->second;
-            const bool sizeOrEpochMismatch =
-                decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch ||
-                !decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid();
-            const bool hardViewReset = view.CameraCut ||
-                Any(viewCtx.GetResetReasons() & (ViewResetReason::Initial | ViewResetReason::Resize |
-                                                 ViewResetReason::ViewSwitch | ViewResetReason::CameraCut |
-                                                 ViewResetReason::SceneRevision | ViewResetReason::TargetGeneration |
-                                                 ViewResetReason::DeviceEpoch));
-            if (sizeOrEpochMismatch || hardViewReset) {
-                if (sizeOrEpochMismatch) {
-                    decalHist->Hashes[0].Shutdown();
-                    decalHist->Hashes[1].Shutdown();
+        if (!isSubCaptureView) {
+            if (auto it = m_DecalViewHistories.find(decalViewKey); it != m_DecalViewHistories.end()) {
+                decalHist = &it->second;
+                const bool sizeOrEpochMismatch =
+                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch ||
+                    !decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid();
+                const bool hardViewReset = view.CameraCut ||
+                    Any(viewCtx.GetResetReasons() & (ViewResetReason::Initial | ViewResetReason::Resize |
+                                                     ViewResetReason::ViewSwitch | ViewResetReason::CameraCut |
+                                                     ViewResetReason::SceneRevision | ViewResetReason::TargetGeneration |
+                                                     ViewResetReason::DeviceEpoch));
+                if (sizeOrEpochMismatch || hardViewReset) {
+                    if (sizeOrEpochMismatch) {
+                        decalHist->Hashes[0].Shutdown();
+                        decalHist->Hashes[1].Shutdown();
+                    }
+                    decalHist->HasPrevValid = false;
+                    decalHist->PrevHadActiveDecals = false;
+                    decalHist->CurrSlot = 0u;
                 }
-                decalHist->HasPrevValid = false;
-                decalHist->PrevHadActiveDecals = false;
-                decalHist->CurrSlot = 0u;
             }
         }
-        const bool needDecalZeroClear = !useDecals && (decalHist != nullptr) && decalHist->PrevHadActiveDecals &&
+        const bool needDecalZeroClear = !isSubCaptureView && !useDecals && (decalHist != nullptr) && decalHist->PrevHadActiveDecals &&
             (activeSampleCount == 1) && m_DecalBufferPass && m_DecalBufferPass->IsInitialized();
         const bool decalHashActiveThisFrame = useDecals || needDecalZeroClear;
 
@@ -563,33 +566,46 @@ namespace Kite {
         RHITexture* decalCorrespondenceTex = nullptr;
         RHITexture* prevDecalCorrespondenceTex = nullptr;
         if (decalHashActiveThisFrame) {
-            if (!decalHist) {
-                decalHist = &m_DecalViewHistories[decalViewKey];
-            }
-            if (!decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid() ||
-                decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch) {
-                auto ensureHashTex = [&](RHITexture& tex, const char* name) -> bool {
-                    tex.Shutdown();
-                    auto desc = RHITextureDesc::StorageTexture2D(width, height, kDecalCorrespondenceHashFormat, name);
-                    desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
-                                 RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                    return tex.Init(desc);
-                };
-                if (!ensureHashTex(decalHist->Hashes[0], "ViewDecalCorrHash0") ||
-                    !ensureHashTex(decalHist->Hashes[1], "ViewDecalCorrHash1")) {
-                    return false;
+            auto ensureHashTex = [&](RHITexture& tex, const char* name) -> bool {
+                tex.Shutdown();
+                auto desc = RHITextureDesc::StorageTexture2D(width, height, kDecalCorrespondenceHashFormat, name);
+                desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
+                             RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                return tex.Init(desc);
+            };
+            if (isSubCaptureView) {
+                if (!m_SubCaptureDecalHash.IsValid() ||
+                    m_SubCaptureDecalHash.GetWidth() != width ||
+                    m_SubCaptureDecalHash.GetHeight() != height ||
+                    m_SubCaptureDecalHash.GetHandle().Epoch != curEpoch) {
+                    if (!ensureHashTex(m_SubCaptureDecalHash, "SubCaptureDecalCorrHash")) {
+                        return false;
+                    }
                 }
-                decalHist->Width = width;
-                decalHist->Height = height;
-                decalHist->DeviceEpoch = curEpoch;
-                decalHist->CurrSlot = 0u;
-                decalHist->HasPrevValid = false;
-                decalHist->PrevHadActiveDecals = false;
+                decalCorrespondenceTex = &m_SubCaptureDecalHash;
+                prevDecalCorrespondenceTex = nullptr;
+            } else {
+                if (!decalHist) {
+                    decalHist = &m_DecalViewHistories[decalViewKey];
+                }
+                if (!decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid() ||
+                    decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch) {
+                    if (!ensureHashTex(decalHist->Hashes[0], "ViewDecalCorrHash0") ||
+                        !ensureHashTex(decalHist->Hashes[1], "ViewDecalCorrHash1")) {
+                        return false;
+                    }
+                    decalHist->Width = width;
+                    decalHist->Height = height;
+                    decalHist->DeviceEpoch = curEpoch;
+                    decalHist->CurrSlot = 0u;
+                    decalHist->HasPrevValid = false;
+                    decalHist->PrevHadActiveDecals = false;
+                }
+                const uint32_t currSlot = decalHist->CurrSlot & 1u;
+                const uint32_t prevSlot = currSlot ^ 1u;
+                decalCorrespondenceTex = &decalHist->Hashes[currSlot];
+                prevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
             }
-            const uint32_t currSlot = decalHist->CurrSlot & 1u;
-            const uint32_t prevSlot = currSlot ^ 1u;
-            decalCorrespondenceTex = &decalHist->Hashes[currSlot];
-            prevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
         }
         const bool wantVisBufferGBuffer = earlyRoute.VisibilityBufferActive &&
             (settings.GeometryRouteMode == GeometryVisibilityMode::Auto ||

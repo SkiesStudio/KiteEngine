@@ -125,6 +125,8 @@ namespace Kite {
         RHIViewportDescriptor* GetPreviewRHIViewport() const noexcept { return m_PreviewRHIViewport.get(); }
         Scene* GetPreviewScene() const noexcept { return m_PreviewScene.get(); }
         const RenderResult& GetLastPreviewRenderResult() const noexcept { return m_LastPreviewResult; }
+        const EffectiveRouteReport& GetLastPreviewEffectiveRoute() const noexcept { return m_LastPreviewResult.EffectiveRoute; }
+        bool EvaluateCurrentDecalEligibility(struct DecalMaterialEligibility& outEligibility, std::string* outSummary = nullptr) const;
         const SceneRenderSettings& GetEffectivePreviewRenderSettings() const noexcept { return m_LastEffectivePreviewSettings; }
         const std::string& GetPreviewRenderDiagnostic() const noexcept { return m_PreviewDiagnostic; }
         const std::string& GetPreviewEnvironmentFallbackReason() const noexcept { return m_PreviewEnvironmentFallbackReason; }

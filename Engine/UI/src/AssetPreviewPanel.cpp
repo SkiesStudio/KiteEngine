@@ -21,6 +21,8 @@
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/Window.hpp>
 #include <Kite/Components.hpp>
@@ -152,8 +154,36 @@ namespace Kite {
         if (m_HasAsset) m_SceneNeedsRebuild=true;
     }
 
+    void AssetPreviewPanel::RefreshMaterialDecalEligibility(const std::filesystem::path& assetPath) {
+        m_LastMaterialDecalEligible = true;
+        m_LastMaterialDecalSummary.clear();
+        const std::string sourceText = FileSystem::ReadTextFile(assetPath);
+        if (sourceText.empty()) {
+            m_LastMaterialDecalEligible = false;
+            m_LastMaterialDecalSummary = "DECAL_MAT_INVALID: Empty or unreadable material asset source.";
+            return;
+        }
+        DecalMaterialEligibility eligibility{};
+        MaterialGraphDiagnostic mgDiag{};
+        if (!MaterialGraphHLSL::ValidateDecalMaterialEligibility(sourceText, eligibility, &mgDiag) || !eligibility.Eligible) {
+            m_LastMaterialDecalEligible = false;
+            const std::string code = !eligibility.DiagnosticCode.empty()
+                ? eligibility.DiagnosticCode
+                : (!mgDiag.Code.empty() ? mgDiag.Code : "DECAL_MAT_INELIGIBLE");
+            const std::string reason = !eligibility.Reason.empty()
+                ? eligibility.Reason
+                : (!mgDiag.Message.empty() ? mgDiag.Message : "Material is not eligible for projected decals.");
+            m_LastMaterialDecalSummary = code + ": " + reason;
+            return;
+        }
+        m_LastMaterialDecalEligible = true;
+        m_LastMaterialDecalSummary = eligibility.Extracted.IsGraph ? "Eligible (MaterialGraph)" : "Eligible (Flat PBR)";
+    }
+
     void AssetPreviewPanel::SetAsset(const std::filesystem::path& assetPath) {
         m_CurrentAssetPath = assetPath;
+        m_LastMaterialDecalEligible = true;
+        m_LastMaterialDecalSummary.clear();
         if (assetPath.empty() || !std::filesystem::exists(assetPath)) {
             m_HasAsset = false;
             m_IsPrefab = false;
@@ -234,6 +264,7 @@ namespace Kite {
                 m_Zoom = 1.0f;
                 m_PanOffset = glm::vec3(0.0f);
                 m_ActiveMaterial = mat;
+                RefreshMaterialDecalEligibility(assetPath);
                 m_SceneNeedsRebuild = true;
                 return;
             }
@@ -945,6 +976,7 @@ namespace Kite {
         }
 
         const auto result=RenderService::Get().RenderView(*m_PreviewScene, request);
+        m_LastEffectiveRoute = result.EffectiveRoute;
         m_RenderDiagnostic=result.ErrorMessage;
         if (result.Success) m_PendingHistoryReset = false;
         std::vector<std::string> readiness;
@@ -1198,6 +1230,22 @@ namespace Kite {
         if (ImGui::IsItemHovered()) {
             ImGui::BeginTooltip();
             ImGui::TextUnformatted(PathToUtf8(m_CurrentAssetPath.filename()).c_str());
+            if (!m_LastEffectiveRoute.EffectiveGeometryRoute.empty()) {
+                ImGui::Separator();
+                ImGui::Text("Route: %s | Lighting: %s | Material: %s",
+                            m_LastEffectiveRoute.EffectiveGeometryRoute.c_str(),
+                            m_LastEffectiveRoute.EffectiveLightingRoute.c_str(),
+                            m_LastEffectiveRoute.EffectiveMaterialRoute.c_str());
+                ImGui::Text("Probes: %s (%s) | Decals: %s",
+                            m_LastEffectiveRoute.EffectiveProbeStorageMode.c_str(),
+                            m_LastEffectiveRoute.ProbeStorageSummary.c_str(),
+                            m_LastEffectiveRoute.EffectiveDecalRoute.c_str());
+            }
+            if (!m_LastMaterialDecalSummary.empty()) {
+                ImGui::TextColored(
+                    m_LastMaterialDecalEligible ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.62f, 0.34f, 1.0f),
+                    "Decal Eligibility: %s", m_LastMaterialDecalSummary.c_str());
+            }
             if (!m_RenderDiagnostic.empty()) {
                 ImGui::Separator();
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);

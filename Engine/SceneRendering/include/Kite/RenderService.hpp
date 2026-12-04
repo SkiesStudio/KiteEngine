@@ -92,6 +92,7 @@ namespace Kite {
         KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request,
                                 const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
         KITE_API void PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document);
+        RHISceneRenderer* GetSceneRendererForTest() { return m_RHIRenderer.get(); }
         KITE_API void ClearPublishedMaterialGraph(const std::filesystem::path& assetPath);
 
         KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;

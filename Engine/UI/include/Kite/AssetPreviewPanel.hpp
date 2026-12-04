@@ -71,6 +71,9 @@ namespace Kite {
         Scene* GetPreviewScene() const { return m_PreviewScene.get(); }
         void ShutdownPreview();
         const std::string& GetRenderDiagnostic() const { return m_RenderDiagnostic; }
+        const EffectiveRouteReport& GetLastEffectiveRoute() const { return m_LastEffectiveRoute; }
+        bool IsLastMaterialDecalEligible() const { return m_LastMaterialDecalEligible; }
+        const std::string& GetLastMaterialDecalSummary() const { return m_LastMaterialDecalSummary; }
         void UpdateMaterialPreview(const MaterialComponent& mat);
 
         void RenderPreviewViewport();
@@ -85,6 +88,10 @@ namespace Kite {
 
     private:
         std::string m_RenderDiagnostic;
+        EffectiveRouteReport m_LastEffectiveRoute{};
+        bool m_LastMaterialDecalEligible = true;
+        std::string m_LastMaterialDecalSummary;
+        void RefreshMaterialDecalEligibility(const std::filesystem::path& assetPath);
         void RenderPreview(float width, float height);
         void RebuildPreviewScene();
         bool IsMaterialPreview() const;

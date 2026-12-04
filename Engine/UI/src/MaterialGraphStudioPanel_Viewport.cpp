@@ -906,10 +906,33 @@ using namespace Kite::MaterialGraphStudioInternal;
                 if (!statusNote.empty()) {
                     ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.35f, 1.0f), "%s", statusNote.c_str());
                 } else {
-                    ImGui::TextDisabled("%s | %s%s",
+                    const auto& er = m_LastPreviewResult.EffectiveRoute;
+                    ImGui::TextDisabled("%s | %s%s%s",
                                         meshNames[std::clamp(static_cast<int>(m_PreviewMeshType), 0, 4)],
                                         envNames[envIdx],
-                                        backdrop ? " | Backdrop" : "");
+                                        backdrop ? " | Backdrop" : "",
+                                        er.EffectiveGeometryRoute.empty() ? "" : (" | " + er.EffectiveGeometryRoute).c_str());
+                }
+                if (ImGui::IsItemHovered()) {
+                    const auto& er = m_LastPreviewResult.EffectiveRoute;
+                    ImGui::BeginTooltip();
+                    if (!er.EffectiveGeometryRoute.empty()) {
+                        ImGui::Text("Route: %s | Lighting: %s | Material: %s",
+                                    er.EffectiveGeometryRoute.c_str(),
+                                    er.EffectiveLightingRoute.c_str(),
+                                    er.EffectiveMaterialRoute.c_str());
+                        ImGui::Text("Probes: %s (%s) | Decals: %s",
+                                    er.EffectiveProbeStorageMode.c_str(),
+                                    er.ProbeStorageSummary.c_str(),
+                                    er.EffectiveDecalRoute.c_str());
+                    }
+                    DecalMaterialEligibility elig{};
+                    std::string decalSummary;
+                    const bool eligOk = EvaluateCurrentDecalEligibility(elig, &decalSummary);
+                    ImGui::TextColored(
+                        eligOk ? ImVec4(0.46f, 0.86f, 0.56f, 1.0f) : ImVec4(0.96f, 0.62f, 0.34f, 1.0f),
+                        "Decal: %s", decalSummary.c_str());
+                    ImGui::EndTooltip();
                 }
             }
         }
