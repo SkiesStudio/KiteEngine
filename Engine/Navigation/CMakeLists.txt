@@ -1,5 +1,8 @@
 add_library(KiteNavigation OBJECT
     src/NavigationModule.cpp
+    src/NavGeometryBuilder.cpp
+    src/NavMeshTileCache.cpp
+    src/NavigationWorld.cpp
 )
 add_library(Kite::Navigation ALIAS KiteNavigation)
 
