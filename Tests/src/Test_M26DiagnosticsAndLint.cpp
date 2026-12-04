@@ -1,10 +1,17 @@
+#include <Kite/AssetLinter.hpp>
+#include <Kite/AssetSerializer.hpp>
 #include <Kite/ClusterDAGData.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryCooker.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/NaniteVisualizePass.hpp>
 #include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RHISceneRenderer.hpp>
@@ -739,10 +746,121 @@ namespace {
         return ok;
     }
 
+    bool TestNaniteAssetLintRulesG001ToG004() {
+        using namespace Kite;
+        std::error_code ec;
+        const std::filesystem::path root =
+            std::filesystem::temp_directory_path(ec) / "KiteM26DiagAndLint_Smoke";
+        std::filesystem::remove_all(root, ec);
+        std::filesystem::create_directories(root / "assets", ec);
+        struct DirGuard {
+            std::filesystem::path Dir;
+            ~DirGuard() {
+                std::error_code e;
+                std::filesystem::remove_all(Dir, e);
+            }
+        } guard{ root };
+
+        auto writeProj = [&](u32 budgetMB) {
+            auto proj = std::make_shared<Project>();
+            auto& cfg = proj->GetConfig();
+            cfg.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
+            cfg.Name = "M26LintSmoke";
+            cfg.StartScene = "Start.kitescene";
+            cfg.AssetDirectory = "assets";
+            cfg.DefaultCookProfile = "Development";
+            cfg.CookProfiles = ProjectConfig::MakeDefaultCookProfiles();
+            for (auto& p : cfg.CookProfiles) {
+                p.GenerateVirtualGeometryPages = false;
+                p.NanitePagePoolBudgetMB = budgetMB;
+            }
+            ProjectSerializer ser(proj);
+            return ser.Serialize(root / "Project.kiteproj");
+        };
+
+        auto writeScene = [&](const std::string& meshRel, const std::string& matRel) {
+            std::string scene =
+                "Scene: SmokeScene\nEntities:\n"
+                "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"" + meshRel + "\"\n"
+                "    MaterialComponent:\n      AssetPath: \"" + matRel + "\"\n";
+            std::string err;
+            return FileSystem::WriteTextFileAtomically(root / "assets/Start.kitescene", scene, &err);
+        };
+
+        // Non-manifold mesh (G001), 64-tri grid with VPAG disabled + low threshold (G002),
+        // Subsurface MaterialGraph (G004), and 16 MB invalid pool budget (G003).
+        KiteMeshSource nmMesh;
+        nmMesh.Name = "NM";
+        nmMesh.Vertices = {
+            { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }
+        };
+        nmMesh.Indices = { 0, 1, 2,  0, 1, 3,  0, 1, 4 }; // edge (0,1) incident to 3 triangles
+        bool ok = Check(AssetSerializer::SaveToKiteText(root / "assets/nm.kite", nmMesh), "Save nm.kite");
+
+        KiteMeshSource bigGrid;
+        bigGrid.Name = "Grid";
+        for (uint32_t z = 0; z <= 8; ++z)
+            for (uint32_t x = 0; x <= 8; ++x)
+                bigGrid.Vertices.push_back({ float(x), 0.0f, float(z) });
+        for (uint32_t z = 0; z < 8; ++z)
+            for (uint32_t x = 0; x < 8; ++x) {
+                uint32_t i00 = z * 9 + x;
+                bigGrid.Indices.insert(bigGrid.Indices.end(), { i00, i00 + 9, i00 + 1, i00 + 1, i00 + 9, i00 + 10 });
+            }
+        ok &= Check(AssetSerializer::SaveToKiteText(root / "assets/grid.kite", bigGrid), "Save grid.kite");
+
+        MaterialGraphDocument mat = MaterialGraph::Create("SubsurfaceSmoke");
+        mat.Identity = 92001ull;
+        if (const auto* surfDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+            surfDef && surfDef->Signatures.size() > 3u) {
+            mat.Nodes.front().Inputs.clear();
+            for (const auto& pin : surfDef->Signatures[3].Inputs) {
+                mat.Nodes.front().Inputs.push_back(MaterialGraphPin{ pin.Name, *pin.Type, pin.Default, {} });
+            }
+        }
+        for (auto& p : mat.Nodes.front().Inputs) {
+            if (p.Name == "SubsurfaceColor") p.Default = MaterialValue{ MaterialValueType::Float3, { 0.7f, 0.2f, 0.1f } };
+            if (p.Name == "SubsurfaceRadius") p.Default = MaterialValue{ MaterialValueType::Float, { 1.0f } };
+        }
+        MaterialGraphDiagnostic mgErr;
+        ok &= Check(MaterialGraph::Save(root / "assets/subsurf.kiteasset", mat, &mgErr),
+                    "Save subsurface MaterialGraph");
+        std::string ioErr;
+
+        ok &= Check(writeProj(16u), "Write smoke project");
+        {
+            std::string s =
+                "Scene: SmokeScene\nEntities:\n"
+                "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"nm.kite\"\n"
+                "    MaterialComponent:\n      AssetPath: \"subsurf.kiteasset\"\n"
+                "  - Entity: 2\n    MeshInstance3D:\n      AssetPath: \"grid.kite\"\n";
+            ok &= Check(FileSystem::WriteTextFileAtomically(root / "assets/Start.kitescene", s, &ioErr),
+                        "Write smoke scene");
+        }
+
+        AssetLintOptions opts{};
+        opts.NaniteStreamingWarningTriangleThreshold = 64u;
+        const AssetLintReport report = AssetLinter::LintProject(root / "Project.kiteproj", opts);
+        auto hasCode = [&](CookGraphDiagnosticSeverity sev, const char* code) {
+            for (const auto& d : report.Diagnostics) {
+                if (d.Severity == sev && d.Code == code) return true;
+            }
+            return false;
+        };
+        ok &= Check(hasCode(CookGraphDiagnosticSeverity::Error, "G001"), "Smoke lint must detect G001");
+        ok &= Check(hasCode(CookGraphDiagnosticSeverity::Warning, "G002"), "Smoke lint must detect G002");
+        ok &= Check(hasCode(CookGraphDiagnosticSeverity::Error, "G003"), "Smoke lint must detect G003");
+        ok &= Check(hasCode(CookGraphDiagnosticSeverity::Warning, "G004"), "Smoke lint must detect G004");
+        (void)writeScene;
+        std::cout << "[INFO] M26-F1.2 AssetLinter G001-G004 smoke check: " << (ok ? "PASS" : "FAIL") << "\n";
+        return ok;
+    }
+
 } // namespace
 
 int main() {
     bool ok = true;
+    ok &= TestNaniteAssetLintRulesG001ToG004();
     ok &= RunBackendTests(Kite::RHI::RHIType::Direct3D12);
     ok &= RunBackendTests(Kite::RHI::RHIType::Vulkan);
 

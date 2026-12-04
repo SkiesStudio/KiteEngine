@@ -775,20 +775,29 @@ namespace Kite {
                         }
                         const StaticMeshLODProfile lodProfile = GeometryCooker::MakeLODProfileForCookProfile(activeProfile);
                         const StaticMeshletProfile meshletProfile{};
+                        const StaticClusterDAGProfile clusterDAGProfile{};
+                        const VirtualGeometryPageProfile vpagProfile{};
+                        const bool generateClusterDAG = activeProfile.GenerateMeshlets || activeProfile.GenerateVirtualGeometryPages;
+                        const bool generateVPAG = activeProfile.GenerateVirtualGeometryPages && generateClusterDAG;
                         const SHA256Digest productKey = GeometryCooker::ComputeStaticMeshProductKey(
                             static_cast<uint64_t>(uuid), normVirt, srcHash, profileHash,
                             lodProfile, activeProfile.GenerateMeshLODs,
-                            meshletProfile, activeProfile.GenerateMeshlets);
+                            meshletProfile, activeProfile.GenerateMeshlets,
+                            clusterDAGProfile, generateClusterDAG,
+                            vpagProfile, generateVPAG);
 
                         auto produceMesh = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
                             KiteMeshSource mesh;
                             GeometryCookRequest geomReq;
                             geomReq.LODProfile = lodProfile;
                             geomReq.MeshletProfile = meshletProfile;
+                            geomReq.ClusterDAGProfile = clusterDAGProfile;
+                            geomReq.VPAGProfile = vpagProfile;
                             if (!AssetSerializer::LoadFromKiteText(path, mesh) ||
                                 !GeometryCooker::CookStaticMeshBinary(
                                     mesh, productKey, geomReq, activeProfile.GenerateMeshLODs,
-                                    outBytes, outErr, nullptr, activeProfile.GenerateMeshlets, nullptr)) {
+                                    outBytes, outErr, nullptr, activeProfile.GenerateMeshlets, nullptr,
+                                    generateClusterDAG, nullptr, generateVPAG, nullptr)) {
                                 if (outErr.empty()) {
                                     outErr = "Required mesh cannot be baked: " + PathToUtf8(path);
                                 }

@@ -340,3 +340,24 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanite;diagnostics;lint;gpu;validation" TIMEOUT 360)
+
+add_executable(KiteCookerLintTests
+    src/Test_CookerLint.cpp
+)
+target_link_libraries(KiteCookerLintTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteCookerLintTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteCookerLintTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteCookerLintTests
+    COMMAND KiteCookerLintTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteCookerLintTests PROPERTIES LABELS "cooker;lint;m26;cpu" TIMEOUT 120)

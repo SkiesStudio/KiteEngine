@@ -1,0 +1,667 @@
+#include <Kite/AssetLinter.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CookGraph.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+    using namespace Kite;
+
+    bool Check(bool condition, const std::string& message) {
+        if (!condition) {
+            std::cerr << "[FAIL] " << message << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    struct ScopedTempDir {
+        std::filesystem::path Root;
+
+        explicit ScopedTempDir(const std::string& tag) {
+            std::error_code ec;
+            Root = std::filesystem::temp_directory_path(ec) / ("KiteM26Lint_" + tag);
+            std::filesystem::remove_all(Root, ec);
+            std::filesystem::create_directories(Root / "assets", ec);
+        }
+
+        ~ScopedTempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(Root, ec);
+        }
+    };
+
+    KiteMeshSource MakeClosedOctahedronMesh(const std::string& name = "ValidOctahedron") {
+        KiteMeshSource mesh;
+        mesh.Name = name;
+        mesh.Vertices = {
+            {  1.0f,  0.0f,  0.0f },
+            { -1.0f,  0.0f,  0.0f },
+            {  0.0f,  1.0f,  0.0f },
+            {  0.0f, -1.0f,  0.0f },
+            {  0.0f,  0.0f,  1.0f },
+            {  0.0f,  0.0f, -1.0f }
+        };
+        mesh.Normals = mesh.Vertices;
+        mesh.UVs.assign(mesh.Vertices.size(), { 0.5f, 0.5f });
+        mesh.Indices = {
+            0, 2, 4,   4, 2, 1,   1, 2, 5,   5, 2, 0,
+            4, 3, 0,   1, 3, 4,   5, 3, 1,   0, 3, 5
+        };
+        mesh.BoundingSize = { 2.0f, 2.0f, 2.0f };
+        mesh.HalfExtent = { 1.0f, 1.0f, 1.0f };
+        return mesh;
+    }
+
+    KiteMeshSource MakeDenseGridMesh(uint32_t gridN, const std::string& name) {
+        KiteMeshSource src{};
+        src.Name = name;
+        const uint32_t stride = gridN + 1u;
+        const size_t vCount = static_cast<size_t>(stride) * stride;
+        src.Vertices.resize(vCount);
+        src.Normals.resize(vCount);
+        src.UVs.resize(vCount);
+
+        for (uint32_t z = 0u; z <= gridN; ++z) {
+            const float v = static_cast<float>(z) / static_cast<float>(gridN);
+            for (uint32_t x = 0u; x <= gridN; ++x) {
+                const float u = static_cast<float>(x) / static_cast<float>(gridN);
+                const float wx = (u - 0.5f) * 10.0f;
+                const float wz = (v - 0.5f) * 10.0f;
+                const float wy = 0.35f * std::sin(wx) * std::cos(wz);
+                const size_t idx = static_cast<size_t>(z) * stride + x;
+                src.Vertices[idx] = { wx, wy, wz };
+                src.Normals[idx] = { 0.0f, 1.0f, 0.0f };
+                src.UVs[idx] = { u, v };
+            }
+        }
+        src.Indices.reserve(static_cast<size_t>(gridN) * gridN * 6ull);
+        for (uint32_t z = 0u; z < gridN; ++z) {
+            for (uint32_t x = 0u; x < gridN; ++x) {
+                const uint32_t i00 = z * stride + x;
+                const uint32_t i10 = i00 + 1u;
+                const uint32_t i01 = i00 + stride;
+                const uint32_t i11 = i01 + 1u;
+                src.Indices.push_back(i00);
+                src.Indices.push_back(i01);
+                src.Indices.push_back(i10);
+                src.Indices.push_back(i10);
+                src.Indices.push_back(i01);
+                src.Indices.push_back(i11);
+            }
+        }
+        src.BoundingSize = { 10.0f, 1.0f, 10.0f };
+        src.HalfExtent = { 5.0f, 0.5f, 5.0f };
+        return src;
+    }
+
+    bool WriteProjectFile(const std::filesystem::path& projPath,
+                          bool generateVPAG = true,
+                          u32 budgetMB = 256u) {
+        auto project = std::make_shared<Project>();
+        auto& cfg = project->GetConfig();
+        cfg.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
+        cfg.Name = "LintFixture";
+        cfg.StartScene = "Start.kitescene";
+        cfg.AssetDirectory = "assets";
+        cfg.DefaultCookProfile = "Development";
+        cfg.CookProfiles = ProjectConfig::MakeDefaultCookProfiles();
+        for (auto& prof : cfg.CookProfiles) {
+            prof.GenerateVirtualGeometryPages = generateVPAG;
+            prof.NanitePagePoolBudgetMB = budgetMB;
+        }
+        ProjectSerializer serializer(project);
+        return serializer.Serialize(projPath);
+    }
+
+    bool WriteSimpleScene(const std::filesystem::path& scenePath,
+                          const std::vector<std::string>& meshPaths,
+                          const std::vector<std::string>& materialPaths = {}) {
+        std::ostringstream oss;
+        oss << "Scene: LintScene\nEntities:\n";
+        uint64_t nextID = 1000ull;
+        const size_t count = (std::max)(meshPaths.size(), materialPaths.size());
+        for (size_t i = 0; i < count; ++i) {
+            oss << "  - Entity: " << (nextID++) << "\n"
+                << "    TagComponent:\n"
+                << "      Tag: Entity_" << i << "\n"
+                << "    TransformComponent:\n"
+                << "      Translation: [0, 0, 0]\n"
+                << "      Rotation: [1, 0, 0, 0]\n"
+                << "      Scale: [1, 1, 1]\n";
+            if (i < meshPaths.size() && !meshPaths[i].empty()) {
+                oss << "    MeshInstance3D:\n"
+                    << "      AssetPath: \"" << meshPaths[i] << "\"\n";
+            }
+            if (i < materialPaths.size() && !materialPaths[i].empty()) {
+                oss << "    MaterialComponent:\n"
+                    << "      AssetPath: \"" << materialPaths[i] << "\"\n";
+            }
+        }
+        std::string err;
+        return FileSystem::WriteTextFileAtomically(scenePath, oss.str(), &err);
+    }
+
+    bool SaveMaterialGraphWithID(const std::filesystem::path& path,
+                                 MaterialGraphDocument& doc,
+                                 uint64_t identity) {
+        doc.Identity = identity;
+        MaterialGraphDiagnostic diag;
+        if (!MaterialGraph::Save(path, doc, &diag)) {
+            std::cerr << "[ERROR] MaterialGraph::Save failed: " << diag.Code << ": " << diag.Message << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    MaterialGraphDocument MakeExtendedMaterialGraph(const std::string& name) {
+        MaterialGraphDocument doc = MaterialGraph::Create(name);
+        const auto* surfaceDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+        if (surfaceDef && surfaceDef->Signatures.size() > 3u) {
+            doc.Nodes.front().Inputs.clear();
+            for (const auto& pin : surfaceDef->Signatures[3].Inputs) {
+                doc.Nodes.front().Inputs.push_back(MaterialGraphPin{ pin.Name, *pin.Type, pin.Default, {} });
+            }
+        }
+        return doc;
+    }
+
+    void SetOutputPinDefault(MaterialGraphDocument& doc, const std::string& pinName, MaterialValue val) {
+        for (auto& node : doc.Nodes) {
+            if (node.ID != 1) continue;
+            for (auto& pin : node.Inputs) {
+                if (pin.Name == pinName) {
+                    pin.Default = std::move(val);
+                    return;
+                }
+            }
+            node.Inputs.push_back(MaterialGraphPin{ pinName, val.Type, std::move(val), {} });
+            return;
+        }
+    }
+
+    bool HasDiag(const AssetLintReport& report,
+                 CookGraphDiagnosticSeverity sev,
+                 std::string_view code,
+                 std::string_view msgSubstring = {}) {
+        for (const auto& d : report.Diagnostics) {
+            if (d.Severity == sev && d.Code == code) {
+                if (msgSubstring.empty() || d.Message.find(msgSubstring) != std::string::npos) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool TestCleanBaselineAndProjectRoundTrip() {
+        ScopedTempDir tmp("Clean");
+        const std::filesystem::path projPath = tmp.Root / "LintFixture.kiteproj";
+        if (!Check(WriteProjectFile(projPath, false, 512u), "ProjectSerializer::Serialize must succeed")) return false;
+
+        auto loaded = std::make_shared<Project>();
+        ProjectSerializer loader(loaded);
+        if (!Check(loader.Deserialize(projPath), "ProjectSerializer::Deserialize must succeed")) return false;
+        const ProjectCookProfileConfig* devProf = nullptr;
+        for (const auto& p : loaded->GetConfig().CookProfiles) {
+            if (p.Name == "Development") {
+                devProf = &p;
+                break;
+            }
+        }
+        if (!Check(devProf != nullptr &&
+                   devProf->GenerateVirtualGeometryPages == false &&
+                   devProf->NanitePagePoolBudgetMB == 512u,
+                   "CookProfile Nanite fields must round-trip cleanly through ProjectSerializer")) {
+            return false;
+        }
+
+        if (!Check(WriteProjectFile(projPath, true, 256u), "Resetting clean ProjectConfig must succeed")) return false;
+
+        // Clean cooked .kitebin with CDAG v2 + VPAG
+        const KiteMeshSource octa = MakeClosedOctahedronMesh("CleanOcta");
+        std::vector<uint8_t> ktdcBytes;
+        GeometryCookRequest cookReq{};
+        cookReq.VPAGProfile.TargetPageBytes = 1024u;
+        cookReq.VPAGProfile.MaxPageBytes = 8192u;
+        cookReq.VPAGProfile.AllowSmallTestPageBudget = true;
+        std::string cookErr;
+        if (!Check(GeometryCooker::CookStaticMeshBinary(
+                       octa, SHA256Digest{}, cookReq, true, ktdcBytes, cookErr, nullptr,
+                       true, nullptr, true, nullptr, true, nullptr),
+                   "Cooking clean octahedron .kitebin must succeed: " + cookErr)) {
+            return false;
+        }
+        if (!Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/clean.kitebin", ktdcBytes.data(), ktdcBytes.size()),
+                   "Writing clean.kitebin must succeed")) {
+            return false;
+        }
+
+        // Clean opaque MaterialGraph
+        MaterialGraphDocument matDoc = MaterialGraph::Create("CleanOpaque");
+        if (!Check(SaveMaterialGraphWithID(tmp.Root / "assets/clean_mat.kiteasset", matDoc, 90001ull),
+                   "Saving clean MaterialGraph must succeed")) {
+            return false;
+        }
+
+        if (!Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "clean.kitebin" }, { "clean_mat.kiteasset" }),
+                   "Writing clean scene must succeed")) {
+            return false;
+        }
+
+        AssetLintOptions opts{};
+        opts.ProfileName = "Development";
+        opts.NaniteStreamingWarningTriangleThreshold = 10u; // Verify valid CDAG v2 + VPAG does NOT trigger G002!
+        std::string preflightErr;
+        AssetLintReport report{};
+        const bool okPreflight = AssetLinter::RunExportPreflight(projPath, opts, preflightErr, &report);
+        if (!Check(okPreflight && report.Passed() && report.ErrorCount == 0 && report.WarningCount == 0,
+                   "Clean Nanite baseline must pass with 0 errors and 0 warnings:\n" + report.FormatText())) {
+            return false;
+        }
+        return true;
+    }
+
+    bool TestG001InvalidAndNonManifoldGeometry() {
+        bool ok = true;
+
+        // 1a. Non-manifold edge (>2 triangles sharing edge 0-1)
+        {
+            ScopedTempDir tmp("G001_NonManifold");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, 256u), "G001_NonManifold project write");
+
+            KiteMeshSource badMesh = MakeClosedOctahedronMesh("NonManifold");
+            badMesh.Vertices.push_back({ 0.0f, 0.5f, -0.5f });
+            // Edge (0, 2) already belongs to tris (0,2,4) and (5,2,0). Add a 3rd triangle sharing edge (0,2).
+            badMesh.Indices.push_back(0u);
+            badMesh.Indices.push_back(2u);
+            badMesh.Indices.push_back(6u);
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/nonmanifold.kite", badMesh),
+                        "Saving nonmanifold.kite");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "nonmanifold.kite" }),
+                        "Saving nonmanifold scene");
+
+            const AssetLintReport report = AssetLinter::LintProject(projPath);
+            ok &= Check(!report.Passed() && report.ExitCode == LintExitCode::LintFailed &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Error, "G001", "non-manifold"),
+                        "Non-manifold static mesh must fail with Error G001:\n" + report.FormatText());
+            bool hasProv = false;
+            for (const auto& d : report.Diagnostics) {
+                if (d.Code == "G001" && !d.ProvenanceChain.empty()) hasProv = true;
+            }
+            ok &= Check(hasProv, "G001 diagnostic must include non-empty ProvenanceChain");
+        }
+
+        // 1b. Zero-area / degenerate collinear triangle
+        {
+            ScopedTempDir tmp("G001_ZeroArea");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, 256u), "G001_ZeroArea project write");
+
+            KiteMeshSource degMesh;
+            degMesh.Name = "ZeroArea";
+            degMesh.Vertices = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f } };
+            degMesh.Indices = { 0u, 1u, 2u };
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/zeroarea.kite", degMesh),
+                        "Saving zeroarea.kite");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "zeroarea.kite" }),
+                        "Saving zeroarea scene");
+
+            const AssetLintReport report = AssetLinter::LintProject(projPath);
+            ok &= Check(!report.Passed() &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Error, "G001", "zero-area"),
+                        "Zero-area triangle static mesh must fail with Error G001:\n" + report.FormatText());
+        }
+
+        // 1c. Corrupt CDAG section in .kitebin
+        {
+            ScopedTempDir tmp("G001_CorruptCDAG");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, 256u), "G001_CorruptCDAG project write");
+
+            const KiteMeshSource octa = MakeClosedOctahedronMesh("CorruptCDAG");
+            std::vector<uint8_t> ktdcBytes;
+            std::string cookErr;
+            GeometryCookRequest req{};
+            ok &= Check(GeometryCooker::CookStaticMeshBinary(
+                            octa, SHA256Digest{}, req, true, ktdcBytes, cookErr, nullptr,
+                            true, nullptr, true, nullptr, true, nullptr),
+                        "Cook valid .kitebin before corrupting CDAG");
+
+            SectionedBinaryReader reader;
+            ok &= Check(reader.Parse(ktdcBytes, "MESH"), "Parse valid .kitebin KTDC");
+            const KTDCSectionEntry* cdagSec = reader.FindSection("CDAG");
+            ok &= Check(cdagSec != nullptr && cdagSec->Size64 > 16ull, "Locate CDAG section");
+            if (cdagSec && cdagSec->Offset64 + 12ull < ktdcBytes.size()) {
+                ktdcBytes[static_cast<size_t>(cdagSec->Offset64) + 8u] ^= 0xFFu;
+            }
+            ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/corrupt.kitebin", ktdcBytes.data(), ktdcBytes.size()),
+                        "Write corrupt.kitebin");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "corrupt.kitebin" }),
+                        "Write corrupt scene");
+
+            const AssetLintReport report = AssetLinter::LintProject(projPath);
+            ok &= Check(!report.Passed() &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Error, "G001", "CDAG"),
+                        "Corrupt CDAG section in .kitebin must fail with Error G001:\n" + report.FormatText());
+        }
+
+        return ok;
+    }
+
+    bool TestG002OversizedUnstreamedMeshWarning() {
+        bool ok = true;
+
+        // 2a. Oversized > 50,000 tris .kitebin without CDAG/VPAG triggers Warning G002 under default threshold!
+        {
+            ScopedTempDir tmp("G002_Default50k");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, 256u), "G002_50k project write");
+
+            // 160x160 quads = 51,200 triangles (>= default 50,000 threshold).
+            const KiteMeshSource hugeGrid = MakeDenseGridMesh(160u, "HugeUnstreamed");
+            std::vector<uint8_t> ktdcNoNanite;
+            std::string cookErr;
+            GeometryCookRequest req{};
+            ok &= Check(GeometryCooker::CookStaticMeshBinary(
+                            hugeGrid, SHA256Digest{}, req, false, ktdcNoNanite, cookErr, nullptr,
+                            false, nullptr, false, nullptr, false, nullptr),
+                        "Cook unstreamed 51.2k-tri .kitebin");
+            ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets/huge.kitebin", ktdcNoNanite.data(), ktdcNoNanite.size()),
+                        "Write huge.kitebin");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "huge.kitebin" }),
+                        "Write huge scene");
+
+            const AssetLintReport defaultReport = AssetLinter::LintProject(projPath);
+            ok &= Check(defaultReport.Passed() &&
+                        HasDiag(defaultReport, CookGraphDiagnosticSeverity::Warning, "G002", "VPAG"),
+                        "51.2k-tri .kitebin without VPAG/CDAG v2 must emit Warning G002:\n" + defaultReport.FormatText());
+
+            AssetLintOptions strictOpts{};
+            strictOpts.WarningsAsErrors = true;
+            const AssetLintReport strictReport = AssetLinter::LintProject(projPath, strictOpts);
+            ok &= Check(!strictReport.Passed() && strictReport.ExitCode == LintExitCode::LintFailed,
+                        "G002 warning must fail lint when WarningsAsErrors=true");
+        }
+
+        // 2b. Oversized .kite source mesh with GenerateVirtualGeometryPages=false in CookProfile triggers Warning G002
+        {
+            ScopedTempDir tmp("G002_ProfileDisabled");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, false, 256u), "G002_ProfileDisabled project write");
+
+            const KiteMeshSource medGrid = MakeDenseGridMesh(20u, "Grid20"); // 800 triangles
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/grid20.kite", medGrid),
+                        "Save grid20.kite");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "grid20.kite" }),
+                        "Write grid20 scene");
+
+            AssetLintOptions opts{};
+            opts.NaniteStreamingWarningTriangleThreshold = 500u;
+            const AssetLintReport report = AssetLinter::LintProject(projPath, opts);
+            ok &= Check(report.Passed() &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Warning, "G002", "VPAG"),
+                        "Mesh above threshold with GenerateVirtualGeometryPages=false must emit Warning G002:\n" + report.FormatText());
+        }
+
+        return ok;
+    }
+
+    bool TestG003PagePoolBudgetDiagnostics() {
+        bool ok = true;
+
+        // 3a. Invalid budgets (0, 16, 8192) -> Error G003
+        for (const u32 badBudget : { 0u, 16u, 8192u }) {
+            ScopedTempDir tmp("G003_Invalid_" + std::to_string(badBudget));
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, badBudget), "Write bad budget project");
+            ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kite", MakeClosedOctahedronMesh()),
+                        "Save octa.kite");
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", { "octa.kite" }),
+                        "Write scene");
+
+            const AssetLintReport report = AssetLinter::LintProject(projPath);
+            ok &= Check(!report.Passed() &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Error, "G003"),
+                        "NanitePagePoolBudgetMB=" + std::to_string(badBudget) +
+                            " must fail with Error G003:\n" + report.FormatText());
+        }
+
+        // 3b. Under-provisioned budget (32 MB = 256 physical slots) with VPAG working set > 32 MB -> Warning G003
+        {
+            ScopedTempDir tmp("G003_UnderProvisioned");
+            const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+            ok &= Check(WriteProjectFile(projPath, true, 32u), "Write 32 MB budget project");
+
+            // Cook a 48x48 grid (4,608 tris) with small test VPAG page size so it splits into ~45+ VPAG pages.
+            const KiteMeshSource grid = MakeDenseGridMesh(48u, "MultiPageGrid");
+            GeometryCookRequest cookReq{};
+            cookReq.VPAGProfile.TargetPageBytes = 4096u;
+            cookReq.VPAGProfile.MaxPageBytes = 8192u;
+            cookReq.VPAGProfile.AllowSmallTestPageBudget = true;
+            std::vector<uint8_t> ktdcBytes;
+            VirtualGeometryPageData vpagData;
+            std::string cookErr;
+            ok &= Check(GeometryCooker::CookStaticMeshBinary(
+                            grid, SHA256Digest{}, cookReq, true, ktdcBytes, cookErr, nullptr,
+                            true, nullptr, true, nullptr, true, &vpagData),
+                        "Cook multi-page grid .kitebin: " + cookErr);
+            const uint32_t pagesPerMesh = (std::max)(1u, vpagData.Directory.PageCount());
+            const uint32_t copiesNeeded = (260u / pagesPerMesh) + 1u;
+
+            std::vector<std::string> meshPaths;
+            for (uint32_t i = 0; i < copiesNeeded; ++i) {
+                const std::string rel = "mesh_" + std::to_string(i) + ".kitebin";
+                ok &= Check(FileSystem::WriteBinaryFileAtomically(tmp.Root / "assets" / rel, ktdcBytes.data(), ktdcBytes.size()),
+                            "Write " + rel);
+                meshPaths.push_back(rel);
+            }
+            ok &= Check(WriteSimpleScene(tmp.Root / "assets/Start.kitescene", meshPaths),
+                        "Write multi-mesh scene");
+
+            const AssetLintReport report = AssetLinter::LintProject(projPath);
+            ok &= Check(report.Passed() && report.ErrorCount == 0 &&
+                        HasDiag(report, CookGraphDiagnosticSeverity::Warning, "G003", "under-provisioned"),
+                        "VPAG working set > 32 MB budget must emit Warning G003:\n" + report.FormatText());
+        }
+
+        return ok;
+    }
+
+    bool TestG004MaterialGraphVisBufferFallback() {
+        bool ok = true;
+        ScopedTempDir tmp("G004_Materials");
+        const std::filesystem::path projPath = tmp.Root / "Project.kiteproj";
+        ok &= Check(WriteProjectFile(projPath, true, 256u), "G004 project write");
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/octa.kite", MakeClosedOctahedronMesh()),
+                    "Save octa.kite");
+
+        // 4a. Subsurface Opaque MaterialGraph -> Warning G004 (MG_VIS_SUBSURFACE)
+        {
+            MaterialGraphDocument doc = MakeExtendedMaterialGraph("SubsurfaceMat");
+            SetOutputPinDefault(doc, "SubsurfaceColor", MaterialValue{ MaterialValueType::Float3, { 0.8f, 0.2f, 0.1f } });
+            SetOutputPinDefault(doc, "SubsurfaceRadius", MaterialValue{ MaterialValueType::Float, { 1.5f } });
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_subsurface.kiteasset", doc, 91001ull),
+                        "Save mat_subsurface");
+        }
+
+        // 4b. Dual-lobe (Clearcoat + Sheen) Opaque MaterialGraph -> Warning G004 (MG_VIS_DUAL_LOBE)
+        {
+            MaterialGraphDocument doc = MakeExtendedMaterialGraph("DualLobeMat");
+            SetOutputPinDefault(doc, "Clearcoat", MaterialValue{ MaterialValueType::Float, { 0.8f } });
+            SetOutputPinDefault(doc, "SheenColor", MaterialValue{ MaterialValueType::Float3, { 0.5f, 0.6f, 0.7f } });
+            SetOutputPinDefault(doc, "SheenRoughness", MaterialValue{ MaterialValueType::Float, { 0.35f } });
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_duallobe.kiteasset", doc, 91002ull),
+                        "Save mat_duallobe");
+        }
+
+        // 4c. ParticleColor node on Mesh MaterialGraph -> Warning G004 (MG_BINDLESS_PARTICLE_NODE)
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("ParticleOnMeshMat");
+            MaterialGraphNode pt;
+            pt.ID = 2;
+            pt.Type = "ParticleColor";
+            pt.Outputs = {
+                { "rgba", MaterialValueType::Float4, std::nullopt, {} },
+                { "rgb", MaterialValueType::Float3, std::nullopt, {} },
+                { "a", MaterialValueType::Float, std::nullopt, {} }
+            };
+            doc.Nodes.push_back(std::move(pt));
+            doc.Connections.push_back({ { 2, "rgb" }, { 1, "BaseColor" }, {} });
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_particle_mesh.kiteasset", doc, 91003ull),
+                        "Save mat_particle_mesh");
+        }
+
+        // 4d. Cutout Opaque-alternative MaterialGraph -> Warning G004 (MG_VIS_SURFACE_TYPE)
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("CutoutMat");
+            doc.SurfaceType = "Cutout";
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_cutout.kiteasset", doc, 91004ull),
+                        "Save mat_cutout");
+        }
+
+        // 4e. Intentional Transparent MaterialGraph (no invalid nodes) -> ZERO G004 warnings
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("TransparentOkMat");
+            doc.SurfaceType = "Transparent";
+            doc.DepthWrite = false;
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_transparent_ok.kiteasset", doc, 91005ull),
+                        "Save mat_transparent_ok");
+        }
+
+        // 4f. ParticleColor graph referenced ONLY by a ParticleEmitter -> ZERO G004 warnings
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("ParticleVFXOnlyMat");
+            MaterialGraphNode pt;
+            pt.ID = 2;
+            pt.Type = "ParticleColor";
+            pt.Outputs = {
+                { "rgba", MaterialValueType::Float4, std::nullopt, {} },
+                { "rgb", MaterialValueType::Float3, std::nullopt, {} },
+                { "a", MaterialValueType::Float, std::nullopt, {} }
+            };
+            doc.Nodes.push_back(std::move(pt));
+            doc.Connections.push_back({ { 2, "rgb" }, { 1, "BaseColor" }, {} });
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_vfx_only.kiteasset", doc, 91006ull),
+                        "Save mat_vfx_only");
+
+            ParticleEffectDefinition vfx{};
+            vfx.Name = "SparksVFXOnly";
+            EmitterDefinition em{};
+            em.Id = "sparks";
+            em.Name = "Sparks";
+            em.Resources.MaterialPath = "mat_vfx_only.kiteasset";
+            em.Resources.UseTexture = false;
+            em.MaterialAssetUUID = 91006ull;
+            vfx.Emitters.push_back(std::move(em));
+            uint64_t vfxID = 91007ull;
+            ok &= Check(VFXAssetCodec::SaveToFile((tmp.Root / "assets/sparks.kiteasset").string(), vfx, &vfxID),
+                        "Save sparks.kiteasset");
+        }
+
+        {
+            std::ostringstream scene;
+            scene << "Scene: G004Scene\nEntities:\n"
+                  << "  - Entity: 1\n    MeshInstance3D:\n      AssetPath: \"octa.kite\"\n"
+                  << "    MaterialComponent:\n      AssetPath: \"mat_subsurface.kiteasset\"\n"
+                  << "  - Entity: 2\n    MaterialComponent:\n      AssetPath: \"mat_duallobe.kiteasset\"\n"
+                  << "  - Entity: 3\n    MaterialComponent:\n      AssetPath: \"mat_particle_mesh.kiteasset\"\n"
+                  << "  - Entity: 4\n    MaterialComponent:\n      AssetPath: \"mat_cutout.kiteasset\"\n"
+                  << "  - Entity: 5\n    MaterialComponent:\n      AssetPath: \"mat_transparent_ok.kiteasset\"\n"
+                  << "  - Entity: 6\n    VFXComponent:\n      BindingMode: Reference\n      EffectRef: sparks.kiteasset\n";
+            std::string err;
+            ok &= Check(FileSystem::WriteTextFileAtomically(tmp.Root / "assets/Start.kitescene", scene.str(), &err),
+                        "Write G004 scene");
+        }
+
+        const AssetLintReport report = AssetLinter::LintProject(projPath);
+        ok &= Check(report.Passed() && report.ErrorCount == 0,
+                    "G004 cases should emit warnings (0 errors):\n" + report.FormatText());
+
+        auto hasG004For = [&](std::string_view file, std::string_view reasonCode) {
+            for (const auto& d : report.Diagnostics) {
+                if (d.Severity == CookGraphDiagnosticSeverity::Warning &&
+                    d.Code == "G004" &&
+                    d.SourcePath.find(file) != std::string::npos &&
+                    d.Message.find(reasonCode) != std::string::npos) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto hasAnyG004For = [&](std::string_view file) {
+            for (const auto& d : report.Diagnostics) {
+                if (d.Code == "G004" && d.SourcePath.find(file) != std::string::npos) return true;
+            }
+            return false;
+        };
+
+        ok &= Check(hasG004For("mat_subsurface.kiteasset", "MG_VIS_SUBSURFACE"),
+                    "Subsurface MaterialGraph must emit G004 (MG_VIS_SUBSURFACE)");
+        ok &= Check(hasG004For("mat_duallobe.kiteasset", "MG_VIS_DUAL_LOBE"),
+                    "Dual-lobe MaterialGraph must emit G004 (MG_VIS_DUAL_LOBE)");
+        ok &= Check(hasG004For("mat_particle_mesh.kiteasset", "MG_BINDLESS_PARTICLE_NODE"),
+                    "ParticleColor on mesh MaterialGraph must emit G004 (MG_BINDLESS_PARTICLE_NODE)");
+        ok &= Check(hasG004For("mat_cutout.kiteasset", "MG_VIS_SURFACE_TYPE"),
+                    "Cutout MaterialGraph must emit G004 (MG_VIS_SURFACE_TYPE)");
+        ok &= Check(!hasAnyG004For("mat_transparent_ok.kiteasset"),
+                    "Transparent MaterialGraph without unsupported nodes must NOT emit G004");
+        ok &= Check(!hasAnyG004For("mat_vfx_only.kiteasset"),
+                    "MaterialGraph referenced exclusively by VFXComponent/ParticleEmitter must NOT emit G004");
+
+        const std::string json = report.FormatJsonV1();
+        ok &= Check(json.find("\"code\":\"G004\"") != std::string::npos,
+                    "FormatJsonV1 must serialize G004 diagnostics");
+
+        AssetLintOptions strictOpts{};
+        strictOpts.WarningsAsErrors = true;
+        std::string preflightErr;
+        ok &= Check(!AssetLinter::RunExportPreflight(projPath, strictOpts, preflightErr),
+                    "RunExportPreflight with WarningsAsErrors=true must fail on G004 warnings");
+        ok &= Check(preflightErr.find("G004") != std::string::npos,
+                    "Preflight error summary must include G004");
+
+        return ok;
+    }
+
+} // namespace
+
+int main() {
+    bool ok = true;
+    ok &= TestCleanBaselineAndProjectRoundTrip();
+    ok &= TestG001InvalidAndNonManifoldGeometry();
+    ok &= TestG002OversizedUnstreamedMeshWarning();
+    ok &= TestG003PagePoolBudgetDiagnostics();
+    ok &= TestG004MaterialGraphVisBufferFallback();
+
+    Kite::Log::Shutdown();
+
+    if (!ok) {
+        std::cerr << "[FAIL] KiteCookerLintTests failed.\n";
+        return 1;
+    }
+    std::cout << "[PASS] All KiteCookerLintTests checks passed.\n";
+    return 0;
+}

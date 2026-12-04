@@ -84,6 +84,8 @@ namespace Kite {
         bool GenerateMeshLODs = true;
         u32 MaxMeshLODLevels = 4;
         bool GenerateMeshlets = true;
+        bool GenerateVirtualGeometryPages = true;
+        u32 NanitePagePoolBudgetMB = 256; // FixedSlotPagePool VRAM budget in MB (valid range [32..4096])
     };
 
     struct ProjectConfig {
