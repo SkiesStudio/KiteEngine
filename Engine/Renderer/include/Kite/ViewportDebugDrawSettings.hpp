@@ -28,7 +28,8 @@ namespace Kite {
             {"TerrainLODColors", false},
             {"TerrainSlopeHeatmap", false},
             {"SplineFrames", false},
-            {"WaterFlow", false}
+            {"WaterFlow", false},
+            {"StreamingRings", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {

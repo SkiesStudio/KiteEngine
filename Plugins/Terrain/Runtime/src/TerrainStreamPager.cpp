@@ -478,6 +478,13 @@ void TerrainStreamPager::Tick(const Kite::SDK::RuntimeServices* services,
     }
 
     ReportMemoryTelemetry(simScale, owner);
+    if (simScale && owner != 0u && terrain.SceneId != 0u &&
+        simScale->StructSize >= sizeof(Kite::SDK::SimulationScaleService) &&
+        simScale->SetStreamingResidencyBounds) {
+        (void)simScale->SetStreamingResidencyBounds(
+            simScale->User, owner, terrain.SceneId,
+            observerPos3, m_Config.StreamInRadius, EffectiveStreamOutRadius());
+    }
     SyncHlodVisibility(procGeo, owner, terrain);
 }
 

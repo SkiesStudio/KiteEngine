@@ -70,6 +70,58 @@ std::vector<Kite::SDK::DebugLineDesc> scratchLines;
 std::vector<Kite::SDK::DebugLineDesc> scratchChunkBoundLines;
 std::vector<Kite::SDK::DebugLineDesc> scratchLodColorLines;
 std::vector<Kite::SDK::DebugLineDesc> scratchSlopeLines;
+std::vector<Kite::SDK::DebugLineDesc> scratchStreamingRingLines;
+
+KiteTerrain::TerrainStreamPager::ChunkEventFn MakeStreamingMountCallback(Data& data) {
+    return [&data](std::uint32_t chunkIdx, const KiteTerrain::StreamedChunkSlot& slot) {
+        if (data.Running) {
+            KiteTerrain::TerrainPhysics::SyncSingleChunkPhysicsBodyFromPayload(
+                services, physicsService, owner, data,
+                chunkIdx, slot.ChunkX, slot.ChunkZ, slot.Payload.ChunkSide,
+                slot.Payload.LocalHeights, slot.Payload.LocalHoles);
+        }
+        if (navService && navService->InvalidateWalkableBounds && data.SceneId != 0u) {
+            navService->InvalidateWalkableBounds(
+                navService->User, owner, data.SceneId, slot.WorldBoundsMin.data(), slot.WorldBoundsMax.data());
+        }
+    };
+}
+
+KiteTerrain::TerrainStreamPager::ChunkEventFn MakeStreamingEvictCallback(Data& data) {
+    return [&data](std::uint32_t chunkIdx, const KiteTerrain::StreamedChunkSlot& slot) {
+        KiteTerrain::TerrainPhysics::DestroySingleChunkPhysicsBody(physicsService, owner, data, chunkIdx);
+        if (navService && navService->InvalidateWalkableBounds && data.SceneId != 0u) {
+            navService->InvalidateWalkableBounds(
+                navService->User, owner, data.SceneId, slot.WorldBoundsMin.data(), slot.WorldBoundsMax.data());
+        }
+    };
+}
+
+void AppendDebugCircleXZ(std::vector<Kite::SDK::DebugLineDesc>& dst,
+                         float cx,
+                         float y,
+                         float cz,
+                         float radius,
+                         float r,
+                         float g,
+                         float b) {
+    constexpr int kSegs = 32;
+    constexpr float kTwoPi = 6.28318530718f;
+    for (int i = 0; i < kSegs; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSegs)) * kTwoPi;
+        Kite::SDK::DebugLineDesc d{};
+        d.From[0] = cx + std::cos(a0) * radius;
+        d.From[1] = y;
+        d.From[2] = cz + std::sin(a0) * radius;
+        d.To[0] = cx + std::cos(a1) * radius;
+        d.To[1] = y;
+        d.To[2] = cz + std::sin(a1) * radius;
+        d.Color[0] = r; d.Color[1] = g; d.Color[2] = b; d.Color[3] = 1.0f;
+        d.DepthTest = 1u;
+        dst.push_back(d);
+    }
+}
 
 void TrackInstance(Kite::SDK::EntityRef entity, Data* instance) {
     if(!instance) return;
@@ -175,12 +227,19 @@ void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t c
     try {
         auto value=std::make_unique<Data>();
         if(count && (!bytes||!value->Read(std::string(bytes,count)))) return nullptr;
+        value->SceneId = entity.Scene;
+        value->EntityId = entity.Entity;
+        if(value->EnableStreaming) {
+            value->EnsureRuntimeStorage(false);
+            Data* raw=value.release();
+            TrackInstance(entity, raw);
+            (void)GetOrCreateStreamPager(*raw);
+            return raw;
+        }
         if(!value->DataPath.empty() && assetIOService) {
             (void)KiteTerrain::TerrainContainer::LoadFromVfs(value->DataPath.c_str(), assetIOService, owner, *value);
         }
         value->EnsureRuntimeStorage(false);
-        value->SceneId = entity.Scene;
-        value->EntityId = entity.Entity;
         Data* raw=value.release();
         TrackInstance(entity, raw);
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *raw, true);
@@ -192,7 +251,7 @@ void Destroy(void*,void* value) {
     Data* data=static_cast<Data*>(value);
     if(data) {
         if(auto it = g_StreamPagers.find(data); it != g_StreamPagers.end()) {
-            it->second->Shutdown(procGeoService, simScaleService, owner, *data);
+            it->second->Shutdown(procGeoService, simScaleService, owner, *data, MakeStreamingEvictCallback(*data));
             g_StreamPagers.erase(it);
         }
         KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
@@ -233,6 +292,26 @@ void Start(void*,void* value,Kite::SDK::EntityRef entity) {
     data->Running=true;
     data->SceneId=entity.Scene;
     data->EntityId=entity.Entity;
+    if(data->EnableStreaming) {
+        auto* pager = GetOrCreateStreamPager(*data);
+        pager->SyncHlodVisibility(procGeoService, owner, *data);
+        if(simScaleService && simScaleService->GetPrimaryObserverPosition &&
+           simScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
+            float obs3[3]{};
+            std::uint8_t hasObs = 0u;
+            if(simScaleService->GetPrimaryObserverPosition(
+                   simScaleService->User, owner, data->SceneId, obs3, &hasObs) == Kite::SDK::SimulationScaleStatus::Ok &&
+               hasObs != 0u) {
+                Kite::SDK::Transform xf{{0,0,0},{1,0,0,0},{1,1,1}};
+                if(services && services->GetTransform) {
+                    (void)services->GetTransform(services->User, owner, entity, &xf);
+                }
+                pager->Tick(services, procGeoService, simScaleService, assetIOService, owner, *data, xf, obs3,
+                            MakeStreamingMountCallback(*data), MakeStreamingEvictCallback(*data));
+            }
+        }
+        return;
+    }
     KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
     KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *data, true);
 }
@@ -240,7 +319,7 @@ void Stop(void*,void* value,Kite::SDK::EntityRef) {
     auto* data=static_cast<Data*>(value);
     data->Running=false;
     if(auto it = g_StreamPagers.find(data); it != g_StreamPagers.end()) {
-        it->second->Shutdown(procGeoService, simScaleService, owner, *data);
+        it->second->Shutdown(procGeoService, simScaleService, owner, *data, MakeStreamingEvictCallback(*data));
     }
     KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
 }
@@ -259,6 +338,7 @@ void Line(Kite::SDK::EntityRef entity,const Kite::SDK::Transform& t,const float*
 void Update(void*,void* value,Kite::SDK::EntityRef entity,Kite::SDK::Phase phase,float) {
     if(!services||!value||phase!=Kite::SDK::Phase::Late) return;
     auto& data=*static_cast<Data*>(value); if(!data.Running||!data.Valid()) return;
+    if(data.EnableStreaming || data.Heights.empty()) return;
     KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
     KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
     Kite::SDK::Transform transform{}; if(!services->GetTransform(services->User,owner,entity,&transform)) return;
@@ -278,6 +358,7 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
     scratchChunkBoundLines.clear();
     scratchLodColorLines.clear();
     scratchSlopeLines.clear();
+    scratchStreamingRingLines.clear();
     std::uint64_t currentScene=0u;
     auto flushScene=[&]() {
         if(currentScene==0u) return;
@@ -297,6 +378,10 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
             services->SubmitDebugLines(services->User,owner,currentScene,"TerrainSlopeHeatmap",scratchSlopeLines.data(),static_cast<std::uint32_t>(scratchSlopeLines.size()));
             scratchSlopeLines.clear();
         }
+        if(!scratchStreamingRingLines.empty()) {
+            services->SubmitDebugLines(services->User,owner,currentScene,"StreamingRings",scratchStreamingRingLines.data(),static_cast<std::uint32_t>(scratchStreamingRingLines.size()));
+            scratchStreamingRingLines.clear();
+        }
     };
     auto pushColored=[&](std::vector<Kite::SDK::DebugLineDesc>& dst, const Kite::SDK::Transform& t,const float* a,const float* b, float r, float g, float bl) {
         Kite::SDK::DebugLineDesc desc{};
@@ -312,8 +397,6 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
     for(std::uint32_t idx=0;idx<count;++idx) {
         auto* data=static_cast<Data*>(instances[idx]);
         if(!data||!data->Running||!data->Valid()) continue;
-        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
-        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *data, false);
         const std::uint64_t sceneId=entities[idx].Scene;
         if(sceneId==0u) continue;
         if(sceneId!=currentScene) {
@@ -321,6 +404,35 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
             currentScene=sceneId;
         }
         const Kite::SDK::Transform& t=scratchTransforms[idx];
+        if(data->EnableStreaming) {
+            auto* pager = GetOrCreateStreamPager(*data);
+            float obs3[3]{
+                t.Position[0] + 0.5f * static_cast<float>(data->Width - 1u) * data->Spacing * t.Scale[0],
+                data->Elevation,
+                t.Position[2] + 0.5f * static_cast<float>(data->Depth - 1u) * data->Spacing * t.Scale[2]
+            };
+            if(simScaleService && simScaleService->GetPrimaryObserverPosition &&
+               simScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService)) {
+                float queried[3]{};
+                std::uint8_t hasObs = 0u;
+                if(simScaleService->GetPrimaryObserverPosition(
+                       simScaleService->User, owner, sceneId, queried, &hasObs) == Kite::SDK::SimulationScaleStatus::Ok &&
+                   hasObs != 0u) {
+                    obs3[0] = queried[0]; obs3[1] = queried[1]; obs3[2] = queried[2];
+                }
+            }
+            pager->Tick(services, procGeoService, simScaleService, assetIOService, owner, *data, t, obs3,
+                        MakeStreamingMountCallback(*data), MakeStreamingEvictCallback(*data));
+            const float ringY = t.Position[1] + data->Elevation + 2.0f;
+            AppendDebugCircleXZ(scratchStreamingRingLines, obs3[0], ringY, obs3[2],
+                                pager->GetConfig().StreamInRadius, 0.2f, 0.95f, 0.3f);
+            AppendDebugCircleXZ(scratchStreamingRingLines, obs3[0], ringY, obs3[2],
+                                pager->EffectiveStreamOutRadius(), 1.0f, 0.55f, 0.1f);
+            continue;
+        }
+        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *data, false);
+        if(data->Heights.empty()) continue;
         const auto stride=std::max(1u,std::max(data->Width,data->Depth)/16);
         const auto point=[&](unsigned x,unsigned z,float* p) {
             p[0]=x*data->Spacing;
@@ -379,13 +491,38 @@ void EmitWalkableGeometry(void*,
     struct Snapshot {
         Kite::SDK::EntityRef Entity{};
         Data TerrainData{};
+        std::vector<KiteTerrain::StreamedChunkPayload> ResidentChunks;
     };
     std::vector<Snapshot> sceneTerrains;
     {
         std::lock_guard<std::mutex> lock(instancesMutex);
         for(const auto& entry : trackedInstances) {
             if(entry.Entity.Scene==sceneId && entry.Instance && entry.Instance->Valid()) {
-                sceneTerrains.push_back(Snapshot{entry.Entity, *entry.Instance});
+                Snapshot s{};
+                s.Entity = entry.Entity;
+                if(entry.Instance->EnableStreaming) {
+                    s.TerrainData.Width = entry.Instance->Width;
+                    s.TerrainData.Depth = entry.Instance->Depth;
+                    s.TerrainData.ChunkSize = entry.Instance->ChunkSize;
+                    s.TerrainData.Spacing = entry.Instance->Spacing;
+                    s.TerrainData.Elevation = entry.Instance->Elevation;
+                    s.TerrainData.SurfaceTag = entry.Instance->SurfaceTag;
+                    s.TerrainData.Layers = entry.Instance->Layers;
+                    s.TerrainData.EnableStreaming = true;
+                    const auto pgIt = g_StreamPagers.find(entry.Instance);
+                    if(pgIt != g_StreamPagers.end() && pgIt->second) {
+                        const std::uint32_t total = entry.Instance->ChunkCount();
+                        for(std::uint32_t ci = 0u; ci < total; ++ci) {
+                            if(const auto* slot = pgIt->second->GetChunkSlot(ci);
+                               slot && slot->State == KiteTerrain::ChunkResidencyState::Resident) {
+                                s.ResidentChunks.push_back(slot->Payload);
+                            }
+                        }
+                    }
+                } else {
+                    s.TerrainData = *entry.Instance;
+                }
+                sceneTerrains.push_back(std::move(s));
             }
         }
     }
@@ -399,9 +536,80 @@ void EmitWalkableGeometry(void*,
         (void)services->GetTransform(services->User, owner, item.Entity, &t);
         const std::uint32_t w = data.Width;
         const std::uint32_t d = data.Depth;
+        const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
+
+        if(data.EnableStreaming) {
+            const std::uint32_t baseTagId = ComputeSurfaceTagId(data.SurfaceTag);
+            for(const auto& chunkPayload : item.ResidentChunks) {
+                const std::uint32_t startX = chunkPayload.ChunkX * step;
+                const std::uint32_t startZ = chunkPayload.ChunkZ * step;
+                const std::uint32_t endX = std::min(startX + step, w - 1u);
+                const std::uint32_t endZ = std::min(startZ + step, d - 1u);
+                if(endX <= startX || endZ <= startZ || chunkPayload.LocalHeights.empty()) continue;
+                const std::uint32_t nx = (endX - startX) + 1u;
+                const std::uint32_t nz = (endZ - startZ) + 1u;
+                const std::uint32_t side = chunkPayload.ChunkSide;
+                verticesXYZ.resize(std::size_t(nx) * nz * 3u);
+                float chunkMin[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+                float chunkMax[3]{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+                for(std::uint32_t lz=0u; lz<nz; ++lz) {
+                    const std::uint32_t gz = startZ + lz;
+                    for(std::uint32_t lx=0u; lx<nx; ++lx) {
+                        const std::uint32_t gx = startX + lx;
+                        const float h = chunkPayload.LocalHeights[std::size_t(lz) * side + lx];
+                        const float localPt[3]{gx * data.Spacing, data.Elevation + h, gz * data.Spacing};
+                        float worldPt[3]{};
+                        TransformPoint(t, localPt, worldPt);
+                        const std::size_t vIdx = (std::size_t(lz) * nx + lx) * 3u;
+                        verticesXYZ[vIdx + 0u] = worldPt[0];
+                        verticesXYZ[vIdx + 1u] = worldPt[1];
+                        verticesXYZ[vIdx + 2u] = worldPt[2];
+                        for(int a=0; a<3; ++a) {
+                            chunkMin[a] = std::min(chunkMin[a], worldPt[a]);
+                            chunkMax[a] = std::max(chunkMax[a], worldPt[a]);
+                        }
+                    }
+                }
+                if(hasClip && (chunkMax[0] < clipMin3[0] || chunkMin[0] > clipMax3[0] ||
+                               chunkMax[1] < clipMin3[1] || chunkMin[1] > clipMax3[1] ||
+                               chunkMax[2] < clipMin3[2] || chunkMin[2] > clipMax3[2])) {
+                    continue;
+                }
+                indices.clear();
+                triSurfaceTags.clear();
+                const std::uint32_t qSide = side - 1u;
+                for(std::uint32_t lz=0u; lz+1u<nz; ++lz) {
+                    for(std::uint32_t lx=0u; lx+1u<nx; ++lx) {
+                        const std::size_t hIdx = std::size_t(lz) * qSide + lx;
+                        if(hIdx < chunkPayload.LocalHoles.size() && chunkPayload.LocalHoles[hIdx] != 0u) continue;
+                        const std::uint32_t i00 = lz * nx + lx;
+                        const std::uint32_t i10 = i00 + 1u;
+                        const std::uint32_t i01 = i00 + nx;
+                        const std::uint32_t i11 = i01 + 1u;
+                        indices.push_back(i00); indices.push_back(i01); indices.push_back(i10);
+                        indices.push_back(i10); indices.push_back(i01); indices.push_back(i11);
+                        triSurfaceTags.push_back(baseTagId);
+                        triSurfaceTags.push_back(baseTagId);
+                    }
+                }
+                if(indices.empty()) continue;
+                Kite::SDK::NavTriangleChunkPOD chunk{};
+                chunk.StructSize = sizeof(chunk);
+                chunk.Version = Kite::SDK::Version;
+                chunk.VerticesXYZ = verticesXYZ.data();
+                chunk.VertexCount = static_cast<std::uint32_t>(nx * nz);
+                chunk.Indices = indices.data();
+                chunk.IndexCount = static_cast<std::uint32_t>(indices.size());
+                chunk.PerTriangleSurfaceTags = triSurfaceTags.data();
+                chunk.TriangleCount = static_cast<std::uint32_t>(triSurfaceTags.size());
+                emit(emitUser, &chunk);
+            }
+            continue;
+        }
+        if(data.Heights.empty()) continue;
+
         const std::uint32_t cxCount = data.ChunksX();
         const std::uint32_t czCount = data.ChunksZ();
-        const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
         const std::uint32_t quadStride = (w > 1u) ? (w - 1u) : 1u;
 
         for(std::uint32_t cz = 0u; cz < czCount; ++cz) {
@@ -1259,7 +1467,8 @@ KITE_PLUGIN_EXPORT bool kite_terrain_tick_streaming(void* value, float obsX, flo
         (void)services->GetTransform(services->User, owner, {data.SceneId, data.EntityId}, &xf);
     }
     const float obsPos[3]{obsX, obsY, obsZ};
-    pager->Tick(services, procGeoService, simScaleService, assetIOService, owner, data, xf, obsPos);
+    pager->Tick(services, procGeoService, simScaleService, assetIOService, owner, data, xf, obsPos,
+                MakeStreamingMountCallback(data), MakeStreamingEvictCallback(data));
     return true;
 }
 KITE_PLUGIN_EXPORT bool kite_terrain_get_streaming_stats(const void* value,
@@ -1346,7 +1555,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     {
         for(auto& [ptr, pager] : g_StreamPagers) {
             if(ptr && pager) {
-                pager->Shutdown(procGeoService, simScaleService, owner, *ptr);
+                pager->Shutdown(procGeoService, simScaleService, owner, *ptr, MakeStreamingEvictCallback(*ptr));
             }
         }
         g_StreamPagers.clear();
@@ -1362,6 +1571,6 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
-    scratchChunkBoundLines.clear(); scratchLodColorLines.clear(); scratchSlopeLines.clear();
+    scratchChunkBoundLines.clear(); scratchLodColorLines.clear(); scratchSlopeLines.clear(); scratchStreamingRingLines.clear();
     simScaleService=nullptr; busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; physicsService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }
