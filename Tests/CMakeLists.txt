@@ -586,6 +586,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
     )
     target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"

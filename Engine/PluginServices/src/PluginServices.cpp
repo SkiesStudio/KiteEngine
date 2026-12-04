@@ -41,6 +41,14 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
     DestroyOwnerPluginPhysicsBodies(*this, owner);
     ClearOwnerPluginBus(*this, owner);
     ClearOwnerEditorViewportTools(*this, owner);
+    if (const auto mgIt = OwnerMemoryGauges.find(owner); mgIt != OwnerMemoryGauges.end()) {
+        auto& telemetry = MemoryTelemetryRegistry::Get();
+        for (const auto& [name, domainId] : mgIt->second) {
+            (void)name;
+            telemetry.SetGauge(domainId, 0ull);
+        }
+        OwnerMemoryGauges.erase(mgIt);
+    }
     if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
         for (const std::uint64_t sceneId : ovIt->second) {
             if (SceneData* sd = SceneData::FindInstance(sceneId)) {
@@ -646,6 +654,97 @@ bool PluginServiceSession::Bind(std::string& error) {
         out->CommittedTick = runtimeScene->GetLastCommittedTickId();
         out->SinceTick = decision.SinceTick;
         out->Status = SDK::SimulationScaleStatus::Ok;
+        return SDK::SimulationScaleStatus::Ok;
+    };
+    m_State->SimScaleService.GetPrimaryObserverPosition = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                             float* outPos3, std::uint8_t* outHasObserver) -> SDK::SimulationScaleStatus {
+        if (!outPos3 || !outHasObserver) return SDK::SimulationScaleStatus::InvalidArgument;
+        outPos3[0] = outPos3[1] = outPos3[2] = 0.0f;
+        *outHasObserver = 0u;
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state || !state->Alive || !Registry::OwnerIsActive(state->Registrations, owner)) {
+            return SDK::SimulationScaleStatus::InactiveScope;
+        }
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0) {
+            return SDK::SimulationScaleStatus::WrongThread;
+        }
+        SceneData* sceneData = SceneData::FindInstance(sceneId);
+        Scene* runtimeScene = sceneData ? sceneData->GetRuntimeScene() : nullptr;
+        if (!sceneData || !runtimeScene) {
+            return SDK::SimulationScaleStatus::SceneMismatchOrReloaded;
+        }
+        if (const auto* sig = runtimeScene->GetSignificance()) {
+            const auto& observers = sig->GetObserverPositions();
+            if (!observers.empty()) {
+                outPos3[0] = observers[0].x;
+                outPos3[1] = observers[0].y;
+                outPos3[2] = observers[0].z;
+                *outHasObserver = 1u;
+                return SDK::SimulationScaleStatus::Ok;
+            }
+        }
+        Entity camEnt = runtimeScene->GetPrimaryCameraEntity();
+        if (camEnt && camEnt.HasComponent<TransformComponent>()) {
+            const glm::vec3 p = camEnt.GetComponent<TransformComponent>().Translation;
+            outPos3[0] = p.x;
+            outPos3[1] = p.y;
+            outPos3[2] = p.z;
+            *outHasObserver = 1u;
+        }
+        return SDK::SimulationScaleStatus::Ok;
+    };
+    m_State->SimScaleService.SetStreamingResidencyBounds = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                                const float* center3, float activeRadius,
+                                                                float dormantRadius) -> SDK::SimulationScaleStatus {
+        if (!center3 || !std::isfinite(center3[0]) || !std::isfinite(center3[1]) || !std::isfinite(center3[2]) ||
+            !std::isfinite(activeRadius) || !std::isfinite(dormantRadius) ||
+            activeRadius <= 0.0f || dormantRadius < activeRadius) {
+            return SDK::SimulationScaleStatus::InvalidArgument;
+        }
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state || !state->Alive || !Registry::OwnerIsActive(state->Registrations, owner)) {
+            return SDK::SimulationScaleStatus::InactiveScope;
+        }
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0) {
+            return SDK::SimulationScaleStatus::WrongThread;
+        }
+        SceneData* sceneData = SceneData::FindInstance(sceneId);
+        Scene* runtimeScene = sceneData ? sceneData->GetRuntimeScene() : nullptr;
+        if (!sceneData || !runtimeScene) {
+            return SDK::SimulationScaleStatus::SceneMismatchOrReloaded;
+        }
+        auto* sig = runtimeScene->GetSignificance();
+        if (!sig) {
+            return SDK::SimulationScaleStatus::SceneMismatchOrReloaded;
+        }
+        SimulationScaleSettings s = sig->GetSettings();
+        const float nearR = std::max(4.0f, activeRadius);
+        const float fullR = std::max(s.EnterHysteresis + 1.0f, std::min(nearR * 0.35f, nearR - 1.0f));
+        const float farR = std::max(nearR + 1.0f, dormantRadius);
+        s.DistanceThresholds = { fullR, nearR, farR };
+        runtimeScene->SetSimulationScaleSettings(s);
+        return SDK::SimulationScaleStatus::Ok;
+    };
+    m_State->SimScaleService.ReportMemoryDomainGauge = [](void* user, std::uint64_t owner, const char* domainName,
+                                                            std::uint64_t currentBytes) -> SDK::SimulationScaleStatus {
+        if (!domainName || domainName[0] == '\0') {
+            return SDK::SimulationScaleStatus::InvalidArgument;
+        }
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state || !state->Alive || !Registry::OwnerIsActive(state->Registrations, owner)) {
+            return SDK::SimulationScaleStatus::InactiveScope;
+        }
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0) {
+            return SDK::SimulationScaleStatus::WrongThread;
+        }
+        auto& ownerMap = state->OwnerMemoryGauges[owner];
+        auto& telemetry = MemoryTelemetryRegistry::Get();
+        auto it = ownerMap.find(domainName);
+        if (it == ownerMap.end()) {
+            const std::uint32_t domainId = telemetry.RegisterCustomDomain(domainName, MemoryDomainKind::PhysicalBacking);
+            it = ownerMap.emplace(std::string(domainName), domainId).first;
+        }
+        telemetry.SetGauge(it->second, currentBytes);
         return SDK::SimulationScaleStatus::Ok;
     };
     m_State->PhysicsApi = {};

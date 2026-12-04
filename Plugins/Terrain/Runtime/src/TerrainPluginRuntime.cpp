@@ -8,6 +8,7 @@
 #include <KiteTerrain/TerrainPhysics.hpp>
 #include <KiteTerrain/TerrainQuery.hpp>
 #include <KiteTerrain/TerrainSplineCarver.hpp>
+#include <KiteTerrain/TerrainStreamPager.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 namespace {
@@ -26,6 +28,7 @@ const Kite::SDK::NavigationService* navService=nullptr;
 const Kite::SDK::AssetIOService* assetIOService=nullptr;
 const Kite::SDK::WorldQueryService* worldQueryService=nullptr;
 const Kite::SDK::PluginBusService* busService=nullptr;
+const Kite::SDK::SimulationScaleService* simScaleService=nullptr;
 std::uint64_t owner=0;
 std::uint64_t splineModifiedSubId=0u;
 constexpr std::uint64_t kTerrainWalkableProviderId = 1u;
@@ -36,6 +39,32 @@ struct TrackedTerrain {
 };
 std::mutex instancesMutex;
 std::vector<TrackedTerrain> trackedInstances;
+std::unordered_map<Data*, std::unique_ptr<KiteTerrain::TerrainStreamPager>> g_StreamPagers;
+
+KiteTerrain::TerrainStreamPager* GetOrCreateStreamPager(Data& data) {
+    auto it = g_StreamPagers.find(&data);
+    if (it != g_StreamPagers.end()) {
+        return it->second.get();
+    }
+    auto pager = std::make_unique<KiteTerrain::TerrainStreamPager>();
+    KiteTerrain::TerrainStreamingConfig cfg{};
+    cfg.Enabled = data.EnableStreaming;
+    cfg.StreamInRadius = data.StreamInRadius;
+    cfg.StreamOutRadius = data.StreamOutRadius;
+    cfg.RamBudgetBytes = data.StreamRamBudgetBytes;
+    cfg.VramBudgetBytes = data.StreamVramBudgetBytes;
+    cfg.MaxConcurrentLoads = data.StreamMaxConcurrentLoads;
+    if (!data.DataPath.empty() && assetIOService && owner != 0u) {
+        if (!pager->InitializeFromVfs(data.DataPath.c_str(), assetIOService, owner, data, cfg)) {
+            pager->InitializeInMemory(data, cfg);
+        }
+    } else {
+        pager->InitializeInMemory(data, cfg);
+    }
+    auto* raw = pager.get();
+    g_StreamPagers.emplace(&data, std::move(pager));
+    return raw;
+}
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
 std::vector<Kite::SDK::DebugLineDesc> scratchChunkBoundLines;
@@ -162,6 +191,10 @@ void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t c
 void Destroy(void*,void* value) {
     Data* data=static_cast<Data*>(value);
     if(data) {
+        if(auto it = g_StreamPagers.find(data); it != g_StreamPagers.end()) {
+            it->second->Shutdown(procGeoService, simScaleService, owner, *data);
+            g_StreamPagers.erase(it);
+        }
         KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
         KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(procGeoService, owner, *data);
     }
@@ -206,6 +239,9 @@ void Start(void*,void* value,Kite::SDK::EntityRef entity) {
 void Stop(void*,void* value,Kite::SDK::EntityRef) {
     auto* data=static_cast<Data*>(value);
     data->Running=false;
+    if(auto it = g_StreamPagers.find(data); it != g_StreamPagers.end()) {
+        it->second->Shutdown(procGeoService, simScaleService, owner, *data);
+    }
     KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
 }
 void TransformPoint(const Kite::SDK::Transform& t,const float* point,float* out) {
@@ -1182,6 +1218,62 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_erosion_masks(const void* valu
     if(outDepositR8 && toCopy > 0u) std::memcpy(outDepositR8, data.ErosionDepositionMask.data(), toCopy);
     return static_cast<std::uint32_t>(expected);
 }
+KITE_PLUGIN_EXPORT bool kite_terrain_configure_streaming(void* value,
+                                                         bool enabled,
+                                                         float streamInRadius,
+                                                         float streamOutRadius,
+                                                         std::uint64_t ramBudgetBytes,
+                                                         std::uint64_t vramBudgetBytes,
+                                                         std::uint32_t maxConcurrentLoads) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnableStreaming = enabled;
+    data.StreamInRadius = std::max(16.0f, streamInRadius);
+    data.StreamOutRadius = std::max(data.StreamInRadius, streamOutRadius);
+    data.StreamRamBudgetBytes = ramBudgetBytes;
+    data.StreamVramBudgetBytes = vramBudgetBytes;
+    data.StreamMaxConcurrentLoads = std::clamp(maxConcurrentLoads, 1u, 16u);
+    if(enabled) {
+        auto* pager = GetOrCreateStreamPager(data);
+        KiteTerrain::TerrainStreamingConfig cfg{};
+        cfg.Enabled = true;
+        cfg.StreamInRadius = data.StreamInRadius;
+        cfg.StreamOutRadius = data.StreamOutRadius;
+        cfg.RamBudgetBytes = data.StreamRamBudgetBytes;
+        cfg.VramBudgetBytes = data.StreamVramBudgetBytes;
+        cfg.MaxConcurrentLoads = data.StreamMaxConcurrentLoads;
+        pager->Configure(cfg);
+    } else if(auto it = g_StreamPagers.find(&data); it != g_StreamPagers.end()) {
+        it->second->Shutdown(procGeoService, simScaleService, owner, data);
+        g_StreamPagers.erase(it);
+    }
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_tick_streaming(void* value, float obsX, float obsY, float obsZ) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!data.EnableStreaming) return false;
+    auto* pager = GetOrCreateStreamPager(data);
+    Kite::SDK::Transform xf{{0,0,0},{1,0,0,0},{1,1,1}};
+    if(services && services->GetTransform && data.SceneId != 0u && data.EntityId != 0u) {
+        (void)services->GetTransform(services->User, owner, {data.SceneId, data.EntityId}, &xf);
+    }
+    const float obsPos[3]{obsX, obsY, obsZ};
+    pager->Tick(services, procGeoService, simScaleService, assetIOService, owner, data, xf, obsPos);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_get_streaming_stats(const void* value,
+                                                         KiteTerrain::TerrainStreamingStats* outStats) noexcept {
+    if(!value || !outStats) return false;
+    auto* data = const_cast<Data*>(static_cast<const Data*>(value));
+    const auto it = g_StreamPagers.find(data);
+    if(it == g_StreamPagers.end()) {
+        *outStats = {};
+        return false;
+    }
+    *outStats = it->second->GetStats();
+    return true;
+}
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -1197,6 +1289,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data,Kite::SDK::PhysicsServiceId,sizeof(Kite::SDK::PhysicsService)));
         assetIOService=static_cast<const Kite::SDK::AssetIOService*>(
             host->get_service(host->user_data,Kite::SDK::AssetIOServiceId,sizeof(Kite::SDK::AssetIOService)));
+        simScaleService=static_cast<const Kite::SDK::SimulationScaleService*>(
+            host->get_service(host->user_data,Kite::SDK::SimulationScaleServiceId,sizeof(Kite::SDK::SimulationScaleService)));
         Kite::SDK::ComponentType type{};
         type.StructSize=sizeof(type); type.TypeId="kite.terrain/Terrain"; type.Schema=2; type.Required=true;
         type.Create=Create; type.Destroy=Destroy; type.Serialize=Serialize; type.Clone=Clone; type.Start=Start; type.Stop=Stop; type.Update=Update; type.UpdateBatch=UpdateBatch;
@@ -1243,6 +1337,14 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         navService->UnregisterWalkableGeometryProvider(navService->User, owner, kTerrainWalkableProviderId);
     }
     {
+        for(auto& [ptr, pager] : g_StreamPagers) {
+            if(ptr && pager) {
+                pager->Shutdown(procGeoService, simScaleService, owner, *ptr);
+            }
+        }
+        g_StreamPagers.clear();
+    }
+    {
         std::lock_guard<std::mutex> lock(instancesMutex);
         for(auto& entry : trackedInstances) {
             if(entry.Instance) {
@@ -1254,5 +1356,5 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     }
     scratchTransforms.clear(); scratchLines.clear();
     scratchChunkBoundLines.clear(); scratchLodColorLines.clear(); scratchSlopeLines.clear();
-    busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; physicsService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
+    simScaleService=nullptr; busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; physicsService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }

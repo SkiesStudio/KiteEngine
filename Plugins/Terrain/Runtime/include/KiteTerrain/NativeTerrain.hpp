@@ -96,6 +96,14 @@ struct NativeTerrain {
     std::string MaterialPath;
     std::vector<TerrainLayerInfo> Layers{TerrainLayerInfo{}};
 
+    // M34 World Streaming configuration (serialized inline as optional trailing token when enabled)
+    bool EnableStreaming = false;
+    float StreamInRadius = 512.0f;
+    float StreamOutRadius = 640.0f;
+    std::uint64_t StreamRamBudgetBytes = 64ull * 1024ull * 1024ull;
+    std::uint64_t StreamVramBudgetBytes = 64ull * 1024ull * 1024ull;
+    std::uint32_t StreamMaxConcurrentLoads = 4u;
+
     // Runtime arrays (populated via KTDC load, v1 migration, or heightmap import)
     std::vector<float> Heights = std::vector<float>(std::size_t(33u) * 33u, 0.0f);
     std::vector<std::uint8_t> HoleQuads = std::vector<std::uint8_t>(std::size_t(32u) * 32u, 0u);
@@ -137,6 +145,27 @@ struct NativeTerrain {
         if (Layers.empty()) Layers.push_back(TerrainLayerInfo{});
         if (Layers.size() > 8u) Layers.resize(8u);
 
+        const std::uint32_t totalChunks = ChunkCount();
+        if (EnableStreaming) {
+            // Keep large worlds O(1) idle in memory; resident chunks hold their own payloads in TerrainStreamPager.
+            if (resetData) {
+                Heights.clear();
+                HoleQuads.clear();
+                LayerStack.Clear();
+                ErosionFlowMask.clear();
+                ErosionDepositionMask.clear();
+            }
+            if (Chunks.size() != totalChunks) {
+                Chunks.resize(totalChunks);
+                for (auto& c : Chunks) {
+                    c.Splat0RGBA.clear();
+                    c.Splat1RGBA.clear();
+                    c.DirtyFlags = 0u;
+                }
+            }
+            return;
+        }
+
         const std::size_t vertCount = static_cast<std::size_t>(Width) * Depth;
         const std::size_t quadCount = (Width > 1u && Depth > 1u)
             ? static_cast<std::size_t>(Width - 1u) * (Depth - 1u)
@@ -153,7 +182,6 @@ struct NativeTerrain {
             HoleQuads.assign(quadCount, 0u);
         }
 
-        const std::uint32_t totalChunks = ChunkCount();
         const std::size_t splatBytes = static_cast<std::size_t>(SplatResolutionPerChunk) * SplatResolutionPerChunk * 4u;
         if (resetData || Chunks.size() != totalChunks) {
             Chunks.resize(totalChunks);
@@ -286,7 +314,23 @@ struct NativeTerrain {
                 if (l.SurfaceTag.empty()) l.SurfaceTag = parsed.SurfaceTag;
             }
             in >> std::ws;
-            if (!in.eof()) return false;
+            while (!in.eof()) {
+                std::string opt;
+                if (!(in >> opt)) return false;
+                if (opt.rfind("streaming=", 0) == 0) {
+                    const int en = std::stoi(opt.substr(10));
+                    std::uint32_t conc = 4u;
+                    if (!(in >> parsed.StreamInRadius >> parsed.StreamOutRadius >>
+                          parsed.StreamRamBudgetBytes >> parsed.StreamVramBudgetBytes >> conc)) {
+                        return false;
+                    }
+                    parsed.EnableStreaming = (en != 0);
+                    parsed.StreamMaxConcurrentLoads = std::clamp(conc, 1u, 16u);
+                } else {
+                    return false;
+                }
+                in >> std::ws;
+            }
             parsed.EnsureRuntimeStorage(true);
             if (!parsed.Valid()) return false;
             *this = std::move(parsed);
@@ -333,6 +377,14 @@ struct NativeTerrain {
                 << ' ' << l.SlopeMaxDeg
                 << ' ' << l.HeightMin
                 << ' ' << l.HeightMax;
+        }
+        if (EnableStreaming) {
+            out << " streaming=1 "
+                << StreamInRadius << ' '
+                << StreamOutRadius << ' '
+                << StreamRamBudgetBytes << ' '
+                << StreamVramBudgetBytes << ' '
+                << StreamMaxConcurrentLoads;
         }
         return out.str();
     }

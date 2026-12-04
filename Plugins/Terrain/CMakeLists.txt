@@ -9,6 +9,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp
         Runtime/src/TerrainSplineCarver.cpp
+        Runtime/src/TerrainStreamPager.cpp
     )
     if(TARGET TerrainRuntime)
         target_include_directories(TerrainRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")

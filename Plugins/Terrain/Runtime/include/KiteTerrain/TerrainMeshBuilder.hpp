@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
+#include <KiteTerrain/TerrainContainer.hpp>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -41,6 +42,28 @@ struct TerrainMeshBuilder {
                                             std::uint64_t owner,
                                             NativeTerrain& terrain,
                                             bool forceAllChunks = false);
+
+    // Thread-safe standalone builder for streaming workers (builds 4 skirted LODs from copied payload).
+    static BuiltTerrainChunk BuildChunkFromPayload(std::uint32_t terrainWidth,
+                                                 std::uint32_t terrainDepth,
+                                                 const StreamedChunkPayload& payload);
+
+    // Main-thread helper to ensure material Texture2DArrays exist for terrain.
+    static void EnsureMaterialArrays(const Kite::SDK::ProceduralGeometryService* procGeo,
+                                     std::uint64_t owner,
+                                     NativeTerrain& terrain);
+
+    // Main-thread helper to upload or update one streamed chunk render proxy (returns proxyId).
+    static std::uint64_t UploadSingleChunkProxy(const Kite::SDK::ProceduralGeometryService* procGeo,
+                                                std::uint64_t owner,
+                                                NativeTerrain& terrain,
+                                                const BuiltTerrainChunk& built,
+                                                std::uint64_t existingProxyId);
+
+    static void DestroySingleChunkProxy(const Kite::SDK::ProceduralGeometryService* procGeo,
+                                        std::uint64_t owner,
+                                        std::uint64_t sceneId,
+                                        std::uint64_t& inOutProxyId);
 
     // Releases all chunk proxies and Texture2DArrays owned by terrain.
     static void DestroyRenderHandles(const Kite::SDK::ProceduralGeometryService* procGeo,

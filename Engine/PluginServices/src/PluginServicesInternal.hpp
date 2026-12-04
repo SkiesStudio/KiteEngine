@@ -20,6 +20,7 @@
 #include <Kite/Project.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -279,6 +280,7 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::string ExplicitActiveViewportToolId;
     std::unordered_map<std::uint64_t, std::vector<std::pair<std::uint64_t, PluginViewportOverlayLine>>> SceneViewportOverlayLines;
     std::unordered_map<std::uint64_t, std::vector<std::weak_ptr<PluginServicesDetail::PluginUndoEntry>>> OwnerUndoEntries;
+    std::unordered_map<std::uint64_t, std::unordered_map<std::string, std::uint32_t>> OwnerMemoryGauges;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
         PluginServicesDetail::PluginScene* Scene = nullptr;

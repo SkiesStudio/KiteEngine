@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/SDK/CoreTypes.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -46,7 +47,12 @@ struct SimulationScaleService {
     const char* SdkFingerprint;
     void* User;
     SimulationScaleStatus (*QueryEntity)(void* user, std::uint64_t owner, EntityRef entity, SimulationScaleQueryResult* outResult);
+    SimulationScaleStatus (*GetPrimaryObserverPosition)(void* user, std::uint64_t owner, std::uint64_t sceneId, float* outPos3, std::uint8_t* outHasObserver);
+    SimulationScaleStatus (*SetStreamingResidencyBounds)(void* user, std::uint64_t owner, std::uint64_t sceneId, const float* center3, float activeRadius, float dormantRadius);
+    SimulationScaleStatus (*ReportMemoryDomainGauge)(void* user, std::uint64_t owner, const char* domainName, std::uint64_t currentBytes);
 };
+inline constexpr std::uint32_t kSimulationScaleServiceV1Size =
+    static_cast<std::uint32_t>(offsetof(SimulationScaleService, GetPrimaryObserverPosition));
 static_assert(std::is_standard_layout_v<SimulationScaleQueryResult> && std::is_trivially_copyable_v<SimulationScaleQueryResult>);
 static_assert(std::is_standard_layout_v<SimulationScaleService> && std::is_trivially_copyable_v<SimulationScaleService>);
 } // namespace Kite::SDK
