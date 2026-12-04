@@ -21,8 +21,8 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 **Non-Goals:** Hardware Ray Traced shadows (`RT-01`..`RT-09`) remain owned by deferred M16 Ray Tracing *(archived in Git)*; changing M26's static `FixedSlotPagePool` format or breaking M28 DBuffer/Octahedral slots is out of scope.
 
 **Cross-Milestone Handoffs:**
-- Consumes M26 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`).
-- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M24 Profiler, [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), and [Milestone 37](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (Rect/Disk Area Light VSM soft shadow extension and coarsest-`CDAG` multi-cascade DDGI raster capture acceleration).
+- Consumes M26 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`). Keep VSM implementation modular inside dedicated `VirtualShadowMap*` files ahead of [Milestone 29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md)'s `IRenderFeature` decomposition.
+- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry along **`M29 → M29B → M30`**: directly into [Milestone 29B (Render Architecture Hardening, Concurrency & Transient VRAM)](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (which modularizes `Engine/SceneRendering`, enables physical transient aliasing across VSM targets, and schedules compute/copy queues), [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), and [Milestone 37](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (Rect/Disk Area Light VSM soft shadow extension and coarsest-`CDAG` multi-cascade DDGI raster capture acceleration).
 
 ---
 
@@ -67,7 +67,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 |---|---|---|---|
 | **M29-E1.1** | `C29-09`, `C29-10`, `C29-11` | `NaniteVisualizePass.*`, `AssetLinter.cpp`, `EntityInspector.cpp`, `DebugPanel.cpp`, `RenderDiagnostics.hpp` | Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + Editor Inspector/Viewport controls & `RenderDiagnostics` telemetry; add Cooker `AssetLinter` rules `G005`–`G006`; verify via `KiteM29DiagnosticsAndLintTests` & headless GPU captures. |
 | **M29-E2.1** | `C29-12`, `C29-13` | `Tests/` (`KiteM29ScorecardTests`), `verify_runtime_export.py` | Execute `KiteM29ScorecardTests` (`10M+` source triangles + directional/local VSM + opt-in skeletal Nanite across `1,000` frames D3D12 & Vulkan Release + Debug sanity), M23 CSM/Local Atlas downgrade check, `CPUForward` compatibility fallback, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations). |
-| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and final M30 rollout handoff. |
+| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and clean handoff into **M29B** & **M30** rollout. |
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Status:** Proposed — scheduled atop [Milestone 28](../MILESTONE_28_SCENE_RENDERING/PLAN.md), [Milestone 29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md), [Milestone 30](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), and [Milestone 32](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) (parallel or post-M34/M35/M36) in Era 6; execution starts only when explicitly released.  
 **Execution Structure:** **4 Release Waves / 8 Batches (`M37-A0`..`M37-D2`) / 16 Atomic Checkpoints (`M37-A0.1` → `M37-D2.2`)** across Phases `66.0`–`66.3`, covering **12 canonical requirements (`C37-01`..`C37-12`)**.  
-**Baseline:** Post-M28 (Probes, Decals & Route Unification), M29 (VSM & Compute Skeletal Nanite), M30 (Production Defaults & Benchmark Rollout), and M32 (`EngineWind` `b12` & `Plugins/Weather`), plus M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`) and M21 (`KTDC`/`KTPK` v2, `.kitetex`, `.kiteshader`).  
+**Baseline:** Post-M28 (Probes, Decals & Route Unification), M29 (VSM & Compute Skeletal Nanite), [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (`IRenderFeature` modular registration, Unified RDG + Physical Transient VRAM Aliasing, `AsyncComputeQueue` compute overlap & DRS `InternalRenderExtent`), M30 (Production Defaults & Benchmark Rollout), and M32 (`EngineWind` `b12` & `Plugins/Weather`), plus M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`) and M21 (`KTDC`/`KTPK` v2, `.kitetex`, `.kiteshader`).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
 **Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & `-L cpu` tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
 
@@ -19,6 +19,7 @@
 - Hardware Ray Traced shadows, reflections, and RT-DDGI remain owned by deferred M16 Ray Tracing (`RT-01`..`RT-09`); M37 runs 100% on D3D12/Vulkan raster/compute with clean RT upgrade seams.
 - Static offline directional/shadow lightmap baking remains out of scope unless scheduled separately.
 - Module layer rules in [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) remain strictly enforced (`0` allowances).
+- New M37 passes register cleanly as `IRenderFeature` modules atop [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md)'s Unified RDG (sharing Physical Transient VRAM Aliasing and scheduling heavy compute stages onto `AsyncComputeQueue` with automatic single-queue fallback).
 
 ---
 

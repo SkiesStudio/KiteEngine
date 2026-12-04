@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M37`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29B`, `M30`–`M37`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -18,6 +18,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M26 Production Nanite Virtual Geometry | 55 | [Plan](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
 | M28 Advanced Scene Rendering (Probes, Decals & Route Unification) | 57 | [Plan](MILESTONE_28_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_28_SCENE_RENDERING/ARCHITECTURE.md) |
 | M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite | 58 | [Plan](MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) | [Architecture](MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) |
+| M29B Render Architecture Hardening, Concurrency & Transient VRAM *(Post-M29 / Pre-M30)* | 58B | [Plan](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) | [Architecture](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md) |
 | M30 Performance Profiling, Parity & Master Rollout | 59 | [Plan](MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M31 Navigation System & `Plugins/AI` Foundation *(Post-M30 Rollout)* | 60 | [Plan](MILESTONE_31_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
 | M32 Unified Deterministic Wind & `Plugins/Weather` Foundation *(Post-M30 Rollout)* | 61 | [Plan](MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) | [Architecture](MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) |
