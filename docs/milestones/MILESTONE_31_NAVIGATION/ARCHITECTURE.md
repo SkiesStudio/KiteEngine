@@ -1,34 +1,49 @@
 # Milestone 31 — Navigation System & `Plugins/AI` Foundation Architecture
 
-**Status:** Proposed (`Phase 60.0`–`60.3` — `3` Release Waves / `6` Batches `M31-A0`..`M31-C2` / `12` Atomic Checkpoints `M31-A0.1`..`M31-C2.2`, covering `10` Canonical Requirements `C31-01`..`C31-10`, mapped from historical `M25-05`..`M25-08`).  
-**Baseline:** Post-M21/M22/M24/M25/M27/M26/M30 codebase — M21 `SectionedBinaryContainer` (`KTDC` v3) + `DerivedCacheStore` + `KTPK` v2 + `Engine/Cooker`, M22 `SimulationScale`/`Dormancy`/`SceneScheduler`/`SDK::SimulationScaleServiceId = 3`, M24 `Kite::Engine` (`OBJECT` bundle) + `KITE_PROFILE_*` + `MemoryTelemetryRegistry` + `ViewportDebugDrawSettings`, M25 `PropertyReflection` (`ReflectedComponentCodec`) + dense Batch C-ABI `PluginServices`, M27 `PhysicsHandles` + `SurfaceTagId` + `CharacterControllerComponent` + `SDK::PhysicsServiceId = 4`, and `Plugins/Terrain` (`TerrainRuntime` dynamic SDK plugin DLL via `SDK::RuntimeServices`).  
-**Scheduling & Handoffs:** Scheduled **post-M26 and post-M30 Performance Rollout** in Era 5 alongside the plugin ecosystem, providing `Engine/Navigation` (`Level 1` `OBJECT` module bundled in `Kite::Engine`) and `SDK::NavigationServiceId = 5` directly for **`Plugins/AI`** while consuming M24's profiler/debug-draw, M25's property reflection/Batch C-ABI, and M27's physics/surface contracts.  
+**Status:** Proposed (`Phase 60.0`–`60.3` — `3` Release Waves / `6` Batches `M31-A0`..`M31-C2` / `13` Atomic Checkpoints `M31-A0.1`..`M31-C2.2`, covering `10` Canonical Requirements `C31-01`..`C31-10`, mapped from historical `M25-05`..`M25-08`).  
+**Baseline:** Post-M21/M22/M24/M25/M27 codebase (`KTDC` v3 [`SectionedBinaryContainer`](../../../Engine/Core/include/Kite/SectionedBinaryContainer.hpp), `DerivedCacheStore`, `KTPK` v2, M21 delta-backed `PrefabInstanceComponent`, M22 `SimulationScale`/`Dormancy`/`SceneScheduler`, M24 Dual-Mode `Kite::Engine` `OBJECT` bundle + `KITE_PROFILE_*` + [`MemoryTelemetryRegistry`](../../../Engine/Core/include/Kite/MemoryTelemetry.hpp) + [`ViewportDebugDrawSettings`](../../../Engine/Renderer/include/Kite/ViewportDebugDrawSettings.hpp), M25 [`PropertyReflection`](../../../Engine/SceneData/include/Kite/PropertyReflection.hpp) + SoA Batch C-ABI `PluginServices`, M27 `PhysicsHandles` + `SurfaceTagId` + `CharacterControllerComponent` + `SDK::PhysicsServiceId = 4`, and dynamic SDK `Plugins/Terrain` / `Plugins/Spline` DLLs).  
+**Scheduling & Handoffs:** Scheduled in Era 5 alongside `Plugins/AI`; has **zero hard technical dependencies** on M26 (Nanite), M28 (Scene Rendering), M29 (VSM), or M30 (Rollout), allowing clean parallel development on a dedicated worktree once explicitly released. Future production `Plugins/Terrain` & `Plugins/Spline` refactors are intentionally kept out of M31 scope and integrate cleanly via M31's C-ABI `WalkableGeometryProvider` without modifying `Engine/Navigation`.  
 **Execution Plan:** [`PLAN.md`](PLAN.md).
 
 ---
 
-## 1. Clean-Slate Layering & Resolved Baseline Gaps
+## 1. Clean-Slate Layering & Resolved Codebase Gaps
 
-Moving Navigation into its own post-rollout milestone alongside `Plugins/AI` resolves **4 architectural gaps** identified against [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) and the live codebase:
+Aligning Navigation against [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) and the live post-M24/M25/M27 codebase resolves **5 architectural and implementation gaps**:
 
-1. **Zero-Cycle `Engine/Navigation` at `Level 1` (`C31-01`):**
-   - `Engine/Navigation` (`Kite::Navigation`, `OBJECT` module bundled in `Kite::Engine`) sits at `Level1_Hardware_Services` in [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json), linking **ONLY `Kite::Core` + `ThirdParty/recastnavigation`** (`Recast`, `Detour`, `DetourTileCache`, `DetourCrowd`, reusing `KiteLZ4` via `Kite::Core` for `dtTileCacheCompressor`).
-   - `Engine/Scene` (`Level 3`) links `Kite::Navigation` for ECS components, `SceneNavigationBridge`, and `ScriptableEntity` helpers (`ABI v5`); `Engine/Cooker` (`Level 5`) links `Kite::Engine` for headless `.kitenav` (`KTDC` `NAVM`) baking and validation; `UI`, `Scripts`, `Runtime`, and `PluginSDK` strictly ban `Recast.h` / `Detour*.h` includes.
+1. **Zero-Cycle `Engine/Navigation` at `Level 1` + Core Export Prerequisites (`C31-01`):**
+   - `Engine/Navigation` (`Kite::Navigation`, `OBJECT` module bundled in `Kite::Engine`) sits at `Level1_Hardware_Services` in [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json), linking **ONLY `Kite::Core` + static `ThirdParty/recastnavigation`** (`Recast`, `Detour`, `DetourTileCache`, `DetourCrowd`, compiled with **`DT_POLYREF64`**).
+   - **Core Prerequisites Resolved in `M31-A0.1`:**
+     - [`Engine/Core/CMakeLists.txt`](../../../Engine/Core/CMakeLists.txt#L28-L34) links `KiteLZ4` as `PRIVATE` without exposing a public LZ4 header. M31 adds a thin `KITE_API` wrapper `Engine/Core/include/Kite/Compression.hpp` (`CompressLZ4` / `DecompressLZ4` / `CompressBoundLZ4`) so `Engine/Navigation` implements `dtTileCacheCompressor` via `Kite::Core` without duplicating LZ4 linkage.
+     - [`SectionedBinaryContainer.hpp`](../../../Engine/Core/include/Kite/SectionedBinaryContainer.hpp#L56-L68) exports `KITE_API` on `SectionedBinaryReader`, whereas `SectionedBinaryWriter::Serialize` and `SectionedBinaryWriter::WriteToFile` currently omit `KITE_API`. M31 adds `KITE_API` to `SectionedBinaryWriter` so Level-5 `Engine/Cooker` and tests link cleanly under `KITE_BUILD_SHARED_ENGINE=ON`.
+   - **Zero Vendor Leakage:** Public headers under `Engine/Navigation/include/` never expose `Recast.h` or `Detour*.h` (using pImpl and opaque IDs/handles). [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) bans Recast/Detour vendor includes across `Core`, `SceneData`, `Asset`, `Scene`, `UI`, `Scripts`, `Runtime`, `PluginSDK`, `PluginServices`, `Editor`, `Cooker`, and `KiteCooker`.
 
-2. **Cooker Architecture Compatibility (`C31-04`, `C31-05`):**
-   - [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) strictly forbids `Cooker` from importing **`Scene`** or **`Terrain`**. Placing `CollectWalkableGeometry` solely in `Engine/Scene` (`SceneNavigationBridge`) would break offline `KiteCooker` baking and `AssetLinter` `N002` hash checks.
+2. **Module-Graph-Safe Walkable Extraction, Delta-Prefab Parity & Split Hashes (`C31-04`, `C31-05`):**
+   - [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) strictly forbids `Asset -> SceneData`, `SceneData -> Asset`, `Navigation -> SceneData/Asset`, `Cooker -> Scene`, and `Scene -> Cooker`. Therefore, no single shared walker module can import both `SceneData` and `Asset` while being included by both `Engine/Cooker` and `Engine/Scene`.
+   - *Resolution (Canonical Level-1 Builder + Dual Thin Adapters):*
+     - Place the **single canonical `NavGeometryBuilder` & `NavGeometryInput` sink** inside **Level-1 `Engine/Navigation`**: includes canonical primitive tessellators (`Box`, `Sphere`, `Capsule`, `Cylinder`, `Cone`, `Plane`) and `BuiltinMeshId` generators (reusing [`BuiltinMesh.hpp`](../../../Engine/Core/include/Kite/BuiltinMesh.hpp)), fixed **1 mm spatial quantization** (`int64_t q = llround(double(v) * 1000.0)`), canonical triangle/modifier/link sorting, deterministic `SurfaceTagId -> NavAreaId` lookup (by normalized FNV-1a tag ID, zero `Physics` linkage), and **split SHA-256 hashing** (`SceneGeometryHash`, `ExternalProviderHash`, `ConfigAndLinksHash`).
+     - **Offline Cooker/Linter Adapter (`Engine/Cooker`):** Parses `.kitescene` via [`SceneDataDocument`](../../../Engine/SceneData/src/SceneDataDocument.cpp) (Level 0) **AND** expands **delta-backed `PrefabInstanceComponent`** hierarchies via `AssetDSL` (reusing [`CookGraphBuilder.cpp`](../../../Engine/Cooker/src/CookGraphBuilder.cpp#L918-L1076)'s `ComposeAndInspectPrefab` pattern with accumulated `TransformComponent` world matrices, nested variant property/transform overrides, and `EntityStateComponent::EditorOnly` subtree pruning). Loads `.kitebin` meshes via `AssetSerializer`, `builtin://` primitives via `BuiltinMesh`, static `CollisionShape3D`/`CompoundCollider3D` + `PhysicsMaterial` `SurfaceTag`, `NavMeshVolumeComponent`, `NavModifierVolumeComponent`, and `NavLinkComponent` directly into Level-1 `NavGeometryBuilder` — zero `Cooker -> Scene` or `Cooker -> Terrain` linkage.
+     - **Live Scene Adapter (`Engine/Scene`, `SceneNavigationBridge`):** Walks live `entt::registry` (already expanded by `PrefabComposer`, respecting `IsEntityActive` and `EditorOnly` pruning) plus live SDK external providers into the **exact same Level-1 `NavGeometryBuilder`**.
+     - **Split Hash Stale Detection (Zero False `N002`):** `KTDC` `NAVM` `META` stores `SceneGeometryHash`, `ExternalProviderHash`, and `ConfigAndLinksHash` independently. Offline `AssetLinter` validates `SceneGeometryHash` and `ConfigAndLinksHash` (catching stale scene/prefab/modifier/link edits reliably) without producing false `N002` warnings on scenes containing plugin-backed terrain when `HasExternalProviders` is set, while emitting an explicit warning/error if a scene references `kite.terrain/Terrain` yet `HasExternalProviders == 0`.
+
+3. **Extensible C-ABI Plugin Providers & Batch Crowd Service on `SDK::NavigationServiceId = 5` (`C31-04`, `C31-08`):**
+   - Production [`Plugins/Terrain`](../../../Plugins/Terrain/CMakeLists.txt#L1-L12) and `Plugins/Spline` are dynamic SDK Plugin DLLs communicating strictly through `Kite::SDK`.
+   - `SDK::NavigationService` (`NavigationServiceId = 5`, `SDK::Version == 1`, `StructSize`-tiered POD layout) provides:
+     - Owner-scoped **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** supplying world-space triangle chunks + per-triangle `SurfaceTagId` / optional `NavAreaId` override + optional `NavModifierVolumePOD` strips (future-proofing both `Plugins/Terrain` heightfields and `Plugins/Spline` road ribbons without modifying M31).
+     - True **M25 Batch C-ABI** crowd endpoints (`BatchSetAgentDestinations`, `BatchStopAgents`, `BatchGetAgentStates`) alongside single-entity query helpers so `Plugins/AI` drives hundreds/thousands of crowd agents without per-entity C-ABI overhead.
+   - **Bounded M31 `Plugins/Terrain` Update:** Add `SurfaceTag` (default `"Terrain"`) to [`NativeTerrain.hpp`](../../../Plugins/Terrain/Runtime/include/KiteTerrain/NativeTerrain.hpp) and lightweight per-scene `(EntityRef, NativeTerrain*)` tracking inside [`TerrainPluginRuntime.cpp`](../../../Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp#L12-L26) (`Create`/`Destroy`) so the provider emits authoritative heightfield triangles per `sceneId`. Updating [`PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) updates `KITE_PLUGIN_SDK_HASH` ([`Engine/PluginSDK/CMakeLists.txt`](../../../Engine/PluginSDK/CMakeLists.txt#L11-L16)), requiring rebuild of `KitePluginSDKPackage` and all plugin DLLs.
+
+4. **Closed-Loop `CharacterController`, Active `PawnControlInput`, `RootMotion` & M22 `Dormancy` Arbitration (`C31-06`, `C31-07`, `C31-09`):**
+   - [`CharacterControllerComponent`](../../../Engine/Scene/include/Kite/AnimationComponents.hpp#L322-L402) currently computes velocity via `MoveDirection * (IsRunning ? RunSpeed : WalkSpeed)` and [`CharacterController::Update`](../../../Engine/Physics/src/CharacterController.cpp#L195-L234) always applies Jolt's `GroundAcceleration`/`GroundDeceleration` ramp unless `bypassAcceleration == true`. Meanwhile, [`SceneCharacterBridge::OnFixedUpdate`](../../../Engine/Scene/src/SceneCharacterBridge.cpp#L86-L103) unconditionally overwrites `MoveDirection` whenever `PawnControlInputComponent` is attached (even when idle) and does not check `scene.IsSimulationDormant(entityID)`, while [`Scene::ApplySimulationDecision`](../../../Engine/Scene/src/Scene.cpp#L388-L445) does not detach/suppress `CharacterControllerComponent` on dormancy.
    - *Resolution:*
-     - Place canonical `NavGeometryInput` + deterministic sorting/quantization + SHA-256 `ComputeNavGeometryHash(...)` in **Level-1 `Engine/Navigation`**.
-     - Standard scene geometry (`MeshInstance3D`, static `CollisionShape3D`/`CompoundCollider3D` + `PhysicsMaterial` `SurfaceTagId`, `NavMeshVolumeComponent`, `NavModifierVolumeComponent`, `NavLinkComponent`, `EntityStateComponent` `EditorOnly` pruning) is extracted via a **shared headless `SceneDataDocument` (`Level 0`) + `AssetSerializer` walker** usable identically by both `Engine/Cooker` (`NavigationCooker`) and `Engine/Scene` (`SceneNavigationBridge`), guaranteeing byte-identical `InputGeometryHash` values without `Cooker -> Scene`.
-     - For optional SDK plugins (e.g., `Plugins/Terrain` `kite.terrain/Terrain`), `NavigationCooker` never links `Plugins/Terrain`: plugin-backed terrain either exports portable heightfield/walkable-source data via a generic schema OR is baked in Editor (`NavMeshBakerPanel` querying live SDK providers) into `.kitenav`, which `NavigationCooker` validates (`KTDC` `NAVM` schema/CRC + `AssetLinter` `N001`–`N004`) and packs into `KTPK` v2. `KiteRuntime` loads `.kitenav` strictly from VFS with zero runtime Recast baking.
+     - Add transient (non-serialized) `float DesiredSpeedOverride = -1.0f;` and `bool BypassLocomotionRamp = false;` to `CharacterControllerComponent`. When `DesiredSpeedOverride >= 0.0f`, `CharacterControllerComponent::Update` uses it and passes `BypassLocomotionRamp` to `RuntimeController->Update(dt, bypass)` to prevent double-damping against `DetourCrowd`'s own acceleration/`AutoBrake`.
+     - Update `SceneCharacterBridge::OnFixedUpdate` so `PawnControlInputComponent` claims steering (and resets `DesiredSpeedOverride = -1.0f`, `BypassLocomotionRamp = false`) only when input is **active** (`length(MoveAxis) > 1e-3f || JumpRequested`) or when no active `NavAgentComponent` with `YieldToPawnInput` is driving the entity.
+     - Support `NavAgentDriveMode::{TransformOnly, CharacterControllerInput, RootMotion}`: under `RootMotion`, `AnimatorComponent` drives horizontal root displacement while `SyncAgentsFromPhysics` keeps `dtCrowdAgent` synchronized without fighting animation motion.
+     - Synchronize M22 `Dormancy` across **both** `SceneNavigationBridge` (`dtCrowd` `O(1)` detach/reattach + repath on wake) and `SceneCharacterBridge` (clearing `MoveDirection`/`DesiredSpeedOverride`/`BypassLocomotionRamp`, skipping dormant updates, and toggling `RuntimeController->SetEnabledInSimulation(!dormant)` when `AllowPhysicsDetachment` is enabled).
 
-3. **C-ABI Plugin Walkable Geometry Provider on `SDK::NavigationServiceId = 5` (`C31-04`, `C31-08`):**
-   - Production `TerrainRuntime` ([`Plugins/Terrain/CMakeLists.txt`](../../../Plugins/Terrain/CMakeLists.txt#L1-L12), [`TerrainPluginRuntime.cpp`](../../../Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp#L54-L65)) is a **dynamic SDK Plugin DLL** that only communicates through `Kite::SDK`.
-   - `SDK::NavigationService` (`NavigationServiceId = 5`, `SDK::Version == 1`) exposes owner-scoped C-ABI POD registration **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** so `TerrainRuntime` (and future procedural/spline plugins) supply heightfield triangles and `SurfaceTagId`s across the DLL boundary without reverse links, while `Plugins/AI` leverages M25's Batch C-ABI for high-count crowd agents.
-
-4. **Closed-Loop `CharacterController` Steering & `PawnControlInput` Arbitration (`C31-06`, `C31-07`):**
-   - [`CharacterControllerComponent`](../../../Engine/Scene/include/Kite/AnimationComponents.hpp) derives velocity as `MoveDirection * (IsRunning ? RunSpeed : WalkSpeed)` and [`SceneCharacterBridge::OnFixedUpdate`](../../../Engine/Scene/src/SceneCharacterBridge.cpp) overwrites `MoveDirection` when `PawnControlInputComponent` is present.
-   - M31 adds `float DesiredSpeedOverride = -1.0f;` to `CharacterControllerComponent` (preserving `DetourCrowd` smooth acceleration & `AutoBrake`), adds explicit `NavAgentComponent::YieldToPawnInput` arbitration, and adds post-step **closed-loop feedback (`SyncAgentsFromPhysics`)** syncing authoritative Jolt `CharacterController` position/velocity back into `dtCrowdAgent` (triggering corridor reset/repath when physical push/slide exceeds `RepathDeviationThreshold`).
+5. **M25 Reflection Tiers & M24 Safe Debug-Draw Defaults (`C31-06`, `C31-10`):**
+   - [`PropertyReflection.hpp`](../../../Engine/SceneData/include/Kite/PropertyReflection.hpp#L19-L41) does not encode dynamic struct arrays, so M31 explicitly separates M25 tiers: `NavModifierVolumeComponent`, `NavAgentComponent`, `NavObstacleComponent`, and `NavLinkComponent` use **Tier-1 `PureReflected`** (`TypeDescriptor` + `ReflectedComponentCodec<T>`), while `NavMeshVolumeComponent` (owning dynamic `std::vector<NavAgentProfile>` and `AreaCosts[64]`/`SurfaceAreaMappings`) uses **Tier-2 `HookedReflected`** with `ReflectedCodecOverrides` ([`ReflectedComponentCodec.hpp`](../../../Engine/SceneData/include/Kite/ReflectedComponentCodec.hpp#L14-L20)).
+   - [`ViewportDebugDrawSettings::IsChannelEnabled`](../../../Engine/Renderer/include/Kite/ViewportDebugDrawSettings.hpp#L43-L54) returns `true` for unregistered `CustomChannels` keys. M31 adds `bool ShowNavMesh = false;` and explicitly initializes all 5 NavMesh overlay channels (`NavMeshPolys`, `NavMeshTileBorders`, `NavMeshObstacles`, `NavOffMeshLinks`, `NavAgentPaths`) to `false` by default, rendering area-colored wireframes via `RenderWorld::DebugLines` ([`RenderWorld.hpp`](../../../Engine/Renderer/include/Kite/RenderWorld.hpp#L370-L375)) in [`SceneExtraction.cpp`](../../../Engine/SceneRendering/src/SceneExtraction.cpp#L2047-L2067).
 
 ---
 
@@ -36,11 +51,12 @@ Moving Navigation into its own post-rollout milestone alongside `Plugins/AI` res
 
 | Layer | Module(s) | Owns in M31 | Must Exclude |
 |---|---|---|---|
-| **Level 0** | `Core`, `SceneData` (`OBJECT`) | Reuses `SectionedBinaryContainer` (`KTDC`), `KiteLZ4`, `OperationOwner`, `JobSystem`, M24 `Profiler` & `MemoryTelemetryRegistry`, M25 `PropertyReflection`, and `SceneDataDocument`. | `Recast.h`, `Detour*.h`, `Scene`, `Editor` |
-| **Level 1** | `Navigation` (`Engine/Navigation` `OBJECT`) | Pure-CPU `NavAgentProfile`, `NavAreaId`, `NavQueryFilter`, `NavGeometryInput` + `ComputeNavGeometryHash`, deterministic async `Recast`/`DetourTileCache` tile baker (`NavMeshBaker`), `NavMeshTileCache` (LZ4 via `Core`), `NavigationWorld` (`dtNavMesh`, `dtTileCache`, `dtNavMeshQuery` pool, `dtCrowd`), debug poly extraction. | `Scene`, `Physics`, `Renderer`, `RHI`, `Cooker`, `UI`, `Editor`, `Terrain` |
-| **Level 2** | `Asset` (`OBJECT`) | `AssetKind::NavMesh` / `AssetType::NavMesh` (`.kitenav`), `NavMeshAsset` metadata & dependency enumeration. | `Scene`, `<imgui.h>`, `Editor` |
-| **Level 3** | `Scene` (`OBJECT`) | `NavigationComponents.hpp` (`NavMeshVolume`, `NavModifierVolume`, `NavAgent`, `NavObstacle`, `NavLink`), `CharacterControllerComponent::DesiredSpeedOverride`, `SceneNavigationBridge` (`FixedControls` steering + `SyncAgentsFromPhysics` + M22 dormancy + `SceneEventBus`), M25 `TypeDescriptor` + `ReflectedComponentCodec`, non-virtual `ScriptableEntity` Nav helpers (`ABI v5`). | Direct `Plugins/Terrain` includes, `<imgui.h>`, `Editor`, `RHISceneRenderer.hpp` |
-| **Level 5** | `PluginSDK`, `PluginServices`, `Plugins/Terrain`, `Cooker`, `KiteCooker`, `UI`, `Editor`, `Runtime`, `Scripts` | **`PluginSDK`:** POD `SDK::NavigationServiceId = 5` (`SDK::Version == 1`) + `RegisterWalkableGeometryProvider`. **`PluginServices` & `Plugins/Terrain`:** Owner/thread/scene-validated service + Terrain heightfield provider. **`Cooker` (`links Kite::Engine`):** `NavigationCooker` (`KTDC` `NAVM` `.kitenav`) + `AssetLinter` `N001`–`N004`. **`UI` & `Editor`:** `NavMeshBakerPanel` + NavMesh channels in M24's `ViewportDebugDrawSettings` (`RenderWorld::DebugLines`). **`Runtime`:** Strict VFS `.kitenav` loading with zero runtime Recast bake. | `Recast.h` / `Detour*.h` banned in `UI`, `Scripts`, `Runtime`, `PluginSDK`; `Cooker` excludes `Scene` and `Terrain` |
+| **Level 0** | `Core`, `SceneData` (`OBJECT`) | Adds `Compression.hpp` (LZ4 block helpers) and `KITE_API` on `SectionedBinaryWriter`; reuses `SectionedBinaryContainer` (`KTDC`), `OperationOwner`, `JobSystem`, `BuiltinMesh`, M24 `Profiler` & `MemoryTelemetryRegistry`, M25 `PropertyReflection`, and `SceneDataDocument`. | `Recast.h`, `Detour*.h`, `Asset`, `Scene`, `Editor` |
+| **Level 1** | `Navigation` (`Engine/Navigation` `OBJECT`) | Pure-CPU `NavAgentProfile`, `NavAreaId`, `NavQueryFilter`, `NavGeometryInput` + canonical `NavGeometryBuilder` (tessellators, 1 mm quantization, canonical sort, split hashes), `NavMeshTileCache` (LZ4 via `Core`), `NavigationWorld` (`dtNavMesh`, `dtTileCache`, `dtNavMeshQuery` pool, `dtCrowd`), deterministic async `NavMeshBaker`, `KTDC` `NAVM` serialization, debug line extraction. | `SceneData`, `Asset`, `Scene`, `Physics`, `Renderer`, `RHI`, `Cooker`, `UI`, `Editor`, `Terrain`, `Spline` |
+| **Level 2** | `Asset` (`OBJECT`) | `AssetKind::NavMesh` / `AssetType::NavMesh` (`.kitenav`), `NavMeshAsset` metadata & dependency enumeration. | `SceneData`, `Scene`, `<imgui.h>`, `Editor`, `Recast.h`, `Detour*.h` |
+| **Level 3** | `Scene` (`OBJECT`) | `NavigationComponents.hpp` (`NavMeshVolume`, `NavModifierVolume`, `NavAgent`, `NavObstacle`, `NavLink`), `CharacterControllerComponent::{DesiredSpeedOverride, BypassLocomotionRamp}`, `SceneNavigationBridge` (live ECS adapter, `FixedControls` steering, `SyncAgentsFromPhysics`, M22 dormancy, `SceneEventBus`), `SceneCharacterBridge` dormancy & active-pawn hooks, M25 codecs, non-virtual `ScriptableEntity` Nav helpers (`ABI v5`). | Direct `Plugins/Terrain`/`Plugins/Spline` includes, `<imgui.h>`, `Editor`, `RHISceneRenderer.hpp`, `Cooker` |
+| **Level 4** | `SceneRendering`, `EngineBundle` | `EngineBundle` links `Kite::Navigation` into `Kite::Engine` (DLL & static); `SceneExtraction.cpp` extracts NavMesh debug channels into `RenderWorld::DebugLines` respecting `ShowNavMesh`. | `Editor`, `UI`, `Cooker`, `Recast.h`, `Detour*.h` |
+| **Level 5** | `PluginSDK`, `PluginServices`, `Plugins/Terrain`, `Cooker`, `KiteCooker`, `UI`, `Editor`, `Runtime`, `Scripts` | **`PluginSDK`:** POD `SDK::NavigationServiceId = 5` (`SDK::Version == 1`, Batch C-ABI + `RegisterWalkableGeometryProvider`). **`PluginServices` & `Plugins/Terrain`:** Owner/thread/scene-validated service + Terrain heightfield & `SurfaceTag` provider. **`Cooker` (`links Kite::Engine`):** Headless `.kitescene` + delta-prefab `AssetDSL` adapter -> `NavigationCooker` (`KTDC` `NAVM` `.kitenav`) + `AssetLinter` `N001`–`N004`. **`UI` & `Editor`:** `NavMeshBakerPanel` + `ViewportDebugDrawSettings` controls. **`Runtime`:** Strict VFS `.kitenav` loading with zero runtime Recast bake. | `Recast.h` / `Detour*.h` banned in `UI`, `Scripts`, `Runtime`, `PluginSDK`, `PluginServices`, `Editor`, `Cooker`, `KiteCooker`; `Cooker` excludes `Scene`, `Terrain`, `Spline` |
 
 ---
 
@@ -48,21 +64,21 @@ Moving Navigation into its own post-rollout milestone alongside `Plugins/AI` res
 
 ```mermaid
 flowchart LR
-    subgraph Sources ["Walkable Sources (Scene + SDK Plugins)"]
-        MeshPhys["Static Meshes + Physics (SurfaceTagId) + NavModifierVolume + NavLink"] --> DocWalker["Shared SceneDataDocument / Bridge Extractor"]
-        TerrainDLL["Plugins/Terrain (Dynamic DLL)"] -->|"SDK::NavigationService RegisterWalkableGeometryProvider"| Bridge["SceneNavigationBridge (Level 3)"]
-        DocWalker -->|"NavGeometryInput + Deterministic Hash"| NavMod["Kite::Navigation (Level 1: Recast, Detour, TileCache, Crowd)"]
-        Bridge -->|"NavGeometryInput"| NavMod
+    subgraph Sources ["Dual Thin Walkable Adapters -> Canonical Level-1 Builder"]
+        CookAdapter["Cooker Adapter (SceneDataDocument + AssetDSL Delta Prefabs + AssetSerializer + BuiltinMesh)"] -->|"Triangles, Modifiers, Links"| NavBuilder["Kite::Navigation NavGeometryBuilder (1 mm Quantize, Sort, Split Hashes)"]
+        SceneAdapter["SceneNavigationBridge (Live ECS Registry)"] -->|"Triangles, Modifiers, Links"| NavBuilder
+        TerrainDLL["Plugins/Terrain & Future Plugins/Spline (DLLs)"] -->|"SDK::NavigationService RegisterWalkableGeometryProvider"| NavBuilder
+        NavBuilder -->|"Deterministic Input + Split Hashes"| Baker["NavMeshBaker / NavMeshWorld (Recast, Detour64, TileCache LZ4, Crowd)"]
     end
 
-    subgraph Pipeline ["Offline Cook, Runtime Crowd & Closed-Loop Physics"]
-        NavMod -->|"Async Bake / Cooker"| KTDC["KTDC NAVM (.kitenav in DerivedCache / KTPK v2)"]
-        KTDC -->|"Strict VFS Load (KiteRuntime)"| NavMod
-        NavMod -->|"FixedControls: DesiredVelocity -> DesiredSpeedOverride"| CharCtrl["CharacterController (Jolt)"]
-        CharCtrl -->|"PostStepSync: SyncAgentsFromPhysics"| NavMod
-        M22Scale["M22 Dormancy / SceneScheduler"] -->|"Suspend / Throttle Agents"| Bridge
-        NavMod -->|"SDK::NavigationServiceId = 5 (M25 Batch C-ABI)"| AIPlugin["Plugins/AI & ScriptableEntity (ABI v5)"]
-        NavMod -->|"M24 Overlay Channel"| DebugLines["RenderWorld::DebugLines"]
+    subgraph Pipeline ["Cooked VFS, Closed-Loop Physics, M22 Scale & Batch SDK"]
+        Baker -->|"Async Bake / NavigationCooker"| KTDC["KTDC NAVM (.kitenav in DerivedCache / KTPK v2)"]
+        KTDC -->|"Strict VFS Load (KiteRuntime)"| Baker
+        Baker -->|"FixedControls: MoveDirection + DesiredSpeedOverride + BypassRamp"| CharCtrl["CharacterController (Jolt) <-> Active Pawn / RootMotion"]
+        CharCtrl -->|"PostStepSync: SyncAgentsFromPhysics + SceneEventBus"| Baker
+        M22Scale["M22 Dormancy / SceneScheduler"] -->|"Detach Crowd + Suppress CharacterController"| CharCtrl
+        Baker -->|"SDK::NavigationServiceId = 5 (Batch C-ABI)"| AIPlugin["Plugins/AI & ScriptableEntity (ABI v5)"]
+        Baker -->|"ShowNavMesh Channels (Default Off)"| DebugLines["RenderWorld::DebugLines"]
     end
 ```
 
@@ -72,49 +88,70 @@ flowchart LR
 
 ### 4.1 `Engine/Navigation` Core (`Level 1`, `ThirdParty/recastnavigation`) (`C31-01`–`C31-03`)
 
-- **ThirdParty Vendoring (`ThirdParty/recastnavigation`):** Pin upstream `recastnavigation` (Zlib) with `UPSTREAM_PIN.txt` compiling ONLY static `Recast`, `Detour`, `DetourTileCache`, and `DetourCrowd` (no `RecastDemo`, `Tests`, or SDL).
-- **Module Boundary (`Engine/Navigation`):** Links ONLY `Kite::Core` + Recast/Detour static targets. Zero includes from `Scene`, `Physics`, `Renderer`, `Asset`, `UI`, or `Editor`.
+- **ThirdParty Vendoring (`ThirdParty/recastnavigation`):** Pin upstream `recastnavigation` (Zlib) with `UPSTREAM_PIN.txt` compiling ONLY static `Recast`, `Detour`, `DetourTileCache`, and `DetourCrowd` with **`DT_POLYREF64`** enabled (preventing 32-bit tile/poly exhaustion on large worlds), excluding `RecastDemo`, `Tests`, and SDL.
+- **Module Boundary (`Engine/Navigation`):** Links ONLY `Kite::Core` + Recast/Detour static targets. Zero includes from `SceneData`, `Asset`, `Scene`, `Physics`, `Renderer`, `Cooker`, `UI`, or `Editor`. Public headers expose zero `Recast.h` / `Detour*.h` symbols.
 - **Core Types (`Engine/Navigation/include/Kite/Navigation/`):**
-  - `NavAgentProfile`: `AgentTypeId`, `Name`, `Radius`, `Height`, `MaxClimb`, `MaxSlopeDeg`, `CellSize`, `CellHeight`, `TileSizeVoxels`, `MaxTiles`, `MaxPolysPerTile`.
-  - `NavAreaId` (`0=Null/Blocked`, `1=Walkable`, `2=Road`, `3=Grass`, `4=Mud`, `5=Water`, `6=Jump`, `7=Door`, `8..63=Custom`) & `NavQueryFilter` (`AreaCosts[64]`, capability flags).
-  - `NavGeometryInput` & `NavOffMeshLinkInput` + deterministic sorting/quantization & `ComputeNavGeometryHash(...)`.
-  - `NavMeshTileCache`: wraps `dtNavMesh` + `dtTileCache` using LZ4 via `Kite::Core`, supporting dynamic `Cylinder` and oriented `Box` obstacle carving without raw mesh revoxelization.
-  - `NavigationWorld`: manages per-`AgentTypeId` `NavMeshLayer` (`dtNavMesh`, `dtTileCache`, thread-safe `dtNavMeshQuery` pool, `dtCrowd`), path/spatial queries (`FindPath`, `RaycastNavMesh`, `FindNearestPoint`, `FindRandomPoint`, `FindRandomPointAroundCircle`), and `ExtractDebugMesh`.
+  - `NavAgentProfile`: `AgentTypeId`, `Name`, `Radius`, `Height`, `MaxClimb`, `MaxSlopeDeg`, `CellSize`, `CellHeight`, `TileSizeVoxels`, `MaxTiles`, `MaxPolysPerTile`, `MaxAgents` (default `256`).
+  - `NavAreaId` (`0=Null/Blocked`, `1=Walkable`, `2=Road`, `3=Grass`, `4=Mud`, `5=Water`, `6=Jump`, `7=Door`, `8..63=Custom`), `NavQueryFilter` (`AreaCosts[64]`, include/exclude flags), and `SurfaceAreaRule` (maps deterministic FNV-1a `SurfaceTagId` hashes to `NavAreaId` without linking `Engine/Physics`).
+  - `NavGeometryInput`, `NavModifierInput`, `NavOffMeshLinkInput`, and **`NavGeometryBuilder`**: provides deterministic primitive tessellators (`Box`, `Sphere`, `Capsule`, `Cylinder`, `Cone`, `Plane`), `BuiltinMeshId` tessellation ([`BuiltinMesh.hpp`](../../../Engine/Core/include/Kite/BuiltinMesh.hpp)), world-space transform baking, fixed **1 mm vertex quantization**, canonical sorting (independent of EnTT iteration or job order), and **split SHA-256 hashes** (`SceneGeometryHash`, `ExternalProviderHash`, `ConfigAndLinksHash`).
+  - `NavMeshTileCache`: wraps `dtNavMesh` + `dtTileCache` backed by `Kite::Compression` (LZ4 via `Core`), configured with explicit bounds (`MaxLayersPerTile = 8`, `MaxObstacles = 256`, `MaxTileRebuildsPerTick = 4`), supporting dynamic `Cylinder` and oriented `Box` (`dtTileCache::addBoxObstacle`) carving without raw mesh revoxelization.
+  - `NavigationWorld`: manages active `NavMeshVolume` entries (overlapping volumes resolve queries by highest `Priority`, tie-broken by deterministic Volume Entity UUID), per-`AgentTypeId` `NavMeshLayer` (`dtNavMesh`, `dtTileCache`, thread-safe `dtNavMeshQuery` pool, `dtCrowd`), path/spatial queries (`FindPath`, `RaycastNavMesh`, `FindNearestPoint`, `FindRandomPoint`, `FindRandomPointAroundCircle`), and `ExtractDebugLines`. *Cross-profile note:* each `AgentTypeId` owns an independent `dtCrowd`, so agents of differing profiles resolve physical separation at the Jolt `CharacterController` layer rather than cross-crowd RVO.
   - `NavMeshBaker`: deterministic parallel `(tx, ty)` tile rasterization & compression across `Kite::JobSystem` workers using `OperationOwner` for safe cancellation and atomic `CompletedTiles / TotalTiles` progress.
 
-### 4.2 `KTDC` `NAVM` Binary Asset, `NavigationCooker` & `AssetLinter` (`C31-04`, `C31-05`)
+### 4.2 `KTDC` `NAVM` Binary Asset, Dual Adapters, `NavigationCooker` & `AssetLinter` (`C31-04`, `C31-05`)
 
 - **Container Format (`.kitenav`, `AssetKind::NavMesh` / `AssetType::NavMesh`):**
   - Uses [`SectionedBinaryContainer`](../../../Engine/Core/include/Kite/SectionedBinaryContainer.hpp) (`Magic = "KTDC"`, `DomainFourCC = "NAVM"`):
-    - `META` (`KTDC_SECTION_MANDATORY`, schema v1): `{ uint32_t FormatVersion; uint32_t AgentLayerCount; uint64_t InputGeometryHash; float BoundsMin[3]; float BoundsMax[3]; }` + `NavAgentProfile` table + default `AreaCosts`.
+    - `META` (`KTDC_SECTION_MANDATORY`, schema v1):
+      ```cpp
+      struct NavMeshMetaV1 {
+          uint32_t FormatVersion = 1;
+          uint32_t PolyRefBits = 64;
+          uint32_t AgentLayerCount = 0;
+          uint32_t Flags = 0;              // Bit 0: HasDynamicTileCache, Bit 1: HasExternalProviders
+          uint64_t SceneGeometryHash = 0;  // Hash of Scene + Prefabs + Builtins + Colliders
+          uint64_t ExternalProviderHash = 0; // Hash of Plugin/Terrain/Spline providers
+          uint64_t ConfigAndLinksHash = 0; // Hash of Profiles + SurfaceRules + Modifiers + Links
+          float BoundsMin[3]{};
+          float BoundsMax[3]{};
+      };
+      ```
+      followed by the serialized `NavAgentProfile` table, default `AreaCosts[64]`, and `SurfaceAreaRule` table.
     - `TILE` / `TCAC` (`KTDC_SECTION_MANDATORY`, schema v1): serialized `dtTileCache` params + compressed tile layers (or static `dtMeshHeader` tiles when `EnableDynamicObstacles == false`).
-- **Headless Cooker & Strict VFS (`Engine/Cooker/include/Kite/NavigationCooker.hpp`):**
-  - Reads `.kitescene` via Level-0 `SceneDataDocument` + `AssetSerializer` (zero `Engine/Scene` or `Plugins/Terrain` linkage), cooks deterministic static-mesh/physics/modifier/link navmeshes into `DerivedCacheStore` keyed by SHA-256 `(GeometrySoupHash, ModifiersHash, OffMeshLinksHash, AgentProfilesHash)`, validates pre-baked plugin-terrain `.kitenav` files, and packs `.kitenav` into `KTPK` v2.
-  - `KiteRuntime` loads `.kitenav` strictly via `FileSystem::ReadBinaryFile` under `StrictPackageMode(true)` with **zero runtime Recast baking**.
+- **Multi-`NavMeshVolumeComponent` Scene Policy:** A scene may author `0`, `1`, or `N` `NavMeshVolumeComponent` entities. Each volume owns its world AABB, `Priority`, `AgentProfiles`, and `BakedAssetPath` (`.kitenav`). `NavigationWorld` loads every active volume's `.kitenav` and routes spatial/agent queries by volume containment + `Priority`.
+- **Dual Adapters, Headless Cooker & Strict VFS (`Engine/Cooker/include/Kite/NavigationCooker.hpp`):**
+  - **Cooker Adapter (`NavigationCooker`):** Reads `.kitescene` via Level-0 `SceneDataDocument`, expands delta-backed `PrefabInstanceComponent` trees via `AssetDSL` (nested variants + property/transform overrides + `EditorOnly` pruning), loads `.kitebin` meshes via `AssetSerializer` + `builtin://` via `BuiltinMesh`, feeds Level-1 `NavGeometryBuilder`, and stores deterministic `.kitenav` products in `DerivedCacheStore` keyed by SHA-256 `(SceneGeometryHash, ConfigAndLinksHash, AgentProfilesHash)` before packing into `KTPK` v2. For scenes with `HasExternalProviders` (e.g., `Plugins/Terrain`), `NavigationCooker` validates pre-baked `.kitenav` containers (`KTDC` `NAVM` schema/CRC + `SceneGeometryHash` + `ConfigAndLinksHash`) and packs them into `KTPK` v2 without linking `Scene`, `Terrain`, or `Spline`.
+  - **Strict VFS Runtime:** `KiteRuntime` loads `.kitenav` strictly via `FileSystem::ReadBinaryFile` under `StrictPackageMode(true)` with **zero runtime Recast baking**.
 - **`AssetLinter` Rules (`N001`–`N004`):**
-  - `N001` (Error): Scene contains `NavMeshVolumeComponent` or `NavAgentComponent` in Shipping profile but referenced `.kitenav` asset is missing/unbaked.
-  - `N002` (Warning): Baked `.kitenav` `InputGeometryHash` is stale relative to scene geometry.
-  - `N003` (Warning): `NavLinkComponent` endpoint fails projection onto walkable NavMesh within `Radius`.
+  - `N001` (Error): Scene contains `NavMeshVolumeComponent` or `NavAgentComponent` in Shipping profile but referenced `.kitenav` asset is missing/unbaked (or scene contains `kite.terrain/Terrain` while referenced `.kitenav` has `HasExternalProviders == 0`).
+  - `N002` (Warning): Baked `.kitenav` `SceneGeometryHash` or `ConfigAndLinksHash` is stale relative to current scene/prefab/modifier/link geometry (split hashes prevent false positives when `Plugins/Terrain` is present).
+  - `N003` (Warning): `NavLinkComponent` endpoint fails projection onto walkable NavMesh within `Radius` (checked against the cooked `.kitenav` when available).
   - `N004` (Warning): `NavAgentComponent::AgentTypeId` references an unconfigured `NavAgentProfile`.
 
-### 4.3 ECS Components, `SceneNavigationBridge`, Closed-Loop Steering & SDK (`C31-06`–`C31-09`)
+### 4.3 ECS Components, Fixed-Tick Pipeline, Closed-Loop Steering, M22 Scale & SDK (`C31-06`–`C31-09`)
 
-- **ECS Components (`Engine/Scene/include/Kite/NavigationComponents.hpp` — zero Recast/Detour headers; M25 `TypeDescriptor` + `ReflectedComponentCodec` + Prefabs + Undo/Redo + Reflected Inspector):**
-  - `NavMeshVolumeComponent`, `NavModifierVolumeComponent`, `NavAgentComponent` (adding `bool YieldToPawnInput = true;`, `float RepathDeviationThreshold = 0.75f;`), `NavObstacleComponent`, `NavLinkComponent`.
-  - Extend `CharacterControllerComponent` with `float DesiredSpeedOverride = -1.0f;` (`< 0` uses `IsRunning ? RunSpeed : WalkSpeed`).
-- **Fixed-Tick Execution (`Scene::ExecuteFixedControlsPhase` & `ExecutePostStepSyncPhase`):**
-  1. `SyncDynamicObstacles`: updates moved `NavObstacleComponent`s (`dtTileCache`) with bounded per-tick rebuild budget.
-  2. `UpdateCrowdAndAgents`: ticks `dtCrowd`, reads `DesiredVelocity`, and when `DriveMode == CharacterControllerInput` (and not yielding to active `PawnControlInputComponent`) writes normalized `MoveDirection` + `DesiredSpeedOverride` onto `CharacterControllerComponent` **before** `SceneCharacterBridge::OnFixedUpdate` and `PhysicsScene::Step`. Publishes `"Navigation.PathComplete"`, `"Navigation.PathFailed"`, and `"Navigation.OffMeshLinkEntered"` on `SceneEventBus`.
-  3. `SyncAgentsFromPhysics` (after `PostStepSync`): feeds authoritative Jolt `CharacterController` world position/velocity back into `dtCrowdAgent`, resetting/repathing corridors if physical push/slope deviation exceeds `RepathDeviationThreshold`.
-- **M22 Simulation Scale Integration:** Entities entering `SimulationTier::Dormant` detach from `dtCrowd` (`O(1)` suspension) and re-attach + repath on wake; `Near`/`Far` tiers throttle repath frequency via `SceneScheduler`.
+- **ECS Components (`Engine/Scene/include/Kite/NavigationComponents.hpp` — zero Recast/Detour headers):**
+  - **Tier-1 `PureReflected`** (`TypeDescriptor` + `ReflectedComponentCodec<T>` for automatic YAML, PropertyTree, Prefab Variants, Undo/Redo, Reflected Inspector): `NavModifierVolumeComponent`, `NavAgentComponent` (including `NavAgentDriveMode DriveMode`, `bool YieldToPawnInput = true`, `float RepathDeviationThreshold = 0.75f`), `NavObstacleComponent`, `NavLinkComponent`.
+  - **Tier-2 `HookedReflected`** (`ReflectedCodecOverrides`): `NavMeshVolumeComponent` (handling dynamic `std::vector<NavAgentProfile>`, `AreaCosts[64]`, `SurfaceAreaRules`, and `Priority`).
+  - Extend `CharacterControllerComponent` with transient fields `float DesiredSpeedOverride = -1.0f;` and `bool BypassLocomotionRamp = false;`.
+- **Fixed-Tick Execution ([`Scene::ExecuteFixedControlsPhase`](../../../Engine/Scene/src/Scene.cpp#L723-L772) & [`Scene::ExecutePostStepSyncPhase`](../../../Engine/Scene/src/Scene.cpp#L785-L800)):**
+  1. **Scripts & Pawn Input (`FixedControls`, pre-navigation):** `UpdatePlayerControllers()` and `SceneScriptBridge::OnFixedUpdate(...)` run first so gameplay scripts can issue `SetNavDestination` / `StopNavAgent` or update `PawnControlInputComponent` with zero 1-tick latency.
+  2. **`SceneNavigationBridge::SyncDynamicObstacles`:** Updates moved `NavObstacleComponent`s in `dtTileCache` honoring `MaxTileRebuildsPerTick` (`4` tiles/tick; overflow queues deterministically by Entity UUID for subsequent ticks).
+  3. **`SceneNavigationBridge::UpdateCrowdAndAgents`:** Ticks `dtCrowd`. If `DriveMode == TransformOnly`, applies displacement directly to `TransformComponent`. If `DriveMode == CharacterControllerInput` (and not yielding to active `PawnControlInputComponent` where `length(MoveAxis) > 1e-3f || JumpRequested`), writes normalized `MoveDirection`, sets `DesiredSpeedOverride`, and sets `BypassLocomotionRamp = true` on `CharacterControllerComponent` **before** `SceneCharacterBridge::OnFixedUpdate` and `PhysicsScene::Step`. If `DriveMode == RootMotion`, yields horizontal velocity to `AnimatorComponent` root motion. Publishes `"Navigation.PathComplete"`, `"Navigation.PathFailed"`, and `"Navigation.OffMeshLinkEntered"` on `SceneEventBus`.
+  4. **`SceneCharacterBridge::OnFixedUpdate`:** Skips dormant entities; activates `PawnControlInputComponent` (resetting `DesiredSpeedOverride = -1.0f`, `BypassLocomotionRamp = false`) only when pawn input is active or no non-yielding `NavAgentComponent` is steering; steps Jolt `CharacterController` (`BypassLocomotionRamp` eliminates double-damping).
+  5. **`SceneNavigationBridge::SyncAgentsFromPhysics` (`PostStepSync`, before `m_EventBus.Drain(4)`):** Feeds authoritative Jolt `CharacterController` position/velocity (or `RootMotion` world transform) back into `dtCrowdAgent`, resetting/repathing corridors if physical push/wall-slide deviation exceeds `RepathDeviationThreshold`.
+- **M22 Simulation Scale Integration:** [`Scene::ApplySimulationDecision`](../../../Engine/Scene/src/Scene.cpp#L388-L445) notifies both `SceneNavigationBridge` and `SceneCharacterBridge` on dormancy transitions: entering `SimulationTier::Dormant` detaches the agent from `dtCrowd` (`O(1)` suspension), clears `CharacterControllerComponent` steering intent (`MoveDirection = {0}`, `DesiredSpeedOverride = -1`, `BypassLocomotionRamp = false`), and optionally disables `RuntimeController` physics simulation (`AllowPhysicsDetachment`); waking re-attaches and repaths to retained destination. `Near`/`Far` tiers throttle repath frequency via `SceneScheduler`.
 - **ABI-Safe Scripting & `Plugins/AI` SDK Contracts:**
   - Non-virtual `ScriptableEntity` helpers (`FindNavPath`, `RaycastNavMesh`, `SampleNavMeshPoint`, `SetNavDestination`, `StopNavAgent`, `GetNavAgentState`) preserving `KITE_SCRIPT_ABI_VERSION == 5`.
-  - Versioned **`SDK::NavigationServiceId = 5`** (`struct NavigationService`, `SDK::Version == 1` preserved): `FindPath`, `Raycast`, `FindNearestPoint`, `FindRandomPoint`, `SetAgentDestination`, `StopAgent`, `GetAgentState`, plus owner-scoped **`RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider`** for `Plugins/Terrain` and other domain plugins (integrated with M25 Batch C-ABI).
+  - Versioned **`SDK::NavigationServiceId = 5`** (`struct NavigationService`, `SDK::Version == 1`, `StructSize`-tiered POD layout):
+    - **Queries & Single-Agent Ops:** `FindPath`, `Raycast`, `FindNearestPoint`, `FindRandomPoint`, `SetAgentDestination`, `StopAgent`, `GetAgentState`.
+    - **M25 Batch C-ABI Crowd Ops:** `BatchSetAgentDestinations`, `BatchStopAgents`, `BatchGetAgentStates` (flat entity/request/state spans matching `BatchGetTransforms` semantics for high-count `Plugins/AI` crowds).
+    - **Owner-Scoped Walkable Geometry Providers:** `RegisterWalkableGeometryProvider` / `UnregisterWalkableGeometryProvider` accepting world-space triangle chunks + per-triangle `SurfaceTagId` / optional `NavAreaId` override + optional `NavModifierVolumePOD` strips, cleanly wired to `Plugins/Terrain` DLL (and future `Plugins/Spline`).
 
-### 4.4 Editor `NavMeshBakerPanel` & M24 Overlay Integration (`C31-10`)
+### 4.4 Editor `NavMeshBakerPanel`, M24 Diagnostics & Viewport Overlays (`C31-10`)
 
-- **NavMesh Baker UI (`NavMeshBakerPanel` / `EntityInspector`):** Edit `NavAgentProfile` list, `GeometrySourceMask`, area cost presets; trigger async `Bake NavMesh` (live progress bar + Cancel via `OperationOwner`), `Rebuild Dirty Tiles`, `Clear`, tile/poly/TileCache RAM readouts (feeding M24 `MemoryTelemetryRegistry` `NavigationTiles`), and `Stale Bake` alert.
-- **Viewport Overlay:** Registers NavMesh channels (`NavMeshPolys`, `NavMeshTileBorders`, `NavMeshObstacles`, `NavOffMeshLinks`, `NavAgentPaths`) with M24's `ViewportDebugDrawSettings` rendering uniformly via `RenderWorld::DebugLines`.
+- **NavMesh Baker UI (`NavMeshBakerPanel` / `EntityInspector`):** Select active `NavMeshVolumeComponent`, edit `NavAgentProfile` list, `SurfaceAreaRule`s, `AreaCosts`, and `GeometrySourceMask`; trigger async `Bake NavMesh` (live progress bar + Cancel via `OperationOwner`), `Rebuild Dirty Tiles`, `Clear`, inspect tile/poly/RAM readouts (registered with M24 `MemoryTelemetryRegistry::RegisterCustomDomain("NavigationTiles", MemoryDomainKind::PhysicalBacking)`), and view split-hash `Stale Bake` diagnostics.
+- **Profiler & Viewport Overlay:** Instrument baking, obstacle updates, and crowd ticks with `KITE_PROFILE_SCOPE_CAT(..., "Navigation")`. Add `bool ShowNavMesh = false;` and initialize all 5 NavMesh channels (`NavMeshPolys`, `NavMeshTileBorders`, `NavMeshObstacles`, `NavOffMeshLinks`, `NavAgentPaths`) explicitly to `false` in [`ViewportDebugDrawSettings`](../../../Engine/Renderer/include/Kite/ViewportDebugDrawSettings.hpp), emitting area-colored wireframes through `RenderWorld::DebugLines` in [`SceneExtraction.cpp`](../../../Engine/SceneRendering/src/SceneExtraction.cpp).
 
 ---
 
@@ -124,6 +161,8 @@ flowchart LR
 |---|---|
 | Cooked `.kitenav` missing or corrupt in Strict VFS Runtime | Log structured diagnostic, disable navigation queries cleanly (`PathStatus::Unavailable`), never invoke Recast baking at runtime. |
 | User cancels mid-bake in Editor `NavMeshBakerPanel` | `OperationOwner::Invalidate()` aborts worker tasks cleanly before committing partial tiles; retains previous valid NavMesh or clean empty state. |
-| `NavAgentComponent` + `CharacterControllerComponent` + `PawnControlInputComponent` | `YieldToPawnInput` arbitrates cleanly; `CharacterController` retains authoritative Jolt collision/gravity; `SyncAgentsFromPhysics` prevents `dtCrowd` drift after wall slides/pushes. |
-| `NavAgent` enters M22 `Dormant` tier | Detach from `dtCrowd` cleanly (`0` crowd CPU ticks); retain destination intent and re-attach + repath on wake. |
-| `Plugins/Terrain` DLL unloaded while registered as walkable provider | Owner-scoped cleanup unregisters provider automatically via `PluginServices` teardown barrier. |
+| Scene contains delta-backed Prefabs + `Plugins/Terrain` during offline `AssetLinter N002` | Cooker adapter expands delta-backed Prefabs via `AssetDSL` into Level-1 `NavGeometryBuilder` and checks `SceneGeometryHash` + `ConfigAndLinksHash` independently of `ExternalProviderHash` (no false-positive `N002`). |
+| Dynamic obstacle surge exceeds `MaxTileRebuildsPerTick` (`4`) | Enqueue dirty tiles in deterministic UUID/tile order and process up to budget per fixed tick, preventing frame-time spikes. |
+| `NavAgent` + `CharacterController` + `PawnControlInput` + `RootMotion` | Active pawn input (`MoveAxis`/`Jump`) arbitrates via `YieldToPawnInput`; `BypassLocomotionRamp` eliminates double-damping; `RootMotion` retains animation displacement; `SyncAgentsFromPhysics` prevents `dtCrowd` corridor drift. |
+| `NavAgent` enters M22 `Dormant` tier | Detach from `dtCrowd` (`0` crowd CPU ticks), zero/suppress `CharacterControllerComponent` steering & physics (per `AllowPhysicsDetachment`), retain destination intent, and re-attach + repath on wake. |
+| `Plugins/Terrain` DLL unloaded while registered as walkable provider | Owner-scoped cleanup unregisters provider automatically via `PluginServices` teardown barrier without dangling function pointers. |
