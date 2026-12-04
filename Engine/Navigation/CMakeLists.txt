@@ -3,6 +3,8 @@ add_library(KiteNavigation OBJECT
     src/NavGeometryBuilder.cpp
     src/NavMeshTileCache.cpp
     src/NavigationWorld.cpp
+    src/NavMeshBaker.cpp
+    src/NavMeshSerializer.cpp
 )
 add_library(Kite::Navigation ALIAS KiteNavigation)
 
