@@ -1,6 +1,6 @@
 # Milestone 28 — Advanced Scene Rendering (Decals, Reflection Probes & Route Unification) Plan
 
-**Status** — **Paused at `C28-07.1`** (`79c3b90f` — Waves 0–2 & `C28-07.1` landed pre-pause on `main`; ready to resume on post-M24/M25/M26/M31/M32 `main` at `950f6264` starting with **Wave 3A** hardening & regression restoration, followed by **Wave 3B** and **Wave 4**).
+**Status** — **Completed & Verified (`25/25` Canonical Leaves)** (Waves 0–4 completed on `main`; [Scorecard](../../../docs/reviews/M28_SCENE_RENDERING_SCORECARD.md) & [Closure Report](../../../docs/reviews/M28_CLOSURE_REPORT.md) archived across `eea766cc`..`18ff95b3` + closure commit).
 **Execution Structure** — **6 Release Waves / 12 Batches (`M28-A1`..`M28-E2`, split into `24` Atomic Checkpoints)** across Phase `57` (`57.0` Shared Contracts & Authoring, `57.1` `M28-01` Reflection Probes & Octahedral Evaluation, `57.2` `M28-02` Projected Decal Volumes, `57.3A` Post-M24/M25/M26 Hardening, Bug Closure & Regression Restoration, `57.3B` `M28-03` Unified Material Routes, Studio Preview & Compatibility, `57.4` Consolidated Matrix, Soak, Export & Closure), covering **`25` canonical atomic leaves (`C28-01.1`..`C28-07.1`, `C28-07.0a`..`C28-07.0d`, `C28-07.2`..`C28-09.3`)**.
 **Baseline** — Post-M24/M25/M26/M27/M31/M32 `main` (`950f6264`): accepted M14/M15 raster baseline, accepted M16 Material Graph Studio (`MAT-A`..`MAT-E` at `6b189a10`), completed M17–M23, **M24** (`7a94bbeb`: 100% RHI-native, `RHIShaderLibrary` VFS, Profiler & MemoryTelemetryRegistry), **M25** (`ab0e62e7`: `PropertyReflection` Tier-2 codecs, decomposed Editor/UI/`CaptureCoordinator`, Batch `PluginServices`), **M26** (`6966d22d`: two-stage `VisMaterialEvaluate` + `VisMaterialGraphEvaluate` + `VisDeferredLighting`, quantized `CDAG` v2, 64-bit SW raster + `VisBufferDepthExport`, `VPAG` streaming), **M27** (`09bf7f75`), **M31**, and **M32** (`EngineWind b12`).
 **Release Dependencies & Clean-Slate `Tests/` Context** —
@@ -94,7 +94,7 @@ Six release waves decompose the `12` batches (`M28-A1`..`M28-E2`) into **`24` si
 
 ## 3. Canonical atomic checklist
 
-Items `C28-01.1`..`C28-07.1` landed pre-pause (`79c3b90f`) and require re-verification + post-M26 hardening via Wave 3A (`C28-07.0a`..`C28-07.0d`). All Wave 3A, 3B, and 4 items remain `[ ]` until verified on final integrated source.
+Items `C28-01.1`..`C28-07.1` landed pre-pause (`79c3b90f`) and were hardened and re-verified alongside Wave 3A (`C28-07.0a`..`C28-07.0d`), Wave 3B, and Wave 4 on final integrated source (`25/25` leaves complete).
 
 ### Phase 57.0 — Shared Contracts, Register ABI & Pure-CPU Authoring Foundation
 
@@ -136,27 +136,27 @@ Items `C28-01.1`..`C28-07.1` landed pre-pause (`79c3b90f`) and require re-verifi
 
 ### Phase 57.3A — Post-M24/M25/M26 Hardening, Bug Closure & Regression Restoration (`Wave 3A`)
 
-- [ ] **C28-07.0a — Decouple Decal `Metallic` & `Roughness`, wire `OverrideRoughness`/`OverrideMetallic`, enforce M17 `LayerComponent` + `AffectStatic/Skeletal`, and unify `EffectiveSortOrder`.**
+- [x] **C28-07.0a — Decouple Decal `Metallic` & `Roughness`, wire `OverrideRoughness`/`OverrideMetallic`, enforce M17 `LayerComponent` + `AffectStatic/Skeletal`, and unify `EffectiveSortOrder`.**
   - Add `DecalChannelMask::Metallic = 1u << 3` (`All = 0xFu`) in `Types.hpp` and `DecalComponents.hpp`; add `OverrideRoughness = false` and `OverrideMetallic = false` to `DecalVolumeComponent` and `RenderDecalVolume`, updating M25 Tier-2 `DecalVolumeComponent` `TypeDescriptor` (`SceneComponentCodecs.cpp`) and `CustomComponentInspectors_Rendering.cpp`.
   - Encode `KiteOctEncodeNormal(normalize(accumNormal))` into `t14.rg` (`u_DecalDBufferNormal`), `replaceWeight` (`0 = RNM`, `1 = LinearBlend`) into `t14.b`, and `accumNormalA` into `t14.a` so `KiteApplyDecalDBufferNormal()` completes in 1 texture load; store premultiplied Roughness + `accumRoughA` in `t15.rg` and premultiplied Metallic + `accumMetalA` in `t15.ba` so `KITE_DECAL_CHANNEL_ROUGHNESS` never alters receiver `Metallic`.
   - Pack `ChannelMask` (`0..3`), `NormalBlendMode` (`4`), `AffectStaticMeshes` (`5`), `AffectSkeletalMeshes` (`6`), `OverrideRoughness` (`7`), `OverrideMetallic` (`8`), and biased `EffectiveSortOrder = (Priority != 0) ? Priority : SortOrder` (`16..31`) in `PackDecalGPUFlags` / `GPUDecalVolume::TextureHandlesAndFlags.w`, and consume `RoughnessOverride`/`MetallicOverride` in `DecalProjectCS.hlsl`.
   - In `SceneExtraction.cpp`, AND `(1u << GetEntityLayerIndex(registry, entity))` with `mc.ReceiveDecals ? mc.DecalReceiverMask : 0u` for both static `MeshInstance3D` and `SkeletalMeshComponent`; encode `Stage1GeomNormal.w` receiver class (`1.0` static/VisBuffer, `2.0` skeletal via `EngineDecalReceiver b9`) and enforce `AffectStaticMeshes`/`AffectSkeletalMeshes` in `DecalProjectCS.hlsl`.
   - **PASS when** `KiteM28ContractAndPolicyTests` (`cpu`), `ReflectionAndSerializationTests` (`cpu`), and `KiteM28DecalBufferTests` (`gpu`) confirm zero `Metallic` bleed when only `Roughness` is enabled, working `OverrideRoughness`/`OverrideMetallic`, exact M17 `LayerComponent` & Static/Skeletal isolation, and unified `Priority`/`SortOrder` sorting on D3D12 & Vulkan.
 
-- [ ] **C28-07.0b — Enable M28 `RenderTransientGraph` aliasing, close `CaptureViewStateGuard` + `RetireView` view leaks, and formalize `M28PassKind`.**
+- [x] **C28-07.0b — Enable M28 `RenderTransientGraph` aliasing, close `CaptureViewStateGuard` + `RetireView` view leaks, and formalize `M28PassKind`.**
   - Set `allowAlias = true` on `Stage1GeomNormal`, `Stage1LayerMask`, `DBufferBaseColor`, `DBufferNormal`, and `DBufferRoughMetal` in `RHISceneRendererPasses.cpp` and verify zero barrier/aliasing hazards across D3D12 & Vulkan.
   - Extend `CaptureHostFrameRefs` (`CaptureCoordinator.hpp`) and `CaptureViewStateGuard` (`CaptureCoordinatorInternal.hpp`) to save and restore `m_LastStage1ReceiverNormal`, `m_LastStage1ReceiverMask`, `m_LastDecalDBufferBaseColor`, `m_LastDecalDBufferNormal`, `m_LastDecalDBufferRoughMetal`, `m_LastDecalCorrespondence`, `m_LastPrevDecalCorrespondence`, `m_LastDecalDBufferLayout`, `m_LastDecalDispatchWidth`, `m_LastDecalDispatchHeight`, and `m_LastEffectiveViewRoute`.
   - Key `m_DecalViewHistories` by `(viewKey, width, height)` (instead of raw pointer address) and erase matching entries in `RHISceneRenderer::RetireView(uint64_t viewKey)`.
   - Rename `M24PassKind` / `ValidateM24PassOrder` to `M28PassKind` / `ValidateM28PassOrder` in `GeometryVisibilityPolicy.hpp/.cpp` and `RHISceneRendererPasses.cpp`, explicitly covering M26 two-stage `VisMaterialEvaluate` + `VisDeferredLighting` and `MotionVectorsVisComposite`.
   - **PASS when** `KiteM28ContractAndPolicyTests` verifies transient aliasing VRAM reduction (`allowAlias = true`), `CaptureViewStateGuard` preserves main-view decal/route state across sub-captures, `RetireView` leaves zero stale `m_DecalViewHistories` entries, `ValidateM28PassOrder` passes all routes, and `python scripts/check_architecture.py --root .` reports `0` violations.
 
-- [ ] **C28-07.0c — Close post-M26 Nanite × M28 gaps: `VisBufferStage1ExtractWPO` and `MotionVectorsVisComposite`.**
+- [x] **C28-07.0c — Close post-M26 Nanite × M28 gaps: `VisBufferStage1ExtractWPO` and `MotionVectorsVisComposite`.**
   - Add per-layout compute variant `VisBufferStage1ExtractWPO.hlsl` (using M26 `KiteEvaluateWPO(..., u_Time)` + M32 `EngineWind b12`) dispatched only when a Visibility view has both active decals and active WPO `MaterialGraph` draws, keeping static/quantized `CDGQ` v2 meshes on `VisBufferStage1Extract.hlsl`.
   - Add `MotionVectorsVisComposite.hlsl` (and `GeometrySurfacePass::MotionVectorsVisComposite`) copying M26's `ReceiverMotionValidity` (`xy` dual-time WPO/object velocity, `z` validity encoding `g_DecalCorrespondenceHash` `t8, space8` mismatch -> `PreviousDepth = -1.0`) into `Velocity` + `MotionPreviousDepth` while `MotionVectorsStage` skips `HandledByVisibilityBuffer` items.
   - Register `VisBufferStage1Extract.hlsl`, `VisBufferStage1ExtractWPO.hlsl` template, and `MotionVectorsVisComposite.hlsl` in `ShaderPrewarmer.cpp` for `.kiteshader` prewarming.
   - **PASS when** `KiteM28DecalBufferTests` and `KiteM26ResolveAndMaterialsTests` confirm decals project cleanly onto wind-animated/WPO Nanite meshes, removing/moving a decal over WPO or static Nanite geometry invalidates TAA cleanly with zero CPU re-rasterization of `HandledByVisibilityBuffer` items, and `ShaderPrewarmer` prewarms all new shaders with `0` runtime DXC compilation in packaged mode.
 
-- [ ] **C28-07.0d — Restore lean M28 CTest suite and re-run post-M26 Octahedral A/B evaluation (`M28_OCTAHEDRAL_EVALUATION.md`).**
+- [x] **C28-07.0d — Restore lean M28 CTest suite and re-run post-M26 Octahedral A/B evaluation (`M28_OCTAHEDRAL_EVALUATION.md`).**
   - Implement lean CTest-registered tests under `Tests/src/` (`Tests/CMakeLists.txt`): `Test_M28ContractAndPolicy.cpp` (`cpu`), `Test_M28ReflectionProbes.cpp` (`gpu`), `Test_M28OctahedralEval.cpp` (`gpu`, fast sanity default + `--full-eval` for full ABBA sweep), and `Test_M28DecalBuffer.cpp` (`gpu`).
   - Re-verify all pre-pause leaves `C28-01.1`..`C28-07.1` alongside `C28-07.0a`..`C28-07.0c` on D3D12 & Vulkan (Debug & Release).
   - Execute `Test_M28OctahedralEval --full-eval` against M26's two-stage `VisDeferredLighting` pipeline and archive `docs/reviews/M28_OCTAHEDRAL_EVALUATION.md` with exact hardware, backend, VRAM, timing, and PSNR/seam metrics plus explicit `Promote` or `Hold (Cubemap Default)` verdict.
@@ -167,17 +167,17 @@ Items `C28-01.1`..`C28-07.1` landed pre-pause (`79c3b90f`) and require re-verifi
 #### C28-07 — Unified Material Graph routes, Preview & capture sub-views
 
 - [x] **C28-07.1 — Validate all accepted M16/M20 Material Graphs across `Auto` Visibility, `ForwardOpaquePass`, and Refractive routes.** *(Landed pre-pause at `79c3b90f`; re-verified across M26 two-stage `VisMaterialGraphEvaluate` + `VisDeferredLighting` + `ForwardOpaquePass` in `Test_M28RouteUnification.cpp`.)*
-- [ ] **C28-07.2 — Surface M28 diagnostics in Material Studio / Asset Preview and validate Preview & Probe/Planar sub-capture isolation.**
+- [x] **C28-07.2 — Surface M28 diagnostics in Material Studio / Asset Preview and validate Preview & Probe/Planar sub-capture isolation.**
   - Wire `EffectiveRouteReport`, per-probe `EffectiveStorageMode`/VRAM/fallback status, and `ValidateDecalMaterialEligibility` diagnostics into `AssetPreviewPanel.cpp` and `MaterialGraphStudioPanel*.cpp`.
   - Exercise `RenderViewKind::AssetPreview` and Probe/Planar sub-captures (`IsSubCapture = true`, `(viewKey, width, height)`, `CaptureViewStateGuard`) in `Test_M28RouteUnification.cpp` across valid inputs, forced failed captures, missing receiver inputs, and unsupported decal configs.
   - **PASS when** `KiteM28RouteUnificationTests` confirms Preview matches Scene material output, UI panels expose live route/probe/decal diagnostics, capture re-entry guards and complete-generation hold work under failure, sub-captures never corrupt main-view decal/history targets, and unsupported configurations fall back cleanly (`0` RHI validation errors).
 
 #### C28-08 — Compatibility fallback, boundary isolation, downgrades & lifecycle stress
 
-- [ ] **C28-08.1 — Verify `CPUForward` fallback compatibility, round-trip persistence, M18 `Canvas2D`/`rt://` isolation, and M24 Telemetry.**
+- [x] **C28-08.1 — Verify `CPUForward` fallback compatibility, round-trip persistence, M18 `Canvas2D`/`rt://` isolation, and M24 Telemetry.**
   - Exercise `M28_IntegratedSceneUnification` (probes, decals with `Metallic` & overrides, M16/M20 Material Graphs, M32 wind) under forced `CPUForward` and `BindlessTier == 0` alongside M18 `Canvas2D` HUD and `rt://` offscreen targets.
   - **PASS when** `KiteM28RouteUnificationTests` preserves Forward PBR parity with `0` RHI validation errors, emits clear capability fallback diagnostics, round-trips all authored scene/prefab/material data losslessly, keeps M18 `Canvas2D`/`rt://` overlays isolated, and populates M24 `ProfilerPanel` & `MemoryTelemetryRegistry` counters accurately.
-- [ ] **C28-08.2 — Verify forced capability downgrades, live asset replacement, invalid inputs, viewport resize, `RetireView`, and device reset.**
+- [x] **C28-08.2 — Verify forced capability downgrades, live asset replacement, invalid inputs, viewport resize, `RetireView`, and device reset.**
   - Exercise `GeometryRouteMode` forced overrides (`CPUForward`, `GPUIndirectLOD`), `MSAA = 4`, `BindlessTier = 0` (`EffectiveDecalRoute = FallbackBaseSurface`), `DecalsOff`, `ProbeStorageMode::Cubemap`, live material/texture/probe hot-reload (valid and invalid edits), missing files, continuous viewport resize, view creation/retirement (`RetireView`), and D3D12/Vulkan device reset (`DeviceEpoch` increment).
   - **PASS when** `KiteM28RouteUnificationTests` completes every transition with zero crashes, zero RHI validation errors, preserved prior complete generations on invalid hot-reload, clean `DeviceEpoch` resource rebuild, and zero stale descriptor/buffer/`m_DecalViewHistories` leaks.
 
@@ -185,13 +185,13 @@ Items `C28-01.1`..`C28-07.1` landed pre-pause (`79c3b90f`) and require re-verifi
 
 #### C28-09 — Consolidated matrix, soak, M29/M30 handoff & final closure
 
-- [ ] **C28-09.1 — Execute full Section 4 Verification Matrix, `verify_runtime_export.py` (`5/5`), and headless Editor/GPU visual captures.**
+- [x] **C28-09.1 — Execute full Section 4 Verification Matrix, `verify_runtime_export.py` (`5/5`), and headless Editor/GPU visual captures.**
   - Run all `KiteM28*` CTest targets and `KiteM28AcceptanceAndScorecardTests` on physical D3D12 & Vulkan (Debug with strict RHI validation + Release, including forced `CPUForward`), Material Studio Preview, and `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/verify_runtime_export.py --configuration Release` (`--no-fallback --rhi-validation` parity); capture and inspect headless GPU outputs across `M28_ProbeParityAndOctahedral`, `M28_LayeredDecalsAndMasks`, and `M28_IntegratedSceneUnification`.
   - **PASS when** every matrix cell and `verify_runtime_export.py` (`5/5`) passes with `0` RHI validation errors, `0` failed views, `0` non-finite pixels, and inspected renders meet frozen parity tolerances.
-- [ ] **C28-09.2 — Run 1,000-frame steady-state soak, archive `M28_SCENE_RENDERING_SCORECARD.md`, and complete M29/M30 handoffs.**
+- [x] **C28-09.2 — Run 1,000-frame steady-state soak, archive `M28_SCENE_RENDERING_SCORECARD.md`, and complete M29/M30 handoffs.**
   - Execute `KiteM28AcceptanceAndScorecardTests --frames 1000 --no-validation` (plus validated sanity), collecting M24 pass-level GPU timestamps (`VisBufferStage1Extract`, `PreOpaqueReceiverPrep`, `DecalTileCull`, `DecalProject`, `OctahedralPrefilter`, `VisMaterialEvaluate`, `VisDeferredLighting`, `MotionVectorsVisComposite`, `ForwardOpaque`, `SSR`, `Planar`), CPU extraction/submission times, committed & transient VRAM (`RenderTransientGraph` `allowAlias = true` savings), and steady-state drift (`memDelta <= 0`, zero descriptor/`m_DecalViewHistories` leaks).
   - **PASS when** soak passes, `docs/reviews/M28_SCENE_RENDERING_SCORECARD.md` records reproducible hardware/backend/commit metrics, frozen fixtures/thresholds/route matrix are handed off to [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) & [M30](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), and `check_architecture.py` passes `100%`.
-- [ ] **C28-09.3 — Complete final verification, requirement audit & closure (`M28_CLOSURE_REPORT.md`).**
+- [x] **C28-09.3 — Complete final verification, requirement audit & closure (`M28_CLOSURE_REPORT.md`).**
   - Audit all `25` atomic leaves (`C28-01.1`..`C28-09.3`, including `C28-07.0a`..`07.0d`) on final integrated source against production callers and post-final-edit verified evidence, record explicit `NOT RUN` (e.g. manual interactive desktop GUI if not run) and `DEFERRED (pending M16 RT)` items, publish promoted M28 defaults, and update `PLAN.md` + `ROADMAP.md`.
   - **PASS when** `docs/reviews/M28_CLOSURE_REPORT.md` maps every leaf to production callers and post-final-edit verified evidence with zero open blocking findings.
 
