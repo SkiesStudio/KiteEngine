@@ -420,6 +420,7 @@ namespace Kite::RHI {
         if (!streamerInterface.EndStreamerFrame) {
             return false;
         }
+        m_Backings.clear();
         streamerInterface.EndStreamerFrame(*m_Streamer);
         m_CopyResources.clear();
         m_CanWrapConstants = true;

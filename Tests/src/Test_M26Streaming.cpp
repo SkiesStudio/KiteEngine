@@ -1714,14 +1714,834 @@ namespace {
         return ok;
     }
 
+    bool TestSubtest14_PoolCapsAndFlyThroughStress(const char* backendName,
+                                                   const std::filesystem::path& workDir,
+                                                   const std::filesystem::path& stressPkgPath,
+                                                   const std::filesystem::path& flyLoose0,
+                                                   const std::filesystem::path& flyLoose1,
+                                                   const StaticClusterDAGData& multiDAG,
+                                                   const VirtualGeometryPageData& multiVPAG) {
+        (void)workDir;
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        auto& telemetry = MemoryTelemetryRegistry::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t rootCount = dir.RootPageCount;
+        const uint32_t totalPages = dir.PageCount();
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+
+        // Part A: Verify exact 32 MB (256 slots) & 64 MB (512 slots) pool caps + strict KTPK v2 convergence under 32 MB.
+        {
+            for (const uint64_t capMB : { 32ull, 64ull }) {
+                FixedSlotPagePool capPool;
+                FixedSlotPagePoolDesc capDesc{};
+                capDesc.PoolBudgetBytes = capMB * 1024ull * 1024ull;
+                capDesc.SlotSizeBytes = kVGPhysicalSlotBytes;
+                capDesc.DebugName = "CapPool_" + std::to_string(capMB) + "MB";
+                ok &= Check(capPool.Init(capDesc),
+                            std::string(backendName) + " Sub-test 14A: FixedSlotPagePool " + std::to_string(capMB) + "MB init");
+                const auto capStats = capPool.GetStats();
+                const uint32_t expectedSlots = static_cast<uint32_t>((capMB * 1024ull * 1024ull) / kVGPhysicalSlotBytes);
+                ok &= Check(capStats.TotalSlotCount == expectedSlots &&
+                            capStats.CapacityBytes == capMB * 1024ull * 1024ull &&
+                            capStats.ExternalFragmentationBytes == 0ull,
+                            std::string(backendName) + " Sub-test 14A: Cap pool slot/fragmentation invariant");
+
+                std::vector<uint16_t> slots;
+                for (uint32_t i = 0u; i < 8u; ++i) {
+                    uint16_t s = 0u;
+                    ok &= Check(capPool.AllocateSlot(s, i == 0u), "Sub-test 14A AllocateSlot");
+                    slots.push_back(s);
+                }
+                const auto activeStats = capPool.GetStats();
+                ok &= Check(activeStats.UsedBytes <= activeStats.CapacityBytes &&
+                            telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == activeStats.UsedBytes,
+                            std::string(backendName) + " Sub-test 14A: M24 telemetry parity");
+                for (uint16_t s : slots) {
+                    capPool.RetireSlot(s, {});
+                }
+                capPool.Shutdown();
+                device.WaitIdle();
+                ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull,
+                            std::string(backendName) + " Sub-test 14A: telemetry must return to 0 after cap pool shutdown");
+            }
+
+            // 32 MB streamer convergence test under strict KTPK v2 mode
+            VirtualGeometryStreamer capStreamer;
+            VirtualGeometryStreamerDesc sDesc{};
+            sDesc.PoolDesc.PoolBudgetBytes = 32ull * 1024ull * 1024ull;
+            sDesc.MaxPageRequestsPerFrame = 256u;
+            sDesc.ReadbackRingSlots = 3u;
+            sDesc.MaxPageUploadsPerFrame = 4u;
+            sDesc.MaxInFlightIOJobs = 8u;
+            ok &= Check(capStreamer.Init(sDesc), std::string(backendName) + " Sub-test 14A 32MB streamer Init");
+            if (capStreamer.IsValid()) {
+                ok &= Check(FileSystem::MountPackage(stressPkgPath), "Sub-test 14A mount KTPK");
+                FileSystem::SetStrictPackageMode(true);
+
+                std::string err;
+                uint32_t ktpkAsset = 0u;
+                ok &= Check(capStreamer.RegisterStreamingAsset("assets/meshes/fly_ktpk_0.kitebin", ktpkAsset, &err),
+                            "Sub-test 14A strict KTPK register: " + err);
+
+                const uint64_t drainsBefore = device.GetQueueDrainCount();
+                std::array<RHI::RHICompletionToken, 3> frameTokens{};
+                bool converged = false;
+                for (uint32_t frame = 0u; frame < 48u; ++frame) {
+                    if (frameTokens[frame % 3u]) {
+                        device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+                    }
+                    if (capStreamer.GetStats().InFlightIOJobCount > 0u) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    ok &= Check(capStreamer.PollAndDispatchPageLoads(), "Sub-test 14A poll");
+
+                    std::vector<GPUPageRequestRecord> batchReq;
+                    for (uint32_t p = rootCount; p < totalPages; ++p) {
+                        if (!capStreamer.IsPageResident(ktpkAsset, p)) {
+                            batchReq.push_back({ ktpkAsset, p, 2000u + (totalPages - p), frame });
+                        }
+                    }
+                    RHI::RHICommandBuffer cmd;
+                    ok &= Check(cmd.Init() && cmd.Begin() &&
+                                capStreamer.RecordClearPageRequests(cmd, frame),
+                                "Sub-test 14A cmd begin/clear");
+                    if (!batchReq.empty()) {
+                        ok &= Check(capStreamer.RecordSyntheticPageRequestsForTest(cmd, batchReq, frame),
+                                    "Sub-test 14A synth req");
+                    }
+                    ok &= Check(capStreamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                                capStreamer.RecordPendingPageUploads(cmd) &&
+                                cmd.End() && cmd.Submit(),
+                                "Sub-test 14A submit");
+                    const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+                    capStreamer.StampFrameCompletion(tok);
+                    frameTokens[frame % 3u] = tok;
+
+                    const auto st = capStreamer.GetStats();
+                    ok &= Check(st.PoolStats.UsedBytes <= 32ull * 1024ull * 1024ull,
+                                "Sub-test 14A 32MB streamer pool cap violated");
+                    if (capStreamer.GetResidentPageCount() == totalPages) {
+                        converged = true;
+                        break;
+                    }
+                }
+                ok &= Check(converged, std::string(backendName) + " Sub-test 14A: 32MB strict KTPK failed to converge in <= 48 frames");
+                ok &= Check(device.GetQueueDrainCount() == drainsBefore,
+                            std::string(backendName) + " Sub-test 14A: expected 0 WaitIdle drains");
+
+                device.WaitIdle();
+                capStreamer.Shutdown();
+                FileSystem::SetStrictPackageMode(false);
+                FileSystem::UnmountPackage();
+            }
+        }
+
+        // Part B: 4-asset rapid camera fly-through under tight overcommitted budget (Loose + KTPK v2 concurrently)
+        {
+            ok &= Check(FileSystem::MountPackage(stressPkgPath), "Sub-test 14B mount KTPK");
+            FileSystem::SetStrictPackageMode(false);
+
+            const uint32_t poolSlots = 4u * rootCount + (totalPages - rootCount) + 4u; // ~30% of combined 4-asset pages
+            VirtualGeometryStreamer streamer;
+            VirtualGeometryStreamerDesc sDesc{};
+            sDesc.PoolDesc.PoolBudgetBytes = static_cast<uint64_t>(poolSlots) * kVGPhysicalSlotBytes;
+            sDesc.MaxPageRequestsPerFrame = 512u;
+            sDesc.ReadbackRingSlots = 3u;
+            sDesc.MaxPageUploadsPerFrame = 8u;
+            sDesc.MaxInFlightIOJobs = 16u;
+            sDesc.EnableAutoDependencyRequests = true;
+            ok &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 14B Init: " + streamer.GetDiagnostic());
+            if (!streamer.IsValid()) return false;
+
+            const std::array<std::filesystem::path, 4> assetPaths = {
+                flyLoose0,
+                flyLoose1,
+                std::filesystem::path("assets/meshes/fly_ktpk_0.kitebin"),
+                std::filesystem::path("assets/meshes/fly_ktpk_1.kitebin")
+            };
+            std::array<uint32_t, 4> assetIDs{};
+            std::array<std::vector<GPUStreamingNodeDesc>, 4> assetNodes;
+            for (uint32_t a = 0u; a < 4u; ++a) {
+                std::string err;
+                ok &= Check(streamer.RegisterStreamingAsset(assetPaths[a], assetIDs[a], &err) && assetIDs[a] != 0u,
+                            "Sub-test 14B register asset " + std::to_string(a) + ": " + err);
+                const uint32_t gBase = streamer.GetAssetGroupBitBase(assetIDs[a]);
+                assetNodes[a].resize(multiDAG.Nodes.size());
+                for (size_t ni = 0u; ni < multiDAG.Nodes.size(); ++ni) {
+                    const auto& n = multiDAG.Nodes[ni];
+                    GPUStreamingNodeDesc d{};
+                    d.ParentGroupIndex = (n.ParentGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ParentGroupIndex;
+                    d.ChildGroupIndex = (n.ChildGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ChildGroupIndex;
+                    d.OwnPageIndex = dir.ClusterPageMap[ni].PageIndex;
+                    d.ChildPageIndex = (n.ChildGroupIndex != kStaticClusterDAGInvalidIndex &&
+                                        n.ChildGroupIndex < dir.GroupPageMap.size())
+                        ? dir.GroupPageMap[n.ChildGroupIndex].ChildPageIndex
+                        : 0xFFFFu;
+                    d.LevelAndFlags = (n.Level & 0xFFFFu) | ((d.OwnPageIndex < rootCount) ? (1u << 16u) : 0u);
+                    d.SelfError = n.SelfError;
+                    d.ParentError = n.ParentError;
+                    d.AssetRuntimeID = assetIDs[a];
+                    d.GroupBitBase = gBase;
+                    assetNodes[a][ni] = d;
+                }
+            }
+
+            const uint64_t drainsBefore = device.GetQueueDrainCount();
+            std::array<RHI::RHICompletionToken, 3> frameTokens{};
+            uint32_t frame = 0u;
+
+            // Bootstrap all 4 pinned Root Page(s) into VRAM cleanly.
+            for (; frame < 12u; ++frame) {
+                if (frameTokens[frame % 3u]) {
+                    device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+                }
+                ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 14B boot poll");
+                RHI::RHICommandBuffer cmd;
+                ok &= Check(cmd.Init() && cmd.Begin() &&
+                            streamer.RecordClearPageRequests(cmd, frame) &&
+                            streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                            streamer.RecordPendingPageUploads(cmd) &&
+                            cmd.End() && cmd.Submit(),
+                            "Sub-test 14B boot frame");
+                const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(tok);
+                frameTokens[frame % 3u] = tok;
+                if (streamer.GetResidentPageCount() >= 4u * rootCount) {
+                    const uint32_t fNext = ++frame;
+                    if (frameTokens[fNext % 3u]) {
+                        device.WaitForCompletion(frameTokens[fNext % 3u], 5000u);
+                    }
+                    RHI::RHICommandBuffer fxCmd;
+                    ok &= Check(fxCmd.Init() && fxCmd.Begin() &&
+                                streamer.RecordApplyPageFixups(fxCmd) &&
+                                fxCmd.End() && fxCmd.Submit(),
+                                "Sub-test 14B root fixup flush");
+                    const RHI::RHICompletionToken fxTok = device.GetLastSubmittedToken();
+                    streamer.StampFrameCompletion(fxTok);
+                    frameTokens[fNext % 3u] = fxTok;
+                    device.WaitForCompletion(fxTok, 5000u);
+                    break;
+                }
+            }
+            for (uint32_t a = 0u; a < 4u; ++a) {
+                for (uint32_t r = 0u; r < rootCount; ++r) {
+                    ok &= Check(streamer.IsPageResident(assetIDs[a], r),
+                                std::string(backendName) + " Sub-test 14B boot Root must be resident");
+                }
+            }
+
+            const float rootMaxSelfError = multiDAG.Nodes[multiDAG.RootNodeIndices.front()].SelfError;
+            uint32_t station3SettleExactFrame = UINT32_MAX;
+            uint32_t lastStation3Fallback = UINT32_MAX;
+
+            // 136-frame 4-station fly-through: 24 frames each on stations 0..2, 64 frames settle window on station 3.
+            for (uint32_t f = 0u; f < 136u; ++f) {
+                const uint32_t curFrame = ++frame;
+                const uint32_t station = (f < 72u) ? (f / 24u) : 3u;
+                const uint32_t localStep = (station < 3u) ? (f % 24u) : (f - 72u);
+                const bool testDistantAsset = (station < 3u) && ((localStep & 3u) == 3u);
+                const uint32_t evalAssetSlot = testDistantAsset ? ((station + 1u + (localStep / 4u)) % 4u) : station;
+                const float evalThreshold = (evalAssetSlot == station) ? 0.0f : (rootMaxSelfError * 0.45f);
+
+                if (frameTokens[curFrame % 3u]) {
+                    device.WaitForCompletion(frameTokens[curFrame % 3u], 5000u);
+                }
+                if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 14B fly-through poll");
+
+                RHI::RHICommandBuffer cmd;
+                ok &= Check(cmd.Init() && cmd.Begin() &&
+                            streamer.RecordClearPageRequests(cmd, curFrame) &&
+                            streamer.RecordEvaluateStreamingCutForTest(
+                                cmd, assetIDs[evalAssetSlot], assetNodes[evalAssetSlot], evalThreshold, curFrame) &&
+                            streamer.RecordCompactAndReadbackPageRequests(cmd, curFrame) &&
+                            streamer.RecordPendingPageUploads(cmd) &&
+                            cmd.End() && cmd.Submit(),
+                            "Sub-test 14B fly-through frame");
+                const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(tok);
+                frameTokens[curFrame % 3u] = tok;
+                device.WaitForCompletion(tok, 5000u);
+
+                std::vector<GPUStreamingCutOutput> cutOut;
+                std::array<uint32_t, 4> cutCnt{};
+                ok &= Check(streamer.ReadbackStreamingCutOutputsForTest(cutOut, cutCnt),
+                            "Sub-test 14B ReadbackStreamingCutOutputsForTest");
+                ok &= Check(cutCnt[0] > 0u && cutCnt[0] == (cutCnt[1] + cutCnt[2]) && cutCnt[3] == 0u,
+                            std::string(backendName) + " Sub-test 14B cut counter invariant failed");
+
+                std::string oracleErr;
+                ok &= Check(VerifyDAGCutWatertightOracle(multiDAG, cutOut, oracleErr),
+                            std::string(backendName) + " Sub-test 14B frame " + std::to_string(f) +
+                            " asset " + std::to_string(evalAssetSlot) + " Oracle FAILED: " + oracleErr);
+
+                if (station == 3u) {
+                    lastStation3Fallback = cutCnt[2];
+                    if (cutCnt[2] == 0u && station3SettleExactFrame == UINT32_MAX) {
+                        station3SettleExactFrame = localStep;
+                    }
+                }
+
+                // Invariants checked every single frame across all 4 concurrent assets
+                const auto st = streamer.GetStats();
+                ok &= Check(st.PoolStats.AllocatedSlotCount <= poolSlots &&
+                            st.PoolStats.UsedBytes <= st.PoolStats.CapacityBytes &&
+                            st.PoolStats.ExternalFragmentationBytes == 0ull,
+                            std::string(backendName) + " Sub-test 14B pool cap/fragmentation violated");
+                ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == st.PoolStats.UsedBytes,
+                            std::string(backendName) + " Sub-test 14B telemetry parity failed");
+                for (uint32_t a = 0u; a < 4u; ++a) {
+                    for (uint32_t r = 0u; r < rootCount; ++r) {
+                        ok &= Check(streamer.IsPageResident(assetIDs[a], r),
+                                    std::string(backendName) + " Sub-test 14B Root page must stay pinned");
+                    }
+                    for (uint32_t p = 0u; p < totalPages; ++p) {
+                        if (!streamer.IsPageResident(assetIDs[a], p)) continue;
+                        const auto& pDesc = dir.PageDescs[p];
+                        for (uint32_t di = 0u; di < pDesc.DependencyCount; ++di) {
+                            const uint16_t dep = dir.DependencyPageIndices[pDesc.FirstDependencyIndex + di];
+                            ok &= Check(streamer.IsPageResident(assetIDs[a], dep),
+                                        std::string(backendName) + " Sub-test 14B topological closure violated");
+                        }
+                    }
+                }
+            }
+
+            const uint64_t drainsAfter = device.GetQueueDrainCount();
+            ok &= Check(drainsAfter == drainsBefore,
+                        std::string(backendName) + " Sub-test 14B: Expected 0 WaitIdle drains during 136-frame fly-through");
+            const auto endStats = streamer.GetStats();
+            uint32_t asset3Res = 0u;
+            std::string asset3MissingPages;
+            for (uint32_t p = 0u; p < totalPages; ++p) {
+                if (streamer.IsPageResident(assetIDs[3], p)) {
+                    ++asset3Res;
+                } else {
+                    asset3MissingPages += std::to_string(p) +
+                        (streamer.IsPageWaitingDependencies(assetIDs[3], p) ? "W," : "N,");
+                }
+            }
+            uint32_t totReq = static_cast<uint32_t>(endStats.TotalPagesRequested);
+            ok &= Check(endStats.TotalPagesEvicted > 0ull,
+                        std::string(backendName) + " Sub-test 14B: Expected LRU evictions across 4x->30% page overcommit");
+            ok &= Check(station3SettleExactFrame != UINT32_MAX,
+                        std::string(backendName) + " Sub-test 14B: Station 3 focus asset (KTPK v2) failed to converge within settle window (usedSlots=" +
+                        std::to_string(endStats.PoolStats.AllocatedSlotCount) + "/" + std::to_string(endStats.PoolStats.TotalSlotCount) +
+                        ", totRes=" + std::to_string(endStats.ResidentPageCount) + ", asset3Res=" + std::to_string(asset3Res) + "/" +
+                        std::to_string(totalPages) + ", missing=[" + asset3MissingPages + "], req=" + std::to_string(totReq) +
+                        ", dec=" + std::to_string(endStats.TotalPagesDecoded) + ", up=" + std::to_string(endStats.TotalPagesUploaded) +
+                        ", lastFallback=" + std::to_string(lastStation3Fallback) +
+                        ", waiting=" + std::to_string(endStats.WaitingDependencyPageCount) +
+                        ", inFlightIO=" + std::to_string(endStats.InFlightIOJobCount) + ", inFlightGPU=" + std::to_string(endStats.InFlightGPUUploadCount) + ")");
+
+            device.WaitIdle();
+            streamer.Shutdown();
+            ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull,
+                        std::string(backendName) + " Sub-test 14B telemetry must return to 0 on Shutdown");
+
+            std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                      << "] Sub-test 14: 32/64MB caps + 136-frame 4-asset fly-through (evicted="
+                      << endStats.TotalPagesEvicted << ", settleFrame=" << station3SettleExactFrame << ")\n";
+        }
+        return ok;
+    }
+
+    bool TestSubtest15_MidStreamUnloadAndReregisterStress(const char* backendName,
+                                                          const std::filesystem::path& stressPkgPath,
+                                                          const std::filesystem::path& loosePath,
+                                                          const VirtualGeometryPageData& multiVPAG) {
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        auto& telemetry = MemoryTelemetryRegistry::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t totalPages = dir.PageCount();
+        const uint32_t groupCount = dir.TotalGroupCount;
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+        ok &= Check(FileSystem::MountPackage(stressPkgPath), "Sub-test 15 mount KTPK");
+        FileSystem::SetStrictPackageMode(false);
+
+        VirtualGeometryStreamer streamer;
+        VirtualGeometryStreamerDesc sDesc{};
+        sDesc.PoolDesc.PoolBudgetBytes = 32ull * kVGPhysicalSlotBytes;
+        sDesc.MaxPageRequestsPerFrame = 256u;
+        sDesc.ReadbackRingSlots = 3u;
+        sDesc.MaxPageUploadsPerFrame = 4u;
+        sDesc.MaxInFlightIOJobs = 16u;
+        ok &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 15 Init: " + streamer.GetDiagnostic());
+        if (!streamer.IsValid()) return false;
+
+        std::array<RHI::RHICompletionToken, 3> frameTokens{};
+        RHI::RHICompletionToken lastTok{};
+        uint32_t frame = 0u;
+        const uint64_t drainsBefore = device.GetQueueDrainCount();
+
+        for (uint32_t cycle = 0u; cycle < 4u; ++cycle) {
+            std::string err;
+            uint32_t looseID = 0u;
+            uint32_t ktpkID = 0u;
+            ok &= Check(streamer.RegisterStreamingAsset(loosePath, looseID, &err) &&
+                        streamer.RegisterStreamingAsset("assets/meshes/fly_ktpk_0.kitebin", ktpkID, &err),
+                        "Sub-test 15 cycle register: " + err);
+            const uint32_t maxPtEnd = (std::max)(
+                streamer.GetAssetPageTableBase(looseID) + totalPages,
+                streamer.GetAssetPageTableBase(ktpkID) + totalPages);
+            const uint32_t maxGmEnd = (std::max)(
+                streamer.GetAssetGroupBitBase(looseID) + groupCount,
+                streamer.GetAssetGroupBitBase(ktpkID) + groupCount);
+
+            // Pump a few frames with active IO workers and NRIStreamer uploads in flight, then unload mid-stream!
+            for (uint32_t step = 0u; step < 5u; ++step) {
+                ++frame;
+                if (frameTokens[frame % 3u]) {
+                    device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+                }
+                ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 15 active poll");
+
+                std::vector<GPUPageRequestRecord> batchReq;
+                for (uint32_t p = dir.RootPageCount; p < totalPages; ++p) {
+                    if (step < 4u) {
+                        batchReq.push_back({ looseID, p, 4000u + p, frame });
+                    }
+                    batchReq.push_back({ ktpkID, p, 3000u + p, frame });
+                }
+
+                RHI::RHICommandBuffer cmd;
+                ok &= Check(cmd.Init() && cmd.Begin() &&
+                            streamer.RecordClearPageRequests(cmd, frame) &&
+                            streamer.RecordSyntheticPageRequestsForTest(cmd, batchReq, frame) &&
+                            streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                            streamer.RecordPendingPageUploads(cmd) &&
+                            cmd.End() && cmd.Submit(),
+                            "Sub-test 15 active frame");
+                lastTok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(lastTok);
+                frameTokens[frame % 3u] = lastTok;
+
+                if (step == 3u) {
+                    ok &= Check(streamer.UnregisterStreamingAsset(looseID, lastTok),
+                                "Sub-test 15 mid-stream Unregister looseAsset");
+                }
+            }
+
+            ok &= Check(streamer.UnregisterStreamingAsset(ktpkID, lastTok),
+                        "Sub-test 15 mid-stream Unregister ktpkAsset");
+
+            // Drain completed uploads, uninstall fixups, and retired slots cleanly with WaitForCompletion (0 WaitIdle).
+            for (uint32_t drain = 0u; drain < 5u; ++drain) {
+                ++frame;
+                if (frameTokens[frame % 3u]) {
+                    device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+                }
+                if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+                ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 15 drain poll");
+
+                RHI::RHICommandBuffer cmd;
+                ok &= Check(cmd.Init() && cmd.Begin() &&
+                            streamer.RecordClearPageRequests(cmd, frame) &&
+                            streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                            streamer.RecordPendingPageUploads(cmd) &&
+                            cmd.End() && cmd.Submit(),
+                            "Sub-test 15 drain frame");
+                lastTok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(lastTok);
+                frameTokens[frame % 3u] = lastTok;
+            }
+            device.WaitForCompletion(lastTok, 5000u);
+            if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 15 final drain poll");
+            streamer.GetPool().ReclaimCompletedSlots();
+
+            const auto cStats = streamer.GetStats();
+            ok &= Check(cStats.RegisteredAssetCount == 0u &&
+                        cStats.ResidentPageCount == 0u &&
+                        cStats.WaitingDependencyPageCount == 0u &&
+                        cStats.InFlightGPUUploadCount == 0u &&
+                        cStats.PoolStats.AllocatedSlotCount == 0u &&
+                        cStats.PoolStats.PinnedSlotCount == 0u &&
+                        cStats.PoolStats.RetiredPendingSlotCount == 0u &&
+                        cStats.PoolStats.FreeSlotCount == cStats.PoolStats.TotalSlotCount &&
+                        telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull,
+                        std::string(backendName) + " Sub-test 15 cycle " + std::to_string(cycle) +
+                        " leaked slots or pages (alloc=" + std::to_string(cStats.PoolStats.AllocatedSlotCount) +
+                        ", retired=" + std::to_string(cStats.PoolStats.RetiredPendingSlotCount) +
+                        ", res=" + std::to_string(cStats.ResidentPageCount) + ")");
+
+            std::vector<GPUPageTableEntry> scrubbedPT;
+            std::vector<uint32_t> scrubbedGM;
+            ok &= Check(streamer.ReadbackPageTableRangeForTest(0u, maxPtEnd, 0u, maxGmEnd, scrubbedPT, scrubbedGM),
+                        "Sub-test 15 ReadbackPageTableRangeForTest");
+            for (size_t i = 0u; i < scrubbedPT.size(); ++i) {
+                ok &= Check((scrubbedPT[i].PhysicalSlotAndFlags & kVGPageTableFlagResident) == 0u,
+                            std::string(backendName) + " Sub-test 15 GPU PageTable entry not scrubbed after unload");
+            }
+            for (size_t wi = 0u; wi < scrubbedGM.size(); ++wi) {
+                ok &= Check(scrubbedGM[wi] == 0u,
+                            std::string(backendName) + " Sub-test 15 GPU GroupMask word not zeroed after unload");
+            }
+        }
+
+        ok &= Check(device.GetQueueDrainCount() == drainsBefore,
+                    std::string(backendName) + " Sub-test 15: Expected 0 WaitIdle drains during mid-stream unload cycles");
+
+        // Re-register fresh asset and verify PageTable/GroupMask free-range coalescing returned cleanly to base 0.
+        uint32_t verifyID = 0u;
+        std::string err;
+        ok &= Check(streamer.RegisterStreamingAsset(loosePath, verifyID, &err) &&
+                    streamer.GetAssetPageTableBase(verifyID) == 0u &&
+                    streamer.GetAssetGroupBitBase(verifyID) == 0u,
+                    std::string(backendName) + " Sub-test 15: Free-range table leak detected after unload cycles");
+
+        device.WaitIdle();
+        streamer.Shutdown();
+        ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull,
+                    std::string(backendName) + " Sub-test 15 telemetry leak on Shutdown");
+
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                  << "] Sub-test 15: Mid-stream unload & re-registration stress (4 cycles, 0 slot/table leaks)\n";
+        return ok;
+    }
+
+    bool TestSubtest16_SimulatedDeviceResetRecovery(const char* backendName,
+                                                   RHI::RHIType backend,
+                                                   const std::filesystem::path& stressPkgPath,
+                                                   const std::filesystem::path& loosePath,
+                                                   const StaticClusterDAGData& multiDAG,
+                                                   const VirtualGeometryPageData& multiVPAG) {
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        auto& telemetry = MemoryTelemetryRegistry::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t totalPages = dir.PageCount();
+        const uint32_t rootCount = dir.RootPageCount;
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+        ok &= Check(FileSystem::MountPackage(stressPkgPath), "Sub-test 16 mount KTPK");
+        FileSystem::SetStrictPackageMode(false);
+
+        VirtualGeometryStreamer streamer;
+        VirtualGeometryStreamerDesc sDesc{};
+        sDesc.PoolDesc.PoolBudgetBytes = static_cast<uint64_t>(2u * totalPages + 16u) * kVGPhysicalSlotBytes;
+        sDesc.MaxPageRequestsPerFrame = 256u;
+        sDesc.ReadbackRingSlots = 3u;
+        sDesc.MaxPageUploadsPerFrame = 12u;
+        sDesc.MaxInFlightIOJobs = 16u;
+        sDesc.EnableAutoDependencyRequests = true;
+        ok &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 16 Init: " + streamer.GetDiagnostic());
+        if (!streamer.IsValid()) return false;
+
+        std::string err;
+        uint32_t looseID = 0u;
+        uint32_t ktpkID = 0u;
+        ok &= Check(streamer.RegisterStreamingAsset(loosePath, looseID, &err) &&
+                    streamer.RegisterStreamingAsset("assets/meshes/fly_ktpk_0.kitebin", ktpkID, &err),
+                    "Sub-test 16 register assets: " + err);
+
+        const uint32_t preLoosePTBase = streamer.GetAssetPageTableBase(looseID);
+        const uint32_t preKtpkPTBase = streamer.GetAssetPageTableBase(ktpkID);
+        const uint32_t preLooseGMBase = streamer.GetAssetGroupBitBase(looseID);
+        const uint32_t preKtpkGMBase = streamer.GetAssetGroupBitBase(ktpkID);
+
+        auto buildGPUNodes = [&](uint32_t assetID, uint32_t groupBitBase) {
+            std::vector<GPUStreamingNodeDesc> nodes(multiDAG.Nodes.size());
+            for (size_t ni = 0u; ni < multiDAG.Nodes.size(); ++ni) {
+                const auto& n = multiDAG.Nodes[ni];
+                GPUStreamingNodeDesc d{};
+                d.ParentGroupIndex = (n.ParentGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ParentGroupIndex;
+                d.ChildGroupIndex = (n.ChildGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ChildGroupIndex;
+                d.OwnPageIndex = dir.ClusterPageMap[ni].PageIndex;
+                d.ChildPageIndex = (n.ChildGroupIndex != kStaticClusterDAGInvalidIndex &&
+                                    n.ChildGroupIndex < dir.GroupPageMap.size())
+                    ? dir.GroupPageMap[n.ChildGroupIndex].ChildPageIndex
+                    : 0xFFFFu;
+                d.LevelAndFlags = (n.Level & 0xFFFFu) | ((d.OwnPageIndex < rootCount) ? (1u << 16u) : 0u);
+                d.SelfError = n.SelfError;
+                d.ParentError = n.ParentError;
+                d.AssetRuntimeID = assetID;
+                d.GroupBitBase = groupBitBase;
+                nodes[ni] = d;
+            }
+            return nodes;
+        };
+
+        // 1. Pre-reset convergence so both assets have all Root + streaming pages resident in VRAM.
+        std::array<RHI::RHICompletionToken, 3> frameTokens{};
+        uint32_t frame = 0u;
+        bool preConverged = false;
+        for (; frame < 64u; ++frame) {
+            if (frameTokens[frame % 3u]) {
+                device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+            }
+            if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 16 pre-reset poll");
+
+            std::vector<GPUPageRequestRecord> reqs;
+            for (uint32_t p = rootCount; p < totalPages; ++p) {
+                if (!streamer.IsPageResident(looseID, p)) reqs.push_back({ looseID, p, 2000u + p, frame });
+                if (!streamer.IsPageResident(ktpkID, p)) reqs.push_back({ ktpkID, p, 2000u + p, frame });
+            }
+            RHI::RHICommandBuffer cmd;
+            ok &= Check(cmd.Init() && cmd.Begin() &&
+                        streamer.RecordClearPageRequests(cmd, frame),
+                        "Sub-test 16 pre-reset cmd");
+            if (!reqs.empty()) {
+                ok &= Check(streamer.RecordSyntheticPageRequestsForTest(cmd, reqs, frame),
+                            "Sub-test 16 pre-reset synth req");
+            }
+            ok &= Check(streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                        streamer.RecordPendingPageUploads(cmd) &&
+                        cmd.End() && cmd.Submit(),
+                        "Sub-test 16 pre-reset submit");
+            const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+            streamer.StampFrameCompletion(tok);
+            frameTokens[frame % 3u] = tok;
+
+            if (streamer.GetResidentPageCount() == 2u * totalPages) {
+                preConverged = true;
+                break;
+            }
+        }
+        ok &= Check(preConverged, std::string(backendName) + " Sub-test 16 pre-reset convergence failed");
+        device.WaitIdle();
+
+        // Snapshot pre-reset VRAM payloads for Root page (0) and first streaming page (1).
+        std::vector<uint8_t> preLooseP0, preLooseP1, preKtpkP0, preKtpkP1;
+        const uint16_t preSlotLP0 = streamer.GetPhysicalSlot(looseID, 0u);
+        const uint16_t preSlotLP1 = streamer.GetPhysicalSlot(looseID, 1u);
+        const uint16_t preSlotKP0 = streamer.GetPhysicalSlot(ktpkID, 0u);
+        const uint16_t preSlotKP1 = streamer.GetPhysicalSlot(ktpkID, 1u);
+        const bool rbLP0 = streamer.ReadbackSlotBytesForTest(preSlotLP0, 4096u, preLooseP0);
+        const bool rbLP1 = streamer.ReadbackSlotBytesForTest(preSlotLP1, 4096u, preLooseP1);
+        const bool rbKP0 = streamer.ReadbackSlotBytesForTest(preSlotKP0, 4096u, preKtpkP0);
+        const bool rbKP1 = streamer.ReadbackSlotBytesForTest(preSlotKP1, 4096u, preKtpkP1);
+        ok &= Check(rbLP0 && rbLP1 && rbKP0 && rbKP1,
+                    "Sub-test 16 pre-reset VRAM payload readback (rb=" +
+                    std::to_string(rbLP0) + std::to_string(rbLP1) + std::to_string(rbKP0) + std::to_string(rbKP1) +
+                    ", slots=" + std::to_string(preSlotLP0) + "," + std::to_string(preSlotLP1) + "," +
+                    std::to_string(preSlotKP0) + "," + std::to_string(preSlotKP1) +
+                    ", devErr=" + (device.GetFirstError().has_value() ? device.GetFirstError()->Operation : "none") + ")");
+
+        const uint64_t oldEpoch = device.GetEpoch();
+
+        // 2. Simulate GPU Device Reset (Shutdown -> Init bumping Device Epoch) WITHOUT shutting down streamer!
+        RHI::RHIPipelineCache::Get().Clear();
+        ok &= Check(device.Shutdown(), std::string(backendName) + " Sub-test 16 simulated RHIDevice::Shutdown");
+
+        RHI::RHIDeviceDesc resetDesc{};
+        resetDesc.PreferredBackend = backend;
+        resetDesc.AllowFallback = false;
+        resetDesc.Headless = true;
+        resetDesc.EnableValidation = true;
+        ok &= Check(device.Init(resetDesc), std::string(backendName) + " Sub-test 16 simulated RHIDevice::Init");
+        if (!device.IsNativeReady()) return false;
+
+        ok &= Check(device.GetEpoch() > oldEpoch && !streamer.IsValid(),
+                    std::string(backendName) + " Sub-test 16 epoch must advance and invalidate old streamer leases");
+
+        const uint64_t rhiBufBaselineAfterReset = telemetry.GetDomainStats(MemoryDomain::RHI_Buffers).CurrentBytes;
+
+        // Recover under strict KTPK mode briefly to prove cached shader bytecode avoids loose shader disk I/O!
+        FileSystem::SetStrictPackageMode(true);
+        const bool recoveredOk = streamer.EnsureDeviceEpoch();
+        FileSystem::SetStrictPackageMode(false);
+        ok &= Check(recoveredOk && streamer.IsValid(),
+                    std::string(backendName) + " Sub-test 16 EnsureDeviceEpoch recovery failed: " + streamer.GetDiagnostic());
+
+        const auto recStats = streamer.GetStats();
+        ok &= Check(recStats.DeviceEpoch == device.GetEpoch() &&
+                    recStats.DeviceResetCount == 1u &&
+                    recStats.PoolStats.DeviceResetCount == 1u &&
+                    recStats.RegisteredAssetCount == 2u &&
+                    recStats.ResidentPageCount == 0u &&
+                    streamer.GetAssetPageTableBase(looseID) == preLoosePTBase &&
+                    streamer.GetAssetPageTableBase(ktpkID) == preKtpkPTBase &&
+                    streamer.GetAssetGroupBitBase(looseID) == preLooseGMBase &&
+                    streamer.GetAssetGroupBitBase(ktpkID) == preKtpkGMBase,
+                    std::string(backendName) + " Sub-test 16 post-reset asset/epoch metadata mismatch");
+
+        // 3. Resume active streaming loop: bootstrap auto-requeued Root pages, then full re-convergence with 0 WaitIdle drains.
+        const std::vector<GPUStreamingNodeDesc> looseNodes = buildGPUNodes(looseID, preLooseGMBase);
+        const std::vector<GPUStreamingNodeDesc> ktpkNodes = buildGPUNodes(ktpkID, preKtpkGMBase);
+        frameTokens = {};
+        const uint64_t drainsBeforePostReset = device.GetQueueDrainCount();
+        bool sawRootsRestored = false;
+        bool postConverged = false;
+
+        for (uint32_t bootStep = 0u; bootStep < 8u; ++bootStep) {
+            const uint32_t curFrame = ++frame;
+            if (frameTokens[curFrame % 3u]) {
+                device.WaitForCompletion(frameTokens[curFrame % 3u], 5000u);
+            }
+            ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 16 post-reset boot poll");
+            RHI::RHICommandBuffer cmd;
+            ok &= Check(cmd.Init() && cmd.Begin() &&
+                        streamer.RecordClearPageRequests(cmd, curFrame) &&
+                        streamer.RecordCompactAndReadbackPageRequests(cmd, curFrame) &&
+                        streamer.RecordPendingPageUploads(cmd) &&
+                        cmd.End() && cmd.Submit(),
+                        "Sub-test 16 post-reset boot frame");
+            const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+            streamer.StampFrameCompletion(tok);
+            frameTokens[curFrame % 3u] = tok;
+            if (streamer.IsPageResident(looseID, 0u) && streamer.IsPageResident(ktpkID, 0u)) {
+                const uint32_t fxFrame = ++frame;
+                if (frameTokens[fxFrame % 3u]) {
+                    device.WaitForCompletion(frameTokens[fxFrame % 3u], 5000u);
+                }
+                RHI::RHICommandBuffer fxCmd;
+                ok &= Check(fxCmd.Init() && fxCmd.Begin() &&
+                            streamer.RecordApplyPageFixups(fxCmd) &&
+                            fxCmd.End() && fxCmd.Submit(),
+                            "Sub-test 16 post-reset root fixup flush");
+                const RHI::RHICompletionToken fxTok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(fxTok);
+                frameTokens[fxFrame % 3u] = fxTok;
+                device.WaitForCompletion(fxTok, 5000u);
+                sawRootsRestored = true;
+                break;
+            }
+        }
+        ok &= Check(sawRootsRestored, std::string(backendName) + " Sub-test 16 post-reset pinned Root pages must restore automatically");
+
+        for (uint32_t postStep = 0u; postStep < 64u; ++postStep) {
+            const uint32_t curFrame = ++frame;
+            if (frameTokens[curFrame % 3u]) {
+                device.WaitForCompletion(frameTokens[curFrame % 3u], 5000u);
+            }
+            if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 16 post-reset poll");
+
+            const bool evalKtpk = (postStep & 1u) != 0u;
+            const uint32_t evalID = evalKtpk ? ktpkID : looseID;
+            const auto& evalNodes = evalKtpk ? ktpkNodes : looseNodes;
+
+            RHI::RHICommandBuffer cmd;
+            ok &= Check(cmd.Init() && cmd.Begin() &&
+                        streamer.RecordClearPageRequests(cmd, curFrame) &&
+                        streamer.RecordEvaluateStreamingCutForTest(cmd, evalID, evalNodes, 0.0f, curFrame) &&
+                        streamer.RecordCompactAndReadbackPageRequests(cmd, curFrame) &&
+                        streamer.RecordPendingPageUploads(cmd) &&
+                        cmd.End() && cmd.Submit(),
+                        "Sub-test 16 post-reset frame");
+            const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+            streamer.StampFrameCompletion(tok);
+            frameTokens[curFrame % 3u] = tok;
+            device.WaitForCompletion(tok, 5000u);
+
+            std::vector<GPUStreamingCutOutput> cutOut;
+            std::array<uint32_t, 4> cutCnt{};
+            ok &= Check(streamer.ReadbackStreamingCutOutputsForTest(cutOut, cutCnt),
+                        "Sub-test 16 post-reset cut readback");
+            std::string oracleErr;
+            ok &= Check(VerifyDAGCutWatertightOracle(multiDAG, cutOut, oracleErr),
+                        std::string(backendName) + " Sub-test 16 post-reset frame " + std::to_string(postStep) +
+                        " Oracle FAILED: " + oracleErr);
+
+            if (streamer.IsPageResident(looseID, 0u) && streamer.IsPageResident(ktpkID, 0u)) {
+                sawRootsRestored = true;
+            }
+            if (streamer.GetResidentPageCount() == 2u * totalPages) {
+                // Ensure final GPU PageTable fixup flush ran if the last pages just activated.
+                const uint32_t fxFrame = ++frame;
+                if (frameTokens[fxFrame % 3u]) {
+                    device.WaitForCompletion(frameTokens[fxFrame % 3u], 5000u);
+                }
+                RHI::RHICommandBuffer fxCmd;
+                ok &= Check(fxCmd.Init() && fxCmd.Begin() &&
+                            streamer.RecordApplyPageFixups(fxCmd) &&
+                            fxCmd.End() && fxCmd.Submit(),
+                            "Sub-test 16 final fixup flush");
+                const RHI::RHICompletionToken fxTok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(fxTok);
+                device.WaitForCompletion(fxTok, 5000u);
+                postConverged = true;
+                break;
+            }
+        }
+
+        ok &= Check(device.GetQueueDrainCount() == drainsBeforePostReset,
+                    std::string(backendName) + " Sub-test 16: Expected 0 WaitIdle drains during post-reset streaming recovery");
+        ok &= Check(sawRootsRestored && postConverged,
+                    std::string(backendName) + " Sub-test 16: Failed to auto-restore roots and re-converge after reset (res=" +
+                    std::to_string(streamer.GetResidentPageCount()) + "/" + std::to_string(2u * totalPages) + ")");
+
+        device.WaitIdle();
+
+        // Verify post-reset VRAM payloads match pre-reset bytes bit-identically and GPU PageTables match CPU!
+        std::vector<uint8_t> postLooseP0, postLooseP1, postKtpkP0, postKtpkP1;
+        ok &= Check(streamer.ReadbackSlotBytesForTest(streamer.GetPhysicalSlot(looseID, 0u), 4096u, postLooseP0) &&
+                    streamer.ReadbackSlotBytesForTest(streamer.GetPhysicalSlot(looseID, 1u), 4096u, postLooseP1) &&
+                    streamer.ReadbackSlotBytesForTest(streamer.GetPhysicalSlot(ktpkID, 0u), 4096u, postKtpkP0) &&
+                    streamer.ReadbackSlotBytesForTest(streamer.GetPhysicalSlot(ktpkID, 1u), 4096u, postKtpkP1) &&
+                    postLooseP0 == preLooseP0 && postLooseP1 == preLooseP1 &&
+                    postKtpkP0 == preKtpkP0 && postKtpkP1 == preKtpkP1,
+                    std::string(backendName) + " Sub-test 16: Post-reset VRAM page payloads must be bit-identical");
+
+        for (const uint32_t id : { looseID, ktpkID }) {
+            std::vector<GPUPageTableEntry> gpuPT;
+            std::vector<uint32_t> gpuGM;
+            const bool ptOk = streamer.ReadbackPageTableAndGroupMaskForTest(id, gpuPT, gpuGM);
+            ok &= Check(ptOk && gpuPT.size() == totalPages,
+                        "Sub-test 16 PageTable readback (ptOk=" + std::to_string(ptOk) +
+                        ", sz=" + std::to_string(gpuPT.size()) + ", err=" +
+                        (device.GetFirstError().has_value() ? device.GetFirstError()->Operation : "none") + ")");
+            if (ptOk && gpuPT.size() == totalPages) {
+                for (uint32_t p = 0u; p < totalPages; ++p) {
+                    ok &= Check((gpuPT[p].PhysicalSlotAndFlags & kVGPageTableFlagResident) != 0u &&
+                                (gpuPT[p].PhysicalSlotAndFlags & kVGPageTableSlotMask) == streamer.GetPhysicalSlot(id, p),
+                                std::string(backendName) + " Sub-test 16 post-reset GPU PageTable mismatch");
+                }
+            }
+        }
+
+        streamer.Shutdown();
+        device.WaitIdle();
+        ok &= Check(telemetry.GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes == 0ull &&
+                    telemetry.GetDomainStats(MemoryDomain::RHI_Buffers).CurrentBytes == rhiBufBaselineAfterReset &&
+                    !device.GetFirstError().has_value(),
+                    std::string(backendName) + " Sub-test 16: VRAM leak or RHI error detected after reset recovery");
+
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                  << "] Sub-test 16: Simulated GPU device reset recovery (epoch "
+                  << oldEpoch << "->" << device.GetEpoch() << ", resets=" << recStats.DeviceResetCount
+                  << ", bit-exact re-convergence, 0 leaks)\n";
+        return ok;
+    }
+
     bool RunGPUStreamingBackendTests(RHI::RHIType backend,
+                                     const std::filesystem::path& workDir,
                                      const std::filesystem::path& loosePath,
                                      const std::filesystem::path& pkgPath,
                                      const std::string& vpagVirtPath,
                                      const std::vector<uint8_t>& cookedKitebin,
                                      const std::filesystem::path& multiPagePath,
                                      const StaticClusterDAGData& multiDAG,
-                                     const VirtualGeometryPageData& multiVPAG) {
+                                     const VirtualGeometryPageData& multiVPAG,
+                                     const std::vector<uint8_t>& multiBytes) {
         using namespace RHI;
         const char* backendName = (backend == RHIType::Vulkan) ? "Vulkan" : "Direct3D12";
 
@@ -1759,6 +2579,23 @@ namespace {
         }
 
         bool ok = true;
+        const std::filesystem::path stressPkgPath = workDir / "stress_multi_15p.ktpk";
+        const std::filesystem::path flyLoose0 = workDir / "fly_loose_0.kitebin";
+        const std::filesystem::path flyLoose1 = workDir / "fly_loose_1.kitebin";
+        {
+            std::string stressErr;
+            ok &= Check(FileSystem::WriteBinaryFileAtomically(flyLoose0, multiBytes.data(), multiBytes.size(), &stressErr) &&
+                        FileSystem::WriteBinaryFileAtomically(flyLoose1, multiBytes.data(), multiBytes.size(), &stressErr),
+                        "Write fly-through loose .kitebin copies: " + stressErr);
+            PackageWriter sw;
+            sw.SetCompressionEnabled(true);
+            ok &= Check(sw.Begin(stressPkgPath) &&
+                        sw.AddData("assets/meshes/fly_ktpk_0.kitebin", multiBytes.data(), multiBytes.size(), UUID(3001ull), 2u, false) &&
+                        sw.AddData("assets/meshes/fly_ktpk_1.kitebin", multiBytes.data(), multiBytes.size(), UUID(3002ull), 2u, false) &&
+                        sw.Finish(),
+                        "Create store-only stress KTPK v2: " + sw.GetLastError());
+        }
+
         ok &= TestSubtest8_FixedSlotPagePoolAndTelemetry(backendName);
         ok &= TestSubtest9_GPUPageRequestRingDeduplication(backendName);
         ok &= TestSubtest10_EndToEndAsyncStreamingLoop(
@@ -1769,6 +2606,12 @@ namespace {
             backendName, multiPagePath, multiVPAG);
         ok &= TestSubtest13_GPUWatertightCutAndAncestorFallback(
             backendName, multiPagePath, multiDAG, multiVPAG);
+        ok &= TestSubtest14_PoolCapsAndFlyThroughStress(
+            backendName, workDir, stressPkgPath, flyLoose0, flyLoose1, multiDAG, multiVPAG);
+        ok &= TestSubtest15_MidStreamUnloadAndReregisterStress(
+            backendName, stressPkgPath, flyLoose0, multiVPAG);
+        ok &= TestSubtest16_SimulatedDeviceResetRecovery(
+            backendName, backend, stressPkgPath, flyLoose0, multiDAG, multiVPAG);
         ok &= Check(!device.GetFirstError().has_value(),
                     std::string(backendName) + " must record 0 RHI errors");
         device.WaitIdle();
@@ -1789,7 +2632,7 @@ int main() {
     } globalGuard;
 
     bool allPassed = true;
-    std::cout << "=== KiteM26StreamingTests (M26-E1.1, M26-E1.2 & M26-E1.3) ===\n";
+    std::cout << "=== KiteM26StreamingTests (M26-E1.1, M26-E1.2, M26-E1.3 & M26-E2.1) ===\n";
 
     const std::filesystem::path workDir =
         std::filesystem::path(KITE_SOURCE_DIR) / "build" / "agent-runs" / "m26-e1-streaming-test";
@@ -1805,17 +2648,17 @@ int main() {
     std::vector<uint8_t> cookedKitebin;
     allPassed &= TestSubtest4_DerivedCacheAndCorruptionFallback(workDir, src8k, cookedKitebin);
 
-    // Build a 15-page multi-level VPAG fixture (8-16 KB pages) for M26-E1.3 dependency gate, LRU eviction & GPU cut tests.
+    // Build a 15-page multi-level VPAG fixture (8-16 KB pages) for M26-E1.3/E2.1 dependency gate, LRU, fly-through & reset tests.
     const std::filesystem::path multiPagePath = workDir / "multi_page_15p.kitebin";
     StaticClusterDAGData multiDAG{};
     VirtualGeometryPageData multiVPAG{};
+    std::vector<uint8_t> multiBytes;
     {
         VirtualGeometryPageProfile smallProf{};
         smallProf.TargetPageBytes = 8192u;
         smallProf.MaxPageBytes = 16384u;
         smallProf.CompressStreamingPages = true;
         smallProf.AllowSmallTestPageBudget = true;
-        std::vector<uint8_t> multiBytes;
         allPassed &= Check(AssetSerializer::SerializeKiteBinaryWithDerived(
                                src8k,
                                multiBytes,
@@ -1843,11 +2686,11 @@ int main() {
         allPassed &= TestSubtest7_ConcurrentJobSystemRangeStreaming(workDir, pkgPath, vpagVirtPath, cookedKitebin);
 
         allPassed &= RunGPUStreamingBackendTests(
-            RHI::RHIType::Direct3D12, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
-            multiPagePath, multiDAG, multiVPAG);
+            RHI::RHIType::Direct3D12, workDir, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
+            multiPagePath, multiDAG, multiVPAG, multiBytes);
         allPassed &= RunGPUStreamingBackendTests(
-            RHI::RHIType::Vulkan, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
-            multiPagePath, multiDAG, multiVPAG);
+            RHI::RHIType::Vulkan, workDir, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
+            multiPagePath, multiDAG, multiVPAG, multiBytes);
     } else {
         allPassed = false;
     }

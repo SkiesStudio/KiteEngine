@@ -58,6 +58,8 @@ namespace Kite {
         uint64_t TotalReadbackCompleted = 0ull;
         uint64_t TotalOverflowDroppedRequests = 0ull;
         uint64_t TotalUploadBackpressureFrames = 0ull;
+        uint64_t DeviceEpoch = 0ull;
+        uint32_t DeviceResetCount = 0u;
     };
 
     /**
@@ -75,6 +77,7 @@ namespace Kite {
 
         KITE_API bool Init(const VirtualGeometryStreamerDesc& desc = {});
         KITE_API void Shutdown();
+        KITE_API bool EnsureDeviceEpoch();
 
         bool IsValid() const { return m_Initialized && m_PagePool.IsValid() && m_UploadStreamer.IsValid(); }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
@@ -135,6 +138,14 @@ namespace Kite {
         KITE_API bool ReadbackPageTableAndGroupMaskForTest(uint32_t assetID,
                                                            std::vector<GPUPageTableEntry>& outPageTable,
                                                            std::vector<uint32_t>& outGroupMaskWords) const;
+
+        /// Test/diagnostic helper reading back an arbitrary GPU PageTable & GroupResidencyMask range.
+        KITE_API bool ReadbackPageTableRangeForTest(uint32_t pageOffset,
+                                                   uint32_t pageCount,
+                                                   uint32_t groupBitOffset,
+                                                   uint32_t groupBitCount,
+                                                   std::vector<GPUPageTableEntry>& outPageTable,
+                                                   std::vector<uint32_t>& outGroupMaskWords) const;
 
         /// Test/diagnostic helper evaluating GPU DAG nodes against live PageTable + GroupResidencyMask
         /// with automatic ancestor fallback and PageRequest emission for missing child pages.
@@ -233,6 +244,8 @@ namespace Kite {
         };
 
         bool CreatePipelinesAndBuffers();
+        RHI::RHIStreamerDesc MakeUploadStreamerDesc() const;
+        void ReleaseGPUResourcesOnly();
         void DrainCompletedAsyncDecodes();
         void PromoteReadyDependentPages();
         bool TryEvictOneWeightedLRUPage(bool incomingIsRoot, uint32_t incomingPriority);
@@ -314,6 +327,9 @@ namespace Kite {
         uint64_t m_TotalUploadBackpressureFrames = 0ull;
 
         std::string m_Diagnostic;
+        uint64_t m_DeviceEpoch = 0ull;
+        uint32_t m_DeviceResetCount = 0u;
+        RHI::RHIType m_CachedShaderBackend = RHI::RHIType::None;
         bool m_Initialized = false;
     };
 

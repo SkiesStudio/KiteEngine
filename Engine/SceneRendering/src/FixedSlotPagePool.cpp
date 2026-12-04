@@ -70,8 +70,36 @@ namespace Kite {
         m_AllocatedSlotCount = 0u;
         m_PinnedSlotCount = 0u;
         m_DeviceEpoch = 0ull;
+        m_DeviceResetCount = 0u;
         m_Initialized = false;
         RefreshTelemetry();
+    }
+
+    bool FixedSlotPagePool::EnsureDeviceEpoch() {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanCreateResources()) {
+            return false;
+        }
+        const uint64_t currentEpoch = device.GetEpoch();
+        if (m_Initialized && currentEpoch == m_DeviceEpoch && m_PoolBuffer.IsValid()) {
+            return true;
+        }
+        if (!m_Initialized) {
+            return false;
+        }
+
+        const uint32_t nextResets = m_DeviceResetCount +
+            ((m_DeviceEpoch != 0ull && m_DeviceEpoch != currentEpoch) ? 1u : 0u);
+        const uint64_t savedGen = m_PoolGeneration;
+        const FixedSlotPagePoolDesc savedDesc = m_Desc;
+
+        const bool ok = Init(savedDesc);
+        m_DeviceResetCount = nextResets;
+        if (ok) {
+            m_PoolGeneration = savedGen + 1ull;
+            m_LastDiagnostic = "FIXED_SLOT_PAGE_POOL_DEVICE_RESET: rebuilt fixed-slot VRAM pool after device epoch change.";
+        }
+        return ok;
     }
 
     void FixedSlotPagePool::RefreshTelemetry() const {
@@ -214,6 +242,7 @@ namespace Kite {
         stats.TotalReclaims = m_TotalReclaims;
         stats.PoolGeneration = m_PoolGeneration;
         stats.DeviceEpoch = m_DeviceEpoch;
+        stats.DeviceResetCount = m_DeviceResetCount;
         return stats;
     }
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <unordered_map>
@@ -98,6 +99,17 @@ namespace Kite {
         freeList.resize(w);
     }
 
+    RHI::RHIStreamerDesc VirtualGeometryStreamer::MakeUploadStreamerDesc() const {
+        RHI::RHIStreamerDesc streamerDesc{};
+        streamerDesc.ConstantMemoryLocation = RHI::RHIMemoryLocation::HostUpload;
+        streamerDesc.ConstantBufferSize = 64u * 1024u;
+        streamerDesc.DynamicMemoryLocation = RHI::RHIMemoryLocation::HostUpload;
+        streamerDesc.DynamicBufferUsage = RHI::RHIBufferUsage::ShaderResource;
+        streamerDesc.QueuedFrameNum = m_Desc.ReadbackRingSlots;
+        streamerDesc.HostDataCapacity = 256u * 1024u;
+        return streamerDesc;
+    }
+
     bool VirtualGeometryStreamer::Init(const VirtualGeometryStreamerDesc& desc) {
         Shutdown();
 
@@ -128,14 +140,7 @@ namespace Kite {
             return false;
         }
 
-        RHI::RHIStreamerDesc streamerDesc{};
-        streamerDesc.ConstantMemoryLocation = RHI::RHIMemoryLocation::HostUpload;
-        streamerDesc.ConstantBufferSize = 64u * 1024u;
-        streamerDesc.DynamicMemoryLocation = RHI::RHIMemoryLocation::HostUpload;
-        streamerDesc.DynamicBufferUsage = RHI::RHIBufferUsage::ShaderResource;
-        streamerDesc.QueuedFrameNum = m_Desc.ReadbackRingSlots;
-        streamerDesc.HostDataCapacity = 256u * 1024u;
-        if (!m_UploadStreamer.Init(device, streamerDesc)) {
+        if (!m_UploadStreamer.Init(device, MakeUploadStreamerDesc())) {
             m_Diagnostic = "VG_STREAMER_INIT: RHIStreamer init failed.";
             Shutdown();
             return false;
@@ -165,6 +170,8 @@ namespace Kite {
         m_TablesNeedInitialClear = true;
         m_NextAssetID = 1u;
         m_NextAssetGeneration = 1u;
+        m_DeviceEpoch = device.GetEpoch();
+        m_DeviceResetCount = 0u;
 
         m_TotalPagesRequested = 0ull;
         m_TotalPagesUploaded = 0ull;
@@ -258,63 +265,76 @@ namespace Kite {
             }
         }
 
-        auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
-            m_Diagnostic = "VG_STREAMER_INIT: RHIShaderCompiler init failed.";
-            return false;
-        }
-        const auto fmt = (RHI::RHIDevice::Get().GetBackend() == RHI::RHIType::Vulkan)
-            ? RHI::RHIShaderFormat::SPIRV
-            : RHI::RHIShaderFormat::DXIL;
+        const auto activeBackend = RHI::RHIDevice::Get().GetBackend();
+        const bool canReuseCachedShaders =
+            (m_CachedShaderBackend == activeBackend) &&
+            m_ClearCS.IsValid() &&
+            m_CompactCS.IsValid() &&
+            m_SyntheticCS.IsValid() &&
+            m_ClearTablesCS.IsValid() &&
+            m_ApplyFixupsCS.IsValid() &&
+            m_EvalCutCS.IsValid();
 
-        auto compileFromSource = [&](const RHI::LoadedShaderSource& src,
-                                     const char* entry,
-                                     const char* macroName,
-                                     RHI::RHIShaderBytecode& out) -> bool {
-            RHI::RHIShaderCompileDesc cd{};
-            cd.Source = src.Source;
-            cd.SourcePath = src.VirtualPath;
-            cd.IncludeDirs = src.IncludeDirs;
-            cd.EntryPoint = entry;
-            cd.Stage = RHI::RHIShaderStage::Compute;
-            cd.Format = fmt;
-            cd.ShaderModel = "6_0";
-            cd.HLSLVersion = "2021";
-            if (macroName && macroName[0] != '\0') {
-                cd.Macros = { { macroName, "1" } };
-            }
-            const auto res = compiler.Compile(cd);
-            if (!res.Success) {
-                m_Diagnostic = std::string("VG_STREAMER_SHADER(") + entry + "): " + res.ErrorMessage;
+        if (!canReuseCachedShaders) {
+            auto& compiler = RHI::RHIShaderCompiler::Get();
+            if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
+                m_Diagnostic = "VG_STREAMER_INIT: RHIShaderCompiler init failed.";
                 return false;
             }
-            out = res.Bytecode;
-            if (!out.IsValid()) {
-                m_Diagnostic = std::string("VG_STREAMER_SHADER(") + entry + "): empty bytecode.";
+            const auto fmt = (activeBackend == RHI::RHIType::Vulkan)
+                ? RHI::RHIShaderFormat::SPIRV
+                : RHI::RHIShaderFormat::DXIL;
+
+            auto compileFromSource = [&](const RHI::LoadedShaderSource& src,
+                                         const char* entry,
+                                         const char* macroName,
+                                         RHI::RHIShaderBytecode& out) -> bool {
+                RHI::RHIShaderCompileDesc cd{};
+                cd.Source = src.Source;
+                cd.SourcePath = src.VirtualPath;
+                cd.IncludeDirs = src.IncludeDirs;
+                cd.EntryPoint = entry;
+                cd.Stage = RHI::RHIShaderStage::Compute;
+                cd.Format = fmt;
+                cd.ShaderModel = "6_0";
+                cd.HLSLVersion = "2021";
+                if (macroName && macroName[0] != '\0') {
+                    cd.Macros = { { macroName, "1" } };
+                }
+                const auto res = compiler.Compile(cd);
+                if (!res.Success) {
+                    m_Diagnostic = std::string("VG_STREAMER_SHADER(") + entry + "): " + res.ErrorMessage;
+                    return false;
+                }
+                out = res.Bytecode;
+                if (!out.IsValid()) {
+                    m_Diagnostic = std::string("VG_STREAMER_SHADER(") + entry + "): empty bytecode.";
+                    return false;
+                }
+                return true;
+            };
+
+            RHI::LoadedShaderSource reqLoaded{};
+            RHI::LoadedShaderSource fixupLoaded{};
+            std::string loadErr;
+            if (!RHI::RHIShaderLibrary::Get().LoadShader("VGPageRequestClear.hlsl", reqLoaded, &loadErr)) {
+                m_Diagnostic = "VG_STREAMER_INIT: failed loading VGPageRequestClear.hlsl: " + loadErr;
                 return false;
             }
-            return true;
-        };
+            if (!RHI::RHIShaderLibrary::Get().LoadShader("VGPageFixupPatch.hlsl", fixupLoaded, &loadErr)) {
+                m_Diagnostic = "VG_STREAMER_INIT: failed loading VGPageFixupPatch.hlsl: " + loadErr;
+                return false;
+            }
 
-        RHI::LoadedShaderSource reqLoaded{};
-        RHI::LoadedShaderSource fixupLoaded{};
-        std::string loadErr;
-        if (!RHI::RHIShaderLibrary::Get().LoadShader("VGPageRequestClear.hlsl", reqLoaded, &loadErr)) {
-            m_Diagnostic = "VG_STREAMER_INIT: failed loading VGPageRequestClear.hlsl: " + loadErr;
-            return false;
-        }
-        if (!RHI::RHIShaderLibrary::Get().LoadShader("VGPageFixupPatch.hlsl", fixupLoaded, &loadErr)) {
-            m_Diagnostic = "VG_STREAMER_INIT: failed loading VGPageFixupPatch.hlsl: " + loadErr;
-            return false;
-        }
-
-        if (!compileFromSource(reqLoaded, "CSClearPageRequests", nullptr, m_ClearCS) ||
-            !compileFromSource(reqLoaded, "CSCompactPageRequests", nullptr, m_CompactCS) ||
-            !compileFromSource(reqLoaded, "CSGenerateSyntheticPageRequests", "KITE_VG_SYNTHETIC_REQUESTS", m_SyntheticCS) ||
-            !compileFromSource(fixupLoaded, "CSClearPageTables", nullptr, m_ClearTablesCS) ||
-            !compileFromSource(fixupLoaded, "CSApplyPageFixups", nullptr, m_ApplyFixupsCS) ||
-            !compileFromSource(fixupLoaded, "CSEvaluateStreamingCut", "KITE_VG_STREAMING_CUT_EVAL", m_EvalCutCS)) {
-            return false;
+            if (!compileFromSource(reqLoaded, "CSClearPageRequests", nullptr, m_ClearCS) ||
+                !compileFromSource(reqLoaded, "CSCompactPageRequests", nullptr, m_CompactCS) ||
+                !compileFromSource(reqLoaded, "CSGenerateSyntheticPageRequests", "KITE_VG_SYNTHETIC_REQUESTS", m_SyntheticCS) ||
+                !compileFromSource(fixupLoaded, "CSClearPageTables", nullptr, m_ClearTablesCS) ||
+                !compileFromSource(fixupLoaded, "CSApplyPageFixups", nullptr, m_ApplyFixupsCS) ||
+                !compileFromSource(fixupLoaded, "CSEvaluateStreamingCut", "KITE_VG_STREAMING_CUT_EVAL", m_EvalCutCS)) {
+                return false;
+            }
+            m_CachedShaderBackend = activeBackend;
         }
 
         auto createPSO = [&](RHI::RHIPipelineLayout& layout, const RHI::RHIShaderBytecode& bc) -> nri::Pipeline* {
@@ -480,6 +500,33 @@ namespace Kite {
         return true;
     }
 
+    void VirtualGeometryStreamer::ReleaseGPUResourcesOnly() {
+        m_ReadbackRing.clear();
+        m_Space2Set = nullptr;
+        m_DescriptorPool.Shutdown();
+        m_ClearPSO = nullptr;
+        m_CompactPSO = nullptr;
+        m_SyntheticPSO = nullptr;
+        m_ClearTablesPSO = nullptr;
+        m_ApplyFixupsPSO = nullptr;
+        m_EvalCutPSO = nullptr;
+        m_CutEvalLayout.Shutdown();
+        m_FixupLayout.Shutdown();
+        m_SyntheticLayout.Shutdown();
+        m_ClearLayout.Shutdown();
+
+        m_CutCountersBuf.Shutdown();
+        m_CutOutputsBuf.Shutdown();
+        m_GroupResidencyMaskBuf.Shutdown();
+        m_PageTableBuf.Shutdown();
+        m_PageReqHashPrioritiesBuf.Shutdown();
+        m_PageReqHashKeysBuf.Shutdown();
+        m_PageReqRecordsBuf.Shutdown();
+        m_PageReqHeaderBuf.Shutdown();
+
+        m_UploadStreamer.Shutdown();
+    }
+
     void VirtualGeometryStreamer::Shutdown() {
         m_AsyncOwner.Invalidate();
         if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
@@ -505,38 +552,122 @@ namespace Kite {
             m_AsyncSink.reset();
         }
 
-        m_ReadbackRing.clear();
-        m_Space2Set = nullptr;
-        m_DescriptorPool.Shutdown();
-        m_ClearPSO = nullptr;
-        m_CompactPSO = nullptr;
-        m_SyntheticPSO = nullptr;
-        m_ClearTablesPSO = nullptr;
-        m_ApplyFixupsPSO = nullptr;
-        m_EvalCutPSO = nullptr;
+        ReleaseGPUResourcesOnly();
         m_ClearCS = {};
         m_CompactCS = {};
         m_SyntheticCS = {};
         m_ClearTablesCS = {};
         m_ApplyFixupsCS = {};
         m_EvalCutCS = {};
-        m_CutEvalLayout.Shutdown();
-        m_FixupLayout.Shutdown();
-        m_SyntheticLayout.Shutdown();
-        m_ClearLayout.Shutdown();
+        m_CachedShaderBackend = RHI::RHIType::None;
 
-        m_CutCountersBuf.Shutdown();
-        m_CutOutputsBuf.Shutdown();
-        m_GroupResidencyMaskBuf.Shutdown();
-        m_PageTableBuf.Shutdown();
-        m_PageReqHashPrioritiesBuf.Shutdown();
-        m_PageReqHashKeysBuf.Shutdown();
-        m_PageReqRecordsBuf.Shutdown();
-        m_PageReqHeaderBuf.Shutdown();
-
-        m_UploadStreamer.Shutdown();
         m_PagePool.Shutdown();
+        m_DeviceEpoch = 0ull;
+        m_DeviceResetCount = 0u;
         m_Initialized = false;
+    }
+
+    bool VirtualGeometryStreamer::EnsureDeviceEpoch() {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanCreateResources()) {
+            return false;
+        }
+        const uint64_t currentEpoch = device.GetEpoch();
+        if (m_Initialized && currentEpoch == m_DeviceEpoch && IsValid()) {
+            return true;
+        }
+        if (!m_Initialized) {
+            return false;
+        }
+
+        // Cancel and drain any in-flight async worker jobs before rebuilding GPU tables/slots.
+        m_AsyncOwner.Invalidate();
+        if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            JobSystem::WaitForAll();
+        }
+
+        if (m_AsyncSink) {
+            std::lock_guard<std::mutex> lock(m_AsyncSink->Mutex);
+            m_AsyncSink->CompletedPages.clear();
+        }
+        m_CurrentFrameRetiredSlots.clear();
+        m_PendingPageTableUpdates.clear();
+        m_PendingGroupBitUpdates.clear();
+        m_CurrentFrameUploads.clear();
+        m_InFlightGPUUploads.clear();
+        m_ReadyToUpload.clear();
+        m_QueuedRequests.clear();
+
+        ReleaseGPUResourcesOnly();
+
+        if (!m_PagePool.EnsureDeviceEpoch()) {
+            m_Diagnostic = "VG_STREAMER_DEVICE_RESET: FixedSlotPagePool rebuild failed: " + m_PagePool.GetLastDiagnostic();
+            return false;
+        }
+        if (!m_UploadStreamer.Init(device, MakeUploadStreamerDesc())) {
+            m_Diagnostic = "VG_STREAMER_DEVICE_RESET: RHIStreamer rebuild failed.";
+            return false;
+        }
+        if (!CreatePipelinesAndBuffers()) {
+            return false;
+        }
+
+        m_ActiveReadbackSlot = 0u;
+        m_LastRecordedReadbackSlot = UINT32_MAX;
+        m_ActiveFixupSlot = 0u;
+        m_LastRecordedFixupSlot = UINT32_MAX;
+        m_ActiveCutSlot = 0u;
+        m_LastRecordedCutSlot = UINT32_MAX;
+        m_TablesNeedInitialClear = true;
+        m_AsyncOwner.Reset();
+
+        if (m_DeviceEpoch != 0ull && m_DeviceEpoch != currentEpoch) {
+            m_DeviceResetCount += 1u;
+        }
+        m_DeviceEpoch = currentEpoch;
+
+        // Restore all registered assets in-place with original AssetIDs & GPU table ranges,
+        // resetting page residency and re-queueing pinned Root Page(s) from retained CPU streams.
+        std::vector<uint32_t> sortedAssetIDs;
+        sortedAssetIDs.reserve(m_Assets.size());
+        for (const auto& [id, asset] : m_Assets) {
+            sortedAssetIDs.push_back(id);
+        }
+        std::sort(sortedAssetIDs.begin(), sortedAssetIDs.end());
+
+        for (const uint32_t id : sortedAssetIDs) {
+            auto& entry = m_Assets.at(id);
+            entry.Generation = m_NextAssetGeneration++;
+            const size_t pageCount = entry.PageStates.size();
+            entry.PageStates.assign(pageCount, PageResidencyState::Missing);
+            entry.PagePhysicalSlots.assign(pageCount, static_cast<uint16_t>(kVGInvalidPhysicalSlot));
+            entry.PageLastTouchedClock.assign(pageCount, m_FrameClock);
+            entry.PageActivatedClock.assign(pageCount, 0ull);
+            entry.PagePriorityWeights.assign(pageCount, 1u);
+
+            if (entry.Stream) {
+                for (uint32_t r = 0u;
+                     r < entry.Stream->Directory.RootPageCount &&
+                     r < entry.Stream->RootPagePayloads.size() &&
+                     r < pageCount;
+                     ++r) {
+                    entry.PageStates[r] = PageResidencyState::UploadQueued;
+                    entry.PagePriorityWeights[r] = UINT32_MAX;
+                    DecodedReadyPage rootReady{};
+                    rootReady.AssetID = id;
+                    rootReady.AssetGeneration = entry.Generation;
+                    rootReady.PageIndex = r;
+                    rootReady.PriorityScore = UINT32_MAX;
+                    rootReady.IsRoot = true;
+                    rootReady.Success = true;
+                    rootReady.UncompressedPayload = entry.Stream->RootPagePayloads[r];
+                    m_ReadyToUpload.push_back(std::move(rootReady));
+                }
+            }
+        }
+
+        m_Diagnostic = "VG_STREAMER_DEVICE_RESET: rebuilt streaming resources and requeued pinned root pages.";
+        return true;
     }
 
     bool VirtualGeometryStreamer::RegisterStreamingAsset(const std::filesystem::path& kitebinPath,
@@ -544,6 +675,10 @@ namespace Kite {
                                                          std::string* outError) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RegisterStreamingAsset");
         outAssetID = 0u;
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            if (outError) *outError = m_Diagnostic.empty() ? "VirtualGeometryStreamer device epoch recovery failed" : m_Diagnostic;
+            return false;
+        }
         if (!IsValid()) {
             if (outError) *outError = "VirtualGeometryStreamer is not initialized";
             return false;
@@ -686,6 +821,11 @@ namespace Kite {
                 [assetID](const DecodedReadyPage& p) { return p.AssetID == assetID; }),
             m_ReadyToUpload.end());
 
+        m_QueuedRequests.erase(
+            std::remove_if(m_QueuedRequests.begin(), m_QueuedRequests.end(),
+                [assetID](const GPUPageRequestRecord& r) { return r.AssetRuntimeID == assetID; }),
+            m_QueuedRequests.end());
+
         return true;
     }
 
@@ -796,6 +936,9 @@ namespace Kite {
 
     bool VirtualGeometryStreamer::RecordClearPageRequests(RHI::RHICommandBuffer& cmd, uint32_t frameIndex) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordClearPageRequests");
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
         if (!IsValid() || !cmd.IsRecording()) {
             return false;
         }
@@ -971,6 +1114,9 @@ namespace Kite {
     bool VirtualGeometryStreamer::PollAndDispatchPageLoads(std::vector<GPUPageRequestRecord>* outLastReadback) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::PollAndDispatchPageLoads");
         if (outLastReadback) outLastReadback->clear();
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
         if (!IsValid()) {
             return false;
         }
@@ -1200,6 +1346,7 @@ namespace Kite {
                 if (depsReady) {
                     asset.PageStates[p] = PageResidencyState::Resident;
                     asset.PageActivatedClock[p] = m_FrameClock;
+                    asset.PageLastTouchedClock[p] = (std::max)(asset.PageLastTouchedClock[p], m_FrameClock);
                     EnqueuePageInstallFixups(asset, p, asset.PagePhysicalSlots[p]);
                     m_TotalPagesActivated += 1ull;
                 } else {
@@ -1262,7 +1409,9 @@ namespace Kite {
                 }
 
                 const uint64_t ageFrames = (m_FrameClock >= lastTouched) ? (m_FrameClock - lastTouched) : 0ull;
-                const double score = static_cast<double>(prioWeight) / (1.0 + static_cast<double>(ageFrames));
+                const double logPriority = 1.0 + std::log2(static_cast<double>(prioWeight));
+                const double recencyDecay = std::exp2(-0.25 * static_cast<double>((std::min<uint64_t>)(ageFrames, 120ull)));
+                const double score = logPriority * recencyDecay;
 
                 const bool better =
                     (score < bestScore - 1e-12) ||
@@ -1300,6 +1449,9 @@ namespace Kite {
 
     bool VirtualGeometryStreamer::RecordPendingPageUploads(RHI::RHICommandBuffer& cmd) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordPendingPageUploads");
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
         if (!IsValid() || !cmd.IsRecording()) {
             return false;
         }
@@ -1399,6 +1551,9 @@ namespace Kite {
                 if (!sb.IsValid()) {
                     m_PagePool.RetireSlot(physicalSlot, {});
                     deferred.push_back(std::move(page));
+                    for (size_t rem = i + 1u; rem < m_ReadyToUpload.size(); ++rem) {
+                        deferred.push_back(std::move(m_ReadyToUpload[rem]));
+                    }
                     m_TotalUploadBackpressureFrames += 1ull;
                     break;
                 }
@@ -1434,6 +1589,9 @@ namespace Kite {
 
     bool VirtualGeometryStreamer::RecordApplyPageFixups(RHI::RHICommandBuffer& cmd) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordApplyPageFixups");
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
         if (!IsValid() || !cmd.IsRecording()) {
             return false;
         }
@@ -1724,6 +1882,8 @@ namespace Kite {
         stats.TotalReadbackCompleted = m_TotalReadbackCompleted;
         stats.TotalOverflowDroppedRequests = m_TotalOverflowDroppedRequests;
         stats.TotalUploadBackpressureFrames = m_TotalUploadBackpressureFrames;
+        stats.DeviceEpoch = m_DeviceEpoch;
+        stats.DeviceResetCount = m_DeviceResetCount;
         return stats;
     }
 
@@ -1793,16 +1953,46 @@ namespace Kite {
         if (!IsValid() || it == m_Assets.end()) {
             return false;
         }
-        const uint32_t pageCount = it->second.PageTableCount;
-        const uint32_t pageOffset = it->second.PageTableBase;
-        const uint32_t groupStartBit = it->second.GroupBitBase;
-        const uint32_t groupEndBit = groupStartBit + it->second.GroupBitCount;
-        const uint32_t wordStart = groupStartBit / 32u;
-        const uint32_t wordEnd = (it->second.GroupBitCount > 0u) ? ((groupEndBit + 31u) / 32u) : (wordStart + 1u);
-        const uint32_t wordCount = (std::max)(wordEnd - wordStart, 1u);
+        return ReadbackPageTableRangeForTest(
+            it->second.PageTableBase,
+            it->second.PageTableCount,
+            it->second.GroupBitBase,
+            it->second.GroupBitCount,
+            outPageTable,
+            outGroupMaskWords);
+    }
 
-        const uint64_t ptBytes = static_cast<uint64_t>(pageCount) * sizeof(GPUPageTableEntry);
+    bool VirtualGeometryStreamer::ReadbackPageTableRangeForTest(uint32_t pageOffset,
+                                                                uint32_t pageCount,
+                                                                uint32_t groupBitOffset,
+                                                                uint32_t groupBitCount,
+                                                                std::vector<GPUPageTableEntry>& outPageTable,
+                                                                std::vector<uint32_t>& outGroupMaskWords) const {
+        outPageTable.clear();
+        outGroupMaskWords.clear();
+        if (!IsValid()) {
+            return false;
+        }
+        const uint32_t clampedPageOffset = (std::min)(pageOffset, m_Desc.MaxPageTableEntries);
+        const uint32_t clampedPageCount = (std::min)(pageCount, m_Desc.MaxPageTableEntries - clampedPageOffset);
+
+        const uint32_t maxGroupBits = m_GroupMaskWordCount * 32u;
+        const uint32_t clampedBitOffset = (std::min)(groupBitOffset, maxGroupBits);
+        const uint32_t clampedBitCount = (std::min)(groupBitCount, maxGroupBits - clampedBitOffset);
+        const uint32_t wordStart = clampedBitOffset / 32u;
+        const uint32_t groupEndBit = clampedBitOffset + clampedBitCount;
+        const uint32_t wordEnd = (clampedBitCount > 0u) ? ((groupEndBit + 31u) / 32u) : (wordStart + 1u);
+        const uint32_t clampedWordStart = (std::min)(wordStart, m_GroupMaskWordCount);
+        const uint32_t rawWordCount = (wordEnd > clampedWordStart) ? (wordEnd - clampedWordStart) : 0u;
+        const uint32_t wordCount = (std::min)(
+            (std::max)(rawWordCount, (m_GroupMaskWordCount > 0u) ? 1u : 0u),
+            m_GroupMaskWordCount - clampedWordStart);
+
+        const uint64_t ptBytes = static_cast<uint64_t>(clampedPageCount) * sizeof(GPUPageTableEntry);
         const uint64_t gmBytes = static_cast<uint64_t>(wordCount) * sizeof(uint32_t);
+        if (ptBytes == 0ull && gmBytes == 0ull) {
+            return true;
+        }
 
         RHI::RHIBuffer staging;
         RHI::RHIBufferDesc stDesc{};
@@ -1821,10 +2011,11 @@ namespace Kite {
         if (ptBytes > 0ull) {
             cmd.CopyBuffer(
                 *staging.GetNative(), 0ull,
-                *m_PageTableBuf.GetNative(), static_cast<uint64_t>(pageOffset) * sizeof(GPUPageTableEntry),
+                *const_cast<RHI::RHIBuffer&>(m_PageTableBuf).GetNative(),
+                static_cast<uint64_t>(clampedPageOffset) * sizeof(GPUPageTableEntry),
                 ptBytes);
             cmd.TransitionBuffer(
-                m_PageTableBuf.GetNative(),
+                const_cast<RHI::RHIBuffer&>(m_PageTableBuf).GetNative(),
                 RHI::RHIAccess::CopySource,
                 RHI::RHIAccess::ShaderResourceRead,
                 RHI::RHIPipelineStage::Copy,
@@ -1833,10 +2024,11 @@ namespace Kite {
         if (gmBytes > 0ull) {
             cmd.CopyBuffer(
                 *staging.GetNative(), ptBytes,
-                *m_GroupResidencyMaskBuf.GetNative(), static_cast<uint64_t>(wordStart) * sizeof(uint32_t),
+                *const_cast<RHI::RHIBuffer&>(m_GroupResidencyMaskBuf).GetNative(),
+                static_cast<uint64_t>(clampedWordStart) * sizeof(uint32_t),
                 gmBytes);
             cmd.TransitionBuffer(
-                m_GroupResidencyMaskBuf.GetNative(),
+                const_cast<RHI::RHIBuffer&>(m_GroupResidencyMaskBuf).GetNative(),
                 RHI::RHIAccess::CopySource,
                 RHI::RHIAccess::ShaderResourceRead,
                 RHI::RHIPipelineStage::Copy,
@@ -1857,7 +2049,7 @@ namespace Kite {
 
         if (void* ptr = staging.Map(0ull, ptBytes + gmBytes)) {
             const auto* raw = static_cast<const uint8_t*>(ptr);
-            outPageTable.resize(pageCount);
+            outPageTable.resize(clampedPageCount);
             if (ptBytes > 0ull) {
                 std::memcpy(outPageTable.data(), raw, static_cast<size_t>(ptBytes));
             }
@@ -1877,6 +2069,9 @@ namespace Kite {
                                                                      float errorThreshold,
                                                                      uint32_t frameIndex) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordEvaluateStreamingCut");
+        if (m_Initialized && !EnsureDeviceEpoch()) {
+            return false;
+        }
         const auto it = m_Assets.find(assetID);
         if (!IsValid() || !cmd.IsRecording() || it == m_Assets.end() ||
             nodes.empty() || nodes.size() > m_Desc.MaxCutEvaluationNodes) {

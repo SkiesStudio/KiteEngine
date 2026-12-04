@@ -36,6 +36,7 @@ namespace Kite {
         uint64_t TotalReclaims = 0ull;
         uint64_t PoolGeneration = 0ull;
         uint64_t DeviceEpoch = 0ull;
+        uint32_t DeviceResetCount = 0u;
     };
 
     /**
@@ -53,6 +54,7 @@ namespace Kite {
 
         KITE_API bool Init(const FixedSlotPagePoolDesc& desc = {});
         KITE_API void Shutdown();
+        KITE_API bool EnsureDeviceEpoch();
 
         bool IsValid() const { return m_Initialized && m_PoolBuffer.IsValid(); }
         uint64_t GetDeviceEpoch() const { return m_DeviceEpoch; }
@@ -114,6 +116,7 @@ namespace Kite {
         uint64_t m_TotalReclaims = 0ull;
         uint64_t m_PoolGeneration = 0ull;
         uint64_t m_DeviceEpoch = 0ull;
+        uint32_t m_DeviceResetCount = 0u;
         bool m_Initialized = false;
 
         std::vector<SlotState> m_SlotStates;
