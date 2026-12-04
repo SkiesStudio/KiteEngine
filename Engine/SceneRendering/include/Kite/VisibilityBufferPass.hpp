@@ -6,6 +6,7 @@
 #include <Kite/RenderGraph.hpp>
 #include <Kite/VisBufferBinningData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
+#include <Kite/WindRenderTypes.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -73,6 +74,7 @@ namespace Kite {
         nri::Descriptor* ReflectionProbeCBV = nullptr;
         nri::Descriptor* FroxelFogCBV = nullptr;
         nri::Descriptor* DDGICBV = nullptr;
+        nri::Descriptor* WindCBV = nullptr;
 
         // space2 shared environment/shadow SRVs (optional)
         nri::Descriptor* IrradianceSRV = nullptr;
@@ -161,6 +163,7 @@ namespace Kite {
         const RHI::RHITexture& GetFallbackFloatUAVTexture() const { return m_FallbackFloatUAV; }
 
         KITE_API bool BeginFrame();
+        KITE_API bool SetWindEnvironment(const RenderWindEnvironment& wind);
 
         KITE_API bool PrepareDrawData(const glm::mat4& viewProjection,
                                       const glm::vec3& cameraPos,
@@ -485,6 +488,7 @@ namespace Kite {
             RHI::RHIBuffer DrawRecordsBuffer;
             RHI::RHIBuffer MeshClustersBuffer;
             RHI::RHIBuffer RasterCameraCB;
+            RHI::RHIBuffer WindCB;
             RHI::RHIBuffer ResolveCB;
             RHI::RHIBuffer DeferredLightCB;
             RHI::RHIBuffer WaveTelemetryBuffer;

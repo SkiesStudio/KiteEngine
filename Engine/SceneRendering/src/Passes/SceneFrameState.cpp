@@ -177,6 +177,7 @@ namespace Kite::Passes {
             : ForwardPass->GetForwardOcclusionDescriptorSet();
         if (!occlusionSet || !graph.DeclareRead(passName, occlusionSet)) return false;
         for (auto* cbv : {ForwardPass->GetSceneConstantBuffer().GetCBV(),
+                          ForwardPass->GetWindConstantBuffer().GetCBV(),
                           ForwardPass->GetLightBuffer().GetCBV(),
                           ShadowsPass->GetCascadedShadows().GetConstantsCBV(),
                           ShadowsPass->GetLocalShadows().GetConstantsCBV(),

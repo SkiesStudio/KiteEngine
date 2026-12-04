@@ -45,6 +45,8 @@ ByteAddressBuffer                           g_MaterialGraphParamHeap : register(
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 
+#include "WindCommon.hlsli"
+
 // @KITE_GRAPH_DECLARATIONS@
 // @KITE_GRAPH_WPO_FUNCTION@
 

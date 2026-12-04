@@ -1831,6 +1831,7 @@ namespace Kite::Passes {
         }
 
         if (!graph.DeclareRead(targetPassName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+            !graph.DeclareRead(targetPassName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
             !graph.DeclareRead(targetPassName, fogCBV) ||
@@ -1983,6 +1984,7 @@ namespace Kite::Passes {
         }
         if (!forVelocity) {
             if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+                !graph.DeclareRead(passName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
                 !graph.DeclareRead(passName, m_DisabledFogCBV.GetCBV()) ||
@@ -2342,6 +2344,7 @@ namespace Kite::Passes {
             ? fs.TransparentFogCBV : m_DisabledFogCBV.GetCBV();
 
         if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
+            !graph.DeclareRead(passName, fs.ForwardPass->GetWindConstantBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fs.ForwardPass->GetLightBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV()) ||
             !graph.DeclareRead(passName, fogCBV) ||

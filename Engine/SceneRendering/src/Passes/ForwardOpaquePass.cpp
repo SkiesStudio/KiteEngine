@@ -175,8 +175,8 @@ namespace Kite::Passes {
             return false;
         }
         {
-            const RenderWindEnvironment zeroWind{};
-            if (!slot.WindConstantBuffer.UpdateData(&zeroWind, sizeof(zeroWind))) {
+            std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+            if (!slot.WindConstantBuffer.UpdateData(paddedWind.data(), paddedWind.size())) {
                 return false;
             }
         }
@@ -550,6 +550,7 @@ namespace Kite::Passes {
             slot.IndirectMaterialCapacity = 0u;
             slot.LightBuffer.Shutdown();
             slot.SceneConstantBuffer.Shutdown();
+            slot.WindConstantBuffer.Shutdown();
             slot.DescriptorPool.Shutdown();
         }
         m_Slots.clear();
@@ -1211,9 +1212,13 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("scene uniform update failed");
         }
 
-        if (!m_Owner->GetWindConstantBuffer().IsValid() ||
-            !m_Owner->GetWindConstantBuffer().UpdateData(&world.Wind, sizeof(RenderWindEnvironment))) {
-            return RenderPassResult::Failed("wind uniform update failed");
+        {
+            std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+            std::memcpy(paddedWind.data(), &world.Wind, sizeof(RenderWindEnvironment));
+            if (!m_Owner->GetWindConstantBuffer().IsValid() ||
+                !m_Owner->GetWindConstantBuffer().UpdateData(paddedWind.data(), paddedWind.size())) {
+                return RenderPassResult::Failed("wind uniform update failed");
+            }
         }
 
         return resolvedReflection.State == ReflectionState::Fallback
