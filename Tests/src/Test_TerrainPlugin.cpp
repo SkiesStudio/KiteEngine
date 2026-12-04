@@ -1,14 +1,18 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
+#include <Kite/AssetLinter.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/CookManifest.hpp>
 #include <Kite/EngineSubsystem.hpp>
 #include <Kite/EngineSubsystems.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/NavigationCooker.hpp>
 #include <Kite/NavigationComponents.hpp>
 #include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/NavigationGeometryAdapter.hpp>
 #include <Kite/Package.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PhysicsEngine.hpp>
@@ -16,12 +20,19 @@
 #include <Kite/PluginRuntime.hpp>
 #include <Kite/PluginSDK.hpp>
 #include <Kite/PluginServices.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/ProjectSerializer.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <Kite/SceneTransactionHistory.hpp>
 #include <Kite/ScriptableEntity.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/SplineCooker.hpp>
 #include <Kite/TerrainAsset.hpp>
+#include <Kite/TerrainCooker.hpp>
 #include <Kite/Contracts/WorldPluginContracts.hpp>
 
 #include <KiteTerrain/NativeTerrain.hpp>
@@ -1132,6 +1143,407 @@ bool Test_SplineToTerrainCarving(Kite::PluginServiceSession& session,
     return ok;
 }
 
+bool Test_HeadlessCookerLinterAndStrictVfs(Kite::PluginServiceSession& session,
+                                           Kite::PluginRuntime::RegistrationRegistry& registry,
+                                           const std::filesystem::path& tempDir) {
+    bool ok = true;
+
+    const bool initPhysHere = !Kite::PhysicsEngine::IsInitialized();
+    if (initPhysHere) Kite::PhysicsEngine::Init();
+    struct PhysInitGuard {
+        bool Owned = false;
+        ~PhysInitGuard() { if (Owned && Kite::PhysicsEngine::IsInitialized()) Kite::PhysicsEngine::Shutdown(); }
+    } physGuard{initPhysHere};
+
+    Kite::PluginRuntime::NativePlugin consumerPlugin;
+    ok &= Check(LoadMockConsumer(session, registry, consumerPlugin), "Load MockConsumer for D2.1b test");
+    if (!ok) return false;
+
+    const auto* assetIO = MockConsumerPlugin::s_AssetIO;
+    const std::uint64_t consumerOwner = MockConsumerPlugin::s_Owner;
+
+    const std::filesystem::path projRoot = tempDir / "m33_d2_cook_proj";
+    const std::filesystem::path assetsRoot = projRoot / "Assets";
+    const std::filesystem::path exportRoot = tempDir / "m33_d2_export";
+    const std::filesystem::path emptyLooseDir = tempDir / "m33_d2_empty_loose";
+    std::error_code ec;
+    std::filesystem::create_directories(assetsRoot / "Scenes", ec);
+    std::filesystem::create_directories(assetsRoot / "terrain", ec);
+    std::filesystem::create_directories(assetsRoot / "textures", ec);
+    std::filesystem::create_directories(assetsRoot / "Nav", ec);
+    std::filesystem::create_directories(assetsRoot / "materials", ec);
+    std::filesystem::create_directories(exportRoot, ec);
+    std::filesystem::create_directories(emptyLooseDir, ec);
+
+    const std::filesystem::path prevAssetDir = Kite::FileSystem::GetAssetDirectory();
+    Kite::FileSystem::SetAssetDirectory(assetsRoot);
+
+    auto writePng = [&](const char* relPath, std::uint32_t w, std::uint32_t h) -> bool {
+        std::vector<std::uint16_t> px(static_cast<std::size_t>(w) * h * 4u, 32768u);
+        struct Cap {
+            const Kite::SDK::AssetIOService* IO = nullptr;
+            std::uint64_t Owner = 0u;
+            const char* Path = nullptr;
+            bool Ok = false;
+        } cap{assetIO, consumerOwner, relPath, false};
+        return assetIO && assetIO->EncodePng16 &&
+               assetIO->EncodePng16(
+                   assetIO->User, consumerOwner, w, h, 4u, px.data(),
+                   [](void* u, const void* bytes, std::uint64_t sz) -> bool {
+                       auto* c = static_cast<Cap*>(u);
+                       c->Ok = (c->IO->WriteProjectBinary(c->IO->User, c->Owner, c->Path, bytes, sz) ==
+                                Kite::SDK::AssetIOStatus::Ok);
+                       return c->Ok;
+                   },
+                   &cap) == Kite::SDK::AssetIOStatus::Ok &&
+               cap.Ok;
+    };
+
+    ok &= Check(writePng("textures/grass.png", 16u, 16u) &&
+                    writePng("textures/rock.png", 16u, 16u) &&
+                    writePng("textures/bad_dim.png", 8u, 8u),
+                "Create 16x16 & 8x8 PNG textures for D2.1b cooker/linter tests");
+
+    {
+        const std::string matSrc =
+            "Asset \"Material\" v1 {\n"
+            "  name: \"TerrainCookMat\"\n"
+            "  albedo: [0.6, 0.6, 0.6]\n"
+            "  roughness: 0.85\n"
+            "}\n";
+        ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(
+                        assetsRoot / "materials" / "TerrainCookMat.kitemat", matSrc.data(), matSrc.size()),
+                    "Write valid .kitemat file for T002 check");
+    }
+
+    KiteTerrain::NativeTerrain ktdcTerr{};
+    ktdcTerr.Width = 65u;
+    ktdcTerr.Depth = 65u;
+    ktdcTerr.ChunkSize = 33u;
+    ktdcTerr.SplatResolutionPerChunk = 16u;
+    ktdcTerr.Spacing = 2.0f;
+    ktdcTerr.Elevation = 3.0f;
+    ktdcTerr.MinHeight = -10.0f;
+    ktdcTerr.MaxHeight = 60.0f;
+    ktdcTerr.MaterialPath = "materials/TerrainCookMat.kitemat";
+    ktdcTerr.Layers = {
+        KiteTerrain::TerrainLayerInfo{"Grass", "textures/grass.png", {}, {}, "Grass"},
+        KiteTerrain::TerrainLayerInfo{"Rock",  "textures/rock.png",  {}, {}, "Rock"}
+    };
+    ktdcTerr.EnsureRuntimeStorage(true);
+    for (std::uint32_t z = 0u; z < ktdcTerr.Depth; ++z) {
+        for (std::uint32_t x = 0u; x < ktdcTerr.Width; ++x) {
+            ktdcTerr.Heights[static_cast<std::size_t>(z) * ktdcTerr.Width + x] =
+                4.0f + 0.02f * static_cast<float>(x);
+        }
+    }
+    ktdcTerr.HoleQuads[5u * (ktdcTerr.Width - 1u) + 5u] = 1u;
+    ok &= Check(KiteTerrain::TerrainContainer::SaveToVfsProject(
+                    "terrain/world.kiteterrain", ktdcTerr, assetIO, consumerOwner),
+                "Save Assets/terrain/world.kiteterrain");
+    ktdcTerr.DataPath = "terrain/world.kiteterrain";
+
+    // 1. Headless TerrainCooker & SplineCooker unit verification (zero Scene/Terrain/Spline DLLs)
+    {
+        const auto rawBytes = Kite::FileSystem::ReadBinaryFile(assetsRoot / "terrain" / "world.kiteterrain");
+        Kite::ParsedTerrainKtdc parsed{};
+        std::string parseErr;
+        ok &= Check(Kite::TerrainCooker::ParseKtdcTerrain(rawBytes, parsed, &parseErr) &&
+                        parsed.Width == 65u && parsed.HoleQuads[5u * 64u + 5u] == 1u,
+                    "Headless TerrainCooker::ParseKtdcTerrain must decode KTDC TERR heights & holes");
+
+        std::vector<glm::vec3> verts;
+        std::vector<std::uint32_t> indices;
+        std::vector<std::uint32_t> tags;
+        Kite::TerrainCooker::BuildWalkableTriangles(parsed, verts, indices, &tags, true);
+        const std::uint32_t expectedTriCount = (64u * 64u - 1u) * 2u;
+        ok &= Check(indices.size() / 3u == expectedTriCount && tags.size() == expectedTriCount,
+                    "Headless BuildWalkableTriangles must omit punched hole quad and emit surface tags");
+
+        const Kite::SHA256Digest physKey = Kite::TerrainCooker::ComputeTerrainPhysicsProductKey(
+            12345ull, "terrain/world.kiteterrain", Kite::SHA256Hasher::Compute(rawBytes), Kite::SHA256Digest{});
+        Kite::TerrainPhysicsCookResult cookPhysRes{};
+        ok &= Check(Kite::TerrainCooker::CookTerrainPhysicsBinary(parsed, physKey, cookPhysRes) &&
+                        cookPhysRes.Success && !cookPhysRes.CookedBytes.empty() &&
+                        cookPhysRes.TriangleCount == expectedTriCount,
+                    "Headless TerrainCooker::CookTerrainPhysicsBinary must emit valid KTDC PHYS blob");
+    }
+
+    // Save project config
+    const std::filesystem::path projPath = projRoot / "M33CookTest.kiteproj";
+    {
+        auto proj = std::make_shared<Kite::Project>();
+        auto& cfg = proj->GetConfig();
+        cfg.Name = "M33CookTest";
+        cfg.AssetDirectory = "Assets";
+        cfg.StartScene = "Scenes/Main.kitescene";
+        cfg.DefaultCookProfile = "Shipping";
+        Kite::ProjectCookProfileConfig ship{};
+        ship.Name = "Shipping";
+        cfg.CookProfiles = {Kite::ProjectCookProfileConfig{"Development"}, ship};
+        ok &= Check(Kite::ProjectSerializer(proj).Serialize(projPath),
+                    "Serialize test M33CookTest.kiteproj");
+    }
+
+    const std::string validSplinePayload =
+        "spline-native-v2 6.0 1.0 0 0 1 0 0.05 4.0 - 1 1 - 0.0 0 2 0 "
+        "8.0 7.5 32.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0 "
+        "56.0 7.5 32.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0";
+
+    const std::filesystem::path scenePath = assetsRoot / "Scenes" / "Main.kitescene";
+    auto writeSceneWithPayloads = [&](const std::string& terrainPayload,
+                                      const std::string& splinePayload,
+                                      const std::string& bakedNavPath) -> bool {
+        Kite::Scene s;
+        Kite::Entity nv = s.CreateEntity("NavVol");
+        nv.AddComponent<Kite::TransformComponent>(glm::vec3{64.0f, 10.0f, 64.0f});
+        auto& vol = nv.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = glm::vec3{80.0f, 50.0f, 80.0f};
+        vol.BakedAssetPath = bakedNavPath;
+
+        if (!terrainPayload.empty()) {
+            Kite::Entity te = s.CreateEntity("Terrain");
+            te.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+            s.StorePassiveSection(te, MakePluginSectionName("kite.terrain/Terrain"),
+                                  MakePluginSectionLines(2u, true, false, terrainPayload));
+        }
+        if (!splinePayload.empty()) {
+            Kite::Entity se = s.CreateEntity("RoadSpline");
+            se.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+            s.StorePassiveSection(se, MakePluginSectionName("kite.spline/Spline"),
+                                  MakePluginSectionLines(2u, true, false, splinePayload));
+        }
+        return Kite::SceneSerializer(&s).Serialize(scenePath);
+    };
+
+    const std::string validTerrainPayload = ktdcTerr.Write();
+    ok &= Check(writeSceneWithPayloads(validTerrainPayload, validSplinePayload, "Nav/Main.kitenav"),
+                "Write clean Main.kitescene with terrain-native-v2 & spline-native-v2");
+
+    // 2. Headless NavigationGeometryAdapter check (v2 + Road + legacy v1 N001 parity)
+    {
+        Kite::ExtractedSceneNavigation extNav{};
+        ok &= Check(Kite::NavigationGeometryAdapter::ExtractFromSceneFile(scenePath, extNav) &&
+                        extNav.HasTerrainPluginComponents &&
+                        extNav.Volumes.size() == 1u &&
+                        extNav.Volumes[0].Geometry.HasExternalProviders &&
+                        extNav.Volumes[0].Geometry.GetTriangleCount() > 0u,
+                    "Headless NavigationGeometryAdapter must extract v2 KTDC Terrain & Spline road triangles");
+
+        bool hasRoadArea = false;
+        for (std::uint8_t area : extNav.Volumes[0].Geometry.TriangleAreas) {
+            if (area == static_cast<std::uint8_t>(Kite::Navigation::NavAreaId::Road)) {
+                hasRoadArea = true;
+                break;
+            }
+        }
+        ok &= Check(hasRoadArea, "Headless NavigationGeometryAdapter must tag spline-native-v2 triangles as NavAreaId::Road");
+
+        // Bake valid .kitenav so Shipping N001 passes cleanly during AssetLinter checks
+        const auto navCooked = Kite::NavigationCooker::CookVolumeToKTDC(extNav.Volumes[0]);
+        ok &= Check(navCooked.Succeeded &&
+                        Kite::FileSystem::WriteBinaryFileAtomically(
+                            assetsRoot / "Nav" / "Main.kitenav", navCooked.CookedBytes.data(), navCooked.CookedBytes.size()),
+                    "Bake valid Nav/Main.kitenav for clean AssetLinter baseline");
+
+        // Legacy terrain-native-v1 must preserve HasTerrainPluginComponents=true and HasExternalProviders=false for M31 N001
+        const std::string legacyV1Payload =
+            "terrain-native-v1 5 5 2.0 0.0 0.85 0.05 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+        Kite::Scene v1Scene;
+        auto v1Nv = v1Scene.CreateEntity("V1NavVol");
+        v1Nv.AddComponent<Kite::TransformComponent>();
+        v1Nv.AddComponent<Kite::NavMeshVolumeComponent>().HalfExtents = glm::vec3{32.0f};
+        auto v1Te = v1Scene.CreateEntity("V1Terrain");
+        v1Te.AddComponent<Kite::TransformComponent>();
+        v1Scene.StorePassiveSection(v1Te, MakePluginSectionName("kite.terrain/Terrain"),
+                                    MakePluginSectionLines(2u, true, false, legacyV1Payload));
+        const std::filesystem::path v1ScenePath = assetsRoot / "Scenes" / "LegacyV1.kitescene";
+        ok &= Check(Kite::SceneSerializer(&v1Scene).Serialize(v1ScenePath), "Serialize LegacyV1 scene");
+        Kite::ExtractedSceneNavigation extV1{};
+        ok &= Check(Kite::NavigationGeometryAdapter::ExtractFromSceneFile(v1ScenePath, extV1) &&
+                        extV1.HasTerrainPluginComponents &&
+                        extV1.Volumes.size() == 1u &&
+                        !extV1.Volumes[0].Geometry.HasExternalProviders,
+                    "Legacy terrain-native-v1 must preserve M31 N001 parity (HasExternalProviders == false)");
+        std::filesystem::remove(v1ScenePath, ec);
+    }
+
+    // 3. AssetLinter T001-T004 verification
+    {
+        auto hasCode = [](const Kite::AssetLintReport& rep, std::string_view code) {
+            for (const auto& d : rep.Diagnostics) {
+                if (d.Code == code) return true;
+            }
+            return false;
+        };
+
+        Kite::AssetLintOptions shipOpts{};
+        shipOpts.ProfileName = "Shipping";
+        shipOpts.ValidateTextures = false;
+        shipOpts.ValidateNaniteGeometry = false;
+        shipOpts.GraphOptions.ValidateScriptSymbols = false;
+
+        // Clean baseline: zero T001-T004
+        const auto cleanRep = Kite::AssetLinter::LintProject(projPath, shipOpts);
+        ok &= Check(!hasCode(cleanRep, "T001") && !hasCode(cleanRep, "T002") &&
+                        !hasCode(cleanRep, "T003") && !hasCode(cleanRep, "T004"),
+                    "Clean terrain + spline project must emit zero T001-T004 diagnostics");
+
+        // T001: missing .kiteterrain
+        {
+            auto badT = ktdcTerr;
+            badT.DataPath = "terrain/nonexistent.kiteterrain";
+            ok &= Check(writeSceneWithPayloads(badT.Write(), validSplinePayload, "Nav/Main.kitenav"),
+                        "Write T001 test scene");
+            const auto rep = Kite::AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(hasCode(rep, "T001"), "Missing .kiteterrain must emit AssetLinter T001 Error");
+        }
+
+        // T002: mismatched layer Texture2DArray dimensions (16x16 vs 8x8)
+        {
+            auto badLayer = ktdcTerr;
+            badLayer.DataPath.clear();
+            badLayer.Layers[1].AlbedoPath = "textures/bad_dim.png";
+            ok &= Check(writeSceneWithPayloads(badLayer.Write(), validSplinePayload, "Nav/Main.kitenav"),
+                        "Write T002 test scene");
+            const auto rep = Kite::AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(hasCode(rep, "T002"), "Mismatched Texture2DArray layer dimensions must emit AssetLinter T002 Error");
+        }
+
+        // T003: self-intersecting bowtie X-shaped spline
+        {
+            const std::string selfIntersectingSpline =
+                "spline-native-v2 6.0 1.0 0 0 1 0 0.05 4.0 - 1 1 - 0.0 0 4 0 "
+                "0.0 0.0 0.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0 "
+                "10.0 0.0 10.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0 "
+                "10.0 0.0 0.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0 "
+                "0.0 0.0 10.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 0.0 0 0";
+            ok &= Check(writeSceneWithPayloads(validTerrainPayload, selfIntersectingSpline, "Nav/Main.kitenav"),
+                        "Write T003 test scene");
+            const auto rep = Kite::AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(hasCode(rep, "T003"), "Self-intersecting spline must emit AssetLinter T003 Warning");
+        }
+
+        // T004: stale sidecar KTDC PHYS
+        {
+            ok &= Check(writeSceneWithPayloads(validTerrainPayload, validSplinePayload, "Nav/Main.kitenav"),
+                        "Restore clean scene for T004 check");
+            const std::filesystem::path stalePhysPath = assetsRoot / "terrain" / "world.kitephys";
+            std::vector<std::uint8_t> staleBytes;
+            Kite::SectionedBinaryWriter::SectionInput sec;
+            std::memcpy(sec.FourCC, "META", 4u);
+            sec.Data = {1, 2, 3, 4};
+            Kite::SectionedBinaryWriter::Serialize("PHYS", Kite::SHA256Digest{}, {sec}, staleBytes);
+            ok &= Check(Kite::FileSystem::WriteBinaryFileAtomically(stalePhysPath, staleBytes.data(), staleBytes.size()),
+                        "Write stale sidecar world.kitephys");
+            const auto rep = Kite::AssetLinter::LintProject(projPath, shipOpts);
+            ok &= Check(hasCode(rep, "T004"), "Stale sidecar KTDC PHYS must emit AssetLinter T004 Warning");
+            std::filesystem::remove(stalePhysPath, ec);
+        }
+    }
+
+    // 4. End-to-end ProjectCooker -> KTPK v2 store-only TERR + Strict VFS TerrainRuntime load via AssetIOServiceId = 11
+    {
+        Kite::CookSettings cookCfg{};
+        cookCfg.ProjectPath = projPath;
+        cookCfg.AssetDirectory = assetsRoot;
+        cookCfg.OutputDirectory = exportRoot;
+        cookCfg.PackageName = "Data.kitepak";
+        cookCfg.CookTextures = true;
+        cookCfg.CookPhysicsShapes = true;
+        cookCfg.CookNavMeshes = true;
+        cookCfg.PrewarmShaders = false;
+        cookCfg.IncludeShaders = false;
+        cookCfg.CopyExecutables = false;
+        cookCfg.VerifyStagedPackageIntegrity = true;
+        cookCfg.VerifyStagedRuntimeContent = false;
+        cookCfg.Profile = Kite::CookProfile::Shipping;
+        cookCfg.ValidatePluginDocument = [](const std::filesystem::path&, std::string&) { return true; };
+
+        const Kite::CookResult cookRes = Kite::ProjectCooker::CookProject(cookCfg);
+        if (!cookRes.Success) {
+            std::cerr << "[INFO] ProjectCooker error: " << cookRes.ErrorMessage << "\n";
+        }
+        ok &= Check(cookRes.Success && std::filesystem::is_regular_file(cookRes.PackagePath, ec),
+                    "ProjectCooker::CookProject with KTDC Terrain + Spline must succeed");
+
+        // Verify store-only KTPK v2 entry + pre-cooked derived/phys/* + derived/cook_manifest.txt
+        {
+            Kite::Package pkg;
+            std::string pkgErr;
+            ok &= Check(pkg.Open(cookRes.PackagePath, &pkgErr), "Open cooked Data.kitepak");
+            const Kite::PackageEntry* terrEntry = pkg.GetEntry("terrain/world.kiteterrain");
+            ok &= Check(terrEntry != nullptr &&
+                            terrEntry->Compression == static_cast<std::uint32_t>(Kite::PackageCompressionCodec::None),
+                        "Cooked terrain/world.kiteterrain in KTPK v2 must be store-only (Compression == None)");
+
+            bool hasTerrainPhys = false, hasSplinePhys = false;
+            for (const auto& p : pkg.GetSortedPaths()) {
+                if (p.rfind("derived/phys/terrain_", 0) == 0) hasTerrainPhys = true;
+                if (p.rfind("derived/phys/spline_", 0) == 0) hasSplinePhys = true;
+            }
+            ok &= Check(hasTerrainPhys && hasSplinePhys,
+                        "Cooked Data.kitepak must contain pre-cooked terrain_*.kitephys and spline_*.kitephys");
+            pkg.Close();
+        }
+
+        // Strict VFS mount with EMPTY loose asset directory to prove zero loose-file fallback
+        Kite::FileSystem::SetAssetDirectory(emptyLooseDir);
+        ok &= Check(Kite::FileSystem::MountPackage(cookRes.PackagePath), "Mount cooked Data.kitepak in Strict VFS");
+        Kite::FileSystem::SetStrictPackageMode(true);
+
+        LoadedTestDll runtimeDll;
+        ok &= Check(runtimeDll.Load<0>(
+                        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH,
+                        "kite.terrain",
+                        "TerrainRuntime",
+                        KiteRuntimeHost_SdkFingerprint(),
+                        session,
+                        registry),
+                    "Load KiteTestTerrainRuntimeDll under Strict VFS");
+
+        {
+            Kite::Scene strictScene;
+            Kite::Entity te = strictScene.CreateEntity("StrictTerrain");
+            te.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+
+            // Thin component metadata referencing only packed DataPath
+            KiteTerrain::NativeTerrain thinMeta{};
+            thinMeta.Width = 65u;
+            thinMeta.Depth = 65u;
+            thinMeta.ChunkSize = 33u;
+            thinMeta.SplatResolutionPerChunk = 16u;
+            thinMeta.Spacing = 2.0f;
+            thinMeta.Elevation = 3.0f;
+            thinMeta.DataPath = "terrain/world.kiteterrain";
+            thinMeta.EnsureRuntimeStorage(true);
+
+            ok &= Check(strictScene.DeserializeExtension(
+                            te, MakePluginSectionName("kite.terrain/Terrain"),
+                            MakePluginSectionLines(2u, true, false, thinMeta.Write())),
+                        "Deserialize strict-VFS terrain entity");
+
+            TerrainProbeScript probe;
+            probe.SetEntity(te);
+            const auto sample = probe.SampleTerrainSurface(20.0f, 10.0f);
+            const float expectedY = 3.0f + 4.0f + 0.02f * 10.0f;
+            ok &= Check(sample.Valid && !sample.IsHole && std::abs(sample.Height - expectedY) < 0.05f,
+                        "Strict-VFS TerrainRuntime loaded via AssetIOServiceId=11 must match exact packed heights");
+
+            runtimeDll.Plugin.Stop();
+            strictScene.Clear();
+        }
+
+        runtimeDll.Unload();
+        Kite::FileSystem::SetStrictPackageMode(false);
+        Kite::FileSystem::UnmountPackage();
+    }
+
+    Kite::FileSystem::SetAssetDirectory(prevAssetDir);
+    consumerPlugin.Stop();
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -1161,6 +1573,7 @@ int main() {
     ok &= Test_IndependentManifestAndSerialization(tempDir);
     ok &= Test_FullTerrainDllLifecycle(session, registry, tempDir);
     ok &= Test_SplineToTerrainCarving(session, registry, tempDir);
+    ok &= Test_HeadlessCookerLinterAndStrictVfs(session, registry, tempDir);
 
     std::filesystem::remove_all(tempDir, ec);
     session.Stop();

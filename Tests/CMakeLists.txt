@@ -641,6 +641,7 @@ if(KITE_BUILD_EDITOR)
     )
     target_link_libraries(KiteTerrainPluginTests PRIVATE
         Kite::Engine
+        Kite::Cooker
         Kite::PluginServices
         Kite::RuntimeHost
         Kite::EditorHost
