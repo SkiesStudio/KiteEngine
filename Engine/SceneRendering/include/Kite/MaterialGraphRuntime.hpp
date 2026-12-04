@@ -3,6 +3,7 @@
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/MaterialGraphResources.hpp>
 #include <Kite/ShaderSurface.hpp>
+#include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <deque>
 #include <map>
@@ -26,8 +27,9 @@ namespace Kite {
     };
 
     struct MaterialGraphNativeTexture {
-        std::string Symbol, Key;
+        std::string Symbol, Key, SlotName;
         ShaderAddress Address;
+        bool IsTextureArray = false;
         std::shared_ptr<const RHI::RHITexture> Texture;
     };
     struct MaterialGraphNativeSampler {
@@ -78,7 +80,8 @@ namespace Kite {
             const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {});
         static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
             const ResolvedSurface& baseSurface,
-            const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {});
+            const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {},
+            std::span<const RenderProceduralTextureOverride> textureOverrides = {});
         // Populate the texture/sampler ranges of fresh caller-owned descriptor sets.
         // Caller packs/binds cbuffers and retains the generation while recording.
         static bool WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,

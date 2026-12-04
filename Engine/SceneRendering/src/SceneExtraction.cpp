@@ -29,7 +29,13 @@
 #include <Kite/SceneAnimationSystem.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/ResolvedSurface.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/Log.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/SkeletalMesh.hpp>
@@ -758,6 +764,227 @@ namespace Kite {
                 ApplyLoadedMaterialToSkinSnapshot(*loaded, out);
             }
             return out;
+        }
+
+        uint32_t GetProceduralPluginGeometryDomainId() {
+            static const uint32_t s_DomainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                "ProceduralPluginGeometry", MemoryDomainKind::PhysicalBacking);
+            return s_DomainId;
+        }
+
+        struct ProceduralMeshCacheKey {
+            uint64_t OwnerId = 0;
+            uint64_t ProxyId = 0;
+            uint32_t LODIndex = 0;
+            bool operator==(const ProceduralMeshCacheKey&) const = default;
+        };
+        struct ProceduralMeshCacheKeyHasher {
+            size_t operator()(const ProceduralMeshCacheKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.OwnerId);
+                h ^= std::hash<uint64_t>{}(k.ProxyId) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h ^= std::hash<uint32_t>{}(k.LODIndex) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct ProceduralTextureCacheKey {
+            uint64_t OwnerId = 0;
+            uint64_t TextureId = 0;
+            bool operator==(const ProceduralTextureCacheKey&) const = default;
+        };
+        struct ProceduralTextureCacheKeyHasher {
+            size_t operator()(const ProceduralTextureCacheKey& k) const noexcept {
+                size_t h = std::hash<uint64_t>{}(k.OwnerId);
+                h ^= std::hash<uint64_t>{}(k.TextureId) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                return h;
+            }
+        };
+        struct CachedProceduralMesh {
+            uint64_t ContentRevision = 0;
+            uint64_t ByteSize = 0;
+            uint64_t LastUsedTick = 0;
+            std::shared_ptr<RHI::RHIMesh> Mesh;
+            std::shared_ptr<const RHI::RHIMeshView> View;
+        };
+        struct CachedProceduralTexture {
+            uint64_t ContentRevision = 0;
+            uint64_t ByteSize = 0;
+            uint64_t LastUsedTick = 0;
+            std::shared_ptr<const RHI::RHITexture> Texture;
+        };
+        struct ProceduralGPUCacheState {
+            std::mutex Mutex;
+            uint64_t DeviceEpoch = 0;
+            uint64_t Tick = 0;
+            std::unordered_map<ProceduralMeshCacheKey, CachedProceduralMesh, ProceduralMeshCacheKeyHasher> Meshes;
+            std::unordered_map<ProceduralTextureCacheKey, CachedProceduralTexture, ProceduralTextureCacheKeyHasher> Textures;
+        };
+        ProceduralGPUCacheState& GetProceduralGPUCache() {
+            static ProceduralGPUCacheState s_Cache;
+            return s_Cache;
+        }
+
+        void CopyProceduralVerticesToRHI(const std::vector<ExtensionProceduralVertex>& src,
+                                         std::vector<RHI::RHIVertex3D>& dst) {
+            static_assert(sizeof(ExtensionProceduralVertex) == sizeof(RHI::RHIVertex3D) &&
+                          offsetof(ExtensionProceduralVertex, Position) == offsetof(RHI::RHIVertex3D, Position) &&
+                          offsetof(ExtensionProceduralVertex, Normal) == offsetof(RHI::RHIVertex3D, Normal) &&
+                          offsetof(ExtensionProceduralVertex, Tangent) == offsetof(RHI::RHIVertex3D, Tangent) &&
+                          offsetof(ExtensionProceduralVertex, TexCoord) == offsetof(RHI::RHIVertex3D, TexCoord) &&
+                          offsetof(ExtensionProceduralVertex, Color) == offsetof(RHI::RHIVertex3D, Color),
+                          "ExtensionProceduralVertex must match RHIVertex3D binary layout");
+            dst.resize(src.size());
+            if (!src.empty()) {
+                std::memcpy(dst.data(), src.data(), src.size() * sizeof(RHI::RHIVertex3D));
+            }
+        }
+
+        std::shared_ptr<const RHI::RHITexture> BuildProceduralRHITexture(const ExtensionProceduralTexture& desc,
+                                                                         uint64_t& outBytes) {
+            outBytes = 0;
+            auto fallback = [&]() -> std::shared_ptr<const RHI::RHITexture> {
+                return (desc.IsTextureArray || desc.ArrayLayers > 1u || desc.FromAssets)
+                    ? RHI::RHIMaterial::GetDefaultWhiteTexture2DArray()
+                    : RHI::RHIMaterial::GetDefaultWhiteTexture();
+            };
+
+            if (desc.FromAssets && !desc.AssetPaths.empty()) {
+                std::vector<ImageSourceData> slices;
+                slices.reserve(desc.AssetPaths.size());
+                ImageDecodeOptions opt{};
+                opt.FlipVertically = false;
+                opt.SRGB = desc.SRGB;
+                opt.GenerateMips = true;
+                opt.UsageHint = desc.SRGB ? ImageUsageHint::Color_sRGB : ImageUsageHint::Data_Linear;
+
+                uint32_t width = 0;
+                uint32_t height = 0;
+                uint32_t commonMips = std::numeric_limits<uint32_t>::max();
+                CookedPixelFormat fmt = CookedPixelFormat::RGBA8_UNORM;
+                for (size_t i = 0; i < desc.AssetPaths.size(); ++i) {
+                    ImageSourceData src = LoadImageSource(PathFromUtf8(desc.AssetPaths[i]), opt);
+                    if (!src.Image || src.Image->Mips.empty()) {
+                        Log::LogFormatted(true, LogLevel::Warn, "ProceduralTextureArray: failed loading slice '{}'; falling back to 1x1x1", desc.AssetPaths[i]);
+                        return fallback();
+                    }
+                    const auto& mip0 = src.Image->Mips[0];
+                    const CookedPixelFormat sliceFmt = src.Image->EffectiveFormat();
+                    if (mip0.Width == 0 || mip0.Height == 0) {
+                        return fallback();
+                    }
+                    if (i == 0) {
+                        width = mip0.Width;
+                        height = mip0.Height;
+                        fmt = sliceFmt;
+                    } else if (mip0.Width != width || mip0.Height != height || sliceFmt != fmt) {
+                        Log::LogFormatted(true, LogLevel::Warn, "ProceduralTextureArray: slice '{}' dimensions/format mismatch; falling back to 1x1x1", desc.AssetPaths[i]);
+                        return fallback();
+                    }
+                    commonMips = std::min(commonMips, static_cast<uint32_t>(src.Image->Mips.size()));
+                    slices.push_back(std::move(src));
+                }
+                if (commonMips == 0 || commonMips == std::numeric_limits<uint32_t>::max()) {
+                    return fallback();
+                }
+
+                const RHI::RHITextureFormat rhiFmt = ImageTextureCache::ToRHIFormat(fmt);
+                const uint32_t layers = static_cast<uint32_t>(slices.size());
+                RHI::RHITextureDesc texDesc = RHI::RHITextureDesc::Texture2DArray(
+                    width, height, layers, commonMips, rhiFmt, "ProceduralAssetTextureArray");
+                texDesc.IsTextureArray = true;
+                auto texture = std::make_shared<RHI::RHITexture>();
+                if (!texture->Init(texDesc)) {
+                    return fallback();
+                }
+
+                std::vector<nri::TextureSubresourceUploadDesc> subresources;
+                subresources.reserve(static_cast<size_t>(layers) * commonMips);
+                uint64_t totalBytes = 0;
+                for (uint32_t layer = 0; layer < layers; ++layer) {
+                    const auto& mips = slices[layer].Image->Mips;
+                    for (uint32_t mip = 0; mip < commonMips; ++mip) {
+                        const auto& mipData = mips[mip];
+                        const uint32_t rowPitch = ComputeRowPitchBytes(fmt, mipData.Width);
+                        const uint64_t sliceBytes = ComputeSliceSizeBytes(fmt, mipData.Width, mipData.Height);
+                        if (rowPitch == 0u || sliceBytes == 0ull || mipData.Pixels.size() < sliceBytes ||
+                            sliceBytes > std::numeric_limits<uint32_t>::max()) {
+                            return fallback();
+                        }
+                        nri::TextureSubresourceUploadDesc sub{};
+                        sub.slices = mipData.Pixels.data();
+                        sub.sliceNum = 1u;
+                        sub.rowPitch = rowPitch;
+                        sub.slicePitch = static_cast<uint32_t>(sliceBytes);
+                        subresources.push_back(sub);
+                        totalBytes += sliceBytes;
+                    }
+                }
+                nri::TextureUploadDesc upload{};
+                upload.texture = texture->GetNative();
+                upload.subresources = subresources.data();
+                upload.planes = nri::PlaneBits::COLOR;
+                upload.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::ALL };
+                if (RHI::RHIDevice::Get().UploadData(&upload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                    return fallback();
+                }
+                outBytes = totalBytes;
+                return texture;
+            }
+
+            if (desc.Width == 0u || desc.Height == 0u || !desc.Pixels) {
+                return fallback();
+            }
+            const uint32_t layers = std::max(1u, desc.ArrayLayers);
+            RHI::RHITextureFormat rhiFmt = RHI::RHITextureFormat::RGBA8_UNORM;
+            switch (desc.Format) {
+                case ExtensionProceduralTextureFormat::RGBA8_UNORM:
+                    rhiFmt = desc.SRGB ? RHI::RHITextureFormat::RGBA8_SRGB : RHI::RHITextureFormat::RGBA8_UNORM;
+                    break;
+                case ExtensionProceduralTextureFormat::R8_UNORM:   rhiFmt = RHI::RHITextureFormat::R8_UNORM; break;
+                case ExtensionProceduralTextureFormat::R16_UNORM:  rhiFmt = RHI::RHITextureFormat::R16_UNORM; break;
+                case ExtensionProceduralTextureFormat::RG16_FLOAT: rhiFmt = RHI::RHITextureFormat::RG16_FLOAT; break;
+                case ExtensionProceduralTextureFormat::R32_FLOAT:  rhiFmt = RHI::RHITextureFormat::R32_FLOAT; break;
+            }
+            const uint32_t rowPitch = RHI::ComputeTextureRowPitchBytes(rhiFmt, desc.Width);
+            const uint64_t sliceBytes = RHI::ComputeTextureSliceSizeBytes(rhiFmt, desc.Width, desc.Height);
+            if (rowPitch == 0u || sliceBytes == 0ull || sliceBytes > std::numeric_limits<uint32_t>::max() ||
+                desc.Pixels->size() < sliceBytes * layers) {
+                return fallback();
+            }
+            const bool isArray = desc.IsTextureArray || layers > 1u;
+            RHI::RHITextureDesc texDesc{};
+            if (isArray) {
+                texDesc = RHI::RHITextureDesc::Texture2DArray(desc.Width, desc.Height, layers, 1u, rhiFmt, "ProceduralTextureArray");
+            } else {
+                texDesc.Width = desc.Width;
+                texDesc.Height = desc.Height;
+                texDesc.MipLevels = 1u;
+                texDesc.ArrayLayers = 1u;
+                texDesc.Format = rhiFmt;
+                texDesc.Usage = RHI::RHITextureUsage::ShaderResource;
+                texDesc.DebugName = "ProceduralTexture2D";
+            }
+            texDesc.IsTextureArray = isArray;
+            auto texture = std::make_shared<RHI::RHITexture>();
+            if (!texture->Init(texDesc)) {
+                return fallback();
+            }
+            std::vector<nri::TextureSubresourceUploadDesc> subresources(layers);
+            for (uint32_t layer = 0; layer < layers; ++layer) {
+                subresources[layer].slices = desc.Pixels->data() + layer * sliceBytes;
+                subresources[layer].sliceNum = 1u;
+                subresources[layer].rowPitch = rowPitch;
+                subresources[layer].slicePitch = static_cast<uint32_t>(sliceBytes);
+            }
+            nri::TextureUploadDesc upload{};
+            upload.texture = texture->GetNative();
+            upload.subresources = subresources.data();
+            upload.planes = nri::PlaneBits::COLOR;
+            upload.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::ALL };
+            if (RHI::RHIDevice::Get().UploadData(&upload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                return fallback();
+            }
+            outBytes = sliceBytes * layers;
+            return texture;
         }
     } // namespace
 
@@ -1494,6 +1721,222 @@ namespace Kite {
             rmi.DecalReceiverMask = mc.ReceiveDecals ? mc.DecalReceiverMask : 0u;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
             world.Meshes.push_back(std::move(rmi));
+        }
+
+        // 6b. Procedural plugin meshes & textures (active in both Edit and Play modes)
+        {
+            const auto procTextures = scene.ExtractExtensionProceduralTextures();
+            const auto procMeshes = scene.ExtractExtensionProceduralMeshes();
+            const bool nativeReady = RHI::RHIDevice::Get().IsNativeReady();
+            const uint64_t deviceEpoch = nativeReady ? RHI::RHIDevice::Get().GetEpoch() : 0ull;
+
+            auto& gpuCache = GetProceduralGPUCache();
+            std::lock_guard<std::mutex> cacheLock(gpuCache.Mutex);
+            if (!nativeReady || gpuCache.DeviceEpoch != deviceEpoch) {
+                gpuCache.Meshes.clear();
+                gpuCache.Textures.clear();
+                gpuCache.DeviceEpoch = deviceEpoch;
+            }
+            const uint64_t currentTick = ++gpuCache.Tick;
+
+            std::unordered_map<ProceduralTextureCacheKey, std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>, ProceduralTextureCacheKeyHasher> resolvedProcTextures;
+            if (nativeReady && !procTextures.empty()) {
+                resolvedProcTextures.reserve(procTextures.size());
+                for (const auto& pt : procTextures) {
+                    const ProceduralTextureCacheKey key{ pt.OwnerId, pt.TextureId };
+                    auto& cached = gpuCache.Textures[key];
+                    if (!cached.Texture || !cached.Texture->IsValid() || cached.ContentRevision != pt.ContentRevision) {
+                        uint64_t bytes = 0;
+                        cached.Texture = BuildProceduralRHITexture(pt, bytes);
+                        cached.ContentRevision = pt.ContentRevision;
+                        cached.ByteSize = bytes;
+                    }
+                    cached.LastUsedTick = currentTick;
+                    if (cached.Texture) {
+                        resolvedProcTextures.emplace(key, std::make_pair(cached.Texture, pt.ContentRevision));
+                    }
+                }
+            }
+
+            if (!procMeshes.empty()) {
+                std::unordered_map<uint64_t, entt::entity> uuidToEntity;
+                const auto idView = registry.view<IDComponent>();
+                uuidToEntity.reserve(idView.size());
+                for (const auto entity : idView) {
+                    uuidToEntity.emplace(idView.get<IDComponent>(entity).ID, entity);
+                }
+
+                std::vector<RHI::RHIVertex3D> scratchVertices;
+                for (const auto& pm : procMeshes) {
+                    if (!pm.Visible || pm.LODCount == 0u) continue;
+
+                    entt::entity linkedEntity = entt::null;
+                    bool hasLinkedEntity = false;
+                    if (pm.EntityHandle != 0ull) {
+                        if (const auto entIt = uuidToEntity.find(pm.EntityHandle); entIt != uuidToEntity.end()) {
+                            linkedEntity = entIt->second;
+                            hasLinkedEntity = true;
+                            if (!IsEntityVisible(registry, linkedEntity, isGameplayView) ||
+                                !PassesCullingMask(registry, linkedEntity, options.CullingMask)) {
+                                continue;
+                            }
+                        }
+                    }
+
+                    RenderMeshInstance rmi;
+                    if (hasLinkedEntity) {
+                        rmi.EntityID = static_cast<uint32_t>(linkedEntity);
+                        rmi.StableUUID = pm.EntityHandle;
+                        world.EntityToStableUUID[rmi.EntityID] = rmi.StableUUID;
+                        rmi.Selected = options.SelectedEntities &&
+                            (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
+                        if (registry.all_of<TagComponent>(linkedEntity)) {
+                            rmi.Tag = registry.get<TagComponent>(linkedEntity).Tag;
+                        }
+                    }
+
+                    if (pm.UseEntityTransform && hasLinkedEntity && registry.all_of<TransformComponent>(linkedEntity)) {
+                        resolvePresentationEntityMotion(linkedEntity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+                    } else {
+                        glm::quat q(pm.RotationWxyz[0], pm.RotationWxyz[1], pm.RotationWxyz[2], pm.RotationWxyz[3]);
+                        if (glm::dot(q, q) > 1e-8f) {
+                            q = glm::normalize(q);
+                        } else {
+                            q = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                        }
+                        rmi.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(pm.Position[0], pm.Position[1], pm.Position[2])) *
+                            glm::mat4_cast(q) *
+                            glm::scale(glm::mat4(1.0f), glm::vec3(pm.Scale[0], pm.Scale[1], pm.Scale[2]));
+                        rmi.PrevWorldTransform = rmi.WorldTransform;
+                        rmi.HasMotionHistory = false;
+                    }
+
+                    const uint32_t lodCount = std::min(pm.LODCount, static_cast<uint32_t>(pm.LODs.size()));
+                    const glm::vec3 localCenter = 0.5f * (
+                        glm::vec3(pm.LocalBoundsMin[0], pm.LocalBoundsMin[1], pm.LocalBoundsMin[2]) +
+                        glm::vec3(pm.LocalBoundsMax[0], pm.LocalBoundsMax[1], pm.LocalBoundsMax[2]));
+                    const glm::vec3 worldCenter = glm::vec3(rmi.WorldTransform * glm::vec4(localCenter, 1.0f));
+                    const float viewDist = glm::length(worldCenter - world.Camera.Position);
+
+                    uint32_t chosenLOD = UINT32_MAX;
+                    uint32_t lastValidLOD = UINT32_MAX;
+                    for (uint32_t li = 0; li < lodCount; ++li) {
+                        const auto& lod = pm.LODs[li];
+                        if (!lod.Vertices || lod.Vertices->empty() || !lod.Indices || lod.Indices->empty()) {
+                            continue;
+                        }
+                        lastValidLOD = li;
+                        if (lod.MaxDistance <= 0.0f || viewDist <= lod.MaxDistance) {
+                            chosenLOD = li;
+                            break;
+                        }
+                    }
+                    if (chosenLOD == UINT32_MAX) {
+                        chosenLOD = lastValidLOD;
+                    }
+                    if (chosenLOD == UINT32_MAX) {
+                        continue;
+                    }
+
+                    if (nativeReady) {
+                        const ProceduralMeshCacheKey mkey{ pm.OwnerId, pm.ProxyId, chosenLOD };
+                        auto& cachedMesh = gpuCache.Meshes[mkey];
+                        const auto& lod = pm.LODs[chosenLOD];
+                        if (!cachedMesh.Mesh || !cachedMesh.Mesh->IsValid() || !cachedMesh.View || !cachedMesh.View->IsValid() ||
+                            cachedMesh.ContentRevision != pm.ContentRevision) {
+                            CopyProceduralVerticesToRHI(*lod.Vertices, scratchVertices);
+                            auto mesh = std::make_shared<RHI::RHIMesh>();
+                            if (mesh->Init(scratchVertices, *lod.Indices, "ProceduralPluginMesh")) {
+                                cachedMesh.Mesh = std::move(mesh);
+                                cachedMesh.View = cachedMesh.Mesh->CaptureView();
+                                cachedMesh.ByteSize = lod.Vertices->size() * sizeof(RHI::RHIVertex3D) +
+                                    lod.Indices->size() * sizeof(uint32_t);
+                            } else {
+                                cachedMesh.Mesh.reset();
+                                cachedMesh.View.reset();
+                                cachedMesh.ByteSize = 0;
+                            }
+                            cachedMesh.ContentRevision = pm.ContentRevision;
+                        }
+                        cachedMesh.LastUsedTick = currentTick;
+                        rmi.NativeMesh = cachedMesh.Mesh;
+                        rmi.NativeView = cachedMesh.View;
+                    }
+
+                    rmi.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
+                    rmi.CastsShadows = pm.CastsShadows;
+                    rmi.Material.MaterialPath = pm.MaterialPath;
+                    if (!pm.MaterialPath.empty()) {
+                        const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(pm.MaterialPath));
+                        if (MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath) == MaterialAssetFormat::Graph) {
+                            MaterialComponent matComp;
+                            matComp.AssetPath = pm.MaterialPath;
+                            matComp.UseMaterialGraph = true;
+                            MaterialGraphDocument doc;
+                            if (MaterialGraph::Load(resolvedMatPath, doc)) {
+                                matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+                                matComp.CullMode = StringToCullMode(doc.CullMode);
+                                matComp.DepthWrite = doc.DepthWrite;
+                                matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                                    : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                                    : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                            }
+                            matComp.SyncToRHI();
+                            rmi.Material.UseMaterialGraph = true;
+                            rmi.Material.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                        } else {
+                            MaterialComponent matComp;
+                            matComp.AssetPath = pm.MaterialPath;
+                            matComp.MaterialAsset = MaterialCache::GetMaterial(resolvedMatPath);
+                            if (matComp.MaterialAsset) {
+                                matComp.SyncFromAsset();
+                            }
+                            matComp.SyncToRHI();
+                            rmi.Material.MaterialAsset = matComp.MaterialAsset;
+                            rmi.Material.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                        }
+                    } else {
+                        MaterialComponent defaultMat;
+                        defaultMat.SyncToRHI();
+                        rmi.Material.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                    }
+
+                    rmi.Material.GraphOverrides.reserve(pm.ScalarOverrides.size());
+                    for (const auto& sov : pm.ScalarOverrides) {
+                        RenderGraphOverride rgo;
+                        rgo.Name = sov.Name;
+                        const uint8_t count = std::clamp<uint8_t>(sov.ComponentCount, 1u, 4u);
+                        rgo.Type = static_cast<RenderGraphOverrideType>(count - 1u);
+                        rgo.Value = sov.Value;
+                        rmi.Material.GraphOverrides.push_back(std::move(rgo));
+                    }
+                    rmi.Material.ContentRevision = pm.ContentRevision;
+                    rmi.Material.ProceduralTextureOverrides.reserve(pm.TextureBindings.size());
+                    for (const auto& tb : pm.TextureBindings) {
+                        const ProceduralTextureCacheKey tkey{ tb.OwnerId, tb.TextureId };
+                        if (const auto texIt = resolvedProcTextures.find(tkey); texIt != resolvedProcTextures.end()) {
+                            RenderProceduralTextureOverride rtov;
+                            rtov.SlotName = tb.SlotName;
+                            rtov.Texture = texIt->second.first;
+                            rtov.ContentRevision = texIt->second.second;
+                            rmi.Material.ContentRevision ^= (rtov.ContentRevision + 0x9e3779b97f4a7c15ull);
+                            rmi.Material.ProceduralTextureOverrides.push_back(std::move(rtov));
+                        }
+                    }
+                    world.Meshes.push_back(std::move(rmi));
+                }
+            }
+
+            std::erase_if(gpuCache.Meshes, [&](const auto& kv) {
+                return (currentTick - kv.second.LastUsedTick) > 240ull;
+            });
+            std::erase_if(gpuCache.Textures, [&](const auto& kv) {
+                return (currentTick - kv.second.LastUsedTick) > 240ull;
+            });
+            uint64_t totalBytes = 0;
+            for (const auto& kv : gpuCache.Meshes) totalBytes += kv.second.ByteSize;
+            for (const auto& kv : gpuCache.Textures) totalBytes += kv.second.ByteSize;
+            MemoryTelemetryRegistry::Get().SetGauge(GetProceduralPluginGeometryDomainId(), totalBytes);
         }
 
         // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).

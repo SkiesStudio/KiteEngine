@@ -396,7 +396,8 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
 
 ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphReadyGeneration& generation,
     const ResolvedSurface& baseSurface,
-    const MaterialGraphInstance& instance, const EngineMaterialValues& view) {
+    const MaterialGraphInstance& instance, const EngineMaterialValues& view,
+    std::span<const RenderProceduralTextureOverride> textureOverrides) {
     if (!generation.ID || generation.Program.ShaderKey.empty())
         return MaterialBindingError{"GraphSurfaceGeneration", {}, {}, "Graph surface requires a published program generation"};
     if (generation.Target.Native && (!generation.Native || !RHI::RHIDevice::Get().CanSubmit() ||
@@ -441,12 +442,33 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
             surface->Surface.Diagnostic = generation.Resources.Warnings.front().Code + ": " + generation.Resources.Warnings.front().Message;
         }
         std::vector<std::shared_ptr<const RHI::RHITexture>> textures;
-        for (auto& texture : surface->Textures)
-            for (const auto& native : generation.Textures)
-                if (texture.Address == native.Address) texture.Native = native.Texture;
+        for (auto& texture : surface->Textures) {
+            for (const auto& native : generation.Textures) {
+                if (texture.Address == native.Address) {
+                    texture.IsTextureArray = texture.IsTextureArray || native.IsTextureArray;
+                    if (texture.SlotName.empty()) {
+                        texture.SlotName = native.SlotName;
+                    }
+                    texture.Native = native.Texture;
+                    for (const auto& ov : textureOverrides) {
+                        if (ov.Texture && ov.Texture->IsValid() && !ov.SlotName.empty() &&
+                            (ov.SlotName == texture.SlotName || ov.SlotName == native.Symbol)) {
+                            texture.Native = ov.Texture;
+                            surface->Surface.Generation =
+                                (surface->Surface.Generation ^ (ov.ContentRevision + 0x9e3779b97f4a7c15ull)) * 1099511628211ull;
+                            if (!surface->Surface.Generation) {
+                                surface->Surface.Generation = 1;
+                            }
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         if (generation.Target.Native) {
             for (const auto& texture : surface->Textures) textures.push_back(texture.Native);
-            if (!FinalizeSurfaceTextureBindings(surface->Surface, textures, surface->Surface.TextureFlags))
+            if (!FinalizeSurfaceTextureBindings(surface->Surface, textures, surface->Textures, surface->Surface.TextureFlags))
                 return MaterialBindingError{"GraphSurfaceTexture", {}, {}, surface->Surface.Diagnostic};
         }
     }
