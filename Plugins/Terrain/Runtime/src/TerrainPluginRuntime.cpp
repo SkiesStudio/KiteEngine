@@ -2,6 +2,7 @@
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
+#include <KiteTerrain/TerrainMeshBuilder.hpp>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -12,6 +13,7 @@
 namespace {
 using Data=KiteTerrain::NativeTerrain;
 const Kite::SDK::RuntimeServices* services=nullptr;
+const Kite::SDK::ProceduralGeometryService* procGeoService=nullptr;
 const Kite::SDK::NavigationService* navService=nullptr;
 const Kite::SDK::AssetIOService* assetIOService=nullptr;
 std::uint64_t owner=0;
@@ -74,12 +76,16 @@ void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t c
         value->EntityId = entity.Entity;
         Data* raw=value.release();
         TrackInstance(entity, raw);
+        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *raw, true);
         return raw;
     }
     catch(...) { return nullptr; }
 }
 void Destroy(void*,void* value) {
     Data* data=static_cast<Data*>(value);
+    if(data) {
+        KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(procGeoService, owner, *data);
+    }
     UntrackInstance(data);
     delete data;
 }
@@ -97,13 +103,26 @@ void* Clone(void*,const void* value,Kite::SDK::EntityRef entity,const Kite::SDK:
         copy->SceneId = entity.Scene;
         copy->EntityId = entity.Entity;
         copy->Running=false;
+        copy->AlbedoArrayTexId = 0u;
+        copy->NormalArrayTexId = 0u;
+        copy->ORMArrayTexId = 0u;
+        copy->Splat0ArrayTexId = 0u;
+        copy->Splat1ArrayTexId = 0u;
+        for(auto& c : copy->Chunks) { c.RenderProxyId = 0u; c.PhysicsBodyId = 0u; c.DirtyFlags = 0x7u; }
         Data* raw=copy.release();
         TrackInstance(entity, raw);
+        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *raw, true);
         return raw;
     }
     catch(...) { return nullptr; }
 }
-void Start(void*,void* value,Kite::SDK::EntityRef) { static_cast<Data*>(value)->Running=true; }
+void Start(void*,void* value,Kite::SDK::EntityRef entity) {
+    auto* data=static_cast<Data*>(value);
+    data->Running=true;
+    data->SceneId=entity.Scene;
+    data->EntityId=entity.Entity;
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
+}
 void Stop(void*,void* value,Kite::SDK::EntityRef) { static_cast<Data*>(value)->Running=false; }
 void TransformPoint(const Kite::SDK::Transform& t,const float* point,float* out) {
     const float v[]{point[0]*t.Scale[0],point[1]*t.Scale[1],point[2]*t.Scale[2]};
@@ -119,7 +138,8 @@ void Line(Kite::SDK::EntityRef entity,const Kite::SDK::Transform& t,const float*
 }
 void Update(void*,void* value,Kite::SDK::EntityRef entity,Kite::SDK::Phase phase,float) {
     if(!services||!value||phase!=Kite::SDK::Phase::Late) return;
-    const auto& data=*static_cast<Data*>(value); if(!data.Running||!data.Valid()) return;
+    auto& data=*static_cast<Data*>(value); if(!data.Running||!data.Valid()) return;
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
     Kite::SDK::Transform transform{}; if(!services->GetTransform(services->User,owner,entity,&transform)) return;
     const auto stride=std::max(1u,std::max(data.Width,data.Depth)/16);
     const auto point=[&](unsigned x,unsigned z,float* p) { p[0]=x*data.Spacing; p[1]=data.Elevation+data.Heights[z*data.Width+x]; p[2]=z*data.Spacing; };
@@ -150,8 +170,9 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
         scratchLines.push_back(desc);
     };
     for(std::uint32_t idx=0;idx<count;++idx) {
-        const auto* data=static_cast<const Data*>(instances[idx]);
+        auto* data=static_cast<Data*>(instances[idx]);
         if(!data||!data->Running||!data->Valid()) continue;
+        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
         const std::uint64_t sceneId=entities[idx].Scene;
         if(sceneId==0u) continue;
         if(sceneId!=currentScene) {
@@ -276,6 +297,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         services=static_cast<const Kite::SDK::RuntimeServices*>(host->get_service(host->user_data,Kite::SDK::RuntimeService,sizeof(Kite::SDK::RuntimeServices)));
         if(!services||services!=KiteRuntimeHost_GetV1()) return false;
         owner=host->owner_id;
+        procGeoService=static_cast<const Kite::SDK::ProceduralGeometryService*>(
+            host->get_service(host->user_data,Kite::SDK::ProceduralGeometryServiceId,sizeof(Kite::SDK::ProceduralGeometryService)));
         assetIOService=static_cast<const Kite::SDK::AssetIOService*>(
             host->get_service(host->user_data,Kite::SDK::AssetIOServiceId,sizeof(Kite::SDK::AssetIOService)));
         Kite::SDK::ComponentType type{};
@@ -297,8 +320,13 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     }
     {
         std::lock_guard<std::mutex> lock(instancesMutex);
+        for(auto& entry : trackedInstances) {
+            if(entry.Instance) {
+                KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(procGeoService, owner, *entry.Instance);
+            }
+        }
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
-    assetIOService=nullptr; navService=nullptr; services=nullptr; owner=0;
+    assetIOService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }
