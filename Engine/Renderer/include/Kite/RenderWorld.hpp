@@ -24,6 +24,7 @@ namespace Kite {
         class RHISkinnedMesh;
         class RHISkinnedMeshView;
         class RHIMaterial;
+        class RHITexture;
     }
 
     enum class RenderLightType : uint8_t {
@@ -58,6 +59,14 @@ namespace Kite {
         bool operator==(const RenderGraphOverride&) const = default;
     };
 
+    struct RenderProceduralTextureOverride {
+        std::string SlotName;
+        std::shared_ptr<const RHI::RHITexture> Texture;
+        uint64_t ContentRevision = 0;
+
+        bool operator==(const RenderProceduralTextureOverride&) const = default;
+    };
+
     struct RenderMaterialData {
         // Runtime owners increment this after in-place native texture writes.
         // Path reloads and native generation replacement are tracked automatically.
@@ -87,6 +96,7 @@ namespace Kite {
         std::string CustomShaderPath;
         bool UseMaterialGraph = false;
         std::vector<RenderGraphOverride> GraphOverrides;
+        std::vector<RenderProceduralTextureOverride> ProceduralTextureOverrides;
         bool SheenEnabled = false;
         glm::vec3 SheenColor{ 1.0f };
         float SheenRoughness = 0.5f;
