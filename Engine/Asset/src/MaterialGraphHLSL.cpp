@@ -42,11 +42,89 @@ namespace {
                type == "SoftParticleFade" || type == "CameraDistanceFade";
     }
 
+    bool CollectWPONodeIds(const MaterialGraphIR& ir, std::unordered_set<uint64_t>& outNodeIds, MaterialGraphDiagnostic* outError = nullptr) {
+        outNodeIds.clear();
+        std::unordered_map<uint64_t, const MaterialIRNode*> nodeMap;
+        const MaterialIRNode* outNode = nullptr;
+        for (const auto& n : ir.Nodes) {
+            nodeMap.emplace(n.ID, &n);
+            if (n.ID == ir.OutputNode) outNode = &n;
+        }
+        if (!outNode) return false;
+        const MaterialIRInput* wpoPin = nullptr;
+        for (const auto& pin : outNode->Inputs) {
+            if (pin.Name == "WorldPositionOffset") {
+                wpoPin = &pin;
+                break;
+            }
+        }
+        if (!wpoPin) return false;
+        bool usesWPO = wpoPin->Connection.has_value();
+        if (!usesWPO && wpoPin->Default) {
+            for (float v : wpoPin->Default->Components) {
+                if (std::abs(v) > 1e-6f) {
+                    usesWPO = true;
+                    break;
+                }
+            }
+        }
+        if (!usesWPO) return false;
+
+        if (wpoPin->Connection) {
+            std::vector<uint64_t> stack{ wpoPin->Connection->NodeID };
+            while (!stack.empty()) {
+                const uint64_t id = stack.back();
+                stack.pop_back();
+                if (!outNodeIds.insert(id).second) continue;
+                auto it = nodeMap.find(id);
+                if (it == nodeMap.end()) continue;
+                for (const auto& pin : it->second->Inputs) {
+                    if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+                }
+            }
+        }
+        for (const auto& n : ir.Nodes) {
+            if (!outNodeIds.contains(n.ID)) continue;
+            if (n.Type == "SampleTexture2D") {
+                if (outError) {
+                    *outError = {"MG_WPO_IMPLICIT_SAMPLE",
+                        "WorldPositionOffset cannot use implicit-derivative SampleTexture2D; use SampleTexture2DLOD (SampleLevel(..., 0)) instead",
+                        {}, n.ID, "WorldPositionOffset", "Validation"};
+                } else {
+                    Fail("MG_WPO_IMPLICIT_SAMPLE",
+                        "WorldPositionOffset cannot use implicit-derivative SampleTexture2D; use SampleTexture2DLOD (SampleLevel(..., 0)) instead",
+                        n.ID, "WorldPositionOffset");
+                }
+                return false;
+            }
+            if (n.Type == "Fresnel" || IsParticleOnlyGraphNode(n.Type)) {
+                if (outError) {
+                    *outError = {"MG_WPO_UNSUPPORTED_NODE",
+                        "Node '" + n.Type + "' is unsupported in WorldPositionOffset subgraph",
+                        {}, n.ID, "WorldPositionOffset", "Validation"};
+                } else {
+                    Fail("MG_WPO_UNSUPPORTED_NODE",
+                        "Node '" + n.Type + "' is unsupported in WorldPositionOffset subgraph",
+                        n.ID, "WorldPositionOffset");
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
     MaterialGraphBindlessEligibility EvaluateBindlessEligibilityFromIR(const MaterialGraphIR& ir, const MaterialHLSLRegistry& lowerings) {
         MaterialGraphBindlessEligibility elig{};
         if (ir.SurfaceType != "Opaque" && ir.SurfaceType != "Cutout" &&
             ir.SurfaceType != "AlphaCutout" && ir.SurfaceType != "Transparent") {
             elig.Reason = "MG_BINDLESS_SURFACE_TYPE: surface type '" + ir.SurfaceType + "' uses fixed-slot path";
+            return elig;
+        }
+        std::unordered_set<uint64_t> wpoNodeIds;
+        MaterialGraphDiagnostic wpoErr;
+        (void)CollectWPONodeIds(ir, wpoNodeIds, &wpoErr);
+        if (!wpoErr.Code.empty()) {
+            elig.Reason = wpoErr.Code + ": " + wpoErr.Message;
             return elig;
         }
         uint32_t texCount = 0u;
@@ -208,6 +286,10 @@ namespace {
         }
         std::map<std::pair<uint64_t, std::string>, std::string> outputs;
         std::map<std::pair<uint64_t, std::string>, std::pair<std::string, std::string>> outputUVGrads;
+        std::unordered_map<uint64_t, MaterialHLSLTexture> nodeTextures;
+        std::unordered_set<uint64_t> wpoNodeIds;
+        const bool usesWPO = CollectWPONodeIds(ir, wpoNodeIds, nullptr);
+        source.UsesWPO = usesWPO;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
         for (const auto& node : ir.Nodes) {
@@ -267,6 +349,7 @@ namespace {
                     declarations << "SamplerState " << texture->SamplerSymbol << " : register(s" << binding << ", space1);\n";
                 }
                 source.Textures.push_back(*texture);
+                nodeTextures.emplace(node.ID, *texture);
             }
             const std::string nodeTemp = "mg_n" + std::to_string(node.ID) + "_temp";
             MaterialHLSLNodeContext context{node, *definition, inputs, parameterSymbols,
@@ -349,7 +432,8 @@ namespace {
                 };
                 auto isKnownSurfaceField = [&](const std::string& name) {
                     return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
-                           std::find(optionalFields.begin(), optionalFields.end(), name) != optionalFields.end();
+                           std::find(optionalFields.begin(), optionalFields.end(), name) != optionalFields.end() ||
+                           name == "WorldPositionOffset";
                 };
                 if (emission.Surface.size() < requiredFields.size()) Fail("MG_HLSL_SURFACE", "Surface lowering requires all six core surface fields", node.ID);
                 for (const auto& [name, expr] : emission.Surface) {
@@ -451,6 +535,128 @@ namespace {
         }
         if (!surfaceEmitted) Fail("MG_HLSL_SURFACE", "No surface was lowered");
         function << "    return surface;\n}\n";
+
+        // Emit shared KiteEvaluateWPO subgraph
+        std::ostringstream wpoStream;
+        wpoStream << "#ifndef KITE_WPO_INPUT_DEFINED\n#define KITE_WPO_INPUT_DEFINED 1\n"
+                  << "struct KiteWPOInput {\n"
+                  << "    float3 LocalPos;\n"
+                  << "    float3 WorldPos;\n"
+                  << "    float3 WorldNormal;\n"
+                  << "    float2 TexCoord;\n"
+                  << "};\n#endif\n";
+        if (usesWPO) {
+            wpoStream << "#ifndef KITE_MATERIAL_GRAPH_HAS_WPO\n#define KITE_MATERIAL_GRAPH_HAS_WPO 1\n#endif\n";
+        }
+        if (emitBindlessCompute) {
+            wpoStream << "float3 KiteEvaluateWPO(KiteWPOInput wpoIn, float time, uint mg_paramBase) {\n";
+        } else {
+            wpoStream << "float3 KiteEvaluateWPO(KiteWPOInput wpoIn, float time) {\n";
+        }
+        if (!usesWPO) {
+            wpoStream << "    return float3(0.0, 0.0, 0.0);\n}\n";
+        } else {
+            bool wpoHasTex = false;
+            const MaterialIRNode* outNodePtr = nullptr;
+            for (const auto& node : ir.Nodes) {
+                if (wpoNodeIds.contains(node.ID) && nodeTextures.contains(node.ID)) {
+                    wpoHasTex = true;
+                }
+                if (node.ID == ir.OutputNode) {
+                    outNodePtr = &node;
+                }
+            }
+            if (emitBindlessCompute && wpoHasTex) {
+                wpoStream << "    uint4 mg_BindlessTex0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 0u);\n"
+                          << "    uint4 mg_BindlessTex1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 16u);\n"
+                          << "    uint4 mg_BindlessSmp0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 32u);\n"
+                          << "    uint4 mg_BindlessSmp1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 48u);\n";
+            }
+            if (emitBindlessCompute) {
+                wpoStream << computeParamLoads.str();
+            }
+            wpoStream << "    float2 graphUV = wpoIn.TexCoord;\n"
+                      << "    float g_KiteGraphTime = time;\n"
+                      << "    float3 g_KiteGraphWorldPos = wpoIn.WorldPos;\n"
+                      << "    float3 g_KiteGraphWorldNormal = wpoIn.WorldNormal;\n";
+
+            std::map<std::pair<uint64_t, std::string>, std::string> wpoOutputs;
+            for (const auto& node : ir.Nodes) {
+                if (!wpoNodeIds.contains(node.ID) || node.ID == ir.OutputNode) continue;
+                const auto* definition = definitions.Find(node.Type);
+                const auto* lowering = lowerings.Find(node.Type);
+                std::map<std::string, std::string> wpoInputs;
+                for (const auto& input : node.Inputs) {
+                    std::string expr;
+                    if (input.Connection) {
+                        const auto found = wpoOutputs.find({input.Connection->NodeID, input.Connection->Pin});
+                        if (found == wpoOutputs.end()) {
+                            Fail("MG_WPO_INPUT", "WPO input is unavailable in topological order", node.ID, input.Name);
+                        }
+                        expr = found->second;
+                        if (input.Conversion == MaterialInputConversion::ScalarSplat) {
+                            std::string comps;
+                            for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
+                                if (i) comps += ", ";
+                                comps += expr;
+                            }
+                            expr = TypeName(input.Type) + '(' + comps + ')';
+                        }
+                    } else {
+                        expr = Literal(*input.Default);
+                    }
+                    wpoInputs.emplace(input.Name, std::move(expr));
+                }
+                std::optional<MaterialHLSLTexture> texOpt;
+                if (auto texIt = nodeTextures.find(node.ID); texIt != nodeTextures.end()) {
+                    texOpt = texIt->second;
+                }
+                const std::string wpoTemp = "mg_wpo_n" + std::to_string(node.ID) + "_temp";
+                MaterialHLSLNodeContext wpoCtx{node, *definition, wpoInputs, parameterSymbols,
+                    texOpt ? &texOpt->TextureSymbol : nullptr, texOpt ? &texOpt->SamplerSymbol : nullptr,
+                    wpoTemp,
+                    (emitBindlessSpace9 || emitBindlessCompute), texOpt ? texOpt->Binding : 0u,
+                    emitBindlessCompute, nullptr};
+                MaterialHLSLNodeEmission wpoEmission;
+                MaterialGraphDiagnostic wpoDiag;
+                if (!lowering->Emit(wpoCtx, wpoEmission, wpoDiag)) {
+                    if (wpoDiag.Code.empty()) wpoDiag.Code = "MG_WPO_EMIT";
+                    if (wpoDiag.Message.empty()) wpoDiag.Message = "Registered node lowering failed in WPO";
+                    if (!wpoDiag.NodeID) wpoDiag.NodeID = node.ID;
+                    throw wpoDiag;
+                }
+                wpoStream << wpoEmission.Statements;
+                if (!wpoEmission.Statements.empty() && wpoEmission.Statements.back() != '\n') wpoStream << '\n';
+                for (const auto& [name, type] : node.Outputs) {
+                    const auto exprIt = wpoEmission.Outputs.find(name);
+                    if (exprIt == wpoEmission.Outputs.end() || exprIt->second.empty()) {
+                        Fail("MG_WPO_OUTPUT", "Missing WPO lowering output expression", node.ID, name);
+                    }
+                    const auto sym = "mg_wpo_n" + std::to_string(node.ID) + "_o" + std::to_string(wpoOutputs.size());
+                    wpoStream << "    " << TypeName(type) << ' ' << sym << " = " << exprIt->second << ";\n";
+                    wpoOutputs.emplace(std::pair{node.ID, name}, sym);
+                }
+            }
+            std::string wpoReturnExpr = "float3(0.0, 0.0, 0.0)";
+            if (outNodePtr) {
+                for (const auto& pin : outNodePtr->Inputs) {
+                    if (pin.Name != "WorldPositionOffset") continue;
+                    if (pin.Connection) {
+                        wpoReturnExpr = wpoOutputs.at({pin.Connection->NodeID, pin.Connection->Pin});
+                        if (pin.Conversion == MaterialInputConversion::ScalarSplat) {
+                            wpoReturnExpr = "float3(" + wpoReturnExpr + ", " + wpoReturnExpr + ", " + wpoReturnExpr + ")";
+                        }
+                    } else if (pin.Default) {
+                        wpoReturnExpr = Literal(*pin.Default);
+                    }
+                    break;
+                }
+            }
+            wpoStream << "    return " << wpoReturnExpr << ";\n}\n";
+        }
+        source.WPOFunction = wpoStream.str();
+        function << source.WPOFunction;
+
         if (source.UsesRefraction) {
             function << "#ifndef KITE_GRAPH_ALLOW_REFRACTION\n#define KITE_GRAPH_ALLOW_REFRACTION 1\n#endif\n";
         }

@@ -118,6 +118,11 @@ namespace Kite {
         uint32_t VisMaterialEvalParamPayloadBytes = 64u;
         std::vector<MaterialHLSLParamField> VisMaterialEvalParamLayout;
 
+        // M26-B2.2a: Programmable WPO VisBuffer Vertex & Mesh shader variants
+        RHI::RHIShaderBytecode VisWPORasterVSBytecode;
+        RHI::RHIShaderBytecode VisWPOMeshMSBytecode;
+        bool HasVisWPOPass = false;
+
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
     };

@@ -20,6 +20,7 @@ cbuffer VisRasterPushConstantsBuffer : register(b0, space0) {
 cbuffer VisRasterCameraConstants : register(b1, space0) {
     float4x4 u_ViewProjection;
     float4   u_CameraPos;
+    float4   u_TimeParams;
 };
 
 StructuredBuffer<GPUInstanceData>      g_Instances             : register(t0, space8);

@@ -1977,7 +1977,7 @@ namespace Kite {
             visBinding.DecalDBufferRoughMetalTex = useDecals ? decalDBufferRoughMetalTex : nullptr;
             visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
-            visBinding.TimeParams = { 0.0f, 0.0f, view.DeltaTime, 0.0f };
+            visBinding.TimeParams = { world.SceneTime, world.PrevSceneTime, view.DeltaTime, 0.0f };
             if (visGBufferTex[0] && visGBufferTex[1] && visGBufferTex[2] && visGBufferTex[3]) {
                 for (size_t gi = 0u; gi < 4u; ++gi) {
                     visBinding.GBuffer[gi] = visGBufferTex[gi];

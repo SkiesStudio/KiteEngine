@@ -364,7 +364,15 @@ namespace Kite::Passes {
             RHI::RHIShaderBytecode ComputeBytecode;
         };
 
+        struct ActiveWPOSlot {
+            uint32_t LayoutHash32 = 0u;
+            CullMode Cull = CullMode::None;
+            RHI::RHIShaderBytecode WPOVS;
+            RHI::RHIShaderBytecode WPOMS;
+        };
+
         bool EnsureCullerInitialized(uint32_t cullIdx);
+        bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
@@ -374,6 +382,8 @@ namespace Kite::Passes {
         VisibilityBufferPass m_Pass;
         GPUClusterDAGSelector m_DAGSelector;
         std::array<GPUClusterCuller, 6> m_Cullers;
+        std::array<GPUClusterCuller, kMaxActiveWPOPassSlots> m_WPOCullers;
+        std::array<ActiveWPOSlot, kMaxActiveWPOPassSlots> m_ActiveWPOSlots;
         std::unordered_map<uint64_t, ViewVisibilityResources> m_ViewResources;
         std::optional<VisibilityBufferSceneBinding> m_Binding;
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
@@ -397,6 +407,8 @@ namespace Kite::Passes {
         uint32_t m_LastActiveCullMask = 0u;
         uint32_t m_DeclaredCullMask = 0u;
         uint32_t m_ActiveCullMask = 0u;
+        uint32_t m_DeclaredWPOMask = 0u;
+        uint32_t m_ActiveWPOMask = 0u;
         uint32_t m_HiZBuilderIdx = 1u;
         uint32_t m_PreparedEligibleCount = 0u;
         uint32_t m_FrameSeed = 1u;

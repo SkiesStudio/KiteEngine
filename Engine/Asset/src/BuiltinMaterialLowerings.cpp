@@ -7,6 +7,12 @@ namespace {
     bool UV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["uv"] = "graphUV"; return true;
     }
+    bool InputTime(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["time"] = "g_KiteGraphTime"; return true;
+    }
+    bool InputWorldPosition(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["position"] = "g_KiteGraphWorldPos"; return true;
+    }
     bool Parameter(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         if (!context.Definition.ParameterAttribute) return false;
         for (const auto& [name, value] : context.Node.Attributes) if (name == *context.Definition.ParameterAttribute) {
@@ -63,6 +69,12 @@ namespace {
     bool Lerp(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["result"] = "lerp(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ", " + context.Inputs.at("alpha") + ')'; return true;
     }
+    bool Sin(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "sin(" + context.Inputs.at("x") + ')'; return true;
+    }
+    bool Cos(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = "cos(" + context.Inputs.at("x") + ')'; return true;
+    }
     bool Split(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         const auto inType = context.Node.Inputs[0].Type;
         const auto width = MaterialGraphInternal::Width(inType);
@@ -117,6 +129,25 @@ namespace {
         }
         if (!context.TextureSymbol || !context.SamplerSymbol) return false;
         output.Statements = "    float4 " + context.Temporary + " = " + *context.TextureSymbol + ".Sample(" + *context.SamplerSymbol + ", " + context.Inputs.at("uv") + ");\n";
+        output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
+        return true;
+    }
+    bool TextureLOD(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        if (context.UseBindlessSpace9) {
+            const uint32_t slot = context.BindlessTextureSlot;
+            const char vecIdx = (slot < 4u) ? '0' : '1';
+            static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
+            const std::string texIdxExpr = std::string("mg_BindlessTex") + vecIdx + "." + kComponents[slot % 4u];
+            const std::string smpIdxExpr = std::string("mg_BindlessSmp") + vecIdx + "." + kComponents[slot % 4u];
+            output.Statements = "    float4 " + context.Temporary +
+                " = g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")].SampleLevel(" +
+                "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")], " +
+                context.Inputs.at("uv") + ", " + context.Inputs.at("lod") + ");\n";
+            output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
+            return true;
+        }
+        if (!context.TextureSymbol || !context.SamplerSymbol) return false;
+        output.Statements = "    float4 " + context.Temporary + " = " + *context.TextureSymbol + ".SampleLevel(" + *context.SamplerSymbol + ", " + context.Inputs.at("uv") + ", " + context.Inputs.at("lod") + ");\n";
         output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
         return true;
     }
@@ -209,6 +240,8 @@ namespace {
                 if (!result.Register(std::move(lowering), &error)) throw std::logic_error(error.Message);
             };
             add({"InputUV", 1, 1, UV, {}, {}, {}});
+            add({"InputTime", 1, 1, InputTime, {}, {}, {}});
+            add({"InputWorldPosition", 1, 1, InputWorldPosition, {}, {}, {}});
             add({"ParameterRef", 1, 1, Parameter, {}, {}, {}});
             add({"Constant", 1, 1, Constant, {}, {}, {}});
             add({"Multiply", 1, 1, Multiply, {}, {}, {}});
@@ -218,10 +251,13 @@ namespace {
             add({"Clamp", 1, 1, Clamp, {}, {}, {}});
             add({"Power", 1, 1, Power, {}, {}, {}});
             add({"Lerp", 1, 1, Lerp, {}, {}, {}});
+            add({"Sin", 1, 1, Sin, {}, {}, {}});
+            add({"Cos", 1, 1, Cos, {}, {}, {}});
             add({"Split", 1, 1, Split, {}, {}, {}});
             add({"Combine", 1, 1, Combine, {}, {}, {}});
             add({"TilingAndOffset", 1, 1, TilingAndOffset, {}, {}, {}});
             add({"SampleTexture2D", 2, 2, Texture, "texturePath", "colorSpace", "sampler", "fallback"});
+            add({"SampleTexture2DLOD", 1, 1, TextureLOD, "texturePath", "colorSpace", "sampler", "fallback"});
             add({"UnpackNormal", 1, 1, UnpackNormal, {}, {}, {}});
             add({"BlendNormal", 1, 1, BlendNormal, {}, {}, {}});
             add({"Fresnel", 1, 1, Fresnel, {}, {}, {}});

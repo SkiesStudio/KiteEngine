@@ -9,6 +9,9 @@ cbuffer EngineScene : register(b1, space0) {
     float4 u_SunColor;
     column_major float4x4 u_Projection;
     float u_SubsurfaceObjectKey;
+    float u_Time;
+    float u_PrevTime;
+    float u_DeltaTime;
 };
 
 #include "Occlusion.hlsli"
@@ -113,6 +116,8 @@ cbuffer EngineRefraction : register(b9, space0) {
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
 static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
 static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
+static float  g_KiteGraphTime = 0.0;
+static float3 g_KiteGraphWorldPos = float3(0.0, 0.0, 0.0);
 
 struct KiteParticleContext {
     float4 Color;
@@ -220,14 +225,22 @@ float3 KiteEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
 PSInput VSMain(VSInput input) {
     PSInput output;
     float4 world = mul(u_Model, float4(input.Position, 1.0));
-    output.Position = mul(u_ViewProjection, world);
-    output.WorldPos = world.xyz;
     float3 a = mul((float3x3)u_Model, float3(1,0,0));
     float3 b = mul((float3x3)u_Model, float3(0,1,0));
     float3 c = mul((float3x3)u_Model, float3(0,0,1));
     float sign = dot(a, cross(b,c)) < 0 ? -1.0 : 1.0;
     float3 normal = (cross(b,c)*input.Normal.x + cross(c,a)*input.Normal.y + cross(a,b)*input.Normal.z)*sign;
     output.Normal = KiteSafeNormal(normal, float3(0,1,0));
+#ifdef KITE_MATERIAL_GRAPH_HAS_WPO
+    KiteWPOInput wpoIn;
+    wpoIn.LocalPos = input.Position;
+    wpoIn.WorldPos = world.xyz;
+    wpoIn.WorldNormal = output.Normal;
+    wpoIn.TexCoord = input.TexCoord;
+    world.xyz += KiteEvaluateWPO(wpoIn, u_Time);
+#endif
+    output.Position = mul(u_ViewProjection, world);
+    output.WorldPos = world.xyz;
     output.Tangent = float4(mul((float3x3)u_Model, input.Tangent.xyz), input.Tangent.w*sign);
     output.TexCoord = input.TexCoord;
     return output;
@@ -284,6 +297,8 @@ void KiteSetGraphSurfaceContext(PSInput input) {
     g_KiteGraphWorldNormal = geomNormal;
     g_KiteGraphWorldTangent = input.Tangent;
     g_KiteGraphViewDir = viewDir;
+    g_KiteGraphTime = u_Time;
+    g_KiteGraphWorldPos = input.WorldPos;
 }
 
 uint KiteResolveGraphSurfaceType(MaterialSurface surface) {

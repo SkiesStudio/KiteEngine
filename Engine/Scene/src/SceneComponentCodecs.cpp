@@ -296,7 +296,9 @@ namespace Kite {
                 MakeProperty<MeshInstance3D, &MeshInstance3D::Color1>("Color1", PropertyType::Color4),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::Color2>("Color2", PropertyType::Color4),
                 MakeProperty<MeshInstance3D, &MeshInstance3D::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
-                MakeProperty<MeshInstance3D, &MeshInstance3D::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask)
+                MakeProperty<MeshInstance3D, &MeshInstance3D::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
+                MakeProperty<MeshInstance3D, &MeshInstance3D::MaxWPOExtent>("MaxWPOExtent", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.05f)
             };
             RegisterReflectedCodec<MeshInstance3D>(codecs, std::move(desc));
         }

@@ -25,6 +25,14 @@ namespace {
         uv.Signatures = {{{}, {{"uv", Type::Float2, {}}}}};
         Add(registry, std::move(uv));
 
+        MaterialNodeDefinition inputTime; inputTime.Type = "InputTime";
+        inputTime.Signatures = {{{}, {{"time", Type::Float, {}}}}};
+        Add(registry, std::move(inputTime));
+
+        MaterialNodeDefinition inputWorldPos; inputWorldPos.Type = "InputWorldPosition";
+        inputWorldPos.Signatures = {{{}, {{"position", Type::Float3, {}}}}};
+        Add(registry, std::move(inputWorldPos));
+
         MaterialNodeDefinition parameter; parameter.Type = "ParameterRef";
         parameter.ParameterAttribute = "parameter";
         parameter.Attributes = {StringProperty("parameter")};
@@ -80,6 +88,16 @@ namespace {
         for (auto type : types)
             lerp.Signatures.push_back({{Input("a", type, 0), Input("b", type, 1), Input("alpha", Type::Float, 0)}, {{"result", type, {}}}});
         Add(registry, std::move(lerp));
+
+        MaterialNodeDefinition sinNode; sinNode.Type = "Sin";
+        for (auto type : types)
+            sinNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(sinNode));
+
+        MaterialNodeDefinition cosNode; cosNode.Type = "Cos";
+        for (auto type : types)
+            cosNode.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(cosNode));
     }
 
     void RegisterChannels(MaterialNodeRegistry& registry) {
@@ -109,6 +127,16 @@ namespace {
         texture.Properties = {std::move(path), std::move(space), std::move(sampler), std::move(fallback)};
         texture.Signatures = {{{Input("uv", Type::Float2, 0)}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
         Add(registry, std::move(texture));
+
+        MaterialNodeDefinition textureLod; textureLod.Type = "SampleTexture2DLOD"; textureLod.Revision = 1;
+        auto pathLod = StringProperty("texturePath"); pathLod.AssetPath = true; pathLod.DiagnosticCode = "MG_RESOURCE_PATH";
+        auto spaceLod = StringProperty("colorSpace", {"sRGB", "Linear"}); spaceLod.DiagnosticCode = "MG_RESOURCE";
+        auto samplerLod = StringProperty("sampler", {"LinearRepeat", "LinearClamp", "PointRepeat", "PointClamp"}); samplerLod.DiagnosticCode = "MG_RESOURCE";
+        auto fallbackLod = StringProperty("fallback", {"Error", "White", "FlatNormal", "Magenta"});
+        fallbackLod.Required = false; fallbackLod.Default = std::string("Error"); fallbackLod.DiagnosticCode = "MG_RESOURCE";
+        textureLod.Properties = {std::move(pathLod), std::move(spaceLod), std::move(samplerLod), std::move(fallbackLod)};
+        textureLod.Signatures = {{{Input("uv", Type::Float2, 0.0f), Input("lod", Type::Float, 0.0f)}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
+        Add(registry, std::move(textureLod));
         MaterialNodeDefinition unpack; unpack.Type = "UnpackNormal";
         auto rgb = Input("rgb", Type::Float3, 0); rgb.Default->Components = {0.5f,0.5f,1};
         unpack.Signatures = {{{std::move(rgb)}, {{"normal",Type::Float3,{}}}}};
@@ -236,12 +264,28 @@ namespace {
         appendSheenSSSOptical(sigOpticalRefraction);
         appendOpticalTranslucent(sigOpticalRefraction);
 
+        auto withWPO = [](std::vector<MaterialNodePinDefinition> pins) {
+            pins.push_back(Input("WorldPositionOffset", Type::Float3, 0.0f));
+            return pins;
+        };
+
+        auto sigCoreWPO = withWPO(sigCore);
+        auto sigSheenOpticalWPO = withWPO(sigSheenOptical);
+        auto sigCoatAnisoWPO = withWPO(sigCoatAniso);
+        auto sigExtendedWPO = withWPO(sigExtended);
+        auto sigOpticalRefractionWPO = withWPO(sigOpticalRefraction);
+
         surface.Signatures = {
             {std::move(sigCore), {}},
             {std::move(sigSheenOptical), {}},
             {std::move(sigCoatAniso), {}},
             {std::move(sigExtended), {}},
-            {std::move(sigOpticalRefraction), {}}
+            {std::move(sigOpticalRefraction), {}},
+            {std::move(sigCoreWPO), {}},
+            {std::move(sigSheenOpticalWPO), {}},
+            {std::move(sigCoatAnisoWPO), {}},
+            {std::move(sigExtendedWPO), {}},
+            {std::move(sigOpticalRefractionWPO), {}}
         };
         Add(registry, std::move(surface));
     }

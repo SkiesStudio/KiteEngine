@@ -113,6 +113,7 @@ namespace Kite {
         RenderMaterialData Material;
         std::vector<RenderMaterialData> SubmeshMaterials;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        float MaxWPOExtent = 0.0f;
         bool CastsShadows = true;
         bool Selected = false;
     };
@@ -361,6 +362,7 @@ namespace Kite {
         glm::vec3 WorldBoundsMax{ 0.0f };
         bool HasValidBounds = false;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        float MaxWPOExtent = 0.0f;
         bool CastsShadows = true;
         bool Selected = false;
         bool Visible = true;
@@ -403,6 +405,8 @@ namespace Kite {
             EntityToStableUUID.clear();
             Camera = RenderCamera{};
             Skybox = RenderSkyboxData{};
+            SceneTime = 0.0f;
+            PrevSceneTime = 0.0f;
             SceneRevision = 0;
             ViewSceneRevision.reset();
             SceneInstanceID = 0;
@@ -446,6 +450,8 @@ namespace Kite {
         RenderSkyboxData Skybox;
 
         std::unordered_map<uint32_t, UUID> EntityToStableUUID;
+        float SceneTime = 0.0f;
+        float PrevSceneTime = 0.0f;
         uint64_t SceneRevision = 0;
         uint64_t SceneInstanceID = 0;
         uint64_t SceneLifetimeEpoch = 0;

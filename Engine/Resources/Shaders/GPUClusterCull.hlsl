@@ -151,8 +151,10 @@ bool KiteFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
 
 bool KiteIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, GPUMeshletDescriptor ml) {
     uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
-    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u || cullMode != 0u) {
-        return false; // Keep two-sided and non-back-face-culled materials visible
+    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_TWO_SIDED | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
+        inst.LocalBoundsMaxAndPad.w > 0.0f ||
+        cullMode != 0u) {
+        return false; // Keep two-sided, WPO-displaced, and non-back-face-culled materials visible
     }
     uint mFlags = asuint(ml.ConeAxisAndFlags.w);
     float cutoff = ml.ConeApexAndCutoff.w;
@@ -362,6 +364,13 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         }
 
         if (passFilter) {
+            float maxWPO = max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+            if (maxWPO > 0.0f) {
+                float minAxisScale = max(min(length(inst.WorldCol0.xyz), min(length(inst.WorldCol1.xyz), length(inst.WorldCol2.xyz))), 1e-4f);
+                float localWPO = maxWPO / minAxisScale;
+                bMin -= float3(localWPO, localWPO, localWPO);
+                bMax += float3(localWPO, localWPO, localWPO);
+            }
             evaluated = 1u;
 
             if (u_Phase == 0u) {

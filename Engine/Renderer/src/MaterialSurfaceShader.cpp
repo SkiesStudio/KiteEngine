@@ -148,6 +148,34 @@ namespace Kite {
         return body;
     }
 
+    namespace {
+        std::string AssembleWPOSubgraphTemplate(const char* shaderName,
+                                                std::string_view declarations,
+                                                std::string_view wpoFunction) {
+            auto& lib = RHI::RHIShaderLibrary::Get();
+            std::string body = lib.LoadShaderSource(shaderName);
+            if (body.empty()) {
+                throw std::runtime_error(std::string("Missing ") + shaderName + " in RHIShaderLibrary");
+            }
+            auto replace = [&](std::string_view marker, std::string_view value) {
+                const auto position = body.find(marker);
+                if (position == std::string::npos) throw std::logic_error(std::string("Missing WPO template marker in ") + shaderName);
+                body.replace(position, marker.size(), value);
+            };
+            replace("// @KITE_GRAPH_WPO_FUNCTION@", wpoFunction);
+            replace("// @KITE_GRAPH_DECLARATIONS@", declarations);
+            return body;
+        }
+    }
+
+    std::string AssembleVisBufferWPORasterShader(std::string_view declarations, std::string_view wpoFunction) {
+        return AssembleWPOSubgraphTemplate("VisBufferRasterWPO.hlsl", declarations, wpoFunction);
+    }
+
+    std::string AssembleVisBufferWPOMeshShader(std::string_view declarations, std::string_view wpoFunction) {
+        return AssembleWPOSubgraphTemplate("VisBufferMeshShaderWPO.hlsl", declarations, wpoFunction);
+    }
+
     uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout) {
         uint32_t dwords = 0u;
         for (const auto& rc : layout.RootConstants) {

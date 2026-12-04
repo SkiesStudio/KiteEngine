@@ -68,6 +68,13 @@ namespace Kite {
         uint64_t VisMaterialEvalLayoutHash = 0ull;
         uint32_t VisMaterialEvalLayoutHash32 = 0u;
         std::string VisMaterialEvalLayoutHashHex;
+
+        // M26-B2.2a: Programmable WPO VisBuffer Vertex & Mesh shader variants
+        bool HasVisWPO = false;
+        std::string VisWPORasterHLSL;
+        std::string VisWPOMeshHLSL;
+        RHI::RHIShaderBytecode VisWPORasterVS;
+        RHI::RHIShaderBytecode VisWPOMeshMS;
     };
 
     struct DecalExtractedMaterialRecord {

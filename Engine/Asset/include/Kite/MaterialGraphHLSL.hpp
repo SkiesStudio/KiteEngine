@@ -47,6 +47,7 @@ namespace Kite {
         std::string SurfaceType = "Opaque";
         std::string Declarations;
         std::string SurfaceFunction;
+        std::string WPOFunction;
         std::vector<MaterialHLSLParameter> Parameters;
         std::vector<MaterialHLSLTexture> Textures;
         std::string SemanticKey;
@@ -60,6 +61,7 @@ namespace Kite {
         bool UsesBindlessSpace9 = false;
         bool UsesBindlessCompute = false;
         bool UsesDualCoatAndSheen = false;
+        bool UsesWPO = false;
         std::vector<MaterialHLSLParamField> ComputeParamLayout;
         uint32_t ComputeParamPayloadBytes = 64u;
         uint64_t ComputeLayoutHash = 0ull;

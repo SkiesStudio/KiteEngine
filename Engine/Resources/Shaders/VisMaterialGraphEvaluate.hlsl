@@ -166,6 +166,20 @@ struct MaterialSurface {
 static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
 static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
 static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
+static float  g_KiteGraphTime = 0.0;
+static float3 g_KiteGraphWorldPos = float3(0.0, 0.0, 0.0);
+
+float3 KiteComputeWorldNormalFromInstance(GPUInstanceData inst, float3 localN) {
+    float3 aCol = inst.WorldCol0.xyz;
+    float3 bCol = inst.WorldCol1.xyz;
+    float3 cCol = inst.WorldCol2.xyz;
+    float detSign = dot(aCol, cross(bCol, cCol)) < 0.0 ? -1.0 : 1.0;
+    float3 nrmWS = (cross(bCol, cCol) * localN.x +
+                    cross(cCol, aCol) * localN.y +
+                    cross(aCol, bCol) * localN.z) * detSign;
+    float lenSq = dot(nrmWS, nrmWS);
+    return (lenSq > 1e-12) ? (nrmWS * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
+}
 
 float3 KiteSafeNormal(float3 value, float3 fallback) {
     return dot(value, value) > 1e-12 ? normalize(value) : fallback;
@@ -373,6 +387,28 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
     float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);
     float4 wPos2 = KiteInstanceTransformPoint(inst, v2.Position);
+#ifdef KITE_MATERIAL_GRAPH_HAS_WPO
+    {
+        KiteWPOInput wpoIn0;
+        wpoIn0.LocalPos = v0.Position;
+        wpoIn0.WorldPos = wPos0.xyz;
+        wpoIn0.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v0.Normal);
+        wpoIn0.TexCoord = v0.TexCoord;
+        KiteWPOInput wpoIn1;
+        wpoIn1.LocalPos = v1.Position;
+        wpoIn1.WorldPos = wPos1.xyz;
+        wpoIn1.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v1.Normal);
+        wpoIn1.TexCoord = v1.TexCoord;
+        KiteWPOInput wpoIn2;
+        wpoIn2.LocalPos = v2.Position;
+        wpoIn2.WorldPos = wPos2.xyz;
+        wpoIn2.WorldNormal = KiteComputeWorldNormalFromInstance(inst, v2.Normal);
+        wpoIn2.TexCoord = v2.TexCoord;
+        wPos0.xyz += KiteEvaluateWPO(wpoIn0, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
+        wPos1.xyz += KiteEvaluateWPO(wpoIn1, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
+        wPos2.xyz += KiteEvaluateWPO(wpoIn2, u_ResolveTimeParams.x, mat.TextureIndices1AndMeta.x);
+    }
+#endif
 
     float4 c0 = mul(u_ResolveViewProjection, wPos0);
     float4 c1 = mul(u_ResolveViewProjection, wPos1);
@@ -424,6 +460,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     g_KiteGraphWorldNormal = geomN;
     g_KiteGraphWorldTangent = tangentWS;
     g_KiteGraphViewDir = V;
+    g_KiteGraphTime = u_ResolveTimeParams.x;
+    g_KiteGraphWorldPos = worldPos;
 
     MaterialSurface surf = KiteEvaluateMaterialCompute(rawUV, dUVdx, dUVdy, mat.TextureIndices1AndMeta.x);
 

@@ -84,6 +84,13 @@ bool KiteFrustumIntersectsBounds(GPUCullViewDesc view, GPUInstanceData inst, uin
     if (bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
         return true; // Conservative fallback matching LocalShadowMap.cpp
     }
+    float maxWPO = max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+    if (maxWPO > 0.0f) {
+        float minAxisScale = max(min(length(inst.WorldCol0.xyz), min(length(inst.WorldCol1.xyz), length(inst.WorldCol2.xyz))), 1e-4f);
+        float localWPO = maxWPO / minAxisScale;
+        bMin -= float3(localWPO, localWPO, localWPO);
+        bMax += float3(localWPO, localWPO, localWPO);
+    }
 
     float4 clips[8];
     [unroll]

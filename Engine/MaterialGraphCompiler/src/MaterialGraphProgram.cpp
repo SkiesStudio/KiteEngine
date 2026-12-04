@@ -149,6 +149,30 @@ namespace {
             visEvalDesc.ShaderModel = "6_0";
             visEvalDesc.HLSLVersion = "2021";
             outDescs.push_back(std::move(visEvalDesc));
+
+            if (candidate.HasVisWPO && !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty()) {
+                RHI::RHIShaderCompileDesc wpoVsDesc;
+                wpoVsDesc.Source = candidate.VisWPORasterHLSL;
+                wpoVsDesc.SourcePath = "VisBufferRasterWPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                wpoVsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                wpoVsDesc.Format = candidate.VisWPORasterVS.Format;
+                wpoVsDesc.Stage = RHI::RHIShaderStage::Vertex;
+                wpoVsDesc.EntryPoint = "VSIndirectMain";
+                wpoVsDesc.ShaderModel = "6_0";
+                wpoVsDesc.HLSLVersion = "2021";
+                outDescs.push_back(std::move(wpoVsDesc));
+
+                RHI::RHIShaderCompileDesc wpoMsDesc;
+                wpoMsDesc.Source = candidate.VisWPOMeshHLSL;
+                wpoMsDesc.SourcePath = "VisBufferMeshShaderWPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                wpoMsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                wpoMsDesc.Format = candidate.VisWPOMeshMS.Format;
+                wpoMsDesc.Stage = RHI::RHIShaderStage::Mesh;
+                wpoMsDesc.EntryPoint = "MSMain";
+                wpoMsDesc.ShaderModel = "6_5";
+                wpoMsDesc.HLSLVersion = "2021";
+                outDescs.push_back(std::move(wpoMsDesc));
+            }
         }
         return true;
     }
@@ -167,7 +191,9 @@ namespace {
         }
         const bool hasBindlessFrag = candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty();
         const bool hasVisEvalCS = candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty();
-        const size_t expectedCount = 14u + (hasBindlessFrag ? 2u : 0u) + (hasVisEvalCS ? 1u : 0u);
+        const bool hasVisWPO = hasVisEvalCS && candidate.HasVisWPO &&
+                               !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty();
+        const size_t expectedCount = 14u + (hasBindlessFrag ? 2u : 0u) + (hasVisEvalCS ? 1u : 0u) + (hasVisWPO ? 2u : 0u);
         if (stageReflections.size() != expectedCount) {
             if (error) {
                 *error = CompileError(
@@ -199,6 +225,10 @@ namespace {
             const size_t visIdx = hasBindlessFrag ? 16u : 14u;
             candidate.VisMaterialEvalCS.Data = { 1 };
             candidate.VisMaterialEvalReflection = stageReflections[visIdx];
+            if (hasVisWPO) {
+                candidate.VisWPORasterVS.Data = { 1 };
+                candidate.VisWPOMeshMS.Data = { 1 };
+            }
         }
         return Finalize(candidate, error);
     }
@@ -242,6 +272,17 @@ namespace {
                     (candidate.VisMaterialEvalLayoutHash & 0xFFFFFFFFull) ^
                     (candidate.VisMaterialEvalLayoutHash >> 32u));
                 candidate.VisMaterialEvalLayoutHash32 = (folded == 0u) ? 1u : folded;
+                if (candidate.VisMaterialEvalGraph.UsesWPO) {
+                    candidate.HasVisWPO = true;
+                    candidate.VisWPORasterHLSL = AssembleVisBufferWPORasterShader(
+                        candidate.VisMaterialEvalGraph.Declarations,
+                        candidate.VisMaterialEvalGraph.WPOFunction);
+                    candidate.VisWPOMeshHLSL = AssembleVisBufferWPOMeshShader(
+                        candidate.VisMaterialEvalGraph.Declarations,
+                        candidate.VisMaterialEvalGraph.WPOFunction);
+                    candidate.VisWPORasterVS.Format = format;
+                    candidate.VisWPOMeshMS.Format = format;
+                }
             } else {
                 candidate.VisMaterialEvalEligibility.Eligible = false;
                 if (candidate.VisMaterialEvalEligibility.Reason.empty()) {
@@ -395,6 +436,41 @@ namespace {
             if (visEvalComp.Success && visEvalComp.Bytecode.IsValid()) {
                 candidate.VisMaterialEvalCS = std::move(visEvalComp.Bytecode);
                 candidate.VisMaterialEvalReflection = std::move(visEvalComp.Reflection);
+                if (candidate.HasVisWPO && !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty()) {
+                    RHI::RHIShaderCompileDesc wpoVsDesc;
+                    wpoVsDesc.Source = candidate.VisWPORasterHLSL;
+                    wpoVsDesc.SourcePath = "VisBufferRasterWPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                    wpoVsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                    wpoVsDesc.Format = candidate.VisWPORasterVS.Format;
+                    wpoVsDesc.Stage = RHI::RHIShaderStage::Vertex;
+                    wpoVsDesc.EntryPoint = "VSIndirectMain";
+                    wpoVsDesc.ShaderModel = "6_0";
+                    wpoVsDesc.HLSLVersion = "2021";
+                    auto wpoVsComp = compiler.Compile(wpoVsDesc);
+                    if (wpoVsComp.Success && wpoVsComp.Bytecode.IsValid()) {
+                        candidate.VisWPORasterVS = std::move(wpoVsComp.Bytecode);
+                    } else {
+                        candidate.HasVisWPO = false;
+                        candidate.VisMaterialEvalEligibility.Eligible = false;
+                        candidate.VisMaterialEvalEligibility.Reason = "MG_VIS_WPO_VS_SHADER: " + wpoVsComp.ErrorMessage;
+                    }
+
+                    if (candidate.HasVisWPO) {
+                        RHI::RHIShaderCompileDesc wpoMsDesc;
+                        wpoMsDesc.Source = candidate.VisWPOMeshHLSL;
+                        wpoMsDesc.SourcePath = "VisBufferMeshShaderWPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                        wpoMsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                        wpoMsDesc.Format = candidate.VisWPOMeshMS.Format;
+                        wpoMsDesc.Stage = RHI::RHIShaderStage::Mesh;
+                        wpoMsDesc.EntryPoint = "MSMain";
+                        wpoMsDesc.ShaderModel = "6_5";
+                        wpoMsDesc.HLSLVersion = "2021";
+                        auto wpoMsComp = compiler.Compile(wpoMsDesc);
+                        if (wpoMsComp.Success && wpoMsComp.Bytecode.IsValid()) {
+                            candidate.VisWPOMeshMS = std::move(wpoMsComp.Bytecode);
+                        }
+                    }
+                }
             } else {
                 candidate.VisMaterialEvalEligibility.Eligible = false;
                 candidate.VisMaterialEvalEligibility.Reason = "MG_VIS_EVAL_SHADER: " + visEvalComp.ErrorMessage;

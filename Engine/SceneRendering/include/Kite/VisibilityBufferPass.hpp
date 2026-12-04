@@ -171,7 +171,8 @@ namespace Kite {
         bool PrepareIndirectDrawData(const glm::mat4& viewProjection,
                                      const glm::vec3& cameraPos,
                                      const RHI::RHIBuffer* instancesBuffer,
-                                     const RHI::RHIBuffer* gpuDrawRecordsBuffer);
+                                     const RHI::RHIBuffer* gpuDrawRecordsBuffer,
+                                     const glm::vec4& timeParams = glm::vec4(0.0f));
 
         /// Task/Mesh direct draw preparation (`M23-H2.2`). Uploads both `records` (for Compute Resolve)
         /// and `selectedClusters` (for Mesh Shader rasterization).
@@ -206,7 +207,18 @@ namespace Kite {
                                            const RHI::RHIBuffer* instancesBuffer,
                                            const RHI::RHIBuffer* selectedClustersBuffer,
                                            const RHI::RHIBuffer* meshTaskArgBuffer,
-                                           const RHI::RHIBuffer* visibleClusterIndicesBuffer);
+                                           const RHI::RHIBuffer* visibleClusterIndicesBuffer,
+                                           const glm::vec4& timeParams = glm::vec4(0.0f));
+
+        bool PrepareWPOMeshIndirectSlot(uint32_t wpoVariantSlot,
+                                        const glm::mat4& viewProjection,
+                                        const glm::vec3& cameraPos,
+                                        const RHI::RHIBuffer* geometryArena,
+                                        const RHI::RHIBuffer* instancesBuffer,
+                                        const RHI::RHIBuffer* selectedClustersBuffer,
+                                        const RHI::RHIBuffer* meshTaskArgBuffer,
+                                        const RHI::RHIBuffer* visibleClusterIndicesBuffer,
+                                        const glm::vec4& timeParams = glm::vec4(0.0f));
 
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
@@ -217,6 +229,12 @@ namespace Kite {
                                                        CullMode cullMode,
                                                        bool reverseWinding,
                                                        bool indirectLookupStream = false);
+
+        nri::Pipeline* GetOrCreateWPORasterPipeline(uint32_t layoutHash32,
+                                                    const RHI::RHIShaderBytecode& wpoVS,
+                                                    nri::Format depthFormat,
+                                                    CullMode cullMode,
+                                                    bool reverseWinding);
 
         bool DeclareRasterPass(RenderGraph& graph,
                                std::string_view passName,
@@ -279,6 +297,19 @@ namespace Kite {
                                         bool reverseWinding = false,
                                         uint32_t drawCapOverride = 0u);
 
+        bool RecordWPOIndirectRaster(uint32_t layoutHash32,
+                                     const RHI::RHIShaderBytecode& wpoVS,
+                                     RHI::RHICommandBuffer& commands,
+                                     nri::Format depthFormat,
+                                     const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                     uint32_t batchSlot,
+                                     uint32_t viewportWidth,
+                                     uint32_t viewportHeight,
+                                     RHI::RHIBindlessRegistry& bindless,
+                                     CullMode cullMode = CullMode::Back,
+                                     bool reverseWinding = false,
+                                     uint32_t drawCapOverride = 0u);
+
         bool DeclareMeshRasterPass(RenderGraph& graph,
                                    std::string_view passName,
                                    const RHI::RHITexture& visBuffer,
@@ -325,6 +356,22 @@ namespace Kite {
                                             CullMode cullMode = CullMode::Back,
                                             bool reverseWinding = false,
                                             uint32_t cutoutSpace8VariantSlot = 0u);
+
+        bool RecordWPOMeshShaderIndirect(uint32_t layoutHash32,
+                                         const RHI::RHIShaderBytecode& wpoMS,
+                                         RHI::RHICommandBuffer& commands,
+                                         nri::Format depthFormat,
+                                         const RHI::RHIBuffer& meshTaskArgBuffer,
+                                         uint64_t argOffset,
+                                         uint32_t viewportWidth,
+                                         uint32_t viewportHeight,
+                                         RHI::RHIBindlessRegistry& bindless,
+                                         CullMode cullMode = CullMode::Back,
+                                         bool reverseWinding = false,
+                                         uint32_t wpoSpace8VariantSlot = 0u);
+
+        bool HasWPORasterPipelines() const { return IsValid() && m_CutoutRasterLayout.IsValid() && m_RasterPS.IsValid(); }
+        bool HasWPOMeshRasterPipelines() const { return IsValid() && m_MeshRasterAvailable && m_CutoutMeshRasterLayout.IsValid(); }
 
         bool DeclareResolvePass(RenderGraph& graph,
                                 std::string_view passName,
@@ -431,6 +478,7 @@ namespace Kite {
         struct alignas(16) VisRasterCameraCB {
             glm::mat4 ViewProjection{ 1.0f };
             glm::vec4 CameraPos{ 0.0f, 0.0f, 0.0f, 1.0f };
+            glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };
         };
 
         struct SlotResources {
@@ -453,6 +501,7 @@ namespace Kite {
             std::array<nri::DescriptorSet*, 6> MeshRasterIndirectSpace8Sets{};
             nri::DescriptorSet* CutoutMeshRasterSpace9Set = nullptr;
             std::array<nri::DescriptorSet*, 6> CutoutMeshRasterIndirectSpace8Sets{};
+            std::array<nri::DescriptorSet*, 8> WPOMeshRasterIndirectSpace8Sets{};
             bool CutoutRasterSpace9Populated = false;
             bool CutoutMeshRasterSpace9Populated = false;
             nri::DescriptorSet* ResolveSpace2Set = nullptr;
@@ -510,6 +559,11 @@ namespace Kite {
                               const VisResolveDispatchInputs& inputs);
         nri::Pipeline* GetOrCreateMeshRasterPipeline(nri::Format depthFormat, CullMode cullMode, bool reverseWinding);
         nri::Pipeline* GetOrCreateCutoutMeshRasterPipeline(nri::Format depthFormat, CullMode cullMode, bool reverseWinding);
+        nri::Pipeline* GetOrCreateWPOMeshRasterPipeline(uint32_t layoutHash32,
+                                                        const RHI::RHIShaderBytecode& wpoMS,
+                                                        nri::Format depthFormat,
+                                                        CullMode cullMode,
+                                                        bool reverseWinding);
 
         VisibilityBufferPassDesc m_Desc{};
         std::string m_Diagnostic;
@@ -582,6 +636,8 @@ namespace Kite {
         std::unordered_map<uint64_t, nri::Pipeline*> m_CutoutRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MeshRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_CutoutMeshRasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_WPORasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_WPOMeshRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MatGraphPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
@@ -612,6 +668,9 @@ namespace Kite {
         std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantVisibleIndicesLeases;
         std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantArgLeases;
         std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantVisibleIndicesLeases;
+        std::array<RHI::RHIResourceLease, 8> m_ActiveWPOMeshVariantArgLeases;
+        std::array<RHI::RHIResourceLease, 8> m_ActiveWPOMeshVariantVisibleIndicesLeases;
+        glm::vec4 m_ActiveTimeParams{ 0.0f };
         nri::Descriptor* m_ActiveInstancesSRV = nullptr;
     };
 

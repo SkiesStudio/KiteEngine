@@ -90,6 +90,18 @@ namespace Kite::Passes {
         return m_Cullers[cullIdx].Init(cullerDesc);
     }
 
+    bool VisibilityBufferScenePass::EnsureWPOCullerInitialized(uint32_t wpoIdx) {
+        if (wpoIdx >= m_WPOCullers.size()) return false;
+        if (m_WPOCullers[wpoIdx].IsValid()) return true;
+        GPUClusterCullerDesc cullerDesc{};
+        cullerDesc.MaxCandidates = 32768u;
+        cullerDesc.MaxDrawCount = 32768u;
+        cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
+        cullerDesc.FrameSlotCount = 3u;
+        cullerDesc.DebugName = "SceneVisWPOCuller_" + std::to_string(wpoIdx);
+        return m_WPOCullers[wpoIdx].Init(cullerDesc);
+    }
+
     bool VisibilityBufferScenePass::Init() {
         Shutdown();
         auto& device = RHIDevice::Get();
@@ -340,6 +352,9 @@ namespace Kite::Passes {
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
+        m_DeclaredWPOMask = 0u;
+        m_ActiveWPOMask = 0u;
+        for (auto& s : m_ActiveWPOSlots) s = {};
         m_PreparedEligibleCount = 0u;
 
         m_CompositePSOs.clear();
@@ -359,6 +374,9 @@ namespace Kite::Passes {
         m_DeviceEpoch = 0ull;
 
         for (auto& culler : m_Cullers) {
+            culler.Shutdown();
+        }
+        for (auto& culler : m_WPOCullers) {
             culler.Shutdown();
         }
         m_DAGSelector.Shutdown();
@@ -458,6 +476,9 @@ namespace Kite::Passes {
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
+        m_DeclaredWPOMask = 0u;
+        m_ActiveWPOMask = 0u;
+        for (auto& s : m_ActiveWPOSlots) s = {};
         m_PreparedEligibleCount = 0u;
         m_ActiveViewRes = nullptr;
         if (binding.Enabled) {
@@ -473,6 +494,11 @@ namespace Kite::Passes {
             m_DAGSelector.StampCompletion({});
         }
         for (auto& culler : m_Cullers) {
+            if (culler.IsPrepared()) {
+                culler.StampCompletion({});
+            }
+        }
+        for (auto& culler : m_WPOCullers) {
             if (culler.IsPrepared()) {
                 culler.StampCompletion({});
             }
@@ -638,6 +664,9 @@ namespace Kite::Passes {
 
         m_Owner->m_DeclaredCullMask = 0u;
         m_Owner->m_ActiveCullMask = 0u;
+        m_Owner->m_DeclaredWPOMask = 0u;
+        m_Owner->m_ActiveWPOMask = 0u;
+        for (auto& s : m_Owner->m_ActiveWPOSlots) s = {};
         m_Owner->m_HasEligibleDraws = false;
         m_Owner->m_LastUsedBinnedResolve = false;
         m_Owner->m_LastUsedTwoPhaseHiZ = false;
@@ -650,8 +679,8 @@ namespace Kite::Passes {
             if (mi.Material.UseCustomShader && !mi.Material.UseMaterialGraph) continue;
             SurfaceType surf = SurfaceType::Opaque;
             CullMode cull = CullMode::None;
+            std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
             if (mi.Material.UseMaterialGraph) {
-                std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
                 if (b.FrameState->ViewOverrides && b.FrameState->ViewOverrides->MaterialGraphGenerationOverride) {
                     mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
                         b.FrameState->ViewOverrides->MaterialGraphGenerationOverride);
@@ -675,6 +704,35 @@ namespace Kite::Passes {
                 cull = mat ? mat->GetDesc().CullMode : CullMode::None;
             }
             if (surf != SurfaceType::Opaque && !(surf == SurfaceType::Cutout && !mi.Material.UseMaterialGraph)) continue;
+            if (surf == SurfaceType::Opaque && mi.Material.UseMaterialGraph &&
+                mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native &&
+                mgGen->Native->HasVisMaterialEvalPass && mgGen->Native->HasVisWPOPass &&
+                mgGen->Native->VisWPORasterVSBytecode.IsValid() &&
+                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty()) {
+                const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
+                uint32_t slot = UINT32_MAX;
+                for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                    if ((m_Owner->m_DeclaredWPOMask & (1u << w)) != 0u) {
+                        if (m_Owner->m_ActiveWPOSlots[w].LayoutHash32 == h32 &&
+                            m_Owner->m_ActiveWPOSlots[w].Cull == cull) {
+                            slot = w;
+                            break;
+                        }
+                    } else if (slot == UINT32_MAX) {
+                        slot = w;
+                    }
+                }
+                if (slot != UINT32_MAX) {
+                    if (!m_Owner->EnsureWPOCullerInitialized(slot)) {
+                        return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing WPO cluster culler");
+                    }
+                    m_Owner->m_ActiveWPOSlots[slot] = {
+                        h32, cull, mgGen->Native->VisWPORasterVSBytecode, mgGen->Native->VisWPOMeshMSBytecode
+                    };
+                    m_Owner->m_DeclaredWPOMask |= (1u << slot);
+                }
+                continue;
+            }
             const uint32_t cullIdx = BucketIndexForSurfaceAndCull(surf, cull);
             if (!m_Owner->EnsureCullerInitialized(cullIdx)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing cluster culler for cull mode");
@@ -688,6 +746,11 @@ namespace Kite::Passes {
                     break;
                 }
             }
+        } else if (m_Owner->m_DeclaredWPOMask != 0u) {
+            if (!m_Owner->EnsureCullerInitialized(0u)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing HiZ builder cluster culler");
+            }
+            m_Owner->m_HiZBuilderIdx = 0u;
         }
         return {};
     }
@@ -792,10 +855,31 @@ namespace Kite::Passes {
                 *b.EffectiveRoute, item.SurfaceType, item.IsSkinned,
                 item.UseCustomShader, isMaterialGraph, isSupportedBindlessGraph, itemIsSSS);
             const bool isCutoutEligible = (elig == MaterialVisibilityEligibility::EligibleBuiltInCutout) && cutoutRasterReady;
+            uint32_t wpoSlot = UINT32_MAX;
+            const bool itemHasWPO =
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) &&
+                item.CustomGeneration && item.CustomGeneration->HasVisWPOPass;
+            if (itemHasWPO) {
+                const uint32_t h32 = item.CustomGeneration->VisMaterialEvalLayoutHash32;
+                const bool wpoReady = m_Owner->m_Pass.HasWPORasterPipelines() &&
+                    (!useMeshShaderForFrame || (m_Owner->m_Pass.HasWPOMeshRasterPipelines() &&
+                                                item.CustomGeneration->VisWPOMeshMSBytecode.IsValid()));
+                if (wpoReady) {
+                    for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                        if ((m_Owner->m_DeclaredWPOMask & (1u << w)) != 0u &&
+                            m_Owner->m_ActiveWPOSlots[w].LayoutHash32 == h32 &&
+                            m_Owner->m_ActiveWPOSlots[w].Cull == item.CullMode) {
+                            wpoSlot = w;
+                            break;
+                        }
+                    }
+                }
+            }
             if ((elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque &&
                  elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
                  !isCutoutEligible) ||
-                (!isMaterialGraph && itemDualCoatAndSheen)) {
+                (!isMaterialGraph && itemDualCoatAndSheen) ||
+                (itemHasWPO && wpoSlot == UINT32_MAX)) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;
                 } else {
@@ -820,7 +904,7 @@ namespace Kite::Passes {
                 continue;
             }
             const uint32_t cullIdx = BucketIndexForSurfaceAndCull(item.SurfaceType, item.CullMode);
-            if ((m_Owner->m_DeclaredCullMask & (1u << cullIdx)) == 0u) {
+            if (wpoSlot == UINT32_MAX && (m_Owner->m_DeclaredCullMask & (1u << cullIdx)) == 0u) {
                 ++fallbackCount;
                 continue;
             }
@@ -1080,14 +1164,19 @@ namespace Kite::Passes {
             dagInputs.push_back(dagIn);
             if (instIdx < bucketPatches.size()) {
                 bucketPatches[instIdx] = {
-                    cullIdx,
+                    (wpoSlot != UINT32_MAX) ? (kGPUPipelineBucketWPOBase + wpoSlot) : cullIdx,
                     static_cast<uint8_t>(item.CullMode == CullMode::None ? 1u : 0u),
                     1u,
-                    static_cast<uint8_t>(item.SurfaceType == SurfaceType::Cutout ? 1u : 0u)
+                    static_cast<uint8_t>(item.SurfaceType == SurfaceType::Cutout ? 1u : 0u),
+                    static_cast<uint8_t>(wpoSlot != UINT32_MAX ? 1u : 0u)
                 };
             }
 
-            m_Owner->m_ActiveCullMask |= (1u << cullIdx);
+            if (wpoSlot != UINT32_MAX) {
+                m_Owner->m_ActiveWPOMask |= (1u << wpoSlot);
+            } else {
+                m_Owner->m_ActiveCullMask |= (1u << cullIdx);
+            }
             seenInstanceSubmesh[submeshKey] = 1u;
             item.HandledByVisibilityBuffer = true;
             ++eligibleCount;
@@ -1144,7 +1233,7 @@ namespace Kite::Passes {
 
             if (!m_Owner->m_Pass.PrepareIndirectDrawData(
                     b.ViewProjectionZO, context.Camera->GetPosition(),
-                    fs.InstanceSlice.Buffer, m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer())) {
+                    fs.InstanceSlice.Buffer, m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer(), b.TimeParams)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: PrepareIndirectDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
             }
 
@@ -1160,14 +1249,14 @@ namespace Kite::Passes {
                                    kGPUClusterCullEnableHiZ |
                                    kGPUClusterCullDAGSelectedMode;
             cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
-            cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned;
+            cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO;
 
             for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u) continue;
                 const bool isCutout = IsCutoutBucket(c);
                 cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident |
                                            (isCutout ? kGPUInstanceFlagCutout : 0u);
-                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned |
+                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO |
                                            (isCutout ? 0u : kGPUInstanceFlagCutout);
                 cullParams.BucketFilter = c;
                 if (!m_Owner->m_Cullers[c].PrepareTwoPhaseDAG(
@@ -1187,11 +1276,11 @@ namespace Kite::Passes {
                         ? (m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
                                c - 3u, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) &&
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams) &&
                            m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
                                c, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp))
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams))
                         : (m_Owner->m_Pass.PrepareMeshIndirectSlot(
                                c, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
@@ -1202,6 +1291,39 @@ namespace Kite::Passes {
                                m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp));
                     if (!preparedMeshSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
+                    }
+                }
+            }
+
+            for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u) continue;
+                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident | kGPUInstanceFlagHasWPO;
+                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned | kGPUInstanceFlagCutout;
+                cullParams.BucketFilter = kGPUPipelineBucketWPOBase + w;
+                if (!m_Owner->m_WPOCullers[w].PrepareTwoPhaseDAG(
+                        fs.InstanceSlice, *fs.GeometryArena,
+                        *m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        *m_Owner->m_DAGSelector.GetMeshTaskArgBuffer(),
+                        m_Owner->m_DAGSelector.GetMaxOutputClusters(),
+                        cullParams, viewRes.OcclusionHiZ)) {
+                    return RenderPassResult::Failed("VisBufferDAGSelect: WPO GPUClusterCuller prepare failed: " + m_Owner->m_WPOCullers[w].GetDiagnostic());
+                }
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* p1Arg = m_Owner->m_WPOCullers[w].GetActivePhase1MeshTaskArgBuffer();
+                    const auto* p1Lkp = m_Owner->m_WPOCullers[w].GetActivePhase1LookupBuffer();
+                    const auto* p2Arg = m_Owner->m_WPOCullers[w].GetActivePhase2MeshTaskArgBuffer();
+                    const auto* p2Lkp = m_Owner->m_WPOCullers[w].GetActivePhase2LookupBuffer();
+                    const bool preparedWPOSlots =
+                        m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
+                            w, b.ViewProjectionZO, context.Camera->GetPosition(),
+                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams) &&
+                        m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
+                            kMaxActiveWPOPassSlots + w, b.ViewProjectionZO, context.Camera->GetPosition(),
+                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams);
+                    if (!preparedWPOSlots) {
+                        return RenderPassResult::Failed("VisBufferDAGSelect: PrepareWPOMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
                 }
             }
@@ -1266,7 +1388,8 @@ namespace Kite::Passes {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
             return { RenderPassStatus::Disabled, "VisBufferPhase1Cull: disabled" };
         }
-        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->HistoryHiZResources.empty() ||
+        if ((m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u) ||
+            m_Owner->m_Binding->HistoryHiZResources.empty() ||
             m_Owner->m_Binding->FailOpenHiZResource == UINT32_MAX) {
             return { RenderPassStatus::Disabled, "VisBufferPhase1Cull: no cluster candidates" };
         }
@@ -1275,7 +1398,8 @@ namespace Kite::Passes {
 
     void VisibilityBufferScenePass::Phase1CullStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
-            !m_Owner->m_ActiveViewRes || m_Owner->m_DeclaredCullMask == 0u) {
+            !m_Owner->m_ActiveViewRes ||
+            (m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u)) {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
@@ -1286,6 +1410,12 @@ namespace Kite::Passes {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
             m_Owner->m_Cullers[c].DeclarePhase1CullTextures(
+                graph, passName, b.HistoryHiZResources, b.FailOpenHiZResource, histValid);
+        }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            const std::string passName = "VisBufferPhase1Cull_WPO_" + std::to_string(w);
+            m_Owner->m_WPOCullers[w].DeclarePhase1CullTextures(
                 graph, passName, b.HistoryHiZResources, b.FailOpenHiZResource, histValid);
         }
     }
@@ -1301,6 +1431,14 @@ namespace Kite::Passes {
             const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
             if (!m_Owner->m_Cullers[c].DeclarePhase1CullReads(*context.Graph, passName)) {
                 return RenderPassResult::Failed("VisBufferPhase1Cull: DeclarePhase1CullReads failed");
+            }
+        }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            const std::string passName = "VisBufferPhase1Cull_WPO_" + std::to_string(w);
+            if (!m_Owner->m_WPOCullers[w].DeclarePhase1CullReads(*context.Graph, passName)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: WPO DeclarePhase1CullReads failed");
             }
         }
         return {};
@@ -1320,6 +1458,20 @@ namespace Kite::Passes {
             if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
             if (!m_Owner->m_Cullers[c].RecordPhase1Cull(*context.Commands)) {
                 return RenderPassResult::Failed("VisBufferPhase1Cull: RecordPhase1Cull failed");
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 4u;
+            }
+        }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            const std::string passName = "VisBufferPhase1Cull_WPO_" + std::to_string(w);
+            if (!m_Recorder.BeginPass(passName)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: BeginPass failed: " + context.Graph->GetError());
+            }
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            if (!m_Owner->m_WPOCullers[w].RecordPhase1Cull(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: WPO RecordPhase1Cull failed");
             }
             if (m_Owner->m_Binding->FrameState) {
                 m_Owner->m_Binding->FrameState->DispatchCount += 4u;
@@ -1361,7 +1513,8 @@ namespace Kite::Passes {
         }
         m_Recorder.Reset(&context);
         const auto& fs = *m_Owner->m_Binding->FrameState;
-        if (!m_Owner->m_HasEligibleDraws || m_Owner->m_ActiveCullMask == 0u) {
+        if (!m_Owner->m_HasEligibleDraws ||
+            (m_Owner->m_ActiveCullMask == 0u && m_Owner->m_ActiveWPOMask == 0u)) {
             return {};
         }
 
@@ -1384,9 +1537,28 @@ namespace Kite::Passes {
                 }
             }
         }
-        if ((m_Owner->m_ActiveCullMask & 0x38u) != 0u &&
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            if (m_Owner->m_UseMeshShaderForFrame) {
+                if (!m_Owner->m_Pass.DeclareMeshRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        m_Owner->m_WPOCullers[w].GetActivePhase1MeshTaskArgBuffer(),
+                        m_Owner->m_WPOCullers[w].GetActivePhase1LookupBuffer())) {
+                    return RenderPassResult::Failed("VisBufferRaster: Phase 1 WPO mesh read declaration failed");
+                }
+            } else {
+                if (!m_Owner->m_Pass.DeclareIndirectRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        *m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer(),
+                        m_Owner->m_WPOCullers[w].GetPhase1Batch(), m_Owner->m_WPOCullers[w].GetActiveSlot())) {
+                    return RenderPassResult::Failed("VisBufferRaster: Phase 1 WPO indirect read declaration failed");
+                }
+            }
+        }
+        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u) &&
             !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
-            return RenderPassResult::Failed("VisBufferRaster: Phase 1 cutout bindless read declaration failed");
+            return RenderPassResult::Failed("VisBufferRaster: Phase 1 cutout/WPO bindless read declaration failed");
         }
         return {};
     }
@@ -1422,7 +1594,7 @@ namespace Kite::Passes {
         rd.depth = vd;
         m_Recorder.BeginRendering(rd);
 
-        if (m_Owner->m_HasEligibleDraws && m_Owner->m_ActiveCullMask != 0u) {
+        if (m_Owner->m_HasEligibleDraws && (m_Owner->m_ActiveCullMask != 0u || m_Owner->m_ActiveWPOMask != 0u)) {
             if (!m_Owner->m_UseMeshShaderForFrame && !fs.GeometryArena->BindVertexAndIndexBuffers(cmd)) {
                 m_Recorder.EndRendering();
                 return RenderPassResult::Failed("VisBufferRaster: GeometryArena bind failed");
@@ -1457,6 +1629,29 @@ namespace Kite::Passes {
                 }
                 if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
             }
+            for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+                const auto& slot = m_Owner->m_ActiveWPOSlots[w];
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* argBuf = m_Owner->m_WPOCullers[w].GetActivePhase1MeshTaskArgBuffer();
+                    const bool recorded = argBuf && m_Owner->m_Pass.RecordWPOMeshShaderIndirect(
+                        slot.LayoutHash32, slot.WPOMS, cmd, b.DepthFormat, *argBuf, 0ull,
+                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, w);
+                    if (!recorded) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferRaster: RecordWPOMeshShaderIndirect (Phase 1) failed");
+                    }
+                } else {
+                    const bool recorded = m_Owner->m_Pass.RecordWPOIndirectRaster(
+                        slot.LayoutHash32, slot.WPOVS, cmd, b.DepthFormat, m_Owner->m_WPOCullers[w].GetPhase1Batch(),
+                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding);
+                    if (!recorded) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferRaster: RecordWPOIndirectRaster (Phase 1) failed");
+                    }
+                }
+                if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
+            }
             if (fs.RenderedEntityCount) *fs.RenderedEntityCount += m_Owner->m_PreparedEligibleCount;
         }
         m_Recorder.EndRendering();
@@ -1475,7 +1670,8 @@ namespace Kite::Passes {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
             return { RenderPassStatus::Disabled, "VisBufferHiZMax: disabled" };
         }
-        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty()) {
+        if ((m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u) ||
+            m_Owner->m_Binding->CurrentHiZResources.empty()) {
             return { RenderPassStatus::Disabled, "VisBufferHiZMax: no cluster candidates" };
         }
         return {};
@@ -1483,7 +1679,8 @@ namespace Kite::Passes {
 
     void VisibilityBufferScenePass::HiZMaxStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
-            m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty()) {
+            (m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u) ||
+            m_Owner->m_Binding->CurrentHiZResources.empty()) {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
@@ -1526,7 +1723,8 @@ namespace Kite::Passes {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
             return { RenderPassStatus::Disabled, "VisBufferPhase2Retest: disabled" };
         }
-        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty() ||
+        if ((m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u) ||
+            m_Owner->m_Binding->CurrentHiZResources.empty() ||
             m_Owner->m_Binding->FailOpenHiZResource == UINT32_MAX) {
             return { RenderPassStatus::Disabled, "VisBufferPhase2Retest: no cluster candidates" };
         }
@@ -1534,7 +1732,8 @@ namespace Kite::Passes {
     }
 
     void VisibilityBufferScenePass::Phase2RetestStagePass::Declare(RenderGraph& graph) {
-        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || m_Owner->m_DeclaredCullMask == 0u) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            (m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u)) {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
@@ -1542,6 +1741,12 @@ namespace Kite::Passes {
             if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
             m_Owner->m_Cullers[c].DeclarePhase2RetestTextures(
+                graph, passName, b.CurrentHiZResources, b.FailOpenHiZResource);
+        }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            const std::string passName = "VisBufferPhase2Retest_WPO_" + std::to_string(w);
+            m_Owner->m_WPOCullers[w].DeclarePhase2RetestTextures(
                 graph, passName, b.CurrentHiZResources, b.FailOpenHiZResource);
         }
     }
@@ -1557,6 +1762,14 @@ namespace Kite::Passes {
             const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
             if (!m_Owner->m_Cullers[c].DeclarePhase2RetestReads(*context.Graph, passName)) {
                 return RenderPassResult::Failed("VisBufferPhase2Retest: DeclarePhase2RetestReads failed");
+            }
+        }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            const std::string passName = "VisBufferPhase2Retest_WPO_" + std::to_string(w);
+            if (!m_Owner->m_WPOCullers[w].DeclarePhase2RetestReads(*context.Graph, passName)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: WPO DeclarePhase2RetestReads failed");
             }
         }
         return {};
@@ -1581,6 +1794,20 @@ namespace Kite::Passes {
                 m_Owner->m_Binding->FrameState->DispatchCount += 4u;
             }
         }
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_DeclaredWPOMask & (1u << w)) == 0u) continue;
+            const std::string passName = "VisBufferPhase2Retest_WPO_" + std::to_string(w);
+            if (!m_Recorder.BeginPass(passName)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: BeginPass failed: " + context.Graph->GetError());
+            }
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            if (!m_Owner->m_WPOCullers[w].RecordPhase2Retest(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: WPO RecordPhase2Retest failed");
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 4u;
+            }
+        }
         return {};
     }
 
@@ -1595,7 +1822,7 @@ namespace Kite::Passes {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
             return { RenderPassStatus::Disabled, "VisBufferPhase2Raster: disabled" };
         }
-        if (m_Owner->m_DeclaredCullMask == 0u) {
+        if (m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u) {
             return { RenderPassStatus::Disabled, "VisBufferPhase2Raster: no cluster candidates" };
         }
         if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState) {
@@ -1606,7 +1833,8 @@ namespace Kite::Passes {
 
     void VisibilityBufferScenePass::Phase2RasterStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
-            !m_Owner->m_ActiveViewRes || m_Owner->m_DeclaredCullMask == 0u) {
+            !m_Owner->m_ActiveViewRes ||
+            (m_Owner->m_DeclaredCullMask == 0u && m_Owner->m_DeclaredWPOMask == 0u)) {
             return;
         }
         const auto& b = *m_Owner->m_Binding;
@@ -1622,7 +1850,8 @@ namespace Kite::Passes {
         }
         m_Recorder.Reset(&context);
         const auto& fs = *m_Owner->m_Binding->FrameState;
-        if (!m_Owner->m_HasEligibleDraws || m_Owner->m_ActiveCullMask == 0u) {
+        if (!m_Owner->m_HasEligibleDraws ||
+            (m_Owner->m_ActiveCullMask == 0u && m_Owner->m_ActiveWPOMask == 0u)) {
             return {};
         }
 
@@ -1645,9 +1874,28 @@ namespace Kite::Passes {
                 }
             }
         }
-        if ((m_Owner->m_ActiveCullMask & 0x38u) != 0u &&
+        for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+            if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+            if (m_Owner->m_UseMeshShaderForFrame) {
+                if (!m_Owner->m_Pass.DeclareMeshRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        m_Owner->m_WPOCullers[w].GetActivePhase2MeshTaskArgBuffer(),
+                        m_Owner->m_WPOCullers[w].GetActivePhase2LookupBuffer())) {
+                    return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 WPO mesh read declaration failed");
+                }
+            } else {
+                if (!m_Owner->m_Pass.DeclareIndirectRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        *m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer(),
+                        m_Owner->m_WPOCullers[w].GetPhase2Batch(), m_Owner->m_WPOCullers[w].GetActiveSlot())) {
+                    return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 WPO indirect read declaration failed");
+                }
+            }
+        }
+        if (((m_Owner->m_ActiveCullMask & 0x38u) != 0u || m_Owner->m_ActiveWPOMask != 0u) &&
             !m_Owner->m_Pass.DeclareCutoutRasterBindlessReads(*context.Graph, GetName())) {
-            return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 cutout bindless read declaration failed");
+            return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 cutout/WPO bindless read declaration failed");
         }
         return {};
     }
@@ -1681,7 +1929,7 @@ namespace Kite::Passes {
         rd.depth = vd;
         m_Recorder.BeginRendering(rd);
 
-        if (m_Owner->m_HasEligibleDraws && m_Owner->m_ActiveCullMask != 0u) {
+        if (m_Owner->m_HasEligibleDraws && (m_Owner->m_ActiveCullMask != 0u || m_Owner->m_ActiveWPOMask != 0u)) {
             if (!m_Owner->m_UseMeshShaderForFrame && !fs.GeometryArena->BindVertexAndIndexBuffers(cmd)) {
                 m_Recorder.EndRendering();
                 return RenderPassResult::Failed("VisBufferPhase2Raster: GeometryArena bind failed");
@@ -1712,6 +1960,29 @@ namespace Kite::Passes {
                     if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferPhase2Raster: RecordIndirectRaster (Phase 2) failed");
+                    }
+                }
+                if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
+            }
+            for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u || !m_Owner->m_WPOCullers[w].IsPrepared()) continue;
+                const auto& slot = m_Owner->m_ActiveWPOSlots[w];
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* argBuf = m_Owner->m_WPOCullers[w].GetActivePhase2MeshTaskArgBuffer();
+                    const bool recorded = argBuf && m_Owner->m_Pass.RecordWPOMeshShaderIndirect(
+                        slot.LayoutHash32, slot.WPOMS, cmd, b.DepthFormat, *argBuf, 0ull,
+                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, kMaxActiveWPOPassSlots + w);
+                    if (!recorded) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferPhase2Raster: RecordWPOMeshShaderIndirect (Phase 2) failed");
+                    }
+                } else {
+                    const bool recorded = m_Owner->m_Pass.RecordWPOIndirectRaster(
+                        slot.LayoutHash32, slot.WPOVS, cmd, b.DepthFormat, m_Owner->m_WPOCullers[w].GetPhase2Batch(),
+                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding);
+                    if (!recorded) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferPhase2Raster: RecordWPOIndirectRaster (Phase 2) failed");
                     }
                 }
                 if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
@@ -2353,6 +2624,11 @@ namespace Kite::Passes {
                 culler.StampCompletion(token);
             }
         }
+        for (auto& culler : m_WPOCullers) {
+            if (culler.IsPrepared()) {
+                culler.StampCompletion(token);
+            }
+        }
         if (m_CompositeRing.IsValid()) {
             m_CompositeRing.StampActiveCompletion(token);
         }
@@ -2376,6 +2652,9 @@ namespace Kite::Passes {
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
+        m_DeclaredWPOMask = 0u;
+        m_ActiveWPOMask = 0u;
+        for (auto& s : m_ActiveWPOSlots) s = {};
         m_PreparedEligibleCount = 0u;
     }
 

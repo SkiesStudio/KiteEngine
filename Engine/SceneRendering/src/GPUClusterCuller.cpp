@@ -1031,6 +1031,16 @@ namespace Kite {
                 bMin = c - glm::vec3(r);
                 bMax = c + glm::vec3(r);
             }
+            const float minAxisScale = std::max(1e-4f, std::min({
+                glm::length(glm::vec3(inst.WorldCol0)),
+                glm::length(glm::vec3(inst.WorldCol1)),
+                glm::length(glm::vec3(inst.WorldCol2))
+            }));
+            const float localWpoMargin = std::max(0.0f, inst.LocalBoundsMaxAndPad.w) / minAxisScale;
+            if (localWpoMargin > 0.0f) {
+                bMin -= glm::vec3(localWpoMargin);
+                bMax += glm::vec3(localWpoMargin);
+            }
 
             const glm::mat4 model = ReconstructMat4(inst.WorldCol0, inst.WorldCol1, inst.WorldCol2, inst.WorldCol3);
             if ((params.ModeFlags & kGPUClusterCullEnableFrustum) != 0u && !CPUFrustumTestAABB(curVP, model, bMin, bMax)) {
@@ -1039,7 +1049,8 @@ namespace Kite {
             }
 
             bool coneCulled = false;
-            if (ml && (params.ModeFlags & kGPUClusterCullEnableNormalCone) != 0u) {
+            const bool hasWPO = ((flags & kGPUInstanceFlagHasWPO) != 0u) || (inst.LocalBoundsMaxAndPad.w > 0.0f);
+            if (!hasWPO && ml && (params.ModeFlags & kGPUClusterCullEnableNormalCone) != 0u) {
                 const uint32_t cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
                 const uint32_t mFlags = ExtractMeshletFlags(*ml);
                 const float cutoff = ml->ConeApexAndCutoff.w;

@@ -17,6 +17,7 @@ namespace Kite {
     inline constexpr uint32_t kGPUInstanceFlagForceLOD0        = 1u << 7;
     inline constexpr uint32_t kGPUInstanceFlagArenaResident    = 1u << 8;
     inline constexpr uint32_t kGPUInstanceFlagHasClusterDAG    = 1u << 9;
+    inline constexpr uint32_t kGPUInstanceFlagHasWPO           = 1u << 10;
 
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;
@@ -24,6 +25,8 @@ namespace Kite {
     inline constexpr uint32_t kGPUPipelineBucketCutoutCullNone  = 3u;
     inline constexpr uint32_t kGPUPipelineBucketCutoutCullBack  = 4u;
     inline constexpr uint32_t kGPUPipelineBucketCutoutCullFront = 5u;
+    inline constexpr uint32_t kGPUPipelineBucketWPOBase         = 6u;
+    inline constexpr uint32_t kMaxActiveWPOPassSlots            = 4u;
     inline constexpr uint32_t kGPUPipelineBucketWildcard        = 0xFFFFFFFEu;
     inline constexpr uint32_t kGPUPipelineBucketFallbackDirect  = 0xFFFFFFFFu;
     inline constexpr uint32_t kDefaultGPUInstanceDecalReceiverMask = 0xFFFFFFFFu;
@@ -42,7 +45,7 @@ namespace Kite {
 
         glm::vec4 WorldBoundsSphere{ 0.0f };      // xyz = center, w = radius
         glm::vec4 LocalBoundsMinAndScale{ 0.0f }; // xyz = localMin, w = maxAxisScale
-        glm::vec4 LocalBoundsMaxAndPad{ 0.0f };   // xyz = localMax, w = lodBias
+        glm::vec4 LocalBoundsMaxAndPad{ 0.0f };   // xyz = localMax, w = maxWPOExtent (world space inflation)
 
         glm::uvec4 IdentityAndGeneration{ 0u };   // x = EntityID, y = UUIDLo, z = UUIDHi, w = InstanceGeneration
         glm::uvec4 ArenaOffsets{ 0u };            // x = VertexByteOffset, y = IndexByteOffset, z = MeshletByteOffset, w = GeometryLODDescOffset

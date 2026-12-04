@@ -518,6 +518,9 @@ namespace Kite::Passes {
                     engine.SunDirection = sceneConstants.SunDirection;
                     engine.SunColor = sceneConstants.SunColor;
                     engine.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
+                    engine.Time = world.SceneTime;
+                    engine.PrevTime = world.PrevSceneTime;
+                    engine.DeltaTime = deltaTime;
                     return engine;
                 };
                 if (mat.UseMaterialGraph) {
@@ -695,7 +698,15 @@ namespace Kite::Passes {
                     viewW, viewH, deltaTime);
                 selectedLOD = staticSelection->PrimaryLOD;
             }
-            const bool frustumVisible = FrustumIntersectsBounds(frustumVP, worldMat, mesh->GetBoundingMin(), mesh->GetBoundingMax());
+            const float minAxisScale = std::max(1e-4f, std::min({
+                glm::length(glm::vec3(worldMat[0])),
+                glm::length(glm::vec3(worldMat[1])),
+                glm::length(glm::vec3(worldMat[2]))
+            }));
+            const float localWpoMargin = std::max(0.0f, meshInst.MaxWPOExtent) / minAxisScale;
+            const glm::vec3 frustumMin = mesh->GetBoundingMin() - glm::vec3(localWpoMargin);
+            const glm::vec3 frustumMax = mesh->GetBoundingMax() + glm::vec3(localWpoMargin);
+            const bool frustumVisible = FrustumIntersectsBounds(frustumVP, worldMat, frustumMin, frustumMax);
             const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
                 ? static_cast<float>(++nextSubsurfaceKey)
                 : 0.0f;

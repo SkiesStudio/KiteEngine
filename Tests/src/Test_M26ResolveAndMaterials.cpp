@@ -1,3 +1,7 @@
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
@@ -6,9 +10,9 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
-#include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PropertyReflection.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RenderWorld.hpp>
@@ -24,6 +28,7 @@
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/RHI/RHITexture.hpp>
+#include <Kite/Scene.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
@@ -36,9 +41,13 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <vector>
 
 namespace {
+
+    Kite::MaterialGraphDocument BuildAnimatedWPOGraph();
+    bool RunWPOVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer);
 
     bool Check(bool condition, const char* message) {
         if (!condition) {
@@ -874,6 +883,8 @@ namespace {
             ok &= RunMultiGraphLiveGPUChecks(device, renderer);
             // 6. Run Cutout Programmable VisBuffer raster live parity inside the same session
             ok &= RunCutoutVisRasterLiveGPUChecks(device, renderer);
+            // 7. Run Animated WPO VisBuffer raster + bounds inflation live parity inside the same session
+            ok &= RunWPOVisRasterLiveGPUChecks(device, renderer);
         }
 
         return ok;
@@ -1356,6 +1367,582 @@ namespace {
         return ok;
     }
 
+    Kite::MaterialGraphDocument BuildAnimatedWPOGraph() {
+        using namespace Kite;
+        using Type = MaterialValueType;
+        auto makeVal = [](Type t, std::initializer_list<float> vals) {
+            MaterialValue v{};
+            v.Type = t;
+            v.Components.assign(vals.begin(), vals.end());
+            return v;
+        };
+
+        MaterialGraphDocument doc{};
+        doc.Identity = 260701ull;
+        doc.Name = "M26WPOAnimatedGraph";
+        doc.SurfaceType = "Opaque";
+        doc.CullMode = "Back";
+        doc.Parameters.push_back({ "BaseTint", makeVal(Type::Float3, { 0.25f, 0.72f, 0.92f }) });
+        doc.Parameters.push_back({ "WaveAmp", makeVal(Type::Float, { 0.45f }) });
+
+        const auto* masterDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+        const MaterialNodeSignature* wpoSig = nullptr;
+        for (const auto& sig : masterDef->Signatures) {
+            for (const auto& pin : sig.Inputs) {
+                if (pin.Name == "WorldPositionOffset") {
+                    wpoSig = &sig;
+                    break;
+                }
+            }
+            if (wpoSig != nullptr) {
+                break;
+            }
+        }
+        if (!wpoSig) {
+            wpoSig = &masterDef->Signatures.front();
+        }
+        {
+            MaterialGraphNode out{};
+            out.ID = 1u;
+            out.Type = "PBRMasterOutput";
+            for (const auto& pin : wpoSig->Inputs) {
+                out.Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+            }
+            doc.Nodes.push_back(std::move(out));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 2u;
+            n.Type = "InputTime";
+            n.Outputs.push_back({ "time", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 3u;
+            n.Type = "InputWorldPosition";
+            n.Outputs.push_back({ "position", Type::Float3, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 4u;
+            n.Type = "Split";
+            n.Inputs.push_back({ "in", Type::Float3, {} });
+            n.Outputs.push_back({ "r", Type::Float, {} });
+            n.Outputs.push_back({ "g", Type::Float, {} });
+            n.Outputs.push_back({ "b", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 5u;
+            n.Type = "Add";
+            n.Inputs.push_back({ "a", Type::Float, {} });
+            n.Inputs.push_back({ "b", Type::Float, {} });
+            n.Outputs.push_back({ "result", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 6u;
+            n.Type = "Sin";
+            n.Inputs.push_back({ "x", Type::Float, {} });
+            n.Outputs.push_back({ "result", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 7u;
+            n.Type = "ParameterRef";
+            n.Attributes.push_back({ "parameter", std::string("WaveAmp") });
+            n.Outputs.push_back({ "value", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 8u;
+            n.Type = "Multiply";
+            n.Inputs.push_back({ "a", Type::Float, {} });
+            n.Inputs.push_back({ "b", Type::Float, {} });
+            n.Outputs.push_back({ "result", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 9u;
+            n.Type = "Combine";
+            n.Inputs.push_back({ "r", Type::Float, makeVal(Type::Float, { 0.0f }) });
+            n.Inputs.push_back({ "g", Type::Float, makeVal(Type::Float, { 0.0f }) });
+            n.Inputs.push_back({ "b", Type::Float, makeVal(Type::Float, { 0.0f }) });
+            n.Inputs.push_back({ "a", Type::Float, makeVal(Type::Float, { 0.0f }) });
+            n.Outputs.push_back({ "rgba", Type::Float4, {} });
+            n.Outputs.push_back({ "rgb", Type::Float3, {} });
+            n.Outputs.push_back({ "rg", Type::Float2, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 10u;
+            n.Type = "ParameterRef";
+            n.Attributes.push_back({ "parameter", std::string("BaseTint") });
+            n.Outputs.push_back({ "value", Type::Float3, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+
+        doc.Connections.push_back({ { 3u, "position" }, { 4u, "in" } });
+        doc.Connections.push_back({ { 2u, "time" }, { 5u, "a" } });
+        doc.Connections.push_back({ { 4u, "r" }, { 5u, "b" } });
+        doc.Connections.push_back({ { 5u, "result" }, { 6u, "x" } });
+        doc.Connections.push_back({ { 6u, "result" }, { 8u, "a" } });
+        doc.Connections.push_back({ { 7u, "value" }, { 8u, "b" } });
+        doc.Connections.push_back({ { 8u, "result" }, { 9u, "g" } });
+        doc.Connections.push_back({ { 9u, "rgb" }, { 1u, "WorldPositionOffset" } });
+        doc.Connections.push_back({ { 10u, "value" }, { 1u, "BaseColor" } });
+        return doc;
+    }
+
+    bool RunWPOVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer) {
+        using namespace Kite;
+        struct AssetDirScope {
+            std::filesystem::path Prev;
+            AssetDirScope() : Prev(FileSystem::GetAssetDirectory()) {
+                FileSystem::SetAssetDirectory(std::filesystem::path(KITE_SOURCE_DIR));
+            }
+            ~AssetDirScope() {
+                FileSystem::SetAssetDirectory(Prev);
+            }
+        } assetDirScope;
+
+        bool ok = true;
+        const Kite::MaterialGraphDocument wpoDoc = BuildAnimatedWPOGraph();
+
+        struct CacheCleanup {
+            CustomProgramCache& Cache;
+            ~CacheCleanup() {
+                Cache.ClearPublishedMaterialGraph("m26_wpo_animated.kitemat");
+            }
+        } cacheCleanup{ renderer.GetCustomProgramCache() };
+        renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_animated.kitemat", wpoDoc);
+
+        constexpr uint32_t kW = 256u;
+        constexpr uint32_t kH = 256u;
+        RHI::RHITexture col, dep;
+        auto colDesc = RHI::RHITextureDesc::RenderTarget2D(kW, kH, RHI::RHITextureFormat::RGBA8_UNORM, "M26B22aWPOCol");
+        colDesc.Usage = RHI::RHITextureUsage::ColorAttachment | RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopySource;
+        if (!col.Init(colDesc) ||
+            !dep.Init(RHI::RHITextureDesc::DepthStencil2D(kW, kH, RHI::RHITextureFormat::D32_FLOAT, "M26B22aWPODep"))) {
+            return false;
+        }
+
+        auto cube = RHI::RHIMesh::CreateCube(0.9f);
+        if (!cube) {
+            return false;
+        }
+        auto cubeView = cube->CaptureView();
+
+        RenderWorld world{};
+        {
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.35f, 0.7f, 0.6f));
+            sun.Color = { 1.0f, 0.96f, 0.9f };
+            sun.Intensity = 2.5f;
+            sun.AmbientIntensity = 0.25f;
+            sun.CastsShadows = false;
+            world.DirectionalLight = sun;
+
+            RenderMeshInstance inst{};
+            inst.EntityID = 501u;
+            inst.StableUUID = 501ull;
+            inst.NativeMesh = cube;
+            inst.NativeView = cubeView;
+            inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
+            inst.PrevWorldTransform = inst.WorldTransform;
+            inst.MaxWPOExtent = 0.8f;
+            inst.Material.UseMaterialGraph = true;
+            inst.Material.MaterialPath = "m26_wpo_animated.kitemat";
+            inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+            world.Meshes.push_back(std::move(inst));
+        }
+
+        PerspectiveCamera cam;
+        cam.SetPosition({ 0.0f, 0.0f, 2.2f });
+        cam.SetPerspective(60.0f, 1.0f, 0.1f, 100.0f);
+
+        SceneRenderSettings settings{};
+        settings.EnableClusteredLighting = true;
+        settings.EnableBindlessMaterials = true;
+        settings.EnableShadows = false;
+        settings.EnableSkybox = false;
+        settings.EnableGTAO = false;
+        settings.EnableSSR = false;
+        settings.EnableBloom = false;
+        settings.EnableTAA = false;
+        settings.EnableFXAA = false;
+        settings.EnableToneMapping = false;
+
+        auto renderAndReadColor = [&](GeometryVisibilityMode mode, std::vector<uint32_t>& outPixels) -> bool {
+            settings.GeometryRouteMode = mode;
+            for (int f = 0; f < 2; ++f) {
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, f == 0);
+            }
+            if (!device.WaitIdle() || !renderer.WasLastRenderSuccessful()) {
+                return false;
+            }
+            const auto lease = device.GetResources().AcquireNative(col.GetNative());
+            const auto state = lease
+                ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                : std::nullopt;
+            const RHI::RHIResourceLayout curLayout = state.has_value()
+                ? FromNRILayout(state->layout)
+                : RHI::RHIResourceLayout::ShaderResource;
+            return ReadbackTexturePixels(device, col, curLayout, outPixels);
+        };
+
+        // 1. Animated WPO parity at SceneTime = 0.5f and 1.5f
+        std::vector<uint32_t> idxPixelsT0, idxPixelsT1;
+        for (const float t : { 0.5f, 1.5f }) {
+            world.SceneTime = t;
+            world.PrevSceneTime = t - (1.0f / 60.0f);
+
+            std::vector<uint32_t> fwdPixels, idxPixels;
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, fwdPixels),
+                        "WPO CPUForward reference render must succeed");
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, idxPixels),
+                        "WPO VisibilityIndexed render must succeed");
+
+            const auto& idxStats = renderer.GetLastReceiverSurfaceStats();
+            const double psnrIdx = ComputeImagePSNR(fwdPixels, idxPixels);
+            std::cout << "[INFO] WPO VisIndexed (t=" << t << "): eligible=" << idxStats.EligibleVisDrawCount
+                      << " fwdFallback=" << idxStats.FallbackForwardDrawCount
+                      << " PSNR=" << psnrIdx << " dB\n";
+            ok &= Check(idxStats.EligibleVisDrawCount >= 1u && idxStats.FallbackForwardDrawCount == 0u,
+                        "WPO MaterialGraph under VisibilityIndexed must route into VisBuffer with 0 Forward fallbacks");
+            ok &= Check(psnrIdx >= 45.0,
+                        "WPO VisibilityIndexed must achieve PSNR >= 45.0 dB vs CPUForward");
+
+            if (t < 1.0f) {
+                idxPixelsT0 = std::move(idxPixels);
+            } else {
+                idxPixelsT1 = std::move(idxPixels);
+            }
+
+            if (device.GetCapabilities().IsMeshShaderSupported &&
+                device.GetCapabilities().SupportsMeshShaderInterface) {
+                std::vector<uint32_t> meshPixels;
+                ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, meshPixels),
+                            "WPO VisibilityMeshShader render must succeed");
+                const auto& meshStats = renderer.GetLastReceiverSurfaceStats();
+                const double psnrMesh = ComputeImagePSNR(fwdPixels, meshPixels);
+                std::cout << "[INFO] WPO VisMeshShader (t=" << t << "): eligible=" << meshStats.EligibleVisDrawCount
+                          << " fwdFallback=" << meshStats.FallbackForwardDrawCount
+                          << " PSNR=" << psnrMesh << " dB\n";
+                ok &= Check(meshStats.EligibleVisDrawCount >= 1u && meshStats.FallbackForwardDrawCount == 0u,
+                            "WPO MaterialGraph under VisibilityMeshShader must route into VisBuffer with 0 Forward fallbacks");
+                ok &= Check(psnrMesh >= 45.0,
+                            "WPO VisibilityMeshShader must achieve PSNR >= 45.0 dB vs CPUForward");
+            }
+        }
+
+        size_t animDiffPixels = 0u;
+        for (size_t i = 0u; i < std::min(idxPixelsT0.size(), idxPixelsT1.size()); ++i) {
+            if (idxPixelsT0[i] != idxPixelsT1[i]) {
+                ++animDiffPixels;
+            }
+        }
+        std::cout << "[INFO] WPO temporal delta pixels (t=0.5 vs t=1.5): " << animDiffPixels << "\n";
+        ok &= Check(animDiffPixels > 50u,
+                    "Animated WPO SceneTime delta must visibly change displaced VisBuffer pixels");
+
+        // 2. Top-frustum-edge culling-pop check: rest-pose cube sits above the top frustum plane
+        //    (z = -1.8 => camera dist 4.0, frustum halfH ~ 2.31, cube center y = 3.10 => rest [2.65, 3.55] outside),
+        //    and MaxWPOExtent = 1.5 with WaveAmp = -1.35 at t = pi/2 pulls it back inside the frustum.
+        world.Meshes.clear();
+        {
+            RenderMeshInstance popInst{};
+            popInst.EntityID = 502u;
+            popInst.StableUUID = 502ull;
+            popInst.NativeMesh = cube;
+            popInst.NativeView = cubeView;
+            popInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3.10f, -1.8f));
+            popInst.PrevWorldTransform = popInst.WorldTransform;
+            popInst.MaxWPOExtent = 1.5f;
+            popInst.Material.UseMaterialGraph = true;
+            popInst.Material.MaterialPath = "m26_wpo_animated.kitemat";
+            popInst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { -1.35f, 0.0f, 0.0f, 0.0f } });
+            world.Meshes.push_back(std::move(popInst));
+        }
+        world.SceneTime = 1.5707963f;
+        world.PrevSceneTime = 1.554f;
+
+        auto countNonBgPixels = [&](const std::vector<uint32_t>& pixels) -> size_t {
+            if (pixels.empty()) return 0u;
+            const uint32_t bg = pixels[kW * (kH - 1u)]; // bottom-left corner is outside top frustum
+            size_t count = 0u;
+            for (const uint32_t px : pixels) {
+                if (px != bg) {
+                    ++count;
+                }
+            }
+            return count;
+        };
+
+        std::vector<uint32_t> popFwd, popIdx;
+        ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, popFwd),
+                    "WPO frustum-edge CPUForward render must succeed");
+        ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, popIdx),
+                    "WPO frustum-edge VisibilityIndexed render must succeed");
+        const auto& popIdxStats = renderer.GetLastReceiverSurfaceStats();
+        const size_t popIdxVisible = countNonBgPixels(popIdx);
+        const double popPsnrIdx = ComputeImagePSNR(popFwd, popIdx);
+        std::cout << "[INFO] WPO Frustum-Edge Pop VisIndexed: visiblePixels=" << popIdxVisible
+                  << " eligible=" << popIdxStats.EligibleVisDrawCount
+                  << " fwdFallback=" << popIdxStats.FallbackForwardDrawCount
+                  << " PSNR=" << popPsnrIdx << " dB\n";
+        ok &= Check(popIdxStats.EligibleVisDrawCount >= 1u && popIdxStats.FallbackForwardDrawCount == 0u,
+                    "WPO frustum-edge instance must stay on VisBuffer path with 0 Forward fallbacks");
+        ok &= Check(popIdxVisible > 50u,
+                    "MaxWPOExtent bounds inflation must prevent false frustum/cluster culling on WPO VisIndexed");
+        ok &= Check(popPsnrIdx >= 45.0,
+                    "WPO frustum-edge VisIndexed must match CPUForward (PSNR >= 45.0 dB)");
+
+        if (device.GetCapabilities().IsMeshShaderSupported &&
+            device.GetCapabilities().SupportsMeshShaderInterface) {
+            std::vector<uint32_t> popMesh;
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, popMesh),
+                        "WPO frustum-edge VisibilityMeshShader render must succeed");
+            const auto& popMeshStats = renderer.GetLastReceiverSurfaceStats();
+            const size_t popMeshVisible = countNonBgPixels(popMesh);
+            const double popPsnrMesh = ComputeImagePSNR(popFwd, popMesh);
+            std::cout << "[INFO] WPO Frustum-Edge Pop VisMeshShader: visiblePixels=" << popMeshVisible
+                      << " eligible=" << popMeshStats.EligibleVisDrawCount
+                      << " fwdFallback=" << popMeshStats.FallbackForwardDrawCount
+                      << " PSNR=" << popPsnrMesh << " dB\n";
+            ok &= Check(popMeshStats.EligibleVisDrawCount >= 1u && popMeshStats.FallbackForwardDrawCount == 0u,
+                        "WPO frustum-edge VisMeshShader must stay on VisBuffer path with 0 Forward fallbacks");
+            ok &= Check(popMeshVisible > 50u,
+                        "MaxWPOExtent bounds inflation must prevent false culling on WPO VisMeshShader");
+            ok &= Check(popPsnrMesh >= 45.0,
+                        "WPO frustum-edge VisMeshShader must match CPUForward (PSNR >= 45.0 dB)");
+        }
+
+        return ok;
+    }
+
+    bool TestWPOMaterialGraphContractsAndReflection() {
+        using namespace Kite;
+        using Type = MaterialValueType;
+        bool ok = true;
+
+        // 1. Validate WPO MaterialGraph lowering, usesWPO flag, and SampleTexture2DLOD acceptance
+        const Kite::MaterialGraphDocument wpoDoc = BuildAnimatedWPOGraph();
+        MaterialGraphBindlessEligibility elig{};
+        MaterialHLSLSource computeSrc{};
+        MaterialGraphDiagnostic diag{};
+        const bool wpoEligOk = MaterialGraphHLSL::EvaluateBindlessComputeEligibility(wpoDoc, elig, &diag);
+        if (!wpoEligOk) {
+            std::cerr << "[DIAG] wpoDoc elig failed: " << diag.Code << ": " << diag.Message
+                      << " | eligReason=" << elig.Reason << "\n";
+        }
+        ok &= Check(wpoEligOk,
+                    "WPO MaterialGraph must be eligible for bindless compute VisResolve");
+        ok &= Check(MaterialGraphHLSL::LowerBindlessCompute(wpoDoc, computeSrc, &elig, &diag),
+                    "LowerBindlessCompute on WPO MaterialGraph must succeed");
+        ok &= Check(computeSrc.UsesWPO &&
+                    computeSrc.WPOFunction.find("KiteEvaluateWPO") != std::string::npos,
+                    "WPO MaterialGraph must emit KiteEvaluateWPO subgraph and flag UsesWPO");
+
+        // SampleTexture2DLOD allowed in WPO subgraph
+        {
+            MaterialGraphDocument lodDoc = wpoDoc;
+            MaterialGraphNode texLod{};
+            texLod.ID = 20u;
+            texLod.Type = "SampleTexture2DLOD";
+            texLod.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            texLod.Properties.push_back({ "colorSpace", std::string("Linear") });
+            texLod.Properties.push_back({ "sampler", std::string("LinearRepeat") });
+            texLod.Properties.push_back({ "fallback", std::string("White") });
+            texLod.Inputs.push_back({ "uv", Type::Float2, MaterialValue{ Type::Float2, { 0.5f, 0.5f } } });
+            texLod.Inputs.push_back({ "lod", Type::Float, MaterialValue{ Type::Float, { 0.0f } } });
+            texLod.Outputs.push_back({ "rgba", Type::Float4, {} });
+            texLod.Outputs.push_back({ "rgb", Type::Float3, {} });
+            texLod.Outputs.push_back({ "a", Type::Float, {} });
+            lodDoc.Nodes.push_back(std::move(texLod));
+            for (auto& conn : lodDoc.Connections) {
+                if (conn.To.NodeID == 1u && conn.To.Pin == "WorldPositionOffset") {
+                    conn.From = { 20u, "rgb" };
+                }
+            }
+            MaterialHLSLSource lodSrc{};
+            MaterialGraphBindlessEligibility lodElig{};
+            const bool lodOk = MaterialGraphHLSL::LowerBindlessCompute(lodDoc, lodSrc, &lodElig, &diag);
+            if (!lodOk) {
+                std::cerr << "[DIAG] lodDoc failed: " << diag.Code << ": " << diag.Message
+                          << " | eligReason=" << lodElig.Reason << "\n";
+            }
+            ok &= Check(lodOk && lodSrc.UsesWPO &&
+                        lodSrc.WPOFunction.find("SampleLevel(") != std::string::npos,
+                        "SampleTexture2DLOD in WPO subgraph must succeed and emit SampleLevel()");
+        }
+
+        // Reject implicit-derivative SampleTexture2D in WPO subgraph
+        {
+            MaterialGraphDocument badTexDoc = wpoDoc;
+            MaterialGraphNode tex{};
+            tex.ID = 21u;
+            tex.Type = "SampleTexture2D";
+            tex.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            tex.Properties.push_back({ "colorSpace", std::string("Linear") });
+            tex.Properties.push_back({ "sampler", std::string("LinearRepeat") });
+            tex.Properties.push_back({ "fallback", std::string("White") });
+            tex.Inputs.push_back({ "uv", Type::Float2, MaterialValue{ Type::Float2, { 0.5f, 0.5f } } });
+            tex.Outputs.push_back({ "rgba", Type::Float4, {} });
+            tex.Outputs.push_back({ "rgb", Type::Float3, {} });
+            tex.Outputs.push_back({ "a", Type::Float, {} });
+            badTexDoc.Nodes.push_back(std::move(tex));
+            for (auto& conn : badTexDoc.Connections) {
+                if (conn.To.NodeID == 1u && conn.To.Pin == "WorldPositionOffset") {
+                    conn.From = { 21u, "rgb" };
+                }
+            }
+            MaterialHLSLSource badSrc{};
+            MaterialGraphBindlessEligibility badElig{};
+            MaterialGraphDiagnostic badDiag{};
+            ok &= Check(!MaterialGraphHLSL::Lower(badTexDoc, badSrc, &badDiag) &&
+                        badDiag.Code == "MG_WPO_IMPLICIT_SAMPLE",
+                        "SampleTexture2D in WPO subgraph must be rejected with MG_WPO_IMPLICIT_SAMPLE");
+            ok &= Check(!MaterialGraphHLSL::LowerBindlessCompute(badTexDoc, badSrc, &badElig, &badDiag) &&
+                        badElig.Reason.find("MG_WPO_IMPLICIT_SAMPLE") != std::string::npos,
+                        "Bindless compute lowering must reject SampleTexture2D in WPO with MG_WPO_IMPLICIT_SAMPLE");
+        }
+
+        // Reject view-dependent Fresnel node in WPO subgraph
+        {
+            MaterialGraphDocument badFresnelDoc = wpoDoc;
+            MaterialGraphNode fr{};
+            fr.ID = 22u;
+            fr.Type = "Fresnel";
+            fr.Inputs.push_back({ "normal", Type::Float3, MaterialValue{ Type::Float3, { 0.0f, 0.0f, 1.0f } } });
+            fr.Inputs.push_back({ "power", Type::Float, MaterialValue{ Type::Float, { 5.0f } } });
+            fr.Outputs.push_back({ "result", Type::Float, {} });
+            badFresnelDoc.Nodes.push_back(std::move(fr));
+            for (auto& conn : badFresnelDoc.Connections) {
+                if (conn.To.NodeID == 9u && conn.To.Pin == "g") {
+                    conn.From = { 22u, "result" };
+                }
+            }
+            MaterialHLSLSource badSrc{};
+            MaterialGraphBindlessEligibility badElig{};
+            MaterialGraphDiagnostic badDiag{};
+            ok &= Check(!MaterialGraphHLSL::Lower(badFresnelDoc, badSrc, &badDiag) &&
+                        badDiag.Code == "MG_WPO_UNSUPPORTED_NODE",
+                        "Fresnel node in WPO subgraph must be rejected with MG_WPO_UNSUPPORTED_NODE");
+            ok &= Check(!MaterialGraphHLSL::LowerBindlessCompute(badFresnelDoc, badSrc, &badElig, &badDiag) &&
+                        badElig.Reason.find("MG_WPO_UNSUPPORTED_NODE") != std::string::npos,
+                        "Bindless compute lowering must reject Fresnel node in WPO with MG_WPO_UNSUPPORTED_NODE");
+        }
+
+        // 2. WPO MaterialGraphProgram DXIL + SPIR-V compile & reflection validation (19 descs)
+        auto& shaderCompiler = RHI::RHIShaderCompiler::Get();
+        const bool compilerInitHere = !shaderCompiler.IsInitialized() && shaderCompiler.Init();
+        if (shaderCompiler.IsInitialized() || compilerInitHere) {
+            RHI::RHIShaderLibrary::Get().SetShaderRootDirectory(std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders");
+            for (const auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
+                const RHI::RHIType backend = (fmt == RHI::RHIShaderFormat::SPIRV)
+                    ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
+                std::vector<RHI::RHIShaderCompileDesc> descs;
+                ok &= Check(MaterialGraphProgram::EnumerateCompileDescs(
+                                wpoDoc, fmt, descs, &diag,
+                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                            "EnumerateCompileDescs for WPO MaterialGraph must succeed");
+                ok &= Check(descs.size() == 19u,
+                            "Opaque WPO MaterialGraph must enumerate 19 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS)");
+
+                bool sawWPOVS = false;
+                bool sawWPOMS = false;
+                std::vector<RHI::RHIShaderReflection> refls(descs.size());
+                for (size_t i = 0u; i < descs.size(); ++i) {
+                    const auto res = shaderCompiler.Compile(descs[i]);
+                    ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                "WPO MaterialGraph shader blob compile must succeed on DXIL and SPIR-V");
+                    refls[i] = res.Reflection;
+                    if (descs[i].Stage == RHI::RHIShaderStage::Vertex &&
+                        descs[i].SourcePath.find("VisBufferRasterWPO_") != std::string::npos) {
+                        sawWPOVS = true;
+                    }
+                    if (descs[i].Stage == RHI::RHIShaderStage::Mesh &&
+                        descs[i].SourcePath.find("VisBufferMeshShaderWPO_") != std::string::npos) {
+                        sawWPOMS = true;
+                    }
+                }
+                ok &= Check(sawWPOVS && sawWPOMS,
+                            "EnumerateCompileDescs must include VisBufferRasterWPO VS and VisBufferMeshShaderWPO MS");
+                ok &= Check(MaterialGraphProgram::ValidatePrewarmedReflections(
+                                wpoDoc, fmt, refls, &diag,
+                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                            "ValidatePrewarmedReflections must pass for WPO VisWPORasterVS, VisWPOMeshMS, and VisMaterialEvalCS");
+            }
+            if (compilerInitHere) {
+                shaderCompiler.Shutdown();
+            }
+        }
+
+        // 3. M25 Reflected MaxWPOExtent property & ComponentCodec YAML round-trip check
+        Scene scene;
+        const auto* meshTypeDesc = ReflectionRegistry::Get().FindType("MeshInstance3D");
+        ok &= Check(meshTypeDesc != nullptr, "ReflectionRegistry must contain MeshInstance3D");
+        if (meshTypeDesc) {
+            const auto* maxWpoProp = meshTypeDesc->FindProperty("MaxWPOExtent");
+            ok &= Check(maxWpoProp != nullptr && maxWpoProp->Type == PropertyType::Float,
+                        "MeshInstance3D must expose reflected Float property MaxWPOExtent");
+        }
+
+        const auto regCodec = ComponentCodecRegistry::Get().FindCodec("MeshInstance3D");
+        ok &= Check(regCodec && regCodec->Codec, "ComponentCodecRegistry must provide MeshInstance3D codec");
+        if (regCodec && regCodec->Codec) {
+            auto e1 = scene.CreateEntity("WPOSource");
+            auto& m1 = e1.AddComponent<MeshInstance3D>();
+            m1.MaxWPOExtent = 1.75f;
+
+            ComponentPropertyTree tree;
+            ComponentWriteContext wctx{ scene.GetRegistry(), static_cast<entt::entity>(e1), nullptr, false };
+            std::ostringstream oss;
+            ok &= Check(regCodec->Codec->WritePropertyTree(wctx, tree) &&
+                        regCodec->Codec->WriteYamlSection(wctx, tree, oss),
+                        "MeshInstance3D MaxWPOExtent YAML serialization must succeed");
+            const std::string yaml = oss.str();
+            ok &= Check(yaml.find("MaxWPOExtent: 1.75") != std::string::npos,
+                        "MeshInstance3D serialized YAML must contain MaxWPOExtent: 1.75");
+
+            std::vector<std::string> lines;
+            std::istringstream iss(yaml);
+            std::string line;
+            bool first = true;
+            while (std::getline(iss, line)) {
+                if (first && line.find(':') != std::string::npos && line.find("      ") != 0) {
+                    first = false;
+                    continue;
+                }
+                first = false;
+                lines.push_back(line);
+            }
+            ComponentPropertyTree readTree;
+            auto e2 = scene.CreateEntity("WPOTarget");
+            ComponentReadContext rctx{ scene.GetRegistry(), static_cast<entt::entity>(e2), nullptr, false, nullptr };
+            ok &= Check(regCodec->Codec->ReadYamlLines(lines, readTree) &&
+                        regCodec->Codec->ReadPropertyTree(rctx, readTree),
+                        "MeshInstance3D MaxWPOExtent YAML deserialization must succeed");
+            if (e2.HasComponent<MeshInstance3D>()) {
+                ok &= Check(std::abs(e2.GetComponent<MeshInstance3D>().MaxWPOExtent - 1.75f) < 1e-4f,
+                            "MeshInstance3D MaxWPOExtent round-trip must preserve 1.75");
+            } else {
+                ok &= Check(false, "Deserialized entity must have MeshInstance3D component");
+            }
+        }
+
+        return ok;
+    }
+
     bool RunCutoutVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer) {
         using namespace Kite;
         bool ok = true;
@@ -1661,6 +2248,7 @@ int main() {
     ok &= Check(TestTransientGBufferAliasing(), "TestTransientGBufferAliasing");
     ok &= Check(TestVisMaterialEvaluateAndDualLobeFallback(), "TestVisMaterialEvaluateAndDualLobeFallback");
     ok &= Check(TestMaterialGraphPrewarmContracts(), "TestMaterialGraphPrewarmContracts");
+    ok &= Check(TestWPOMaterialGraphContractsAndReflection(), "TestWPOMaterialGraphContractsAndReflection");
 
     if (!ok) {
         std::cerr << "[FAIL] KiteM26ResolveAndMaterialsTests failed.\n";

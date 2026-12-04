@@ -294,6 +294,11 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         native->VisMaterialEvalParamPayloadBytes = candidate.Program.VisMaterialEvalGraph.ComputeParamPayloadBytes;
         native->VisMaterialEvalParamLayout = candidate.Program.VisMaterialEvalGraph.ComputeParamLayout;
         native->HasVisMaterialEvalPass = true;
+        if (candidate.Program.HasVisWPO && candidate.Program.VisWPORasterVS.IsValid()) {
+            native->VisWPORasterVSBytecode = candidate.Program.VisWPORasterVS;
+            native->VisWPOMeshMSBytecode = candidate.Program.VisWPOMeshMS;
+            native->HasVisWPOPass = true;
+        }
     }
     if(resolveCpuResources) {
         std::vector<std::string> symbols;
@@ -339,6 +344,9 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.BindlessFragment=code->second.BindlessFragment;
             program.BindlessReceiverPrepFragment=code->second.BindlessReceiverPrepFragment;
             program.VisMaterialEvalCS=code->second.VisMaterialEvalCS;
+            program.VisWPORasterVS=code->second.VisWPORasterVS;
+            program.VisWPOMeshMS=code->second.VisWPOMeshMS;
+            program.HasVisWPO=code->second.HasVisWPO;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
             program.ReceiverPrepReflection=code->second.ReceiverPrepReflection;
             program.SkinnedReceiverPrepReflection=code->second.SkinnedReceiverPrepReflection;
@@ -370,7 +378,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
                 program.BindlessFragment,program.BindlessReceiverPrepFragment,
-                program.VisMaterialEvalCS,
+                program.VisMaterialEvalCS,program.VisWPORasterVS,program.VisWPOMeshMS,program.HasVisWPO,
                 program.Reflection,program.SkinnedReflection,program.ReceiverPrepReflection,program.SkinnedReceiverPrepReflection,
                 program.ParticleBillboardReflection,program.ParticleRibbonReflection,program.ParticleMeshReflection,
                 program.BindlessReflection,program.BindlessReceiverPrepReflection,program.VisMaterialEvalReflection});

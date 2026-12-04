@@ -64,6 +64,21 @@ namespace Kite {
                 outKind = UniformKind::Float32;
                 return true;
             }
+            if (lower == "u_time") {
+                outUniform = EngineUniform::Time;
+                outKind = UniformKind::Float32;
+                return true;
+            }
+            if (lower == "u_prevtime") {
+                outUniform = EngineUniform::PrevTime;
+                outKind = UniformKind::Float32;
+                return true;
+            }
+            if (lower == "u_deltatime") {
+                outUniform = EngineUniform::DeltaTime;
+                outKind = UniformKind::Float32;
+                return true;
+            }
             if (lower == "u_basecolor" || lower == "basecolor") {
                 outUniform = EngineUniform::BaseColor;
                 outKind = UniformKind::Float4;
@@ -482,6 +497,15 @@ namespace Kite {
                         break;
                     case EngineUniform::SubsurfaceObjectKey:
                         std::memcpy(dest, &engineValues.SubsurfaceObjectKey, sizeof(float));
+                        break;
+                    case EngineUniform::Time:
+                        std::memcpy(dest, &engineValues.Time, sizeof(float));
+                        break;
+                    case EngineUniform::PrevTime:
+                        std::memcpy(dest, &engineValues.PrevTime, sizeof(float));
+                        break;
+                    case EngineUniform::DeltaTime:
+                        std::memcpy(dest, &engineValues.DeltaTime, sizeof(float));
                         break;
                     case EngineUniform::BaseColor:
                         std::memcpy(dest, &engineValues.BaseColor, sizeof(glm::vec4));

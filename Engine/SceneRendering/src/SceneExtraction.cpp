@@ -1478,6 +1478,7 @@ namespace Kite {
             }
 
             rmi.DecalReceiverMask = mc.ReceiveDecals ? mc.DecalReceiverMask : 0u;
+            rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
             world.Meshes.push_back(std::move(rmi));
         }
 

@@ -36,8 +36,14 @@ namespace Kite {
         }
 
         bool CPUFrustumIntersectsBounds(const GPUCullViewDesc& view, const GPUInstanceData& inst, uint32_t modeFlags) {
-            const glm::vec3 bMin(inst.LocalBoundsMinAndScale);
-            const glm::vec3 bMax(inst.LocalBoundsMaxAndPad);
+            const float minAxisScale = std::max(1e-4f, std::min({
+                glm::length(glm::vec3(inst.WorldCol0)),
+                glm::length(glm::vec3(inst.WorldCol1)),
+                glm::length(glm::vec3(inst.WorldCol2))
+            }));
+            const float localWpoMargin = std::max(0.0f, inst.LocalBoundsMaxAndPad.w) / minAxisScale;
+            const glm::vec3 bMin = glm::vec3(inst.LocalBoundsMinAndScale) - glm::vec3(localWpoMargin);
+            const glm::vec3 bMax = glm::vec3(inst.LocalBoundsMaxAndPad) + glm::vec3(localWpoMargin);
             if (!std::isfinite(bMin.x) || !std::isfinite(bMin.y) || !std::isfinite(bMin.z) ||
                 !std::isfinite(bMax.x) || !std::isfinite(bMax.y) || !std::isfinite(bMax.z) ||
                 bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {

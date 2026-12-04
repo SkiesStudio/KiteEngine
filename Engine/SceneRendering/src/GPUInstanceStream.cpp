@@ -253,13 +253,14 @@ namespace Kite {
             PackMatrixColumns(prevTransform,
                               data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
 
+            const float maxWPO = std::max(0.0f, meshInst.MaxWPOExtent);
             const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
                 meshInst.NativeView->GetBoundingMin(),
                 meshInst.NativeView->GetBoundingMax(),
                 meshInst.WorldTransform);
-            data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius);
+            data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius + maxWPO);
             data.LocalBoundsMinAndScale = glm::vec4(meshInst.NativeView->GetBoundingMin(), sphere.MaxAxisScale);
-            data.LocalBoundsMaxAndPad = glm::vec4(meshInst.NativeView->GetBoundingMax(), 0.0f);
+            data.LocalBoundsMaxAndPad = glm::vec4(meshInst.NativeView->GetBoundingMax(), maxWPO);
 
             const uint64_t uuidVal = static_cast<uint64_t>(meshInst.StableUUID);
             data.IdentityAndGeneration = glm::uvec4(
@@ -297,6 +298,7 @@ namespace Kite {
             if (meshInst.HasMotionHistory) flags |= kGPUInstanceFlagHasMotionHistory;
             if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
             if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
+            if (maxWPO > 0.0f) flags |= kGPUInstanceFlagHasWPO;
 
             const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(meshInst.NativeView->GetLODCount(), 255u));
             uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
@@ -437,6 +439,11 @@ namespace Kite {
                 mapped[i].MaterialAndFlags.z |= kGPUInstanceFlagCutout;
             } else {
                 mapped[i].MaterialAndFlags.z &= ~kGPUInstanceFlagCutout;
+            }
+            if (patch.IsWPO != 0u) {
+                mapped[i].MaterialAndFlags.z |= kGPUInstanceFlagHasWPO;
+            } else {
+                mapped[i].MaterialAndFlags.z &= ~kGPUInstanceFlagHasWPO;
             }
         }
         slot.Buffer.Unmap();
