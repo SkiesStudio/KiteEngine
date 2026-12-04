@@ -123,7 +123,10 @@ struct NavigationService {
     NavStatus (*RegisterWalkableGeometryProvider)(void* user, std::uint64_t owner, std::uint64_t providerId,
                                                   NavWalkableProviderFn fn, void* providerUser);
     NavStatus (*UnregisterWalkableGeometryProvider)(void* user, std::uint64_t owner, std::uint64_t providerId);
+    NavStatus (*InvalidateWalkableBounds)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                          const float* boundsMin3, const float* boundsMax3);
 };
+inline constexpr std::uint32_t kNavigationServiceV1Size = static_cast<std::uint32_t>(offsetof(NavigationService, InvalidateWalkableBounds));
 static_assert(std::is_standard_layout_v<NavQueryFilterPOD> && std::is_trivially_copyable_v<NavQueryFilterPOD>);
 static_assert(std::is_standard_layout_v<NavRaycastHitPOD> && std::is_trivially_copyable_v<NavRaycastHitPOD>);
 static_assert(std::is_standard_layout_v<NavPointSamplePOD> && std::is_trivially_copyable_v<NavPointSamplePOD>);

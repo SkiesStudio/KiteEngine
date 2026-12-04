@@ -2,7 +2,8 @@ add_library(KitePluginServices STATIC
     src/PluginServices.cpp
     src/ProceduralGeometryService.cpp
     src/AssetIOService.cpp
-    src/PhysicsServiceExtensions.cpp)
+    src/PhysicsServiceExtensions.cpp
+    src/NavigationServiceExtensions.cpp)
 add_library(Kite::PluginServices ALIAS KitePluginServices)
 target_include_directories(KitePluginServices PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(KitePluginServices PRIVATE "${CMAKE_BINARY_DIR}/PluginSDK/$<CONFIG>")

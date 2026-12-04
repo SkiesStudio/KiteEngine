@@ -10,8 +10,10 @@
 #include <Kite/SceneComponentCodec.hpp>
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -74,6 +76,12 @@ namespace Kite {
         std::shared_ptr<UIInstance> AfterCanvasInstance;
     };
 
+    struct SceneCustomUndoCommand {
+        std::function<bool()> UndoFn;
+        std::function<bool()> RedoFn;
+        size_t EstimatedBytes = 0;
+    };
+
     struct SceneTransactionEntry {
         std::string Label;
         std::string CoalesceKey;
@@ -83,6 +91,7 @@ namespace Kite {
         std::vector<SceneEntityUndoRecord> CreatedEntities;
         std::vector<SceneEntityUndoRecord> DeletedEntities;
         std::vector<SceneEntityComponentDiff> ModifiedEntities;
+        std::optional<SceneCustomUndoCommand> CustomCommand;
         size_t EstimatedBytes = 0;
     };
 
@@ -112,6 +121,11 @@ namespace Kite {
                                PhysicsScene* physicsScene = nullptr,
                                const SceneSerializerContext* context = nullptr,
                                bool allowCoalesce = false);
+
+        KITE_API bool PushCustomCommand(std::string label,
+                                        std::function<bool()> undoFn,
+                                        std::function<bool()> redoFn,
+                                        size_t estimatedBytes = 1024);
 
         KITE_API void CancelTransaction();
         bool IsTransactionOpen() const { return m_TransactionOpen; }

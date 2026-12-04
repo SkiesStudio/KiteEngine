@@ -668,7 +668,94 @@ namespace Kite {
     }
 
     bool SceneNavigationBridge::RebuildDirtyVolumeTiles(Scene& scene, entt::entity volumeEntity, std::string* outError) {
-        return BakeVolumeSync(scene, volumeEntity, outError);
+        auto& reg = scene.GetRegistry();
+        if (!reg.valid(volumeEntity) || !reg.all_of<NavMeshVolumeComponent, IDComponent>(volumeEntity)) {
+            if (outError) *outError = "Volume entity is invalid or missing NavMeshVolumeComponent";
+            return false;
+        }
+
+        auto& vol = reg.get<NavMeshVolumeComponent>(volumeEntity);
+        if (!vol.HasDirtyBounds) {
+            return true;
+        }
+
+        const glm::vec3 dirtyMin = vol.DirtyBoundsMin;
+        const glm::vec3 dirtyMax = vol.DirtyBoundsMax;
+        Navigation::NavigationWorld* world = scene.GetNavigationWorld();
+        if (!world || !vol.RuntimeMounted) {
+            vol.HasDirtyBounds = false;
+            vol.DirtyDebounceTimer = 0.0f;
+            if (!BakeVolumeSync(scene, volumeEntity, outError)) {
+                return false;
+            }
+            ++reg.get<NavMeshVolumeComponent>(volumeEntity).DirtyRebuildCount;
+            return true;
+        }
+
+        Navigation::NavGeometryInput geomInput;
+        if (!ExtractVolumeGeometry(scene, volumeEntity, geomInput, outError)) {
+            return false;
+        }
+
+        Navigation::NavBakeOptions opts;
+        opts.EnableDynamicObstacles = vol.EnableDynamicObstacles;
+        opts.DefaultAreaCosts = vol.AreaCosts;
+        opts.SurfaceRules = vol.ResolveSurfaceAreaRules();
+        const uint64_t volUuid = static_cast<uint64_t>(reg.get<IDComponent>(volumeEntity).ID);
+
+        for (const auto& profile : vol.AgentProfiles) {
+            std::vector<Navigation::NavBakeTileData> rebuiltTiles;
+            if (!Navigation::NavMeshBaker::RebuildDirtyTiles(
+                    geomInput, profile, opts, dirtyMin, dirtyMax, rebuiltTiles, outError)) {
+                return false;
+            }
+            if (!rebuiltTiles.empty() &&
+                !world->ReplaceVolumeLayerTiles(volUuid, profile.AgentTypeId, rebuiltTiles, outError)) {
+                return false;
+            }
+        }
+
+        auto& updatedVol = reg.get<NavMeshVolumeComponent>(volumeEntity);
+        updatedVol.HasDirtyBounds = false;
+        updatedVol.DirtyDebounceTimer = 0.0f;
+        ++updatedVol.DirtyRebuildCount;
+        return true;
+    }
+
+    uint32_t SceneNavigationBridge::InvalidateWalkableBounds(Scene& scene,
+                                                             const glm::vec3& boundsMin,
+                                                             const glm::vec3& boundsMax) {
+        if (!std::isfinite(boundsMin.x) || !std::isfinite(boundsMin.y) || !std::isfinite(boundsMin.z) ||
+            !std::isfinite(boundsMax.x) || !std::isfinite(boundsMax.y) || !std::isfinite(boundsMax.z)) {
+            return 0u;
+        }
+        const glm::vec3 bmin = glm::min(boundsMin, boundsMax);
+        const glm::vec3 bmax = glm::max(boundsMin, boundsMax);
+        auto& reg = scene.GetRegistry();
+        uint32_t flagged = 0u;
+        for (auto ent : reg.view<NavMeshVolumeComponent>()) {
+            auto& vol = reg.get<NavMeshVolumeComponent>(ent);
+            glm::vec3 volMin{0.0f}, volMax{0.0f};
+            ComputeVolumeWorldBounds(scene, ent, vol, volMin, volMax);
+            if (volMax.x < bmin.x || volMin.x > bmax.x ||
+                volMax.y < bmin.y || volMin.y > bmax.y ||
+                volMax.z < bmin.z || volMin.z > bmax.z) {
+                continue;
+            }
+            const glm::vec3 clippedMin = glm::max(volMin, bmin);
+            const glm::vec3 clippedMax = glm::min(volMax, bmax);
+            if (!vol.HasDirtyBounds) {
+                vol.DirtyBoundsMin = clippedMin;
+                vol.DirtyBoundsMax = clippedMax;
+                vol.HasDirtyBounds = true;
+            } else {
+                vol.DirtyBoundsMin = glm::min(vol.DirtyBoundsMin, clippedMin);
+                vol.DirtyBoundsMax = glm::max(vol.DirtyBoundsMax, clippedMax);
+            }
+            vol.DirtyDebounceTimer = 0.08f;
+            ++flagged;
+        }
+        return flagged;
     }
 
     bool SceneNavigationBridge::SaveVolumeBakedAsset(const Scene& scene,
@@ -810,9 +897,16 @@ namespace Kite {
 
         uint32_t maxTileRebuilds = 4u;
         for (auto volEnt : reg.view<NavMeshVolumeComponent>()) {
-            const auto& v = reg.get<NavMeshVolumeComponent>(volEnt);
+            auto& v = reg.get<NavMeshVolumeComponent>(volEnt);
             if (v.RuntimeMounted) {
                 maxTileRebuilds = std::max(maxTileRebuilds, std::clamp(v.MaxTileRebuildsPerTick, 1u, 64u));
+                if (v.HasDirtyBounds) {
+                    v.DirtyDebounceTimer -= dt;
+                    if (v.DirtyDebounceTimer <= 0.0f) {
+                        std::string dirtyErr;
+                        (void)RebuildDirtyVolumeTiles(scene, volEnt, &dirtyErr);
+                    }
+                }
             }
         }
 

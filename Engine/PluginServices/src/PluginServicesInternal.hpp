@@ -831,5 +831,6 @@ void InitProceduralGeometryService(PluginServiceSession::State& state);
 void InitAssetIOService(PluginServiceSession::State& state);
 void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
 void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);
+void InitNavigationServiceExtensions(PluginServiceSession::State& state);
 
 } // namespace Kite::PluginServicesDetail

@@ -1323,6 +1323,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     InitProceduralGeometryService(*m_State);
     InitAssetIOService(*m_State);
     InitPhysicsServiceExtensions(*m_State);
+    InitNavigationServiceExtensions(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
