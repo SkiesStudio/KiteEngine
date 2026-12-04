@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M32`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M33`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M32`)
+## Active Milestones (`M24`–`M33`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -21,6 +21,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M30 Performance Profiling, Parity & Master Rollout | 59 | [Plan](MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M31 Navigation System & `Plugins/AI` Foundation *(Post-M30 Rollout)* | 60 | [Plan](MILESTONE_31_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
 | M32 Unified Deterministic Wind & `Plugins/Weather` Foundation *(Post-M30 Rollout)* | 61 | [Plan](MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) | [Architecture](MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) |
+| M33 Production World Authoring: SDK-Native Terrain & Spline Ecosystem *(Post-M30/M31)* | 62 | [Plan](MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) | [Architecture](MILESTONE_33_TERRAIN_AND_SPLINE/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 

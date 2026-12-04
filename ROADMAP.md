@@ -1,7 +1,7 @@
 # KiteEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for KiteEngine.
-The engine lifecycle spans **Milestones 01 through 32**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 33**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -43,6 +43,7 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **30** | **Performance Profiling, Parity & Master Rollout** | **Proposed (`Phase 59.1`–`59.6`, formerly M26 / OPT-20):** Canonical M15–M29 benchmark suite, cross-pass telemetry aggregation, multi-backend RHI image parity (D3D12 vs Vulkan 1.3), device recovery, M13 Phase 43.3 Async Render Thread qualification, final production defaults and scorecard. | [Plan](docs/milestones/MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | **31** | **Navigation System & `Plugins/AI` Foundation** | **Proposed (`3` Waves / `6` Batches / `13` Checkpoints `M31-A0.1`..`M31-C2.2`; Phase 60 — Post-M30 Rollout, zero hard M26–M30 deps):** Core LZ4/`SectionedBinaryWriter` exports, Level-1 `Engine/Navigation` (`Recast`, `Detour` `DT_POLYREF64`, `DetourTileCache`, `DetourCrowd`, canonical `NavGeometryBuilder`), deterministic multi-agent async tiled baker, dual Cooker (delta-prefab `AssetDSL` + `SceneDataDocument`) & `SceneNavigationBridge` adapters + `KTDC` `NAVM` `.kitenav` split-hash cooking & `AssetLinter` `N001`–`N004`, closed-loop `CharacterController` (`DesiredSpeedOverride` + `BypassLocomotionRamp` + active-pawn/`RootMotion` arbitration + `SyncAgentsFromPhysics`), unified M22 Dormancy across crowd & `CharacterController`, C-ABI `RegisterWalkableGeometryProvider` (`Plugins/Terrain` DLL) + `SDK::NavigationServiceId = 5` Batch C-ABI (`Plugins/AI`), and Editor `NavMeshBakerPanel` + `ShowNavMesh` overlay (default off). | [Plan](docs/milestones/MILESTONE_31_NAVIGATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
 | **32** | **Unified Deterministic Wind & `Plugins/Weather` Foundation** | **Proposed (`2` Waves / `4` Batches / `8` Checkpoints `M32-A0.1`..`M32-B2.2`; Phase 61 — Post-M30 Rollout):** Fixed-tick deterministic `WindField` + `GlobalWindComponent` / `WindZoneComponent` (M25 `TypeDescriptor` codecs), `cbuffer EngineWind : register(b12, space0)` (`RenderWindEnvironment`), `SceneWind` Material Graph node wired directly to M26 `WorldPositionOffset` (`< 64` DWORDs / `<= 7` sets), GPU VFX compute + `VFXProgramIR` parity, CPU `ParticleForceFieldManager` / `RigidBody3D::WindDragCoefficient` / `SceneAudioBridge`, `ScriptableEntity::SampleWind` (`ABI v5`), and `SDK::EnvironmentServiceId = 6` (`Plugins/Weather`). | [Plan](docs/milestones/MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) |
+| **33** | **Production World Authoring: SDK-Native Terrain & Spline Ecosystem** | **Proposed (`4` Waves / `8` Batches / `16` Checkpoints `M33-A0.1`..`M33-D2.2`; Phase 62 — Post-M30/M31):** `SceneExtension::ExtractProceduralMeshes` + `SDK::ProceduralGeometryServiceId = 7`, `PhysicsShapeKind::HeightField = 8` + static collider `SDK::PhysicsServiceId = 4` extensions, `SDK::EditorViewportToolServiceId = 8` + chunk-delta Undo (`SceneTransactionHistory::PushCustomCommand`), `NativeSpline` `spline-native-v2` (Catmull-Rom/Bézier/Hermite, C-ABI curve sampler, road extrusion, gizmos, M31 `NavAreaId::Road`), `TerrainAsset` + chunked `KTDC` `TERR` + LOD skirts + `TerrainSplatBlend` PBR node (`< 64` DWORDs) + per-chunk Jolt `HeightFieldShape` (`SurfaceTagId`), viewport sculpting brushes, atomic Spline-to-Terrain carving (`kite.terrain -> kite.spline`), and `TerrainCooker`/`SplineCooker` (`KTDC` `TERR`/`PHYS` in `KTPK` v2) + `AssetLinter` `T001`–`T004`. | [Plan](docs/milestones/MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_33_TERRAIN_AND_SPLINE/ARCHITECTURE.md) |
 
 ---
 
@@ -82,9 +83,10 @@ flowchart LR
         M30["M30: Performance, Async RT<br/>& Master Rollout"]
     end
 
-    subgraph Era5 ["Post-Rollout World Systems & Plugin Ecosystem (M31–M32)"]
+    subgraph Era5 ["Post-Rollout World Systems & Plugin Ecosystem (M31–M33)"]
         M31["M31: Navigation System<br/>& Plugins/AI Foundation"]
         M32["M32: Unified Wind<br/>& Plugins/Weather Foundation"]
+        M33["M33: Production Terrain<br/>& Spline Ecosystem"]
     end
 
     M01_11 --> M12 --> M13 --> M14 --> M15
@@ -128,6 +130,11 @@ flowchart LR
     M30 --> M32
     M26 --> M32
     M20 --> M32
+    M25 --> M33
+    M26 --> M33
+    M27 --> M33
+    M30 --> M33
+    M31 --> M33
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)
@@ -164,10 +171,11 @@ flowchart LR
 - **M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite** (`5` Waves / `10` Batches / `16` Checkpoints `M29-A0.1`..`M29-E2.2`; Phase 58) builds atop M26 to deliver `16K × 16K` virtual shadow page tables backed by a bounded `4K × 4K` `R32_UINT` physical pool, toroidal page-aligned directional clipmaps, depth-driven `VSMMarkPages`, selective LRU caching + 7-level dirty-flag pyramid, Multi-Pass `DispatchIndirect` VSM shadow culling + 32-bit `InterlockedMin` SW & HW tile shadow rasterization, receiver-plane bias + soft `R32_UINT` PCF/PCSS filtering with M23 CSM/Local fallback (`C29-01`..`C29-06`), opt-in `ComputeDeformedArenaVisBuffer` skeletal Nanite with conservative cluster refits & bone-scale error scaling (`C29-07`..`C29-08`), VSM/Skeletal visualizers + `AssetLinter` `G005`–`G006` (`C29-09`..`C29-11`), and an integrated `10M+` scorecard feeding M30 Rollout (`C29-12`..`C29-14`).
 - **M30 Performance & Master Rollout** (formerly M26 / OPT-20; Phase 59) benchmarks the canonical M15–M29 fixtures, aggregates cross-pass GPU/CPU telemetry via M24, qualifies M13 Phase 43.3 Asynchronous Render Thread alongside M22–M29 pipelines, and promotes verified engine defaults across D3D12 and Vulkan 1.3.
 
-### 2.6. Post-Rollout World Systems & Plugin Ecosystem (Milestones 31 through 32)
+### 2.6. Post-Rollout World Systems & Plugin Ecosystem (Milestones 31 through 33)
 
 - **M31 Navigation System & `Plugins/AI` Foundation** (`3` Waves / `6` Batches / `13` Checkpoints `M31-A0.1`..`M31-C2.2`; Phase 60 — scheduled in Era 5 alongside `Plugins/AI` with **zero hard technical deps on M26–M30**) exposes Core LZ4/`SectionedBinaryWriter` exports, delivers Level-1 `Engine/Navigation` (`Recast`, `Detour` `DT_POLYREF64`, `DetourTileCache`, `DetourCrowd`, canonical `NavGeometryBuilder` with zero `Scene`/`Terrain`/`Spline` reverse dependencies), multi-agent async tiled baking, dual Cooker (`SceneDataDocument` + delta-backed `AssetDSL` prefabs + `AssetSerializer` + `BuiltinMesh`) & `SceneNavigationBridge` adapters + `KTDC` `NAVM` `.kitenav` split-hash cooking & `AssetLinter` `N001`–`N004`, closed-loop `CharacterController` steering (`DesiredSpeedOverride` + `BypassLocomotionRamp` + active-pawn/`RootMotion` arbitration + `SyncAgentsFromPhysics`), unified M22 Dormancy across Navigation and `CharacterController`, C-ABI `RegisterWalkableGeometryProvider` (`Plugins/Terrain` DLL), `SDK::NavigationServiceId = 5` with true Batch C-ABI for `Plugins/AI`, and Editor `NavMeshBakerPanel` + `ShowNavMesh` M24 debug overlay (default off).
 - **M32 Unified Deterministic Wind & `Plugins/Weather` Foundation** (`2` Waves / `4` Batches / `8` Checkpoints `M32-A0.1`..`M32-B2.2`; Phase 61 — scheduled **post-M26 and post-M30 Rollout**) delivers fixed-tick deterministic `WindField` + `GlobalWindComponent` / `WindZoneComponent` (M25 `TypeDescriptor` codecs), `cbuffer EngineWind : register(b12, space0)` (`RenderWindEnvironment`), `SceneWind` Material Graph node wired directly into M26's `WorldPositionOffset` (`< 64` DWORDs / `<= 7` sets), GPU VFX (`VFXGpuUberCS` + `VFXProgramIR` parity), CPU `ParticleForceFieldManager` / `RigidBody3D::WindDragCoefficient` / `SceneAudioBridge`, `ScriptableEntity::SampleWind` (`ABI v5`), and `SDK::EnvironmentServiceId = 6` for `Plugins/Weather`.
+- **M33 Production World Authoring: SDK-Native Terrain & Spline Ecosystem** (`4` Waves / `8` Batches / `16` Checkpoints `M33-A0.1`..`M33-D2.2`; Phase 62 — scheduled **post-M26, post-M30, and post-M31**) upgrades `Plugins/Spline` and `Plugins/Terrain` into full production SDK-native plugins without bypassing `Kite::SDK` boundaries: adds `SceneExtension::ExtractProceduralMeshes` + `SDK::ProceduralGeometryServiceId = 7`, `PhysicsShapeKind::HeightField = 8` + static collider extensions on `SDK::PhysicsServiceId = 4`, `SDK::EditorViewportToolServiceId = 8` + chunk-delta Undo (`SceneTransactionHistory::PushCustomCommand`), `spline-native-v2` (Catmull-Rom/Bézier/Hermite, C-ABI curve sampler, adaptive road extrusion, gizmos, M31 `NavAreaId::Road`), `TerrainAsset` + chunked `KTDC` `TERR` + LOD skirts + `TerrainSplatBlend` PBR node (`< 64` DWORDs) + per-chunk Jolt `HeightFieldShape` (`SurfaceTagId`), viewport sculpting brushes, atomic Spline-to-Terrain carving across `kite.terrain -> kite.spline`, and headless `TerrainCooker`/`SplineCooker` (`KTDC` `TERR` + `PHYS` in `KTPK` v2) + `AssetLinter` `T001`–`T004`.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
 
 ---
