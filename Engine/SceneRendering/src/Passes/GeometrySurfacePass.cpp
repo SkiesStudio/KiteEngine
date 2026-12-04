@@ -98,8 +98,10 @@ namespace Kite::Passes {
         m_Frame.reset();
         m_Recorder.Reset();
         m_VelocityBgPipeline = nullptr;
+        m_VelVisCompositePipeline = nullptr;
         m_VelocityBgPipelineLayout.Shutdown();
         m_VelocityMeshPipelineLayout.Shutdown();
+        m_VelVisCompositeLayout.Shutdown();
         m_DefaultVelocityMaterialBuffer.Shutdown();
         m_DefaultReactiveMaterialBuffer.Shutdown();
         m_FallbackVelocitySpace2Set = nullptr;
@@ -111,6 +113,8 @@ namespace Kite::Passes {
         m_VelocityMeshVertexShader = {};
         m_VelocityMeshSkinnedVertexShader = {};
         m_VelocityMeshPixelShader = {};
+        m_VelVisCompositeVertexShader = {};
+        m_VelVisCompositePixelShader = {};
         m_ReactiveMeshPixelShader = {};
         m_ForwardPipelineLayout = nullptr;
         m_ForwardVertexShader = nullptr;
@@ -134,6 +138,11 @@ namespace Kite::Passes {
         if (!LoadSceneShaderSource("Velocity.hlsl", velPath, velSource, "GeometrySurfacePass::Velocity")) {
             return false;
         }
+        std::filesystem::path visCompPath;
+        std::string visCompSource;
+        if (!LoadSceneShaderSource("MotionVectorsVisComposite.hlsl", visCompPath, visCompSource, "GeometrySurfacePass::MotionVectorsVisComposite")) {
+            return false;
+        }
         return CompileSceneShaderEntry(device, velSource, velPath, "VSBackground",
                                        RHIShaderStage::Vertex, m_VelocityBgVertexShader, "GeometrySurfacePass Velocity BG VS") &&
                CompileSceneShaderEntry(device, velSource, velPath, "PSBackground",
@@ -144,6 +153,10 @@ namespace Kite::Passes {
                                        RHIShaderStage::Vertex, m_VelocityMeshSkinnedVertexShader, "GeometrySurfacePass Velocity Skinned Mesh VS", { { "KITE_SKINNED_VERTEX", "1" } }) &&
                CompileSceneShaderEntry(device, velSource, velPath, "PSMesh",
                                        RHIShaderStage::Fragment, m_VelocityMeshPixelShader, "GeometrySurfacePass Velocity Mesh PS") &&
+               CompileSceneShaderEntry(device, visCompSource, visCompPath, "VSMain",
+                                       RHIShaderStage::Vertex, m_VelVisCompositeVertexShader, "GeometrySurfacePass MotionVectorsVisComposite VS") &&
+               CompileSceneShaderEntry(device, visCompSource, visCompPath, "PSMain",
+                                       RHIShaderStage::Fragment, m_VelVisCompositePixelShader, "GeometrySurfacePass MotionVectorsVisComposite PS") &&
                CompileSceneShaderEntry(device, velSource, velPath, "PSReactive",
                                        RHIShaderStage::Fragment, m_ReactiveMeshPixelShader, "GeometrySurfacePass Reactive Mesh PS");
     }
@@ -225,7 +238,26 @@ namespace Kite::Passes {
         meshLayoutDesc.descriptorSets = meshSets;
         meshLayoutDesc.descriptorSetNum = 3;
         meshLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        return m_VelocityMeshPipelineLayout.Init(meshLayoutDesc);
+        if (!m_VelocityMeshPipelineLayout.Init(meshLayoutDesc)) return false;
+
+        nri::DescriptorRangeDesc compRange{};
+        compRange.baseRegisterIndex = 0;
+        compRange.descriptorNum = 1;
+        compRange.descriptorType = nri::DescriptorType::TEXTURE;
+        compRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        compRange.flags = nri::DescriptorRangeBits::NONE;
+
+        nri::DescriptorSetDesc compSet{};
+        compSet.registerSpace = 1;
+        compSet.ranges = &compRange;
+        compSet.rangeNum = 1;
+
+        nri::PipelineLayoutDesc compLayoutDesc{};
+        compLayoutDesc.rootRegisterSpace = 0;
+        compLayoutDesc.descriptorSets = &compSet;
+        compLayoutDesc.descriptorSetNum = 1;
+        compLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        return m_VelVisCompositeLayout.Init(compLayoutDesc);
     }
 
     bool GeometrySurfacePass::CreateVelocityPipeline() {
@@ -242,7 +274,14 @@ namespace Kite::Passes {
         bgDesc.ColorAttachmentFormats = { nri::Format::RG16_SFLOAT, nri::Format::R32_SFLOAT };
         bgDesc.VertexInput = RHIVertexInputDesc{};
         m_VelocityBgPipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(bgDesc);
+
+        RHIGraphicsPipelineDesc visCompDesc = bgDesc;
+        visCompDesc.Layout = &m_VelVisCompositeLayout;
+        visCompDesc.Shaders = { m_VelVisCompositeVertexShader, m_VelVisCompositePixelShader };
+        m_VelVisCompositePipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(visCompDesc);
+
         return m_VelocityBgPipeline != nullptr &&
+               m_VelVisCompositePipeline != nullptr &&
                GetOrCreateVelocityMeshPipeline(nri::Format::D32_SFLOAT, CullMode::None, false, false) != nullptr &&
                GetOrCreateVelocityMeshPipeline(nri::Format::D32_SFLOAT, CullMode::None, false, true) != nullptr &&
                GetOrCreateReactiveMeshPipeline(nri::Format::D32_SFLOAT, CullMode::None, false, false) != nullptr &&
@@ -754,7 +793,8 @@ namespace Kite::Passes {
                                                    nri::DescriptorSet* defaultDescriptorSet,
                                                    RHIBuffer*& outPassUniform,
                                                    nri::DescriptorSet* skinningPaletteSet,
-                                                   nri::Descriptor* skinDrawConstantsCBV) const {
+                                                   nri::Descriptor* skinDrawConstantsCBV,
+                                                   bool skipVisibilityBufferItems) const {
         outPassUniform = viewCtx.PreparePassUniform("MotionVectors", sizeof(RHIVelocitySceneConstants));
         if (!outPassUniform || !graph.DeclareRead("MotionVectors", outPassUniform->GetCBV())) return false;
         if (defaultDescriptorSet &&
@@ -767,7 +807,7 @@ namespace Kite::Passes {
             return false;
         }
         for (const auto& item : drawList.OpaqueQueue) {
-            if (!item.DepthWrite) continue;
+            if (!item.DepthWrite || (skipVisibilityBufferItems && item.HandledByVisibilityBuffer)) continue;
             if (item.IsSkinned) {
                 if (!item.SkinnedMesh || !item.SkinnedMesh->IsValid()) continue;
                 if (!SceneDrawListBuilder::DeclareSkinnedMesh(graph, device, "MotionVectors", *item.SkinnedMesh)) return false;
@@ -840,8 +880,9 @@ namespace Kite::Passes {
 
         const bool hasOpaqueVFXMeshes = i.RenderParticles && i.VFXPass && i.FrameState && i.VFXPass->HasOpaqueMeshDraws();
         const bool anyMesh = hasOpaqueVFXMeshes || std::any_of(i.DrawList->OpaqueQueue.begin(), i.DrawList->OpaqueQueue.end(),
-            [](const DrawItem& item) {
+            [&](const DrawItem& item) {
                 return item.DepthWrite &&
+                    (!i.SkipVisibilityBufferItems || !item.HandledByVisibilityBuffer) &&
                     (item.IsSkinned ? (item.SkinnedMesh && item.SkinnedMesh->IsValid())
                                     : (item.Mesh && item.Mesh->IsValid()));
             });
@@ -889,6 +930,7 @@ namespace Kite::Passes {
             const RHISkinnedMeshView* boundSkinnedMesh = nullptr;
             for (const auto& item : i.DrawList->OpaqueQueue) {
                 if (!item.DepthWrite ||
+                    (i.SkipVisibilityBufferItems && item.HandledByVisibilityBuffer) ||
                     (item.IsSkinned ? (!item.SkinnedMesh || !item.SkinnedMesh->IsValid())
                                     : (!item.Mesh || !item.Mesh->IsValid()))) {
                     continue;
@@ -1210,6 +1252,13 @@ namespace Kite::Passes {
         if (!binding.has_value() || !binding->Enabled) {
             return { RenderPassStatus::Disabled, "GeometrySurfacePass: disabled" };
         }
+        if (binding->Mode == GeometrySurfaceMode::MotionVectorsVisComposite &&
+            (!m_VelVisCompositePipeline || !m_VelVisCompositeLayout.IsValid() ||
+             !binding->VisReceiverMotionValidityTex || !binding->VisReceiverMotionValidityTex->IsValid() ||
+             binding->VisReceiverMotionValidity == UINT32_MAX ||
+             !binding->VelocityTexture || !binding->MotionPreviousDepthTexture)) {
+            return { RenderPassStatus::Disabled, "MotionVectorsVisComposite: missing VisReceiverMotionValidity or outputs" };
+        }
         if (!context.Graph || !context.Commands || !context.Commands->IsRecording() || !context.View) {
             return RenderPassResult::Failed("GeometrySurfacePass: incomplete active frame context");
         }
@@ -1241,6 +1290,15 @@ namespace Kite::Passes {
             case GeometrySurfaceMode::MotionVectors:
                 DeclareMotionVectors(graph, f.SceneDepth, f.Velocity, f.MotionPreviousDepth,
                                      f.CurrDecalHashRes, f.PrevDecalHashRes);
+                break;
+            case GeometrySurfaceMode::MotionVectorsVisComposite:
+                if (f.VisReceiverMotionValidity != UINT32_MAX) {
+                    graph.AddPass("MotionVectorsVisComposite", {
+                        { f.VisReceiverMotionValidity, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+                        { f.Velocity, RHIResourceLayout::ColorAttachment, RenderGraph::Access::ReadWrite, RenderGraph::Load::Load },
+                        { f.MotionPreviousDepth, RHIResourceLayout::ColorAttachment, RenderGraph::Access::ReadWrite, RenderGraph::Load::Load }
+                    });
+                }
                 break;
             case GeometrySurfaceMode::ReactiveMask:
                 DeclareReactiveMask(graph, f.SceneDepth, f.Reactive);
@@ -1328,7 +1386,8 @@ namespace Kite::Passes {
                 RHIBuffer* passUniform = nullptr;
                 if (!PrepareMotionVectors(*context.Graph, device, *context.View, *f.DrawList, *f.Builder,
                                           f.DefaultDescriptorSet, passUniform,
-                                          f.SkinningPaletteSet, f.SkinDrawConstantsCBV) ||
+                                          f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
+                                          f.SkipVisibilityBufferItems) ||
                     !passUniform) {
                     return RenderPassResult::Failed("GeometrySurfacePass: MotionVectors prepare failed");
                 }
@@ -1346,6 +1405,21 @@ namespace Kite::Passes {
                 return recorder.RegisterUniform("MotionVectors", passUniform)
                     ? RenderPassResult{}
                     : RenderPassResult::Failed("GeometrySurfacePass: MotionVectors register uniform failed");
+            }
+            case GeometrySurfaceMode::MotionVectorsVisComposite: {
+                if (!f.ForwardDescriptorPool || !f.ForwardDescriptorPool->IsValid() ||
+                    !f.VisReceiverMotionValidityTex || !f.VisReceiverMotionValidityTex->IsValid()) {
+                    return RenderPassResult::Failed("GeometrySurfacePass: MotionVectorsVisComposite missing pool or ReceiverMotionValidity");
+                }
+                f.PreparedVisMotionCompositeSet = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelVisCompositeLayout, 0u);
+                if (!f.PreparedVisMotionCompositeSet ||
+                    !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVisMotionCompositeSet, 0u, 0u,
+                        { f.VisReceiverMotionValidityTex->GetSRV() }) ||
+                    !context.Graph->DeclareRead("MotionVectorsVisComposite", f.PreparedVisMotionCompositeSet) ||
+                    !context.Graph->DeclareRead("MotionVectorsVisComposite", f.VisReceiverMotionValidityTex->GetSRV())) {
+                    return RenderPassResult::Failed("GeometrySurfacePass: MotionVectorsVisComposite prepare failed");
+                }
+                return {};
             }
             case GeometrySurfaceMode::ReactiveMask: {
                 auto& passGraph = *context.Graph;
@@ -1422,9 +1496,46 @@ namespace Kite::Passes {
                       f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.TemporalSelection,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
-                      drawRef, f.PreparedVelocitySpace2Set, f.EnableDecalCorrespondenceCheck },
+                      drawRef, f.PreparedVelocitySpace2Set, f.EnableDecalCorrespondenceCheck,
+                      f.SkipVisibilityBufferItems },
                     recorder);
                 break;
+            case GeometrySurfaceMode::MotionVectorsVisComposite: {
+                if (!m_VelVisCompositePipeline || !f.VelocityTexture || !f.MotionPreviousDepthTexture ||
+                    !f.ForwardDescriptorPool || !f.PreparedVisMotionCompositeSet ||
+                    !recorder.BeginPass("MotionVectorsVisComposite")) {
+                    ok = false;
+                    break;
+                }
+                nri::AttachmentDesc compAttachments[2]{};
+                compAttachments[0].descriptor = f.VelocityTexture->GetRTV();
+                compAttachments[0].loadOp = nri::LoadOp::LOAD;
+                compAttachments[0].storeOp = nri::StoreOp::STORE;
+                compAttachments[1].descriptor = f.MotionPreviousDepthTexture->GetRTV();
+                compAttachments[1].loadOp = nri::LoadOp::LOAD;
+                compAttachments[1].storeOp = nri::StoreOp::STORE;
+
+                nri::RenderingDesc compDesc{};
+                compDesc.colors = compAttachments;
+                compDesc.colorNum = 2;
+
+                const nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(f.Width), static_cast<float>(f.Height), 0.0f, 1.0f };
+                const nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(f.Width), static_cast<nri::Dim_t>(f.Height) };
+
+                recorder.BeginRendering(compDesc);
+                context.Commands->SetViewport(vp);
+                context.Commands->SetScissor(scissor);
+                context.Commands->SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelVisCompositeLayout);
+                f.ForwardDescriptorPool->Bind(context.Commands->GetNative());
+                ok = recorder.BindDescriptor(0, f.PreparedVisMotionCompositeSet, nri::BindPoint::GRAPHICS);
+                if (ok) {
+                    context.Commands->SetPipeline(m_VelVisCompositePipeline);
+                    context.Commands->Draw(3, 1, 0, 0);
+                    ++drawRef;
+                }
+                recorder.EndRendering();
+                break;
+            }
             case GeometrySurfaceMode::ReactiveMask:
                 ok = RecordReactiveMask(*context.Commands,
                     { f.DrawList, f.Builder, f.ReactiveTexture, f.SceneDepthDSV, f.DepthFormat,

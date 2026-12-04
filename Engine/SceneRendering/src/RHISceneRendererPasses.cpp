@@ -1962,6 +1962,8 @@ namespace Kite {
         Passes::VisibilityBufferSceneBinding visBinding{};
         RenderGraph::Resource visReceiverNormalRes = UINT32_MAX;
         const RHI::RHITexture* visReceiverNormalTex = nullptr;
+        RenderGraph::Resource visReceiverMotionRes = UINT32_MAX;
+        const RHI::RHITexture* visReceiverMotionTex = nullptr;
         if (useVisibilityBuffer) {
             auto* viewVis = m_VisibilityBufferScenePass->EnsureViewResources(
                 visViewKey, width, height, m_Device->GetEpoch());
@@ -1983,6 +1985,8 @@ namespace Kite {
             visReceiverNormalTex = &viewVis->ReceiverNormal;
             visBinding.ReceiverMaterial = graph.Import("VisReceiverMaterial", viewVis->ReceiverMaterial.GetNative());
             visBinding.ReceiverMotionValidity = graph.Import("VisReceiverMotionValidity", viewVis->ReceiverMotionValidity.GetNative());
+            visReceiverMotionRes = visBinding.ReceiverMotionValidity;
+            visReceiverMotionTex = &viewVis->ReceiverMotionValidity;
             visBinding.CurrCorrespondence = graph.Import("VisCurrCorr", viewVis->Correspondence[currSlot].GetNative());
             visBinding.PrevCorrespondence = viewVis->HasPrevCorrespondence
                 ? graph.Import("VisPrevCorr", viewVis->Correspondence[prevSlot].GetNative(), true)
@@ -2039,6 +2043,7 @@ namespace Kite {
             visBinding.DecalDBufferRoughMetalTex = useDecals ? decalDBufferRoughMetalTex : nullptr;
             visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
+            visBinding.UnjitteredViewProjectionZO = unjitteredViewProjZO;
             visBinding.TimeParams = { world.SceneTime, world.PrevSceneTime, view.DeltaTime, 0.0f };
             visBinding.VisualizeMode = (!captureActive && !planarActive)
                 ? settings.NaniteVisualize
@@ -2274,7 +2279,26 @@ namespace Kite {
             mvBind.CurrDecalHashRes = decalHashActiveThisFrame ? decalCorrespondenceRes : UINT32_MAX;
             mvBind.PrevDecalHashRes = (decalHashActiveThisFrame && prevDecalCorrespondenceTex) ? prevDecalCorrespondenceRes : UINT32_MAX;
             mvBind.EnableDecalCorrespondenceCheck = decalHashActiveThisFrame;
+            mvBind.SkipVisibilityBufferItems = useVisibilityBuffer && visBinding.Enabled;
             m_GeometrySurfacePass->MotionVectorsStage().SetFrameInputs(mvBind);
+
+            Passes::GeometrySurfaceFrameBinding mvVisBind{};
+            mvVisBind.Mode = Passes::GeometrySurfaceMode::MotionVectorsVisComposite;
+            mvVisBind.Enabled = useVelocity && useVisibilityBuffer && visBinding.Enabled;
+            mvVisBind.Velocity = velocityTarget;
+            mvVisBind.MotionPreviousDepth = motionDepth;
+            mvVisBind.DrawList = &fs.DrawList;
+            mvVisBind.Builder = m_DrawListBuilder.get();
+            mvVisBind.VelocityTexture = velocityTex;
+            mvVisBind.MotionPreviousDepthTexture = motionPreviousDepth;
+            mvVisBind.Width = width;
+            mvVisBind.Height = height;
+            mvVisBind.ForwardDescriptorPool = &m_ForwardOpaquePass->GetDescriptorPool();
+            mvVisBind.DrawCallCount = &m_LastDrawCallCount;
+            mvVisBind.FrameState = &fs;
+            mvVisBind.VisReceiverMotionValidity = visReceiverMotionRes;
+            mvVisBind.VisReceiverMotionValidityTex = visReceiverMotionTex;
+            m_GeometrySurfacePass->MotionVectorsVisCompositeStage().SetFrameInputs(mvVisBind);
         }
 
         m_SubsurfaceScatteringPass->SetFrameInputs({
@@ -2497,6 +2521,9 @@ namespace Kite {
             m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
         }
         m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->MotionVectorsStage());
+        if (useVelocity && useVisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->MotionVectorsVisCompositeStage());
+        }
         m_PassScheduler.AddBorrowed(*m_SubsurfaceScatteringPass);
         m_PassScheduler.AddBorrowed(*m_SSRPass);
         m_PassScheduler.AddBorrowed(*m_PlanarReflectionPass);
@@ -2578,7 +2605,12 @@ namespace Kite {
                     m28Order.push_back(P8::VisibilityResolve);
                 }
             }
-            if (useVelocity) m28Order.push_back(P8::MotionVectors);
+            if (useVelocity) {
+                m28Order.push_back(P8::MotionVectors);
+                if (useVisibilityBuffer) {
+                    m28Order.push_back(P8::MotionVectorsVisComposite);
+                }
+            }
             if (allowCaptureTransparent) m28Order.push_back(P8::TransparentAndRefraction);
             if (useToneMap || useBloom || useFXAA || useTAA) m28Order.push_back(P8::PostProcess);
             std::string m28Err;

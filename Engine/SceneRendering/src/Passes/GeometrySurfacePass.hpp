@@ -26,6 +26,7 @@ namespace Kite::Passes {
     enum class GeometrySurfaceMode : uint8_t {
         SurfaceNormals = 0,
         MotionVectors,
+        MotionVectorsVisComposite,
         ReactiveMask
     };
 
@@ -80,6 +81,7 @@ namespace Kite::Passes {
         uint32_t& DrawCallCount;
         nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
         bool EnableDecalCorrespondenceCheck = false;
+        bool SkipVisibilityBufferItems = false;
     };
 
     struct ReactiveMaskRecordInputs {
@@ -104,6 +106,7 @@ namespace Kite::Passes {
         uint32_t& DrawCallCount;
         nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
         bool EnableDecalCorrespondenceCheck = false;
+        bool SkipVisibilityBufferItems = false;
     };
 
     struct GeometrySurfaceFrameBinding {
@@ -152,6 +155,9 @@ namespace Kite::Passes {
         bool CopyReceiverNormal = false;
         RenderGraph::Resource VisReceiverNormal = UINT32_MAX;
         const RHI::RHITexture* VisReceiverNormalTex = nullptr;
+        RenderGraph::Resource VisReceiverMotionValidity = UINT32_MAX;
+        const RHI::RHITexture* VisReceiverMotionValidityTex = nullptr;
+        nri::DescriptorSet* PreparedVisMotionCompositeSet = nullptr;
         nri::DescriptorSet* ForwardOcclusionSet = nullptr;
         RenderGraph::Resource CurrDecalHashRes = UINT32_MAX;
         RenderGraph::Resource PrevDecalHashRes = UINT32_MAX;
@@ -168,6 +174,7 @@ namespace Kite::Passes {
                 switch (m_Mode) {
                     case GeometrySurfaceMode::SurfaceNormals: return "SurfaceNormals";
                     case GeometrySurfaceMode::MotionVectors: return "MotionVectors";
+                    case GeometrySurfaceMode::MotionVectorsVisComposite: return "MotionVectorsVisComposite";
                     case GeometrySurfaceMode::ReactiveMask: return "ReactiveMask";
                 }
                 return "GeometrySurfaceStage";
@@ -195,6 +202,7 @@ namespace Kite::Passes {
 
         StagePass& SurfaceNormalStage() { return m_SurfaceNormalStage; }
         StagePass& MotionVectorsStage() { return m_MotionVectorsStage; }
+        StagePass& MotionVectorsVisCompositeStage() { return m_MotionVectorsVisCompositeStage; }
         StagePass& ReactiveMaskStage() { return m_ReactiveMaskStage; }
 
         bool Init(const RHI::RHIDevice& device,
@@ -268,7 +276,8 @@ namespace Kite::Passes {
                                   nri::DescriptorSet* defaultDescriptorSet,
                                   RHI::RHIBuffer*& outPassUniform,
                                   nri::DescriptorSet* skinningPaletteSet = nullptr,
-                                  nri::Descriptor* skinDrawConstantsCBV = nullptr) const;
+                                  nri::Descriptor* skinDrawConstantsCBV = nullptr,
+                                  bool skipVisibilityBufferItems = false) const;
         bool RecordMotionVectors(RHI::RHICommandBuffer& commands,
                                  const ViewContext& viewCtx,
                                  const MotionVectorsRecordInputs& inputs,
@@ -315,12 +324,16 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_SurfaceNormalPixelShader;
         RHI::RHIPipelineLayout m_VelocityBgPipelineLayout;
         RHI::RHIPipelineLayout m_VelocityMeshPipelineLayout;
+        RHI::RHIPipelineLayout m_VelVisCompositeLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_VelocityBgPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_VelVisCompositePipeline;
         RHI::RHIShaderBytecode m_VelocityBgVertexShader;
         RHI::RHIShaderBytecode m_VelocityBgPixelShader;
         RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
         RHI::RHIShaderBytecode m_VelocityMeshSkinnedVertexShader;
         RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
+        RHI::RHIShaderBytecode m_VelVisCompositeVertexShader;
+        RHI::RHIShaderBytecode m_VelVisCompositePixelShader;
         RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
         RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;
         RHI::RHIBuffer m_DefaultReactiveMaterialBuffer;
@@ -333,6 +346,7 @@ namespace Kite::Passes {
         PassRecorder m_Recorder;
         StagePass m_SurfaceNormalStage{*this, GeometrySurfaceMode::SurfaceNormals};
         StagePass m_MotionVectorsStage{*this, GeometrySurfaceMode::MotionVectors};
+        StagePass m_MotionVectorsVisCompositeStage{*this, GeometrySurfaceMode::MotionVectorsVisComposite};
         StagePass m_ReactiveMaskStage{*this, GeometrySurfaceMode::ReactiveMask};
     };
 }

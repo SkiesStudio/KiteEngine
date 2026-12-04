@@ -126,6 +126,7 @@ namespace Kite {
     inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence   = 1u << 2;
     inline constexpr uint32_t kVisResolveFlagWriteScratchAlphaMask   = 1u << 3;
     inline constexpr uint32_t kVisResolveFlagWriteReflectionOutputs  = 1u << 4;
+    inline constexpr uint32_t kVisResolveFlagHasUnjitteredMatrices   = 1u << 5;
 
     struct ReceiverSurfaceStats {
         uint32_t Width = 0u;
@@ -169,7 +170,7 @@ namespace Kite {
     };
     static_assert(sizeof(VisDrawRecord) == 32, "VisDrawRecord must be 32 bytes");
 
-    /// Byte-locked 320-byte compute resolve constants (`b0, space0` in `VisMaterialEvaluate.hlsl` / `VisDeferredLighting.hlsl`).
+    /// Byte-locked 448-byte compute resolve constants (`b0, space0` in `VisMaterialEvaluate.hlsl` / `VisDeferredLighting.hlsl`).
     struct alignas(16) VisResolveConstants {
         glm::mat4 ViewProjection{ 1.0f };
         glm::mat4 PrevViewProjection{ 1.0f };
@@ -179,8 +180,10 @@ namespace Kite {
         glm::uvec4 ConfigParams{ 0u, 0u, 0u, 1u };          // drawRecordCount, flags, frameSeed, routeTag
         glm::mat4 InvViewProjection{ 1.0f };
         glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };     // x=time, y=prevTime, z=deltaTime, w=0
+        glm::mat4 UnjitteredViewProjection{ 1.0f };
+        glm::mat4 PrevUnjitteredViewProjection{ 1.0f };
     };
-    static_assert(sizeof(VisResolveConstants) == 320, "VisResolveConstants must be 320 bytes");
+    static_assert(sizeof(VisResolveConstants) == 448, "VisResolveConstants must be 448 bytes");
 
     inline glm::uvec2 EncodeVisBufferID(uint32_t drawRecordIndex, uint32_t primitiveID) {
         return { drawRecordIndex + 1u, primitiveID };

@@ -143,7 +143,7 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
             if (writeReceivers) {
                 out_ReceiverNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
                 out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
-                out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
+                out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, -2.0);
                 out_CorrespondenceID[px] = 0u;
             }
             if (writeReflection && !depthOwnerCheck) {

@@ -23,6 +23,8 @@ cbuffer VisResolveConstantsBuffer : register(b0, space0) {
     uint4    u_ResolveConfigParams;   // x=drawRecordCount, y=flags, z=frameSeed, w=routeTag
     float4x4 u_ResolveInvViewProjection;
     float4   u_ResolveTimeParams;     // x=time, y=prevTime, z=deltaTime, w=0
+    float4x4 u_ResolveUnjitteredViewProjection;
+    float4x4 u_ResolvePrevUnjitteredViewProjection;
 };
 
 cbuffer SceneConstants : register(b1, space0) {

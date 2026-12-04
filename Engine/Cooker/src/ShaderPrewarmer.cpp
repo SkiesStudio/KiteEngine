@@ -299,6 +299,10 @@ namespace Kite {
                 { "VisBufferStage1Extract.hlsl", {
                     { "CSMain", S::Compute }
                 } },
+                { "MotionVectorsVisComposite.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMain", S::Fragment }
+                } },
                 { "DecalTileCullCS.hlsl", {
                     { "CSClearTelemetry", S::Compute },
                     { "CSMain", S::Compute }

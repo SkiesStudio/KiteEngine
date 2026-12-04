@@ -52,6 +52,8 @@ namespace Kite::Passes {
         bool HasPrevCorrespondence = false;
         glm::mat4 PrevViewProj{ 1.0f };
         bool HasPrevViewProj = false;
+        glm::mat4 PrevUnjitteredViewProj{ 1.0f };
+        bool HasPrevUnjitteredViewProj = false;
         uint32_t ActiveRouteEpoch = 0u;
 
         bool IsValidFor(uint32_t width, uint32_t height, uint64_t epoch) const {
@@ -118,6 +120,7 @@ namespace Kite::Passes {
         const RHI::RHITexture* DecalDBufferRoughMetalTex = nullptr;
         const RHI::RHITexture* DecalCorrespondenceHashTex = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
+        glm::mat4 UnjitteredViewProjectionZO{ 1.0f };
         glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };
         bool EnableSWRasterAndDepthExport = false;
         bool VisBuffer64UsesBufferFallback = false;

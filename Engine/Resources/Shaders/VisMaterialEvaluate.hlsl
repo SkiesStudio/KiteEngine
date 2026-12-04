@@ -19,6 +19,8 @@ cbuffer VisResolveConstantsBuffer : register(b0, space0) {
     uint4    u_ResolveConfigParams;   // x=drawRecordCount, y=flags, z=frameSeed, w=routeTag
     float4x4 u_ResolveInvViewProjection;
     float4   u_ResolveTimeParams;     // x=time, y=prevTime, z=deltaTime, w=0
+    float4x4 u_ResolveUnjitteredViewProjection;
+    float4x4 u_ResolvePrevUnjitteredViewProjection;
 };
 
 cbuffer SceneConstants : register(b1, space0) {
@@ -486,7 +488,7 @@ void WriteEmptyOrSkippedPixel(int2 px, bool writeReceivers) {
         out_CorrespondenceID[px] = 0u;
         out_ReceiverNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
         out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
-        out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
+        out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, -2.0);
     }
 }
 
@@ -714,8 +716,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         float4 prevW1 = KiteInstanceTransformPrevPoint(inst, v1.Position);
         float4 prevW2 = KiteInstanceTransformPrevPoint(inst, v2.Position);
         float3 prevWorldPos = lambda.x * prevW0.xyz + lambda.y * prevW1.xyz + lambda.z * prevW2.xyz;
-        float4 currClip = mul(u_ResolveViewProjection, float4(worldPos, 1.0));
-        float4 prevClip = mul(u_ResolvePrevViewProjection, float4(prevWorldPos, 1.0));
+        bool hasUnjittered = (u_ResolveConfigParams.y & 32u) != 0u;
+        float4 currClip = mul(hasUnjittered ? u_ResolveUnjitteredViewProjection : u_ResolveViewProjection, float4(worldPos, 1.0));
+        float4 prevClip = mul(hasUnjittered ? u_ResolvePrevUnjitteredViewProjection : u_ResolvePrevViewProjection, float4(prevWorldPos, 1.0));
         float2 currUV = float2((currClip.x / max(currClip.w, 1e-6)) * 0.5 + 0.5,
                                0.5 - (currClip.y / max(currClip.w, 1e-6)) * 0.5);
         float2 prevUV = float2((prevClip.x / max(prevClip.w, 1e-6)) * 0.5 + 0.5,
@@ -727,6 +730,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             uint prevCorr = g_PrevCorrespondence.Load(int3(prevPx, 0));
             validity = (prevCorr == corrID) ? 1.0 : 0.0;
         }
-        out_ReceiverMotionValidity[px] = float4(motion, validity, clamp(roughness, 0.04, 1.0));
+        float prevDepth = (prevClip.w > 1e-6) ? saturate(prevClip.z / prevClip.w) : -1.0;
+        float packedPrevDepth = (prevDepth >= 0.0) ? saturate(1.0 - prevDepth) : -0.5;
+        out_ReceiverMotionValidity[px] = float4(motion, validity, packedPrevDepth);
     }
 }

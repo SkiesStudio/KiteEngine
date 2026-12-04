@@ -462,6 +462,7 @@ namespace Kite::Passes {
         res.CorrespondenceSlot = 0u;
         res.HasPrevCorrespondence = false;
         res.HasPrevViewProj = false;
+        res.HasPrevUnjitteredViewProj = false;
         res.ActiveRouteEpoch = 0u;
         res.HiZTargetGeneration = 1ull;
         for (auto& gbuf : res.FallbackGBuffer) {
@@ -528,6 +529,7 @@ namespace Kite::Passes {
         if (it != m_ViewResources.end()) {
             it->second.HasPrevCorrespondence = false;
             it->second.HasPrevViewProj = false;
+            it->second.HasPrevUnjitteredViewProj = false;
             it->second.OcclusionHiZ.InvalidateHistory();
         }
     }
@@ -606,8 +608,11 @@ namespace Kite::Passes {
         const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
         const uint32_t prevSlot = currSlot ^ 1u;
         const glm::mat4 prevVP = viewRes.HasPrevViewProj ? viewRes.PrevViewProj : b.ViewProjectionZO;
+        const glm::mat4 prevUnjitteredVP = viewRes.HasPrevUnjitteredViewProj ? viewRes.PrevUnjitteredViewProj : b.UnjitteredViewProjectionZO;
         const uint32_t routeTag = static_cast<uint32_t>(b.EffectiveRoute->GeometryRoute) + 1u;
-        uint32_t resolveFlags = kVisResolveFlagDepthOwnerCheck | kVisResolveFlagWriteReceiverOutputs;
+        uint32_t resolveFlags = kVisResolveFlagDepthOwnerCheck |
+                                kVisResolveFlagWriteReceiverOutputs |
+                                kVisResolveFlagHasUnjitteredMatrices;
         if (viewRes.HasPrevCorrespondence) {
             resolveFlags |= kVisResolveFlagHasPrevCorrespondence;
         }
@@ -634,6 +639,8 @@ namespace Kite::Passes {
         };
         in.ResolveConstants.InvViewProjection = glm::inverse(b.ViewProjectionZO);
         in.ResolveConstants.TimeParams = b.TimeParams;
+        in.ResolveConstants.UnjitteredViewProjection = b.UnjitteredViewProjectionZO;
+        in.ResolveConstants.PrevUnjitteredViewProjection = prevUnjitteredVP;
         in.VisBuffer = &viewRes.VisBuffer;
         in.SceneDepth = b.DepthTextureWrapper;
         in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
@@ -2679,6 +2686,8 @@ namespace Kite::Passes {
 
         viewRes.PrevViewProj = b.ViewProjectionZO;
         viewRes.HasPrevViewProj = true;
+        viewRes.PrevUnjitteredViewProj = b.UnjitteredViewProjectionZO;
+        viewRes.HasPrevUnjitteredViewProj = true;
         viewRes.HasPrevCorrespondence = true;
         viewRes.CorrespondenceSlot = currSlot ^ 1u;
         viewRes.ActiveRouteEpoch += 1u;
@@ -2800,6 +2809,8 @@ namespace Kite::Passes {
 
         viewRes.PrevViewProj = b.ViewProjectionZO;
         viewRes.HasPrevViewProj = true;
+        viewRes.PrevUnjitteredViewProj = b.UnjitteredViewProjectionZO;
+        viewRes.HasPrevUnjitteredViewProj = true;
         viewRes.HasPrevCorrespondence = true;
         viewRes.CorrespondenceSlot = currSlot ^ 1u;
         viewRes.ActiveRouteEpoch += 1u;

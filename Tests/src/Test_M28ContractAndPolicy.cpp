@@ -24,6 +24,7 @@
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/Skeleton.hpp>
 #include <Kite/Types.hpp>
+#include <Kite/VisibilityBufferData.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -129,6 +130,9 @@ namespace {
         ok &= Check(tele.ActiveViewDecals == 2u && tele.OmittedViewDecals == 2u,
                     "SelectHighestPriorityViewDecals must report overflow telemetry");
 
+        ok &= Check(sizeof(VisResolveConstants) == 448u && kVisResolveFlagHasUnjitteredMatrices == 32u,
+                    "VisResolveConstants must stay 448B with kVisResolveFlagHasUnjitteredMatrices == 32u");
+
         return ok;
     }
 
@@ -183,6 +187,9 @@ namespace {
                         rd.Priority == 12 && rd.SortOrder == -3 && rd.LayerMask == 0x0000000Cu,
                         "Round-trip must preserve receiver class toggles, Priority/SortOrder, and LayerMask");
         }
+
+        ok &= Check(sizeof(VisResolveConstants) == 448u && kVisResolveFlagHasUnjitteredMatrices == 32u,
+                    "VisResolveConstants must stay 448B with kVisResolveFlagHasUnjitteredMatrices == 32u");
 
         return ok;
     }
@@ -288,6 +295,9 @@ namespace {
                         "ExtractRenderWorld must propagate OverrideRoughness and OverrideMetallic");
         }
 
+        ok &= Check(sizeof(VisResolveConstants) == 448u && kVisResolveFlagHasUnjitteredMatrices == 32u,
+                    "VisResolveConstants must stay 448B with kVisResolveFlagHasUnjitteredMatrices == 32u");
+
         return ok;
     }
 
@@ -342,6 +352,9 @@ namespace {
             ok &= Check(res.Valid && res.RootDwords <= MaxD3D12RootSignatureDwords && res.DescriptorSetCount <= 7u,
                         "Reference pipeline layout must stay within D3D12 64-DWORD and 7-set limits");
         }
+
+        ok &= Check(sizeof(VisResolveConstants) == 448u && kVisResolveFlagHasUnjitteredMatrices == 32u,
+                    "VisResolveConstants must stay 448B with kVisResolveFlagHasUnjitteredMatrices == 32u");
 
         return ok;
     }
@@ -512,6 +525,9 @@ namespace {
             ok &= Check(!M23GraphContract::ValidateM28PassOrder(invalidBypassWithDecal, bypassRoute, orderErr),
                         "ValidateM28PassOrder must reject active decal passes when DecalRoute != NativeDBuffer");
         }
+
+        ok &= Check(sizeof(VisResolveConstants) == 448u && kVisResolveFlagHasUnjitteredMatrices == 32u,
+                    "VisResolveConstants must stay 448B with kVisResolveFlagHasUnjitteredMatrices == 32u");
 
         return ok;
     }
