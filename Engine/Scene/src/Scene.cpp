@@ -435,6 +435,8 @@ namespace Kite {
         }
         if (dormant != wasDormant) {
             SceneScriptBridge::OnEntityDormancyChanged(*this, entity, dormant);
+            SceneNavigationBridge::OnEntityDormancyChanged(*this, entity, dormant);
+            SceneCharacterBridge::OnEntityDormancyChanged(*this, entity, dormant);
             if (m_TransformHistory) {
                 m_TransformHistory->NotifyEntityDiscontinuity(entity);
             }

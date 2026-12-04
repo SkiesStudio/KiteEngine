@@ -1,5 +1,6 @@
 #include <Kite/SceneNavigationBridge.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneSignificance.hpp>
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
@@ -785,6 +786,7 @@ namespace Kite {
         for (auto ent : reg.view<NavAgentComponent>()) {
             auto& ag = reg.get<NavAgentComponent>(ent);
             ag.CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
+            ag.HasSubmittedDestination = false;
             ag.DormantDetached = false;
             ag.LastState = {};
             ag.WasOnOffMeshLink = false;
@@ -898,12 +900,15 @@ namespace Kite {
             return p;
         };
 
-        for (const auto& [_, ent] : orderedAgents) {
+        const uint64_t tickIndex = scene.GetFixedTickIndex();
+
+        for (const auto& [entUuid, ent] : orderedAgents) {
             auto& ag = reg.get<NavAgentComponent>(ent);
             if (!IsEntityActive(reg, ent, isRuntime)) {
                 if (ag.CrowdHandle != Navigation::kInvalidCrowdAgentHandle) {
                     world->RemoveAgent(ag.CrowdHandle);
                     ag.CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
+                    ag.HasSubmittedDestination = false;
                 }
                 continue;
             }
@@ -914,6 +919,8 @@ namespace Kite {
             const glm::mat4 worldXf = scene.GetWorldTransform(ent);
             const glm::vec3 worldPos{ worldXf[3][0], worldXf[3][1], worldXf[3][2] };
             const Navigation::NavCrowdAgentParams cp = buildCrowdParams(ag);
+            const SimulationDecision simDec = scene.GetSimulationDecision(ent);
+            const uint32_t repathInterval = std::max<uint32_t>(1u, simDec.IntervalTicks);
 
             if (ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
                 ag.CrowdHandle = world->AddAgent(ag.AgentTypeId, worldPos, cp);
@@ -921,17 +928,51 @@ namespace Kite {
                     continue;
                 }
                 if (ag.HasDestination) {
-                    (void)world->RequestMoveTarget(ag.CrowdHandle, ag.Destination);
+                    ag.LastRepathTick = tickIndex;
+                    ag.HasSubmittedDestination = true;
+                    ag.LastSubmittedDestination = ag.Destination;
+                    ag.PathCompleteEmitted = false;
+                    ag.PathFailedEmitted = false;
+                    if (!world->RequestMoveTarget(ag.CrowdHandle, ag.Destination)) {
+                        ag.PathFailedEmitted = true;
+                        scene.GetEventBus().Publish(SceneEvent{
+                            "Navigation.PathFailed",
+                            UUID(entUuid),
+                            UUID(0),
+                            ag.Destination
+                        });
+                    }
                 }
             } else {
                 (void)world->UpdateAgentParams(ag.CrowdHandle, cp);
                 Navigation::NavCrowdAgentState curSt;
                 if (world->GetAgentState(ag.CrowdHandle, curSt)) {
                     if (ag.HasDestination) {
-                        if (!curSt.HasTarget || glm::distance(curSt.TargetPosition, ag.Destination) > 1e-2f) {
-                            (void)world->RequestMoveTarget(ag.CrowdHandle, ag.Destination);
+                        const bool targetChanged = !ag.HasSubmittedDestination ||
+                            glm::distance(ag.LastSubmittedDestination, ag.Destination) > 1e-2f;
+                        const bool throttledRefreshDue = (repathInterval > 1u) &&
+                            (tickIndex >= ag.LastRepathTick) &&
+                            ((tickIndex - ag.LastRepathTick) >= repathInterval);
+                        if (targetChanged || throttledRefreshDue) {
+                            ag.LastRepathTick = tickIndex;
+                            ag.HasSubmittedDestination = true;
+                            ag.LastSubmittedDestination = ag.Destination;
+                            if (targetChanged) {
+                                ag.PathCompleteEmitted = false;
+                                ag.PathFailedEmitted = false;
+                            }
+                            if (!world->RequestMoveTarget(ag.CrowdHandle, ag.Destination) && !ag.PathFailedEmitted) {
+                                ag.PathFailedEmitted = true;
+                                scene.GetEventBus().Publish(SceneEvent{
+                                    "Navigation.PathFailed",
+                                    UUID(entUuid),
+                                    UUID(0),
+                                    ag.Destination
+                                });
+                            }
                         }
-                    } else if (curSt.HasTarget) {
+                    } else if (curSt.HasTarget || ag.HasSubmittedDestination) {
+                        ag.HasSubmittedDestination = false;
                         (void)world->ResetMoveTarget(ag.CrowdHandle);
                     }
                 }
@@ -940,7 +981,7 @@ namespace Kite {
 
         world->TickCrowd(dt);
 
-        for (const auto& [_, ent] : orderedAgents) {
+        for (const auto& [entUuid, ent] : orderedAgents) {
             auto& ag = reg.get<NavAgentComponent>(ent);
             if (!IsEntityActive(reg, ent, isRuntime) || scene.IsSimulationDormant(ent) || ag.DormantDetached) {
                 continue;
@@ -955,6 +996,16 @@ namespace Kite {
             }
             ag.LastState = st;
 
+            if (st.OnOffMeshLink && !ag.WasOnOffMeshLink) {
+                scene.GetEventBus().Publish(SceneEvent{
+                    "Navigation.OffMeshLinkEntered",
+                    UUID(entUuid),
+                    UUID(0),
+                    st.Position
+                });
+            }
+            ag.WasOnOffMeshLink = st.OnOffMeshLink;
+
             const glm::vec3 horizDiff{
                 ag.Destination.x - st.Position.x,
                 0.0f,
@@ -962,9 +1013,32 @@ namespace Kite {
             };
             const bool arrived = ag.HasDestination &&
                 (glm::length(horizDiff) <= std::max(0.01f, ag.StoppingDistance));
-            if (arrived && ag.AutoBrake) {
-                ag.HasDestination = false;
-                (void)world->ResetMoveTarget(ag.CrowdHandle);
+            if (arrived) {
+                if (!ag.PathCompleteEmitted) {
+                    ag.PathCompleteEmitted = true;
+                    scene.GetEventBus().Publish(SceneEvent{
+                        "Navigation.PathComplete",
+                        UUID(entUuid),
+                        UUID(0),
+                        st.Position
+                    });
+                }
+                if (ag.AutoBrake) {
+                    ag.HasDestination = false;
+                    ag.HasSubmittedDestination = false;
+                    (void)world->ResetMoveTarget(ag.CrowdHandle);
+                }
+            } else if (ag.HasDestination && (st.TargetState == 6u || (!st.HasTarget && !ag.PathFailedEmitted))) {
+                // DT_CROWDAGENT_TARGET_FAILED == 6 or failed off-mesh/unreachable request
+                if (!ag.PathFailedEmitted) {
+                    ag.PathFailedEmitted = true;
+                    scene.GetEventBus().Publish(SceneEvent{
+                        "Navigation.PathFailed",
+                        UUID(entUuid),
+                        UUID(0),
+                        ag.Destination
+                    });
+                }
             }
 
             const NavAgentDriveMode driveMode = (ag.DriveMode <= 2u)
@@ -1060,6 +1134,60 @@ namespace Kite {
         }
     }
 
-    void SceneNavigationBridge::OnEntityDormancyChanged(Scene&, entt::entity, bool) {}
+    void SceneNavigationBridge::OnEntityDormancyChanged(Scene& scene, entt::entity entity, bool dormant) {
+        auto& reg = scene.GetRegistry();
+        if (!reg.valid(entity) || !reg.all_of<NavAgentComponent>(entity)) {
+            return;
+        }
+        auto& ag = reg.get<NavAgentComponent>(entity);
+        Navigation::NavigationWorld* world = scene.GetNavigationWorld();
+
+        if (dormant) {
+            if (ag.CrowdHandle != Navigation::kInvalidCrowdAgentHandle) {
+                if (world) {
+                    world->RemoveAgent(ag.CrowdHandle);
+                }
+                ag.CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
+            }
+            ag.HasSubmittedDestination = false;
+            ag.DormantDetached = true;
+            ag.LastState.Active = false;
+            ag.LastState.Velocity = glm::vec3{ 0.0f };
+            ag.LastState.DesiredVelocity = glm::vec3{ 0.0f };
+            return;
+        }
+
+        ag.DormantDetached = false;
+        if (!world || world->GetMountedVolumeCount() == 0u ||
+            !IsEntityActive(reg, entity, scene.IsRuntimeSimulationActive())) {
+            return;
+        }
+
+        const glm::mat4 worldXf = scene.GetWorldTransform(entity);
+        const glm::vec3 worldPos{ worldXf[3][0], worldXf[3][1], worldXf[3][2] };
+        Navigation::NavCrowdAgentParams cp;
+        cp.Radius = std::max(0.05f, ag.Radius);
+        cp.Height = std::max(0.1f, ag.Height);
+        cp.MaxSpeed = std::max(0.0f, ag.Speed);
+        cp.MaxAcceleration = std::max(0.1f, ag.Acceleration);
+        cp.ObstacleAvoidance = (ag.ObstacleAvoidanceQuality > 0u);
+        cp.ObstacleAvoidanceType = static_cast<uint8_t>(std::min<uint32_t>(ag.ObstacleAvoidanceQuality, 3u));
+        cp.Separation = (ag.SeparationWeight > 0.0f);
+        cp.SeparationWeight = ag.SeparationWeight;
+        cp.CollisionQueryRange = cp.Radius * 12.0f;
+        cp.PathOptimizationRange = cp.Radius * 30.0f;
+
+        if (ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
+            ag.CrowdHandle = world->AddAgent(ag.AgentTypeId, worldPos, cp);
+        }
+        if (ag.CrowdHandle != Navigation::kInvalidCrowdAgentHandle && ag.HasDestination) {
+            ag.LastRepathTick = scene.GetFixedTickIndex();
+            ag.HasSubmittedDestination = true;
+            ag.LastSubmittedDestination = ag.Destination;
+            ag.PathCompleteEmitted = false;
+            ag.PathFailedEmitted = false;
+            (void)world->RequestMoveTarget(ag.CrowdHandle, ag.Destination);
+        }
+    }
 
 } // namespace Kite

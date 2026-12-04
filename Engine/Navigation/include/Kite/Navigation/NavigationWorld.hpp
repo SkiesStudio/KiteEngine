@@ -42,6 +42,7 @@ namespace Kite::Navigation {
         void Clear();
 
         [[nodiscard]] size_t GetMountedVolumeCount() const noexcept;
+        [[nodiscard]] size_t GetActiveCrowdAgentCount() const noexcept;
         [[nodiscard]] uint64_t GetTotalResidentMemoryBytes() const noexcept;
 
         // Dynamic obstacles

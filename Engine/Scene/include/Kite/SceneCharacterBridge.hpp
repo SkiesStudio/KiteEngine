@@ -34,6 +34,7 @@ namespace Kite {
         // Synchronize entity active state and collision layer with character simulation
         static void SyncEntityState(SceneData& scene, entt::entity entityID);
         static void SyncEntityLayer(SceneData& scene, entt::entity entityID, u8 newLayer);
+        static void OnEntityDormancyChanged(SceneData& scene, entt::entity entityID, bool dormant);
 
         // Post-pose topological BoneSocket resolution
         static void ResolveBoneSockets(SceneData& scene);

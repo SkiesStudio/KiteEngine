@@ -254,6 +254,26 @@ namespace {
         }
     }
 
+    void SceneCharacterBridge::OnEntityDormancyChanged(SceneData& scene, entt::entity entityID, bool dormant) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<CharacterControllerComponent>(entityID)) {
+            return;
+        }
+        auto& ccc = registry.get<CharacterControllerComponent>(entityID);
+        if (dormant) {
+            ccc.MoveDirection = glm::vec3{ 0.0f };
+            ccc.DesiredSpeedOverride = -1.0f;
+            ccc.BypassLocomotionRamp = false;
+            ccc.JumpRequested = false;
+            ccc.PurgePendingRootMotion();
+        }
+        if (ccc.RuntimeController &&
+            registry.all_of<SimulationPolicyComponent>(entityID) &&
+            registry.get<SimulationPolicyComponent>(entityID).AllowPhysicsDetachment) {
+            ccc.RuntimeController->SetEnabledInSimulation(!dormant);
+        }
+    }
+
     void SceneCharacterBridge::OnRuntimePause(SceneData& scene, bool paused) {
         if (!paused) return;
         auto& registry = scene.GetRegistry();

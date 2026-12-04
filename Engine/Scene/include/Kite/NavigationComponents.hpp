@@ -105,6 +105,8 @@ namespace Kite {
         // Transient runtime steering state (not serialized)
         bool HasDestination = false;
         glm::vec3 Destination{0.0f};
+        bool HasSubmittedDestination = false;
+        glm::vec3 LastSubmittedDestination{0.0f};
         Navigation::NavCrowdAgentHandle CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
         bool DormantDetached = false;
         uint64_t LastRepathTick = 0;

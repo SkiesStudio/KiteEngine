@@ -1,5 +1,6 @@
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/AssetLinter.hpp>
+#include <Kite/CameraComponents.hpp>
 #include <Kite/Compression.hpp>
 #include <Kite/NavigationCooker.hpp>
 #include <Kite/Project.hpp>
@@ -26,6 +27,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneNavigationBridge.hpp>
 #include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneSignificance.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1209,6 +1211,198 @@ namespace {
         return ok;
     }
 
+    bool TestM22DormancyThrottlingAndSceneEventBus() {
+        std::cout << "[Test] M22DormancyThrottlingAndSceneEventBus...\n";
+        bool ok = true;
+
+        const bool initializedHere = !Kite::PhysicsEngine::IsInitialized();
+        if (initializedHere) {
+            Kite::PhysicsEngine::Init();
+        }
+        struct PhysicsGuard {
+            bool ShouldShutdown = false;
+            ~PhysicsGuard() {
+                if (ShouldShutdown && Kite::PhysicsEngine::IsInitialized()) {
+                    Kite::PhysicsEngine::Shutdown();
+                }
+            }
+        } physGuard{ initializedHere };
+
+        Kite::PhysicsSettings pSettings;
+        pSettings.DeterministicSimulation = true;
+        Kite::PhysicsScene physicsScene(pSettings);
+
+        Kite::Scene scene;
+        Kite::SimulationScaleSettings scaleCfg;
+        scaleCfg.DistanceThresholds = { 8.0f, 16.0f, 24.0f };
+        scaleCfg.EnterHysteresis = 0.5f;
+        scaleCfg.ExitHysteresis = 0.5f;
+        scaleCfg.MinimumResidenceTicks = 1u;
+        scaleCfg.NearIntervalTicks = 2u;
+        scaleCfg.FarIntervalTicks = 5u;
+        ok &= Check(scene.SetSimulationScaleSettings(scaleCfg), "Configuring M22 SimulationScaleSettings must succeed");
+
+        Kite::Entity observerPawn = scene.CreateEntity("ObserverPawn");
+        observerPawn.AddComponent<Kite::TransformComponent>(glm::vec3{ -2.0f, 0.25f, 0.0f });
+        Kite::Entity observerCtrl = scene.CreateEntity("ObserverController");
+        observerCtrl.AddComponent<Kite::TransformComponent>();
+        auto& pcc = observerCtrl.AddComponent<Kite::PlayerControllerComponent>();
+        pcc.PossessedPawnUUID = observerPawn.GetUUID();
+        pcc.AutoPossessOnStart = true;
+
+        Kite::Entity volEnt = scene.CreateEntity("NavVol");
+        volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+        auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = glm::vec3{ 20.0f, 6.0f, 20.0f };
+
+        // Two disconnected floor slabs connected ONLY via an Off-Mesh NavLinkComponent
+        // FloorA X=[-9.5, -0.5], FloorB X=[+1.5, +10.5]; endpoints at -1.5 and +2.5 sit safely inside eroded navmesh
+        Kite::Entity floorA = scene.CreateEntity("FloorA");
+        floorA.AddComponent<Kite::TransformComponent>(glm::vec3{ -5.0f, -0.5f, 0.0f });
+        floorA.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& colA = floorA.AddComponent<Kite::CollisionShape3D>();
+        colA.ShapeType = Kite::CollisionShapeType::Box;
+        colA.HalfExtent = glm::vec3{ 4.5f, 0.5f, 6.0f };
+
+        Kite::Entity floorB = scene.CreateEntity("FloorB");
+        floorB.AddComponent<Kite::TransformComponent>(glm::vec3{ +6.0f, -0.5f, 0.0f });
+        floorB.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& colB = floorB.AddComponent<Kite::CollisionShape3D>();
+        colB.ShapeType = Kite::CollisionShapeType::Box;
+        colB.HalfExtent = glm::vec3{ 4.5f, 0.5f, 6.0f };
+
+        Kite::Entity jumpLink = scene.CreateEntity("BridgeLink");
+        jumpLink.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.5f, 0.0f, 0.0f });
+        auto& lnk = jumpLink.AddComponent<Kite::NavLinkComponent>();
+        lnk.StartOffset = glm::vec3{ -2.0f, 0.0f, 0.0f };
+        lnk.EndOffset = glm::vec3{ +2.0f, 0.0f, 0.0f };
+        lnk.Radius = 0.75f;
+        lnk.Bidirectional = true;
+
+        scene.PropagateEntityState();
+        scene.UpdateWorldTransforms();
+
+        std::string bakeErr;
+        ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(scene, static_cast<entt::entity>(volEnt), &bakeErr),
+                    "BakeVolumeSync with two islands + NavLink must succeed");
+
+        int pathCompleteCount = 0;
+        int pathFailedCount = 0;
+        int linkEnteredCount = 0;
+        scene.GetEventBus().Subscribe("Navigation.PathComplete", Kite::UUID(101), [&](const Kite::SceneEvent&) { ++pathCompleteCount; });
+        scene.GetEventBus().Subscribe("Navigation.PathFailed", Kite::UUID(102), [&](const Kite::SceneEvent&) { ++pathFailedCount; });
+        scene.GetEventBus().Subscribe("Navigation.OffMeshLinkEntered", Kite::UUID(103), [&](const Kite::SceneEvent&) { ++linkEnteredCount; });
+
+        // Agent 1: TransformOnly crossing the Off-Mesh Link to reach FloorB -> triggers OffMeshLinkEntered + PathComplete
+        Kite::Entity linkRunner = scene.CreateEntity("LinkRunner");
+        linkRunner.AddComponent<Kite::TransformComponent>(glm::vec3{ -2.5f, 0.0f, 0.0f });
+        auto& lrNav = linkRunner.AddComponent<Kite::NavAgentComponent>();
+        lrNav.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::TransformOnly);
+        lrNav.Speed = 6.0f;
+        lrNav.Acceleration = 30.0f;
+        lrNav.StoppingDistance = 0.5f;
+
+        // Agent 2: CharacterControllerInput + M22 SimulationPolicyComponent
+        Kite::Entity scaledAgent = scene.CreateEntity("M22ScaledAgent");
+        scaledAgent.AddComponent<Kite::TransformComponent>(glm::vec3{ -4.0f, 0.25f, +2.0f });
+        scaledAgent.AddComponent<Kite::CharacterControllerComponent>();
+        auto& policy = scaledAgent.AddComponent<Kite::SimulationPolicyComponent>();
+        policy.OptIn = true;
+        policy.AllowThrottle = true;
+        policy.AllowDormancy = true;
+        policy.AllowPhysicsDetachment = true;
+        auto& saNav = scaledAgent.AddComponent<Kite::NavAgentComponent>();
+        saNav.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::CharacterControllerInput);
+        saNav.Speed = 2.0f;
+        saNav.Acceleration = 15.0f;
+
+        scene.OnRuntimeStart(&physicsScene);
+
+        lrNav.HasDestination = true;
+        lrNav.Destination = glm::vec3{ +4.0f, 0.0f, 0.0f };
+        saNav.HasDestination = true;
+        saNav.Destination = glm::vec3{ -1.5f, 0.0f, +2.0f };
+
+        const Kite::Timestep dt(1.0f / 60.0f);
+        for (int i = 0; i < 180 && pathCompleteCount == 0; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        ok &= Check(linkEnteredCount >= 1, "Crossing NavLink must emit Navigation.OffMeshLinkEntered");
+        ok &= Check(pathCompleteCount >= 1, "Reaching destination must emit Navigation.PathComplete");
+
+        // Trigger PathFailed with unreachable destination outside volume
+        linkRunner.GetComponent<Kite::NavAgentComponent>().HasDestination = true;
+        linkRunner.GetComponent<Kite::NavAgentComponent>().Destination = glm::vec3{ 500.0f, 0.0f, 500.0f };
+        scene.ExecuteFixedTick(dt, &physicsScene);
+        ok &= Check(pathFailedCount >= 1, "Requesting unreachable off-mesh target must emit Navigation.PathFailed");
+
+        // Verify Far tier repath interval throttling (distance ~20m from observer -> IntervalTicks == 5)
+        const glm::vec3 agentPosNow = scaledAgent.GetComponent<Kite::TransformComponent>().Translation;
+        saNav.HasDestination = true;
+        saNav.Destination = glm::vec3{ -8.5f, 0.0f, +2.0f };
+        saNav.Speed = 0.5f;
+        scene.SetLocalTransform(static_cast<entt::entity>(observerPawn),
+                                glm::vec3{ agentPosNow.x - 20.0f, 0.25f, agentPosNow.z },
+                                observerPawn.GetComponent<Kite::TransformComponent>().Rotation,
+                                glm::vec3{ 1.0f });
+        for (int i = 0; i < 6; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        const auto farDec = scene.GetSimulationDecision(static_cast<entt::entity>(scaledAgent));
+        ok &= Check(farDec.Tier == Kite::SimulationTier::Far && farDec.IntervalTicks == 5u,
+                    "M22 observer at ~20m must place agent in Far tier (IntervalTicks=5)");
+
+        int repathChanges = 0;
+        uint64_t prevRepathTick = saNav.LastRepathTick;
+        for (int i = 0; i < 12; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+            if (saNav.LastRepathTick != prevRepathTick) {
+                ++repathChanges;
+                prevRepathTick = saNav.LastRepathTick;
+            }
+        }
+        ok &= Check(repathChanges >= 2 && repathChanges <= 3,
+                    "M22 Far tier (IntervalTicks=5) must throttle periodic repaths over 12 ticks");
+
+        // Push observer > 24m -> Dormant tier -> O(1) dtCrowd detach & CharacterController detachment
+        scene.SetLocalTransform(static_cast<entt::entity>(observerPawn),
+                                glm::vec3{ agentPosNow.x - 200.0f, 0.25f, agentPosNow.z },
+                                observerPawn.GetComponent<Kite::TransformComponent>().Rotation,
+                                glm::vec3{ 1.0f });
+        for (int i = 0; i < 6; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        ok &= Check(scene.IsSimulationDormant(static_cast<entt::entity>(scaledAgent)),
+                    "Observer beyond Dormant threshold must transition agent to Dormant");
+        ok &= Check(saNav.DormantDetached && saNav.CrowdHandle == kInvalidCrowdAgentHandle,
+                    "Dormant agent must be detached from dtCrowd (O(1) handle invalid)");
+        ok &= Check(saNav.HasDestination, "Dormant agent must retain authored Destination intent");
+        const auto& dormantCc = scaledAgent.GetComponent<Kite::CharacterControllerComponent>();
+        ok &= Check(glm::length(dormantCc.MoveDirection) < 1e-5f && dormantCc.DesiredSpeedOverride < 0.0f &&
+                        dormantCc.RuntimeController && !dormantCc.RuntimeController->IsEnabledInSimulation(),
+                    "Dormancy must zero CharacterController steering and detach runtime physics controller");
+
+        // Wake observer back near agent -> reattach to dtCrowd & re-enable physics controller
+        scene.SetLocalTransform(static_cast<entt::entity>(observerPawn),
+                                glm::vec3{ agentPosNow.x, 0.25f, agentPosNow.z },
+                                observerPawn.GetComponent<Kite::TransformComponent>().Rotation,
+                                glm::vec3{ 1.0f });
+        for (int i = 0; i < 6; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        ok &= Check(!scene.IsSimulationDormant(static_cast<entt::entity>(scaledAgent)),
+                    "Returning observer must wake agent from Dormancy");
+        ok &= Check(!saNav.DormantDetached && saNav.CrowdHandle != kInvalidCrowdAgentHandle,
+                    "Waking agent must reattach cleanly to dtCrowd");
+        ok &= Check(scene.GetNavigationWorld()->GetActiveCrowdAgentCount() >= 1u,
+                    "Active crowd agent count must restore after wake");
+        ok &= Check(dormantCc.RuntimeController->IsEnabledInSimulation(),
+                    "Waking agent must re-enable CharacterController physics simulation");
+
+        scene.OnRuntimeStop(&physicsScene);
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -1225,6 +1419,7 @@ int main() {
     ok &= TestAssetLinterNavRulesN001ToN004();
     ok &= TestWave1EndToEndCookAndStrictVfsRuntime();
     ok &= TestClosedLoopPhysicsSteeringAndPawnArbitration();
+    ok &= TestM22DormancyThrottlingAndSceneEventBus();
 
     Kite::JobSystem::Shutdown();
     Kite::MemoryTelemetryRegistry::Get().Shutdown();

@@ -506,6 +506,11 @@ namespace Kite::Navigation {
         return m_Impl->Volumes.size();
     }
 
+    size_t NavigationWorld::GetActiveCrowdAgentCount() const noexcept {
+        std::shared_lock lock(m_Impl->WorldMutex);
+        return m_Impl->CrowdHandles.size();
+    }
+
     uint64_t NavigationWorld::GetTotalResidentMemoryBytes() const noexcept {
         std::shared_lock lock(m_Impl->WorldMutex);
         uint64_t total = 0;
