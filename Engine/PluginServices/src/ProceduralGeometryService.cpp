@@ -433,6 +433,166 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         pIt->second.CastsShadows = castsShadows;
         return SDK::ProceduralGeometryStatus::Ok;
     };
+
+    state.ProceduralApi.UpsertInstancedBatch = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   std::uint64_t batchId, const SDK::InstancedBatchDescPOD* desc,
+                                                   std::uint64_t* outBatchId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (!desc || desc->StructSize != sizeof(SDK::InstancedBatchDescPOD))
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        if (desc->Version != SDK::Version)
+            return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+        if (!IsFiniteFloat3(desc->BoundsMin) || !IsFiniteFloat3(desc->BoundsMax) ||
+            desc->InlineLODCount > 4u || (desc->InlineLODCount > 0u && !desc->InlineLODs) ||
+            (desc->InstanceCount > 0u && !desc->Instances) ||
+            !std::isfinite(desc->CullDistance) || !std::isfinite(desc->ScaleToZeroStart) ||
+            !std::isfinite(desc->DitherTransitionWidth)) {
+            return SDK::ProceduralGeometryStatus::InvalidArgument;
+        }
+        OwnerProceduralBucket* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        const std::uint64_t assignedId = (batchId != 0u) ? batchId : scene->NextInstancedBatchId++;
+        if (batchId != 0u && assignedId >= scene->NextInstancedBatchId) {
+            scene->NextInstancedBatchId = assignedId + 1u;
+        }
+
+        StoredInstancedBatch stored{};
+        if (const auto prev = bucket->InstancedBatches.find(assignedId); prev != bucket->InstancedBatches.end()) {
+            stored.ContentRevision = prev->second.ContentRevision + 1u;
+        }
+        stored.BatchId = assignedId;
+        std::copy_n(desc->BoundsMin, 3, stored.BoundsMin.begin());
+        std::copy_n(desc->BoundsMax, 3, stored.BoundsMax.begin());
+        stored.ShadowPolicy = static_cast<ExtensionFoliageShadowPolicy>(desc->ShadowPolicy);
+        stored.Visible = (desc->Visible != 0u);
+        stored.CullDistance = desc->CullDistance;
+        stored.ScaleToZeroStart = desc->ScaleToZeroStart;
+        stored.DitherTransitionWidth = desc->DitherTransitionWidth;
+        stored.SpeciesId = desc->SpeciesId ? desc->SpeciesId : "";
+        stored.MaterialPath = desc->MaterialPath ? desc->MaterialPath : "";
+        stored.LODCount = std::min<std::uint32_t>(std::max<std::uint32_t>(1u, desc->LODCount), 4u);
+        for (std::uint32_t li = 0; li < stored.LODCount; ++li) {
+            if (desc->MeshPaths && desc->MeshPaths[li]) stored.MeshPaths[li] = desc->MeshPaths[li];
+            if (desc->LODDistances && std::isfinite(desc->LODDistances[li])) stored.LODDistances[li] = desc->LODDistances[li];
+        }
+        stored.ImpostorAlbedoPath = desc->ImpostorAlbedoPath ? desc->ImpostorAlbedoPath : "";
+        stored.ImpostorNormalPath = desc->ImpostorNormalPath ? desc->ImpostorNormalPath : "";
+        stored.ImpostorDepthPath = desc->ImpostorDepthPath ? desc->ImpostorDepthPath : "";
+
+        stored.InlineLODCount = desc->InlineLODCount;
+        for (std::uint32_t li = 0; li < desc->InlineLODCount; ++li) {
+            SDK::ProceduralGeometryStatus lodStatus = SDK::ProceduralGeometryStatus::Ok;
+            if (!ValidateAndCopyLOD(desc->InlineLODs[li], stored.InlineLODs[li], lodStatus)) {
+                return lodStatus;
+            }
+        }
+
+        auto copied = std::make_shared<std::vector<ExtensionFoliageInstancePOD>>(desc->InstanceCount);
+        if (desc->InstanceCount > 0u) {
+            static_assert(sizeof(ExtensionFoliageInstancePOD) == sizeof(SDK::FoliageInstancePOD));
+            std::memcpy(copied->data(), desc->Instances,
+                        static_cast<std::size_t>(desc->InstanceCount) * sizeof(ExtensionFoliageInstancePOD));
+        }
+        stored.Instances = std::move(copied);
+        const std::size_t wordCount = (static_cast<std::size_t>(desc->InstanceCount) + 63u) / 64u;
+        stored.VisibilityBitmask.assign(wordCount, ~0ull);
+        for (std::size_t idx = 0; idx < desc->InstanceCount; ++idx) {
+            if (((*stored.Instances)[idx].DensityAndMaskFlags & 0x1u) == 0u) {
+                stored.VisibilityBitmask[idx >> 6u] &= ~(1ull << (idx & 63u));
+            }
+        }
+
+        bucket->InstancedBatches[assignedId] = std::move(stored);
+        if (outBatchId) *outBatchId = assignedId;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.UpdateInstancedMask = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                  std::uint64_t batchId, const std::uint64_t* bitmaskWords,
+                                                  std::uint32_t wordCount) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (wordCount > 0u && !bitmaskWords) return SDK::ProceduralGeometryStatus::InvalidArgument;
+        const auto bIt = scene->ProceduralBuckets.find(owner);
+        if (bIt == scene->ProceduralBuckets.end()) return SDK::ProceduralGeometryStatus::NotFound;
+        const auto batchIt = bIt->second.InstancedBatches.find(batchId);
+        if (batchIt == bIt->second.InstancedBatches.end()) return SDK::ProceduralGeometryStatus::NotFound;
+
+        auto& batch = batchIt->second;
+        if (wordCount > 0u) {
+            batch.VisibilityBitmask.assign(bitmaskWords, bitmaskWords + wordCount);
+        } else {
+            batch.VisibilityBitmask.clear();
+        }
+        if (batch.Instances) {
+            const std::size_t n = batch.Instances->size();
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t w = i >> 6u;
+                const bool visible = (w < batch.VisibilityBitmask.size())
+                    ? (((batch.VisibilityBitmask[w] >> (i & 63u)) & 1ull) != 0ull)
+                    : true;
+                auto& flags = (*batch.Instances)[i].DensityAndMaskFlags;
+                if (visible) flags |= 0x1u;
+                else flags &= ~0x1u;
+            }
+        }
+        ++batch.ContentRevision;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.DestroyInstancedBatch = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                    std::uint64_t batchId) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        const auto bIt = scene->ProceduralBuckets.find(owner);
+        if (bIt == scene->ProceduralBuckets.end()) return SDK::ProceduralGeometryStatus::NotFound;
+        if (bIt->second.InstancedBatches.erase(batchId) == 0u) return SDK::ProceduralGeometryStatus::NotFound;
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
+
+    state.ProceduralApi.SetFoliageInteractionStamps = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                          const SDK::FoliageBendStampPOD* stamps,
+                                                          std::uint32_t stampCount) -> SDK::ProceduralGeometryStatus {
+        PluginServiceSession::State* st = nullptr;
+        PluginScene* scene = nullptr;
+        if (const auto s = ValidateProceduralScene(user, owner, sceneId, st, scene); s != SDK::ProceduralGeometryStatus::Ok)
+            return s;
+        if (stampCount > 0u && !stamps) return SDK::ProceduralGeometryStatus::InvalidArgument;
+        OwnerProceduralBucket* bucket = EnsureOwnerProceduralBucket(*st, *scene, owner);
+        if (!bucket) return SDK::ProceduralGeometryStatus::InactiveScope;
+
+        std::vector<StoredFoliageBendStamp> next;
+        next.reserve(stampCount);
+        for (std::uint32_t i = 0; i < stampCount; ++i) {
+            const auto& stPod = stamps[i];
+            if (stPod.StructSize != sizeof(SDK::FoliageBendStampPOD))
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            if (stPod.Version != SDK::Version)
+                return SDK::ProceduralGeometryStatus::UnsupportedVersion;
+            if (!IsFiniteFloat3(stPod.Position) || !IsFiniteFloat3(stPod.Velocity) ||
+                !std::isfinite(stPod.Radius) || stPod.Radius < 0.0f ||
+                !std::isfinite(stPod.Strength) || stPod.Strength < 0.0f) {
+                return SDK::ProceduralGeometryStatus::InvalidArgument;
+            }
+            StoredFoliageBendStamp dst;
+            dst.StampId = i + 1u;
+            std::copy_n(stPod.Position, 3, dst.Position.begin());
+            dst.Radius = stPod.Radius;
+            std::copy_n(stPod.Velocity, 3, dst.Velocity.begin());
+            dst.Strength = stPod.Strength;
+            next.push_back(std::move(dst));
+        }
+        bucket->BendStamps = std::move(next);
+        return SDK::ProceduralGeometryStatus::Ok;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

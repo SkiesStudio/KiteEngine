@@ -146,10 +146,44 @@ struct StoredProceduralTexture {
     std::vector<std::string> AssetPaths;
 };
 
+struct StoredInstancedBatch {
+    std::uint64_t BatchId = 0;
+    std::uint64_t ContentRevision = 1;
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    ExtensionFoliageShadowPolicy ShadowPolicy = ExtensionFoliageShadowPolicy::Full;
+    bool Visible = true;
+    float CullDistance = 250.0f;
+    float ScaleToZeroStart = 200.0f;
+    float DitherTransitionWidth = 8.0f;
+    std::string SpeciesId;
+    std::string MaterialPath;
+    std::array<std::string, 4> MeshPaths{};
+    std::array<float, 4> LODDistances{25.0f, 75.0f, 150.0f, 250.0f};
+    std::uint32_t LODCount = 1;
+    std::string ImpostorAlbedoPath;
+    std::string ImpostorNormalPath;
+    std::string ImpostorDepthPath;
+    std::array<ExtensionProceduralLODLevel, 4> InlineLODs;
+    std::uint32_t InlineLODCount = 0;
+    std::shared_ptr<std::vector<ExtensionFoliageInstancePOD>> Instances;
+    std::vector<std::uint64_t> VisibilityBitmask;
+};
+
+struct StoredFoliageBendStamp {
+    std::uint64_t StampId = 0;
+    std::array<float, 3> Position{0.0f, 0.0f, 0.0f};
+    float Radius = 1.0f;
+    std::array<float, 3> Velocity{0.0f, 0.0f, 0.0f};
+    float Strength = 1.0f;
+};
+
 struct OwnerProceduralBucket {
     std::shared_ptr<void> CodeLease;
     std::unordered_map<std::uint64_t, StoredProceduralProxy> Proxies;
     std::unordered_map<std::uint64_t, StoredProceduralTexture> Textures;
+    std::unordered_map<std::uint64_t, StoredInstancedBatch> InstancedBatches;
+    std::vector<StoredFoliageBendStamp> BendStamps;
 };
 
 // EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
@@ -368,6 +402,7 @@ public:
     std::unordered_map<std::uint64_t, OwnerProceduralBucket> ProceduralBuckets;
     std::uint64_t NextProceduralProxyId = 1;
     std::uint64_t NextProceduralTextureId = 1;
+    std::uint64_t NextInstancedBatchId = 1;
     bool Running = false, Faulted = false;
     unsigned Transactions = 0;
 
@@ -860,6 +895,57 @@ public:
                 out.SRGB = t.SRGB;
                 out.Pixels = t.Pixels;
                 out.AssetPaths = t.AssetPaths;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractInstancedBatches(std::vector<ExtensionInstancedBatch>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& [batchId, b] : bucket.InstancedBatches) {
+                (void)batchId;
+                ExtensionInstancedBatch out;
+                out.OwnerId = owner;
+                out.BatchId = b.BatchId;
+                out.ContentRevision = b.ContentRevision;
+                out.CodeLease = bucket.CodeLease;
+                out.BoundsMin = b.BoundsMin;
+                out.BoundsMax = b.BoundsMax;
+                out.ShadowPolicy = b.ShadowPolicy;
+                out.Visible = b.Visible;
+                out.CullDistance = b.CullDistance;
+                out.ScaleToZeroStart = b.ScaleToZeroStart;
+                out.DitherTransitionWidth = b.DitherTransitionWidth;
+                out.SpeciesId = b.SpeciesId;
+                out.MaterialPath = b.MaterialPath;
+                out.MeshPaths = b.MeshPaths;
+                out.LODDistances = b.LODDistances;
+                out.LODCount = b.LODCount;
+                out.ImpostorAlbedoPath = b.ImpostorAlbedoPath;
+                out.ImpostorNormalPath = b.ImpostorNormalPath;
+                out.ImpostorDepthPath = b.ImpostorDepthPath;
+                out.InlineLODs = b.InlineLODs;
+                out.InlineLODCount = b.InlineLODCount;
+                out.Instances = b.Instances;
+                out.VisibilityBitmask = b.VisibilityBitmask;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractFoliageBendStamps(std::vector<ExtensionFoliageBendStamp>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& st : bucket.BendStamps) {
+                ExtensionFoliageBendStamp out;
+                out.OwnerId = owner;
+                out.StampId = st.StampId;
+                out.CodeLease = bucket.CodeLease;
+                out.Position = st.Position;
+                out.Radius = st.Radius;
+                out.Velocity = st.Velocity;
+                out.Strength = st.Strength;
                 output.push_back(std::move(out));
             }
         }

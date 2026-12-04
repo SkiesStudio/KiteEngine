@@ -60,14 +60,26 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
         WeatherWindOverrideScenes.erase(ovIt);
     }
     {
+        bool anyInstancedLeft = false;
         const auto scenes = Scenes;
         for (const auto& weak : scenes) {
             if (auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) {
                 scene->ClearOwnerProcedural(owner);
+                for (const auto& [remOwner, bucket] : scene->ProceduralBuckets) {
+                    (void)remOwner;
+                    if (!bucket.InstancedBatches.empty() || !bucket.BendStamps.empty()) {
+                        anyInstancedLeft = true;
+                    }
+                }
                 if (Scene* runtimeScene = scene->Scene.GetRuntimeScene()) {
                     runtimeScene->GetWindField().ClearWeatherOverride(owner);
                 }
             }
+        }
+        if (!anyInstancedLeft) {
+            const auto domainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                "FoliageInstances", MemoryDomainKind::PhysicalBacking);
+            MemoryTelemetryRegistry::Get().SetGauge(domainId, 0ull);
         }
     }
     Owners.erase(owner);
