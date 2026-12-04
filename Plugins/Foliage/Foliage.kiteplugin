@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "kite.foliage",
+  "name": "Kite Foliage & Vegetation Ecosystem",
+  "version": "1.0.0",
+  "category": "Environment",
+  "author": "KiteEngine Team",
+  "description": "GPU-instanced foliage cells, Poisson-disk ecological scatter, persistent grass bend interaction, proximity physics pool, and authoring brushes. Uses PluginBus for optional Terrain and Spline integration.",
+  "engineApiVersion": 1,
+  "platforms": ["windows-x64"],
+  "dependencies": [],
+  "modules": [
+    {
+      "name": "FoliageRuntime",
+      "kind": "runtime",
+      "sourceRoot": "Runtime",
+      "dependencies": []
+    },
+    {
+      "name": "FoliageEditor",
+      "kind": "editor",
+      "sourceRoot": "Editor",
+      "dependencies": [
+        "FoliageRuntime"
+      ]
+    }
+  ]
+}

@@ -631,6 +631,49 @@ if(KITE_BUILD_EDITOR)
         target_compile_options(KiteTestTerrainEditorDll PRIVATE /FS)
     endif()
 
+    add_library(KiteTestFoliageRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+    )
+    target_include_directories(KiteTestFoliageRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteTestFoliageRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestFoliageRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.foliage"
+        KITE_PLUGIN_MODULE_NAME="FoliageRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestFoliageRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestFoliageEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliagePluginEditor.cpp
+    )
+    target_include_directories(KiteTestFoliageEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/include"
+    )
+    target_link_libraries(KiteTestFoliageEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestFoliageRuntimeDll
+    )
+    target_compile_definitions(KiteTestFoliageEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.foliage"
+        KITE_PLUGIN_MODULE_NAME="FoliageEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestFoliageEditorDll PRIVATE /FS)
+    endif()
+
     add_executable(KiteTerrainPluginTests
         src/Test_TerrainPlugin.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp

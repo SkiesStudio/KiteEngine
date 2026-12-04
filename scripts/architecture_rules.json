@@ -48,7 +48,8 @@
     "KiteCooker": "Tools/KiteCooker",
     "MaterialGraphCompiler": "Engine/MaterialGraphCompiler",
     "SceneRendering": "Engine/SceneRendering",
-    "EngineBundle": "Engine/EngineBundle"
+    "EngineBundle": "Engine/EngineBundle",
+    "Foliage": "Plugins/Foliage"
   },
   "layers": {
     "Level0_Foundation": [
@@ -81,7 +82,8 @@
     "Level4_Plugins": [
       "Spline",
       "Terrain",
-      "Vehicle"
+      "Vehicle",
+      "Foliage"
     ],
     "Level5_Applications": [
       "UI",
@@ -286,6 +288,11 @@
       "Kite::Scene",
       "Kite::PhysicsDebug",
       "Kite::SceneRendering"
+    ],
+    "Foliage": [
+      "KiteSDK::Runtime",
+      "KiteSDK::Editor",
+      "FoliageRuntime"
     ]
   },
   "forbidden_include_rules": [
@@ -307,6 +314,7 @@
         "UI",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "SceneData",
@@ -392,6 +400,7 @@
         "Scene",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Editor",
         "Runtime",
@@ -512,6 +521,7 @@
         "Editor",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "ScriptTooling",
         "Cooker",
@@ -537,6 +547,7 @@
         "Scene",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "Plugin",
@@ -571,6 +582,7 @@
         "Scene",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "SceneData",
@@ -605,6 +617,7 @@
         "Scene",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "SceneData",
@@ -638,6 +651,7 @@
         "Scene",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "SceneData",
@@ -671,6 +685,7 @@
       "forbidden_to": [
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "KiteCooker"
       ],
@@ -686,6 +701,7 @@
         "Vehicle",
         "Spline",
         "Terrain",
+        "Foliage",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -733,6 +749,7 @@
         "Vehicle",
         "Spline",
         "Terrain",
+        "Foliage",
         "Editor",
         "Runtime",
         "PluginServices",
@@ -755,6 +772,7 @@
         "Vehicle",
         "Spline",
         "Terrain",
+        "Foliage",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -778,6 +796,7 @@
         "Vehicle",
         "Spline",
         "Terrain",
+        "Foliage",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -849,6 +868,7 @@
         "Vehicle",
         "Spline",
         "Terrain",
+        "Foliage",
         "PluginServices",
         "Cooker",
         "KiteCooker",
@@ -867,6 +887,7 @@
         "Scripts",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Scene",
         "SceneRendering",
@@ -883,6 +904,7 @@
         "Scripts",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Renderer",
         "RHI",
@@ -917,6 +939,7 @@
         "PluginServices",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Cooker",
         "KiteCooker",
@@ -935,6 +958,7 @@
         "PluginServices",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Cooker",
         "KiteCooker",
@@ -968,11 +992,24 @@
         "PluginServices",
         "Spline",
         "Terrain",
+        "Foliage",
         "Vehicle",
         "Cooker",
         "KiteCooker"
       ],
       "description": "EngineBundle facade must not depend upward on Level-5 applications or tooling."
+    },
+    {
+      "from": "Foliage",
+      "forbidden_to": [
+        "UI",
+        "Editor",
+        "Runtime",
+        "Cooker",
+        "KiteCooker",
+        "SceneRendering"
+      ],
+      "description": "Foliage plugin must not depend on Editor UI or host applications."
     }
   ],
   "baseline_allowances": [],
@@ -1201,6 +1238,17 @@
     "EngineBundle": [
       "imgui.h",
       "ImGuizmo.h",
+      "Recast",
+      "Detour",
+      "recastnavigation/"
+    ],
+    "Foliage": [
+      "imgui.h",
+      "Jolt/",
+      "entt/",
+      "GLFW/",
+      "NRI",
+      "NRD",
       "Recast",
       "Detour",
       "recastnavigation/"

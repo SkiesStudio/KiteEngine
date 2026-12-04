@@ -29,7 +29,8 @@ namespace Kite {
         AnimatorController,
         AnimationRetargetProfile,
         Prefab,
-        NavMesh
+        NavMesh,
+        FoliageSpecies
     };
 
     using AssetSourceLocation = TextSourceLocation;

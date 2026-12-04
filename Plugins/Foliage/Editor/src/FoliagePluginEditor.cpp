@@ -1,0 +1,74 @@
+#include <Kite/PluginSDK.hpp>
+#include <KiteFoliage/NativeFoliage.hpp>
+#include <cstdio>
+#include <cstdint>
+
+#if defined(_WIN32)
+#define MODULE_IMPORT extern "C" __declspec(dllimport)
+#else
+#define MODULE_IMPORT extern "C"
+#endif
+
+MODULE_IMPORT std::uint32_t kite_foliage_get_api_version() noexcept;
+
+namespace {
+
+const Kite::SDK::EditorServices* editor = nullptr;
+const Kite::SDK::RuntimeServices* runtime = nullptr;
+const Kite::SDK::EditorViewportToolService* viewportTools = nullptr;
+std::uint64_t g_EditorOwner = 0ull;
+
+void DrawInspector(void*, Kite::SDK::EntityRef entity, void* component) {
+    auto* data = static_cast<KiteFoliage::NativeFoliageVolume*>(component);
+    if (!data || !editor) return;
+    (void)entity;
+    if (editor->DragFloat) {
+        editor->DragFloat(editor->User, "Cell Size (m)", &data->CellSizeMeters, 1.0f);
+        editor->DragFloat(editor->User, "Stream In Radius", &data->StreamInRadius, 1.0f);
+        editor->DragFloat(editor->User, "Trunk Collision Radius", &data->TrunkCollisionRadiusMeters, 0.5f);
+    }
+    if (editor->Text) {
+        char buf[256]{};
+        std::snprintf(buf, sizeof(buf), "Cells: %zu | DataPath: %s",
+                      data->Cells.size(), data->DataPath.empty() ? "<unset>" : data->DataPath.c_str());
+        editor->Text(editor->User, buf);
+    }
+}
+
+} // namespace
+
+#if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
+KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
+#endif
+
+KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
+    try {
+        if (!host || host->struct_size != sizeof(*host) ||
+            host->abi_version != Kite::PluginRuntime::kPluginAbiVersion || !host->get_service) {
+            return false;
+        }
+        (void)kite_foliage_get_api_version();
+        g_EditorOwner = host->owner_id;
+        editor = static_cast<const Kite::SDK::EditorServices*>(
+            host->get_service(host->user_data, Kite::SDK::EditorService, sizeof(Kite::SDK::EditorServices)));
+        if (!editor || editor != KiteEditorHost_GetV1()) return false;
+        if (!editor->RegisterInspector(editor->User, g_EditorOwner, "kite.foliage/FoliageVolume", DrawInspector, nullptr)) {
+            return false;
+        }
+        runtime = static_cast<const Kite::SDK::RuntimeServices*>(
+            host->get_service(host->user_data, Kite::SDK::RuntimeService, sizeof(Kite::SDK::RuntimeServices)));
+        viewportTools = static_cast<const Kite::SDK::EditorViewportToolService*>(
+            host->get_service(host->user_data, Kite::SDK::EditorViewportToolServiceId,
+                              sizeof(Kite::SDK::EditorViewportToolService)));
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    viewportTools = nullptr;
+    runtime = nullptr;
+    editor = nullptr;
+    g_EditorOwner = 0ull;
+}
