@@ -97,7 +97,7 @@ namespace {
                 }
                 return false;
             }
-            if (n.Type == "Fresnel" || IsParticleOnlyGraphNode(n.Type)) {
+            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || IsParticleOnlyGraphNode(n.Type)) {
                 if (outError) {
                     *outError = {"MG_WPO_UNSUPPORTED_NODE",
                         "Node '" + n.Type + "' is unsupported in WorldPositionOffset subgraph",
@@ -138,7 +138,7 @@ namespace {
                 elig.Reason = "MG_BINDLESS_UNSUPPORTED_NODE: node '" + node.Type + "' lacks matching HLSL lowering";
                 return elig;
             }
-            if (lowering->UsesTexture2DArray || node.Type == "TerrainSplatBlend") {
+            if (lowering->UsesTexture2DArray || !lowering->TextureSlots.empty() || node.Type == "TerrainSplatBlend") {
                 elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
                 return elig;
             }
@@ -253,7 +253,7 @@ namespace {
         bool hasAnyTextureNode = false;
         for (const auto& node : ir.Nodes) {
             const auto* l = lowerings.Find(node.Type);
-            if (l && l->TexturePathProperty) {
+            if (l && (l->TexturePathProperty || !l->TextureSlots.empty())) {
                 hasAnyTextureNode = true;
                 break;
             }
@@ -328,6 +328,32 @@ namespace {
                 inputs.emplace(input.Name, std::move(expression));
             }
             std::optional<MaterialHLSLTexture> texture;
+            std::map<std::string, std::pair<std::string, std::string>> namedSlots;
+            if (!lowering->TextureSlots.empty()) {
+                if (emitBindlessSpace9 || emitBindlessCompute) {
+                    Fail("MG_BINDLESS_TEXTURE2DARRAY", "Multi-slot Texture2DArray node requires fixed-slot space1 pipeline", node.ID);
+                }
+                for (const auto& slotSpec : lowering->TextureSlots) {
+                    const auto binding = static_cast<uint32_t>(source.Textures.size());
+                    MaterialHLSLTexture slotTex{
+                        node.ID,
+                        "",
+                        slotSpec.ColorSpace,
+                        slotSpec.Sampler,
+                        "mg_t" + std::to_string(binding),
+                        "mg_s" + std::to_string(binding),
+                        binding,
+                        slotSpec.Fallback,
+                        slotSpec.IsTextureArray,
+                        slotSpec.SlotName
+                    };
+                    declarations << "// [TextureColorSpace(" << slotTex.ColorSpace << ")] [TextureSampler(" << slotTex.SamplerSymbol << ", " << slotTex.Sampler << ")]\n";
+                    declarations << (slotTex.IsTextureArray ? "Texture2DArray " : "Texture2D ") << slotTex.TextureSymbol << " : register(t" << binding << ", space1);\n";
+                    declarations << "SamplerState " << slotTex.SamplerSymbol << " : register(s" << binding << ", space1);\n";
+                    namedSlots.emplace(slotSpec.SlotName, std::pair<std::string, std::string>{slotTex.TextureSymbol, slotTex.SamplerSymbol});
+                    source.Textures.push_back(std::move(slotTex));
+                }
+            }
             if (lowering->TexturePathProperty) {
                 const auto binding = static_cast<uint32_t>(source.Textures.size());
                 texture = MaterialHLSLTexture{node.ID, StringProperty(node, *lowering->TexturePathProperty),
@@ -361,7 +387,8 @@ namespace {
                 texture ? &texture->TextureSymbol : nullptr, texture ? &texture->SamplerSymbol : nullptr,
                 nodeTemp,
                 (emitBindlessSpace9 || emitBindlessCompute), texture ? texture->Binding : 0u,
-                emitBindlessCompute, emitBindlessCompute ? &inputUVGrads : nullptr};
+                emitBindlessCompute, emitBindlessCompute ? &inputUVGrads : nullptr,
+                namedSlots.empty() ? nullptr : &namedSlots};
             MaterialHLSLNodeEmission emission; MaterialGraphDiagnostic error;
             bool emitted=false;
             try { emitted=lowering->Emit(context, emission, error); }

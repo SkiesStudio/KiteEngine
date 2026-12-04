@@ -70,6 +70,14 @@ namespace Kite {
         std::string ComputeLayoutHashHex;
     };
 
+    struct MaterialHLSLTextureSlotSpec {
+        std::string SlotName;
+        std::string ColorSpace = "Linear";
+        std::string Sampler = "LinearRepeat";
+        std::string Fallback = "White";
+        bool IsTextureArray = true;
+    };
+
     struct MaterialHLSLNodeContext {
         const MaterialIRNode& Node;
         const MaterialNodeDefinition& Definition;
@@ -83,6 +91,7 @@ namespace Kite {
         uint32_t BindlessTextureSlot = 0u;
         bool UseBindlessCompute = false;
         const std::map<std::string, std::pair<std::string, std::string>>* InputUVGrads = nullptr;
+        const std::map<std::string, std::pair<std::string, std::string>>* NamedTextureSlots = nullptr;
     };
 
     struct MaterialHLSLNodeEmission {
@@ -105,6 +114,7 @@ namespace Kite {
         std::string SamplerProperty;
         std::optional<std::string> FallbackProperty;
         bool UsesTexture2DArray = false;
+        std::vector<MaterialHLSLTextureSlotSpec> TextureSlots;
     };
 
     // Trusted compiler extensions. Emit callbacks run synchronously; their owning

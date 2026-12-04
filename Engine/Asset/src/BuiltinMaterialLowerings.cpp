@@ -243,6 +243,161 @@ namespace {
             context.Inputs.at("farStart") + ", " + context.Inputs.at("farEnd") + ")";
         return true;
     }
+    bool TerrainSplatBlend(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic& error) {
+        if (!context.NamedTextureSlots) {
+            error = {"MG_HLSL_RESOURCE", "TerrainSplatBlend requires named Texture2DArray slots", {}, context.Node.ID, {}};
+            return false;
+        }
+        auto findSlot = [&](const char* name, std::string& texSym, std::string& smpSym) -> bool {
+            const auto it = context.NamedTextureSlots->find(name);
+            if (it == context.NamedTextureSlots->end()) return false;
+            texSym = it->second.first;
+            smpSym = it->second.second;
+            return true;
+        };
+        std::string tAlb, sAlb, tNrm, sNrm, tOrm, sOrm, tSp0, sSp0, tSp1, sSp1;
+        if (!findSlot("AlbedoArray", tAlb, sAlb) ||
+            !findSlot("NormalArray", tNrm, sNrm) ||
+            !findSlot("ORMArray", tOrm, sOrm) ||
+            !findSlot("SplatWeightArray0", tSp0, sSp0) ||
+            !findSlot("SplatWeightArray1", tSp1, sSp1)) {
+            error = {"MG_HLSL_RESOURCE", "TerrainSplatBlend missing required Texture2DArray slot", {}, context.Node.ID, {}};
+            return false;
+        }
+
+        const std::string p = context.Temporary;
+        const std::string& inUV = context.Inputs.at("uv");
+        const std::string& inSlice = context.Inputs.at("chunkSlice");
+        const std::string& inLayers = context.Inputs.at("layerCount");
+        const std::string& inTile = context.Inputs.at("tilingScale");
+        const std::string& inFarTile = context.Inputs.at("farTilingScale");
+        const std::string& inFarStart = context.Inputs.at("farBlendStart");
+        const std::string& inFarEnd = context.Inputs.at("farBlendEnd");
+        const std::string& inHContrast = context.Inputs.at("heightContrast");
+        const std::string& inTriThresh = context.Inputs.at("triplanarThreshold");
+
+        std::ostringstream ss;
+        ss << "    float " << p << "_slice = max(0.0, " << inSlice << ");\n"
+           << "    float " << p << "_lc = clamp(" << inLayers << ", 1.0, 8.0);\n"
+           << "    float4 " << p << "_sw0 = " << tSp0 << ".Sample(" << sSp0 << ", float3(" << inUV << ", " << p << "_slice));\n"
+           << "    float4 " << p << "_sw1 = " << tSp1 << ".Sample(" << sSp1 << ", float3(" << inUV << ", " << p << "_slice));\n"
+           << "    float " << p << "_w[8];\n"
+           << "    " << p << "_w[0] = " << p << "_sw0.x;\n"
+           << "    " << p << "_w[1] = " << p << "_sw0.y * step(1.5, " << p << "_lc);\n"
+           << "    " << p << "_w[2] = " << p << "_sw0.z * step(2.5, " << p << "_lc);\n"
+           << "    " << p << "_w[3] = " << p << "_sw0.w * step(3.5, " << p << "_lc);\n"
+           << "    " << p << "_w[4] = " << p << "_sw1.x * step(4.5, " << p << "_lc);\n"
+           << "    " << p << "_w[5] = " << p << "_sw1.y * step(5.5, " << p << "_lc);\n"
+           << "    " << p << "_w[6] = " << p << "_sw1.z * step(6.5, " << p << "_lc);\n"
+           << "    " << p << "_w[7] = " << p << "_sw1.w * step(7.5, " << p << "_lc);\n"
+           << "    uint " << p << "_topIdx[4] = { 0u, 0u, 0u, 0u };\n"
+           << "    float " << p << "_topW[4] = { 0.0, 0.0, 0.0, 0.0 };\n"
+           << "    [unroll] for (uint " << p << "_li = 0u; " << p << "_li < 8u; ++" << p << "_li) {\n"
+           << "        float " << p << "_wi = " << p << "_w[" << p << "_li];\n"
+           << "        if (" << p << "_wi > " << p << "_topW[0]) {\n"
+           << "            " << p << "_topW[3] = " << p << "_topW[2]; " << p << "_topIdx[3] = " << p << "_topIdx[2];\n"
+           << "            " << p << "_topW[2] = " << p << "_topW[1]; " << p << "_topIdx[2] = " << p << "_topIdx[1];\n"
+           << "            " << p << "_topW[1] = " << p << "_topW[0]; " << p << "_topIdx[1] = " << p << "_topIdx[0];\n"
+           << "            " << p << "_topW[0] = " << p << "_wi;     " << p << "_topIdx[0] = " << p << "_li;\n"
+           << "        } else if (" << p << "_wi > " << p << "_topW[1]) {\n"
+           << "            " << p << "_topW[3] = " << p << "_topW[2]; " << p << "_topIdx[3] = " << p << "_topIdx[2];\n"
+           << "            " << p << "_topW[2] = " << p << "_topW[1]; " << p << "_topIdx[2] = " << p << "_topIdx[1];\n"
+           << "            " << p << "_topW[1] = " << p << "_wi;     " << p << "_topIdx[1] = " << p << "_li;\n"
+           << "        } else if (" << p << "_wi > " << p << "_topW[2]) {\n"
+           << "            " << p << "_topW[3] = " << p << "_topW[2]; " << p << "_topIdx[3] = " << p << "_topIdx[2];\n"
+           << "            " << p << "_topW[2] = " << p << "_wi;     " << p << "_topIdx[2] = " << p << "_li;\n"
+           << "        } else if (" << p << "_wi > " << p << "_topW[3]) {\n"
+           << "            " << p << "_topW[3] = " << p << "_wi;     " << p << "_topIdx[3] = " << p << "_li;\n"
+           << "        }\n"
+           << "    }\n"
+           << "    float " << p << "_wSum = " << p << "_topW[0] + " << p << "_topW[1] + " << p << "_topW[2] + " << p << "_topW[3];\n"
+           << "    if (" << p << "_wSum <= 1e-5) {\n"
+           << "        " << p << "_topIdx[0] = 0u;\n"
+           << "        " << p << "_topW[0] = 1.0;\n"
+           << "        " << p << "_wSum = 1.0;\n"
+           << "    }\n"
+           << "    float " << p << "_invSum = 1.0 / " << p << "_wSum;\n"
+           << "    " << p << "_topW[0] *= " << p << "_invSum;\n"
+           << "    " << p << "_topW[1] *= " << p << "_invSum;\n"
+           << "    " << p << "_topW[2] *= " << p << "_invSum;\n"
+           << "    " << p << "_topW[3] *= " << p << "_invSum;\n"
+           << "    float " << p << "_tScale = max(1e-4, " << inTile << ");\n"
+           << "    float " << p << "_fScale = max(1e-4, " << inFarTile << ");\n"
+           << "    float2 " << p << "_uvNear = g_KiteGraphWorldPos.xz * " << p << "_tScale;\n"
+           << "    float2 " << p << "_uvFar  = g_KiteGraphWorldPos.xz * " << p << "_fScale;\n"
+           << "    float2 " << p << "_uvTriX = g_KiteGraphWorldPos.zy * " << p << "_tScale;\n"
+           << "    float2 " << p << "_uvTriZ = g_KiteGraphWorldPos.xy * " << p << "_tScale;\n"
+           << "    float2 " << p << "_uvNearDx = ddx(" << p << "_uvNear); float2 " << p << "_uvNearDy = ddy(" << p << "_uvNear);\n"
+           << "    float2 " << p << "_uvFarDx  = ddx(" << p << "_uvFar);  float2 " << p << "_uvFarDy  = ddy(" << p << "_uvFar);\n"
+           << "    float2 " << p << "_uvTriXDx = ddx(" << p << "_uvTriX); float2 " << p << "_uvTriXDy = ddy(" << p << "_uvTriX);\n"
+           << "    float2 " << p << "_uvTriZDx = ddx(" << p << "_uvTriZ); float2 " << p << "_uvTriZDy = ddy(" << p << "_uvTriZ);\n"
+           << "    float " << p << "_camDist = length(g_KiteGraphWorldPos - u_CameraPosition.xyz);\n"
+           << "    float " << p << "_farBlend = saturate((" << p << "_camDist - " << inFarStart << ") / max(1.0, (" << inFarEnd << ") - (" << inFarStart << ")));\n"
+           << "    float3 " << p << "_absN = abs(KiteSafeNormal(g_KiteGraphWorldNormal, float3(0.0, 1.0, 0.0)));\n"
+           << "    bool " << p << "_useTri = ((1.0 - " << p << "_absN.y) > " << inTriThresh << ");\n"
+           << "    float3 " << p << "_triW = pow(max(" << p << "_absN, float3(1e-4, 1e-4, 1e-4)), 4.0);\n"
+           << "    " << p << "_triW /= max(1e-5, " << p << "_triW.x + " << p << "_triW.y + " << p << "_triW.z);\n"
+           << "    float3 " << p << "_albL[4];\n"
+           << "    float3 " << p << "_nrmL[4];\n"
+           << "    float4 " << p << "_ormL[4];\n"
+           << "    float " << p << "_maxH = -1e6;\n"
+           << "    [unroll] for (int " << p << "_k = 0; " << p << "_k < 4; ++" << p << "_k) {\n"
+           << "        " << p << "_albL[" << p << "_k] = float3(0.0, 0.0, 0.0);\n"
+           << "        " << p << "_nrmL[" << p << "_k] = float3(0.0, 0.0, 1.0);\n"
+           << "        " << p << "_ormL[" << p << "_k] = float4(1.0, 0.5, 0.0, 0.5);\n"
+           << "        if (" << p << "_topW[" << p << "_k] <= 0.001) continue;\n"
+           << "        float " << p << "_layerF = float(" << p << "_topIdx[" << p << "_k]);\n"
+           << "        float3 " << p << "_aSample = " << tAlb << ".SampleGrad(" << sAlb << ", float3(" << p << "_uvNear, " << p << "_layerF), " << p << "_uvNearDx, " << p << "_uvNearDy).rgb;\n"
+           << "        float3 " << p << "_nSampleXY = " << tNrm << ".SampleGrad(" << sNrm << ", float3(" << p << "_uvNear, " << p << "_layerF), " << p << "_uvNearDx, " << p << "_uvNearDy).xyz * 2.0 - 1.0;\n"
+           << "        float4 " << p << "_oSample = " << tOrm << ".SampleGrad(" << sOrm << ", float3(" << p << "_uvNear, " << p << "_layerF), " << p << "_uvNearDx, " << p << "_uvNearDy);\n"
+           << "        if (" << p << "_farBlend > 0.01) {\n"
+           << "            float3 " << p << "_aFar = " << tAlb << ".SampleGrad(" << sAlb << ", float3(" << p << "_uvFar, " << p << "_layerF), " << p << "_uvFarDx, " << p << "_uvFarDy).rgb;\n"
+           << "            " << p << "_aSample = lerp(" << p << "_aSample, " << p << "_aFar, " << p << "_farBlend * 0.65);\n"
+           << "        }\n"
+           << "        if (" << p << "_useTri) {\n"
+           << "            float3 " << p << "_ax = " << tAlb << ".SampleGrad(" << sAlb << ", float3(" << p << "_uvTriX, " << p << "_layerF), " << p << "_uvTriXDx, " << p << "_uvTriXDy).rgb;\n"
+           << "            float3 " << p << "_az = " << tAlb << ".SampleGrad(" << sAlb << ", float3(" << p << "_uvTriZ, " << p << "_layerF), " << p << "_uvTriZDx, " << p << "_uvTriZDy).rgb;\n"
+           << "            " << p << "_aSample = " << p << "_ax * " << p << "_triW.x + " << p << "_aSample * " << p << "_triW.y + " << p << "_az * " << p << "_triW.z;\n"
+           << "        }\n"
+           << "        float " << p << "_nz = sqrt(saturate(1.0 - dot(" << p << "_nSampleXY.xy, " << p << "_nSampleXY.xy)));\n"
+           << "        " << p << "_albL[" << p << "_k] = " << p << "_aSample;\n"
+           << "        " << p << "_nrmL[" << p << "_k] = normalize(float3(" << p << "_nSampleXY.xy, max(" << p << "_nz, 1e-4)));\n"
+           << "        " << p << "_ormL[" << p << "_k] = " << p << "_oSample;\n"
+           << "        " << p << "_maxH = max(" << p << "_maxH, " << p << "_oSample.a);\n"
+           << "    }\n"
+           << "    float " << p << "_hb[4];\n"
+           << "    float " << p << "_hbSum = 0.0;\n"
+           << "    float " << p << "_hc = max(0.01, " << inHContrast << ");\n"
+           << "    [unroll] for (int " << p << "_j = 0; " << p << "_j < 4; ++" << p << "_j) {\n"
+           << "        " << p << "_hb[" << p << "_j] = (" << p << "_topW[" << p << "_j] > 0.001) ? max(" << p << "_topW[" << p << "_j] + (" << p << "_ormL[" << p << "_j].a - " << p << "_maxH) * " << p << "_hc, 1e-4 * " << p << "_topW[" << p << "_j]) : 0.0;\n"
+           << "        " << p << "_hbSum += " << p << "_hb[" << p << "_j];\n"
+           << "    }\n"
+           << "    float " << p << "_invHb = (" << p << "_hbSum > 1e-6) ? (1.0 / " << p << "_hbSum) : 1.0;\n"
+           << "    float3 " << p << "_outAlb = float3(0.0, 0.0, 0.0);\n"
+           << "    float3 " << p << "_outNrm = float3(0.0, 0.0, 0.0);\n"
+           << "    float  " << p << "_outAO  = 0.0;\n"
+           << "    float  " << p << "_outRgh = 0.0;\n"
+           << "    float  " << p << "_outMet = 0.0;\n"
+           << "    [unroll] for (int " << p << "_m = 0; " << p << "_m < 4; ++" << p << "_m) {\n"
+           << "        float " << p << "_bw = " << p << "_hb[" << p << "_m] * " << p << "_invHb;\n"
+           << "        " << p << "_outAlb += " << p << "_albL[" << p << "_m] * " << p << "_bw;\n"
+           << "        " << p << "_outNrm += " << p << "_nrmL[" << p << "_m] * " << p << "_bw;\n"
+           << "        " << p << "_outAO  += " << p << "_ormL[" << p << "_m].r * " << p << "_bw;\n"
+           << "        " << p << "_outRgh += " << p << "_ormL[" << p << "_m].g * " << p << "_bw;\n"
+           << "        " << p << "_outMet += " << p << "_ormL[" << p << "_m].b * " << p << "_bw;\n"
+           << "    }\n"
+           << "    " << p << "_outNrm = KiteSafeNormal(" << p << "_outNrm, float3(0.0, 0.0, 1.0));\n";
+
+        output.Statements = ss.str();
+        output.Outputs = {
+            {"baseColor", p + "_outAlb"},
+            {"normal", p + "_outNrm"},
+            {"roughness", p + "_outRgh"},
+            {"metallic", p + "_outMet"},
+            {"ao", p + "_outAO"}
+        };
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -283,6 +438,13 @@ namespace {
             add({"FlipbookUV", 1, 1, FlipbookUV, {}, {}, {}});
             add({"SoftParticleFade", 1, 1, SoftParticleFade, {}, {}, {}});
             add({"CameraDistanceFade", 1, 1, CameraDistanceFade, {}, {}, {}});
+            add({"TerrainSplatBlend", 1, 1, TerrainSplatBlend, {}, {}, {}, {}, true, {
+                {"AlbedoArray", "sRGB", "LinearRepeat", "White", true},
+                {"NormalArray", "Linear", "LinearRepeat", "FlatNormal", true},
+                {"ORMArray", "Linear", "LinearRepeat", "White", true},
+                {"SplatWeightArray0", "Linear", "LinearClamp", "White", true},
+                {"SplatWeightArray1", "Linear", "LinearClamp", "White", true}
+            }});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

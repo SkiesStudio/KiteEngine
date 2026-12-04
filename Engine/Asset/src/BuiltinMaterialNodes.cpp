@@ -173,6 +173,29 @@ namespace {
             {{"result", Type::Float, {}}}
         }};
         Add(registry, std::move(fresnel));
+
+        MaterialNodeDefinition terrainSplat; terrainSplat.Type = "TerrainSplatBlend"; terrainSplat.Revision = 1;
+        terrainSplat.Signatures = {{
+            {
+                Input("uv", Type::Float2, 0.0f),
+                Input("chunkSlice", Type::Float, 0.0f),
+                Input("layerCount", Type::Float, 4.0f),
+                Input("tilingScale", Type::Float, 0.25f),
+                Input("farTilingScale", Type::Float, 0.05f),
+                Input("farBlendStart", Type::Float, 40.0f),
+                Input("farBlendEnd", Type::Float, 140.0f),
+                Input("heightContrast", Type::Float, 0.25f),
+                Input("triplanarThreshold", Type::Float, 0.55f)
+            },
+            {
+                {"baseColor", Type::Float3, {}},
+                {"normal", Type::Float3, {}},
+                {"roughness", Type::Float, {}},
+                {"metallic", Type::Float, {}},
+                {"ao", Type::Float, {}}
+            }
+        }};
+        Add(registry, std::move(terrainSplat));
     }
 
     void RegisterParticle(MaterialNodeRegistry& registry) {
