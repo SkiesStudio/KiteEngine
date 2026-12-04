@@ -28,6 +28,49 @@ struct PhysicsRayHitPOD {
     std::uint8_t Reserved[3];
 };
 
+struct StaticHeightFieldBodyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    float Position[3];
+    float Scale[3];
+    std::uint32_t SampleCount;
+    float MinHeight;
+    float MaxHeight;
+    float ActiveEdgeCosThreshold;
+    const float* Heights;
+    std::uint32_t HeightSampleCount;
+    const std::uint8_t* HoleMask;
+    std::uint32_t HoleQuadCount;
+    const std::uint8_t* MaterialIndices;
+    std::uint32_t MaterialQuadCount;
+    const std::uint32_t* SurfaceTagIds;
+    std::uint32_t SurfaceTagCount;
+    float Friction;
+    float Restitution;
+    std::uint8_t LayerIndex;
+    std::uint8_t Reserved[3];
+    std::uint64_t UserData;
+};
+
+struct StaticMeshBodyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    float Position[3];
+    float RotationWxyz[4];
+    const float* VerticesXYZ;
+    std::uint32_t VertexCount;
+    const std::uint32_t* Indices;
+    std::uint32_t IndexCount;
+    const std::uint32_t* PerTriangleSurfaceTagIds;
+    std::uint32_t TriangleTagCount;
+    float ActiveEdgeCosThreshold;
+    float Friction;
+    float Restitution;
+    std::uint8_t LayerIndex;
+    std::uint8_t Reserved[3];
+    std::uint64_t UserData;
+};
+
 struct PhysicsService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -56,7 +99,19 @@ struct PhysicsService {
                                    const float* center3, float radius,
                                    std::uint32_t layerMask, bool ignoreTriggers,
                                    EntityRef* outEntities, std::uint32_t maxEntities, std::uint32_t* outCount);
+    PhysicsStatus (*CreateStaticHeightFieldBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 const StaticHeightFieldBodyDescPOD* desc, std::uint64_t* outBodyId);
+    PhysicsStatus (*UpdateStaticHeightFieldRegion)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   std::uint64_t bodyId, const StaticHeightFieldBodyDescPOD* desc,
+                                                   std::uint32_t startX, std::uint32_t startZ,
+                                                   std::uint32_t sizeX, std::uint32_t sizeZ);
+    PhysicsStatus (*CreateStaticMeshBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                          const StaticMeshBodyDescPOD* desc, std::uint64_t* outBodyId);
+    PhysicsStatus (*DestroyPluginBody)(void* user, std::uint64_t owner, std::uint64_t sceneId, std::uint64_t bodyId);
 };
+inline constexpr std::uint32_t kPhysicsServiceV1Size = static_cast<std::uint32_t>(offsetof(PhysicsService, CreateStaticHeightFieldBody));
 static_assert(std::is_standard_layout_v<PhysicsRayHitPOD> && std::is_trivially_copyable_v<PhysicsRayHitPOD>);
+static_assert(std::is_standard_layout_v<StaticHeightFieldBodyDescPOD> && std::is_trivially_copyable_v<StaticHeightFieldBodyDescPOD>);
+static_assert(std::is_standard_layout_v<StaticMeshBodyDescPOD> && std::is_trivially_copyable_v<StaticMeshBodyDescPOD>);
 static_assert(std::is_standard_layout_v<PhysicsService> && std::is_trivially_copyable_v<PhysicsService>);
 } // namespace Kite::SDK

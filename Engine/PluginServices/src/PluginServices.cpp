@@ -36,6 +36,7 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
         for (const auto& weak : scenes) if (auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) scene->RollbackOwner(owner);
     }
     SceneNavigationBridge::UnregisterAllProvidersForOwner(owner);
+    DestroyOwnerPluginPhysicsBodies(*this, owner);
     if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
         for (const std::uint64_t sceneId : ovIt->second) {
             if (SceneData* sd = SceneData::FindInstance(sceneId)) {
@@ -1321,6 +1322,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     };
     InitProceduralGeometryService(*m_State);
     InitAssetIOService(*m_State);
+    InitPhysicsServiceExtensions(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {

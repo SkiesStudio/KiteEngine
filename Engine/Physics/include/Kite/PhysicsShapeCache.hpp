@@ -24,7 +24,8 @@ namespace Kite {
         Cone = 4,
         Plane = 5,
         ConvexHull = 6,
-        Mesh = 7
+        Mesh = 7,
+        HeightField = 8
     };
 
     struct ShapeDesc {
@@ -302,6 +303,7 @@ namespace Kite {
                     break;
                 case PhysicsShapeKind::ConvexHull:
                 case PhysicsShapeKind::Mesh:
+                case PhysicsShapeKind::HeightField:
                     k.A[0] = Quantize(s.HalfExtent.x);
                     k.A[1] = Quantize(s.HalfExtent.y);
                     k.A[2] = Quantize(s.HalfExtent.z);

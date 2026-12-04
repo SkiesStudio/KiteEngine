@@ -173,6 +173,11 @@ struct PluginJob {
     ~PluginJob() { if (Destroy) Checked([&] { Destroy(Data); return true; }); }
 };
 
+struct PluginOwnedPhysicsBody {
+    std::uint64_t SceneId = 0;
+    PhysicsBodyHandle Handle{};
+};
+
 class PluginScene;
 
 } // namespace Kite::PluginServicesDetail
@@ -198,6 +203,8 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::ProceduralGeometryService ProceduralApi{};
     SDK::AssetIOService AssetIOApi{};
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
+    std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, PluginServicesDetail::PluginOwnedPhysicsBody>> PluginPhysicsBodies;
+    std::uint64_t NextPluginPhysicsBodyId = 1;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
         PluginServicesDetail::PluginScene* Scene = nullptr;
@@ -822,5 +829,7 @@ inline bool IsFiniteQuat4(const float* q) {
 
 void InitProceduralGeometryService(PluginServiceSession::State& state);
 void InitAssetIOService(PluginServiceSession::State& state);
+void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
+void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);
 
 } // namespace Kite::PluginServicesDetail
