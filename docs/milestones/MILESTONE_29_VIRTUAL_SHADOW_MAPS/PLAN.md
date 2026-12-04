@@ -22,7 +22,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 
 **Cross-Milestone Handoffs:**
 - Consumes M26 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`).
-- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M24 Profiler and [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md).
+- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M24 Profiler, [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), and [Milestone 37](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) (Rect/Disk Area Light VSM soft shadow extension and coarsest-`CDAG` multi-cascade DDGI raster capture acceleration).
 
 ---
 

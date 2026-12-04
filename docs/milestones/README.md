@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M35`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M37`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M35`)
+## Active Milestones (`M24`–`M37`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -24,6 +24,8 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M33 Production World Authoring: SDK-Native Terrain & Spline Ecosystem *(Post-M31/M32 — Zero Hard M26–M30 Deps)* | 62 | [Plan](MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) | [Architecture](MILESTONE_33_TERRAIN_AND_SPLINE/ARCHITECTURE.md) |
 | M34 Advanced Open-World Authoring: Non-Destructive Terrain Layers, Road/River Networks & World Streaming *(Post-M33)* | 63 | [Plan](MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md) | [Architecture](MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/ARCHITECTURE.md) |
 | M35 Production Foliage & Vegetation Ecosystem (`Plugins/Foliage`, Hierarchical Wind, Grass Interaction & Impostors) *(Post-M33)* | 64 | [Plan](MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) | [Architecture](MILESTONE_35_FOLIAGE_AND_VEGETATION/ARCHITECTURE.md) |
+| M36 Material System 2.0 (`MaterialInstance`, `MaterialFunction`, 70+ Nodes, `Cutout` VisBuffer & Mip Texture Streaming) *(Post-M26/M28/M33 Wave 0)* | 65 | [Plan](MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md) |
+| M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
