@@ -434,6 +434,7 @@ namespace Kite::Passes {
             uint64_t LayoutHash = 0ull;
             uint32_t LayoutHash32 = 0u;
             RHI::RHIShaderBytecode ComputeBytecode;
+            RHI::RHIShaderBytecode Stage1ExtractWPOBytecode;
         };
 
         struct ActiveWPOSlot {

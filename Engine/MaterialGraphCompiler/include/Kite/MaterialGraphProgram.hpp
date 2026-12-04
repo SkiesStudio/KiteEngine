@@ -73,8 +73,10 @@ namespace Kite {
         bool HasVisWPO = false;
         std::string VisWPORasterHLSL;
         std::string VisWPOMeshHLSL;
+        std::string VisStage1ExtractWPOHLSL;
         RHI::RHIShaderBytecode VisWPORasterVS;
         RHI::RHIShaderBytecode VisWPOMeshMS;
+        RHI::RHIShaderBytecode VisStage1ExtractWPOCS;
     };
 
     struct DecalExtractedMaterialRecord {

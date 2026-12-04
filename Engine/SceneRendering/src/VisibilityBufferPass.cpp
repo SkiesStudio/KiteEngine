@@ -118,6 +118,7 @@ namespace Kite {
         m_WPORasterPSOs.clear();
         m_WPOMeshRasterPSOs.clear();
         m_MatGraphPSOs.clear();
+        m_Stage1ExtractWPOPSOs.clear();
         m_ResolvePSO = nullptr;
         m_MatEvalPSO = nullptr;
         m_DeferredLightPSO = nullptr;
@@ -162,6 +163,7 @@ namespace Kite {
         m_MatEvalLayout.Shutdown();
         m_DeferredLightLayout.Shutdown();
         m_Stage1ExtractLayout.Shutdown();
+        m_Stage1ExtractWPOLayout.Shutdown();
         m_BinningLayout.Shutdown();
         m_WaveClearLayout.Shutdown();
 
@@ -685,6 +687,32 @@ namespace Kite {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating stage1 extract pipeline layout.";
                 return false;
             }
+
+            // 2e. Stage 1 WPO Extract Compute Layout (11 Root DWORDs: b9 push + b0 + b12 WindCB + space8/2/9)
+            if (m_Space9Budget.Supported) {
+                nri::RootConstantDesc wpoPush{ 9u, 16u, cs };
+                nri::RootDescriptorDesc wpoCBs[2] = {
+                    rootCB,
+                    { 12u, nri::DescriptorType::CONSTANT_BUFFER, cs }
+                };
+                std::array<nri::DescriptorRangeDesc, 4> wpoS9Ranges{};
+                RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, wpoS9Ranges, cs);
+                nri::DescriptorSetDesc wpoSets[3]{};
+                wpoSets[0] = { 8u, s8Ranges, 2u };
+                wpoSets[1] = { 2u, &s2Range, 1u };
+                wpoSets[2] = { 9u, wpoS9Ranges.data(), static_cast<uint32_t>(wpoS9Ranges.size()) };
+
+                nri::PipelineLayoutDesc wpoPl{};
+                wpoPl.rootRegisterSpace = 0u;
+                wpoPl.rootConstants = &wpoPush;
+                wpoPl.rootConstantNum = 1u;
+                wpoPl.rootDescriptors = wpoCBs;
+                wpoPl.rootDescriptorNum = 2u;
+                wpoPl.descriptorSets = wpoSets;
+                wpoPl.descriptorSetNum = 3u;
+                wpoPl.shaderStages = cs;
+                (void)m_Stage1ExtractWPOLayout.Init(wpoPl);
+            }
         }
         return true;
     }
@@ -939,6 +967,11 @@ namespace Kite {
             s.BinningSpace9Set = pool->AllocateDescriptorSet(m_BinningLayout, 2u);
             s.Stage1ExtractSpace8Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 0u);
             s.Stage1ExtractSpace2Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 1u);
+            if (m_Stage1ExtractWPOLayout.IsValid()) {
+                s.Stage1ExtractWPOSpace8Set = pool->AllocateDescriptorSet(m_Stage1ExtractWPOLayout, 0u);
+                s.Stage1ExtractWPOSpace2Set = pool->AllocateDescriptorSet(m_Stage1ExtractWPOLayout, 1u);
+                s.Stage1ExtractWPOSpace9Set = pool->AllocateDescriptorSet(m_Stage1ExtractWPOLayout, 2u);
+            }
             if (!s.RasterSpace8Set || !s.ResolveSpace2Set || !s.ResolveSpace3Set ||
                 !s.ResolveSpace4Set || !s.ResolveSpace5Set || !s.ResolveSpace8Set || !s.ResolveSpace9Set ||
                 !s.MatEvalSpace2Set || !s.DeferredLightSpace2Set ||
@@ -975,6 +1008,25 @@ namespace Kite {
         nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
         if (pso) {
             m_MatGraphPSOs.emplace(cacheKey, pso);
+        }
+        return pso;
+    }
+
+    nri::Pipeline* VisibilityBufferPass::GetOrCreateStage1ExtractWPOPipeline(uint64_t layoutHash,
+                                                                              const RHI::RHIShaderBytecode& csBytecode) {
+        if (!IsStage1ExtractWPOAvailable() || layoutHash == 0ull || !csBytecode.IsValid()) {
+            return nullptr;
+        }
+        const uint64_t cacheKey = layoutHash ^ (static_cast<uint64_t>(csBytecode.Data.size()) * 0x9E3779B97F4A7C15ull);
+        if (auto it = m_Stage1ExtractWPOPSOs.find(cacheKey); it != m_Stage1ExtractWPOPSOs.end()) {
+            return it->second;
+        }
+        RHI::RHIComputePipelineDesc desc{};
+        desc.Layout = &m_Stage1ExtractWPOLayout;
+        desc.ComputeShader = csBytecode;
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
+        if (pso) {
+            m_Stage1ExtractWPOPSOs.emplace(cacheKey, pso);
         }
         return pso;
     }
@@ -3820,6 +3872,22 @@ namespace Kite {
         if (arenaBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, arenaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (instBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, instBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (recBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (!inputs.WPOExtractDispatches.empty()) {
+            if (inputs.WindCBV) {
+                ok = ok && graph.DeclareRead(passName, inputs.WindCBV);
+            } else if (slot.WindCB.IsValid()) {
+                ok = ok && graph.DeclareBuffer(passName, slot.WindCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+            }
+            if (inputs.Bindless && inputs.Bindless->IsInitialized()) {
+                ok = ok && graph.DeclareBuffer(passName, inputs.Bindless->GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                if (inputs.Bindless->GetMaterialGraphParamHeapBuffer().IsValid()) {
+                    ok = ok && graph.DeclareBuffer(passName, inputs.Bindless->GetMaterialGraphParamHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+                }
+                for (nri::Descriptor* texSRV : inputs.Bindless->CollectActiveTextureSRVs()) {
+                    if (texSRV) ok = ok && graph.DeclareRead(passName, texSRV);
+                }
+            }
+        }
         return ok;
     }
 
@@ -3840,9 +3908,11 @@ namespace Kite {
         struct alignas(16) Stage1ExtractCBData {
             glm::mat4 ViewProjection{ 1.0f };
             glm::uvec4 DimsAndCount{ 0u, 0u, 0u, 0u };
+            glm::vec4 TimeParams{ 0.0f, 0.0f, 0.0f, 0.0f };
         } cbData{};
         cbData.ViewProjection = inputs.ViewProjection;
         cbData.DimsAndCount = glm::uvec4(inputs.Width, inputs.Height, inputs.DrawRecordCount, 0u);
+        cbData.TimeParams = glm::vec4(inputs.TimeSeconds, inputs.TimeSeconds, 0.0f, 0.0f);
         if (!slot.Stage1ExtractCB.UpdateData(&cbData, sizeof(cbData))) {
             return false;
         }
@@ -3862,13 +3932,72 @@ namespace Kite {
             return false;
         }
 
+        commands.KeepAlive(slot.Stage1ExtractCB.AcquireLease());
+        commands.KeepAlive(arenaBuf.AcquireLease());
+        commands.KeepAlive(instBuf.AcquireLease());
+        commands.KeepAlive(recBuf.AcquireLease());
+
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Stage1ExtractLayout);
         pool->Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Stage1ExtractSpace8Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Stage1ExtractSpace2Set, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(0u, slot.Stage1ExtractCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetPipeline(m_Stage1ExtractPSO);
-        commands.Dispatch((inputs.Width + 7u) / 8u, (inputs.Height + 7u) / 8u, 1u);
+        const uint32_t gx = (inputs.Width + 7u) / 8u;
+        const uint32_t gy = (inputs.Height + 7u) / 8u;
+        commands.Dispatch(gx, gy, 1u);
+
+        if (!inputs.WPOExtractDispatches.empty() && IsStage1ExtractWPOAvailable() &&
+            inputs.Bindless && inputs.Bindless->IsInitialized() &&
+            slot.Stage1ExtractWPOSpace8Set && slot.Stage1ExtractWPOSpace2Set && slot.Stage1ExtractWPOSpace9Set) {
+            bool hasLiveWPOPipeline = false;
+            for (const auto& wpo : inputs.WPOExtractDispatches) {
+                if (wpo.Pipeline && wpo.LayoutHash32 != 0u) {
+                    hasLiveWPOPipeline = true;
+                    break;
+                }
+            }
+            if (hasLiveWPOPipeline) {
+                if (!pool->UpdateTextureRange(slot.Stage1ExtractWPOSpace8Set, 0u, 0u, space8TexSRVs) ||
+                    !pool->UpdateBufferRange(slot.Stage1ExtractWPOSpace8Set, 1u, 0u, space8BufSRVs) ||
+                    !pool->UpdateTextureRange(slot.Stage1ExtractWPOSpace2Set, 0u, 0u, space2UAVs) ||
+                    !inputs.Bindless->PopulateSpace9DescriptorSet(*pool, slot.Stage1ExtractWPOSpace9Set)) {
+                    return false;
+                }
+
+                commands.TransitionTexture(inputs.OutReceiverGeometricNormal->GetNative(),
+                                           RHI::RHIResourceLayout::ShaderResourceStorage,
+                                           RHI::RHIResourceLayout::ShaderResourceStorage);
+                commands.TransitionTexture(inputs.OutReceiverLayerMask->GetNative(),
+                                           RHI::RHIResourceLayout::ShaderResourceStorage,
+                                           RHI::RHIResourceLayout::ShaderResourceStorage);
+
+                commands.KeepAlive(inputs.Bindless->GetMaterialHeapBuffer().AcquireLease());
+                if (inputs.Bindless->GetMaterialGraphParamHeapBuffer().IsValid()) {
+                    commands.KeepAlive(inputs.Bindless->GetMaterialGraphParamHeapBuffer().AcquireLease());
+                }
+                if (!inputs.WindCBV && slot.WindCB.IsValid()) {
+                    commands.KeepAlive(slot.WindCB.AcquireLease());
+                }
+
+                commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Stage1ExtractWPOLayout);
+                pool->Bind(commands.GetNative());
+                RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Stage1ExtractWPOSpace8Set, nri::BindPoint::COMPUTE);
+                RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Stage1ExtractWPOSpace2Set, nri::BindPoint::COMPUTE);
+                RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 2u, slot.Stage1ExtractWPOSpace9Set, nri::BindPoint::COMPUTE);
+                commands.SetRootDescriptor(0u, slot.Stage1ExtractCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                commands.SetRootDescriptor(1u, inputs.WindCBV ? inputs.WindCBV : slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+
+                for (const auto& wpo : inputs.WPOExtractDispatches) {
+                    if (!wpo.Pipeline || wpo.LayoutHash32 == 0u) continue;
+                    const uint32_t wpoPush[4] = { wpo.LayoutHash32, 0u, 0u, 0u };
+                    commands.KeepAlive(wpo.PipelineLease);
+                    commands.SetPipeline(wpo.Pipeline);
+                    commands.SetRootConstants(0u, wpoPush, sizeof(wpoPush), nri::BindPoint::COMPUTE);
+                    commands.Dispatch(gx, gy, 1u);
+                }
+            }
+        }
         return commands.IsRecording();
     }
 

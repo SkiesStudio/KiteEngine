@@ -2116,7 +2116,7 @@ namespace {
                         "Bindless compute lowering must reject Fresnel node in WPO with MG_WPO_UNSUPPORTED_NODE");
         }
 
-        // 2. WPO MaterialGraphProgram DXIL + SPIR-V compile & reflection validation (19 descs, both untextured & textured WPO)
+        // 2. WPO MaterialGraphProgram DXIL + SPIR-V compile & reflection validation (20 descs, both untextured & textured WPO)
         const Kite::MaterialGraphDocument texWpoDoc = BuildTexturedAnimatedWPOGraph();
         auto& shaderCompiler = RHI::RHIShaderCompiler::Get();
         const bool compilerInitHere = !shaderCompiler.IsInitialized() && shaderCompiler.Init();
@@ -2132,11 +2132,12 @@ namespace {
                                     *docRef, fmt, descs, &diag,
                                     MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
                                 "EnumerateCompileDescs for WPO MaterialGraph must succeed");
-                    ok &= Check(descs.size() == 19u,
-                                "Opaque WPO MaterialGraph must enumerate 19 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS)");
+                    ok &= Check(descs.size() == 20u,
+                                "Opaque WPO MaterialGraph must enumerate 20 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS + VisStage1ExtractWPOCS)");
 
                     bool sawWPOVS = false;
                     bool sawWPOMS = false;
+                    bool sawStage1WPO = false;
                     std::vector<RHI::RHIShaderReflection> refls(descs.size());
                     for (size_t i = 0u; i < descs.size(); ++i) {
                         const auto res = shaderCompiler.Compile(descs[i]);
@@ -2155,13 +2156,17 @@ namespace {
                             descs[i].SourcePath.find("VisBufferMeshShaderWPO_") != std::string::npos) {
                             sawWPOMS = true;
                         }
+                        if (descs[i].Stage == RHI::RHIShaderStage::Compute &&
+                            descs[i].SourcePath.find("VisBufferStage1ExtractWPO_") != std::string::npos) {
+                            sawStage1WPO = true;
+                        }
                     }
-                    ok &= Check(sawWPOVS && sawWPOMS,
-                                "EnumerateCompileDescs must include VisBufferRasterWPO VS and VisBufferMeshShaderWPO MS");
+                    ok &= Check(sawWPOVS && sawWPOMS && sawStage1WPO,
+                                "EnumerateCompileDescs must include VisBufferRasterWPO VS, VisBufferMeshShaderWPO MS, and VisBufferStage1ExtractWPO CS");
                     ok &= Check(MaterialGraphProgram::ValidatePrewarmedReflections(
                                     *docRef, fmt, refls, &diag,
                                     MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
-                                "ValidatePrewarmedReflections must pass for WPO VisWPORasterVS, VisWPOMeshMS, and VisMaterialEvalCS");
+                                "ValidatePrewarmedReflections must pass for WPO VisWPORasterVS, VisWPOMeshMS, VisStage1ExtractWPOCS, and VisMaterialEvalCS");
                 }
             }
             if (compilerInitHere) {

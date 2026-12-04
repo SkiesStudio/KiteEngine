@@ -113,17 +113,27 @@ namespace Kite {
         std::vector<VisMaterialGraphDispatchItem> MaterialGraphDispatches;
     };
 
+    struct VisStage1ExtractWPODispatchItem {
+        uint32_t LayoutHash32 = 0u;
+        nri::Pipeline* Pipeline = nullptr;
+        RHI::RHIResourceLease PipelineLease;
+    };
+
     struct VisStage1ExtractDispatchInputs {
         glm::mat4 ViewProjection{ 1.0f };
         uint32_t  Width = 0u;
         uint32_t  Height = 0u;
         uint32_t  DrawRecordCount = 0u;
+        float     TimeSeconds = 0.0f;
         const RHI::RHITexture* VisBuffer = nullptr;
         const RHI::RHIBuffer*  GeometryArena = nullptr;
         const RHI::RHIBuffer*  Instances = nullptr;
         const RHI::RHIBuffer*  DrawRecords = nullptr;
+        nri::Descriptor* WindCBV = nullptr;
+        RHI::RHIBindlessRegistry* Bindless = nullptr;
         const RHI::RHITexture* OutReceiverGeometricNormal = nullptr; // RGBA16_FLOAT UAV
         const RHI::RHITexture* OutReceiverLayerMask = nullptr;       // R32_UINT UAV
+        std::vector<VisStage1ExtractWPODispatchItem> WPOExtractDispatches;
     };
 
     /**
@@ -427,6 +437,9 @@ namespace Kite {
                                               std::string_view passName) const;
 
         bool IsStage1ExtractAvailable() const { return m_Stage1ExtractPSO != nullptr && m_Stage1ExtractLayout.IsValid(); }
+        bool IsStage1ExtractWPOAvailable() const { return IsStage1ExtractAvailable() && m_Stage1ExtractWPOLayout.IsValid(); }
+        KITE_API nri::Pipeline* GetOrCreateStage1ExtractWPOPipeline(uint64_t layoutHash,
+                                                                     const RHI::RHIShaderBytecode& csBytecode);
         KITE_API bool DeclareStage1ExtractReads(RenderGraph& graph,
                                                 std::string_view passName,
                                                 const VisStage1ExtractDispatchInputs& inputs) const;
@@ -525,6 +538,9 @@ namespace Kite {
             nri::DescriptorSet* BinningSpace9Set = nullptr;
             nri::DescriptorSet* Stage1ExtractSpace2Set = nullptr;
             nri::DescriptorSet* Stage1ExtractSpace8Set = nullptr;
+            nri::DescriptorSet* Stage1ExtractWPOSpace2Set = nullptr;
+            nri::DescriptorSet* Stage1ExtractWPOSpace8Set = nullptr;
+            nri::DescriptorSet* Stage1ExtractWPOSpace9Set = nullptr;
         };
 
         bool CreateFallbackResources();
@@ -604,6 +620,7 @@ namespace Kite {
         RHI::RHIPipelineLayout m_BinningLayout;
         RHI::RHIPipelineLayout m_WaveClearLayout;
         RHI::RHIPipelineLayout m_Stage1ExtractLayout;
+        RHI::RHIPipelineLayout m_Stage1ExtractWPOLayout;
         RHI::RHIShaderBytecode m_RasterVSDirect;
         RHI::RHIShaderBytecode m_RasterVSIndirect;
         RHI::RHIShaderBytecode m_RasterPS;
@@ -643,6 +660,7 @@ namespace Kite {
         std::unordered_map<uint64_t, nri::Pipeline*> m_WPORasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_WPOMeshRasterPSOs;
         std::unordered_map<uint64_t, nri::Pipeline*> m_MatGraphPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_Stage1ExtractWPOPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotResources> m_Slots;

@@ -297,6 +297,7 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         if (candidate.Program.HasVisWPO && candidate.Program.VisWPORasterVS.IsValid()) {
             native->VisWPORasterVSBytecode = candidate.Program.VisWPORasterVS;
             native->VisWPOMeshMSBytecode = candidate.Program.VisWPOMeshMS;
+            native->VisStage1ExtractWPOCSBytecode = candidate.Program.VisStage1ExtractWPOCS;
             native->HasVisWPOPass = true;
         }
     }

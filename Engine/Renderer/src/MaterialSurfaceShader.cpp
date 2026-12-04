@@ -179,6 +179,10 @@ namespace Kite {
         return AssembleWPOSubgraphTemplate("VisBufferMeshShaderWPO.hlsl", declarations, wpoFunction);
     }
 
+    std::string AssembleVisBufferStage1ExtractWPOShader(std::string_view declarations, std::string_view wpoFunction) {
+        return AssembleWPOSubgraphTemplate("VisBufferStage1ExtractWPO.hlsl", declarations, wpoFunction);
+    }
+
     uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout) {
         uint32_t dwords = 0u;
         for (const auto& rc : layout.RootConstants) {

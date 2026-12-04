@@ -121,6 +121,7 @@ namespace Kite {
         // M26-B2.2a: Programmable WPO VisBuffer Vertex & Mesh shader variants
         RHI::RHIShaderBytecode VisWPORasterVSBytecode;
         RHI::RHIShaderBytecode VisWPOMeshMSBytecode;
+        RHI::RHIShaderBytecode VisStage1ExtractWPOCSBytecode;
         bool HasVisWPOPass = false;
 
         // Lifetime tracker for CPU testing observable destruction

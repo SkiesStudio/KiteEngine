@@ -1119,7 +1119,8 @@ namespace Kite::Passes {
                     m_Owner->m_ActiveGraphEvaluators.push_back({
                         gen.VisMaterialEvalLayoutHash,
                         gen.VisMaterialEvalLayoutHash32,
-                        gen.VisMaterialEvalCSBytecode
+                        gen.VisMaterialEvalCSBytecode,
+                        gen.HasVisWPOPass ? gen.VisStage1ExtractWPOCSBytecode : RHI::RHIShaderBytecode{}
                     });
                 }
                 dagMatFlags = kVisMaterialFlagMaterialGraph | texFlags;
@@ -2363,12 +2364,27 @@ namespace Kite::Passes {
         in.Width = b.Width;
         in.Height = b.Height;
         in.DrawRecordCount = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetMaxOutputClusters() : 0u;
+        in.TimeSeconds = b.TimeParams.x;
         in.VisBuffer = &viewRes.VisBuffer;
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.Bindless = &RHIBindlessRegistry::Get();
         in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
         in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
+        if (!m_Owner->m_ActiveGraphEvaluators.empty() && m_Owner->m_Pass.IsStage1ExtractWPOAvailable()) {
+            auto& resources = RHIDevice::Get().GetResources();
+            for (const auto& ev : m_Owner->m_ActiveGraphEvaluators) {
+                if (!ev.Stage1ExtractWPOBytecode.IsValid()) continue;
+                nri::Pipeline* pso = m_Owner->m_Pass.GetOrCreateStage1ExtractWPOPipeline(
+                    ev.LayoutHash, ev.Stage1ExtractWPOBytecode);
+                if (!pso) continue;
+                RHIResourceLease lease = resources.AcquireNative(pso);
+                if (!lease.IsLive()) continue;
+                in.WPOExtractDispatches.push_back({ ev.LayoutHash32, pso, std::move(lease) });
+            }
+        }
         if (!m_Owner->m_Pass.DeclareStage1ExtractReads(*context.Graph, GetName(), in)) {
             return RenderPassResult::Failed("VisBufferStage1Extract: DeclareStage1ExtractReads failed");
         }
@@ -2392,17 +2408,32 @@ namespace Kite::Passes {
         in.Width = b.Width;
         in.Height = b.Height;
         in.DrawRecordCount = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetMaxOutputClusters() : 0u;
+        in.TimeSeconds = b.TimeParams.x;
         in.VisBuffer = &viewRes.VisBuffer;
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.Bindless = &RHIBindlessRegistry::Get();
         in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
         in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
+        if (!m_Owner->m_ActiveGraphEvaluators.empty() && m_Owner->m_Pass.IsStage1ExtractWPOAvailable()) {
+            auto& resources = RHIDevice::Get().GetResources();
+            for (const auto& ev : m_Owner->m_ActiveGraphEvaluators) {
+                if (!ev.Stage1ExtractWPOBytecode.IsValid()) continue;
+                nri::Pipeline* pso = m_Owner->m_Pass.GetOrCreateStage1ExtractWPOPipeline(
+                    ev.LayoutHash, ev.Stage1ExtractWPOBytecode);
+                if (!pso) continue;
+                RHIResourceLease lease = resources.AcquireNative(pso);
+                if (!lease.IsLive()) continue;
+                in.WPOExtractDispatches.push_back({ ev.LayoutHash32, pso, std::move(lease) });
+            }
+        }
         if (!m_Owner->m_Pass.RecordStage1Extract(*context.Commands, in)) {
             return RenderPassResult::Failed("VisBufferStage1Extract: RecordStage1Extract failed");
         }
         if (m_Owner->m_Binding->FrameState) {
-            m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+            m_Owner->m_Binding->FrameState->DispatchCount += 1u + static_cast<uint32_t>(in.WPOExtractDispatches.size());
         }
         return {};
     }
