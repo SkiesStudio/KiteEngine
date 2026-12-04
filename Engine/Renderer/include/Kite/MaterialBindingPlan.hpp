@@ -83,6 +83,7 @@ namespace Kite {
         std::string ResourceName;
         ShaderAddress Address;
         TextureRole Role = TextureRole::LinearData;
+        bool IsTextureArray = false;
         bool operator==(const TextureBinding& other) const = default;
     };
 
@@ -179,6 +180,8 @@ namespace Kite {
         TextureRole Role = TextureRole::LinearData;
         std::string ResolvedPath;
         std::shared_ptr<const RHI::RHITexture> Native;
+        bool IsTextureArray = false;
+        std::string SlotName;
     };
 
     struct TextureRequestResultData {

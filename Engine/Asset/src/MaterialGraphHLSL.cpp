@@ -138,6 +138,10 @@ namespace {
                 elig.Reason = "MG_BINDLESS_UNSUPPORTED_NODE: node '" + node.Type + "' lacks matching HLSL lowering";
                 return elig;
             }
+            if (lowering->UsesTexture2DArray || node.Type == "TerrainSplatBlend") {
+                elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
+                return elig;
+            }
             if (lowering->TexturePathProperty) {
                 ++texCount;
             }
@@ -328,8 +332,9 @@ namespace {
                 const auto binding = static_cast<uint32_t>(source.Textures.size());
                 texture = MaterialHLSLTexture{node.ID, StringProperty(node, *lowering->TexturePathProperty),
                     StringProperty(node, lowering->ColorSpaceProperty), StringProperty(node, lowering->SamplerProperty),
-                    "mg_t" + std::to_string(binding), "mg_s" + std::to_string(binding), binding};
-                if (!MaterialGraphInternal::CanonicalAssetPath(texture->Path)) Fail("MG_HLSL_RESOURCE", "Texture lowering requires a canonical root-relative path", node.ID, *lowering->TexturePathProperty);
+                    "mg_t" + std::to_string(binding), "mg_s" + std::to_string(binding), binding, "Error",
+                    lowering->UsesTexture2DArray, {}};
+                if ((!texture->IsTextureArray || !texture->Path.empty()) && !MaterialGraphInternal::CanonicalAssetPath(texture->Path)) Fail("MG_HLSL_RESOURCE", "Texture lowering requires a canonical root-relative path", node.ID, *lowering->TexturePathProperty);
                 if (texture->Sampler != "LinearRepeat" && texture->Sampler != "LinearClamp" && texture->Sampler != "PointRepeat" && texture->Sampler != "PointClamp")
                     Fail("MG_HLSL_SAMPLER", "Unsupported texture sampler", node.ID, lowering->SamplerProperty);
                 if (texture->ColorSpace != "sRGB" && texture->ColorSpace != "Linear") Fail("MG_HLSL_RESOURCE", "Unsupported sample color space", node.ID);
@@ -345,7 +350,7 @@ namespace {
                     declarations << "// [BindlessSlot(" << binding << ")] [TextureColorSpace(" << texture->ColorSpace << ")] [TextureSampler(" << texture->SamplerSymbol << ", " << texture->Sampler << ")]\n";
                 } else {
                     declarations << "// [TextureColorSpace(" << texture->ColorSpace << ")] [TextureSampler(" << texture->SamplerSymbol << ", " << texture->Sampler << ")]\n";
-                    declarations << "Texture2D " << texture->TextureSymbol << " : register(t" << binding << ", space1);\n";
+                    declarations << (texture->IsTextureArray ? "Texture2DArray " : "Texture2D ") << texture->TextureSymbol << " : register(t" << binding << ", space1);\n";
                     declarations << "SamplerState " << texture->SamplerSymbol << " : register(s" << binding << ", space1);\n";
                 }
                 source.Textures.push_back(*texture);

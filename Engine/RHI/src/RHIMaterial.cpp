@@ -11,7 +11,9 @@
 namespace Kite::RHI {
 
     static std::shared_ptr<RHITexture> s_DefaultWhite;
+    static std::shared_ptr<RHITexture> s_DefaultWhiteArray;
     static std::shared_ptr<RHITexture> s_DefaultFlatNormal;
+    static std::shared_ptr<RHITexture> s_DefaultFlatNormalArray;
     static std::shared_ptr<RHITexture> s_DefaultRoughness;
     static std::shared_ptr<RHITexture> s_DefaultBlack;
     static std::shared_ptr<RHITexture> s_DefaultTransparentBlack;
@@ -217,11 +219,21 @@ namespace Kite::RHI {
         return DefaultTexture(s_DefaultWhite, desc, {255, 255, 255, 255});
     }
 
+    std::shared_ptr<RHITexture> RHIMaterial::GetDefaultWhiteTexture2DArray() {
+        const auto desc = RHITextureDesc::Texture2DArray(1, 1, 1, 1, RHITextureFormat::RGBA8_UNORM, "RHIDefault_White_1x1x1");
+        return DefaultTexture(s_DefaultWhiteArray, desc, {255, 255, 255, 255});
+    }
+
     std::shared_ptr<RHITexture> RHIMaterial::GetDefaultFlatNormalTexture() {
         RHITextureDesc desc; desc.Width = desc.Height = 1;
         desc.Format = RHITextureFormat::RGBA8_UNORM; desc.Usage = RHITextureUsage::ShaderResource;
         desc.DebugName = "RHIDefault_FlatNormal_1x1";
         return DefaultTexture(s_DefaultFlatNormal, desc, {128, 128, 255, 255});
+    }
+
+    std::shared_ptr<RHITexture> RHIMaterial::GetDefaultFlatNormalTexture2DArray() {
+        const auto desc = RHITextureDesc::Texture2DArray(1, 1, 1, 1, RHITextureFormat::RGBA8_UNORM, "RHIDefault_FlatNormal_1x1x1");
+        return DefaultTexture(s_DefaultFlatNormalArray, desc, {128, 128, 255, 255});
     }
 
     std::shared_ptr<RHITexture> RHIMaterial::GetDefaultRoughnessTexture() {
@@ -300,7 +312,9 @@ namespace Kite::RHI {
 
     void RHIMaterial::ReleaseDefaultTextures() {
         if (s_DefaultWhite) { s_DefaultWhite->Shutdown(); s_DefaultWhite = nullptr; }
+        if (s_DefaultWhiteArray) { s_DefaultWhiteArray->Shutdown(); s_DefaultWhiteArray = nullptr; }
         if (s_DefaultFlatNormal) { s_DefaultFlatNormal->Shutdown(); s_DefaultFlatNormal = nullptr; }
+        if (s_DefaultFlatNormalArray) { s_DefaultFlatNormalArray->Shutdown(); s_DefaultFlatNormalArray = nullptr; }
         if (s_DefaultRoughness) { s_DefaultRoughness->Shutdown(); s_DefaultRoughness = nullptr; }
         if (s_DefaultBlack) { s_DefaultBlack->Shutdown(); s_DefaultBlack = nullptr; }
         if (s_DefaultTransparentBlack) { s_DefaultTransparentBlack->Shutdown(); s_DefaultTransparentBlack = nullptr; }

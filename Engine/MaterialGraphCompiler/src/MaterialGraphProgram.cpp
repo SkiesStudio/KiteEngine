@@ -45,7 +45,8 @@ namespace {
         }
         for(const auto& texture:source.Textures) {
             ShaderPropertyInstance property; property.Desc.Name=texture.TextureSymbol;
-            property.Desc.Type=ShaderPropertyType::Texture2D; property.Desc.DisplayName=texture.Path;
+            property.Desc.Type=texture.IsTextureArray?ShaderPropertyType::Texture2DArray:ShaderPropertyType::Texture2D;
+            property.Desc.DisplayName=texture.Path;
             property.TexturePath=texture.Path; property.Desc.DefaultTexturePath=texture.Path;
             property.Desc.TextureColorSpace=texture.ColorSpace=="sRGB"?ShaderTextureColorSpace::SRGB:ShaderTextureColorSpace::Linear;
             property.Desc.SamplerName=texture.SamplerSymbol;ParseShaderSamplerPolicy(texture.Sampler,property.Desc.SamplerPolicy);

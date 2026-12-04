@@ -49,8 +49,9 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
             expected = expected || IsMaterialSurfaceEngineResource(resource);
             if(!reflection.FindConstantBuffer(resource.Name))return fail("Missing reflected cbuffer storage: "+resource.Name);
         } else for(const auto& texture:graph.Textures) {
+            const uint32_t expectedDim = texture.IsTextureArray ? kRHITextureDimension2DArray : kRHITextureDimension2D;
             if(resource.Type==RHIResourceType::Texture && resource.Name==texture.TextureSymbol)
-                expected=resource.Space==1 && resource.BindPoint==texture.Binding && resource.TextureDimension==2;
+                expected=resource.Space==1 && resource.BindPoint==texture.Binding && resource.TextureDimension==expectedDim;
             if(resource.Type==RHIResourceType::Sampler && resource.Name==texture.SamplerSymbol)
                 expected=resource.Space==1 && resource.BindPoint==texture.Binding;
         }
@@ -118,7 +119,8 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
 
     std::vector<ShaderPropertyDesc> properties;
     for(const auto& texture:graph.Textures) {
-        ShaderPropertyDesc desc;desc.Name=texture.TextureSymbol;desc.Type=ShaderPropertyType::Texture2D;
+        ShaderPropertyDesc desc;desc.Name=texture.TextureSymbol;
+        desc.Type=texture.IsTextureArray?ShaderPropertyType::Texture2DArray:ShaderPropertyType::Texture2D;
         desc.TextureColorSpace=texture.ColorSpace=="sRGB"?ShaderTextureColorSpace::SRGB:ShaderTextureColorSpace::Linear;
         desc.SamplerName=texture.SamplerSymbol;
         if(!ParseShaderSamplerPolicy(texture.Sampler,desc.SamplerPolicy))return fail("Unsupported graph sampler: "+texture.Sampler);

@@ -41,6 +41,8 @@ namespace Kite {
         std::string SamplerSymbol;
         uint32_t Binding = 0;
         std::string Fallback = "Error";
+        bool IsTextureArray = false;
+        std::string SlotName;
     };
 
     struct MaterialHLSLSource {
@@ -102,6 +104,7 @@ namespace Kite {
         std::string ColorSpaceProperty;
         std::string SamplerProperty;
         std::optional<std::string> FallbackProperty;
+        bool UsesTexture2DArray = false;
     };
 
     // Trusted compiler extensions. Emit callbacks run synchronously; their owning

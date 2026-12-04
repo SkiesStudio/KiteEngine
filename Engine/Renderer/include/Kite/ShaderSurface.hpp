@@ -21,4 +21,8 @@ namespace Kite {
     // resource preparation succeeds. This detects same-path texture reloads.
     bool FinalizeSurfaceTextureBindings(ResolvedSurface& surface,
         std::span<const std::shared_ptr<const RHI::RHITexture>> textures, uint32_t effectiveTextureFlags);
+    bool FinalizeSurfaceTextureBindings(ResolvedSurface& surface,
+        std::span<const std::shared_ptr<const RHI::RHITexture>> textures,
+        std::span<const TextureRequest> requests,
+        uint32_t effectiveTextureFlags);
 }

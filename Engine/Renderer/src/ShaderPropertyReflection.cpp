@@ -22,21 +22,23 @@ namespace Kite {
             case ShaderPropertyType::Float4:    return "Float4";
             case ShaderPropertyType::Color:     return "Color";
             case ShaderPropertyType::Int:       return "Int";
-            case ShaderPropertyType::Bool:      return "Bool";
-            case ShaderPropertyType::Texture2D: return "Texture2D";
-            default:                            return "Unknown";
+            case ShaderPropertyType::Bool:           return "Bool";
+            case ShaderPropertyType::Texture2D:      return "Texture2D";
+            case ShaderPropertyType::Texture2DArray: return "Texture2DArray";
+            default:                                 return "Unknown";
         }
     }
 
     ShaderPropertyType StringToShaderPropertyType(const std::string& str) {
-        if (str == "Float")     return ShaderPropertyType::Float;
-        if (str == "Float2")    return ShaderPropertyType::Float2;
-        if (str == "Float3")    return ShaderPropertyType::Float3;
-        if (str == "Float4")    return ShaderPropertyType::Float4;
-        if (str == "Color")     return ShaderPropertyType::Color;
-        if (str == "Int")       return ShaderPropertyType::Int;
-        if (str == "Bool")      return ShaderPropertyType::Bool;
-        if (str == "Texture2D") return ShaderPropertyType::Texture2D;
+        if (str == "Float")          return ShaderPropertyType::Float;
+        if (str == "Float2")         return ShaderPropertyType::Float2;
+        if (str == "Float3")         return ShaderPropertyType::Float3;
+        if (str == "Float4")         return ShaderPropertyType::Float4;
+        if (str == "Color")          return ShaderPropertyType::Color;
+        if (str == "Int")            return ShaderPropertyType::Int;
+        if (str == "Bool")           return ShaderPropertyType::Bool;
+        if (str == "Texture2D")      return ShaderPropertyType::Texture2D;
+        if (str == "Texture2DArray") return ShaderPropertyType::Texture2DArray;
         return ShaderPropertyType::Float;
     }
 
@@ -108,7 +110,7 @@ namespace Kite {
         static const std::regex colorRegex(R"(\[\s*Color\s*\])");
         static const std::regex textureSpaceRegex(R"(\[\s*TextureColorSpace\s*\(\s*(sRGB|Linear)\s*\)\s*\])");
         static const std::regex textureSamplerRegex(R"(\[\s*TextureSampler\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*(LinearRepeat|LinearClamp|PointRepeat|PointClamp)\s*\)\s*\])");
-        static const std::regex declRegex(R"(\b(float4|float3|float2|float|int|uint|bool|Texture2D)\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*:\s*[^=;]+)?\s*(?:=\s*([^;]+))?;)");
+        static const std::regex declRegex(R"(\b(float4|float3|float2|float|int|uint|bool|Texture2DArray|Texture2D)\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*:\s*[^=;]+)?\s*(?:=\s*([^;]+))?;)");
         static const std::regex numberRegex(R"([+-]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][+-]?\d+)?)");
         std::istringstream original(hlslSource), codeStream(clean);
         std::string line,code,header,tooltip,defaultValue;
@@ -151,8 +153,9 @@ namespace Kite {
                 ShaderPropertyDesc desc;
                 desc.Name=name;desc.DisplayName=FormatDisplayName(name);desc.Header=header;desc.Tooltip=tooltip;
                 desc.HasRange=hasRange;desc.MinValue=rangeMin;desc.MaxValue=rangeMax;
-                if(type=="Texture2D") {
-                    desc.Type=ShaderPropertyType::Texture2D;desc.TextureColorSpace=textureSpace;
+                if(type=="Texture2D" || type=="Texture2DArray") {
+                    desc.Type=(type=="Texture2DArray")?ShaderPropertyType::Texture2DArray:ShaderPropertyType::Texture2D;
+                    desc.TextureColorSpace=textureSpace;
                     desc.SamplerName=samplerName;
                     if(!samplerName.empty())desc.SamplerPolicy=samplerPolicy;
                 }
@@ -169,7 +172,7 @@ namespace Kite {
                     if(desc.Type==ShaderPropertyType::Float)desc.DefaultFloat=std::stof(value);
                     else if(desc.Type==ShaderPropertyType::Int)desc.DefaultInt=std::stoi(value);
                     else if(desc.Type==ShaderPropertyType::Bool)desc.DefaultBool=value.find("true")!=value.npos || std::stoi(value)!=0;
-                    else if(desc.Type!=ShaderPropertyType::Texture2D) {
+                    else if(desc.Type!=ShaderPropertyType::Texture2D && desc.Type!=ShaderPropertyType::Texture2DArray) {
                         auto open=value.find('(');
                         if(open!=value.npos)value=value.substr(open+1);
                         std::vector<float> components;
@@ -210,10 +213,15 @@ namespace Kite {
             }
             for (const auto& resource : reflection->Resources) {
                 if (resource.Type!=RHI::RHIResourceType::Texture || resource.Name=="u_BaseMap" || resource.BindCount!=1 ||
-                    (resource.TextureDimension && resource.TextureDimension!=2)) continue;
+                    (resource.TextureDimension &&
+                     resource.TextureDimension!=RHI::kRHITextureDimension2D &&
+                     resource.TextureDimension!=RHI::kRHITextureDimension2DArray)) continue;
                 ShaderPropertyDesc desc;
                 if (auto it=propIndices.find(resource.Name); it!=propIndices.end()) desc=properties[it->second];
-                desc.Name=resource.Name; desc.DisplayName=FormatDisplayName(resource.Name); desc.Type=ShaderPropertyType::Texture2D;
+                desc.Name=resource.Name; desc.DisplayName=FormatDisplayName(resource.Name);
+                desc.Type=(resource.TextureDimension==RHI::kRHITextureDimension2DArray)
+                    ? ShaderPropertyType::Texture2DArray
+                    : ShaderPropertyType::Texture2D;
                 active.push_back(desc);
             }
             return active;
@@ -260,7 +268,7 @@ namespace Kite {
                     inst.IntVal = desc.DefaultInt;
                 } else if (desc.Type == ShaderPropertyType::Bool) {
                     inst.BoolVal = desc.DefaultBool;
-                } else if (desc.Type == ShaderPropertyType::Texture2D) {
+                } else if (desc.Type == ShaderPropertyType::Texture2D || desc.Type == ShaderPropertyType::Texture2DArray) {
                     inst.TexturePath = desc.DefaultTexturePath;
                 }
             }

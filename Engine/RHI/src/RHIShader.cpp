@@ -207,6 +207,7 @@ namespace Kite::RHI {
             uint32_t Count = 0;
             uint32_t WidthBits = 0;
             uint32_t Dim = 0;
+            uint32_t Arrayed = 0;
             uint32_t Sampled = 0;
             uint32_t ImageFormat = 0;
             uint32_t StorageClass = 0;
@@ -261,6 +262,7 @@ namespace Kite::RHI {
                 info.Opcode = op;
                 info.ElemType = words[idx + 2];
                 info.Dim = words[idx + 3];
+                info.Arrayed = words[idx + 5];
                 info.Sampled = words[idx + 7];
                 info.ImageFormat = words[idx + 8]; // 40 = R64ui, 35 = R32ui, etc.
                 types[words[idx + 1]] = info;
@@ -329,7 +331,7 @@ namespace Kite::RHI {
                 else if (bt.Opcode == 25) {
                     if (bt.Dim == 5) resType = bt.Sampled == 2 ? RHIResourceType::StorageTexture : RHIResourceType::Texture;
                     else resType = bt.Sampled == 2 ? RHIResourceType::StorageTexture : RHIResourceType::Texture;
-                    texDim = (bt.Dim == 1) ? 2u : 0xffffffffu;
+                    texDim = (bt.Dim == 1) ? (bt.Arrayed ? kRHITextureDimension2DArray : kRHITextureDimension2D) : 0xffffffffu;
                 } else if (bt.Opcode == 27) {
                     resType = RHIResourceType::Texture;
                 }
@@ -1737,8 +1739,15 @@ namespace Kite::RHI {
                 binding.BindCount = bindDesc.BindCount;
                 binding.Space = bindDesc.Space;
                 binding.Stage = stage;
-                if (bindDesc.Type == D3D_SIT_TEXTURE)
-                    binding.TextureDimension = bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2D ? 2u : 0xffffffffu;
+                if (bindDesc.Type == D3D_SIT_TEXTURE) {
+                    if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2D) {
+                        binding.TextureDimension = kRHITextureDimension2D;
+                    } else if (bindDesc.Dimension == D3D_SRV_DIMENSION_TEXTURE2DARRAY) {
+                        binding.TextureDimension = kRHITextureDimension2DArray;
+                    } else {
+                        binding.TextureDimension = 0xffffffffu;
+                    }
+                }
 
                 switch (bindDesc.Type) {
                     case D3D_SIT_CBUFFER:

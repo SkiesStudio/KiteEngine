@@ -29,6 +29,7 @@ namespace Kite {
                 case ShaderPropertyType::Int:return "customInt";
                 case ShaderPropertyType::Bool:return "customBool";
                 case ShaderPropertyType::Texture2D:return "customTexture";
+                case ShaderPropertyType::Texture2DArray:return "customTextureArray";
             }
             return "customFloat";
         }
@@ -41,7 +42,7 @@ namespace Kite {
             if (p.Desc.Type==ShaderPropertyType::Float) stream<<p.FloatVal;
             else if (p.Desc.Type==ShaderPropertyType::Int) stream<<p.IntVal;
             else if (p.Desc.Type==ShaderPropertyType::Bool) stream<<(p.BoolVal?"true":"false");
-            else if (p.Desc.Type==ShaderPropertyType::Texture2D) stream<<std::quoted(p.TexturePath);
+            else if (p.Desc.Type==ShaderPropertyType::Texture2D || p.Desc.Type==ShaderPropertyType::Texture2DArray) stream<<std::quoted(p.TexturePath);
             else stream<<"[ "<<p.Vec4Val.x<<" , "<<p.Vec4Val.y<<" , "<<p.Vec4Val.z<<" , "<<p.Vec4Val.w<<" ]";
             stream<<'\n';
             if (p.Desc.HasRange) stream<<indent<<"customRange."<<p.Desc.Name<<": [ "<<p.Desc.MinValue<<" , "<<p.Desc.MaxValue<<" ]\n";
@@ -55,7 +56,7 @@ namespace Kite {
         bool range=key=="customRange";
         ShaderPropertyType type=ShaderPropertyType::Float;
         bool known=range;
-        for (int i=0;i<=static_cast<int>(ShaderPropertyType::Texture2D);++i)
+        for (int i=0;i<=static_cast<int>(ShaderPropertyType::Texture2DArray);++i)
             if (key==Key(static_cast<ShaderPropertyType>(i))) { type=static_cast<ShaderPropertyType>(i); known=true; break; }
         if (!known) return false;
         auto name=Trim(line.substr(dot+1,colon-dot-1));
@@ -76,7 +77,7 @@ namespace Kite {
             else if (type==ShaderPropertyType::Bool) {
                 if (value!="true" && value!="false" && value!="0" && value!="1") return false;
                 parsed.BoolVal=value=="true" || value=="1";
-            } else if (type==ShaderPropertyType::Texture2D) parsed.TexturePath=Unquote(value);
+            } else if (type==ShaderPropertyType::Texture2D || type==ShaderPropertyType::Texture2DArray) parsed.TexturePath=Unquote(value);
             else {
                 value=Unquote(value);
                 if (type==ShaderPropertyType::Color && value.front()=='#') {
