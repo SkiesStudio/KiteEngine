@@ -424,6 +424,12 @@ KITE_PLUGIN_EXPORT KiteFoliage::CellStreamingStats kite_foliage_get_streaming_st
     return KiteFoliage::FoliageCellManager::ComputeStats(*d, pending);
 }
 
+KITE_PLUGIN_EXPORT void kite_foliage_sync_batches(void* compPtr) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return;
+    SyncVolumeBatchesToGPU(*d);
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif

@@ -1,7 +1,9 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteFoliage/NativeFoliage.hpp>
+#include <KiteFoliageEditor/FoliageBrushes.hpp>
 #include <cstdio>
 #include <cstdint>
+#include <memory>
 
 #if defined(_WIN32)
 #define MODULE_IMPORT extern "C" __declspec(dllimport)
@@ -10,6 +12,7 @@
 #endif
 
 MODULE_IMPORT std::uint32_t kite_foliage_get_api_version() noexcept;
+MODULE_IMPORT void kite_foliage_sync_batches(void*) noexcept;
 
 namespace {
 
@@ -18,24 +21,138 @@ const Kite::SDK::RuntimeServices* runtime = nullptr;
 const Kite::SDK::EditorViewportToolService* viewportTools = nullptr;
 std::uint64_t g_EditorOwner = 0ull;
 
+struct FoliageEditorState {
+    KiteFoliageEditor::FoliageBrushSettings Brush{};
+    KiteFoliageEditor::FoliageBrushOverlayFlags Overlays{};
+    KiteFoliageEditor::FoliageStrokeDelta LastDelta{};
+    std::size_t LastUndoEstimatedBytes = 0u;
+} g_EditorState{};
+
+struct FoliageStrokeUndoPayload {
+    std::uint64_t SceneId = 0ull;
+    std::uint64_t EntityId = 0ull;
+    KiteFoliageEditor::FoliageStrokeDelta Delta{};
+};
+
+void PushFoliageDeltaUndo(std::uint64_t sceneId,
+                          std::uint64_t entityId,
+                          const char* label,
+                          KiteFoliageEditor::FoliageStrokeDelta delta) {
+    g_EditorState.LastUndoEstimatedBytes = delta.EstimatedBytes();
+    g_EditorState.LastDelta = delta;
+    if (!viewportTools || !viewportTools->PushPluginUndoCommand || delta.IsEmpty() || g_EditorOwner == 0ull) {
+        return;
+    }
+    auto* payload = new FoliageStrokeUndoPayload{sceneId, entityId, std::move(delta)};
+    Kite::SDK::PluginUndoCallbacksPOD cb{};
+    cb.StructSize = sizeof(cb);
+    cb.Version = Kite::SDK::Version;
+    cb.Data = payload;
+    cb.EstimatedBytes = static_cast<std::uint32_t>(payload->Delta.EstimatedBytes());
+    cb.Undo = [](void* d) -> bool {
+        auto* p = static_cast<FoliageStrokeUndoPayload*>(d);
+        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0ull) return false;
+        auto* comp = static_cast<KiteFoliage::NativeFoliageVolume*>(
+            runtime->GetComponent(runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.foliage/FoliageVolume"));
+        if (!comp || !p->Delta.ApplyBefore(*comp)) return false;
+        kite_foliage_sync_batches(comp);
+        return true;
+    };
+    cb.Redo = [](void* d) -> bool {
+        auto* p = static_cast<FoliageStrokeUndoPayload*>(d);
+        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0ull) return false;
+        auto* comp = static_cast<KiteFoliage::NativeFoliageVolume*>(
+            runtime->GetComponent(runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.foliage/FoliageVolume"));
+        if (!comp || !p->Delta.ApplyAfter(*comp)) return false;
+        kite_foliage_sync_batches(comp);
+        return true;
+    };
+    cb.Destroy = [](void* d) {
+        delete static_cast<FoliageStrokeUndoPayload*>(d);
+    };
+    if (viewportTools->PushPluginUndoCommand(viewportTools->User, g_EditorOwner, sceneId, label, &cb) !=
+        Kite::SDK::EditorViewportToolStatus::Ok) {
+        delete payload;
+    }
+}
+
 void DrawInspector(void*, Kite::SDK::EntityRef entity, void* component) {
     auto* data = static_cast<KiteFoliage::NativeFoliageVolume*>(component);
     if (!data || !editor) return;
-    (void)entity;
     if (editor->DragFloat) {
         editor->DragFloat(editor->User, "Cell Size (m)", &data->CellSizeMeters, 1.0f);
         editor->DragFloat(editor->User, "Stream In Radius", &data->StreamInRadius, 1.0f);
         editor->DragFloat(editor->User, "Trunk Collision Radius", &data->TrunkCollisionRadiusMeters, 0.5f);
+        editor->DragFloat(editor->User, "Brush Radius (m)", &g_EditorState.Brush.RadiusMeters, 0.5f);
+        editor->DragFloat(editor->User, "Brush Density", &g_EditorState.Brush.Density, 0.05f);
+        editor->DragFloat(editor->User, "Brush Scale Mul", &g_EditorState.Brush.ScaleMultiplier, 0.05f);
+    }
+    if (editor->Button && editor->Button(editor->User, "Apply Foliage Stroke")) {
+        KiteFoliageEditor::FoliageStrokeDelta delta{};
+        if (KiteFoliageEditor::FoliageBrushes::ApplyStroke(
+                *data, g_EditorState.Brush, 0.0f, 0.0f, 0.0f, &delta) > 0u) {
+            kite_foliage_sync_batches(data);
+            PushFoliageDeltaUndo(entity.Scene, entity.Entity, "Foliage Brush Stroke", std::move(delta));
+        }
     }
     if (editor->Text) {
         char buf[256]{};
-        std::snprintf(buf, sizeof(buf), "Cells: %zu | DataPath: %s",
-                      data->Cells.size(), data->DataPath.empty() ? "<unset>" : data->DataPath.c_str());
+        std::snprintf(buf, sizeof(buf), "Cells: %zu | LastUndoBytes: %zu | DataPath: %s",
+                      data->Cells.size(),
+                      g_EditorState.LastUndoEstimatedBytes,
+                      data->DataPath.empty() ? "<unset>" : data->DataPath.c_str());
         editor->Text(editor->User, buf);
     }
 }
 
 } // namespace
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_editor_apply_brush(void* compPtr,
+                                                                 std::uint64_t sceneId,
+                                                                 std::uint64_t entityId,
+                                                                 std::uint8_t mode,
+                                                                 float wx,
+                                                                 float wy,
+                                                                 float wz,
+                                                                 float radius,
+                                                                 float density,
+                                                                 float scaleMul,
+                                                                 std::uint32_t seed,
+                                                                 const char* speciesFilter,
+                                                                 float minSpacing) noexcept {
+    auto* data = static_cast<KiteFoliage::NativeFoliageVolume*>(compPtr);
+    if (!data) return 0u;
+    KiteFoliageEditor::FoliageBrushSettings settings{};
+    settings.Mode = static_cast<KiteFoliageEditor::FoliageBrushMode>(mode);
+    settings.RadiusMeters = radius;
+    settings.Density = density;
+    settings.ScaleMultiplier = scaleMul;
+    settings.Seed = seed;
+    settings.SpeciesFilterId = speciesFilter ? speciesFilter : "";
+    settings.MinSpacingMeters = minSpacing;
+    KiteFoliageEditor::FoliageStrokeDelta delta{};
+    const std::uint32_t affected = KiteFoliageEditor::FoliageBrushes::ApplyStroke(*data, settings, wx, wy, wz, &delta);
+    if (!delta.IsEmpty()) {
+        kite_foliage_sync_batches(data);
+        PushFoliageDeltaUndo(sceneId, entityId, "Foliage Brush Stroke", std::move(delta));
+    }
+    return affected;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_editor_get_last_undo_bytes() noexcept {
+    return static_cast<std::uint32_t>(g_EditorState.LastUndoEstimatedBytes);
+}
+
+KITE_PLUGIN_EXPORT bool kite_foliage_editor_apply_last_undo(void* compPtr, bool undo) noexcept {
+    auto* data = static_cast<KiteFoliage::NativeFoliageVolume*>(compPtr);
+    if (!data || g_EditorState.LastDelta.IsEmpty()) return false;
+    const bool ok = undo ? g_EditorState.LastDelta.ApplyBefore(*data)
+                         : g_EditorState.LastDelta.ApplyAfter(*data);
+    if (ok) {
+        kite_foliage_sync_batches(data);
+    }
+    return ok;
+}
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)

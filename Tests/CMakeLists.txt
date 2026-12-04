@@ -656,6 +656,7 @@ if(KITE_BUILD_EDITOR)
 
     add_library(KiteTestFoliageEditorDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliagePluginEditor.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
     )
     target_include_directories(KiteTestFoliageEditorDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"

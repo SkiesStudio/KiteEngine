@@ -10,6 +10,7 @@ if(COMMAND kite_add_plugin_module)
     endif()
     kite_add_plugin_module(FoliageEditor editor
         Editor/src/FoliagePluginEditor.cpp
+        Editor/src/FoliageBrushes.cpp
     )
     if(TARGET FoliageEditor)
         target_include_directories(FoliageEditor PRIVATE
