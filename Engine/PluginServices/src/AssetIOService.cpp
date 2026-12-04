@@ -118,10 +118,13 @@ void InitAssetIOService(PluginServiceSession::State& state) {
         if (!virtualPath || virtualPath[0] == '\0' || !sink) return SDK::AssetIOStatus::InvalidArgument;
 
         const std::filesystem::path reqPath = PathFromUtf8(virtualPath);
-        if (!FileSystem::Exists(reqPath)) {
+        const std::filesystem::path resolved = FileSystem::IsStrictPackageMode() ? reqPath : FileSystem::ResolveAssetPath(reqPath);
+        const bool existsDirect = FileSystem::Exists(reqPath);
+        const bool existsResolved = !FileSystem::IsStrictPackageMode() && !resolved.empty() && FileSystem::Exists(resolved);
+        if (!existsDirect && !existsResolved) {
             return SDK::AssetIOStatus::NotFound;
         }
-        std::vector<std::uint8_t> bytes = FileSystem::ReadBinaryFile(reqPath);
+        std::vector<std::uint8_t> bytes = FileSystem::ReadBinaryFile(existsDirect ? reqPath : resolved);
         if (!Checked([&] {
                 return sink(sinkUser, bytes.empty() ? nullptr : bytes.data(), static_cast<std::uint64_t>(bytes.size()));
             })) {
@@ -138,12 +141,15 @@ void InitAssetIOService(PluginServiceSession::State& state) {
         if (!virtualPath || virtualPath[0] == '\0' || !sink) return SDK::AssetIOStatus::InvalidArgument;
 
         const std::filesystem::path reqPath = PathFromUtf8(virtualPath);
-        if (!FileSystem::Exists(reqPath)) {
+        const std::filesystem::path resolved = FileSystem::IsStrictPackageMode() ? reqPath : FileSystem::ResolveAssetPath(reqPath);
+        const bool existsDirect = FileSystem::Exists(reqPath);
+        const bool existsResolved = !FileSystem::IsStrictPackageMode() && !resolved.empty() && FileSystem::Exists(resolved);
+        if (!existsDirect && !existsResolved) {
             return SDK::AssetIOStatus::NotFound;
         }
         std::vector<std::uint8_t> bytes;
         std::string err;
-        if (!FileSystem::ReadFileRange(reqPath, offset, byteCount, bytes, &err)) {
+        if (!FileSystem::ReadFileRange(existsDirect ? reqPath : resolved, offset, byteCount, bytes, &err)) {
             return SDK::AssetIOStatus::IoError;
         }
         if (!Checked([&] {

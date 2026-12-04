@@ -424,3 +424,61 @@ add_test(
     COMMAND KiteWindFieldTests
 )
 set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)
+
+add_executable(KiteWorldAuthoringSDKTests
+    src/Test_WorldAuthoringSDK.cpp
+)
+target_link_libraries(KiteWorldAuthoringSDKTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWorldAuthoringSDKTests)
+    add_custom_command(TARGET KiteWorldAuthoringSDKTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldAuthoringSDKTests>"
+        VERBATIM
+    )
+endif()
+if(MSVC)
+    target_compile_options(KiteWorldAuthoringSDKTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WorldAuthoringSDKTests
+    COMMAND KiteWorldAuthoringSDKTests
+)
+set_tests_properties(WorldAuthoringSDKTests PROPERTIES LABELS "world;sdk;cpu" TIMEOUT 180)
+
+add_executable(KiteWorldAuthoringGPUParityTests
+    src/Test_WorldAuthoringGPUParity.cpp
+)
+target_link_libraries(KiteWorldAuthoringGPUParityTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteWorldAuthoringGPUParityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWorldAuthoringGPUParityTests)
+    add_custom_command(TARGET KiteWorldAuthoringGPUParityTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldAuthoringGPUParityTests>"
+        VERBATIM
+    )
+endif()
+if(MSVC)
+    target_compile_options(KiteWorldAuthoringGPUParityTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WorldAuthoringGPUParityTests
+    COMMAND KiteWorldAuthoringGPUParityTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(WorldAuthoringGPUParityTests PROPERTIES LABELS "world;gpu" TIMEOUT 240)

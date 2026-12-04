@@ -3813,7 +3813,7 @@ namespace Kite {
                     const float h = desc.Heights[i];
                     settings.mHeightSamples[i] = std::isfinite(h) ? h : JPH::HeightFieldShapeConstants::cNoCollisionValue;
                 }
-                if (!desc.MaterialIndices.empty()) {
+                if (materials.size() > 1u || !desc.MaterialIndices.empty()) {
                     settings.mMaterialIndices.resize(static_cast<size_t>(quads) * quads, 0u);
                     const size_t copyCount = std::min(desc.MaterialIndices.size(), settings.mMaterialIndices.size());
                     for (size_t i = 0; i < copyCount; ++i) {
