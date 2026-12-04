@@ -51,6 +51,7 @@ target_link_libraries(KiteScene
         Kite::MaterialGraphCompiler
         Kite::Animation
         Kite::Physics
+        Kite::Navigation
         Kite::Asset
         Kite::Audio
         Kite::VFX
