@@ -146,6 +146,17 @@ namespace Kite::Passes {
         RHI::RHITexture* SavedParticleDepth = nullptr;
         RHI::RHITexture* SavedOpaqueNormal = nullptr;
         RHI::RHITexture* SavedScreenStorage = nullptr;
+        const RHI::RHITexture* SavedStage1ReceiverNormal = nullptr;
+        const RHI::RHITexture* SavedStage1ReceiverMask = nullptr;
+        const RHI::RHITexture* SavedDecalDBufferBaseColor = nullptr;
+        const RHI::RHITexture* SavedDecalDBufferNormal = nullptr;
+        const RHI::RHITexture* SavedDecalDBufferRoughMetal = nullptr;
+        const RHI::RHITexture* SavedDecalCorrespondence = nullptr;
+        const RHI::RHITexture* SavedPrevDecalCorrespondence = nullptr;
+        RHI::RHIResourceLayout SavedDecalDBufferLayout = RHI::RHIResourceLayout::ShaderResourceStorage;
+        uint32_t SavedDecalDispatchWidth = 0u;
+        uint32_t SavedDecalDispatchHeight = 0u;
+        EffectiveViewRouteDecision SavedEffectiveViewRoute{};
         LightingFrame SavedLightingFrame{};
         ReflectionFrame SavedReflectionFrame{};
         GIFrame SavedGIFrame{};
@@ -174,6 +185,17 @@ namespace Kite::Passes {
               SavedParticleDepth(owner.m_HostRefs.ParticleSceneDepth ? *owner.m_HostRefs.ParticleSceneDepth : nullptr),
               SavedOpaqueNormal(owner.m_HostRefs.OpaqueSceneNormal ? *owner.m_HostRefs.OpaqueSceneNormal : nullptr),
               SavedScreenStorage(owner.m_HostRefs.ScreenStorageTarget ? *owner.m_HostRefs.ScreenStorageTarget : nullptr),
+              SavedStage1ReceiverNormal(owner.m_HostRefs.LastStage1ReceiverNormal ? *owner.m_HostRefs.LastStage1ReceiverNormal : nullptr),
+              SavedStage1ReceiverMask(owner.m_HostRefs.LastStage1ReceiverMask ? *owner.m_HostRefs.LastStage1ReceiverMask : nullptr),
+              SavedDecalDBufferBaseColor(owner.m_HostRefs.LastDecalDBufferBaseColor ? *owner.m_HostRefs.LastDecalDBufferBaseColor : nullptr),
+              SavedDecalDBufferNormal(owner.m_HostRefs.LastDecalDBufferNormal ? *owner.m_HostRefs.LastDecalDBufferNormal : nullptr),
+              SavedDecalDBufferRoughMetal(owner.m_HostRefs.LastDecalDBufferRoughMetal ? *owner.m_HostRefs.LastDecalDBufferRoughMetal : nullptr),
+              SavedDecalCorrespondence(owner.m_HostRefs.LastDecalCorrespondence ? *owner.m_HostRefs.LastDecalCorrespondence : nullptr),
+              SavedPrevDecalCorrespondence(owner.m_HostRefs.LastPrevDecalCorrespondence ? *owner.m_HostRefs.LastPrevDecalCorrespondence : nullptr),
+              SavedDecalDBufferLayout(owner.m_HostRefs.LastDecalDBufferLayout ? *owner.m_HostRefs.LastDecalDBufferLayout : RHI::RHIResourceLayout::ShaderResourceStorage),
+              SavedDecalDispatchWidth(owner.m_HostRefs.LastDecalDispatchWidth ? *owner.m_HostRefs.LastDecalDispatchWidth : 0u),
+              SavedDecalDispatchHeight(owner.m_HostRefs.LastDecalDispatchHeight ? *owner.m_HostRefs.LastDecalDispatchHeight : 0u),
+              SavedEffectiveViewRoute(owner.m_HostRefs.LastEffectiveViewRoute ? *owner.m_HostRefs.LastEffectiveViewRoute : EffectiveViewRouteDecision{}),
               SavedLightingFrame(owner.m_HostRefs.LastLightingFrame ? *owner.m_HostRefs.LastLightingFrame : LightingFrame{}),
               SavedReflectionFrame(owner.m_HostRefs.LastReflectionFrame ? *owner.m_HostRefs.LastReflectionFrame : ReflectionFrame{}),
               SavedGIFrame(owner.m_HostRefs.LastGIFrame ? *owner.m_HostRefs.LastGIFrame : GIFrame{}),
@@ -204,6 +226,17 @@ namespace Kite::Passes {
             if (Owner.m_HostRefs.ParticleSceneDepth) *Owner.m_HostRefs.ParticleSceneDepth = SavedParticleDepth;
             if (Owner.m_HostRefs.OpaqueSceneNormal) *Owner.m_HostRefs.OpaqueSceneNormal = SavedOpaqueNormal;
             if (Owner.m_HostRefs.ScreenStorageTarget) *Owner.m_HostRefs.ScreenStorageTarget = SavedScreenStorage;
+            if (Owner.m_HostRefs.LastStage1ReceiverNormal) *Owner.m_HostRefs.LastStage1ReceiverNormal = SavedStage1ReceiverNormal;
+            if (Owner.m_HostRefs.LastStage1ReceiverMask) *Owner.m_HostRefs.LastStage1ReceiverMask = SavedStage1ReceiverMask;
+            if (Owner.m_HostRefs.LastDecalDBufferBaseColor) *Owner.m_HostRefs.LastDecalDBufferBaseColor = SavedDecalDBufferBaseColor;
+            if (Owner.m_HostRefs.LastDecalDBufferNormal) *Owner.m_HostRefs.LastDecalDBufferNormal = SavedDecalDBufferNormal;
+            if (Owner.m_HostRefs.LastDecalDBufferRoughMetal) *Owner.m_HostRefs.LastDecalDBufferRoughMetal = SavedDecalDBufferRoughMetal;
+            if (Owner.m_HostRefs.LastDecalCorrespondence) *Owner.m_HostRefs.LastDecalCorrespondence = SavedDecalCorrespondence;
+            if (Owner.m_HostRefs.LastPrevDecalCorrespondence) *Owner.m_HostRefs.LastPrevDecalCorrespondence = SavedPrevDecalCorrespondence;
+            if (Owner.m_HostRefs.LastDecalDBufferLayout) *Owner.m_HostRefs.LastDecalDBufferLayout = SavedDecalDBufferLayout;
+            if (Owner.m_HostRefs.LastDecalDispatchWidth) *Owner.m_HostRefs.LastDecalDispatchWidth = SavedDecalDispatchWidth;
+            if (Owner.m_HostRefs.LastDecalDispatchHeight) *Owner.m_HostRefs.LastDecalDispatchHeight = SavedDecalDispatchHeight;
+            if (Owner.m_HostRefs.LastEffectiveViewRoute) *Owner.m_HostRefs.LastEffectiveViewRoute = SavedEffectiveViewRoute;
             if (Owner.m_HostRefs.LastLightingFrame) *Owner.m_HostRefs.LastLightingFrame = SavedLightingFrame;
             if (Owner.m_HostRefs.LastReflectionFrame) *Owner.m_HostRefs.LastReflectionFrame = SavedReflectionFrame;
             if (Owner.m_HostRefs.LastGIFrame) *Owner.m_HostRefs.LastGIFrame = SavedGIFrame;

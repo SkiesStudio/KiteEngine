@@ -2721,31 +2721,35 @@ float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
                 ok &= Check(!M23GraphContract::ValidateHybridPassOrder(badM23, route, contractErr),
                             "Sub-test 14 must reject VisibilityDepthExport placed after ForwardFallbackAndSkeletalCoverage");
 
-                using M24Pass = M23GraphContract::M24PassKind;
-                const std::vector<M24Pass> validM24 = {
-                    M24Pass::VisibilityDepthExport,
-                    M24Pass::PreOpaqueReceiverPrep,
-                    M24Pass::GTAO,
-                    M24Pass::DecalTileCull,
-                    M24Pass::DecalProject,
-                    M24Pass::ForwardOpaque,
-                    M24Pass::VisibilityResolve
+                using M28Pass = M23GraphContract::M28PassKind;
+                const std::vector<M28Pass> validM28 = {
+                    M28Pass::VisibilityDepthExport,
+                    M28Pass::Stage1VisExtract,
+                    M28Pass::PreOpaqueReceiverPrep,
+                    M28Pass::GTAO,
+                    M28Pass::DecalTileCull,
+                    M28Pass::DecalProject,
+                    M28Pass::ForwardOpaque,
+                    M28Pass::VisMaterialEvaluate,
+                    M28Pass::VisDeferredLighting
                 };
-                ok &= Check(M23GraphContract::ValidateM24PassOrder(validM24, route, contractErr),
-                            "Sub-test 14 valid M24 order rejected: " + contractErr);
+                ok &= Check(M23GraphContract::ValidateM28PassOrder(validM28, route, contractErr),
+                            "Sub-test 14 valid M28 order rejected: " + contractErr);
 
-                for (size_t insertPos = 1u; insertPos <= 4u; ++insertPos) {
-                    std::vector<M24Pass> badM24 = {
-                        M24Pass::PreOpaqueReceiverPrep,
-                        M24Pass::GTAO,
-                        M24Pass::DecalTileCull,
-                        M24Pass::DecalProject,
-                        M24Pass::ForwardOpaque,
-                        M24Pass::VisibilityResolve
+                for (size_t insertPos = 1u; insertPos <= 5u; ++insertPos) {
+                    std::vector<M28Pass> badM28 = {
+                        M28Pass::Stage1VisExtract,
+                        M28Pass::PreOpaqueReceiverPrep,
+                        M28Pass::GTAO,
+                        M28Pass::DecalTileCull,
+                        M28Pass::DecalProject,
+                        M28Pass::ForwardOpaque,
+                        M28Pass::VisMaterialEvaluate,
+                        M28Pass::VisDeferredLighting
                     };
-                    badM24.insert(badM24.begin() + static_cast<ptrdiff_t>(insertPos), M24Pass::VisibilityDepthExport);
-                    ok &= Check(!M23GraphContract::ValidateM24PassOrder(badM24, route, contractErr),
-                                "Sub-test 14 must reject M24 VisibilityDepthExport placed after PreOpaqueReceiverPrep/GTAO/Decals");
+                    badM28.insert(badM28.begin() + static_cast<ptrdiff_t>(insertPos), M28Pass::VisibilityDepthExport);
+                    ok &= Check(!M23GraphContract::ValidateM28PassOrder(badM28, route, contractErr),
+                                "Sub-test 14 must reject M28 VisibilityDepthExport placed after Stage1/PreOpaque/GTAO/Decals");
                 }
             }
 

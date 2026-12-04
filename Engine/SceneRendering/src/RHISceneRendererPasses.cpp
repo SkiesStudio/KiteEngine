@@ -522,7 +522,13 @@ namespace Kite {
             for (uint32_t level = 0; level < 6u; ++level) bloomTargets[level] = viewTargets->GetBloom(level);
         }
 
-        const uint64_t decalViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        const uint64_t viewKey = (!captureLinearHdr && m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u)
+            ? ((static_cast<uint64_t>(view.Kind) << 56u) ^ m_ActiveViewOverrides->ViewInstanceKey)
+            : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        if (!captureLinearHdr) {
+            m_LastViewKey = viewKey;
+        }
+        const DecalViewHistoryKey decalViewKey{ viewKey, width, height };
         const uint64_t curEpoch = m_Device->GetEpoch();
         ViewDecalCorrespondenceHistory* decalHist = nullptr;
         if (auto it = m_DecalViewHistories.find(decalViewKey); it != m_DecalViewHistories.end()) {
@@ -654,27 +660,27 @@ namespace Kite {
                 auto normDesc = RHITextureDesc::RenderTarget2D(width, height, RHITextureFormat::RGBA16_FLOAT, "Transient_Stage1GeomNormal");
                 normDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
                                  RHITextureUsage::Storage | RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resStage1GeomNormal = addTransientTex("Stage1GeomNormal", std::move(normDesc), false);
+                resStage1GeomNormal = addTransientTex("Stage1GeomNormal", std::move(normDesc), true);
 
                 auto maskDesc = RHITextureDesc::RenderTarget2D(width, height, RHITextureFormat::R32_UINT, "Transient_Stage1LayerMask");
                 maskDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
                                  RHITextureUsage::Storage | RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resStage1LayerMask = addTransientTex("Stage1LayerMask", std::move(maskDesc), false);
+                resStage1LayerMask = addTransientTex("Stage1LayerMask", std::move(maskDesc), true);
 
                 auto dbBaseDesc = RHITextureDesc::StorageTexture2D(width, height, kDBufferBaseColorFormat, "Transient_DBufferBaseColor");
                 dbBaseDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
                                    RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resDBufferBaseColor = addTransientTex("DBufferBaseColor", std::move(dbBaseDesc), false);
+                resDBufferBaseColor = addTransientTex("DBufferBaseColor", std::move(dbBaseDesc), true);
 
                 auto dbNormDesc = RHITextureDesc::StorageTexture2D(width, height, kDBufferNormalFormat, "Transient_DBufferNormal");
                 dbNormDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
                                    RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resDBufferNormal = addTransientTex("DBufferNormal", std::move(dbNormDesc), false);
+                resDBufferNormal = addTransientTex("DBufferNormal", std::move(dbNormDesc), true);
 
                 auto dbRoughDesc = RHITextureDesc::StorageTexture2D(width, height, kDBufferRoughMetalWeightFormat, "Transient_DBufferRoughMetal");
                 dbRoughDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
                                     RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resDBufferRoughMetal = addTransientTex("DBufferRoughMetal", std::move(dbRoughDesc), false);
+                resDBufferRoughMetal = addTransientTex("DBufferRoughMetal", std::move(dbRoughDesc), true);
             }
 
             if (needsTransientOpaqueColor) {
@@ -868,6 +874,15 @@ namespace Kite {
                     lightUses.push_back({ resVisGBuffers[gi], TUsage::ShaderResource, TAccess::Read });
                 }
                 addSeqPass("VisDeferredLighting", std::move(lightUses));
+            }
+            if (usePostOpaqueSurfaceNormal && useDecals &&
+                resDBufferBaseColor != kInvalidTRes && resDBufferNormal != kInvalidTRes &&
+                resDBufferRoughMetal != kInvalidTRes) {
+                addSeqPass("SurfaceNormalPostVis", {
+                    { resDBufferBaseColor, TUsage::ShaderResource, TAccess::Read },
+                    { resDBufferNormal, TUsage::ShaderResource, TAccess::Read },
+                    { resDBufferRoughMetal, TUsage::ShaderResource, TAccess::Read }
+                });
             }
 
             bool depthPopulatedAfterOpaque = false;
@@ -1939,7 +1954,7 @@ namespace Kite {
                     ? ReflectionProbeStorageMode::Octahedral
                     : ReflectionProbeStorageMode::Cubemap)));
 
-        const uint64_t visViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        const uint64_t visViewKey = viewKey;
         if (m_VisibilityBufferScenePass && (!useVisibilityBuffer || view.CameraCut)) {
             m_VisibilityBufferScenePass->ResetViewHistory(visViewKey);
         }
@@ -2539,24 +2554,36 @@ namespace Kite {
                 return false;
             }
         }
-        if (useDecals) {
-            using P4 = M23GraphContract::M24PassKind;
-            std::vector<P4> m24Order;
-            if (visBinding.EnableSWRasterAndDepthExport) {
-                m24Order.push_back(P4::VisibilityDepthExport);
+        if (useDecals || useVisibilityBuffer) {
+            using P8 = M23GraphContract::M28PassKind;
+            std::vector<P8> m28Order;
+            if (useVisibilityBuffer && visBinding.EnableSWRasterAndDepthExport) {
+                m28Order.push_back(P8::VisibilityDepthExport);
             }
-            m24Order.push_back(P4::PreOpaqueReceiverPrep);
-            if (useGTAO) m24Order.push_back(P4::GTAO);
-            m24Order.push_back(P4::DecalTileCull);
-            m24Order.push_back(P4::DecalProject);
-            m24Order.push_back(P4::ForwardOpaque);
-            if (useVisibilityBuffer) m24Order.push_back(P4::VisibilityResolve);
-            if (useVelocity) m24Order.push_back(P4::MotionVectors);
-            if (allowCaptureTransparent) m24Order.push_back(P4::TransparentAndRefraction);
-            if (useToneMap || useBloom || useFXAA || useTAA) m24Order.push_back(P4::PostProcess);
-            std::string m24Err;
-            if (!M23GraphContract::ValidateM24PassOrder(m24Order, m_LastEffectiveViewRoute, m24Err)) {
-                KITE_CORE_ERROR("M24 pass order contract failed: {0}", m24Err);
+            if (useDecals) {
+                if (useVisibilityBuffer) {
+                    m28Order.push_back(P8::Stage1VisExtract);
+                }
+                m28Order.push_back(P8::PreOpaqueReceiverPrep);
+                if (useGTAO) m28Order.push_back(P8::GTAO);
+                m28Order.push_back(P8::DecalTileCull);
+                m28Order.push_back(P8::DecalProject);
+            }
+            m28Order.push_back(P8::ForwardOpaque);
+            if (useVisibilityBuffer) {
+                if (m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
+                    m28Order.push_back(P8::VisMaterialEvaluate);
+                    m28Order.push_back(P8::VisDeferredLighting);
+                } else {
+                    m28Order.push_back(P8::VisibilityResolve);
+                }
+            }
+            if (useVelocity) m28Order.push_back(P8::MotionVectors);
+            if (allowCaptureTransparent) m28Order.push_back(P8::TransparentAndRefraction);
+            if (useToneMap || useBloom || useFXAA || useTAA) m28Order.push_back(P8::PostProcess);
+            std::string m28Err;
+            if (!M23GraphContract::ValidateM28PassOrder(m28Order, m_LastEffectiveViewRoute, m28Err)) {
+                KITE_CORE_ERROR("M28 pass order contract failed: {0}", m28Err);
                 return false;
             }
         }

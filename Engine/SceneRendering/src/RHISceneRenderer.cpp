@@ -68,6 +68,17 @@ namespace Kite {
             RHITexture*& particleSceneDepth,
             RHITexture*& opaqueSceneNormal,
             RHITexture*& screenStorageTarget,
+            const RHITexture*& lastStage1ReceiverNormal,
+            const RHITexture*& lastStage1ReceiverMask,
+            const RHITexture*& lastDecalDBufferBaseColor,
+            const RHITexture*& lastDecalDBufferNormal,
+            const RHITexture*& lastDecalDBufferRoughMetal,
+            const RHITexture*& lastDecalCorrespondence,
+            const RHITexture*& lastPrevDecalCorrespondence,
+            RHIResourceLayout& lastDecalDBufferLayout,
+            uint32_t& lastDecalDispatchWidth,
+            uint32_t& lastDecalDispatchHeight,
+            EffectiveViewRouteDecision& lastEffectiveViewRoute,
             LightingFrame& lastLightingFrame,
             ReflectionFrame& lastReflectionFrame,
             GIFrame& lastGIFrame,
@@ -92,6 +103,17 @@ namespace Kite {
             refs.ParticleSceneDepth = &particleSceneDepth;
             refs.OpaqueSceneNormal = &opaqueSceneNormal;
             refs.ScreenStorageTarget = &screenStorageTarget;
+            refs.LastStage1ReceiverNormal = &lastStage1ReceiverNormal;
+            refs.LastStage1ReceiverMask = &lastStage1ReceiverMask;
+            refs.LastDecalDBufferBaseColor = &lastDecalDBufferBaseColor;
+            refs.LastDecalDBufferNormal = &lastDecalDBufferNormal;
+            refs.LastDecalDBufferRoughMetal = &lastDecalDBufferRoughMetal;
+            refs.LastDecalCorrespondence = &lastDecalCorrespondence;
+            refs.LastPrevDecalCorrespondence = &lastPrevDecalCorrespondence;
+            refs.LastDecalDBufferLayout = &lastDecalDBufferLayout;
+            refs.LastDecalDispatchWidth = &lastDecalDispatchWidth;
+            refs.LastDecalDispatchHeight = &lastDecalDispatchHeight;
+            refs.LastEffectiveViewRoute = &lastEffectiveViewRoute;
             refs.LastLightingFrame = &lastLightingFrame;
             refs.LastReflectionFrame = &lastReflectionFrame;
             refs.LastGIFrame = &lastGIFrame;
@@ -143,6 +165,12 @@ namespace Kite {
                 m_IntermediateHDRTarget, m_IntermediateFXAATarget,
                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_ParticleSceneDepth,
                 m_OpaqueSceneNormal, m_ScreenStorageTarget,
+                m_LastStage1ReceiverNormal, m_LastStage1ReceiverMask,
+                m_LastDecalDBufferBaseColor, m_LastDecalDBufferNormal,
+                m_LastDecalDBufferRoughMetal, m_LastDecalCorrespondence,
+                m_LastPrevDecalCorrespondence, m_LastDecalDBufferLayout,
+                m_LastDecalDispatchWidth, m_LastDecalDispatchHeight,
+                m_LastEffectiveViewRoute,
                 m_LastLightingFrame, m_LastReflectionFrame, m_LastGIFrame,
                 m_LastDrawCallCount, m_LastRenderedEntityCount, m_LastStreamedTransformBytes,
                 m_LastRenderSucceeded, m_LastCompletion, m_LastProductViewCompletion, m_Initialized));
@@ -256,6 +284,12 @@ namespace Kite {
                 m_IntermediateHDRTarget, m_IntermediateFXAATarget,
                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_ParticleSceneDepth,
                 m_OpaqueSceneNormal, m_ScreenStorageTarget,
+                m_LastStage1ReceiverNormal, m_LastStage1ReceiverMask,
+                m_LastDecalDBufferBaseColor, m_LastDecalDBufferNormal,
+                m_LastDecalDBufferRoughMetal, m_LastDecalCorrespondence,
+                m_LastPrevDecalCorrespondence, m_LastDecalDBufferLayout,
+                m_LastDecalDispatchWidth, m_LastDecalDispatchHeight,
+                m_LastEffectiveViewRoute,
                 m_LastLightingFrame, m_LastReflectionFrame, m_LastGIFrame,
                 m_LastDrawCallCount, m_LastRenderedEntityCount, m_LastStreamedTransformBytes,
                 m_LastRenderSucceeded, m_LastCompletion, m_LastProductViewCompletion, m_Initialized));
@@ -506,8 +540,35 @@ namespace Kite {
         m_LastRenderedEntityCount = 0;
         m_LastStreamedTransformBytes = 0;
         m_LastDrawBatchStats = {};
+        m_LastViewKey = 0ull;
         m_Device = nullptr;
         m_Initialized = false;
+    }
+
+    void RHISceneRenderer::RetireView(uint64_t viewKey) {
+        std::erase_if(m_DecalViewHistories, [viewKey](const auto& kv) {
+            return kv.first.ViewKey == viewKey;
+        });
+        if (m_VisibilityBufferScenePass) {
+            m_VisibilityBufferScenePass->RetireView(viewKey);
+        }
+        if (auto it = m_KeyedViewContexts.find(viewKey); it != m_KeyedViewContexts.end()) {
+            if (it->second) {
+                const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->second.get()));
+                std::erase_if(m_DecalViewHistories, [ctxPtrKey](const auto& kv) {
+                    return kv.first.ViewKey == ctxPtrKey;
+                });
+                if (m_VisibilityBufferScenePass) {
+                    m_VisibilityBufferScenePass->RetireView(ctxPtrKey);
+                }
+                it->second->Shutdown();
+            }
+            m_KeyedViewContexts.erase(it);
+        }
+    }
+
+    size_t RHISceneRenderer::GetDecalViewHistoryCountForTest() const {
+        return m_DecalViewHistories.size();
     }
 
     bool RHISceneRenderer::ReloadShaders(const std::vector<std::string>& modifiedShaders) {
@@ -1738,7 +1799,22 @@ namespace Kite {
             if (useKeyedViewSlot) {
                 if (m_KeyedViewContexts.size() >= 32u && m_KeyedViewContexts.find(keyedSlotId) == m_KeyedViewContexts.end()) {
                     for (auto& [k, ctx] : m_KeyedViewContexts) {
-                        if (ctx) ctx->Shutdown();
+                        std::erase_if(m_DecalViewHistories, [k](const auto& kv) {
+                            return kv.first.ViewKey == k;
+                        });
+                        if (m_VisibilityBufferScenePass) {
+                            m_VisibilityBufferScenePass->RetireView(k);
+                        }
+                        if (ctx) {
+                            const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ctx.get()));
+                            std::erase_if(m_DecalViewHistories, [ctxPtrKey](const auto& kv) {
+                                return kv.first.ViewKey == ctxPtrKey;
+                            });
+                            if (m_VisibilityBufferScenePass) {
+                                m_VisibilityBufferScenePass->RetireView(ctxPtrKey);
+                            }
+                            ctx->Shutdown();
+                        }
                     }
                     m_KeyedViewContexts.clear();
                     m_KeyedImplicitViews.clear();

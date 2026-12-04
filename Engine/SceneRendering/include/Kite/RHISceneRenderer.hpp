@@ -416,6 +416,9 @@ namespace Kite {
                                               uint32_t* outTileCountX = nullptr,
                                               uint32_t* outTileCountY = nullptr) const;
         void SetSimulateBindlessTierZeroForTest(bool enabled) { m_SimulateBindlessTierZeroForTest = enabled; }
+        KITE_API void RetireView(uint64_t viewKey);
+        KITE_API size_t GetDecalViewHistoryCountForTest() const;
+        KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
         const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
@@ -608,6 +611,22 @@ namespace Kite {
         const RHI::RHITexture* m_LastDecalCorrespondence = nullptr;
         const RHI::RHITexture* m_LastPrevDecalCorrespondence = nullptr;
         RHI::RHIResourceLayout m_LastDecalDBufferLayout = RHI::RHIResourceLayout::ShaderResourceStorage;
+        struct DecalViewHistoryKey {
+            uint64_t ViewKey = 0ull;
+            uint32_t Width = 0u;
+            uint32_t Height = 0u;
+
+            bool operator==(const DecalViewHistoryKey&) const = default;
+        };
+        struct DecalViewHistoryKeyHash {
+            size_t operator()(const DecalViewHistoryKey& k) const {
+                uint64_t h = k.ViewKey ^ (static_cast<uint64_t>(k.Width) << 32u) ^ static_cast<uint64_t>(k.Height);
+                h ^= (h >> 33u);
+                h *= 0xff51afd7ed558ccduLL;
+                h ^= (h >> 33u);
+                return static_cast<size_t>(h);
+            }
+        };
         struct ViewDecalCorrespondenceHistory {
             std::array<RHI::RHITexture, 2> Hashes;
             uint32_t Width = 0u;
@@ -617,7 +636,8 @@ namespace Kite {
             bool HasPrevValid = false;
             bool PrevHadActiveDecals = false;
         };
-        std::unordered_map<uint64_t, ViewDecalCorrespondenceHistory> m_DecalViewHistories;
+        std::unordered_map<DecalViewHistoryKey, ViewDecalCorrespondenceHistory, DecalViewHistoryKeyHash> m_DecalViewHistories;
+        uint64_t m_LastViewKey = 0ull;
         uint32_t m_LastDecalDispatchWidth = 0u;
         uint32_t m_LastDecalDispatchHeight = 0u;
         const RHI::RHITexture* m_LastOpaqueSceneNormal = nullptr;

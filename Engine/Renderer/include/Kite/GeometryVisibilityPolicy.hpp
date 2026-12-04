@@ -282,20 +282,24 @@ namespace Kite {
                                               const EffectiveViewRouteDecision& route,
                                               std::string& outError);
 
-        enum class M24PassKind : uint8_t {
+        enum class M28PassKind : uint8_t {
             VisibilityDepthExport = 0,
+            Stage1VisExtract,
             PreOpaqueReceiverPrep,
             GTAO,
             DecalTileCull,
             DecalProject,
-            VisibilityResolve,
             ForwardOpaque,
+            VisMaterialEvaluate,
+            VisDeferredLighting,
+            VisibilityResolve,
             MotionVectors,
+            MotionVectorsVisComposite,
             TransparentAndRefraction,
             PostProcess
         };
 
-        KITE_API bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
+        KITE_API bool ValidateM28PassOrder(const std::vector<M28PassKind>& order,
                                            const EffectiveViewRouteDecision& route,
                                            std::string& outError);
     }

@@ -543,6 +543,12 @@ namespace Kite {
     void RenderService::SetViewportSize(uint32_t, uint32_t) {
     }
 
+    void RenderService::RetireView(uint64_t viewKey) {
+        if (m_RHIRenderer) {
+            m_RHIRenderer->RetireView(viewKey);
+        }
+    }
+
     uint32_t RenderService::GetPhysicsDebugLineCount() const {
         return m_RHIRenderer ? m_RHIRenderer->GetPhysicsDebugLineCount() : 0u;
     }

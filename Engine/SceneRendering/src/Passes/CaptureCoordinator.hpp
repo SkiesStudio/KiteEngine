@@ -46,6 +46,17 @@ namespace Kite::Passes {
         RHI::RHITexture** ParticleSceneDepth = nullptr;
         RHI::RHITexture** OpaqueSceneNormal = nullptr;
         RHI::RHITexture** ScreenStorageTarget = nullptr;
+        const RHI::RHITexture** LastStage1ReceiverNormal = nullptr;
+        const RHI::RHITexture** LastStage1ReceiverMask = nullptr;
+        const RHI::RHITexture** LastDecalDBufferBaseColor = nullptr;
+        const RHI::RHITexture** LastDecalDBufferNormal = nullptr;
+        const RHI::RHITexture** LastDecalDBufferRoughMetal = nullptr;
+        const RHI::RHITexture** LastDecalCorrespondence = nullptr;
+        const RHI::RHITexture** LastPrevDecalCorrespondence = nullptr;
+        RHI::RHIResourceLayout* LastDecalDBufferLayout = nullptr;
+        uint32_t* LastDecalDispatchWidth = nullptr;
+        uint32_t* LastDecalDispatchHeight = nullptr;
+        EffectiveViewRouteDecision* LastEffectiveViewRoute = nullptr;
         LightingFrame* LastLightingFrame = nullptr;
         ReflectionFrame* LastReflectionFrame = nullptr;
         GIFrame* LastGIFrame = nullptr;

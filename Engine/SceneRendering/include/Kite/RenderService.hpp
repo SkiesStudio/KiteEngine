@@ -101,6 +101,7 @@ namespace Kite {
         // Product-facing viewport and interaction seams. Applications do not
         // reach through to a concrete backend renderer for these operations.
         KITE_API void SetViewportSize(uint32_t width, uint32_t height);
+        KITE_API void RetireView(uint64_t viewKey);
         KITE_API uint32_t GetPhysicsDebugLineCount() const;
         KITE_API bool CanPickEntity() const;
         KITE_API uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,

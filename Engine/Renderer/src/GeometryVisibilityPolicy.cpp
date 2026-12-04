@@ -837,26 +837,30 @@ namespace Kite {
             return true;
         }
 
-        bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
+        bool ValidateM28PassOrder(const std::vector<M28PassKind>& order,
                                   const EffectiveViewRouteDecision& route,
                                   std::string& outError) {
             outError.clear();
-            auto indexOf = [&](M24PassKind kind) -> int {
+            auto indexOf = [&](M28PassKind kind) -> int {
                 for (size_t i = 0; i < order.size(); ++i) {
                     if (order[i] == kind) return static_cast<int>(i);
                 }
                 return -1;
             };
-            const int depthExportIdx = indexOf(M24PassKind::VisibilityDepthExport);
-            const int preIdx = indexOf(M24PassKind::PreOpaqueReceiverPrep);
-            const int gtaoIdx = indexOf(M24PassKind::GTAO);
-            const int tileCullIdx = indexOf(M24PassKind::DecalTileCull);
-            const int decalProjIdx = indexOf(M24PassKind::DecalProject);
-            const int resolveIdx = indexOf(M24PassKind::VisibilityResolve);
-            const int fwdIdx = indexOf(M24PassKind::ForwardOpaque);
-            const int velIdx = indexOf(M24PassKind::MotionVectors);
-            const int transIdx = indexOf(M24PassKind::TransparentAndRefraction);
-            const int postIdx = indexOf(M24PassKind::PostProcess);
+            const int depthExportIdx = indexOf(M28PassKind::VisibilityDepthExport);
+            const int stage1VisIdx = indexOf(M28PassKind::Stage1VisExtract);
+            const int preIdx = indexOf(M28PassKind::PreOpaqueReceiverPrep);
+            const int gtaoIdx = indexOf(M28PassKind::GTAO);
+            const int tileCullIdx = indexOf(M28PassKind::DecalTileCull);
+            const int decalProjIdx = indexOf(M28PassKind::DecalProject);
+            const int fwdIdx = indexOf(M28PassKind::ForwardOpaque);
+            const int visMatIdx = indexOf(M28PassKind::VisMaterialEvaluate);
+            const int visLightIdx = indexOf(M28PassKind::VisDeferredLighting);
+            const int resolveIdx = indexOf(M28PassKind::VisibilityResolve);
+            const int velIdx = indexOf(M28PassKind::MotionVectors);
+            const int mvCompIdx = indexOf(M28PassKind::MotionVectorsVisComposite);
+            const int transIdx = indexOf(M28PassKind::TransparentAndRefraction);
+            const int postIdx = indexOf(M28PassKind::PostProcess);
 
             auto requireBefore = [&](int first, int second, const char* msg) -> bool {
                 if (first >= 0 && second >= 0 && first >= second) {
@@ -871,40 +875,59 @@ namespace Kite {
                     outError = "NativeDBuffer decal route requires PreOpaqueReceiverPrep, DecalTileCull, and DecalProject";
                     return false;
                 }
-            } else if (tileCullIdx >= 0 || decalProjIdx >= 0) {
-                outError = "DecalTileCull and DecalProject must be bypassed when DecalRoute != NativeDBuffer";
+                if (route.VisibilityBufferActive && stage1VisIdx < 0) {
+                    outError = "NativeDBuffer visibility route requires Stage1VisExtract";
+                    return false;
+                }
+            } else if (stage1VisIdx >= 0 || tileCullIdx >= 0 || decalProjIdx >= 0) {
+                outError = "Stage1VisExtract, DecalTileCull, and DecalProject must be bypassed when DecalRoute != NativeDBuffer";
                 return false;
             }
 
-            if (resolveIdx >= 0 || fwdIdx >= 0 || gtaoIdx >= 0 || tileCullIdx >= 0 || decalProjIdx >= 0) {
-                if (preIdx < 0 && route.VisibilityBufferActive) {
-                    outError = "Visibility route requires PreOpaqueReceiverPrep before resolve or screen-space passes";
+            if (visMatIdx >= 0 || visLightIdx >= 0 || resolveIdx >= 0 || fwdIdx >= 0 ||
+                gtaoIdx >= 0 || tileCullIdx >= 0 || decalProjIdx >= 0) {
+                if (preIdx < 0 && route.VisibilityBufferActive && route.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
+                    outError = "Visibility decal route requires PreOpaqueReceiverPrep before resolve or screen-space passes";
                     return false;
                 }
             }
 
-            if (!requireBefore(depthExportIdx, preIdx, "VisibilityDepthExport must precede PreOpaqueReceiverPrep (post-M28 ordering)") ||
+            if (!requireBefore(depthExportIdx, stage1VisIdx, "VisibilityDepthExport must precede Stage1VisExtract") ||
+                !requireBefore(depthExportIdx, preIdx, "VisibilityDepthExport must precede PreOpaqueReceiverPrep (post-M28 ordering)") ||
                 !requireBefore(depthExportIdx, gtaoIdx, "VisibilityDepthExport must precede GTAO") ||
                 !requireBefore(depthExportIdx, tileCullIdx, "VisibilityDepthExport must precede DecalTileCull") ||
                 !requireBefore(depthExportIdx, decalProjIdx, "VisibilityDepthExport must precede DecalProject") ||
                 !requireBefore(depthExportIdx, fwdIdx, "VisibilityDepthExport must precede ForwardOpaque") ||
+                !requireBefore(depthExportIdx, visMatIdx, "VisibilityDepthExport must precede VisMaterialEvaluate") ||
                 !requireBefore(depthExportIdx, resolveIdx, "VisibilityDepthExport must precede VisibilityResolve") ||
+                !requireBefore(stage1VisIdx, gtaoIdx, "Stage1VisExtract must precede GTAO") ||
+                !requireBefore(stage1VisIdx, tileCullIdx, "Stage1VisExtract must precede DecalTileCull") ||
+                !requireBefore(stage1VisIdx, decalProjIdx, "Stage1VisExtract must precede DecalProject") ||
                 !requireBefore(preIdx, gtaoIdx, "PreOpaqueReceiverPrep must precede GTAO") ||
                 !requireBefore(preIdx, tileCullIdx, "PreOpaqueReceiverPrep must precede DecalTileCull") ||
                 !requireBefore(preIdx, decalProjIdx, "PreOpaqueReceiverPrep must precede DecalProject") ||
+                !requireBefore(preIdx, visMatIdx, "PreOpaqueReceiverPrep must precede VisMaterialEvaluate") ||
                 !requireBefore(preIdx, resolveIdx, "PreOpaqueReceiverPrep must precede VisibilityResolve") ||
                 !requireBefore(preIdx, fwdIdx, "PreOpaqueReceiverPrep must precede ForwardOpaque") ||
+                !requireBefore(gtaoIdx, visMatIdx, "GTAO must precede VisMaterialEvaluate") ||
                 !requireBefore(gtaoIdx, resolveIdx, "GTAO must precede VisibilityResolve") ||
                 !requireBefore(gtaoIdx, fwdIdx, "GTAO must precede ForwardOpaque") ||
                 !requireBefore(tileCullIdx, decalProjIdx, "DecalTileCull must precede DecalProject") ||
-                !requireBefore(decalProjIdx, resolveIdx, "DecalProject must precede VisibilityResolve") ||
                 !requireBefore(decalProjIdx, fwdIdx, "DecalProject must precede ForwardOpaque") ||
+                !requireBefore(decalProjIdx, visMatIdx, "DecalProject must precede VisMaterialEvaluate") ||
+                !requireBefore(decalProjIdx, resolveIdx, "DecalProject must precede VisibilityResolve") ||
                 !requireBefore(decalProjIdx, velIdx, "DecalProject must precede MotionVectors") ||
+                !requireBefore(visMatIdx, visLightIdx, "VisMaterialEvaluate must precede VisDeferredLighting") ||
+                !requireBefore(visLightIdx, velIdx, "VisDeferredLighting must precede MotionVectors") ||
+                !requireBefore(visLightIdx, mvCompIdx, "VisDeferredLighting must precede MotionVectorsVisComposite") ||
+                !requireBefore(visLightIdx, transIdx, "VisDeferredLighting must precede TransparentAndRefraction") ||
                 !requireBefore(resolveIdx, velIdx, "VisibilityResolve must precede MotionVectors") ||
                 !requireBefore(fwdIdx, velIdx, "ForwardOpaque must precede MotionVectors") ||
+                !requireBefore(velIdx, mvCompIdx, "MotionVectors must precede MotionVectorsVisComposite") ||
                 !requireBefore(resolveIdx, transIdx, "VisibilityResolve must precede TransparentAndRefraction") ||
                 !requireBefore(fwdIdx, transIdx, "ForwardOpaque must precede TransparentAndRefraction") ||
                 !requireBefore(velIdx, postIdx, "MotionVectors must precede PostProcess") ||
+                !requireBefore(mvCompIdx, postIdx, "MotionVectorsVisComposite must precede PostProcess") ||
                 !requireBefore(transIdx, postIdx, "TransparentAndRefraction must precede PostProcess")) {
                 return false;
             }

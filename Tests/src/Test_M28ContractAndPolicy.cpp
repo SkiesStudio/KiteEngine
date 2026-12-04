@@ -16,6 +16,7 @@
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/PropertyReflection.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneExtraction.hpp>
@@ -345,6 +346,176 @@ namespace {
         return ok;
     }
 
+    bool TestTransientAliasingAndM28PassOrder() {
+        using namespace Kite;
+        using namespace Kite::RHI;
+        bool ok = true;
+
+        // 1. RenderTransientGraph aliasing for M28 Stage 1 + DBuffer targets vs post-opaque targets
+        {
+            RenderTransientGraph tgraph;
+            constexpr uint32_t kW = 1920u;
+            constexpr uint32_t kH = 1080u;
+            auto addTex = [&](const char* name, RHITextureFormat fmt, bool isStorage) {
+                RHITextureDesc desc = isStorage
+                    ? RHITextureDesc::StorageTexture2D(kW, kH, fmt, name)
+                    : RHITextureDesc::RenderTarget2D(kW, kH, fmt, name);
+                desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
+                             RHITextureUsage::ColorAttachment | RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                const uint64_t bpp = (fmt == RHITextureFormat::RGBA16_FLOAT) ? 8ull : 4ull;
+                const uint64_t sz = static_cast<uint64_t>(kW) * static_cast<uint64_t>(kH) * bpp;
+                return tgraph.AddResource({ name, RenderTransientGraph::Kind::TransientTexture, std::move(desc),
+                                            { sz, 65536ull, 1ull, 0u, false }, false, true });
+            };
+
+            const auto s1Norm = addTex("Stage1GeomNormal", RHITextureFormat::RGBA16_FLOAT, false);
+            const auto s1Mask = addTex("Stage1LayerMask", RHITextureFormat::R32_UINT, false);
+            const auto dbCol  = addTex("DBufferBaseColor", kDBufferBaseColorFormat, true);
+            const auto dbNorm = addTex("DBufferNormal", kDBufferNormalFormat, true);
+            const auto dbRM   = addTex("DBufferRoughMetal", kDBufferRoughMetalWeightFormat, true);
+            const auto visGB1 = addTex("VisGBuffer1", RHITextureFormat::RGBA16_FLOAT, true);
+            const auto sssTmp = addTex("SSSTemp", RHITextureFormat::RGBA16_FLOAT, false);
+            const auto scrStg = addTex("ScreenStorage", RHITextureFormat::RGBA16_FLOAT, true);
+
+            auto addSeq = [&](const char* name, std::vector<RenderTransientGraph::Use> uses, uint32_t prevPass) {
+                RenderTransientGraph::Pass p{};
+                p.Name = name;
+                p.Uses = std::move(uses);
+                if (prevPass != UINT32_MAX) p.Dependencies.push_back(prevPass);
+                return tgraph.AddPass(std::move(p));
+            };
+            using U = RenderTransientGraph::Usage;
+            using A = RenderTransientGraph::Access;
+            using L = RenderTransientGraph::Load;
+
+            uint32_t p0 = addSeq("Stage1Write", {
+                { s1Norm, U::ColorAttachment, A::Write, L::Clear },
+                { s1Mask, U::ColorAttachment, A::Write, L::Clear }
+            }, UINT32_MAX);
+            uint32_t p1 = addSeq("Stage2DecalProject", {
+                { s1Norm, U::ShaderResource, A::Read },
+                { s1Mask, U::ShaderResource, A::Read },
+                { dbCol, U::Storage, A::Write, L::None },
+                { dbNorm, U::Storage, A::Write, L::None },
+                { dbRM, U::Storage, A::Write, L::None }
+            }, p0);
+            uint32_t p2 = addSeq("Opaque", {
+                { s1Norm, U::ShaderResource, A::Read },
+                { s1Mask, U::ShaderResource, A::Read },
+                { dbCol, U::ShaderResource, A::Read },
+                { dbNorm, U::ShaderResource, A::Read },
+                { dbRM, U::ShaderResource, A::Read }
+            }, p1);
+            uint32_t p3 = addSeq("VisMaterialEvaluate", {
+                { dbCol, U::ShaderResource, A::Read },
+                { dbNorm, U::ShaderResource, A::Read },
+                { dbRM, U::ShaderResource, A::Read },
+                { visGB1, U::Storage, A::Write, L::None }
+            }, p2);
+            uint32_t p4 = addSeq("VisDeferredLighting", {
+                { visGB1, U::ShaderResource, A::Read }
+            }, p3);
+            uint32_t p5 = addSeq("SurfaceNormalPostVis", {
+                { dbCol, U::ShaderResource, A::Read },
+                { dbNorm, U::ShaderResource, A::Read },
+                { dbRM, U::ShaderResource, A::Read }
+            }, p4);
+            uint32_t p6 = addSeq("SSSBlur", {
+                { sssTmp, U::ColorAttachment, A::Write, L::Clear }
+            }, p5);
+            (void)addSeq("SSRCompute", {
+                { scrStg, U::Storage, A::Write, L::None }
+            }, p6);
+
+            RenderTransientGraph::Plan plan{};
+            std::string err;
+            ok &= Check(tgraph.Compile(plan, RenderTransientGraph::Options{ true }, &err),
+                        "M28 RenderTransientGraph::Compile with allowAlias=true must succeed");
+            ok &= Check(plan.PlannedAllocationBytes < plan.UnaliasedAllocationBytes && !plan.AliasEvents.empty(),
+                        "M28 allowAlias=true must reduce transient VRAM allocation vs unaliased");
+            ok &= Check(plan.IgnoredAliasRequests == 0u,
+                        "M28 transient targets with allowAlias=true must not report ignored alias requests");
+            // Verify DBufferNormal lifetime stays live through SurfaceNormalPostVis (pass index 5)
+            bool dbNormCoveredPostVis = false;
+            for (const auto& lt : plan.Lifetimes) {
+                if (lt.Id == dbNorm && lt.LastPass >= p5) {
+                    dbNormCoveredPostVis = true;
+                }
+            }
+            ok &= Check(dbNormCoveredPostVis,
+                        "DBufferNormal lifetime must remain live through SurfaceNormalPostVis");
+        }
+
+        // 2. ValidateM28PassOrder contract coverage (two-stage Visibility, Forward-only, Bypass, and invalid orders)
+        {
+            using P8 = M23GraphContract::M28PassKind;
+            EffectiveViewRouteDecision visDecalRoute{};
+            visDecalRoute.VisibilityBufferActive = true;
+            visDecalRoute.DecalRoute = EffectiveDecalRoute::NativeDBuffer;
+
+            const std::vector<P8> validTwoStage = {
+                P8::VisibilityDepthExport,
+                P8::Stage1VisExtract,
+                P8::PreOpaqueReceiverPrep,
+                P8::GTAO,
+                P8::DecalTileCull,
+                P8::DecalProject,
+                P8::ForwardOpaque,
+                P8::VisMaterialEvaluate,
+                P8::VisDeferredLighting,
+                P8::MotionVectors,
+                P8::MotionVectorsVisComposite,
+                P8::TransparentAndRefraction,
+                P8::PostProcess
+            };
+            std::string orderErr;
+            ok &= Check(M23GraphContract::ValidateM28PassOrder(validTwoStage, visDecalRoute, orderErr),
+                        "ValidateM28PassOrder must accept canonical two-stage Visibility + Decal + MotionComposite order");
+
+            EffectiveViewRouteDecision bypassRoute{};
+            bypassRoute.VisibilityBufferActive = true;
+            bypassRoute.DecalRoute = EffectiveDecalRoute::BypassedIdle;
+            const std::vector<P8> validBypass = {
+                P8::VisibilityDepthExport,
+                P8::ForwardOpaque,
+                P8::VisMaterialEvaluate,
+                P8::VisDeferredLighting,
+                P8::MotionVectors,
+                P8::MotionVectorsVisComposite,
+                P8::PostProcess
+            };
+            ok &= Check(M23GraphContract::ValidateM28PassOrder(validBypass, bypassRoute, orderErr),
+                        "ValidateM28PassOrder must accept zero-decal-bypassed Visibility order");
+
+            const std::vector<P8> invalidMvOrder = {
+                P8::VisibilityDepthExport,
+                P8::Stage1VisExtract,
+                P8::PreOpaqueReceiverPrep,
+                P8::DecalTileCull,
+                P8::DecalProject,
+                P8::ForwardOpaque,
+                P8::VisMaterialEvaluate,
+                P8::MotionVectorsVisComposite,
+                P8::MotionVectors,
+                P8::VisDeferredLighting
+            };
+            ok &= Check(!M23GraphContract::ValidateM28PassOrder(invalidMvOrder, visDecalRoute, orderErr),
+                        "ValidateM28PassOrder must reject MotionVectorsVisComposite before VisDeferredLighting/MotionVectors");
+
+            const std::vector<P8> invalidBypassWithDecal = {
+                P8::VisibilityDepthExport,
+                P8::DecalTileCull,
+                P8::DecalProject,
+                P8::VisMaterialEvaluate,
+                P8::VisDeferredLighting
+            };
+            ok &= Check(!M23GraphContract::ValidateM28PassOrder(invalidBypassWithDecal, bypassRoute, orderErr),
+                        "ValidateM28PassOrder must reject active decal passes when DecalRoute != NativeDBuffer");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -362,6 +533,7 @@ int main() {
     ok &= TestDecalReflectionAndSerialization();
     ok &= TestSceneExtractionLayerAndSortMasks();
     ok &= TestDecalMaterialEligibilityAndRootSignatures();
+    ok &= TestTransientAliasingAndM28PassOrder();
 
     subsystems.ShutdownAll();
 
