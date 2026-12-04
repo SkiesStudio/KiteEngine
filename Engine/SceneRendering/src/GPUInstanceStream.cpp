@@ -611,12 +611,19 @@ namespace Kite {
                 const float maxScale = std::max({ sx, sy, sz, 1e-4f });
                 const glm::vec3 worldCenter = glm::vec3(worldM * glm::vec4(localCenter, 1.0f));
 
+                const float scaleToZeroStart = std::max(0.0f, batch.ScaleToZeroStart);
+                const float cullDistance = std::max(0.0f, batch.CullDistance);
+                uint32_t scaleStartBits = 0u;
+                uint32_t cullDistBits = 0u;
+                std::memcpy(&scaleStartBits, &scaleToZeroStart, sizeof(scaleStartBits));
+                std::memcpy(&cullDistBits, &cullDistance, sizeof(cullDistBits));
+
                 GPUInstanceData data{};
                 PackMatrixColumns(worldM, data.WorldCol0, data.WorldCol1, data.WorldCol2, data.WorldCol3);
                 PackMatrixColumns(worldM, data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
                 data.WorldBoundsSphere = glm::vec4(worldCenter, localRadius * maxScale);
                 data.LocalBoundsMinAndScale = glm::vec4(localMin, maxScale);
-                data.LocalBoundsMaxAndPad = glm::vec4(localMax, batch.CullDistance);
+                data.LocalBoundsMaxAndPad = glm::vec4(localMax, 0.5f);
                 data.IdentityAndGeneration = glm::uvec4(
                     static_cast<uint32_t>(i),
                     static_cast<uint32_t>(batch.BatchId & 0xFFFFFFFFull),
@@ -630,11 +637,11 @@ namespace Kite {
                         static_cast<uint32_t>(geo.LODRecordByteOffset));
                     data.ClusterAndReserved = glm::uvec4(
                         geo.HasMeshlets ? geo.MeshletCount : 0u,
-                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
-                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteSize) : 0u,
+                        scaleStartBits,
+                        cullDistBits,
                         pod.GroundColorTintRGBA8);
                 } else {
-                    data.ClusterAndReserved.w = pod.GroundColorTintRGBA8;
+                    data.ClusterAndReserved = glm::uvec4(0u, scaleStartBits, cullDistBits, pod.GroundColorTintRGBA8);
                 }
                 data.MaterialAndFlags = glm::uvec4(
                     static_cast<uint32_t>(batch.OwnerId & 0xFFFFFFFFull),

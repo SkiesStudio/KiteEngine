@@ -307,6 +307,22 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             (view.OutputParams.w == KITE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w) &&
             (view.Reserved0.x == 0u || inst.MaterialAndFlags.x == view.Reserved0.x);
 
+        if (passFilter &&
+            ((modeFlags & KITE_CULL_MODE_SHADOW_VIEW) == 0u) &&
+            ((flags & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u)) {
+            float cullDist = asfloat(inst.ClusterAndReserved.z);
+            if (cullDist > 0.0f) {
+                float3 wc = inst.WorldBoundsSphere.xyz;
+                float3 vp = (view.ViewCol0 * wc.x +
+                             view.ViewCol1 * wc.y +
+                             view.ViewCol2 * wc.z +
+                             view.ViewCol3).xyz;
+                if (length(vp) >= cullDist) {
+                    passFilter = false;
+                }
+            }
+        }
+
         if (passFilter) {
             bool inFrustum = ((modeFlags & KITE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||
                              KiteFrustumIntersectsBounds(view, inst, modeFlags);
