@@ -13,6 +13,8 @@
 #include <Kite/NavigationComponents.hpp>
 #include <Kite/Navigation/NavMeshSerializer.hpp>
 #include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/WindComponents.hpp>
+#include <Kite/WindField.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -958,6 +960,144 @@ bool Test_NavigationServiceBatchAndProviderTeardown(Kite::PluginServiceSession& 
     return ok;
 }
 
+struct MockWeatherPluginModule {
+    static constexpr const char* kPluginId = "test.weather.env";
+    static constexpr const char* kModuleId = "TestWeatherRuntime";
+    inline static const Kite::SDK::RuntimeServices* s_Services = nullptr;
+    inline static const Kite::SDK::EnvironmentService* s_Env = nullptr;
+    inline static std::uint64_t s_Owner = 0u;
+
+    static bool StartPlugin(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
+        s_Services = static_cast<const Kite::SDK::RuntimeServices*>(
+            host->get_service(host->user_data, Kite::SDK::RuntimeService, Kite::SDK::kRuntimeServicesV1Size));
+        s_Env = static_cast<const Kite::SDK::EnvironmentService*>(
+            host->get_service(host->user_data, Kite::SDK::EnvironmentServiceId, sizeof(Kite::SDK::EnvironmentService)));
+        s_Owner = host->owner_id;
+        return s_Services != nullptr && s_Env != nullptr;
+    }
+
+    static void StopPlugin() noexcept {
+        // Deliberately leave active weather overrides to verify automatic StopOwner teardown.
+        s_Services = nullptr;
+        s_Env = nullptr;
+        s_Owner = 0u;
+    }
+};
+
+bool Test_EnvironmentServiceBatchAndOverrideTeardown(Kite::PluginServiceSession& session,
+                                                    Kite::PluginRuntime::RegistrationRegistry& registry) {
+    bool ok = true;
+
+    Kite::PluginRuntime::NativePlugin plugin;
+    ok &= Check(LoadMockStaticPlugin<MockWeatherPluginModule>(session, registry, plugin),
+                "Load service-only Weather plugin");
+    const auto* env = MockWeatherPluginModule::s_Env;
+    const std::uint64_t owner = MockWeatherPluginModule::s_Owner;
+    ok &= Check(env != nullptr &&
+                env->StructSize == sizeof(Kite::SDK::EnvironmentService) &&
+                env->Version == Kite::SDK::Version,
+                "SDK::EnvironmentServiceId=6 resolved with valid header");
+    if (!env) return false;
+
+    Kite::Scene sceneA;
+    Kite::Scene sceneB;
+    {
+        auto gw = sceneA.CreateEntity("WindA");
+        auto& g = gw.AddComponent<Kite::GlobalWindComponent>();
+        g.Enabled = true;
+        g.Direction = glm::vec3{ 1.0f, 0.0f, 0.0f };
+        g.BaseSpeed = 8.0f;
+        g.GustStrength = 0.0f;
+        g.TurbulenceStrength = 0.0f;
+    }
+    {
+        auto gw = sceneB.CreateEntity("WindB");
+        auto& g = gw.AddComponent<Kite::GlobalWindComponent>();
+        g.Enabled = true;
+        g.Direction = glm::vec3{ 0.0f, 0.0f, 1.0f };
+        g.BaseSpeed = 5.0f;
+        g.GustStrength = 0.0f;
+        g.TurbulenceStrength = 0.0f;
+    }
+
+    sceneA.OnRuntimeStart(nullptr);
+    sceneB.OnRuntimeStart(nullptr);
+    sceneA.ExecuteFixedTick(1.0f / 60.0f, nullptr);
+    sceneB.ExecuteFixedTick(1.0f / 60.0f, nullptr);
+
+    const std::uint64_t sceneAId = sceneA.GetInstanceId();
+    const float probePos[3] = { 1.0f, 2.0f, 3.0f };
+    Kite::SDK::WindSamplePOD sample{};
+    ok &= Check(env->SampleWind(env->User, owner, sceneAId, probePos, 0xFFFFFFFFu, &sample) == Kite::SDK::EnvironmentStatus::Ok &&
+                std::abs(sample.Speed - 8.0f) < 1e-3f &&
+                std::abs(sample.Velocity[0] - 8.0f) < 1e-3f,
+                "EnvironmentService::SampleWind returns scene A baseline wind");
+
+    constexpr std::uint32_t kBatchCount = 10000u;
+    std::vector<float> batchPos(static_cast<size_t>(kBatchCount) * 3u);
+    std::vector<float> batchVel(static_cast<size_t>(kBatchCount) * 3u, 0.0f);
+    for (std::uint32_t i = 0; i < kBatchCount; ++i) {
+        batchPos[i * 3u + 0u] = static_cast<float>(i) * 0.25f;
+        batchPos[i * 3u + 1u] = 2.0f;
+        batchPos[i * 3u + 2u] = -1.5f;
+    }
+
+    // Warmup before allocation measurement
+    for (int w = 0; w < 2; ++w) {
+        (void)env->BatchSampleWind(env->User, owner, sceneAId, batchPos.data(), batchVel.data(), kBatchCount, 0xFFFFFFFFu);
+    }
+
+    g_AllocCount.store(0u, std::memory_order_relaxed);
+    g_AllocBytes.store(0u, std::memory_order_relaxed);
+    g_TrackAllocs.store(true, std::memory_order_seq_cst);
+    const std::uint32_t sampledCount = env->BatchSampleWind(
+        env->User, owner, sceneAId, batchPos.data(), batchVel.data(), kBatchCount, 0xFFFFFFFFu);
+    g_TrackAllocs.store(false, std::memory_order_seq_cst);
+    const std::uint64_t envBatchAllocs = g_AllocCount.load(std::memory_order_relaxed);
+    std::cout << "[ZERO_ALLOC] EnvironmentService::BatchSampleWind (N=10000): count=" << sampledCount
+              << ", allocs=" << envBatchAllocs << "\n";
+    ok &= Check(sampledCount == kBatchCount && envBatchAllocs == 0u &&
+                std::abs(batchVel[0] - 8.0f) < 1e-3f,
+                "EnvironmentService::BatchSampleWind completes 10,000 points with zero heap allocations");
+
+    Kite::SDK::WeatherWindOverridePOD ov{};
+    ov.StructSize = sizeof(ov);
+    ov.Version = Kite::SDK::Version;
+    ov.Direction[0] = 0.0f; ov.Direction[1] = 1.0f; ov.Direction[2] = 0.0f;
+    ov.BaseSpeed = 30.0f;
+    ov.Enabled = 1u;
+    ok &= Check(env->SetWeatherWindOverride(env->User, owner, sceneAId, &ov) == Kite::SDK::EnvironmentStatus::Ok,
+                "EnvironmentService::SetWeatherWindOverride succeeds on sceneA");
+    ok &= Check(sceneA.GetWindField().HasWeatherOverride() && !sceneB.GetWindField().HasWeatherOverride(),
+                "WeatherWindOverride stays scoped strictly to target sceneA (sceneB isolated)");
+
+    Kite::SDK::WindSamplePOD ovSample{};
+    ok &= Check(env->SampleWind(env->User, owner, sceneAId, probePos, 0xFFFFFFFFu, &ovSample) == Kite::SDK::EnvironmentStatus::Ok &&
+                std::abs(ovSample.Speed - 30.0f) < 1e-3f && std::abs(ovSample.Velocity[1] - 30.0f) < 1e-3f,
+                "EnvironmentService::SampleWind observes active weather wind override");
+
+    // Unload service-only plugin without clearing override -> StopOwner must clear override automatically
+    plugin.Stop();
+    ok &= Check(!sceneA.GetWindField().HasWeatherOverride() &&
+                std::abs(sceneA.GetWindField().Sample({ 1.0f, 2.0f, 3.0f }, sceneA.GetDeterministicSimTimeSeconds()).Speed - 8.0f) < 1e-3f,
+                "Owner teardown automatically clears active WeatherWindOverride for service-only plugin");
+
+    // Reload plugin, re-apply override, and confirm Scene::OnRuntimeStop clears active overrides
+    ok &= Check(LoadMockStaticPlugin<MockWeatherPluginModule>(session, registry, plugin),
+                "Reload Weather plugin for OnRuntimeStop check");
+    env = MockWeatherPluginModule::s_Env;
+    ok &= Check(env->SetWeatherWindOverride(env->User, MockWeatherPluginModule::s_Owner, sceneAId, &ov) == Kite::SDK::EnvironmentStatus::Ok &&
+                sceneA.GetWindField().HasWeatherOverride(),
+                "Re-applied WeatherWindOverride active prior to OnRuntimeStop");
+    sceneA.OnRuntimeStop();
+    ok &= Check(!sceneA.GetWindField().HasWeatherOverride(),
+                "Scene::OnRuntimeStop clears active WeatherWindOverride so Edit scene reverts to baseline");
+
+    sceneB.OnRuntimeStop();
+    plugin.Stop();
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -985,6 +1125,7 @@ int main() {
     ok &= Test_BatchDebugLinesAndChannels(session, registry);
     ok &= Test_ZeroAllocSteadyStateAndBatchSpeedup(session, registry);
     ok &= Test_NavigationServiceBatchAndProviderTeardown(session, registry);
+    ok &= Test_EnvironmentServiceBatchAndOverrideTeardown(session, registry);
 
     session.Stop();
     subsystems.ShutdownAll();

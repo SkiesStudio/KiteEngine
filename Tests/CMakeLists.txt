@@ -312,3 +312,22 @@ add_test(
     COMMAND KiteNavigationCoreTests
 )
 set_tests_properties(NavigationCoreUnitTests PROPERTIES LABELS "navigation;cpu" TIMEOUT 120)
+
+add_executable(KiteWindFieldTests
+    src/Test_WindField.cpp
+)
+target_link_libraries(KiteWindFieldTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWindFieldTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteWindFieldTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WindFieldUnitTests
+    COMMAND KiteWindFieldTests
+)
+set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)
