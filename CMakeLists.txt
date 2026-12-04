@@ -107,6 +107,7 @@ add_subdirectory(ThirdParty/NRI)
 add_subdirectory(ThirdParty/bc7enc_rdo)
 add_subdirectory(ThirdParty/lz4)
 add_subdirectory(ThirdParty/meshoptimizer)
+add_subdirectory(ThirdParty/recastnavigation)
 
 
 # Load engine modules according to architectural hierarchy
