@@ -2970,7 +2970,8 @@ namespace Kite {
 
     bool StaticClusterDAGBuilder::PackGPUBVHBlob(const StaticClusterDAGData& data,
                                                  std::vector<uint8_t>& outBlob,
-                                                 std::string* outError) {
+                                                 std::string* outError,
+                                                 bool includeExpandedIndices) {
         outBlob.clear();
         if (!Validate(data, nullptr, outError)) {
             return false;
@@ -2982,6 +2983,18 @@ namespace Kite {
             return false;
         }
 
+        std::vector<uint32_t> expandedIndices;
+        std::vector<uint32_t> nodeIndexOffsets;
+        if (includeExpandedIndices) {
+            nodeIndexOffsets.resize(data.Nodes.size(), 0u);
+            std::vector<uint32_t> tmp;
+            for (size_t i = 0u; i < data.Nodes.size(); ++i) {
+                nodeIndexOffsets[i] = static_cast<uint32_t>(expandedIndices.size());
+                data.BuildNodeExpandedIndices(static_cast<uint32_t>(i), tmp);
+                expandedIndices.insert(expandedIndices.end(), tmp.begin(), tmp.end());
+            }
+        }
+
         const uint32_t bvhNodeCount = static_cast<uint32_t>(data.BVHNodes.size());
         const uint32_t clusterIdxCount = static_cast<uint32_t>(data.BVHClusterIndices.size());
         const uint32_t dagNodeCount = static_cast<uint32_t>(data.Nodes.size());
@@ -2990,7 +3003,12 @@ namespace Kite {
         const uint32_t clusterIndicesByteOffset = AlignUp(bvhNodesByteOffset + bvhNodeCount * static_cast<uint32_t>(sizeof(ClusterBVHNode)), 16u);
         const uint32_t dagNodesByteOffset = AlignUp(clusterIndicesByteOffset + clusterIdxCount * static_cast<uint32_t>(sizeof(uint32_t)), 64u);
         const uint32_t parentErrorsByteOffset = AlignUp(dagNodesByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(GPUBlobNodeV1)), 16u);
-        const uint32_t totalBlobBytes = AlignUp(parentErrorsByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(float)), 64u);
+        const uint32_t indicesByteOffset = includeExpandedIndices
+            ? AlignUp(parentErrorsByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(float)), 16u)
+            : 0u;
+        const uint32_t totalBlobBytes = includeExpandedIndices
+            ? AlignUp(indicesByteOffset + static_cast<uint32_t>(expandedIndices.size() * sizeof(uint32_t)), 64u)
+            : AlignUp(parentErrorsByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(float)), 64u);
 
         outBlob.assign(totalBlobBytes, 0u);
 
@@ -3008,7 +3026,7 @@ namespace Kite {
         hdr.DAGNodesByteOffset = dagNodesByteOffset;
         hdr.TotalBlobBytes = totalBlobBytes;
         hdr.LevelCount = data.LevelCount;
-        std::memcpy(&hdr.QuantizeStepShiftBits, &data.QuantizeStepShift, sizeof(uint32_t));
+        hdr.IndicesByteOffset = indicesByteOffset;
         std::memcpy(&hdr.GeometryHashLo, data.SourceGeometryHash.Bytes.data(), 4u);
         std::memcpy(&hdr.GeometryHashHi, data.SourceGeometryHash.Bytes.data() + 4u, 4u);
 
@@ -3028,7 +3046,7 @@ namespace Kite {
             bn.ConeApexAndCutoff = glm::vec4(n.ConeApex, n.ConeCutoff);
             bn.ConeAxisAndError = glm::vec4(n.ConeAxis, n.SelfError);
             bn.IndexRangeAndMeta = glm::uvec4(
-                n.TriangleOffset,
+                includeExpandedIndices ? nodeIndexOffsets[ni] : n.TriangleOffset,
                 n.TriangleCount * 3u,
                 n.Level,
                 n.MaterialSlot);
@@ -3041,6 +3059,11 @@ namespace Kite {
                         &bn, sizeof(bn));
             std::memcpy(outBlob.data() + parentErrorsByteOffset + static_cast<size_t>(ni) * sizeof(float),
                         &n.ParentError, sizeof(float));
+        }
+        if (includeExpandedIndices && !expandedIndices.empty()) {
+            std::memcpy(outBlob.data() + indicesByteOffset,
+                        expandedIndices.data(),
+                        expandedIndices.size() * sizeof(uint32_t));
         }
         return true;
     }

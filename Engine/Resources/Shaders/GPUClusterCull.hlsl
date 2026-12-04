@@ -347,6 +347,19 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                         node.ConeAxisAndError.xyz,
                         (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
                     hasConeBounds = true;
+                } else if (hdr.Magic == KITE_CBVH_MAGIC) {
+                    KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+                    if (dagSC.ClusterIndex < bh.TotalDAGNodeCount) {
+                        GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                        bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
+                        bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
+                        ml.BoundingSphere = node.SelfSphere;
+                        ml.ConeApexAndCutoff = node.ConeApexAndCutoff;
+                        ml.ConeAxisAndFlags = float4(
+                            node.ConeAxisAndError.xyz,
+                            (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
+                        hasConeBounds = true;
+                    }
                 }
             }
         } else {

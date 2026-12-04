@@ -323,12 +323,16 @@ namespace Kite {
             }
             if (!commands.KeepAlive(use.Lease))
                 return Fail(std::string(name) + ": dead buffer generation" + tag);
-            const auto afterStage = RHI::GetDefaultStageForBufferAccess(use.Access);
+            const auto writeMask = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
+            const auto initialAccess = ((use.Access & writeMask) != RHI::RHIAccess::None)
+                ? (use.Access & writeMask)
+                : use.Access;
+            const auto afterStage = RHI::GetDefaultStageForBufferAccess(initialAccess);
             for (const auto& input : resources.GetAccesses(use.Lease)) {
                 if (!input.Buffer) continue;
                 if (std::find(seenBuffers.begin(), seenBuffers.end(), input.Buffer) != seenBuffers.end()) continue;
                 seenBuffers.push_back(input.Buffer);
-                barrierGroup.AddBuffer(input.Buffer, RHI::RHIAccess::None, use.Access, RHI::RHIPipelineStage::None, afterStage);
+                barrierGroup.AddBuffer(input.Buffer, RHI::RHIAccess::None, initialAccess, RHI::RHIPipelineStage::None, afterStage);
             }
         }
         if (!barrierGroup.IsEmpty()) {

@@ -1223,8 +1223,13 @@ namespace Kite::Passes {
                 static_cast<uint32_t>(dagInputs.size()),
                 m_Owner->m_DAGSelector.GetMaxOutputClusters(),
                 512u,
-                kClusterDAGMaxGPUNodesPerMesh);
-            cutCB.FlagsAndArena = glm::uvec4(0u, static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()), 1u, 0u);
+                m_Owner->m_DAGSelector.GetMaxOutputClusters());
+            cutCB.FlagsAndArena = glm::uvec4(
+                kDAGCutFlagEnableFrustum,
+                static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()),
+                1u,
+                0u);
+            PackMatrixColumns(b.ViewProjectionZO, cutCB.ViewProjCol0, cutCB.ViewProjCol1, cutCB.ViewProjCol2, cutCB.ViewProjCol3);
 
             if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer) ||
                 !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {

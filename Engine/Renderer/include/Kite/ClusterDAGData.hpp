@@ -27,6 +27,31 @@ namespace Kite {
     inline constexpr uint32_t kClusterDAGBVHMaxDepth          = 10u;
     inline constexpr uint32_t kClusterBVHSlotFlagValid        = 1u << 0;
     inline constexpr uint32_t kClusterBVHSlotFlagLeaf         = 1u << 1;
+    inline constexpr uint32_t kDAGCutFlagEnableFrustum        = 1u << 0;
+    inline constexpr uint32_t kClusterDAGMaxInstances         = 131072u;
+    inline constexpr uint32_t kClusterDAGMaxQueueNodes        = 1048576u;
+
+    struct GPUBVHQueueNode {
+        uint32_t InputIndex = 0u;
+        uint32_t BVHNodeOrTag = 0u;
+    };
+    static_assert(sizeof(GPUBVHQueueNode) == 8, "GPUBVHQueueNode must be 8 bytes");
+
+    struct alignas(16) GPUBVHDispatchArg {
+        uint32_t DispatchX = 0u;
+        uint32_t DispatchY = 1u;
+        uint32_t DispatchZ = 1u;
+        uint32_t ActiveCount = 0u;
+    };
+    static_assert(sizeof(GPUBVHDispatchArg) == 16, "GPUBVHDispatchArg must be 16 bytes");
+
+    struct GPUBVHTraversePushConstants {
+        uint32_t SrcQueue = 0u;
+        uint32_t DstQueue = 1u;
+        uint32_t LevelPass = 0u;
+        uint32_t MaxQueueNodes = 65536u;
+    };
+    static_assert(sizeof(GPUBVHTraversePushConstants) == 16, "GPUBVHTraversePushConstants must be 16 bytes");
     inline constexpr int32_t  kClusterDAGDefaultStepShift     = -13;
     inline constexpr int32_t  kClusterDAGQuantizedDeltaBias   = 8192;
     inline constexpr uint32_t kClusterDAGInvalidIndex         = 0xFFFFFFFFu;
@@ -106,7 +131,7 @@ namespace Kite {
         uint32_t TotalBlobBytes = 0u;
 
         uint32_t LevelCount = 0u;
-        uint32_t QuantizeStepShiftBits = 0u;
+        uint32_t IndicesByteOffset = 0u;
         uint32_t GeometryHashLo = 0u;
         uint32_t GeometryHashHi = 0u;
     };
@@ -198,14 +223,18 @@ namespace Kite {
     };
     static_assert(sizeof(DAGInstanceInput) == 32, "DAGInstanceInput must be 32 bytes");
 
-    /// Byte-locked 64-byte cut selection constant buffer (`b0, space0`).
+    /// Byte-locked 128-byte cut selection constant buffer (`t10, space2`).
     struct alignas(16) DAGCutConstants {
         glm::vec4  CameraPosAndNear{ 0.0f, 0.0f, 0.0f, 0.1f }; // xyz = world cam pos, w = nearClip
         glm::vec4  ProjectionParams{ 500.0f, 1.0f, 720.0f, 1.0f }; // x=projScalePx, y=errThresholdPx, z=viewH, w=isPersp
         glm::uvec4 Budgets{ 0u, 4096u, 512u, 4096u }; // x=InstanceCount, y=MaxOutputClusters, z=MaxTraversalSteps, w=MaxClustersPerInstance
-        glm::uvec4 FlagsAndArena{ 0u, 0u, 1u, 0u }; // x=ModeFlags, y=ArenaTotalBytes, z=CutSeed, w=Reserved
+        glm::uvec4 FlagsAndArena{ 0u, 0u, 1u, 0u }; // x=ModeFlags, y=ArenaTotalBytes, z=CutSeed, w=ArgCapacity
+        glm::vec4  ViewProjCol0{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4  ViewProjCol1{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4  ViewProjCol2{ 0.0f, 0.0f, 1.0f, 0.0f };
+        glm::vec4  ViewProjCol3{ 0.0f, 0.0f, 0.0f, 1.0f };
     };
-    static_assert(sizeof(DAGCutConstants) == 64, "DAGCutConstants must be 64 bytes");
+    static_assert(sizeof(DAGCutConstants) == 128, "DAGCutConstants must be 128 bytes");
 
     /// Layout of `g_OutIndirectCounts[0..15]`.
     struct DAGCutTelemetry {
@@ -613,9 +642,71 @@ namespace Kite {
         const float nearClip = std::max(constants.CameraPosAndNear.w, 1e-4f);
         const glm::vec3 camPos(constants.CameraPosAndNear);
         const bool isPersp = (constants.ProjectionParams.w > 0.5f);
+        const bool enableFrustum = (constants.FlagsAndArena.x & kDAGCutFlagEnableFrustum) != 0u;
+
+        auto frustumTestLocalAABB = [&](glm::vec3 bMin, glm::vec3 bMax) -> bool {
+            if (!enableFrustum) return true;
+            if (!std::isfinite(bMin.x) || !std::isfinite(bMin.y) || !std::isfinite(bMin.z) ||
+                !std::isfinite(bMax.x) || !std::isfinite(bMax.y) || !std::isfinite(bMax.z) ||
+                bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
+                return true;
+            }
+            const float maxWPO = std::max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+            if (maxWPO > 0.0f) {
+                const float minAxisScale = std::max(
+                    std::min({ glm::length(glm::vec3(inst.WorldCol0)),
+                               glm::length(glm::vec3(inst.WorldCol1)),
+                               glm::length(glm::vec3(inst.WorldCol2)) }),
+                    1e-4f);
+                const float localWPO = maxWPO / minAxisScale;
+                bMin -= glm::vec3(localWPO);
+                bMax += glm::vec3(localWPO);
+            }
+            glm::vec4 clips[8];
+            for (uint32_t i = 0u; i < 8u; ++i) {
+                const glm::vec3 lp(
+                    (i & 1u) != 0u ? bMax.x : bMin.x,
+                    (i & 2u) != 0u ? bMax.y : bMin.y,
+                    (i & 4u) != 0u ? bMax.z : bMin.z);
+                const glm::vec4 wp =
+                    inst.WorldCol0 * lp.x +
+                    inst.WorldCol1 * lp.y +
+                    inst.WorldCol2 * lp.z +
+                    inst.WorldCol3;
+                clips[i] =
+                    constants.ViewProjCol0 * wp.x +
+                    constants.ViewProjCol1 * wp.y +
+                    constants.ViewProjCol2 * wp.z +
+                    constants.ViewProjCol3 * wp.w;
+            }
+            for (int plane = 0; plane < 6; ++plane) {
+                bool outside = true;
+                for (int c = 0; c < 8; ++c) {
+                    const glm::vec4& p = clips[c];
+                    const float v = (plane == 0) ? (p.x + p.w) :
+                                    (plane == 1) ? (p.w - p.x) :
+                                    (plane == 2) ? (p.y + p.w) :
+                                    (plane == 3) ? (p.w - p.y) :
+                                    (plane == 4) ? p.z : (p.w - p.z);
+                    if (v >= 0.0f) {
+                        outside = false;
+                        break;
+                    }
+                }
+                if (outside) return false;
+            }
+            return true;
+        };
+
+        if (!frustumTestLocalAABB(glm::vec3(inst.LocalBoundsMinAndScale), glm::vec3(inst.LocalBoundsMaxAndPad))) {
+            return true;
+        }
 
         auto slotMayContainCut = [&](const GPUClusterBVHChildSlot& slot) -> bool {
             if ((slot.Flags & kClusterBVHSlotFlagValid) == 0u || slot.ChildCount == 0u) {
+                return false;
+            }
+            if (!frustumTestLocalAABB(glm::vec3(slot.BoundsMinAndMaxParentError), glm::vec3(slot.BoundsMaxAndMinSelfError))) {
                 return false;
             }
             const glm::vec3 worldCenter =
@@ -710,7 +801,11 @@ namespace Kite {
                         const bool parentCoarse = (parentErr >= 1e29f) ||
                             (ComputeDAGProjectedErrorCPU(node.ParentSphere, parentErr, inst, constants) > errThresholdPx);
                         if (selfOk && parentCoarse) {
-                            outSelectedNodes.push_back(dagNodeIdx);
+                            const glm::vec3 sMin = glm::vec3(node.SelfSphere) - glm::vec3(node.SelfSphere.w);
+                            const glm::vec3 sMax = glm::vec3(node.SelfSphere) + glm::vec3(node.SelfSphere.w);
+                            if (frustumTestLocalAABB(sMin, sMax)) {
+                                outSelectedNodes.push_back(dagNodeIdx);
+                            }
                         }
                     }
                 } else {

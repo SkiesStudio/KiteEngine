@@ -20,6 +20,8 @@
 #define KITE_CBVH_SLOT_STRIDE              64u
 #define KITE_CBVH_SLOT_FLAG_VALID          1u
 #define KITE_CBVH_SLOT_FLAG_LEAF           2u
+#define KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM   1u
+#define KITE_BVH_QUEUE_LEGACY_CDAG_BIT     0x80000000u
 #define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
 #define KITE_CDAG_MAX_GPU_NODES            4096u
 #define KITE_CDAG_MAX_GPU_GROUPS           2048u
@@ -118,7 +120,11 @@ struct DAGCutConstants {
     float4 CameraPosAndNear;
     float4 ProjectionParams; // x=projScalePx, y=errorThresholdPx, z=viewH, w=isPerspective
     uint4  Budgets;          // x=InstanceCount, y=MaxOutputClusters, z=MaxTraversalSteps, w=MaxClustersPerInstance
-    uint4  FlagsAndArena;    // x=ModeFlags, y=ArenaTotalBytes, z=CutSeed, w=Reserved
+    uint4  FlagsAndArena;    // x=ModeFlags, y=ArenaTotalBytes, z=CutSeed, w=ArgCapacity
+    float4 ViewProjCol0;
+    float4 ViewProjCol1;
+    float4 ViewProjCol2;
+    float4 ViewProjCol3;
 };
 
 struct DrawIndexedCommand {
@@ -356,7 +362,7 @@ struct KiteClusterBVHHeader {
     uint TotalBlobBytes;
 
     uint LevelCount;
-    uint QuantizeStepShiftBits;
+    uint IndicesByteOffset;
     uint GeometryHashLo;
     uint GeometryHashHi;
 };
@@ -380,7 +386,7 @@ inline KiteClusterBVHHeader KiteLoadClusterBVHHeader(ByteAddressBuffer buf, uint
     h.Magic                  = w0.x; h.Version = w0.y; h.BVHNodeCount = w0.z; h.BVHClusterIndexCount = w0.w;
     h.RootBVHNodeIndex       = w1.x; h.MaxBVHDepth = w1.y; h.TotalDAGNodeCount = w1.z; h.ParentErrorsByteOffset = w1.w;
     h.BVHNodesByteOffset     = w2.x; h.ClusterIndicesByteOffset = w2.y; h.DAGNodesByteOffset = w2.z; h.TotalBlobBytes = w2.w;
-    h.LevelCount             = w3.x; h.QuantizeStepShiftBits = w3.y; h.GeometryHashLo = w3.z; h.GeometryHashHi = w3.w;
+    h.LevelCount             = w3.x; h.IndicesByteOffset = w3.y; h.GeometryHashLo = w3.z; h.GeometryHashHi = w3.w;
     return h;
 }
 
@@ -462,6 +468,56 @@ inline bool KiteClusterMatchesExactCut(
     }
     float parProjErr = KiteComputeDAGProjectedError(node.ParentSphere, parentError, inst, cut);
     return (parProjErr > cut.ProjectionParams.y);
+}
+
+inline bool KiteBVHFrustumTestLocalAABB(DAGCutConstants cut, GPUInstanceData inst, float3 bMin, float3 bMax) {
+    if ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM) == 0u) {
+        return true;
+    }
+    if (!all(isfinite(bMin)) || !all(isfinite(bMax)) ||
+        bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
+        return true;
+    }
+    float maxWPO = max(inst.LocalBoundsMaxAndPad.w, 0.0f);
+    if (maxWPO > 0.0f) {
+        float minAxisScale = max(min(length(inst.WorldCol0.xyz), min(length(inst.WorldCol1.xyz), length(inst.WorldCol2.xyz))), 1e-4f);
+        float localWPO = maxWPO / minAxisScale;
+        bMin -= float3(localWPO, localWPO, localWPO);
+        bMax += float3(localWPO, localWPO, localWPO);
+    }
+    float4 clips[8];
+    [unroll]
+    for (uint i = 0u; i < 8u; ++i) {
+        float3 lp = float3(
+            (i & 1u) != 0u ? bMax.x : bMin.x,
+            (i & 2u) != 0u ? bMax.y : bMin.y,
+            (i & 4u) != 0u ? bMax.z : bMin.z);
+        float4 wp = KiteInstanceTransformPoint(inst, lp);
+        clips[i] =
+            cut.ViewProjCol0 * wp.x +
+            cut.ViewProjCol1 * wp.y +
+            cut.ViewProjCol2 * wp.z +
+            cut.ViewProjCol3 * wp.w;
+    }
+    [unroll]
+    for (int plane = 0; plane < 6; ++plane) {
+        bool outside = true;
+        [unroll]
+        for (int c = 0; c < 8; ++c) {
+            float4 p = clips[c];
+            float v = (plane == 0) ? (p.x + p.w) :
+                      (plane == 1) ? (p.w - p.x) :
+                      (plane == 2) ? (p.y + p.w) :
+                      (plane == 3) ? (p.w - p.y) :
+                      (plane == 4) ? p.z : (p.w - p.z);
+            if (v >= 0.0f) {
+                outside = false;
+                break;
+            }
+        }
+        if (outside) return false;
+    }
+    return true;
 }
 
 #endif // KITE_CLUSTER_DAG_COMMON_HLSLI

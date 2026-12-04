@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/ClusterDAGData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderGraph.hpp>
@@ -21,82 +22,92 @@ namespace Kite {
     struct GPUClusterDAGSelectorDesc {
         uint32_t MaxInstances = 4096u;
         uint32_t MaxOutputClusters = 16384u;
+        uint32_t MaxQueueNodes = 0u; // 0 = auto >= max(MaxOutputClusters * 2, 65536)
         RHI::RHIIndirectCountMode RequestedCountMode = RHI::RHIIndirectCountMode::Auto;
         uint32_t FrameSlotCount = 3u;
         std::string DebugName = "GPUClusterDAGSelector";
     };
 
     /**
-     * @brief Zero-readback GPU Compute Cluster DAG cut selector (`C23-07.2`).
-     *        Traverses cooked `CDAG` hierarchies in `UnifiedGeometryArena` (`space8`) per view and
-     *        publishes one complete cut to `RHIIndirectCommandBatch` + `VisDrawRecord` + `GPUSelectedCluster`.
+     * @brief Zero-readback GPU Compute multi-pass DispatchIndirect N-ary Cluster BVH selector (`M26-C2.1`).
+     *        Traverses cooked `CBVH` / `CDAG` hierarchies in `UnifiedGeometryArena` (`space8`) via
+     *        ping-pong device queues without cross-workgroup spinlocks and publishes to
+     *        `RHIIndirectCommandBatch` + `VisDrawRecord` + `GPUSelectedCluster`.
      */
     class GPUClusterDAGSelector {
     public:
         GPUClusterDAGSelector() = default;
-        ~GPUClusterDAGSelector();
+        KITE_API ~GPUClusterDAGSelector();
 
         GPUClusterDAGSelector(const GPUClusterDAGSelector&) = delete;
         GPUClusterDAGSelector& operator=(const GPUClusterDAGSelector&) = delete;
 
-        bool Init(const GPUClusterDAGSelectorDesc& desc = {});
-        void Shutdown();
-        bool IsValid() const;
+        KITE_API bool Init(const GPUClusterDAGSelectorDesc& desc = {});
+        KITE_API void Shutdown();
+        KITE_API bool IsValid() const;
 
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         const RootSignatureValidationResult& GetLayoutValidation() const { return m_LayoutValidation; }
         uint32_t GetMaxInstances() const { return m_Desc.MaxInstances; }
         uint32_t GetMaxOutputClusters() const { return m_Desc.MaxOutputClusters; }
+        uint32_t GetMaxQueueNodes() const { return m_EffectiveMaxQueueNodes; }
         bool IsPrepared() const { return m_Prepared; }
 
-        bool BeginFrame();
+        KITE_API bool BeginFrame();
 
-        bool Prepare(const DAGCutConstants& constants,
-                     std::span<const DAGInstanceInput> inputs,
-                     const RHI::RHIBuffer& geometryArena,
-                     const RHI::RHIBuffer& instancesBuffer);
+        KITE_API bool Prepare(const DAGCutConstants& constants,
+                              std::span<const DAGInstanceInput> inputs,
+                              const RHI::RHIBuffer& geometryArena,
+                              const RHI::RHIBuffer& instancesBuffer);
 
-        bool DeclareSelectPass(RenderGraph& graph,
-                               std::string_view passName,
-                               const RHI::RHIBuffer& geometryArena,
-                               const RHI::RHIBuffer& instancesBuffer) const;
+        KITE_API bool DeclareSelectPass(RenderGraph& graph,
+                                        std::string_view passName,
+                                        const RHI::RHIBuffer& geometryArena,
+                                        const RHI::RHIBuffer& instancesBuffer) const;
 
-        bool DeclareSelectReads(RenderGraph& graph,
-                                std::string_view passName,
-                                const RHI::RHIBuffer& geometryArena,
-                                const RHI::RHIBuffer& instancesBuffer) const;
+        KITE_API bool DeclareSelectReads(RenderGraph& graph,
+                                         std::string_view passName,
+                                         const RHI::RHIBuffer& geometryArena,
+                                         const RHI::RHIBuffer& instancesBuffer) const;
 
-        bool RecordSelect(RHI::RHICommandBuffer& commands);
+        KITE_API bool RecordSelect(RHI::RHICommandBuffer& commands);
 
-        void StampCompletion(RHI::RHICompletionToken token);
+        KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
         const RHI::RHIIndirectCommandBatch& GetIndirectBatch() const { return m_IndirectBatch; }
         uint32_t GetActiveSlotIndex() const { return static_cast<uint32_t>(m_ActiveSlot); }
-        const RHI::RHIBuffer* GetVisDrawRecordsBuffer() const;
-        const RHI::RHIBuffer* GetSelectedClustersBuffer() const;
-        const RHI::RHIBuffer* GetMeshTaskArgBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetVisDrawRecordsBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetSelectedClustersBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetMeshTaskArgBuffer() const;
 
         /// Test/diagnostic helper (NEVER called during frame submission).
-        bool ReadbackSelection(DAGCutTelemetry& outTelemetry,
-                               std::vector<GPUSelectedCluster>& outClusters,
-                               std::vector<VisDrawRecord>& outVisRecords,
-                               std::vector<nri::DrawIndexedDesc>& outArgs) const;
+        KITE_API bool ReadbackSelection(DAGCutTelemetry& outTelemetry,
+                                        std::vector<GPUSelectedCluster>& outClusters,
+                                        std::vector<VisDrawRecord>& outVisRecords,
+                                        std::vector<nri::DrawIndexedDesc>& outArgs) const;
 
     private:
         struct SlotResources {
-            RHI::RHIBuffer CutConstantsCB;
+            RHI::RHIBuffer CutConstantsBuffer;
             RHI::RHIBuffer InputsBuffer;
             RHI::RHIBuffer VisDrawRecordsBuffer;
             RHI::RHIBuffer SelectedClustersBuffer;
             RHI::RHIBuffer MeshTaskArgBuffer;
+            RHI::RHIBuffer NodeQueueABuffer;
+            RHI::RHIBuffer NodeQueueBBuffer;
+            RHI::RHIBuffer QueueCountsBuffer;
+            RHI::RHIBuffer BVHDispatchArgsBuffer;
             nri::DescriptorSet* Space2Set = nullptr;
+            nri::DescriptorSet* Space2TraverseSet = nullptr;
             nri::DescriptorSet* Space8Set = nullptr;
+            nri::DescriptorSet* Space8TraverseSet = nullptr;
         };
 
         bool CreatePipeline();
         bool InitSlots();
 
         GPUClusterDAGSelectorDesc m_Desc{};
+        uint32_t m_EffectiveMaxQueueNodes = 65536u;
         std::string m_Diagnostic;
         uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
@@ -106,11 +117,16 @@ namespace Kite {
 
         RootSignatureValidationResult m_LayoutValidation{};
         RHI::RHIPipelineLayout m_Layout;
+        RHI::RHIPipelineLayout m_TraverseLayout;
         RHI::RHIShaderBytecode m_ClearCS;
-        RHI::RHIShaderBytecode m_SelectCS;
+        RHI::RHIShaderBytecode m_SeedRootsCS;
+        RHI::RHIShaderBytecode m_PrepArgsCS;
+        RHI::RHIShaderBytecode m_TraverseLevelCS;
         RHI::RHIShaderBytecode m_FinalizeMeshTaskCS;
         nri::Pipeline* m_ClearPSO = nullptr;
-        nri::Pipeline* m_SelectPSO = nullptr;
+        nri::Pipeline* m_SeedRootsPSO = nullptr;
+        nri::Pipeline* m_PrepArgsPSO = nullptr;
+        nri::Pipeline* m_TraverseLevelPSO = nullptr;
         nri::Pipeline* m_FinalizeMeshTaskPSO = nullptr;
 
         RHI::RHIIndirectCommandBatch m_IndirectBatch;
@@ -119,6 +135,8 @@ namespace Kite {
 
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
+        nri::Buffer* m_ActiveArenaNative = nullptr;
+        nri::Buffer* m_ActiveInstancesNative = nullptr;
     };
 
 } // namespace Kite

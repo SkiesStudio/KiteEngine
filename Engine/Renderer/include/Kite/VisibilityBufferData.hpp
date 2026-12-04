@@ -25,7 +25,7 @@ namespace Kite {
     inline constexpr uint32_t kVisGBufferFlagAnisoBitangentNeg = 1u << 4;
 
     inline constexpr uint32_t kVisBufferClearDrawID         = 0u;
-    inline constexpr uint32_t kVisBufferMaxDrawRecords      = 65536u;
+    inline constexpr uint32_t kVisBufferMaxDrawRecords      = 524288u;
     inline constexpr uint32_t kVisMeshModeIndirectList      = 0x80000000u;
     inline constexpr uint32_t kVisBufferMaxVerticesPerCluster      = 64u;
     inline constexpr uint32_t kVisBufferMaxTrianglesPerCluster     = 126u;

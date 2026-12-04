@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <NRI.h>
@@ -47,7 +48,7 @@ namespace Kite::RHI {
     class RHIIndirectCommandBatch {
     public:
         RHIIndirectCommandBatch() = default;
-        ~RHIIndirectCommandBatch();
+        KITE_API ~RHIIndirectCommandBatch();
 
         RHIIndirectCommandBatch(const RHIIndirectCommandBatch&) = delete;
         RHIIndirectCommandBatch& operator=(const RHIIndirectCommandBatch&) = delete;
@@ -57,10 +58,10 @@ namespace Kite::RHI {
         /**
          * @brief Allocate per-frame-in-flight indirect argument and count buffers on the active device epoch.
          */
-        bool Init(const RHIIndirectCommandBatchDesc& desc);
-        void Shutdown();
+        KITE_API bool Init(const RHIIndirectCommandBatchDesc& desc);
+        KITE_API void Shutdown();
 
-        bool IsValid() const;
+        KITE_API bool IsValid() const;
         uint32_t GetFrameSlotCount() const { return static_cast<uint32_t>(m_Slots.size()); }
         uint32_t GetMaxDrawCount() const { return m_MaxDrawCount; }
         uint32_t GetCommandStride() const { return m_CommandStride; }
@@ -70,29 +71,29 @@ namespace Kite::RHI {
         RHIIndirectCountMode GetResolvedMode() const { return m_ResolvedMode; }
         bool UsesHardwareCountBuffer() const { return m_ResolvedMode == RHIIndirectCountMode::HardwareCountBuffer; }
 
-        const RHIBuffer* GetArgumentBuffer(uint32_t slotIndex) const;
-        RHIBuffer* GetArgumentBuffer(uint32_t slotIndex);
-        const RHIBuffer* GetCountBuffer(uint32_t slotIndex) const;
-        RHIBuffer* GetCountBuffer(uint32_t slotIndex);
-        const RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex) const;
-        RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex);
-        RHIResourceLease AcquireArgumentLease(uint32_t slotIndex) const;
-        RHIResourceLease AcquireCountLease(uint32_t slotIndex) const;
-        RHIResourceLease AcquireInstanceLookupLease(uint32_t slotIndex) const;
+        KITE_API const RHIBuffer* GetArgumentBuffer(uint32_t slotIndex) const;
+        KITE_API RHIBuffer* GetArgumentBuffer(uint32_t slotIndex);
+        KITE_API const RHIBuffer* GetCountBuffer(uint32_t slotIndex) const;
+        KITE_API RHIBuffer* GetCountBuffer(uint32_t slotIndex);
+        KITE_API const RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex) const;
+        KITE_API RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex);
+        KITE_API RHIResourceLease AcquireArgumentLease(uint32_t slotIndex) const;
+        KITE_API RHIResourceLease AcquireCountLease(uint32_t slotIndex) const;
+        KITE_API RHIResourceLease AcquireInstanceLookupLease(uint32_t slotIndex) const;
 
-        bool IsRangeValid(uint32_t slotIndex,
-                          uint32_t drawCapOverride = 0,
-                          uint64_t argOffset = 0,
-                          uint64_t countOffset = 0) const;
+        KITE_API bool IsRangeValid(uint32_t slotIndex,
+                                   uint32_t drawCapOverride = 0,
+                                   uint64_t argOffset = 0,
+                                   uint64_t countOffset = 0) const;
 
         /**
          * @brief Record a graph-validated indexed indirect draw using the slot's argument and resolved count policy.
          */
-        bool RecordDrawIndexed(RHICommandBuffer& commands,
-                               uint32_t slotIndex,
-                               uint32_t drawCapOverride = 0,
-                               uint64_t argOffset = 0,
-                               uint64_t countOffset = 0) const;
+        KITE_API bool RecordDrawIndexed(RHICommandBuffer& commands,
+                                        uint32_t slotIndex,
+                                        uint32_t drawCapOverride = 0,
+                                        uint64_t argOffset = 0,
+                                        uint64_t countOffset = 0) const;
 
     private:
         struct FrameSlot {

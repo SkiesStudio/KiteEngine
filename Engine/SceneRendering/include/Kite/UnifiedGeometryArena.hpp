@@ -168,39 +168,39 @@ namespace Kite {
         /// Admits (or returns cached) immutable RHIMeshView vertex, index, and LOD descriptor blocks.
         KITE_API ArenaGeometryHandle AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
                                                    RHI::RHICommandBuffer* activeCmd = nullptr);
-        bool IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
-        bool HasMeshletsForMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
+        KITE_API bool IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
+        KITE_API bool HasMeshletsForMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
 
         /// Retires a tracked asset's resident blocks behind inFlightToken.
-        void RetireAsset(uint64_t assetKey, RHI::RHICompletionToken inFlightToken = {});
+        KITE_API void RetireAsset(uint64_t assetKey, RHI::RHICompletionToken inFlightToken = {});
 
-        std::optional<AssetAdmissionReport> FindAssetReport(uint64_t assetKey) const;
-        std::vector<AssetAdmissionReport> GetAllAssetReports() const;
+        KITE_API std::optional<AssetAdmissionReport> FindAssetReport(uint64_t assetKey) const;
+        KITE_API std::vector<AssetAdmissionReport> GetAllAssetReports() const;
 
         /// Suballocates 64-byte aligned arena memory and copies raw payload into it.
-        bool SuballocateAndUploadRaw(const void* data,
-                                     uint64_t sizeBytes,
-                                     uint64_t& outByteOffset,
-                                     RHI::RHICommandBuffer* activeCmd = nullptr);
+        KITE_API bool SuballocateAndUploadRaw(const void* data,
+                                              uint64_t sizeBytes,
+                                              uint64_t& outByteOffset,
+                                              RHI::RHICommandBuffer* activeCmd = nullptr);
 
         /// Retires a raw allocation once the provided completion token has retired on the GPU.
-        void RetireAllocation(uint64_t offset, uint64_t sizeBytes, RHI::RHICompletionToken token);
+        KITE_API void RetireAllocation(uint64_t offset, uint64_t sizeBytes, RHI::RHICompletionToken token);
 
         /// Stamps any staging allocations recorded onto an external activeCmd with its submission token.
-        void StampPendingStaging(RHI::RHICompletionToken token);
+        KITE_API void StampPendingStaging(RHI::RHICompletionToken token);
 
         /// Releases completed retired blocks & staging buffers back to the free list.
-        void ReclaimCompletedAllocations();
+        KITE_API void ReclaimCompletedAllocations();
 
-        bool BindVertexAndIndexBuffers(RHI::RHICommandBuffer& commands) const;
-        bool DeclareRead(RenderGraph& graph, std::string_view pass) const;
+        KITE_API bool BindVertexAndIndexBuffers(RHI::RHICommandBuffer& commands) const;
+        KITE_API bool DeclareRead(RenderGraph& graph, std::string_view pass) const;
 
         const RHI::RHIBuffer* GetBuffer() const { return IsValid() ? &m_Buffer : nullptr; }
         RHI::RHIBuffer* GetBuffer() { return IsValid() ? &m_Buffer : nullptr; }
         nri::Descriptor* GetSRV() const { return IsValid() ? m_Buffer.GetSRV() : nullptr; }
         RHI::RHIResourceLease AcquireBufferLease() const { return IsValid() ? m_Buffer.AcquireLease() : RHI::RHIResourceLease{}; }
 
-        UnifiedGeometryArenaStats GetStats() const;
+        KITE_API UnifiedGeometryArenaStats GetStats() const;
         const std::string& GetLastDiagnostic() const { return m_LastDiagnostic; }
 
     private:

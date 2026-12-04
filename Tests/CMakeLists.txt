@@ -269,3 +269,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26ClusterCookerTests PROPERTIES LABELS "m26;nanite;cooker;cpu" TIMEOUT 180)
+
+add_executable(KiteM26RasterAndCullTests
+    src/Test_M26RasterAndCull.cpp
+)
+target_link_libraries(KiteM26RasterAndCullTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM26RasterAndCullTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26RasterAndCullTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26RasterAndCullTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26RasterAndCullTests
+    COMMAND KiteM26RasterAndCullTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26RasterAndCullTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 240)

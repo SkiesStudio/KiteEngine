@@ -282,6 +282,13 @@ namespace Kite {
                     { "CSSelectCut", S::Compute },
                     { "CSFinalizeMeshTaskArg", S::Compute }
                 } },
+                { "BVHTraverseLevel.hlsl", {
+                    { "CSClear", S::Compute },
+                    { "CSSeedRootQueue", S::Compute },
+                    { "CSPrepareIndirectArgs", S::Compute },
+                    { "CSBVHTraverseLevel", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },
+                    { "CSFinalizeMeshTaskArg", S::Compute }
+                } },
                 { "VisBufferBinning.hlsl", {
                     { "CSBinClear", S::Compute },
                     { "CSBinClassify", S::Compute },

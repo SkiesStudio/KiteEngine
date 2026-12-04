@@ -122,7 +122,7 @@ namespace Kite {
         uint32_t TotalBlobBytes = 0u;
 
         uint32_t LevelCount = 0u;
-        uint32_t QuantizeStepShiftBits = 0u;
+        uint32_t IndicesByteOffset = 0u;
         uint32_t GeometryHashLo = 0u;
         uint32_t GeometryHashHi = 0u;
 
@@ -279,7 +279,8 @@ namespace Kite {
         /// Packs a 64B-aligned GPU `CBVH` N-ary Cluster BVH blob scaling beyond 4096 nodes (`1M+` tris/mesh).
         KITE_API static bool PackGPUBVHBlob(const StaticClusterDAGData& data,
                                             std::vector<uint8_t>& outBlob,
-                                            std::string* outError = nullptr);
+                                            std::string* outError = nullptr,
+                                            bool includeExpandedIndices = false);
 
         /// Crack-free power-of-2 integer grid position quantization / dequantization.
         KITE_API static int32_t QuantizePositionAxis(float coord, int32_t stepShift);
