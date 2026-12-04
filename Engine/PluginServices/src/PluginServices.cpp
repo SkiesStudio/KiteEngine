@@ -37,6 +37,7 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
     }
     SceneNavigationBridge::UnregisterAllProvidersForOwner(owner);
     DestroyOwnerPluginPhysicsBodies(*this, owner);
+    ClearOwnerPluginBus(*this, owner);
     if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
         for (const std::uint64_t sceneId : ovIt->second) {
             if (SceneData* sd = SceneData::FindInstance(sceneId)) {
@@ -1324,6 +1325,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     InitAssetIOService(*m_State);
     InitPhysicsServiceExtensions(*m_State);
     InitNavigationServiceExtensions(*m_State);
+    InitPluginBusService(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1350,6 +1352,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::EnvironmentServiceId && size <= sizeof(SDK::EnvironmentService)) return &state->EnvironmentApi;
         if (service == SDK::ProceduralGeometryServiceId && size <= sizeof(SDK::ProceduralGeometryService)) return &state->ProceduralApi;
         if (service == SDK::AssetIOServiceId && size <= sizeof(SDK::AssetIOService)) return &state->AssetIOApi;
+        if (service == SDK::PluginBusServiceId && size <= sizeof(SDK::PluginBusService)) return &state->PluginBusApi;
         return nullptr;
     };
 }
@@ -1397,6 +1400,7 @@ void PluginServiceSession::Stop() {
     m_State->EnvironmentApi = {};
     m_State->ProceduralApi = {};
     m_State->AssetIOApi = {};
+    m_State->PluginBusApi = {};
     SceneExtensionRegistry::Unregister(ExtensionKeyString());
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;

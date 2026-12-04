@@ -178,6 +178,22 @@ struct PluginOwnedPhysicsBody {
     PhysicsBodyHandle Handle{};
 };
 
+struct PluginBusInterfaceEntry {
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    const void* VTablePtr = nullptr;
+    std::uint32_t StructSize = 0;
+};
+
+struct PluginBusSubscriptionEntry {
+    std::uint64_t SubscriptionId = 0;
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    std::string Topic;
+    SDK::PluginEventCallback Callback = nullptr;
+    void* SubscriberUser = nullptr;
+};
+
 class PluginScene;
 
 } // namespace Kite::PluginServicesDetail
@@ -202,9 +218,13 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::EnvironmentService EnvironmentApi{};
     SDK::ProceduralGeometryService ProceduralApi{};
     SDK::AssetIOService AssetIOApi{};
+    SDK::PluginBusService PluginBusApi{};
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, PluginServicesDetail::PluginOwnedPhysicsBody>> PluginPhysicsBodies;
     std::uint64_t NextPluginPhysicsBodyId = 1;
+    std::unordered_map<std::string, PluginServicesDetail::PluginBusInterfaceEntry> PluginBusInterfaces;
+    std::vector<PluginServicesDetail::PluginBusSubscriptionEntry> PluginBusSubscriptions;
+    std::uint64_t NextPluginBusSubscriptionId = 1;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
         PluginServicesDetail::PluginScene* Scene = nullptr;
@@ -832,5 +852,7 @@ void InitAssetIOService(PluginServiceSession::State& state);
 void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
 void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);
 void InitNavigationServiceExtensions(PluginServiceSession::State& state);
+void InitPluginBusService(PluginServiceSession::State& state);
+void ClearOwnerPluginBus(PluginServiceSession::State& state, std::uint64_t owner);
 
 } // namespace Kite::PluginServicesDetail

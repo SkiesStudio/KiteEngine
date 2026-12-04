@@ -1,0 +1,95 @@
+#pragma once
+#include <Kite/SDK/CoreTypes.hpp>
+#include <cstdint>
+#include <type_traits>
+
+namespace Kite::SDK::Contracts {
+
+inline constexpr const char* kTerrainSurfaceInterfaceV1 = "kite.terrain.surface/v1";
+inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
+inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
+inline constexpr const char* kSplineModifiedEventTopic = "world.spline.modified";
+
+struct TerrainSurfaceSampleV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Found;
+    std::uint8_t IsHole;
+    std::uint8_t Reserved[2];
+    float Height;
+    float Normal[3];
+    std::uint32_t DominantSurfaceTagId;
+    std::uint32_t LayerIndices[4];
+    float LayerWeights[4];
+    float GroundAlbedoRGB[3];
+};
+static_assert(std::is_standard_layout_v<TerrainSurfaceSampleV1> &&
+              std::is_trivially_copyable_v<TerrainSurfaceSampleV1>);
+
+struct TerrainSurfaceInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*SampleSurface)(void* user, std::uint64_t sceneId, float worldX, float worldZ,
+        TerrainSurfaceSampleV1* outSample);
+};
+static_assert(std::is_standard_layout_v<TerrainSurfaceInterfaceV1> &&
+              std::is_trivially_copyable_v<TerrainSurfaceInterfaceV1>);
+
+struct SplineSampleV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Valid;
+    std::uint8_t ClosedLoop;
+    std::uint8_t Reserved[2];
+    float Position[3];
+    float Tangent[3];
+    float Up[3];
+    float Right[3];
+    float Distance;
+    float Width;
+    float RollDeg;
+    std::uint32_t SurfaceTagId;
+};
+static_assert(std::is_standard_layout_v<SplineSampleV1> &&
+              std::is_trivially_copyable_v<SplineSampleV1>);
+
+struct SplineCurveInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*GetTotalLength)(void* user, std::uint64_t sceneId, std::uint64_t entityId, float* outLength);
+    bool (*SampleAtDistance)(void* user, std::uint64_t sceneId, std::uint64_t entityId, float distance,
+        SplineSampleV1* outSample);
+    bool (*ClosestPoint)(void* user, std::uint64_t sceneId, std::uint64_t entityId, const float* worldPos3,
+        SplineSampleV1* outSample);
+    std::uint32_t (*ListSceneSplines)(void* user, std::uint64_t sceneId,
+        std::uint64_t* outEntityIds, std::uint32_t maxCount);
+};
+static_assert(std::is_standard_layout_v<SplineCurveInterfaceV1> &&
+              std::is_trivially_copyable_v<SplineCurveInterfaceV1>);
+
+struct TerrainModifiedEventV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    float BoundsMin[3];
+    float BoundsMax[3];
+    std::uint32_t ModificationMask; // bit 0: heights, bit 1: holes, bit 2: splats
+    std::uint32_t Reserved;
+};
+static_assert(std::is_standard_layout_v<TerrainModifiedEventV1> &&
+              std::is_trivially_copyable_v<TerrainModifiedEventV1>);
+
+struct SplineModifiedEventV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t SceneId;
+    std::uint64_t EntityId;
+    float BoundsMin[3];
+    float BoundsMax[3];
+};
+static_assert(std::is_standard_layout_v<SplineModifiedEventV1> &&
+              std::is_trivially_copyable_v<SplineModifiedEventV1>);
+
+} // namespace Kite::SDK::Contracts
