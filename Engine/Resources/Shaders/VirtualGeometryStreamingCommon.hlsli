@@ -5,6 +5,9 @@
 
 #define KITE_VG_PHYSICAL_SLOT_BYTES       131072u
 #define KITE_VG_INVALID_PHYSICAL_SLOT     0xFFFFu
+#define KITE_VG_INVALID_PAGE_TABLE_INDEX  0xFFFFFFFFu
+#define KITE_VG_INVALID_GROUP_BIT_INDEX   0xFFFFFFFFu
+#define KITE_VG_INVALID_GROUP_INDEX       0xFFFFFFFFu
 #define KITE_VG_PAGE_REQUEST_CAPACITY     4096u
 #define KITE_VG_PAGE_REQ_HASH_CAPACITY    8192u
 #define KITE_VG_PAGE_REQ_HASH_EMPTY       0xFFFFFFFFu
@@ -40,6 +43,24 @@ struct GPUPageFixupCommand {
     uint EnableFlag;
 };
 
+struct GPUStreamingNodeDesc {
+    uint  ParentGroupIndex;
+    uint  ChildGroupIndex;
+    uint  OwnAndChildPage; // bits0..15=OwnPageIndex, bits16..31=ChildPageIndex
+    uint  LevelAndFlags;   // bits0..15=Level, bit16=IsRoot
+    float SelfError;
+    float ParentError;
+    uint  AssetRuntimeID;
+    uint  GroupBitBase;
+};
+
+struct GPUStreamingCutOutput {
+    uint DAGNodeIndex;
+    uint ResultCode;   // 1=ExactResident, 2=AncestorFallback
+    uint PhysicalSlot;
+    uint OwnPageIndex;
+};
+
 // Lock-free open-addressed deduplication accumulator backed by CSCompactPageRequests.
 void KiteRecordPageRequest(
     RWStructuredBuffer<uint> hashKeys,
@@ -72,6 +93,68 @@ void KiteRecordPageRequest(
             }
         }
     }
+}
+
+bool KiteIsGroupResident(StructuredBuffer<uint> groupResidencyMask, uint globalGroupBitIndex) {
+    uint wordIdx = globalGroupBitIndex >> 5u;
+    uint bitMask = 1u << (globalGroupBitIndex & 31u);
+    return (groupResidencyMask[wordIdx] & bitMask) != 0u;
+}
+
+// Evaluates a DAG node against live GPU PageTable & GroupResidencyMask:
+//   0 = Not part of active cut (non-resident own/parent page, parent cut too fine, or resident child handles it)
+//   1 = Selected at target error (ExactResident)
+//   2 = Selected as Coarser Resident Ancestor Fallback while desired child group is missing (emits PageRequest)
+uint KiteEvaluateStreamingCutNode(
+    StructuredBuffer<GPUPageTableEntry> pageTable,
+    StructuredBuffer<uint> groupResidencyMask,
+    RWStructuredBuffer<uint> reqHashKeys,
+    RWStructuredBuffer<uint> reqHashPriorities,
+    uint pageTableBase,
+    uint hashMask,
+    GPUStreamingNodeDesc node,
+    float errorThreshold,
+    out uint outPhysicalSlot,
+    out uint outOwnPageIndex)
+{
+    outPhysicalSlot = KITE_VG_INVALID_PHYSICAL_SLOT;
+    uint ownPage = node.OwnAndChildPage & 0xFFFFu;
+    uint childPage = (node.OwnAndChildPage >> 16u) & 0xFFFFu;
+    outOwnPageIndex = ownPage;
+
+    GPUPageTableEntry ownEntry = pageTable[pageTableBase + ownPage];
+    if ((ownEntry.PhysicalSlotAndFlags & KITE_VG_PAGE_TABLE_FLAG_RESIDENT) == 0u) {
+        return 0u;
+    }
+
+    if (node.ParentGroupIndex != KITE_VG_INVALID_GROUP_INDEX) {
+        if (!KiteIsGroupResident(groupResidencyMask, node.GroupBitBase + node.ParentGroupIndex)) {
+            return 0u;
+        }
+    }
+
+    if (node.ParentError <= errorThreshold) {
+        return 0u;
+    }
+
+    bool wantsRefine = (node.ChildGroupIndex != KITE_VG_INVALID_GROUP_INDEX) && (node.SelfError > errorThreshold);
+    if (!wantsRefine) {
+        outPhysicalSlot = ownEntry.PhysicalSlotAndFlags & KITE_VG_PAGE_TABLE_SLOT_MASK;
+        return 1u;
+    }
+
+    if (KiteIsGroupResident(groupResidencyMask, node.GroupBitBase + node.ChildGroupIndex)) {
+        return 0u;
+    }
+
+    if (childPage != 0xFFFFu) {
+        float ratio = node.SelfError / max(errorThreshold, 1e-3f);
+        uint prio = clamp(uint(ratio * 100.0f), 1u, 1000000u);
+        KiteRecordPageRequest(reqHashKeys, reqHashPriorities, hashMask, node.AssetRuntimeID, childPage, prio);
+    }
+
+    outPhysicalSlot = ownEntry.PhysicalSlotAndFlags & KITE_VG_PAGE_TABLE_SLOT_MASK;
+    return 2u;
 }
 
 #endif

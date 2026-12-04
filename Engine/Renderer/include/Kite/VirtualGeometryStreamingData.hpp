@@ -4,15 +4,20 @@
 
 namespace Kite {
 
-    inline constexpr uint32_t kVGPhysicalSlotBytes       = 128u * 1024u; // 128 KB fixed physical VRAM slot
-    inline constexpr uint64_t kVGDefaultPoolBudgetBytes  = 256ull * 1024ull * 1024ull; // 256 MB default streaming pool
-    inline constexpr uint32_t kVGInvalidPhysicalSlot     = 0xFFFFu;
-    inline constexpr uint32_t kVGPageRequestCapacity     = 4096u;
-    inline constexpr uint32_t kVGPageRequestHashCapacity = 8192u; // Must remain a power of two >= 2 * capacity
-    inline constexpr uint32_t kVGPageRequestHashEmptyKey = 0xFFFFFFFFu;
-    inline constexpr uint32_t kVGPageTableFlagResident   = 1u << 31;
-    inline constexpr uint32_t kVGPageTableFlagRoot       = 1u << 30;
-    inline constexpr uint32_t kVGPageTableSlotMask       = 0xFFFFu;
+    inline constexpr uint32_t kVGPhysicalSlotBytes             = 128u * 1024u; // 128 KB fixed physical VRAM slot
+    inline constexpr uint64_t kVGDefaultPoolBudgetBytes        = 256ull * 1024ull * 1024ull; // 256 MB default streaming pool
+    inline constexpr uint32_t kVGInvalidPhysicalSlot           = 0xFFFFu;
+    inline constexpr uint32_t kVGInvalidPageTableIndex         = 0xFFFFFFFFu;
+    inline constexpr uint32_t kVGInvalidGroupBitIndex          = 0xFFFFFFFFu;
+    inline constexpr uint32_t kVGDefaultMaxPageTableEntries    = 16384u;
+    inline constexpr uint32_t kVGDefaultMaxGroupResidencyBits  = 262144u; // 8,192 uint32 words = 32 KB
+    inline constexpr uint32_t kVGMaxFixupCommandsPerFrame      = 4096u;
+    inline constexpr uint32_t kVGPageRequestCapacity           = 4096u;
+    inline constexpr uint32_t kVGPageRequestHashCapacity       = 8192u; // Must remain a power of two >= 2 * capacity
+    inline constexpr uint32_t kVGPageRequestHashEmptyKey       = 0xFFFFFFFFu;
+    inline constexpr uint32_t kVGPageTableFlagResident         = 1u << 31;
+    inline constexpr uint32_t kVGPageTableFlagRoot             = 1u << 30;
+    inline constexpr uint32_t kVGPageTableSlotMask             = 0xFFFFu;
 
     /// Byte-locked 16-byte GPU page feedback header written atomically by CSCompactPageRequests.
     struct alignas(16) GPUPageRequestHeader {
@@ -52,10 +57,37 @@ namespace Kite {
         uint32_t GlobalPageTableIndex = 0u;
         uint32_t PhysicalSlotAndFlags = kVGInvalidPhysicalSlot;
         uint32_t GlobalGroupBitIndex = 0u;
-        uint32_t EnableFlag = 0u;
+        uint32_t EnableFlag = 0u; // bit0=enable group bit, bits16..31=AssetRuntimeID
 
         bool operator==(const GPUPageFixupCommand&) const = default;
     };
     static_assert(sizeof(GPUPageFixupCommand) == 16, "GPUPageFixupCommand must be 16 bytes");
+
+    /// Byte-locked 32-byte per-cluster streaming cut descriptor evaluated atomically against GPU PageTable + GroupMask.
+    struct alignas(16) GPUStreamingNodeDesc {
+        uint32_t ParentGroupIndex = 0xFFFFFFFFu;
+        uint32_t ChildGroupIndex  = 0xFFFFFFFFu;
+        uint16_t OwnPageIndex     = 0u;
+        uint16_t ChildPageIndex   = 0xFFFFu;
+        uint32_t LevelAndFlags    = 0u; // bits0..15=Level, bit16=IsRoot
+        float    SelfError        = 0.0f;
+        float    ParentError      = 1e30f;
+        uint32_t AssetRuntimeID   = 0u;
+        uint32_t GroupBitBase     = 0u;
+
+        bool operator==(const GPUStreamingNodeDesc&) const = default;
+    };
+    static_assert(sizeof(GPUStreamingNodeDesc) == 32, "GPUStreamingNodeDesc must be 32 bytes");
+
+    /// Byte-locked 16-byte GPU streaming cut selection record (exact leaf cut vs coarser resident ancestor fallback).
+    struct alignas(16) GPUStreamingCutOutput {
+        uint32_t DAGNodeIndex = 0u;
+        uint32_t ResultCode   = 0u; // 1=ExactResident, 2=AncestorFallback
+        uint32_t PhysicalSlot = kVGInvalidPhysicalSlot;
+        uint32_t OwnPageIndex = 0u;
+
+        bool operator==(const GPUStreamingCutOutput&) const = default;
+    };
+    static_assert(sizeof(GPUStreamingCutOutput) == 16, "GPUStreamingCutOutput must be 16 bytes");
 
 } // namespace Kite

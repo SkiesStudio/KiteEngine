@@ -30,10 +30,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -1091,11 +1093,635 @@ namespace {
         return ok;
     }
 
+    bool VerifyDAGCutWatertightOracle(const StaticClusterDAGData& dag,
+                                      const std::vector<GPUStreamingCutOutput>& gpuCut,
+                                      std::string& outErr) {
+        const uint32_t nodeCount = static_cast<uint32_t>(dag.Nodes.size());
+        std::vector<uint8_t> isSelected(nodeCount, 0u);
+        for (const auto& rec : gpuCut) {
+            if (rec.DAGNodeIndex >= nodeCount) {
+                outErr = "Cut output node index out of range";
+                return false;
+            }
+            if (isSelected[rec.DAGNodeIndex] != 0u) {
+                outErr = "Duplicate node emitted in GPU streaming cut: " + std::to_string(rec.DAGNodeIndex);
+                return false;
+            }
+            if (rec.ResultCode != 1u && rec.ResultCode != 2u) {
+                outErr = "Invalid ResultCode in GPU streaming cut";
+                return false;
+            }
+            if (rec.PhysicalSlot == kVGInvalidPhysicalSlot) {
+                outErr = "Invalid PhysicalSlot emitted for resident cut node";
+                return false;
+            }
+            isSelected[rec.DAGNodeIndex] = 1u;
+        }
+
+        // O(V + E) exact path-coverage DP from coarsest roots down to finest Level-0 leaves.
+        std::vector<uint32_t> order(nodeCount);
+        std::iota(order.begin(), order.end(), 0u);
+        std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+            if (dag.Nodes[a].Level != dag.Nodes[b].Level) return dag.Nodes[a].Level > dag.Nodes[b].Level;
+            return a < b;
+        });
+
+        constexpr uint32_t kInf = 0x3FFFFFFFu;
+        std::vector<uint32_t> minHits(nodeCount, kInf);
+        std::vector<uint32_t> maxHits(nodeCount, 0u);
+        std::vector<uint8_t> reachable(nodeCount, 0u);
+
+        for (const uint32_t r : dag.RootNodeIndices) {
+            const uint32_t h = isSelected[r] ? 1u : 0u;
+            minHits[r] = h;
+            maxHits[r] = h;
+            reachable[r] = 1u;
+        }
+
+        for (const uint32_t u : order) {
+            if (!reachable[u]) continue;
+            const auto& un = dag.Nodes[u];
+            if (un.ChildGroupIndex == kStaticClusterDAGInvalidIndex ||
+                un.ChildGroupIndex >= dag.Groups.size()) {
+                continue;
+            }
+            const auto& g = dag.Groups[un.ChildGroupIndex];
+            for (uint32_t c = 0u; c < g.ChildCount; ++c) {
+                const uint32_t v = dag.GroupChildNodes[g.ChildOffset + c];
+                const uint32_t add = isSelected[v] ? 1u : 0u;
+                const uint32_t lo = minHits[u] + add;
+                const uint32_t hi = maxHits[u] + add;
+                if (!reachable[v]) {
+                    reachable[v] = 1u;
+                    minHits[v] = lo;
+                    maxHits[v] = hi;
+                } else {
+                    minHits[v] = (std::min)(minHits[v], lo);
+                    maxHits[v] = (std::max)(maxHits[v], hi);
+                }
+            }
+        }
+
+        uint32_t checkedLeaves = 0u;
+        for (uint32_t ni = 0u; ni < nodeCount; ++ni) {
+            if (dag.Nodes[ni].ChildGroupIndex != kStaticClusterDAGInvalidIndex) continue;
+            if (!reachable[ni]) {
+                outErr = "Unreachable DAG leaf node " + std::to_string(ni);
+                return false;
+            }
+            if (minHits[ni] != 1u || maxHits[ni] != 1u) {
+                outErr = "DAG leaf " + std::to_string(ni) +
+                         " broken path coverage (minHits=" + std::to_string(minHits[ni]) +
+                         ", maxHits=" + std::to_string(maxHits[ni]) + ")";
+                return false;
+            }
+            ++checkedLeaves;
+        }
+        return checkedLeaves > 0u;
+    }
+
+    bool TestSubtest11_DependencyGateAndAtomicGPUFixup(const char* backendName,
+                                                        const std::filesystem::path& multiPagePath,
+                                                        const VirtualGeometryPageData& multiVPAG) {
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t rootCount = dir.RootPageCount;
+        const uint32_t totalPages = dir.PageCount();
+
+        // Pick a fine streaming page pFine having at least one non-root ancestor dependency page.
+        uint32_t pFine = UINT32_MAX;
+        std::unordered_set<uint32_t> ancestorsOfFine;
+        for (uint32_t p = rootCount; p < totalPages; ++p) {
+            const auto& pDesc = dir.PageDescs[p];
+            for (uint32_t di = 0u; di < pDesc.DependencyCount; ++di) {
+                const uint16_t dep = dir.DependencyPageIndices[pDesc.FirstDependencyIndex + di];
+                if (dep >= rootCount) {
+                    pFine = p;
+                    break;
+                }
+            }
+            if (pFine != UINT32_MAX) break;
+        }
+        ok &= Check(pFine != UINT32_MAX,
+                    std::string(backendName) + " Sub-test 11: Expected multi-hop dependency page in multi-page VPAG");
+        if (pFine == UINT32_MAX) return false;
+
+        std::vector<uint32_t> stack{ pFine };
+        while (!stack.empty()) {
+            const uint32_t cur = stack.back();
+            stack.pop_back();
+            const auto& pDesc = dir.PageDescs[cur];
+            for (uint32_t di = 0u; di < pDesc.DependencyCount; ++di) {
+                const uint16_t dep = dir.DependencyPageIndices[pDesc.FirstDependencyIndex + di];
+                if (dep >= rootCount && ancestorsOfFine.insert(dep).second) {
+                    stack.push_back(dep);
+                }
+            }
+        }
+        ok &= Check(!ancestorsOfFine.empty(), "Sub-test 11: pFine must have >= 1 non-root ancestor");
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+
+        VirtualGeometryStreamer streamer;
+        VirtualGeometryStreamerDesc sDesc{};
+        sDesc.PoolDesc.PoolBudgetBytes = 8ull * 1024ull * 1024ull;
+        sDesc.MaxPageRequestsPerFrame = 256u;
+        sDesc.ReadbackRingSlots = 3u;
+        sDesc.MaxPageUploadsPerFrame = 8u;
+        sDesc.EnableAutoDependencyRequests = false;
+        std::string err;
+        ok &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 11 Init: " + streamer.GetDiagnostic());
+        if (!streamer.IsValid()) return false;
+
+        uint32_t assetID = 0u;
+        ok &= Check(streamer.RegisterStreamingAsset(multiPagePath, assetID, &err),
+                    std::string(backendName) + " Sub-test 11 Register failed: " + err);
+
+        std::array<RHI::RHICompletionToken, 3> frameTokens{};
+        auto pumpOneFrame = [&](uint32_t frameIdx) -> bool {
+            if (frameTokens[frameIdx % 3u]) {
+                device.WaitForCompletion(frameTokens[frameIdx % 3u], 5000u);
+            }
+            if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (!streamer.PollAndDispatchPageLoads()) return false;
+            RHI::RHICommandBuffer cmd;
+            if (!cmd.Init() || !cmd.Begin()) return false;
+            if (!streamer.RecordClearPageRequests(cmd, frameIdx) ||
+                !streamer.RecordCompactAndReadbackPageRequests(cmd, frameIdx) ||
+                !streamer.RecordPendingPageUploads(cmd) ||
+                !cmd.End() || !cmd.Submit()) {
+                return false;
+            }
+            const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+            streamer.StampFrameCompletion(tok);
+            frameTokens[frameIdx % 3u] = tok;
+            return true;
+        };
+
+        // Step A: request ONLY pFine while its non-root ancestors are missing -> must upload then HOLD!
+        GPUPageRequestRecord fineReq{ assetID, pFine, 1000u, 0u };
+        streamer.SubmitManualPageRequests({ &fineReq, 1u });
+
+        uint32_t frame = 0u;
+        bool sawHolding = false;
+        for (; frame < 24u; ++frame) {
+            ok &= Check(pumpOneFrame(frame), "Sub-test 11 Step A frame failed");
+            if (streamer.IsPageWaitingDependencies(assetID, pFine)) {
+                sawHolding = true;
+                break;
+            }
+        }
+        // Pump 1 extra frame so TotalDependencyHolds records at least 1 hold cycle and GPU tables are patched cleanly.
+        ok &= Check(pumpOneFrame(++frame), "Sub-test 11 hold verification frame failed");
+
+        const auto holdStats = streamer.GetStats();
+        ok &= Check(sawHolding, std::string(backendName) + " Sub-test 11: pFine must enter UploadedWaitingDeps");
+        ok &= Check(!streamer.IsPageResident(assetID, pFine),
+                    std::string(backendName) + " Sub-test 11: pFine must NOT become Resident before ancestors");
+        ok &= Check(holdStats.TotalDependencyHolds > 0ull,
+                    std::string(backendName) + " Sub-test 11: TotalDependencyHolds must increment");
+
+        std::vector<GPUPageTableEntry> gpuPT;
+        std::vector<uint32_t> gpuGM;
+        const uint32_t groupBitBase = streamer.GetAssetGroupBitBase(assetID);
+        const uint32_t wordStart = groupBitBase / 32u;
+        auto checkGroupBit = [&](uint32_t localGroup) -> bool {
+            const uint32_t globalBit = groupBitBase + localGroup;
+            const uint32_t wIdx = (globalBit / 32u) - wordStart;
+            const uint32_t bit = globalBit & 31u;
+            return wIdx < gpuGM.size() && ((gpuGM[wIdx] & (1u << bit)) != 0u);
+        };
+
+        ok &= Check(streamer.ReadbackPageTableAndGroupMaskForTest(assetID, gpuPT, gpuGM),
+                    "Sub-test 11 GPU PageTable readback failed (hold phase)");
+        ok &= Check((gpuPT[pFine].PhysicalSlotAndFlags & kVGPageTableFlagResident) == 0u,
+                    std::string(backendName) + " Sub-test 11 GPU PageTable[pFine] must NOT be resident while waiting deps");
+        for (uint32_t gi = 0u; gi < dir.GroupPageMap.size(); ++gi) {
+            if (dir.GroupPageMap[gi].ChildPageIndex == pFine) {
+                ok &= Check(!checkGroupBit(gi),
+                            std::string(backendName) + " Sub-test 11 GPU GroupResidencyMask must NOT enable pFine group yet");
+            }
+        }
+
+        // Step B: supply missing ancestors -> pFine must activate cleanly and patch GPU PageTable + GroupResidencyMask!
+        std::vector<GPUPageRequestRecord> ancReqs;
+        for (const uint32_t ap : ancestorsOfFine) {
+            ancReqs.push_back(GPUPageRequestRecord{ assetID, ap, 2000u, frame });
+        }
+        streamer.SubmitManualPageRequests(ancReqs);
+
+        bool fineActivated = false;
+        for (uint32_t step = 0u; step < 32u; ++step) {
+            ok &= Check(pumpOneFrame(++frame), "Sub-test 11 Step B frame failed");
+            if (streamer.IsPageResident(assetID, pFine)) {
+                fineActivated = true;
+                break;
+            }
+        }
+        ok &= Check(pumpOneFrame(++frame), "Sub-test 11 flush fixup frame failed");
+        ok &= Check(fineActivated, std::string(backendName) + " Sub-test 11: pFine must activate once ancestors are Resident");
+        for (const uint32_t ap : ancestorsOfFine) {
+            ok &= Check(streamer.IsPageResident(assetID, ap), "Ancestor page must be Resident");
+        }
+
+        ok &= Check(streamer.ReadbackPageTableAndGroupMaskForTest(assetID, gpuPT, gpuGM),
+                    "Sub-test 11 GPU PageTable readback failed (active phase)");
+        for (uint32_t p = 0u; p < totalPages; ++p) {
+            const bool cpuRes = streamer.IsPageResident(assetID, p);
+            const bool gpuRes = (gpuPT[p].PhysicalSlotAndFlags & kVGPageTableFlagResident) != 0u;
+            ok &= Check(cpuRes == gpuRes, "GPU PageTable residency mismatch for page " + std::to_string(p));
+            if (cpuRes) {
+                const uint16_t slot = streamer.GetPhysicalSlot(assetID, p);
+                ok &= Check((gpuPT[p].PhysicalSlotAndFlags & kVGPageTableSlotMask) == slot &&
+                            gpuPT[p].PageByteOffset == static_cast<uint32_t>(slot) * kVGPhysicalSlotBytes &&
+                            gpuPT[p].AssetRuntimeID == assetID &&
+                            gpuPT[p].Generation >= 1u,
+                            "GPU PageTable slot/offset/ID/generation mismatch");
+            }
+        }
+        for (uint32_t gi = 0u; gi < dir.GroupPageMap.size(); ++gi) {
+            const bool expectBit = streamer.IsPageResident(assetID, dir.GroupPageMap[gi].ChildPageIndex);
+            ok &= Check(checkGroupBit(gi) == expectBit,
+                        "GPU GroupResidencyMask bit mismatch for group " + std::to_string(gi));
+        }
+
+        device.WaitIdle();
+        streamer.Shutdown();
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                  << "] Sub-test 11: Dependency gate + atomic GPU PageTable/GroupMask fixup (holds="
+                  << holdStats.TotalDependencyHolds << ")\n";
+        return ok;
+    }
+
+    bool TestSubtest12_WeightedLRUEvictionAndTopologyClosure(const char* backendName,
+                                                             const std::filesystem::path& multiPagePath,
+                                                             const VirtualGeometryPageData& multiVPAG) {
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t rootCount = dir.RootPageCount;
+        const uint32_t totalPages = dir.PageCount();
+        const uint32_t tightSlots = rootCount + 4u;
+        ok &= Check(totalPages >= tightSlots + 4u, "Sub-test 12 requires multi-page asset > tightSlots + 3");
+
+        // Find one direct child of Root(s) so it needs no non-root dependency slots to stay hot in 1 slot.
+        uint32_t hotDirectChild = UINT32_MAX;
+        std::vector<uint32_t> directChildrenOfRoot;
+        for (uint32_t p = rootCount; p < totalPages; ++p) {
+            const auto& pDesc = dir.PageDescs[p];
+            bool onlyRootDeps = true;
+            for (uint32_t di = 0u; di < pDesc.DependencyCount; ++di) {
+                if (dir.DependencyPageIndices[pDesc.FirstDependencyIndex + di] >= rootCount) {
+                    onlyRootDeps = false;
+                    break;
+                }
+            }
+            if (onlyRootDeps) {
+                directChildrenOfRoot.push_back(p);
+                if (hotDirectChild == UINT32_MAX) hotDirectChild = p;
+            }
+        }
+        ok &= Check(hotDirectChild != UINT32_MAX, "Expected direct child page of Root");
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+
+        VirtualGeometryStreamer streamer;
+        VirtualGeometryStreamerDesc sDesc{};
+        sDesc.PoolDesc.PoolBudgetBytes = static_cast<uint64_t>(tightSlots) * kVGPhysicalSlotBytes;
+        sDesc.MaxPageRequestsPerFrame = 256u;
+        sDesc.ReadbackRingSlots = 3u;
+        sDesc.MaxPageUploadsPerFrame = 2u;
+        sDesc.EnableAutoDependencyRequests = true;
+        std::string err;
+        ok &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 12 Init: " + streamer.GetDiagnostic());
+        if (!streamer.IsValid()) return false;
+
+        uint32_t assetID = 0u;
+        ok &= Check(streamer.RegisterStreamingAsset(multiPagePath, assetID, &err), "Sub-test 12 Register failed");
+
+        const uint64_t drainsBefore = device.GetQueueDrainCount();
+        std::array<RHI::RHICompletionToken, 3> frameTokens{};
+        bool hotLoaded = false;
+
+        for (uint32_t frame = 0u; frame < 48u; ++frame) {
+            if (frameTokens[frame % 3u]) {
+                device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+            }
+            if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            ok &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 12 poll");
+
+            // Keep hotDirectChild pinned warm with high weight, while rotating requests across other pages.
+            if (frame < 12u) {
+                GPUPageRequestRecord reqHot{ assetID, hotDirectChild, 50000u, frame };
+                streamer.SubmitManualPageRequests({ &reqHot, 1u });
+            } else {
+                streamer.TouchPageForTest(assetID, hotDirectChild, 50000u, frame);
+                const uint32_t rotPage = rootCount + ((frame - 12u) % (totalPages - rootCount));
+                if (rotPage != hotDirectChild) {
+                    GPUPageRequestRecord reqRot{ assetID, rotPage, 200u + frame, frame };
+                    streamer.SubmitManualPageRequests({ &reqRot, 1u });
+                }
+            }
+
+            RHI::RHICommandBuffer cmd;
+            ok &= Check(cmd.Init() && cmd.Begin() &&
+                        streamer.RecordClearPageRequests(cmd, frame) &&
+                        streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                        streamer.RecordPendingPageUploads(cmd) &&
+                        cmd.End() && cmd.Submit(),
+                        "Sub-test 12 frame recording/submit");
+            const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+            streamer.StampFrameCompletion(tok);
+            frameTokens[frame % 3u] = tok;
+
+            if (streamer.IsPageResident(assetID, hotDirectChild)) {
+                hotLoaded = true;
+            }
+
+            // Verify pool cap, 0 fragmentation, Root residency, and topological closure on EVERY frame!
+            const auto st = streamer.GetStats();
+            ok &= Check(st.PoolStats.AllocatedSlotCount <= tightSlots &&
+                        st.PoolStats.ExternalFragmentationBytes == 0ull,
+                        std::string(backendName) + " Sub-test 12 pool cap/fragmentation invariant violated");
+            if (frame >= 4u) {
+                for (uint32_t r = 0u; r < rootCount; ++r) {
+                    ok &= Check(streamer.IsPageResident(assetID, r),
+                                std::string(backendName) + " Sub-test 12 Root page must NEVER be evicted");
+                }
+            }
+            for (uint32_t p = 0u; p < totalPages; ++p) {
+                if (!streamer.IsPageResident(assetID, p)) continue;
+                const auto& pDesc = dir.PageDescs[p];
+                for (uint32_t di = 0u; di < pDesc.DependencyCount; ++di) {
+                    const uint16_t dep = dir.DependencyPageIndices[pDesc.FirstDependencyIndex + di];
+                    ok &= Check(streamer.IsPageResident(assetID, dep),
+                                std::string(backendName) + " Sub-test 12 Topological closure violated: resident " +
+                                std::to_string(p) + " has non-resident dep " + std::to_string(dep));
+                }
+            }
+        }
+
+        const uint64_t drainsDuringActive = device.GetQueueDrainCount();
+        ok &= Check(drainsDuringActive == drainsBefore,
+                    std::string(backendName) + " Sub-test 12: Expected 0 WaitIdle GPU drains during LRU eviction");
+
+        const auto endStats = streamer.GetStats();
+        ok &= Check(endStats.TotalPagesEvicted > 0ull,
+                    std::string(backendName) + " Sub-test 12: Expected TotalPagesEvicted > 0 under tight budget (slots=" +
+                    std::to_string(endStats.PoolStats.AllocatedSlotCount) + "/" + std::to_string(endStats.PoolStats.TotalSlotCount) +
+                    ", res=" + std::to_string(endStats.ResidentPageCount) +
+                    ", waitDeps=" + std::to_string(endStats.WaitingDependencyPageCount) +
+                    ", req=" + std::to_string(endStats.TotalPagesRequested) +
+                    ", dec=" + std::to_string(endStats.TotalPagesDecoded) +
+                    ", up=" + std::to_string(endStats.TotalPagesUploaded) + ")");
+        ok &= Check(hotLoaded && streamer.IsPageResident(assetID, hotDirectChild),
+                    std::string(backendName) + " Sub-test 12: Hot high-priority page must survive weighted LRU eviction");
+
+        device.WaitIdle();
+        std::vector<GPUPageTableEntry> gpuPT;
+        std::vector<uint32_t> gpuGM;
+        ok &= Check(streamer.ReadbackPageTableAndGroupMaskForTest(assetID, gpuPT, gpuGM),
+                    "Sub-test 12 final GPU readback");
+        const uint32_t groupBitBase = streamer.GetAssetGroupBitBase(assetID);
+        const uint32_t wordStart = groupBitBase / 32u;
+        for (uint32_t p = 0u; p < totalPages; ++p) {
+            const bool cpuRes = streamer.IsPageResident(assetID, p);
+            const bool gpuRes = (gpuPT[p].PhysicalSlotAndFlags & kVGPageTableFlagResident) != 0u;
+            ok &= Check(cpuRes == gpuRes,
+                        std::string(backendName) + " Sub-test 12 GPU PageTable residency mismatch after LRU eviction");
+        }
+        for (uint32_t gi = 0u; gi < dir.GroupPageMap.size(); ++gi) {
+            const bool expectBit = streamer.IsPageResident(assetID, dir.GroupPageMap[gi].ChildPageIndex);
+            const uint32_t globalBit = groupBitBase + gi;
+            const bool gpuBit = ((gpuGM[(globalBit / 32u) - wordStart] & (1u << (globalBit & 31u))) != 0u);
+            ok &= Check(gpuBit == expectBit,
+                        std::string(backendName) + " Sub-test 12 GPU GroupMask stale/missing bit for group " + std::to_string(gi));
+        }
+
+        streamer.Shutdown();
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                  << "] Sub-test 12: Weighted LRU eviction + topological closure (evicted="
+                  << endStats.TotalPagesEvicted << ")\n";
+        return ok;
+    }
+
+    bool TestSubtest13_GPUWatertightCutAndAncestorFallback(const char* backendName,
+                                                            const std::filesystem::path& multiPagePath,
+                                                            const StaticClusterDAGData& multiDAG,
+                                                            const VirtualGeometryPageData& multiVPAG) {
+        bool ok = true;
+        auto& device = RHI::RHIDevice::Get();
+        const auto& dir = multiVPAG.Directory;
+        const uint32_t rootCount = dir.RootPageCount;
+        const uint32_t totalPages = dir.PageCount();
+
+        ScopedMountAndJobGuard guard;
+        if (!JobSystem::IsInitialized()) {
+            JobSystem::Init(8u);
+            guard.ShutdownJobs = true;
+        }
+
+        auto buildGPUNodes = [&](uint32_t assetID, uint32_t groupBitBase) {
+            std::vector<GPUStreamingNodeDesc> nodes(multiDAG.Nodes.size());
+            for (size_t ni = 0u; ni < multiDAG.Nodes.size(); ++ni) {
+                const auto& n = multiDAG.Nodes[ni];
+                GPUStreamingNodeDesc d{};
+                d.ParentGroupIndex = (n.ParentGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ParentGroupIndex;
+                d.ChildGroupIndex = (n.ChildGroupIndex == kStaticClusterDAGInvalidIndex) ? 0xFFFFFFFFu : n.ChildGroupIndex;
+                d.OwnPageIndex = dir.ClusterPageMap[ni].PageIndex;
+                d.ChildPageIndex = (n.ChildGroupIndex != kStaticClusterDAGInvalidIndex &&
+                                    n.ChildGroupIndex < dir.GroupPageMap.size())
+                    ? dir.GroupPageMap[n.ChildGroupIndex].ChildPageIndex
+                    : 0xFFFFu;
+                d.LevelAndFlags = (n.Level & 0xFFFFu) | ((d.OwnPageIndex < rootCount) ? (1u << 16u) : 0u);
+                d.SelfError = n.SelfError;
+                d.ParentError = n.ParentError;
+                d.AssetRuntimeID = assetID;
+                d.GroupBitBase = groupBitBase;
+                nodes[ni] = d;
+            }
+            return nodes;
+        };
+
+        auto runBudgetPhase = [&](bool tightBudgetPhase) -> bool {
+            bool phaseOk = true;
+            const uint32_t poolSlots = tightBudgetPhase ? (rootCount + 6u) : 64u;
+            VirtualGeometryStreamer streamer;
+            VirtualGeometryStreamerDesc sDesc{};
+            sDesc.PoolDesc.PoolBudgetBytes = static_cast<uint64_t>(poolSlots) * kVGPhysicalSlotBytes;
+            sDesc.MaxPageRequestsPerFrame = 256u;
+            sDesc.ReadbackRingSlots = 3u;
+            sDesc.MaxPageUploadsPerFrame = tightBudgetPhase ? 2u : 4u;
+            sDesc.EnableAutoDependencyRequests = true;
+            phaseOk &= Check(streamer.Init(sDesc), std::string(backendName) + " Sub-test 13 Init");
+            if (!streamer.IsValid()) return false;
+
+            std::string err;
+            uint32_t assetID = 0u;
+            phaseOk &= Check(streamer.RegisterStreamingAsset(multiPagePath, assetID, &err),
+                             "Sub-test 13 Register failed: " + err);
+            const std::vector<GPUStreamingNodeDesc> gpuNodes =
+                buildGPUNodes(assetID, streamer.GetAssetGroupBitBase(assetID));
+
+            // Upload Root Page(s) into VRAM cleanly over initial bootstrap frames.
+            const uint64_t drainsBefore = device.GetQueueDrainCount();
+            std::array<RHI::RHICompletionToken, 3> frameTokens{};
+            uint32_t frame = 0u;
+            for (; frame < 8u; ++frame) {
+                if (frameTokens[frame % 3u]) {
+                    device.WaitForCompletion(frameTokens[frame % 3u], 5000u);
+                }
+                phaseOk &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 13 boot poll");
+                RHI::RHICommandBuffer cmd;
+                phaseOk &= Check(cmd.Init() && cmd.Begin() &&
+                                 streamer.RecordClearPageRequests(cmd, frame) &&
+                                 streamer.RecordCompactAndReadbackPageRequests(cmd, frame) &&
+                                 streamer.RecordPendingPageUploads(cmd) &&
+                                 cmd.End() && cmd.Submit(),
+                                 "Sub-test 13 boot frame");
+                const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(tok);
+                frameTokens[frame % 3u] = tok;
+                if (streamer.GetResidentPageCount() >= rootCount) {
+                    // Pump one more frame for CSApplyPageFixups when Root just finished uploading.
+                    const uint32_t fNext = ++frame;
+                    if (frameTokens[fNext % 3u]) {
+                        device.WaitForCompletion(frameTokens[fNext % 3u], 5000u);
+                    }
+                    RHI::RHICommandBuffer fxCmd;
+                    phaseOk &= Check(fxCmd.Init() && fxCmd.Begin() &&
+                                     streamer.RecordApplyPageFixups(fxCmd) &&
+                                     fxCmd.End() && fxCmd.Submit(),
+                                     "Sub-test 13 root fixup flush");
+                    const RHI::RHICompletionToken fxTok = device.GetLastSubmittedToken();
+                    streamer.StampFrameCompletion(fxTok);
+                    frameTokens[fNext % 3u] = fxTok;
+                    device.WaitForCompletion(fxTok, 5000u);
+                    break;
+                }
+            }
+            phaseOk &= Check(streamer.GetResidentPageCount() >= rootCount,
+                             "Sub-test 13 Root Page(s) must become resident cleanly");
+
+            bool sawFallback = false;
+            bool sawConvergedExact = false;
+            const uint32_t simFrames = tightBudgetPhase ? 28u : 48u;
+            const float rootMaxSelfError = multiDAG.Nodes[multiDAG.RootNodeIndices.front()].SelfError;
+
+            for (uint32_t s = 0u; s < simFrames; ++s) {
+                const uint32_t curFrame = ++frame;
+                if (frameTokens[curFrame % 3u]) {
+                    device.WaitForCompletion(frameTokens[curFrame % 3u], 5000u);
+                }
+                if (streamer.GetStats().InFlightIOJobCount > 0u) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                phaseOk &= Check(streamer.PollAndDispatchPageLoads(), "Sub-test 13 loop poll");
+
+                // On tight budget, sweep errorThreshold from coarse to fine and add extra requests to force LRU rotation.
+                float errorThreshold = 0.0f;
+                if (tightBudgetPhase && s >= 10u && s < 20u) {
+                    errorThreshold = rootMaxSelfError * 0.25f;
+                }
+
+                RHI::RHICommandBuffer cmd;
+                phaseOk &= Check(cmd.Init() && cmd.Begin() &&
+                                 streamer.RecordClearPageRequests(cmd, curFrame) &&
+                                 streamer.RecordEvaluateStreamingCutForTest(cmd, assetID, gpuNodes, errorThreshold, curFrame) &&
+                                 streamer.RecordCompactAndReadbackPageRequests(cmd, curFrame) &&
+                                 streamer.RecordPendingPageUploads(cmd) &&
+                                 cmd.End() && cmd.Submit(),
+                                 "Sub-test 13 loop frame");
+                const RHI::RHICompletionToken tok = device.GetLastSubmittedToken();
+                streamer.StampFrameCompletion(tok);
+                frameTokens[curFrame % 3u] = tok;
+
+                // Wait for just this frame's completion token (still 0 WaitIdle() calls!) and verify the GPU cut oracle.
+                device.WaitForCompletion(tok, 5000u);
+                std::vector<GPUStreamingCutOutput> cutOut;
+                std::array<uint32_t, 4> cutCnt{};
+                phaseOk &= Check(streamer.ReadbackStreamingCutOutputsForTest(cutOut, cutCnt),
+                                 "ReadbackStreamingCutOutputsForTest");
+
+                if (cutCnt[2] > 0u) sawFallback = true;
+                if (cutCnt[1] > 0u && cutCnt[2] == 0u && streamer.GetResidentPageCount() == totalPages) {
+                    sawConvergedExact = true;
+                }
+
+                phaseOk &= Check(cutCnt[0] > 0u && cutCnt[0] == (cutCnt[1] + cutCnt[2]) && cutCnt[3] == 0u,
+                                 std::string(backendName) + " Sub-test 13 cut output counter invariant failed");
+
+                std::string oracleErr;
+                phaseOk &= Check(VerifyDAGCutWatertightOracle(multiDAG, cutOut, oracleErr),
+                                 std::string(backendName) + " Sub-test 13 (" +
+                                 (tightBudgetPhase ? "tight" : "generous") + ") frame " + std::to_string(s) +
+                                 " Oracle FAILED: " + oracleErr);
+
+                if (tightBudgetPhase) {
+                    const auto st = streamer.GetStats();
+                    phaseOk &= Check(st.PoolStats.AllocatedSlotCount <= poolSlots,
+                                     "Tight phase must never exceed poolSlots");
+                }
+
+                if (!tightBudgetPhase && sawConvergedExact) {
+                    break;
+                }
+            }
+
+            const uint64_t drainsAfter = device.GetQueueDrainCount();
+            phaseOk &= Check(drainsAfter == drainsBefore,
+                             std::string(backendName) + " Sub-test 13: Zero WaitIdle GPU drains allowed");
+            phaseOk &= Check(sawFallback,
+                             std::string(backendName) + " Sub-test 13: Expected FallbackCount > 0 while streaming/evicting");
+            if (!tightBudgetPhase) {
+                phaseOk &= Check(sawConvergedExact,
+                                 std::string(backendName) + " Sub-test 13: Generous budget failed to converge to Exact cut");
+            } else {
+                const auto st = streamer.GetStats();
+                phaseOk &= Check(st.TotalPagesEvicted > 0ull,
+                                 std::string(backendName) + " Sub-test 13: Tight phase expected LRU evictions > 0 (slots=" +
+                                 std::to_string(st.PoolStats.AllocatedSlotCount) + "/" + std::to_string(st.PoolStats.TotalSlotCount) +
+                                 ", res=" + std::to_string(st.ResidentPageCount) +
+                                 ", waitDeps=" + std::to_string(st.WaitingDependencyPageCount) +
+                                 ", req=" + std::to_string(st.TotalPagesRequested) +
+                                 ", dec=" + std::to_string(st.TotalPagesDecoded) +
+                                 ", up=" + std::to_string(st.TotalPagesUploaded) + ")");
+            }
+
+            device.WaitIdle();
+            streamer.Shutdown();
+            return phaseOk;
+        };
+
+        ok &= runBudgetPhase(false); // Generous budget: Root -> fallback -> full exact convergence
+        ok &= runBudgetPhase(true);  // Tight LRU budget: continuous eviction & watertight coarse fallback
+
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " [" << backendName
+                  << "] Sub-test 13: GPU DAG cut watertight oracle + ancestor fallback (generous + tight LRU)\n";
+        return ok;
+    }
+
     bool RunGPUStreamingBackendTests(RHI::RHIType backend,
                                      const std::filesystem::path& loosePath,
                                      const std::filesystem::path& pkgPath,
                                      const std::string& vpagVirtPath,
-                                     const std::vector<uint8_t>& cookedKitebin) {
+                                     const std::vector<uint8_t>& cookedKitebin,
+                                     const std::filesystem::path& multiPagePath,
+                                     const StaticClusterDAGData& multiDAG,
+                                     const VirtualGeometryPageData& multiVPAG) {
         using namespace RHI;
         const char* backendName = (backend == RHIType::Vulkan) ? "Vulkan" : "Direct3D12";
 
@@ -1137,6 +1763,12 @@ namespace {
         ok &= TestSubtest9_GPUPageRequestRingDeduplication(backendName);
         ok &= TestSubtest10_EndToEndAsyncStreamingLoop(
             backendName, loosePath, pkgPath, vpagVirtPath, cookedKitebin);
+        ok &= TestSubtest11_DependencyGateAndAtomicGPUFixup(
+            backendName, multiPagePath, multiVPAG);
+        ok &= TestSubtest12_WeightedLRUEvictionAndTopologyClosure(
+            backendName, multiPagePath, multiVPAG);
+        ok &= TestSubtest13_GPUWatertightCutAndAncestorFallback(
+            backendName, multiPagePath, multiDAG, multiVPAG);
         ok &= Check(!device.GetFirstError().has_value(),
                     std::string(backendName) + " must record 0 RHI errors");
         device.WaitIdle();
@@ -1157,7 +1789,7 @@ int main() {
     } globalGuard;
 
     bool allPassed = true;
-    std::cout << "=== KiteM26StreamingTests (M26-E1.1 & M26-E1.2) ===\n";
+    std::cout << "=== KiteM26StreamingTests (M26-E1.1, M26-E1.2 & M26-E1.3) ===\n";
 
     const std::filesystem::path workDir =
         std::filesystem::path(KITE_SOURCE_DIR) / "build" / "agent-runs" / "m26-e1-streaming-test";
@@ -1173,18 +1805,49 @@ int main() {
     std::vector<uint8_t> cookedKitebin;
     allPassed &= TestSubtest4_DerivedCacheAndCorruptionFallback(workDir, src8k, cookedKitebin);
 
+    // Build a 15-page multi-level VPAG fixture (8-16 KB pages) for M26-E1.3 dependency gate, LRU eviction & GPU cut tests.
+    const std::filesystem::path multiPagePath = workDir / "multi_page_15p.kitebin";
+    StaticClusterDAGData multiDAG{};
+    VirtualGeometryPageData multiVPAG{};
+    {
+        VirtualGeometryPageProfile smallProf{};
+        smallProf.TargetPageBytes = 8192u;
+        smallProf.MaxPageBytes = 16384u;
+        smallProf.CompressStreamingPages = true;
+        smallProf.AllowSmallTestPageBudget = true;
+        std::vector<uint8_t> multiBytes;
+        allPassed &= Check(AssetSerializer::SerializeKiteBinaryWithDerived(
+                               src8k,
+                               multiBytes,
+                               SHA256Digest{},
+                               StaticMeshLODProfile{}, true,
+                               StaticMeshletProfile{}, true,
+                               {}, nullptr, nullptr,
+                               StaticClusterDAGProfile{}, true, &multiDAG,
+                               smallProf, true, &multiVPAG),
+                           "Serialize 15-page VPAG test fixture");
+        std::ofstream mf(multiPagePath, std::ios::binary | std::ios::trunc);
+        allPassed &= Check(mf.is_open(), "Open multi_page_15p.kitebin for write");
+        if (mf.is_open()) {
+            mf.write(reinterpret_cast<const char*>(multiBytes.data()), static_cast<std::streamsize>(multiBytes.size()));
+            mf.flush();
+        }
+    }
+
     const std::filesystem::path pkgPath = workDir / "test_streaming.ktpk";
     const std::filesystem::path loosePath = workDir / "loose_wavegrid8k.kitebin";
     std::string vpagVirtPath;
-    if (!cookedKitebin.empty()) {
+    if (!cookedKitebin.empty() && !multiVPAG.Empty()) {
         allPassed &= TestSubtest5_StoreOnlyKTPKv2AndTryReadEntryRange(workDir, cookedKitebin, pkgPath, vpagVirtPath);
         allPassed &= TestSubtest6_O1StreamingOpenAndDecode(workDir, pkgPath, vpagVirtPath, cookedKitebin);
         allPassed &= TestSubtest7_ConcurrentJobSystemRangeStreaming(workDir, pkgPath, vpagVirtPath, cookedKitebin);
 
         allPassed &= RunGPUStreamingBackendTests(
-            RHI::RHIType::Direct3D12, loosePath, pkgPath, vpagVirtPath, cookedKitebin);
+            RHI::RHIType::Direct3D12, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
+            multiPagePath, multiDAG, multiVPAG);
         allPassed &= RunGPUStreamingBackendTests(
-            RHI::RHIType::Vulkan, loosePath, pkgPath, vpagVirtPath, cookedKitebin);
+            RHI::RHIType::Vulkan, loosePath, pkgPath, vpagVirtPath, cookedKitebin,
+            multiPagePath, multiDAG, multiVPAG);
     } else {
         allPassed = false;
     }
