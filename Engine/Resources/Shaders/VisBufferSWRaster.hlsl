@@ -145,56 +145,87 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
 
     GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
-    const uint triCount = min(sc.IndexCount / 3u, KITE_SWRASTER_MAX_TRIS);
-
+    const bool useQuantizedCDAG = (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u;
+    uint triCount = 0u;
     uint3 triGlobalVerts = uint3(0u, 0u, 0u);
-    if (gtid < triCount)
-    {
-        const uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-        const uint3 triIdx = g_GeometryArena.Load3(idxByte);
-        triGlobalVerts = uint3(
-            uint(max(0, sc.BaseVertex + int(triIdx.x))),
-            uint(max(0, sc.BaseVertex + int(triIdx.y))),
-            uint(max(0, sc.BaseVertex + int(triIdx.z))));
-        SWInsertUniqueVertex(triGlobalVerts.x);
-        SWInsertUniqueVertex(triGlobalVerts.y);
-        SWInsertUniqueVertex(triGlobalVerts.z);
-    }
-    GroupMemoryBarrierWithGroupSync();
 
-    if (gs_HashKey[gtid] != 0xFFFFFFFFu)
+    if (useQuantizedCDAG)
     {
-        uint localV = 0u;
-        InterlockedAdd(gs_UniqueVertCount, 1u, localV);
-        if (localV < KITE_SWRASTER_MAX_VERTS)
+        KiteQuantizedClusterPayloadHeader qPayload =
+            KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
+        if (qPayload.Magic == KITE_CDGQ_MAGIC &&
+            qPayload.Version == KITE_CDGQ_VERSION &&
+            sc.ClusterIndex < qPayload.NodeCount)
         {
-            gs_HashVal[gtid] = localV;
-            gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_GeometryArena, sc.FirstIndex, qPayload.HeadersByteOffset, sc.ClusterIndex);
+            triCount = min(qCluster.TriangleCount, KITE_SWRASTER_MAX_TRIS);
+            const uint qVertCount = min(qCluster.VertexCount, KITE_SWRASTER_MAX_VERTS);
+            if (gtid < triCount)
+            {
+                gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                    g_GeometryArena, sc.FirstIndex, qCluster, gtid);
+            }
+            if (gtid < qVertCount)
+            {
+                KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                    g_GeometryArena, sc.FirstIndex, qCluster, gtid);
+                gs_ClipPos[gtid] = mul(u_ViewProjection, KiteInstanceTransformPoint(inst, qv.Position));
+            }
         }
-        else
+        GroupMemoryBarrierWithGroupSync();
+    }
+    else
+    {
+        triCount = min(sc.IndexCount / 3u, KITE_SWRASTER_MAX_TRIS);
+        if (gtid < triCount)
         {
-            gs_OverflowFallback = 1u;
+            const uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
+            const uint3 triIdx = g_GeometryArena.Load3(idxByte);
+            triGlobalVerts = uint3(
+                uint(max(0, sc.BaseVertex + int(triIdx.x))),
+                uint(max(0, sc.BaseVertex + int(triIdx.y))),
+                uint(max(0, sc.BaseVertex + int(triIdx.z))));
+            SWInsertUniqueVertex(triGlobalVerts.x);
+            SWInsertUniqueVertex(triGlobalVerts.y);
+            SWInsertUniqueVertex(triGlobalVerts.z);
         }
-    }
-    GroupMemoryBarrierWithGroupSync();
+        GroupMemoryBarrierWithGroupSync();
 
-    const uint uniqueVertCount = min(gs_UniqueVertCount, KITE_SWRASTER_MAX_VERTS);
-    if (gtid < triCount && gs_OverflowFallback == 0u)
-    {
-        gs_TriLocalIndices[gtid] = uint3(
-            SWLookupLocalVertex(triGlobalVerts.x),
-            SWLookupLocalVertex(triGlobalVerts.y),
-            SWLookupLocalVertex(triGlobalVerts.z));
-    }
+        if (gs_HashKey[gtid] != 0xFFFFFFFFu)
+        {
+            uint localV = 0u;
+            InterlockedAdd(gs_UniqueVertCount, 1u, localV);
+            if (localV < KITE_SWRASTER_MAX_VERTS)
+            {
+                gs_HashVal[gtid] = localV;
+                gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
+            }
+            else
+            {
+                gs_OverflowFallback = 1u;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
 
-    if (gtid < uniqueVertCount && gs_OverflowFallback == 0u)
-    {
-        const uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u;
-        const float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
-        const float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
-        gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+        const uint uniqueVertCount = min(gs_UniqueVertCount, KITE_SWRASTER_MAX_VERTS);
+        if (gtid < triCount && gs_OverflowFallback == 0u)
+        {
+            gs_TriLocalIndices[gtid] = uint3(
+                SWLookupLocalVertex(triGlobalVerts.x),
+                SWLookupLocalVertex(triGlobalVerts.y),
+                SWLookupLocalVertex(triGlobalVerts.z));
+        }
+
+        if (gtid < uniqueVertCount && gs_OverflowFallback == 0u)
+        {
+            const uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u;
+            const float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
+            const float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
+            gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
-    GroupMemoryBarrierWithGroupSync();
 
     uint cullMode = 0u; // 0 = Back, 1 = Front, 2 = None (matches Kite::CullMode & PackLODSurfaceCull)
     bool reverseWinding = false;

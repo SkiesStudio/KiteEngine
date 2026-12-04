@@ -91,14 +91,17 @@ namespace Kite {
         m_DeviceEpoch = device.GetEpoch();
         m_Initialized = true;
         m_Prepared = false;
+        m_DepthExportPrepared = false;
         m_Diagnostic.clear();
         return true;
     }
 
     void VisBufferSWRasterizer::Shutdown() {
         m_Prepared = false;
+        m_DepthExportPrepared = false;
         m_PreparedUseBuffer = false;
         m_PreparedUseIndirectQueue = false;
+        m_DepthExportUseBuffer = false;
         m_PreparedWidth = 0u;
         m_PreparedHeight = 0u;
         m_PreparedClusterCount = 0u;
@@ -106,6 +109,8 @@ namespace Kite {
 
         m_ActiveImageNative = nullptr;
         m_ActiveBufferNative = nullptr;
+        m_ActiveExportImageNative = nullptr;
+        m_ActiveExportBufferNative = nullptr;
         m_ActiveInstancesNative = nullptr;
         m_ActiveSelectedClustersNative = nullptr;
         m_ActiveArenaNative = nullptr;
@@ -113,6 +118,7 @@ namespace Kite {
         m_ActiveDispatchArgsNative = nullptr;
 
         m_ActiveTargetLease.Reset();
+        m_ActiveExportSourceLease.Reset();
         m_ActiveInstancesLease.Reset();
         m_ActiveSelectedClustersLease.Reset();
         m_ActiveArenaLease.Reset();
@@ -130,13 +136,23 @@ namespace Kite {
         m_RasterImagePSO = nullptr;
         m_RasterBufferPSO = nullptr;
 
+        m_DepthExportPSOs.clear();
+        m_DepthExportImageVS = {};
+        m_DepthExportImagePS = {};
+        m_DepthExportBufferVS = {};
+        m_DepthExportBufferPS = {};
+
         m_ClearImageLayout.Shutdown();
         m_ClearBufferLayout.Shutdown();
         m_RasterImageLayout.Shutdown();
         m_RasterBufferLayout.Shutdown();
+        m_DepthExportImageLayout.Shutdown();
+        m_DepthExportBufferLayout.Shutdown();
 
         m_ImageReady = false;
         m_BufferReady = false;
+        m_DepthExportImageReady = false;
+        m_DepthExportBufferReady = false;
         m_DefaultUseBufferFallback = false;
         m_DeviceEpoch = 0ull;
         m_Initialized = false;
@@ -212,15 +228,49 @@ namespace Kite {
             return true;
         };
 
+        auto buildDepthExportLayout = [&](nri::DescriptorType srcType, RHI::RHIPipelineLayout& outLayout) -> bool {
+            const nri::StageBits ps = nri::StageBits::FRAGMENT_SHADER;
+            const nri::StageBits gfxStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+            nri::RootDescriptorDesc gfxCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, ps };
+            nri::DescriptorRangeDesc s8Range{ 0u, 1u, srcType, ps, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorSetDesc s8Set{ 8u, &s8Range, 1u, nri::DescriptorSetBits::NONE };
+
+            nri::PipelineLayoutDesc pl{};
+            pl.rootRegisterSpace = 0u;
+            pl.rootDescriptors = &gfxCB;
+            pl.rootDescriptorNum = 1u;
+            pl.descriptorSets = &s8Set;
+            pl.descriptorSetNum = 1u;
+            pl.shaderStages = gfxStages;
+
+            RHI::RHIAutoPipelineLayout autoCheck;
+            autoCheck.ShaderStages = gfxStages;
+            autoCheck.RootDescriptors.push_back(gfxCB);
+            autoCheck.DescriptorSets.push_back({ 8u, { s8Range } });
+            m_DepthExportLayoutValidation = ValidateM23PipelineRootSignature(
+                autoCheck, M23PipelineFamily::VisibilityRasterIndexed);
+            if (!m_DepthExportLayoutValidation.Valid) {
+                m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_LAYOUT: " + m_DepthExportLayoutValidation.Diagnostic;
+                return false;
+            }
+            if (!outLayout.Init(pl)) {
+                m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed creating depth-export pipeline layout.";
+                return false;
+            }
+            return true;
+        };
+
         if (canImage) {
             if (!buildClearLayout(nri::DescriptorType::STORAGE_TEXTURE, m_ClearImageLayout) ||
-                !buildRasterLayout(nri::DescriptorType::STORAGE_TEXTURE, m_RasterImageLayout)) {
+                !buildRasterLayout(nri::DescriptorType::STORAGE_TEXTURE, m_RasterImageLayout) ||
+                !buildDepthExportLayout(nri::DescriptorType::STORAGE_TEXTURE, m_DepthExportImageLayout)) {
                 return false;
             }
         }
         if (canBuffer) {
             if (!buildClearLayout(nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, m_ClearBufferLayout) ||
-                !buildRasterLayout(nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, m_RasterBufferLayout)) {
+                !buildRasterLayout(nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, m_RasterBufferLayout) ||
+                !buildDepthExportLayout(nri::DescriptorType::STRUCTURED_BUFFER, m_DepthExportBufferLayout)) {
                 return false;
             }
         }
@@ -236,6 +286,7 @@ namespace Kite {
 
         RHI::LoadedShaderSource clearSrc;
         RHI::LoadedShaderSource rasterSrc;
+        RHI::LoadedShaderSource depthExportSrc;
         std::string loadErr;
         if (!RHI::RHIShaderLibrary::Get().LoadShader("CSClearVisBuffer64.hlsl", clearSrc, &loadErr)) {
             m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed loading CSClearVisBuffer64.hlsl: " + loadErr;
@@ -245,18 +296,23 @@ namespace Kite {
             m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed loading VisBufferSWRaster.hlsl: " + loadErr;
             return false;
         }
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VisBufferDepthExport.hlsl", depthExportSrc, &loadErr)) {
+            m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed loading VisBufferDepthExport.hlsl: " + loadErr;
+            return false;
+        }
 
-        auto compileSM66 = [&](const RHI::LoadedShaderSource& src,
-                               const char* sourceName,
-                               const char* entry,
-                               bool useBufferFallback,
-                               RHI::RHIShaderBytecode& outBytecode) -> bool {
+        auto compileSM66Stage = [&](const RHI::LoadedShaderSource& src,
+                                    const char* sourceName,
+                                    const char* entry,
+                                    RHI::RHIShaderStage stage,
+                                    bool useBufferFallback,
+                                    RHI::RHIShaderBytecode& outBytecode) -> bool {
             RHI::RHIShaderCompileDesc cd{};
             cd.Source = src.Source;
             cd.SourcePath = sourceName;
             cd.IncludeDirs = src.IncludeDirs;
             cd.EntryPoint = entry;
-            cd.Stage = RHI::RHIShaderStage::Compute;
+            cd.Stage = stage;
             cd.Format = fmt;
             cd.ShaderModel = "6_6";
             cd.HLSLVersion = "2021";
@@ -284,9 +340,11 @@ namespace Kite {
 
         if (canImage) {
             RHI::RHIShaderBytecode clearCS, clearStatsCS, rasterCS;
-            if (!compileSM66(clearSrc, "CSClearVisBuffer64.hlsl", "CSClearVisBuffer64", false, clearCS) ||
-                !compileSM66(rasterSrc, "VisBufferSWRaster.hlsl", "CSClearSWRasterStats", false, clearStatsCS) ||
-                !compileSM66(rasterSrc, "VisBufferSWRaster.hlsl", "CSVisBufferSWRaster", false, rasterCS)) {
+            if (!compileSM66Stage(clearSrc, "CSClearVisBuffer64.hlsl", "CSClearVisBuffer64", RHI::RHIShaderStage::Compute, false, clearCS) ||
+                !compileSM66Stage(rasterSrc, "VisBufferSWRaster.hlsl", "CSClearSWRasterStats", RHI::RHIShaderStage::Compute, false, clearStatsCS) ||
+                !compileSM66Stage(rasterSrc, "VisBufferSWRaster.hlsl", "CSVisBufferSWRaster", RHI::RHIShaderStage::Compute, false, rasterCS) ||
+                !compileSM66Stage(depthExportSrc, "VisBufferDepthExport.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, false, m_DepthExportImageVS) ||
+                !compileSM66Stage(depthExportSrc, "VisBufferDepthExport.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, false, m_DepthExportImagePS)) {
                 return false;
             }
             m_ClearImagePSO = createPSO(m_ClearImageLayout, clearCS);
@@ -297,13 +355,16 @@ namespace Kite {
                 return false;
             }
             m_ImageReady = true;
+            m_DepthExportImageReady = true;
         }
 
         if (canBuffer) {
             RHI::RHIShaderBytecode clearCS, clearStatsCS, rasterCS;
-            if (!compileSM66(clearSrc, "CSClearVisBuffer64.hlsl", "CSClearVisBuffer64", true, clearCS) ||
-                !compileSM66(rasterSrc, "VisBufferSWRaster.hlsl", "CSClearSWRasterStats", true, clearStatsCS) ||
-                !compileSM66(rasterSrc, "VisBufferSWRaster.hlsl", "CSVisBufferSWRaster", true, rasterCS)) {
+            if (!compileSM66Stage(clearSrc, "CSClearVisBuffer64.hlsl", "CSClearVisBuffer64", RHI::RHIShaderStage::Compute, true, clearCS) ||
+                !compileSM66Stage(rasterSrc, "VisBufferSWRaster.hlsl", "CSClearSWRasterStats", RHI::RHIShaderStage::Compute, true, clearStatsCS) ||
+                !compileSM66Stage(rasterSrc, "VisBufferSWRaster.hlsl", "CSVisBufferSWRaster", RHI::RHIShaderStage::Compute, true, rasterCS) ||
+                !compileSM66Stage(depthExportSrc, "VisBufferDepthExport.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, true, m_DepthExportBufferVS) ||
+                !compileSM66Stage(depthExportSrc, "VisBufferDepthExport.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, true, m_DepthExportBufferPS)) {
                 return false;
             }
             m_ClearBufferPSO = createPSO(m_ClearBufferLayout, clearCS);
@@ -314,6 +375,7 @@ namespace Kite {
                 return false;
             }
             m_BufferReady = true;
+            m_DepthExportBufferReady = true;
         }
 
         return m_ImageReady || m_BufferReady;
@@ -323,11 +385,11 @@ namespace Kite {
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
-        ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxStorageTextures = 8u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 12u;
-        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 12u;
-        ringDesc.PoolDesc.MaxConstantBuffers = 8u;
+        ringDesc.PoolDesc.MaxDescriptorSets = 12u;
+        ringDesc.PoolDesc.MaxStorageTextures = 12u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 16u;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
+        ringDesc.PoolDesc.MaxConstantBuffers = 12u;
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "VISBUFFER_SWRASTER_INIT: descriptor ring init failed.";
@@ -337,6 +399,7 @@ namespace Kite {
         m_Slots.resize(m_DescriptorRing.GetSlotCount());
         const ClearConstants initClear{};
         const VisBufferSWRasterConstants initRaster{};
+        const VisBufferDepthExportConstants initExport{};
         for (size_t i = 0u; i < m_Slots.size(); ++i) {
             if (!m_DescriptorRing.EnsureIdleSlot(i > 0u)) return false;
             auto* pool = m_DescriptorRing.GetActivePool();
@@ -349,6 +412,9 @@ namespace Kite {
                 !s.RasterConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
                     sizeof(VisBufferSWRasterConstants), RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_RasterCB_" + std::to_string(i)), &initRaster) ||
+                !s.DepthExportConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(VisBufferDepthExportConstants), RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_DepthExportCB_" + std::to_string(i)), &initExport) ||
                 !s.StatsBuffer.Init(RHI::RHIBufferDesc::Structured(
                     4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
                     m_Desc.DebugName + "_Stats_" + std::to_string(i)))) {
@@ -359,7 +425,8 @@ namespace Kite {
             if (m_ImageReady) {
                 s.ClearImageSpace2Set = pool->AllocateDescriptorSet(m_ClearImageLayout, 0u);
                 s.RasterImageSpace2Set = pool->AllocateDescriptorSet(m_RasterImageLayout, 0u);
-                if (!s.ClearImageSpace2Set || !s.RasterImageSpace2Set) {
+                s.DepthExportImageSpace8Set = pool->AllocateDescriptorSet(m_DepthExportImageLayout, 0u);
+                if (!s.ClearImageSpace2Set || !s.RasterImageSpace2Set || !s.DepthExportImageSpace8Set) {
                     m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating R64_UINT image descriptor sets.";
                     return false;
                 }
@@ -367,7 +434,8 @@ namespace Kite {
             if (m_BufferReady) {
                 s.ClearBufferSpace2Set = pool->AllocateDescriptorSet(m_ClearBufferLayout, 0u);
                 s.RasterBufferSpace2Set = pool->AllocateDescriptorSet(m_RasterBufferLayout, 0u);
-                if (!s.ClearBufferSpace2Set || !s.RasterBufferSpace2Set) {
+                s.DepthExportBufferSpace8Set = pool->AllocateDescriptorSet(m_DepthExportBufferLayout, 0u);
+                if (!s.ClearBufferSpace2Set || !s.RasterBufferSpace2Set || !s.DepthExportBufferSpace8Set) {
                     m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating buffer fallback descriptor sets.";
                     return false;
                 }
@@ -381,6 +449,37 @@ namespace Kite {
             }
         }
         return true;
+    }
+
+    nri::Pipeline* VisBufferSWRasterizer::GetOrCreateDepthExportPipeline(nri::Format depthFormat, bool useBufferFallback) {
+        if (useBufferFallback && !m_DepthExportBufferReady) return nullptr;
+        if (!useBufferFallback && !m_DepthExportImageReady) return nullptr;
+
+        const uint64_t key = (static_cast<uint64_t>(depthFormat) << 1u) | (useBufferFallback ? 1ull : 0ull);
+        if (auto it = m_DepthExportPSOs.find(key); it != m_DepthExportPSOs.end()) {
+            return it->second;
+        }
+
+        RHI::RHIGraphicsPipelineDesc gfx{};
+        gfx.Layout = useBufferFallback ? &m_DepthExportBufferLayout : &m_DepthExportImageLayout;
+        gfx.Shaders = useBufferFallback
+            ? std::vector<RHI::RHIShaderBytecode>{ m_DepthExportBufferVS, m_DepthExportBufferPS }
+            : std::vector<RHI::RHIShaderBytecode>{ m_DepthExportImageVS, m_DepthExportImagePS };
+        gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
+        gfx.Rasterizer.CullMode = nri::CullMode::NONE;
+        gfx.DepthStencil.DepthTestEnable = true;
+        gfx.DepthStencil.DepthWriteEnable = true;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthStencilFormat = depthFormat;
+        gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
+        gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
+        gfx.SampleCount = 1u;
+
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
+        if (pso) {
+            m_DepthExportPSOs.emplace(key, pso);
+        }
+        return pso;
     }
 
     bool VisBufferSWRasterizer::ResolveUseBufferFallback(const VisBufferSWTarget& target, bool& outUseBuffer) const {
@@ -415,6 +514,7 @@ namespace Kite {
         }
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
         m_Prepared = false;
+        m_DepthExportPrepared = false;
         return m_ActiveSlot < m_Slots.size();
     }
 
@@ -540,26 +640,14 @@ namespace Kite {
         return true;
     }
 
-    bool VisBufferSWRasterizer::DeclareClearAndRasterPass(RenderGraph& graph,
-                                                          std::string_view passName,
-                                                          const VisBufferSWDispatchInputs& inputs,
-                                                          std::vector<std::string> dependencies) const {
+    bool VisBufferSWRasterizer::DeclareClearAndRasterReads(RenderGraph& graph,
+                                                           std::string_view passName,
+                                                           const VisBufferSWDispatchInputs& inputs) const {
         if (!IsValid() || m_ActiveSlot >= m_Slots.size()) return false;
         bool useBuffer = false;
         if (!ResolveUseBufferFallback(inputs.Target, useBuffer)) return false;
 
-        if (!useBuffer) {
-            const auto targetRes = graph.Import(
-                std::string(passName) + "_Vis64Img",
-                inputs.Target.ImageTarget->GetNative(),
-                false);
-            std::vector<RenderGraph::Use> texUses = {
-                { targetRes, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write,
-                  RenderGraph::Load::None, RenderGraph::Store::Preserve }
-            };
-            graph.AddPass(std::string(passName), std::move(texUses), std::move(dependencies));
-        } else {
-            graph.AddPass(std::string(passName), {}, std::move(dependencies));
+        if (useBuffer) {
             if (!graph.DeclareBuffer(passName,
                                      inputs.Target.BufferTarget->AcquireLease(),
                                      RHI::RHIAccess::ShaderResourceStorage,
@@ -610,6 +698,31 @@ namespace Kite {
         return true;
     }
 
+    bool VisBufferSWRasterizer::DeclareClearAndRasterPass(RenderGraph& graph,
+                                                          std::string_view passName,
+                                                          const VisBufferSWDispatchInputs& inputs,
+                                                          std::vector<std::string> dependencies) const {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) return false;
+        bool useBuffer = false;
+        if (!ResolveUseBufferFallback(inputs.Target, useBuffer)) return false;
+
+        if (!useBuffer) {
+            const auto targetRes = graph.Import(
+                std::string(passName) + "_Vis64Img",
+                inputs.Target.ImageTarget->GetNative(),
+                false);
+            std::vector<RenderGraph::Use> texUses = {
+                { targetRes, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write,
+                  RenderGraph::Load::None, RenderGraph::Store::Preserve }
+            };
+            graph.AddPass(std::string(passName), std::move(texUses), std::move(dependencies));
+        } else {
+            graph.AddPass(std::string(passName), {}, std::move(dependencies));
+        }
+
+        return DeclareClearAndRasterReads(graph, passName, inputs);
+    }
+
     bool VisBufferSWRasterizer::RecordClear(RHI::RHICommandBuffer& commands) {
         if (!IsValid() || !m_Prepared || m_ActiveSlot >= m_Slots.size() || !commands.IsRecording()) {
             return false;
@@ -644,7 +757,6 @@ namespace Kite {
 
         pool->Bind(commands.GetNative());
 
-        // 1. Clear VisBuffer64 (`0xFFFFFFFF00000000ull`)
         RHI::RHIPipelineLayout& clearLayout = m_PreparedUseBuffer ? m_ClearBufferLayout : m_ClearImageLayout;
         nri::Pipeline* clearPSO = m_PreparedUseBuffer ? m_ClearBufferPSO : m_ClearImagePSO;
         nri::DescriptorSet* clearSet = m_PreparedUseBuffer ? slot.ClearBufferSpace2Set : slot.ClearImageSpace2Set;
@@ -659,7 +771,6 @@ namespace Kite {
         const uint32_t tilesY = ComputeVisBuffer64TileCountY(m_PreparedHeight);
         commands.Dispatch(tilesX, tilesY, 1u);
 
-        // 2. Clear SWRasterStats if enabled (binds RasterLayout so stats UAV at u1 is cleared on GPU)
         if (m_Desc.EnableStats) {
             commands.KeepAlive(slot.RasterConstantsBuffer.AcquireLease());
             commands.KeepAlive(m_ActiveInstancesLease);
@@ -757,7 +868,6 @@ namespace Kite {
             }
         }
 
-        // Intra-pass UAV barrier between CSClearVisBuffer64 / CSClearSWRasterStats and CSVisBufferSWRaster.
         if (m_PreparedUseBuffer && m_ActiveBufferNative) {
             commands.TransitionBuffer(m_ActiveBufferNative,
                                       RHI::RHIAccess::ShaderResourceStorage,
@@ -800,11 +910,234 @@ namespace Kite {
         return RecordClear(commands) && RecordRaster(commands);
     }
 
+    bool VisBufferSWRasterizer::PrepareDepthExport(const VisBufferDepthExportInputs& inputs,
+                                                   bool advanceFrameSlot) {
+        if (!IsValid() || !HasDepthExportPipelines()) return false;
+        if (inputs.Source64.Width == 0u || inputs.Source64.Height == 0u) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: invalid target dimensions.";
+            return false;
+        }
+        bool useBuffer = false;
+        if (!ResolveUseBufferFallback(inputs.Source64, useBuffer)) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: Source64 target invalid.";
+            return false;
+        }
+        if (useBuffer && (!inputs.Source64.BufferTarget->GetSRV() || !m_DepthExportBufferReady)) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: BufferFallback SRV or pipeline unavailable.";
+            return false;
+        }
+        if (!useBuffer && (!inputs.Source64.ImageTarget->GetUAV() || !m_DepthExportImageReady)) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: R64_UINT UAV or pipeline unavailable.";
+            return false;
+        }
+        if (!inputs.VisBuffer || !inputs.VisBuffer->IsValid() || !inputs.VisBuffer->GetRTV()) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: VisBuffer RTV invalid.";
+            return false;
+        }
+        nri::Descriptor* dsv = inputs.SceneDepthDSVOverride
+            ? inputs.SceneDepthDSVOverride
+            : (inputs.SceneDepth ? inputs.SceneDepth->GetDSV() : nullptr);
+        if (!dsv) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: SceneDepth DSV invalid.";
+            return false;
+        }
+
+        if (advanceFrameSlot) {
+            if (!BeginFrame()) return false;
+        } else {
+            auto& device = RHI::RHIDevice::Get();
+            if (!device.CanCreateResources() || device.GetEpoch() != m_DeviceEpoch || m_ActiveSlot >= m_Slots.size()) {
+                m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: invalid frame slot.";
+                return false;
+            }
+        }
+
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        VisBufferDepthExportConstants cb{};
+        cb.Width = inputs.Source64.Width;
+        cb.Height = inputs.Source64.Height;
+        cb.TilesX = ComputeVisBuffer64TileCountX(inputs.Source64.Width);
+        cb.Flags = 0u;
+        if (!slot.DepthExportConstantsBuffer.UpdateData(&cb, sizeof(cb))) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: failed updating DepthExportConstantsBuffer.";
+            return false;
+        }
+
+        bool bindOk = false;
+        if (useBuffer) {
+            bindOk = slot.DepthExportBufferSpace8Set != nullptr &&
+                     pool->UpdateBufferRange(slot.DepthExportBufferSpace8Set, 0u, 0u, { inputs.Source64.BufferTarget->GetSRV() });
+        } else {
+            bindOk = slot.DepthExportImageSpace8Set != nullptr &&
+                     pool->UpdateStorageTexture(slot.DepthExportImageSpace8Set, 0u, 0u, inputs.Source64.ImageTarget->GetUAV());
+        }
+        if (!bindOk) {
+            m_Diagnostic = "VISBUFFER_DEPTH_EXPORT_PREPARE: failed updating space8 descriptors.";
+            return false;
+        }
+
+        m_DepthExportUseBuffer = useBuffer;
+        m_ActiveExportImageNative = useBuffer ? nullptr : inputs.Source64.ImageTarget->GetNative();
+        m_ActiveExportBufferNative = useBuffer ? inputs.Source64.BufferTarget->GetNative() : nullptr;
+        m_ActiveExportSourceLease = useBuffer
+            ? inputs.Source64.BufferTarget->AcquireLease()
+            : inputs.Source64.ImageTarget->AcquireLease();
+        m_DepthExportPrepared = true;
+        return true;
+    }
+
+    bool VisBufferSWRasterizer::DeclareDepthExportReads(RenderGraph& graph,
+                                                        std::string_view passName,
+                                                        const VisBufferDepthExportInputs& inputs) const {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) return false;
+        bool useBuffer = false;
+        if (!ResolveUseBufferFallback(inputs.Source64, useBuffer)) return false;
+
+        const auto& slot = m_Slots[m_ActiveSlot];
+        if (!graph.DeclareBuffer(passName, slot.DepthExportConstantsBuffer.AcquireLease(),
+                                 RHI::RHIAccess::ConstantBuffer, RenderGraph::Access::Read, true)) {
+            return false;
+        }
+        if (useBuffer) {
+            if (!graph.DeclareBuffer(passName, inputs.Source64.BufferTarget->AcquireLease(),
+                                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool VisBufferSWRasterizer::DeclareDepthExportPass(RenderGraph& graph,
+                                                       std::string_view passName,
+                                                       RenderGraph::Resource visBufferRes,
+                                                       RenderGraph::Resource sceneDepthRes,
+                                                       RenderGraph::Resource swImageRes,
+                                                       const VisBufferDepthExportInputs& inputs,
+                                                       std::vector<std::string> dependencies) const {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) return false;
+        bool useBuffer = false;
+        if (!ResolveUseBufferFallback(inputs.Source64, useBuffer)) return false;
+
+        std::vector<RenderGraph::Use> uses = {
+            { visBufferRes, RHI::RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Load },
+            { sceneDepthRes, RHI::RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Load }
+        };
+        if (!useBuffer && swImageRes != UINT32_MAX) {
+            uses.push_back({ swImageRes, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        }
+        graph.AddPass(std::string(passName), std::move(uses), std::move(dependencies));
+        return DeclareDepthExportReads(graph, passName, inputs);
+    }
+
+    bool VisBufferSWRasterizer::RecordDepthExport(RHI::RHICommandBuffer& commands,
+                                                  const VisBufferDepthExportInputs& inputs,
+                                                  bool manageRenderingPass) {
+        if (!IsValid() || !m_DepthExportPrepared || m_ActiveSlot >= m_Slots.size() || !commands.IsRecording()) {
+            return false;
+        }
+        if (!inputs.VisBuffer || !inputs.VisBuffer->IsValid() || !inputs.VisBuffer->GetRTV()) return false;
+        nri::Descriptor* dsv = inputs.SceneDepthDSVOverride
+            ? inputs.SceneDepthDSVOverride
+            : (inputs.SceneDepth ? inputs.SceneDepth->GetDSV() : nullptr);
+        if (!dsv) return false;
+
+        const auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        nri::Pipeline* pso = GetOrCreateDepthExportPipeline(inputs.DepthFormat, m_DepthExportUseBuffer);
+        if (!pso) return false;
+
+        commands.KeepAlive(m_ActiveExportSourceLease);
+        commands.KeepAlive(slot.DepthExportConstantsBuffer.AcquireLease());
+        commands.KeepAlive(inputs.VisBuffer->AcquireLease());
+        if (inputs.SceneDepth && inputs.SceneDepth->IsValid()) {
+            commands.KeepAlive(inputs.SceneDepth->AcquireLease());
+        }
+
+        const bool insideValidatedGraph = RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative());
+        if (!insideValidatedGraph) {
+            if (m_DepthExportUseBuffer && m_ActiveExportBufferNative) {
+                commands.TransitionBuffer(m_ActiveExportBufferNative,
+                                          RHI::RHIAccess::ShaderResourceStorage,
+                                          RHI::RHIAccess::ShaderResourceRead,
+                                          RHI::RHIPipelineStage::ComputeShader,
+                                          RHI::RHIPipelineStage::FragmentShader);
+            } else if (!m_DepthExportUseBuffer && m_ActiveExportImageNative) {
+                commands.TransitionTexture(m_ActiveExportImageNative,
+                                           RHI::RHIResourceLayout::ShaderResourceStorage,
+                                           RHI::RHIResourceLayout::ShaderResourceStorage);
+            }
+            if (manageRenderingPass) {
+                commands.TransitionTexture(inputs.VisBuffer->GetNative(),
+                                           RHI::RHIResourceLayout::Undefined,
+                                           RHI::RHIResourceLayout::ColorAttachment);
+                if (inputs.SceneDepth && inputs.SceneDepth->IsValid()) {
+                    commands.TransitionTexture(inputs.SceneDepth->GetNative(),
+                                               RHI::RHIResourceLayout::Undefined,
+                                               RHI::RHIResourceLayout::DepthStencilWrite);
+                }
+            }
+        }
+
+        if (manageRenderingPass) {
+            nri::AttachmentDesc vc{};
+            vc.descriptor = inputs.VisBuffer->GetRTV();
+            vc.loadOp = nri::LoadOp::LOAD;
+            vc.storeOp = nri::StoreOp::STORE;
+
+            nri::AttachmentDesc vd{};
+            vd.descriptor = dsv;
+            vd.loadOp = nri::LoadOp::LOAD;
+            vd.storeOp = nri::StoreOp::STORE;
+
+            nri::RenderingDesc rd{};
+            rd.colors = &vc;
+            rd.colorNum = 1u;
+            rd.depth = vd;
+            commands.BeginRendering(rd);
+        }
+
+        RHI::RHIPipelineLayout& layout = m_DepthExportUseBuffer ? m_DepthExportBufferLayout : m_DepthExportImageLayout;
+        nri::DescriptorSet* s8Set = m_DepthExportUseBuffer ? slot.DepthExportBufferSpace8Set : slot.DepthExportImageSpace8Set;
+        if (!s8Set) {
+            if (manageRenderingPass) commands.EndRendering();
+            return false;
+        }
+
+        pool->Bind(commands.GetNative());
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, layout);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, s8Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.DepthExportConstantsBuffer.GetCBV(), 0u, nri::BindPoint::GRAPHICS);
+        commands.SetViewport({
+            0.0f, 0.0f,
+            static_cast<float>(inputs.Source64.Width),
+            static_cast<float>(inputs.Source64.Height),
+            0.0f, 1.0f
+        });
+        commands.SetScissor({
+            0, 0,
+            static_cast<nri::Dim_t>(inputs.Source64.Width),
+            static_cast<nri::Dim_t>(inputs.Source64.Height)
+        });
+        commands.SetPipeline(pso);
+        commands.Draw(3u, 1u, 0u, 0u);
+
+        if (manageRenderingPass) {
+            commands.EndRendering();
+        }
+        return true;
+    }
+
     void VisBufferSWRasterizer::StampCompletion(RHI::RHICompletionToken token) {
         if (m_DescriptorRing.IsValid()) {
             m_DescriptorRing.StampActiveCompletion(token);
         }
         m_Prepared = false;
+        m_DepthExportPrepared = false;
     }
 
     bool VisBufferSWRasterizer::ReadbackStats(VisBufferSWRasterStats& outStats) const {

@@ -37,6 +37,7 @@ namespace Kite {
     inline constexpr uint32_t kGPUClusterCullEnableHiZ         = 1u << 2;
     inline constexpr uint32_t kGPUClusterCullZeroUnusedFixed   = 1u << 3;
     inline constexpr uint32_t kGPUClusterCullDAGSelectedMode   = 1u << 4;
+    inline constexpr uint32_t kGPUClusterCullSkipSWRaster      = 1u << 5;
 
     struct GPUClusterCandidate {
         uint32_t InstanceIndex = 0u;

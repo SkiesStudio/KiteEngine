@@ -3,6 +3,7 @@
 #include <Kite/GPUClusterCuller.hpp>
 #include <Kite/GPUClusterDAGSelector.hpp>
 #include <Kite/GPUInstanceData.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
@@ -21,6 +22,7 @@
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1921,6 +1923,828 @@ namespace {
                 }
                 if (swRaster.SupportsBufferFallbackPath()) {
                     runAliasGraph(false);
+                }
+            }
+
+            // =========================================================================
+            // Sub-test 12 (M26-D1.2): Unified HW/SW VisBufferDepthExport (Image + Buffer)
+            // =========================================================================
+            {
+                auto readbackTexBytes = [&](const RHI::RHITexture& tex,
+                                            nri::PlaneBits planes,
+                                            uint32_t bytesPerPixel,
+                                            std::vector<uint8_t>& outBytes) -> bool {
+                    outBytes.clear();
+                    if (!device.WaitIdle()) return false;
+                    const uint32_t w = tex.GetWidth();
+                    const uint32_t h = tex.GetHeight();
+                    const uint32_t rowAlign = std::max<uint32_t>(
+                        256u, device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment.uploadBufferTextureRow);
+                    const uint64_t rawRowBytes = static_cast<uint64_t>(w) * bytesPerPixel;
+                    const uint64_t rowPitch = (rawRowBytes + rowAlign - 1ull) & ~static_cast<uint64_t>(rowAlign - 1ull);
+                    const uint64_t slicePitch = rowPitch * h;
+
+                    RHIBufferDesc rbDesc{};
+                    rbDesc.Size = slicePitch;
+                    rbDesc.Usage = RHIBufferUsage::None;
+                    rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+                    rbDesc.DebugName = "M26D12TexReadback";
+                    RHIBuffer rb;
+                    RHICommandBuffer cmd;
+                    if (!rb.Init(rbDesc) || !cmd.Init(device.GetGraphicsQueue()) || !cmd.Begin()) return false;
+                    cmd.KeepAlive(tex.AcquireLease());
+                    cmd.KeepAlive(rb.AcquireLease());
+                    cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::CopySource);
+
+                    nri::TextureDataLayoutDesc dl{};
+                    dl.rowPitch = static_cast<uint32_t>(rowPitch);
+                    dl.slicePitch = static_cast<uint32_t>(slicePitch);
+                    nri::TextureRegionDesc region{};
+                    region.width = static_cast<nri::Dim_t>(w);
+                    region.height = static_cast<nri::Dim_t>(h);
+                    region.depth = 1u;
+                    region.planes = planes;
+                    cmd.ReadbackTextureToBuffer(*rb.GetNative(), dl, *tex.GetNative(), region);
+                    if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return false;
+
+                    const auto* src = static_cast<const uint8_t*>(rb.Map(0ull, slicePitch));
+                    if (!src) return false;
+                    outBytes.resize(static_cast<size_t>(rawRowBytes) * h);
+                    for (uint32_t y = 0u; y < h; ++y) {
+                        std::memcpy(
+                            outBytes.data() + static_cast<size_t>(y) * rawRowBytes,
+                            src + static_cast<size_t>(y) * rowPitch,
+                            static_cast<size_t>(rawRowBytes));
+                    }
+                    rb.Unmap();
+                    return true;
+                };
+
+                auto pixelCenterToNDC = [](float px, float py, uint32_t w, uint32_t h) -> glm::vec2 {
+                    return glm::vec2(
+                        (px / static_cast<float>(w)) * 2.0f - 1.0f,
+                        1.0f - (py / static_cast<float>(h)) * 2.0f);
+                };
+
+                auto makeCCWTri = [&](std::vector<RHI::RHIVertex3D>& verts,
+                                      std::vector<uint32_t>& indices,
+                                      float x0Px, float y0Px,
+                                      float x1Px, float y1Px,
+                                      float x2Px, float y2Px,
+                                      float z,
+                                      uint32_t w, uint32_t h) -> std::pair<uint32_t, int32_t> {
+                    const uint32_t baseIdx = static_cast<uint32_t>(indices.size());
+                    const int32_t baseVert = static_cast<int32_t>(verts.size());
+                    const glm::vec2 p0 = pixelCenterToNDC(x0Px, y0Px, w, h);
+                    const glm::vec2 p1 = pixelCenterToNDC(x1Px, y1Px, w, h);
+                    const glm::vec2 p2 = pixelCenterToNDC(x2Px, y2Px, w, h);
+                    for (const glm::vec2& p : { p0, p1, p2 }) {
+                        RHI::RHIVertex3D v{};
+                        v.Position = glm::vec3(p.x, p.y, z);
+                        v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                        v.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                        verts.push_back(v);
+                    }
+                    indices.push_back(0u);
+                    indices.push_back(1u);
+                    indices.push_back(2u);
+                    return { baseIdx, baseVert };
+                };
+
+                VisibilityBufferPass visPass;
+                VisibilityBufferPassDesc vpDesc{};
+                vpDesc.FrameSlotCount = 2u;
+                vpDesc.MaxDrawRecords = 64u;
+                vpDesc.DebugName = "M26D12VisPass";
+                ok &= Check(visPass.Init(vpDesc) && visPass.IsStage1ExtractAvailable(),
+                            std::string(backendName) + " Sub-test 12 VisibilityBufferPass::Init failed: " + visPass.GetDiagnostic());
+
+                constexpr uint32_t kW = 64u;
+                constexpr uint32_t kH = 64u;
+
+                // Build clean isolated UnifiedGeometryArena with:
+                // 0: HW quad [8..56, 8..56] at z=0.50 (2 CCW tris -> draw0)
+                // 1: SW T_near covering (16, 16) at z=0.25 (closer -> SW wins)
+                // 2: SW T_far  covering (40, 16) at z=0.75 (farther -> HW wins)
+                // 3: SW T_sky  covering (4, 4)   at z=0.60 (over sky -> SW wins)
+                std::vector<RHI::RHIVertex3D> geomVerts;
+                std::vector<uint32_t> geomIndices;
+                const uint32_t hwFirstIdx = static_cast<uint32_t>(geomIndices.size());
+                const int32_t hwBaseVert = static_cast<int32_t>(geomVerts.size());
+                {
+                    const glm::vec2 bl = pixelCenterToNDC(8.0f, 56.0f, kW, kH);
+                    const glm::vec2 br = pixelCenterToNDC(56.0f, 56.0f, kW, kH);
+                    const glm::vec2 tl = pixelCenterToNDC(8.0f, 8.0f, kW, kH);
+                    const glm::vec2 tr = pixelCenterToNDC(56.0f, 8.0f, kW, kH);
+                    for (const glm::vec2& p : { bl, br, tl, tr }) {
+                        RHI::RHIVertex3D v{};
+                        v.Position = glm::vec3(p.x, p.y, 0.50f);
+                        v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                        v.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                        geomVerts.push_back(v);
+                    }
+                    geomIndices.insert(geomIndices.end(), { 0u, 1u, 2u, 1u, 3u, 2u });
+                }
+                const auto [nearFirstIdx, nearBaseVert] = makeCCWTri(
+                    geomVerts, geomIndices, 12.0f, 24.0f, 26.0f, 24.0f, 12.0f, 10.0f, 0.25f, kW, kH);
+                const auto [farFirstIdx, farBaseVert] = makeCCWTri(
+                    geomVerts, geomIndices, 36.0f, 24.0f, 50.0f, 24.0f, 36.0f, 10.0f, 0.75f, kW, kH);
+                const auto [skyFirstIdx, skyBaseVert] = makeCCWTri(
+                    geomVerts, geomIndices, 1.0f, 8.0f, 10.0f, 8.0f, 1.0f, 0.0f, 0.60f, kW, kH);
+
+                UnifiedGeometryArena subArena;
+                ok &= Check(subArena.Init({ 2u * 1024u * 1024u, 2u * 1024u * 1024u }),
+                            "Sub-test 12 UnifiedGeometryArena init failed");
+                uint64_t offVerts = 0ull, offIndices = 0ull;
+                ok &= Check(subArena.SuballocateAndUploadRaw(
+                                geomVerts.data(), geomVerts.size() * sizeof(RHI::RHIVertex3D), offVerts) &&
+                            subArena.SuballocateAndUploadRaw(
+                                geomIndices.data(), geomIndices.size() * sizeof(uint32_t), offIndices),
+                            "Sub-test 12 arena upload failed");
+                const int32_t arenaVertBase = static_cast<int32_t>(offVerts / sizeof(RHI::RHIVertex3D));
+                const uint32_t arenaIdxBase = static_cast<uint32_t>(offIndices / sizeof(uint32_t));
+
+                GPUInstanceData idInst = MakeInstance(0ull, 0u, glm::vec3(-1.0f), glm::vec3(1.0f), glm::vec3(0.0f), 0.0f, 1u);
+                idInst.ClusterAndReserved.w = 0x11u;
+                std::vector<GPUInstanceData> subInstances = { idInst, idInst, idInst, idInst };
+                subInstances[1].ClusterAndReserved.w = 0x22u;
+                subInstances[2].ClusterAndReserved.w = 0x33u;
+                subInstances[3].ClusterAndReserved.w = 0x44u;
+
+                RHIBuffer subInstBuf;
+                ok &= Check(subInstBuf.Init(RHIBufferDesc::Structured(
+                                static_cast<uint32_t>(subInstances.size()), sizeof(GPUInstanceData), false,
+                                RHIMemoryLocation::HostUpload, "M26D12Inst"),
+                            subInstances.data()),
+                            "Sub-test 12 instBuf init failed");
+
+                std::vector<VisDrawRecord> drawRecs(4);
+                drawRecs[0].InstanceIndex = 0u;
+                drawRecs[0].ClusterIndex = UINT32_MAX;
+                drawRecs[0].BaseIndex = arenaIdxBase + hwFirstIdx;
+                drawRecs[0].BaseVertex = arenaVertBase + hwBaseVert;
+                drawRecs[0].PartitionID = 1u;
+
+                std::vector<GPUSelectedCluster> selClusters(4);
+                auto fillSWCluster = [&](uint32_t slot, uint32_t firstIdx, int32_t baseVert) {
+                    GPUSelectedCluster sc{};
+                    sc.InstanceIndex = slot;
+                    sc.ClusterIndex = UINT32_MAX;
+                    sc.FirstIndex = arenaIdxBase + firstIdx;
+                    sc.IndexCount = 3u;
+                    sc.BaseVertex = arenaVertBase + baseVert;
+                    sc.GeometryGeneration = 1u;
+                    selClusters[slot] = sc;
+
+                    VisDrawRecord dr{};
+                    dr.InstanceIndex = slot;
+                    dr.ClusterIndex = UINT32_MAX;
+                    dr.BaseIndex = arenaIdxBase + firstIdx;
+                    dr.BaseVertex = arenaVertBase + baseVert;
+                    dr.PartitionID = slot + 1u;
+                    drawRecs[slot] = dr;
+                };
+                fillSWCluster(1u, nearFirstIdx, nearBaseVert);
+                fillSWCluster(2u, farFirstIdx, farBaseVert);
+                fillSWCluster(3u, skyFirstIdx, skyBaseVert);
+
+                RHIBuffer subSelBuf;
+                ok &= Check(subSelBuf.Init(RHIBufferDesc::Structured(
+                                static_cast<uint32_t>(selClusters.size()), sizeof(GPUSelectedCluster), false,
+                                RHIMemoryLocation::HostUpload, "M26D12SelClusters"),
+                            selClusters.data()),
+                            "Sub-test 12 subSelBuf init failed");
+
+                const std::array<uint32_t, 3> swQueueIndices = { 1u, 2u, 3u };
+                RHIBuffer subQueueBuf;
+                ok &= Check(subQueueBuf.Init(RHIBufferDesc::Structured(
+                                3u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "M26D12SWQueue"),
+                            swQueueIndices.data()),
+                            "Sub-test 12 subQueueBuf init failed");
+
+                GPUBVHDispatchArg dispArg{};
+                dispArg.DispatchX = 3u;
+                dispArg.DispatchY = 1u;
+                dispArg.DispatchZ = 1u;
+                dispArg.ActiveCount = 3u;
+                RHIBuffer subArgBuf;
+                {
+                    RHIBufferDesc ad{};
+                    ad.Size = sizeof(GPUBVHDispatchArg);
+                    ad.StructureStride = sizeof(GPUBVHDispatchArg);
+                    ad.Usage = RHIBufferUsage::ShaderResource | RHIBufferUsage::Argument;
+                    ad.MemoryLocation = RHIMemoryLocation::HostUpload;
+                    ad.DebugName = "M26D12SWArg";
+                    ok &= Check(subArgBuf.Init(ad, &dispArg), "Sub-test 12 subArgBuf init failed");
+                }
+
+                auto runUnifiedDepthExport = [&](bool useBufFallback) {
+                    RHITexture visTex;
+                    auto visDesc = RHITextureDesc::RenderTarget2D(kW, kH, FromNRIFormat(RHI::ToNRIFormat(kVisBufferFormat)), "M26D12Vis");
+                    visDesc.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+                    ok &= Check(visTex.Init(visDesc), "Sub-test 12 VisBuffer texture init failed");
+
+                    RHITexture depthTex;
+                    auto depthDesc = RHITextureDesc::DepthStencil2D(kW, kH, RHITextureFormat::D32_FLOAT, "M26D12Depth");
+                    depthDesc.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+                    ok &= Check(depthTex.Init(depthDesc), "Sub-test 12 SceneDepth texture init failed");
+
+                    RHITexture swImg;
+                    RHIBuffer swBuf;
+                    if (useBufFallback) {
+                        ok &= Check(swBuf.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(kW, kH, "M26D12Vis64Buf")),
+                                    "Sub-test 12 swBuf init failed");
+                    } else {
+                        ok &= Check(swImg.Init(VisBufferSWRasterizer::MakeTransientImageDesc(kW, kH, "M26D12Vis64Img")),
+                                    "Sub-test 12 swImg init failed");
+                    }
+
+                    const glm::mat4 identityVP(1.0f);
+                    ok &= Check(visPass.BeginFrame() &&
+                                visPass.PrepareDrawData(identityVP, glm::vec3(0.0f, 0.0f, 1.0f), drawRecs, &subInstBuf),
+                                "Sub-test 12 visPass prepare failed");
+
+                    VisBufferSWDispatchInputs swIn{};
+                    swIn.Target.Width = kW;
+                    swIn.Target.Height = kH;
+                    swIn.Target.UseBufferFallback = useBufFallback;
+                    swIn.Target.ImageTarget = useBufFallback ? nullptr : &swImg;
+                    swIn.Target.BufferTarget = useBufFallback ? &swBuf : nullptr;
+                    swIn.ViewProjection = identityVP;
+                    swIn.CameraPosition = glm::vec3(0.0f, 0.0f, 1.0f);
+                    swIn.NearClip = 0.01f;
+                    swIn.Instances = &subInstBuf;
+                    swIn.SelectedClusters = &subSelBuf;
+                    swIn.GeometryArena = subArena.GetBuffer();
+                    swIn.SWClusterQueue = &subQueueBuf;
+                    swIn.QueueDispatchArgs = &subArgBuf;
+                    swIn.QueueDispatchArgsOffsetBytes = 0ull;
+                    swIn.UseIndirectQueue = true;
+                    swIn.ClusterCount = 3u;
+                    ok &= Check(swRaster.Prepare(swIn), "Sub-test 12 swRaster.Prepare failed: " + swRaster.GetDiagnostic());
+
+                    VisBufferDepthExportInputs expIn{};
+                    expIn.Source64 = swIn.Target;
+                    expIn.VisBuffer = &visTex;
+                    expIn.SceneDepth = &depthTex;
+                    expIn.DepthFormat = nri::Format::D32_SFLOAT;
+                    ok &= Check(swRaster.PrepareDepthExport(expIn, false),
+                                "Sub-test 12 swRaster.PrepareDepthExport failed: " + swRaster.GetDiagnostic());
+
+                    RenderGraph rg;
+                    const auto visRes = rg.Import("D12_VisBuffer", visTex.GetNative(), false);
+                    const auto depthRes = rg.Import("D12_SceneDepth", depthTex.GetNative(), false);
+                    const RenderGraph::Resource swRes = useBufFallback
+                        ? UINT32_MAX
+                        : rg.Import("D12_Vis64Img", swImg.GetNative(), false);
+
+                    rg.AddPass("D12_HWRaster", {
+                        { visRes, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear },
+                        { depthRes, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Clear }
+                    });
+                    ok &= Check(visPass.DeclareRasterReads(rg, "D12_HWRaster", *subArena.GetBuffer(), subInstBuf),
+                                "Sub-test 12 DeclareRasterReads failed");
+
+                    if (useBufFallback) {
+                        rg.AddPass("D12_SWRaster", {});
+                    } else {
+                        rg.AddPass("D12_SWRaster", {
+                            { swRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+                        });
+                    }
+                    ok &= Check(swRaster.DeclareClearAndRasterReads(rg, "D12_SWRaster", swIn),
+                                "Sub-test 12 DeclareClearAndRasterReads failed");
+
+                    ok &= Check(swRaster.DeclareDepthExportPass(
+                                    rg, "D12_DepthExport", visRes, depthRes, swRes, expIn,
+                                    { "D12_HWRaster", "D12_SWRaster" }),
+                                "Sub-test 12 DeclareDepthExportPass failed");
+                    ok &= Check(rg.Compile(true, true),
+                                std::string(backendName) + " Sub-test 12 RenderGraph::Compile failed: " + rg.GetError());
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(cmd.Init(device.GetGraphicsQueue()) && cmd.Begin(), "Sub-test 12 cmd begin failed");
+                    ok &= Check(rg.BeginPass("D12_HWRaster", cmd), "Sub-test 12 BeginPass(HW) failed: " + rg.GetError());
+                    {
+                        nri::AttachmentDesc vc{};
+                        vc.descriptor = visTex.GetRTV();
+                        vc.loadOp = nri::LoadOp::CLEAR;
+                        vc.storeOp = nri::StoreOp::STORE;
+                        vc.clearValue.color.ui = { 0u, 0u, 0u, 0u };
+                        nri::AttachmentDesc vd{};
+                        vd.descriptor = depthTex.GetDSV();
+                        vd.loadOp = nri::LoadOp::CLEAR;
+                        vd.storeOp = nri::StoreOp::STORE;
+                        vd.clearValue.depthStencil.depth = 1.0f;
+                        nri::RenderingDesc rd{};
+                        rd.colors = &vc;
+                        rd.colorNum = 1u;
+                        rd.depth = vd;
+                        cmd.BeginRendering(rd);
+                        ok &= Check(subArena.BindVertexAndIndexBuffers(cmd), "Sub-test 12 arena bind failed");
+                        const VisRasterDrawItem hwItem{ 6u, 1u, arenaIdxBase + hwFirstIdx, arenaVertBase + hwBaseVert, 0u, CullMode::Back, false };
+                        ok &= Check(visPass.RecordRasterDraws(cmd, nri::Format::D32_SFLOAT, { &hwItem, 1 }, kW, kH),
+                                    "Sub-test 12 RecordRasterDraws failed");
+                        cmd.EndRendering();
+                    }
+                    ok &= Check(rg.BeginPass("D12_SWRaster", cmd) && swRaster.RecordClearAndRaster(cmd),
+                                "Sub-test 12 SW raster record failed: " + rg.GetError());
+                    ok &= Check(rg.BeginPass("D12_DepthExport", cmd) && swRaster.RecordDepthExport(cmd, expIn, true),
+                                "Sub-test 12 DepthExport record failed: " + rg.GetError());
+                    rg.EndRecording();
+                    ok &= Check(cmd.End() && cmd.Submit() && device.WaitIdle(), "Sub-test 12 submit/wait failed");
+                    swRaster.StampCompletion({});
+                    visPass.StampCompletion({});
+
+                    std::vector<uint8_t> visBytes, depthBytes;
+                    ok &= Check(readbackTexBytes(visTex, nri::PlaneBits::ALL, 4u, visBytes) &&
+                                readbackTexBytes(depthTex, nri::PlaneBits::DEPTH, 4u, depthBytes),
+                                std::string(backendName) + " Sub-test 12 VisBuffer/SceneDepth readback failed");
+                    if (visBytes.size() == kW * kH * 4u && depthBytes.size() == kW * kH * 4u) {
+                        const auto* visPx = reinterpret_cast<const uint32_t*>(visBytes.data());
+                        const auto* depthPx = reinterpret_cast<const float*>(depthBytes.data());
+                        auto pxIdx = [&](uint32_t x, uint32_t y) { return static_cast<size_t>(y) * kW + x; };
+
+                        // Region 1: T_near (16, 16) -> SW (drawPlus1 == 2) must win at z=0.25
+                        ok &= Check((visPx[pxIdx(16u, 16u)] >> 7u) == 2u && std::abs(depthPx[pxIdx(16u, 16u)] - 0.25f) < 1e-3f,
+                                    std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
+                                    ") T_near mismatch (visDraw=" + std::to_string(visPx[pxIdx(16u, 16u)] >> 7u) +
+                                    ", z=" + std::to_string(depthPx[pxIdx(16u, 16u)]) + ")");
+                        // Region 2: T_far (40, 16) -> HW (drawPlus1 == 1) must win at z=0.50
+                        ok &= Check((visPx[pxIdx(40u, 16u)] >> 7u) == 1u && std::abs(depthPx[pxIdx(40u, 16u)] - 0.50f) < 1e-3f,
+                                    std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
+                                    ") T_far mismatch (visDraw=" + std::to_string(visPx[pxIdx(40u, 16u)] >> 7u) +
+                                    ", z=" + std::to_string(depthPx[pxIdx(40u, 16u)]) + ")");
+                        // Region 3: T_sky (4, 4) -> SW (drawPlus1 == 4) must win at z=0.60
+                        ok &= Check((visPx[pxIdx(4u, 4u)] >> 7u) == 4u && std::abs(depthPx[pxIdx(4u, 4u)] - 0.60f) < 1e-3f,
+                                    std::string(backendName) + " Sub-test 12 (buf=" + (useBufFallback ? "1" : "0") +
+                                    ") T_sky mismatch (visDraw=" + std::to_string(visPx[pxIdx(4u, 4u)] >> 7u) +
+                                    ", z=" + std::to_string(depthPx[pxIdx(4u, 4u)]) + ")");
+                        // Region 4: Untouched HW pixel (30, 40) -> HW (drawPlus1 == 1) at z=0.50
+                        ok &= Check((visPx[pxIdx(30u, 40u)] >> 7u) == 1u && std::abs(depthPx[pxIdx(30u, 40u)] - 0.50f) < 1e-3f,
+                                    std::string(backendName) + " Sub-test 12 untouched HW pixel mismatch");
+                        // Region 5: Untouched Sky pixel (60, 60) -> VisID == 0, depth == 1.0
+                        ok &= Check(visPx[pxIdx(60u, 60u)] == 0u && std::abs(depthPx[pxIdx(60u, 60u)] - 1.0f) < 1e-3f,
+                                    std::string(backendName) + " Sub-test 12 untouched Sky pixel mismatch");
+                    }
+
+                    // =========================================================================
+                    // Sub-test 13 Part A (only on first path): Hardware SceneDepth Forward Quad Arbitration
+                    // =========================================================================
+                    if (useBufFallback == (!swRaster.SupportsImagePath())) {
+                        auto& compiler = RHI::RHIShaderCompiler::Get();
+                        if (compiler.IsDXCFallbackAllowed()) compiler.Init();
+                        const auto shaderFmt = (backend == RHIType::Vulkan) ? RHI::RHIShaderFormat::SPIRV : RHI::RHIShaderFormat::DXIL;
+                        const std::string fwdSrc = R"(
+struct VSOut { float4 Pos : SV_Position; };
+VSOut VSMain(uint vid : SV_VertexID) {
+    float2 uv = float2((vid << 1u) & 2u, vid & 2u);
+    VSOut o;
+    o.Pos = float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.40f, 1.0f);
+    return o;
+}
+float4 PSMain() : SV_Target0 { return float4(0.0f, 1.0f, 0.0f, 1.0f); }
+)";
+                        RHI::RHIShaderCompileDesc cdVS{};
+                        cdVS.Source = fwdSrc;
+                        cdVS.SourcePath = "M26D12ForwardArbitration.hlsl";
+                        cdVS.EntryPoint = "VSMain";
+                        cdVS.Stage = RHI::RHIShaderStage::Vertex;
+                        cdVS.Format = shaderFmt;
+                        cdVS.ShaderModel = "6_0";
+                        cdVS.HLSLVersion = "2021";
+                        cdVS.EnableVulkanDXLayout = true;
+                        cdVS.VulkanTargetEnv = "vulkan1.3";
+                        RHI::RHIShaderCompileDesc cdPS = cdVS;
+                        cdPS.EntryPoint = "PSMain";
+                        cdPS.Stage = RHI::RHIShaderStage::Fragment;
+
+                        const auto resVS = compiler.Compile(cdVS);
+                        const auto resPS = compiler.Compile(cdPS);
+                        ok &= Check(resVS.Success && resPS.Success, "Sub-test 13A inline forward shader compile failed");
+
+                        RHI::RHIPipelineLayout fwdLayout;
+                        nri::PipelineLayoutDesc pl{};
+                        pl.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+                        ok &= Check(fwdLayout.Init(pl), "Sub-test 13A fwdLayout init failed");
+
+                        RHI::RHIGraphicsPipelineDesc gfx{};
+                        gfx.Layout = &fwdLayout;
+                        gfx.Shaders = { resVS.Bytecode, resPS.Bytecode };
+                        gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
+                        gfx.Rasterizer.CullMode = nri::CullMode::NONE;
+                        gfx.DepthStencil.DepthTestEnable = true;
+                        gfx.DepthStencil.DepthWriteEnable = true;
+                        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+                        gfx.DepthStencil.DepthStencilFormat = nri::Format::D32_SFLOAT;
+                        gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
+                        gfx.ColorAttachmentFormats = { nri::Format::RGBA8_UNORM };
+                        nri::Pipeline* fwdPSO = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
+                        ok &= Check(fwdPSO != nullptr, "Sub-test 13A fwdPSO failed");
+
+                        RHITexture colorTex;
+                        auto colDesc = RHITextureDesc::RenderTarget2D(kW, kH, RHITextureFormat::RGBA8_UNORM, "M26D13AColor");
+                        colDesc.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::CopySource;
+                        ok &= Check(colorTex.Init(colDesc), "Sub-test 13A colorTex init failed");
+
+                        RHICommandBuffer cmd;
+                        ok &= Check(cmd.Init(device.GetGraphicsQueue()) && cmd.Begin(), "Sub-test 13A cmd begin failed");
+                        cmd.KeepAlive(colorTex.AcquireLease());
+                        cmd.KeepAlive(depthTex.AcquireLease());
+                        cmd.TransitionTexture(colorTex.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                        cmd.TransitionTexture(depthTex.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::DepthStencilWrite);
+
+                        nri::AttachmentDesc cc{};
+                        cc.descriptor = colorTex.GetRTV();
+                        cc.loadOp = nri::LoadOp::CLEAR;
+                        cc.storeOp = nri::StoreOp::STORE;
+                        cc.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 1.0f };
+                        nri::AttachmentDesc cd{};
+                        cd.descriptor = depthTex.GetDSV();
+                        cd.loadOp = nri::LoadOp::LOAD;
+                        cd.storeOp = nri::StoreOp::STORE;
+                        nri::RenderingDesc rd{};
+                        rd.colors = &cc;
+                        rd.colorNum = 1u;
+                        rd.depth = cd;
+                        cmd.BeginRendering(rd);
+                        cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, fwdLayout);
+                        cmd.SetPipeline(fwdPSO);
+                        cmd.SetViewport({ 0.0f, 0.0f, static_cast<float>(kW), static_cast<float>(kH), 0.0f, 1.0f });
+                        cmd.SetScissor({ 0, 0, static_cast<nri::Dim_t>(kW), static_cast<nri::Dim_t>(kH) });
+                        cmd.Draw(3u, 1u, 0u, 0u);
+                        cmd.EndRendering();
+                        ok &= Check(cmd.End() && cmd.Submit() && device.WaitIdle(), "Sub-test 13A submit failed");
+
+                        std::vector<uint8_t> colBytes;
+                        ok &= Check(readbackTexBytes(colorTex, nri::PlaneBits::ALL, 4u, colBytes), "Sub-test 13A color readback failed");
+                        if (colBytes.size() == kW * kH * 4u) {
+                            auto pxRGBA = [&](uint32_t x, uint32_t y) {
+                                const size_t o = (static_cast<size_t>(y) * kW + x) * 4u;
+                                return std::array<uint8_t, 4>{ colBytes[o], colBytes[o + 1], colBytes[o + 2], colBytes[o + 3] };
+                            };
+                            const auto pNear = pxRGBA(16u, 16u); // SW depth 0.25 < 0.40 -> occluded (remains black)
+                            const auto pSky  = pxRGBA(4u, 4u);   // SW depth 0.60 > 0.40 -> passes (turns green)
+                            ok &= Check(pNear[0] == 0u && pNear[1] == 0u && pNear[2] == 0u,
+                                        std::string(backendName) + " Sub-test 13A SW pixel z=0.25 must occlude Forward z=0.40");
+                            ok &= Check(pSky[0] == 0u && pSky[1] >= 250u && pSky[2] == 0u,
+                                        std::string(backendName) + " Sub-test 13A Forward z=0.40 must win over SW z=0.60");
+                        }
+                    }
+                };
+
+                if (swRaster.SupportsImagePath()) {
+                    runUnifiedDepthExport(false);
+                }
+                if (swRaster.SupportsBufferFallbackPath()) {
+                    runUnifiedDepthExport(true);
+                }
+
+                // =====================================================================
+                // Sub-test 13 Part B: Quantized CDGQ v2 SW Raster + VisBufferStage1Extract
+                // =====================================================================
+                {
+                    KiteMeshSource srcQ{};
+                    srcQ.Name = "M26D13BQuantizedTri";
+                    srcQ.Vertices = {
+                        glm::vec3(-0.90f, -0.90f, 0.30f),
+                        glm::vec3(-0.20f, -0.90f, 0.30f),
+                        glm::vec3(-0.90f, -0.20f, 0.30f)
+                    };
+                    srcQ.Normals = {
+                        glm::vec3(0.0f, 0.0f, 1.0f),
+                        glm::vec3(0.0f, 0.0f, 1.0f),
+                        glm::vec3(0.0f, 0.0f, 1.0f)
+                    };
+                    srcQ.UVs = { glm::vec2(0.0f), glm::vec2(1.0f, 0.0f), glm::vec2(0.0f, 1.0f) };
+                    srcQ.Indices = { 0u, 1u, 2u };
+                    const auto qBuild = StaticClusterDAGBuilder::Build(srcQ, {}, { { 0u, 0u, 3u } });
+                    std::string qErr;
+                    std::vector<uint8_t> qBlob;
+                    ok &= Check(qBuild.Success && !qBuild.Data.QuantizedClusterHeaders.empty() &&
+                                StaticClusterDAGBuilder::PackQuantizedClusterPayload(qBuild.Data, qBlob, &qErr),
+                                "Sub-test 13B PackQuantizedClusterPayload failed: " + qErr);
+
+                    std::vector<RHI::RHIVertex3D> bVerts;
+                    std::vector<uint32_t> bIndices;
+                    // HW v1 triangle covering [36..56, 36..56] at z=0.50 (sample (42, 42))
+                    const auto [hwBIdx, hwBVert] = makeCCWTri(
+                        bVerts, bIndices, 34.0f, 56.0f, 58.0f, 56.0f, 34.0f, 32.0f, 0.50f, kW, kH);
+                    // SW v1 triangle covering [36..56, 8..28] at z=0.25 (sample (42, 14))
+                    const auto [swBIdx, swBVert] = makeCCWTri(
+                        bVerts, bIndices, 34.0f, 26.0f, 58.0f, 26.0f, 34.0f, 2.0f, 0.25f, kW, kH);
+
+                    UnifiedGeometryArena qArena;
+                    ok &= Check(qArena.Init({ 1024u * 1024u, 1024u * 1024u }), "Sub-test 13B qArena init failed");
+                    uint64_t offBV = 0ull, offBI = 0ull, offQ = 0ull;
+                    ok &= Check(qArena.SuballocateAndUploadRaw(bVerts.data(), bVerts.size() * sizeof(RHI::RHIVertex3D), offBV) &&
+                                qArena.SuballocateAndUploadRaw(bIndices.data(), bIndices.size() * sizeof(uint32_t), offBI) &&
+                                qArena.SuballocateAndUploadRaw(qBlob.data(), qBlob.size(), offQ),
+                                "Sub-test 13B qArena upload failed");
+                    const int32_t qArenaVertBase = static_cast<int32_t>(offBV / sizeof(RHI::RHIVertex3D));
+                    const uint32_t qArenaIdxBase = static_cast<uint32_t>(offBI / sizeof(uint32_t));
+
+                    std::vector<VisDrawRecord> qDraws(3);
+                    qDraws[0].InstanceIndex = 0u;
+                    qDraws[0].ClusterIndex = UINT32_MAX;
+                    qDraws[0].BaseIndex = qArenaIdxBase + hwBIdx;
+                    qDraws[0].BaseVertex = qArenaVertBase + hwBVert;
+                    qDraws[0].PartitionID = 1u;
+
+                    qDraws[1].InstanceIndex = 1u;
+                    qDraws[1].ClusterIndex = UINT32_MAX;
+                    qDraws[1].BaseIndex = qArenaIdxBase + swBIdx;
+                    qDraws[1].BaseVertex = qArenaVertBase + swBVert;
+                    qDraws[1].PartitionID = 2u;
+
+                    qDraws[2].InstanceIndex = 2u;
+                    qDraws[2].ClusterIndex = 0u;
+                    qDraws[2].BaseIndex = static_cast<uint32_t>(offQ);
+                    qDraws[2].BaseVertex = 0;
+                    qDraws[2].MaterialFlags = kVisMaterialFlagQuantizedCDAG;
+                    qDraws[2].PartitionID = 3u;
+
+                    std::vector<GPUSelectedCluster> qSel(3);
+                    qSel[1].InstanceIndex = 1u;
+                    qSel[1].ClusterIndex = UINT32_MAX;
+                    qSel[1].FirstIndex = qArenaIdxBase + swBIdx;
+                    qSel[1].IndexCount = 3u;
+                    qSel[1].BaseVertex = qArenaVertBase + swBVert;
+                    qSel[1].GeometryGeneration = 1u;
+
+                    qSel[2].InstanceIndex = 2u;
+                    qSel[2].ClusterIndex = 0u;
+                    qSel[2].FirstIndex = static_cast<uint32_t>(offQ);
+                    qSel[2].IndexCount = 3u;
+                    qSel[2].Flags = kSelectedClusterFlagQuantizedCDAG | kSelectedClusterFlagSWRaster;
+                    qSel[2].GeometryGeneration = 1u;
+
+                    RHIBuffer qSelBuf, qQueueBuf, qArgBuf;
+                    const std::array<uint32_t, 2> qQueue = { 1u, 2u };
+                    GPUBVHDispatchArg qArg{};
+                    qArg.DispatchX = 2u; qArg.DispatchY = 1u; qArg.DispatchZ = 1u; qArg.ActiveCount = 2u;
+                    RHIBufferDesc qArgDesc{};
+                    qArgDesc.Size = sizeof(GPUBVHDispatchArg);
+                    qArgDesc.StructureStride = sizeof(GPUBVHDispatchArg);
+                    qArgDesc.Usage = RHIBufferUsage::ShaderResource | RHIBufferUsage::Argument;
+                    qArgDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+                    ok &= Check(qSelBuf.Init(RHIBufferDesc::Structured(3u, sizeof(GPUSelectedCluster), false, RHIMemoryLocation::HostUpload, "M26D13BSel"), qSel.data()) &&
+                                qQueueBuf.Init(RHIBufferDesc::Structured(2u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "M26D13BQueue"), qQueue.data()) &&
+                                qArgBuf.Init(qArgDesc, &qArg),
+                                "Sub-test 13B SW buffers init failed");
+
+                    RHITexture qVis, qDepth, qNorm, qMask, qSwImg;
+                    RHIBuffer qSwBuf;
+                    const bool qUseBuf = swRaster.UsesBufferFallbackByDefault();
+                    auto visD = RHITextureDesc::RenderTarget2D(kW, kH, FromNRIFormat(RHI::ToNRIFormat(kVisBufferFormat)), "M26D13BVis");
+                    visD.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+                    auto depthD = RHITextureDesc::DepthStencil2D(kW, kH, RHITextureFormat::D32_FLOAT, "M26D13BDepth");
+                    depthD.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource;
+                    auto normD = RHITextureDesc::StorageTexture2D(kW, kH, RHITextureFormat::RGBA16_FLOAT, "M26D13BNorm");
+                    normD.Usage = RHITextureUsage::Storage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+                    auto maskD = RHITextureDesc::StorageTexture2D(kW, kH, RHITextureFormat::R32_UINT, "M26D13BMask");
+                    maskD.Usage = RHITextureUsage::Storage | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
+                    ok &= Check(qVis.Init(visD) && qDepth.Init(depthD) && qNorm.Init(normD) && qMask.Init(maskD),
+                                "Sub-test 13B Stage1 target init failed");
+                    if (qUseBuf) {
+                        ok &= Check(qSwBuf.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(kW, kH, "M26D13BVis64Buf")), "Sub-test 13B swBuf init failed");
+                    } else {
+                        ok &= Check(qSwImg.Init(VisBufferSWRasterizer::MakeTransientImageDesc(kW, kH, "M26D13BVis64Img")), "Sub-test 13B swImg init failed");
+                    }
+
+                    const glm::mat4 identityVP(1.0f);
+                    ok &= Check(visPass.BeginFrame() &&
+                                visPass.PrepareDrawData(identityVP, glm::vec3(0.0f, 0.0f, 1.0f), qDraws, &subInstBuf),
+                                "Sub-test 13B visPass prepare failed");
+
+                    VisBufferSWDispatchInputs qSwIn{};
+                    qSwIn.Target.Width = kW;
+                    qSwIn.Target.Height = kH;
+                    qSwIn.Target.UseBufferFallback = qUseBuf;
+                    qSwIn.Target.ImageTarget = qUseBuf ? nullptr : &qSwImg;
+                    qSwIn.Target.BufferTarget = qUseBuf ? &qSwBuf : nullptr;
+                    qSwIn.ViewProjection = identityVP;
+                    qSwIn.CameraPosition = glm::vec3(0.0f, 0.0f, 1.0f);
+                    qSwIn.NearClip = 0.01f;
+                    qSwIn.Instances = &subInstBuf;
+                    qSwIn.SelectedClusters = &qSelBuf;
+                    qSwIn.GeometryArena = qArena.GetBuffer();
+                    qSwIn.SWClusterQueue = &qQueueBuf;
+                    qSwIn.QueueDispatchArgs = &qArgBuf;
+                    qSwIn.QueueDispatchArgsOffsetBytes = 0ull;
+                    qSwIn.UseIndirectQueue = true;
+                    qSwIn.ClusterCount = 2u;
+                    ok &= Check(swRaster.Prepare(qSwIn), "Sub-test 13B swRaster.Prepare failed");
+
+                    VisBufferDepthExportInputs qExpIn{};
+                    qExpIn.Source64 = qSwIn.Target;
+                    qExpIn.VisBuffer = &qVis;
+                    qExpIn.SceneDepth = &qDepth;
+                    qExpIn.DepthFormat = nri::Format::D32_SFLOAT;
+                    ok &= Check(swRaster.PrepareDepthExport(qExpIn, false), "Sub-test 13B PrepareDepthExport failed");
+
+                    VisStage1ExtractDispatchInputs s1In{};
+                    s1In.ViewProjection = identityVP;
+                    s1In.Width = kW;
+                    s1In.Height = kH;
+                    s1In.DrawRecordCount = static_cast<uint32_t>(qDraws.size());
+                    s1In.VisBuffer = &qVis;
+                    s1In.GeometryArena = qArena.GetBuffer();
+                    s1In.Instances = &subInstBuf;
+                    s1In.OutReceiverGeometricNormal = &qNorm;
+                    s1In.OutReceiverLayerMask = &qMask;
+
+                    RenderGraph rg;
+                    const auto vRes = rg.Import("D13B_Vis", qVis.GetNative(), false);
+                    const auto dRes = rg.Import("D13B_Depth", qDepth.GetNative(), false);
+                    const auto swRes = qUseBuf ? UINT32_MAX : rg.Import("D13B_Vis64", qSwImg.GetNative(), false);
+                    const auto nRes = rg.Import("D13B_Norm", qNorm.GetNative(), false);
+                    const auto mRes = rg.Import("D13B_Mask", qMask.GetNative(), false);
+
+                    rg.AddPass("D13B_HWRaster", {
+                        { vRes, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear },
+                        { dRes, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Clear }
+                    });
+                    ok &= Check(visPass.DeclareRasterReads(rg, "D13B_HWRaster", *qArena.GetBuffer(), subInstBuf),
+                                "Sub-test 13B DeclareRasterReads failed");
+
+                    rg.AddPass("D13B_SWRaster", qUseBuf
+                        ? std::vector<RenderGraph::Use>{}
+                        : std::vector<RenderGraph::Use>{ { swRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None } });
+                    ok &= Check(swRaster.DeclareClearAndRasterReads(rg, "D13B_SWRaster", qSwIn),
+                                "Sub-test 13B DeclareClearAndRasterReads failed");
+
+                    ok &= Check(swRaster.DeclareDepthExportPass(rg, "D13B_DepthExport", vRes, dRes, swRes, qExpIn, { "D13B_HWRaster", "D13B_SWRaster" }),
+                                "Sub-test 13B DeclareDepthExportPass failed");
+
+                    rg.AddPass("D13B_Stage1Extract", {
+                        { vRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read },
+                        { nRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+                        { mRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+                    }, { "D13B_DepthExport" });
+                    ok &= Check(visPass.DeclareStage1ExtractReads(rg, "D13B_Stage1Extract", s1In),
+                                "Sub-test 13B DeclareStage1ExtractReads failed");
+                    ok &= Check(rg.Compile(true, true),
+                                std::string(backendName) + " Sub-test 13B RenderGraph::Compile failed: " + rg.GetError());
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(cmd.Init(device.GetGraphicsQueue()) && cmd.Begin(), "Sub-test 13B cmd begin failed");
+                    ok &= Check(rg.BeginPass("D13B_HWRaster", cmd), "Sub-test 13B BeginPass(HW) failed");
+                    {
+                        nri::AttachmentDesc vc{};
+                        vc.descriptor = qVis.GetRTV(); vc.loadOp = nri::LoadOp::CLEAR; vc.storeOp = nri::StoreOp::STORE;
+                        vc.clearValue.color.ui = { 0u, 0u, 0u, 0u };
+                        nri::AttachmentDesc vd{};
+                        vd.descriptor = qDepth.GetDSV(); vd.loadOp = nri::LoadOp::CLEAR; vd.storeOp = nri::StoreOp::STORE;
+                        vd.clearValue.depthStencil.depth = 1.0f;
+                        nri::RenderingDesc rd{};
+                        rd.colors = &vc; rd.colorNum = 1u; rd.depth = vd;
+                        cmd.BeginRendering(rd);
+                        ok &= Check(qArena.BindVertexAndIndexBuffers(cmd), "Sub-test 13B arena bind failed");
+                        const VisRasterDrawItem hwItem{ 3u, 1u, qArenaIdxBase + hwBIdx, qArenaVertBase + hwBVert, 0u, CullMode::Back, false };
+                        ok &= Check(visPass.RecordRasterDraws(cmd, nri::Format::D32_SFLOAT, { &hwItem, 1 }, kW, kH),
+                                    "Sub-test 13B RecordRasterDraws failed");
+                        cmd.EndRendering();
+                    }
+                    ok &= Check(rg.BeginPass("D13B_SWRaster", cmd) && swRaster.RecordClearAndRaster(cmd),
+                                "Sub-test 13B SW raster record failed");
+                    ok &= Check(rg.BeginPass("D13B_DepthExport", cmd) && swRaster.RecordDepthExport(cmd, qExpIn, true),
+                                "Sub-test 13B DepthExport record failed");
+                    ok &= Check(rg.BeginPass("D13B_Stage1Extract", cmd) && visPass.RecordStage1Extract(cmd, s1In),
+                                "Sub-test 13B Stage1Extract record failed: " + rg.GetError());
+                    rg.EndRecording();
+                    ok &= Check(cmd.End() && cmd.Submit() && device.WaitIdle(), "Sub-test 13B submit failed");
+                    swRaster.StampCompletion({});
+                    visPass.StampCompletion({});
+
+                    std::vector<uint8_t> normBytes, maskBytes;
+                    ok &= Check(readbackTexBytes(qNorm, nri::PlaneBits::ALL, 8u, normBytes) &&
+                                readbackTexBytes(qMask, nri::PlaneBits::ALL, 4u, maskBytes),
+                                "Sub-test 13B Stage1Extract readback failed");
+
+                    auto halfToFloat = [](uint16_t h) -> float {
+                        const uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16u;
+                        const uint32_t exp = (h >> 10u) & 0x1Fu;
+                        const uint32_t mant = h & 0x3FFu;
+                        uint32_t fBits = 0u;
+                        if (exp == 0u) {
+                            if (mant != 0u) {
+                                uint32_t m = mant;
+                                int e = -14;
+                                while ((m & 0x400u) == 0u) { m <<= 1u; --e; }
+                                m &= 0x3FFu;
+                                fBits = sign | (static_cast<uint32_t>(e + 127) << 23u) | (m << 13u);
+                            } else {
+                                fBits = sign;
+                            }
+                        } else if (exp == 31u) {
+                            fBits = sign | 0x7F800000u | (mant << 13u);
+                        } else {
+                            fBits = sign | ((exp + 112u) << 23u) | (mant << 13u);
+                        }
+                        float outF = 0.0f;
+                        std::memcpy(&outF, &fBits, sizeof(float));
+                        return outF;
+                    };
+
+                    if (normBytes.size() == kW * kH * 8u && maskBytes.size() == kW * kH * 4u) {
+                        const auto* maskPx = reinterpret_cast<const uint32_t*>(maskBytes.data());
+                        const auto* normPx = reinterpret_cast<const uint16_t*>(normBytes.data());
+                        auto checkPixel = [&](uint32_t x, uint32_t y, uint32_t expectedMask, const char* label) {
+                            const size_t idx = static_cast<size_t>(y) * kW + x;
+                            const glm::vec3 nrm(
+                                halfToFloat(normPx[idx * 4u + 0u]),
+                                halfToFloat(normPx[idx * 4u + 1u]),
+                                halfToFloat(normPx[idx * 4u + 2u]));
+                            const float validW = halfToFloat(normPx[idx * 4u + 3u]);
+                            ok &= Check(maskPx[idx] == expectedMask,
+                                        std::string(backendName) + " Sub-test 13B " + label + " DecalReceiverMask mismatch (got=" +
+                                        std::to_string(maskPx[idx]) + ", exp=" + std::to_string(expectedMask) + ")");
+                            if (expectedMask != 0u) {
+                                ok &= Check(validW > 0.5f && std::abs(nrm.x) < 0.08f && std::abs(nrm.y) < 0.08f && nrm.z > 0.95f,
+                                            std::string(backendName) + " Sub-test 13B " + label + " decoded normal mismatch (" +
+                                            std::to_string(nrm.x) + "," + std::to_string(nrm.y) + "," + std::to_string(nrm.z) + ")");
+                            }
+                        };
+                        checkPixel(42u, 42u, 0x11u, "HW_v1");
+                        checkPixel(42u, 14u, 0x22u, "SW_v1");
+                        checkPixel(9u,  54u, 0x33u, "SW_CDGQ_v2");
+                        checkPixel(4u,  4u,  0x00u, "EmptySky");
+                    }
+                }
+
+                visPass.Shutdown();
+            }
+
+            // =========================================================================
+            // Sub-test 14 (M26-D1.2): Post-M28 M23/M24 Pass Ordering Contract Enforcement
+            // =========================================================================
+            {
+                EffectiveViewRouteDecision route{};
+                route.VisibilityBufferActive = true;
+                route.ReceiverSurfacePrepRequired = true;
+                route.SharedDepthForwardArbitrationRequired = true;
+                route.DecalRoute = EffectiveDecalRoute::NativeDBuffer;
+
+                std::string contractErr;
+                using M23Pass = M23GraphContract::M23PassKind;
+                const std::vector<M23Pass> validM23 = {
+                    M23Pass::InstanceUploadAndAdmission,
+                    M23Pass::ClusterCutAndPhase1Cull,
+                    M23Pass::Phase1VisibilityRaster,
+                    M23Pass::BuildConservativeHiZ,
+                    M23Pass::Phase2RetestDeferred,
+                    M23Pass::Phase2VisibilityRaster,
+                    M23Pass::SoftwareVisibilityRaster,
+                    M23Pass::VisibilityDepthExport,
+                    M23Pass::ForwardFallbackAndSkeletalCoverage,
+                    M23Pass::ReceiverSurfacePrep,
+                    M23Pass::VisibilityResolve
+                };
+                ok &= Check(M23GraphContract::ValidateHybridPassOrder(validM23, route, contractErr),
+                            "Sub-test 14 valid M23 order rejected: " + contractErr);
+
+                const std::vector<M23Pass> badM23 = {
+                    M23Pass::InstanceUploadAndAdmission,
+                    M23Pass::ClusterCutAndPhase1Cull,
+                    M23Pass::Phase1VisibilityRaster,
+                    M23Pass::BuildConservativeHiZ,
+                    M23Pass::Phase2RetestDeferred,
+                    M23Pass::Phase2VisibilityRaster,
+                    M23Pass::SoftwareVisibilityRaster,
+                    M23Pass::ForwardFallbackAndSkeletalCoverage,
+                    M23Pass::VisibilityDepthExport,
+                    M23Pass::ReceiverSurfacePrep,
+                    M23Pass::VisibilityResolve
+                };
+                ok &= Check(!M23GraphContract::ValidateHybridPassOrder(badM23, route, contractErr),
+                            "Sub-test 14 must reject VisibilityDepthExport placed after ForwardFallbackAndSkeletalCoverage");
+
+                using M24Pass = M23GraphContract::M24PassKind;
+                const std::vector<M24Pass> validM24 = {
+                    M24Pass::VisibilityDepthExport,
+                    M24Pass::PreOpaqueReceiverPrep,
+                    M24Pass::GTAO,
+                    M24Pass::DecalTileCull,
+                    M24Pass::DecalProject,
+                    M24Pass::ForwardOpaque,
+                    M24Pass::VisibilityResolve
+                };
+                ok &= Check(M23GraphContract::ValidateM24PassOrder(validM24, route, contractErr),
+                            "Sub-test 14 valid M24 order rejected: " + contractErr);
+
+                for (size_t insertPos = 1u; insertPos <= 4u; ++insertPos) {
+                    std::vector<M24Pass> badM24 = {
+                        M24Pass::PreOpaqueReceiverPrep,
+                        M24Pass::GTAO,
+                        M24Pass::DecalTileCull,
+                        M24Pass::DecalProject,
+                        M24Pass::ForwardOpaque,
+                        M24Pass::VisibilityResolve
+                    };
+                    badM24.insert(badM24.begin() + static_cast<ptrdiff_t>(insertPos), M24Pass::VisibilityDepthExport);
+                    ok &= Check(!M23GraphContract::ValidateM24PassOrder(badM24, route, contractErr),
+                                "Sub-test 14 must reject M24 VisibilityDepthExport placed after PreOpaqueReceiverPrep/GTAO/Decals");
                 }
             }
 

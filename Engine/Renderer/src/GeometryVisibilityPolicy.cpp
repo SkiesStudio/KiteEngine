@@ -616,7 +616,10 @@ namespace Kite {
                     return { BackendFeature::Compute, BackendFeature::IndexedIndirect };
                 case M23PassKind::Phase1VisibilityRaster:
                 case M23PassKind::Phase2VisibilityRaster:
+                case M23PassKind::VisibilityDepthExport:
                     return { BackendFeature::IndexedIndirect, BackendFeature::VisibilityBuffer };
+                case M23PassKind::SoftwareVisibilityRaster:
+                    return { BackendFeature::Compute, BackendFeature::SoftwareRasterizer64, BackendFeature::VisibilityBuffer };
                 case M23PassKind::BuildConservativeHiZ:
                     return { BackendFeature::Compute, BackendFeature::StorageTextures };
                 case M23PassKind::ReceiverSurfacePrep:
@@ -763,6 +766,8 @@ namespace Kite {
             const int hizIdx = indexOf(M23PassKind::BuildConservativeHiZ);
             const int cull2Idx = indexOf(M23PassKind::Phase2RetestDeferred);
             const int vis2Idx = indexOf(M23PassKind::Phase2VisibilityRaster);
+            const int swVisIdx = indexOf(M23PassKind::SoftwareVisibilityRaster);
+            const int depthExportIdx = indexOf(M23PassKind::VisibilityDepthExport);
             const int fwdCovIdx = indexOf(M23PassKind::ForwardFallbackAndSkeletalCoverage);
             const int prepIdx = indexOf(M23PassKind::ReceiverSurfacePrep);
             const int rtIdx = indexOf(M23PassKind::GatedM16RTTrace);
@@ -807,6 +812,11 @@ namespace Kite {
                 !requireBefore(cull2Idx, vis2Idx, "Phase2RetestDeferred must precede Phase2VisibilityRaster") ||
                 !requireBefore(vis1Idx, prepIdx, "Visibility raster must precede ReceiverSurfacePrep") ||
                 !requireBefore(vis2Idx, prepIdx, "Phase2VisibilityRaster must precede ReceiverSurfacePrep") ||
+                !requireBefore(vis2Idx, swVisIdx, "Phase2VisibilityRaster must precede SoftwareVisibilityRaster") ||
+                !requireBefore(swVisIdx, depthExportIdx, "SoftwareVisibilityRaster must precede VisibilityDepthExport") ||
+                !requireBefore(depthExportIdx, fwdCovIdx, "VisibilityDepthExport must precede ForwardFallbackAndSkeletalCoverage") ||
+                !requireBefore(depthExportIdx, prepIdx, "VisibilityDepthExport must precede ReceiverSurfacePrep") ||
+                !requireBefore(depthExportIdx, resolveIdx, "VisibilityDepthExport must precede VisibilityResolve") ||
                 !requireBefore(fwdCovIdx, prepIdx, "ForwardFallbackAndSkeletalCoverage must precede ReceiverSurfacePrep") ||
                 !requireBefore(prepIdx, rtIdx, "ReceiverSurfacePrep must precede GatedM16RTTrace") ||
                 !requireBefore(prepIdx, resolveIdx, "ReceiverSurfacePrep must precede VisibilityResolve") ||
@@ -837,6 +847,7 @@ namespace Kite {
                 }
                 return -1;
             };
+            const int depthExportIdx = indexOf(M24PassKind::VisibilityDepthExport);
             const int preIdx = indexOf(M24PassKind::PreOpaqueReceiverPrep);
             const int gtaoIdx = indexOf(M24PassKind::GTAO);
             const int tileCullIdx = indexOf(M24PassKind::DecalTileCull);
@@ -872,7 +883,13 @@ namespace Kite {
                 }
             }
 
-            if (!requireBefore(preIdx, gtaoIdx, "PreOpaqueReceiverPrep must precede GTAO") ||
+            if (!requireBefore(depthExportIdx, preIdx, "VisibilityDepthExport must precede PreOpaqueReceiverPrep (post-M28 ordering)") ||
+                !requireBefore(depthExportIdx, gtaoIdx, "VisibilityDepthExport must precede GTAO") ||
+                !requireBefore(depthExportIdx, tileCullIdx, "VisibilityDepthExport must precede DecalTileCull") ||
+                !requireBefore(depthExportIdx, decalProjIdx, "VisibilityDepthExport must precede DecalProject") ||
+                !requireBefore(depthExportIdx, fwdIdx, "VisibilityDepthExport must precede ForwardOpaque") ||
+                !requireBefore(depthExportIdx, resolveIdx, "VisibilityDepthExport must precede VisibilityResolve") ||
+                !requireBefore(preIdx, gtaoIdx, "PreOpaqueReceiverPrep must precede GTAO") ||
                 !requireBefore(preIdx, tileCullIdx, "PreOpaqueReceiverPrep must precede DecalTileCull") ||
                 !requireBefore(preIdx, decalProjIdx, "PreOpaqueReceiverPrep must precede DecalProject") ||
                 !requireBefore(preIdx, resolveIdx, "PreOpaqueReceiverPrep must precede VisibilityResolve") ||

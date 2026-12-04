@@ -67,6 +67,8 @@ namespace Kite::Passes {
           m_HiZMaxStage(*this),
           m_Phase2RetestStage(*this),
           m_Phase2RasterStage(*this),
+          m_SWRasterStage(*this),
+          m_DepthExportStage(*this),
           m_Stage1ExtractStage(*this),
           m_BinClassifyStage(*this),
           m_ResolveStage(*this),
@@ -130,6 +132,28 @@ namespace Kite::Passes {
         if (!InitCompositeResources()) {
             Shutdown();
             return false;
+        }
+
+        const auto& caps = device.GetCapabilities();
+        if (caps.SupportsShaderModel66 &&
+            (caps.SupportsInt64BufferAtomics || (caps.SupportsInt64ImageAtomics && caps.SupportsR64UIntStorageTexture))) {
+            const std::vector<uint8_t> zeros(sizeof(GPUInstanceData), 0u);
+            if (!m_SWRasterDummyBuffer.Init(RHIBufferDesc::Structured(
+                    1u, static_cast<uint32_t>(sizeof(GPUInstanceData)), false, RHIMemoryLocation::HostUpload,
+                    "SceneVisSWRasterDummy"), zeros.data())) {
+                Shutdown();
+                return false;
+            }
+            VisBufferSWRasterizerDesc swDesc{};
+            swDesc.FrameSlotCount = 3u;
+            swDesc.PreferredPath = VisBuffer64StoragePath::Auto;
+            swDesc.EnableStats = true;
+            swDesc.DebugName = "SceneVisSWRasterizer";
+            m_SWRasterAvailable = m_SWRasterizer.Init(swDesc) && m_SWRasterizer.HasDepthExportPipelines();
+            if (!m_SWRasterAvailable) {
+                KITE_CORE_WARN("VisibilityBufferScenePass: SW Rasterizer64 disabled ({0})", m_SWRasterizer.GetDiagnostic());
+                m_SWRasterizer.Shutdown();
+            }
         }
         return true;
     }
@@ -349,6 +373,8 @@ namespace Kite::Passes {
         m_FramePrepared = false;
         m_HasEligibleDraws = false;
         m_UseMeshShaderForFrame = false;
+        m_SWRasterAvailable = false;
+        m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
@@ -380,6 +406,8 @@ namespace Kite::Passes {
             culler.Shutdown();
         }
         m_DAGSelector.Shutdown();
+        m_SWRasterizer.Shutdown();
+        m_SWRasterDummyBuffer.Shutdown();
         m_Pass.Shutdown();
     }
 
@@ -456,6 +484,36 @@ namespace Kite::Passes {
         return true;
     }
 
+    bool VisibilityBufferScenePass::EnsureFallbackVisBuffer64(ViewVisibilityResources& res) {
+        if (res.Width == 0u || res.Height == 0u || !IsSWRasterAvailable()) return false;
+        const bool wantBuf = m_SWRasterizer.UsesBufferFallbackByDefault();
+        if (res.FallbackVis64Width == res.Width &&
+            res.FallbackVis64Height == res.Height &&
+            res.FallbackVis64Epoch == res.DeviceEpoch &&
+            res.FallbackVis64UseBuffer == wantBuf &&
+            (wantBuf ? res.FallbackVisBuffer64Buffer.IsValid() : res.FallbackVisBuffer64Image.IsValid())) {
+            return true;
+        }
+        res.FallbackVisBuffer64Image.Shutdown();
+        res.FallbackVisBuffer64Buffer.Shutdown();
+        if (wantBuf) {
+            if (!res.FallbackVisBuffer64Buffer.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(
+                    res.Width, res.Height, "SceneVis64FallbackBuf"))) {
+                return false;
+            }
+        } else {
+            if (!res.FallbackVisBuffer64Image.Init(VisBufferSWRasterizer::MakeTransientImageDesc(
+                    res.Width, res.Height, "SceneVis64FallbackImg"))) {
+                return false;
+            }
+        }
+        res.FallbackVis64Width = res.Width;
+        res.FallbackVis64Height = res.Height;
+        res.FallbackVis64Epoch = res.DeviceEpoch;
+        res.FallbackVis64UseBuffer = wantBuf;
+        return true;
+    }
+
     void VisibilityBufferScenePass::ResetViewHistory(uint64_t viewKey) {
         auto it = m_ViewResources.find(viewKey);
         if (it != m_ViewResources.end()) {
@@ -473,6 +531,7 @@ namespace Kite::Passes {
         m_Binding = binding;
         m_FramePrepared = false;
         m_HasEligibleDraws = false;
+        m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
@@ -493,6 +552,7 @@ namespace Kite::Passes {
         if (m_DAGSelector.IsPrepared()) {
             m_DAGSelector.StampCompletion({});
         }
+        m_SWRasterizer.StampCompletion({});
         for (auto& culler : m_Cullers) {
             if (culler.IsPrepared()) {
                 culler.StampCompletion({});
@@ -521,6 +581,7 @@ namespace Kite::Passes {
         m_ActiveViewRes = nullptr;
         m_FramePrepared = false;
         m_HasEligibleDraws = false;
+        m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
@@ -1270,6 +1331,9 @@ namespace Kite::Passes {
                                    kGPUClusterCullEnableNormalCone |
                                    kGPUClusterCullEnableHiZ |
                                    kGPUClusterCullDAGSelectedMode;
+            const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
+                                  context.Settings->NaniteSWThresholdPx > 0.0f;
+            m_Owner->m_SWRasterActiveForFrame = swActive;
             cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
             cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO;
 
@@ -1280,6 +1344,11 @@ namespace Kite::Passes {
                                            (isCutout ? kGPUInstanceFlagCutout : 0u);
                 cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO |
                                            (isCutout ? 0u : kGPUInstanceFlagCutout);
+                if (!isCutout && swActive) {
+                    cullParams.ModeFlags |= kGPUClusterCullSkipSWRaster;
+                } else {
+                    cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
+                }
                 cullParams.BucketFilter = c;
                 if (!m_Owner->m_Cullers[c].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,
@@ -1317,6 +1386,7 @@ namespace Kite::Passes {
                 }
             }
 
+            cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
             for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
                 if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u) continue;
                 cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident | kGPUInstanceFlagHasWPO;
@@ -2020,6 +2090,209 @@ namespace Kite::Passes {
     }
 
     // -------------------------------------------------------------------------
+    // SWRasterStagePass ("VisBufferSWRaster" - M26-D1.1/D1.2)
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::SWRasterStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_Binding->EnableSWRasterAndDepthExport) {
+            return { RenderPassStatus::Disabled, "VisBufferSWRaster: disabled" };
+        }
+        if (!m_Owner->IsSWRasterAvailable() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState) {
+            return { RenderPassStatus::Disabled, "VisBufferSWRaster: unavailable or missing binding" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::SWRasterStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_Binding->EnableSWRasterAndDepthExport || !m_Owner->IsSWRasterAvailable()) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        if (!b.VisBuffer64UsesBufferFallback && b.VisBuffer64ImageRes != UINT32_MAX) {
+            graph.AddPass(GetName(), {
+                { b.VisBuffer64ImageRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+            });
+        } else {
+            graph.AddPass(GetName(), {});
+        }
+    }
+
+    RenderPassResult VisibilityBufferScenePass::SWRasterStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBufferSWRaster: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
+        const bool runIndirect = m_Owner->m_HasEligibleDraws && m_Owner->m_SWRasterActiveForFrame &&
+                                 fs.GeometryArena && fs.GeometryArena->GetBuffer() && fs.InstanceSlice.Buffer;
+
+        VisBufferSWDispatchInputs swIn{};
+        swIn.Target.Width = b.Width;
+        swIn.Target.Height = b.Height;
+        swIn.Target.UseBufferFallback = b.VisBuffer64UsesBufferFallback;
+        swIn.Target.ImageTarget = b.VisBuffer64UsesBufferFallback ? nullptr : b.VisBuffer64ImageTex;
+        swIn.Target.BufferTarget = b.VisBuffer64UsesBufferFallback ? b.VisBuffer64Buffer : nullptr;
+        swIn.ViewProjection = b.ViewProjectionZO;
+        swIn.CameraPosition = context.Camera->GetPosition();
+        swIn.NearClip = std::max(0.001f, context.Camera->GetNearClip());
+        swIn.Instances = (fs.InstanceSlice.Buffer && fs.InstanceSlice.Buffer->IsValid())
+            ? fs.InstanceSlice.Buffer : &m_Owner->m_SWRasterDummyBuffer;
+        swIn.SelectedClusters = m_Owner->m_DAGSelector.GetSelectedClustersBuffer();
+        swIn.GeometryArena = (fs.GeometryArena && fs.GeometryArena->GetBuffer() && fs.GeometryArena->GetBuffer()->IsValid())
+            ? fs.GeometryArena->GetBuffer() : &m_Owner->m_SWRasterDummyBuffer;
+        if (runIndirect) {
+            swIn.SWClusterQueue = m_Owner->m_DAGSelector.GetSWClusterQueueBuffer();
+            swIn.QueueDispatchArgs = m_Owner->m_DAGSelector.GetQueueDispatchArgsBuffer();
+            swIn.QueueDispatchArgsOffsetBytes = 3ull * sizeof(GPUBVHDispatchArg);
+            swIn.UseIndirectQueue = true;
+            swIn.ClusterCount = m_Owner->m_DAGSelector.GetMaxOutputClusters();
+        } else {
+            swIn.UseIndirectQueue = false;
+            swIn.ClusterCount = 0u;
+        }
+        if (!m_Owner->m_SWRasterizer.Prepare(swIn) ||
+            !m_Owner->m_SWRasterizer.DeclareClearAndRasterReads(*context.Graph, GetName(), swIn)) {
+            return RenderPassResult::Failed("VisBufferSWRaster: Prepare failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::SWRasterStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !context.Commands) {
+            return RenderPassResult::Failed("VisBufferSWRaster: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBufferSWRaster: BeginPass failed: " + context.Graph->GetError());
+        }
+        if (!m_Owner->m_SWRasterizer.RecordClearAndRaster(*context.Commands)) {
+            return RenderPassResult::Failed("VisBufferSWRaster: RecordClearAndRaster failed");
+        }
+        if (m_Owner->m_Binding->FrameState && m_Owner->m_Binding->FrameState->DispatchCount) {
+            m_Owner->m_Binding->FrameState->DispatchCount += 2u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::SWRasterStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // DepthExportStagePass ("VisBufferDepthExport" - M26-D1.2, strict pre-M28 ordering)
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::DepthExportStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_Binding->EnableSWRasterAndDepthExport) {
+            return { RenderPassStatus::Disabled, "VisBufferDepthExport: disabled" };
+        }
+        if (!m_Owner->IsSWRasterAvailable() || !m_Owner->m_ActiveViewRes ||
+            !m_Owner->m_Binding->SceneDepthDSV) {
+            return { RenderPassStatus::Disabled, "VisBufferDepthExport: unavailable or missing targets" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DepthExportStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_Binding->EnableSWRasterAndDepthExport || !m_Owner->IsSWRasterAvailable()) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        std::vector<RenderGraph::Use> uses = {
+            { b.VisBufferTarget, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Load },
+            { b.SceneDepth, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Load }
+        };
+        if (!b.VisBuffer64UsesBufferFallback && b.VisBuffer64ImageRes != UINT32_MAX) {
+            uses.push_back({ b.VisBuffer64ImageRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        }
+        graph.AddPass(GetName(), std::move(uses));
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DepthExportStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBufferDepthExport: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& b = *m_Owner->m_Binding;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+
+        VisBufferDepthExportInputs expIn{};
+        expIn.Source64.Width = b.Width;
+        expIn.Source64.Height = b.Height;
+        expIn.Source64.UseBufferFallback = b.VisBuffer64UsesBufferFallback;
+        expIn.Source64.ImageTarget = b.VisBuffer64UsesBufferFallback ? nullptr : b.VisBuffer64ImageTex;
+        expIn.Source64.BufferTarget = b.VisBuffer64UsesBufferFallback ? b.VisBuffer64Buffer : nullptr;
+        expIn.VisBuffer = &viewRes.VisBuffer;
+        expIn.SceneDepth = b.DepthTextureWrapper;
+        expIn.SceneDepthDSVOverride = b.SceneDepthDSV;
+        expIn.DepthFormat = b.DepthFormat;
+
+        if (!m_Owner->m_SWRasterizer.PrepareDepthExport(expIn, false) ||
+            !m_Owner->m_SWRasterizer.DeclareDepthExportReads(*context.Graph, GetName(), expIn)) {
+            return RenderPassResult::Failed("VisBufferDepthExport: PrepareDepthExport failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DepthExportStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisBufferDepthExport: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBufferDepthExport: BeginPass failed: " + context.Graph->GetError());
+        }
+        const auto& b = *m_Owner->m_Binding;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+
+        nri::AttachmentDesc vc{};
+        vc.descriptor = viewRes.VisBuffer.GetRTV();
+        vc.loadOp = nri::LoadOp::LOAD;
+        vc.storeOp = nri::StoreOp::STORE;
+
+        nri::AttachmentDesc vd{};
+        vd.descriptor = b.SceneDepthDSV;
+        vd.loadOp = nri::LoadOp::LOAD;
+        vd.storeOp = nri::StoreOp::STORE;
+
+        nri::RenderingDesc rd{};
+        rd.colors = &vc;
+        rd.colorNum = 1u;
+        rd.depth = vd;
+        m_Recorder.BeginRendering(rd);
+
+        VisBufferDepthExportInputs expIn{};
+        expIn.Source64.Width = b.Width;
+        expIn.Source64.Height = b.Height;
+        expIn.Source64.UseBufferFallback = b.VisBuffer64UsesBufferFallback;
+        expIn.Source64.ImageTarget = b.VisBuffer64UsesBufferFallback ? nullptr : b.VisBuffer64ImageTex;
+        expIn.Source64.BufferTarget = b.VisBuffer64UsesBufferFallback ? b.VisBuffer64Buffer : nullptr;
+        expIn.VisBuffer = &viewRes.VisBuffer;
+        expIn.SceneDepth = b.DepthTextureWrapper;
+        expIn.SceneDepthDSVOverride = b.SceneDepthDSV;
+        expIn.DepthFormat = b.DepthFormat;
+
+        if (!m_Owner->m_SWRasterizer.RecordDepthExport(*context.Commands, expIn, false)) {
+            m_Recorder.EndRendering();
+            return RenderPassResult::Failed("VisBufferDepthExport: RecordDepthExport failed");
+        }
+        m_Recorder.EndRendering();
+        if (b.FrameState && b.FrameState->DrawCallCount) {
+            *b.FrameState->DrawCallCount += 1u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DepthExportStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
     // Stage1ExtractStagePass ("VisBufferStage1Extract")
     // -------------------------------------------------------------------------
     RenderPassResult VisibilityBufferScenePass::Stage1ExtractStagePass::Configure(const RenderPassContext&) {
@@ -2641,6 +2914,7 @@ namespace Kite::Passes {
         if (m_DAGSelector.IsPrepared()) {
             m_DAGSelector.StampCompletion(token);
         }
+        m_SWRasterizer.StampCompletion(token);
         for (auto& culler : m_Cullers) {
             if (culler.IsPrepared()) {
                 culler.StampCompletion(token);
@@ -2671,6 +2945,7 @@ namespace Kite::Passes {
         m_Binding.reset();
         m_FramePrepared = false;
         m_HasEligibleDraws = false;
+        m_SWRasterActiveForFrame = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;

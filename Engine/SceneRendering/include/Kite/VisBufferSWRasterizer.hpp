@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
@@ -64,11 +65,21 @@ namespace Kite {
         bool ExplicitReverseWinding = false;
     };
 
+    struct VisBufferDepthExportInputs {
+        VisBufferSWTarget Source64{};
+        const RHI::RHITexture* VisBuffer = nullptr;          // R32_UINT ColorAttachment
+        const RHI::RHITexture* SceneDepth = nullptr;         // DepthStencil texture (for DSV when override null)
+        nri::Descriptor* SceneDepthDSVOverride = nullptr;    // Optional imported DSV descriptor
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+    };
+
     /**
-     * @brief M26-D1.1 64-bit Standard-Z InterlockedMin Compute Software Micro-Polygon Rasterizer.
-     *        Clears `VisBuffer64` to `0xFFFFFFFF00000000ull` via `CSClearVisBuffer64` and rasterizes
-     *        sub-pixel clusters matching hardware top-left fill rules onto either native `R64_UINT`
-     *        storage textures or 8x8 tile-swizzled `RWStructuredBuffer<uint64_t>` fallback storage.
+     * @brief M26-D1.1 / M26-D1.2 64-bit Standard-Z InterlockedMin Compute Software Micro-Polygon Rasterizer
+     *        and Unified HW/SW `VisBufferDepthExport` merger.
+     *        Clears `VisBuffer64` to `0xFFFFFFFF00000000ull` via `CSClearVisBuffer64`, rasterizes
+     *        micro-triangles matching hardware top-left fill rules onto either native `R64_UINT`
+     *        storage textures or 8x8 tile-swizzled `RWStructuredBuffer<uint64_t>`, and merges surviving
+     *        pixels into hardware `VisBuffer` (`R32_UINT`) and `SceneDepth` (`D32_FLOAT` via `SV_Depth`).
      */
     class VisBufferSWRasterizer {
     public:
@@ -85,8 +96,10 @@ namespace Kite {
         bool SupportsImagePath() const { return m_ImageReady; }
         bool SupportsBufferFallbackPath() const { return m_BufferReady; }
         bool UsesBufferFallbackByDefault() const { return m_DefaultUseBufferFallback; }
+        bool HasDepthExportPipelines() const { return m_DepthExportImageReady || m_DepthExportBufferReady; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         const RootSignatureValidationResult& GetLayoutValidation() const { return m_LayoutValidation; }
+        const RootSignatureValidationResult& GetDepthExportLayoutValidation() const { return m_DepthExportLayoutValidation; }
         uint32_t GetActiveSlotIndex() const { return static_cast<uint32_t>(m_ActiveSlot); }
 
         KITE_API static RHI::RHITextureDesc MakeTransientImageDesc(
@@ -102,9 +115,33 @@ namespace Kite {
                                                 const VisBufferSWDispatchInputs& inputs,
                                                 std::vector<std::string> dependencies = {}) const;
 
+        KITE_API bool DeclareClearAndRasterReads(RenderGraph& graph,
+                                                 std::string_view passName,
+                                                 const VisBufferSWDispatchInputs& inputs) const;
+
         KITE_API bool RecordClear(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordRaster(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordClearAndRaster(RHI::RHICommandBuffer& commands);
+
+        KITE_API bool PrepareDepthExport(const VisBufferDepthExportInputs& inputs,
+                                         bool advanceFrameSlot = false);
+
+        KITE_API bool DeclareDepthExportPass(RenderGraph& graph,
+                                             std::string_view passName,
+                                             RenderGraph::Resource visBufferRes,
+                                             RenderGraph::Resource sceneDepthRes,
+                                             RenderGraph::Resource swImageRes,
+                                             const VisBufferDepthExportInputs& inputs,
+                                             std::vector<std::string> dependencies = {}) const;
+
+        KITE_API bool DeclareDepthExportReads(RenderGraph& graph,
+                                              std::string_view passName,
+                                              const VisBufferDepthExportInputs& inputs) const;
+
+        KITE_API bool RecordDepthExport(RHI::RHICommandBuffer& commands,
+                                        const VisBufferDepthExportInputs& inputs,
+                                        bool manageRenderingPass = true);
+
         KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
         /// Test/diagnostic helpers (NEVER called during normal frame submission).
@@ -125,32 +162,42 @@ namespace Kite {
             RHI::RHIBuffer ClearConstantsBuffer;
             RHI::RHIBuffer RasterConstantsBuffer;
             RHI::RHIBuffer StatsBuffer;
+            RHI::RHIBuffer DepthExportConstantsBuffer;
             nri::DescriptorSet* ClearImageSpace2Set = nullptr;
             nri::DescriptorSet* ClearBufferSpace2Set = nullptr;
             nri::DescriptorSet* RasterImageSpace2Set = nullptr;
             nri::DescriptorSet* RasterBufferSpace2Set = nullptr;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
+            nri::DescriptorSet* DepthExportImageSpace8Set = nullptr;
+            nri::DescriptorSet* DepthExportBufferSpace8Set = nullptr;
         };
 
         bool CreatePipelines();
         bool InitSlots();
         bool ResolveUseBufferFallback(const VisBufferSWTarget& target, bool& outUseBuffer) const;
+        nri::Pipeline* GetOrCreateDepthExportPipeline(nri::Format depthFormat, bool useBufferFallback);
 
         VisBufferSWRasterizerDesc m_Desc{};
         std::string m_Diagnostic;
         uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
         bool m_Prepared = false;
+        bool m_DepthExportPrepared = false;
         bool m_ImageReady = false;
         bool m_BufferReady = false;
+        bool m_DepthExportImageReady = false;
+        bool m_DepthExportBufferReady = false;
         bool m_DefaultUseBufferFallback = false;
         size_t m_ActiveSlot = 0u;
 
         RootSignatureValidationResult m_LayoutValidation{};
+        RootSignatureValidationResult m_DepthExportLayoutValidation{};
         RHI::RHIPipelineLayout m_ClearImageLayout;
         RHI::RHIPipelineLayout m_ClearBufferLayout;
         RHI::RHIPipelineLayout m_RasterImageLayout;
         RHI::RHIPipelineLayout m_RasterBufferLayout;
+        RHI::RHIPipelineLayout m_DepthExportImageLayout;
+        RHI::RHIPipelineLayout m_DepthExportBufferLayout;
 
         nri::Pipeline* m_ClearImagePSO = nullptr;
         nri::Pipeline* m_ClearBufferPSO = nullptr;
@@ -158,6 +205,12 @@ namespace Kite {
         nri::Pipeline* m_ClearStatsBufferPSO = nullptr;
         nri::Pipeline* m_RasterImagePSO = nullptr;
         nri::Pipeline* m_RasterBufferPSO = nullptr;
+
+        RHI::RHIShaderBytecode m_DepthExportImageVS;
+        RHI::RHIShaderBytecode m_DepthExportImagePS;
+        RHI::RHIShaderBytecode m_DepthExportBufferVS;
+        RHI::RHIShaderBytecode m_DepthExportBufferPS;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_DepthExportPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
         RHI::RHIBuffer m_FallbackQueueDummyBuffer;
@@ -169,6 +222,11 @@ namespace Kite {
         uint32_t m_PreparedHeight = 0u;
         uint32_t m_PreparedClusterCount = 0u;
         uint64_t m_PreparedQueueArgsOffset = 0ull;
+
+        bool m_DepthExportUseBuffer = false;
+        nri::Texture* m_ActiveExportImageNative = nullptr;
+        nri::Buffer* m_ActiveExportBufferNative = nullptr;
+        RHI::RHIResourceLease m_ActiveExportSourceLease;
 
         nri::Texture* m_ActiveImageNative = nullptr;
         nri::Buffer* m_ActiveBufferNative = nullptr;

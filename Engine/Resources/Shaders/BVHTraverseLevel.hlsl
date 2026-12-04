@@ -299,6 +299,8 @@ void EmitSelectedCluster(
     vr.GeometryGeneration = gen;
     g_OutVisDrawRecords[slot] = vr;
 
+    uint qKind = KiteClassifyClusterQueue(node, inst, inp, cut);
+
     GPUSelectedCluster sc;
     sc.InstanceIndex = inp.InstanceIndex;
     sc.ClusterIndex = dagNodeIdx;
@@ -306,7 +308,9 @@ void EmitSelectedCluster(
     sc.IndexCount = idxCount;
     sc.BaseVertex = baseVertex;
     sc.MaterialIndex = inp.MaterialIndex;
-    sc.Flags = 0u;
+    sc.Flags = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW)
+        ? KITE_SELECTED_CLUSTER_SW_RASTER
+        : 0u;
     sc.GeometryGeneration = gen;
     g_OutSelectedClusters[slot] = sc;
 
@@ -314,7 +318,6 @@ void EmitSelectedCluster(
     if (u_Phase == 1u) {
         InterlockedAdd(g_QueueCounts[13], 1u);
     }
-    uint qKind = KiteClassifyClusterQueue(node, inst, inp, cut);
     EnqueueClassifiedCluster(cut, slot, qKind);
 }
 

@@ -156,6 +156,8 @@ namespace Kite {
     inline constexpr uint32_t kDAGCutModeNormal               = 0u;
     inline constexpr uint32_t kSelectedClusterFlagDiscreteFallback = 1u << 0;
     inline constexpr uint32_t kSelectedClusterFlagCoarserCutUsed   = 1u << 1;
+    inline constexpr uint32_t kSelectedClusterFlagQuantizedCDAG    = 1u << 2;
+    inline constexpr uint32_t kSelectedClusterFlagSWRaster         = 1u << 3;
 
     /// Byte-locked 64-byte header at `hierOff + 0` inside UnifiedGeometryArena (`space8`).
     struct alignas(16) GPUClusterDAGHeader {

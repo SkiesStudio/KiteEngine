@@ -321,6 +321,12 @@ namespace Kite {
                     { "CSClearSWRasterStats", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
                     { "CSVisBufferSWRaster", S::Compute, {}, "6_6", true },
                     { "CSVisBufferSWRaster", S::Compute, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+                } },
+                { "VisBufferDepthExport.hlsl", {
+                    { "VSMain", S::Vertex, {}, "6_6", true },
+                    { "PSMain", S::Fragment, {}, "6_6", true },
+                    { "VSMain", S::Vertex, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
+                    { "PSMain", S::Fragment, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
                 } }
             };
         }

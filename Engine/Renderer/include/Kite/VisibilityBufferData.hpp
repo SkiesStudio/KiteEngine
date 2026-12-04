@@ -112,6 +112,15 @@ namespace Kite {
     };
     static_assert(sizeof(VisBufferSWRasterStats) == 16, "VisBufferSWRasterStats must be 16 bytes");
 
+    /// Byte-locked 16-byte unified HW/SW depth export push/constant payload (`b0, space0` in `VisBufferDepthExport.hlsl`).
+    struct alignas(16) VisBufferDepthExportConstants {
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        uint32_t TilesX = 0u;
+        uint32_t Flags = 0u;
+    };
+    static_assert(sizeof(VisBufferDepthExportConstants) == 16, "VisBufferDepthExportConstants must be 16 bytes");
+
     inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck         = 1u << 0;
     inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs    = 1u << 1;
     inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence   = 1u << 2;
@@ -145,6 +154,7 @@ namespace Kite {
     inline constexpr uint32_t kVisMaterialFlagHasEmissiveTex = 1u << 8;
     inline constexpr uint32_t kVisMaterialFlagPackedORM      = 1u << 9;
     inline constexpr uint32_t kVisMaterialFlagCutout         = 1u << 10;
+    inline constexpr uint32_t kVisMaterialFlagQuantizedCDAG  = 1u << 11;
 
     /// Byte-locked 32-byte per-draw visibility record in `space8` (`g_VisDrawRecords`).
     struct alignas(16) VisDrawRecord {
