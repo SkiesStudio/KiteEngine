@@ -36,7 +36,7 @@ struct TerrainChunkRuntimeState {
     std::uint64_t PhysicsBodyId = 0u;
     bool PhysicsIsMesh = false;
     bool PhysicsHasHoles = false;
-    std::uint32_t DirtyFlags = 0x7u; // bit 0: mesh/heights, bit 1: holes, bit 2: splats
+    std::uint32_t DirtyFlags = 0x3Fu; // bits 0..2: render heights/holes/splats, bits 3..5: physics heights/holes/splats
 };
 
 namespace detail {
@@ -157,7 +157,7 @@ struct NativeTerrain {
                 if (resetData || c.Splat1RGBA.size() != splatBytes) {
                     c.Splat1RGBA.assign(splatBytes, 0u);
                 }
-                c.DirtyFlags = 0x7u;
+                c.DirtyFlags = 0x3Fu;
             }
         } else {
             for (auto& c : Chunks) {
@@ -166,9 +166,11 @@ struct NativeTerrain {
                     for (std::size_t p = 0u; p < splatBytes; p += 4u) {
                         c.Splat0RGBA[p] = 255u;
                     }
+                    c.DirtyFlags |= 0x24u;
                 }
                 if (c.Splat1RGBA.size() != splatBytes) {
                     c.Splat1RGBA.assign(splatBytes, 0u);
+                    c.DirtyFlags |= 0x24u;
                 }
             }
         }
@@ -192,7 +194,8 @@ struct NativeTerrain {
     }
 
     void MarkAllChunksDirty(std::uint32_t mask = 0x7u) {
-        for (auto& c : Chunks) c.DirtyFlags |= mask;
+        const std::uint32_t combined = (mask & 0x7u) | ((mask & 0x7u) << 3u);
+        for (auto& c : Chunks) c.DirtyFlags |= combined;
         if (mask & 0x4u) SplatsDirty = true;
     }
 

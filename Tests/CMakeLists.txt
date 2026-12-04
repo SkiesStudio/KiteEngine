@@ -580,6 +580,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
     )
     target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"

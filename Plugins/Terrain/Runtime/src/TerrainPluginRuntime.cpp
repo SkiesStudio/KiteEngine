@@ -4,9 +4,12 @@
 #include <KiteTerrain/TerrainContainer.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
+#include <KiteTerrain/TerrainPhysics.hpp>
 #include <KiteTerrain/TerrainQuery.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -16,6 +19,7 @@ namespace {
 using Data=KiteTerrain::NativeTerrain;
 const Kite::SDK::RuntimeServices* services=nullptr;
 const Kite::SDK::ProceduralGeometryService* procGeoService=nullptr;
+const Kite::SDK::PhysicsService* physicsService=nullptr;
 const Kite::SDK::NavigationService* navService=nullptr;
 const Kite::SDK::AssetIOService* assetIOService=nullptr;
 const Kite::SDK::WorldQueryService* worldQueryService=nullptr;
@@ -152,6 +156,7 @@ void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t c
 void Destroy(void*,void* value) {
     Data* data=static_cast<Data*>(value);
     if(data) {
+        KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
         KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(procGeoService, owner, *data);
     }
     UntrackInstance(data);
@@ -176,7 +181,7 @@ void* Clone(void*,const void* value,Kite::SDK::EntityRef entity,const Kite::SDK:
         copy->ORMArrayTexId = 0u;
         copy->Splat0ArrayTexId = 0u;
         copy->Splat1ArrayTexId = 0u;
-        for(auto& c : copy->Chunks) { c.RenderProxyId = 0u; c.PhysicsBodyId = 0u; c.DirtyFlags = 0x7u; }
+        for(auto& c : copy->Chunks) { c.RenderProxyId = 0u; c.PhysicsBodyId = 0u; c.PhysicsIsMesh = false; c.PhysicsHasHoles = false; c.DirtyFlags = 0x3Fu; }
         Data* raw=copy.release();
         TrackInstance(entity, raw);
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *raw, true);
@@ -190,8 +195,13 @@ void Start(void*,void* value,Kite::SDK::EntityRef entity) {
     data->SceneId=entity.Scene;
     data->EntityId=entity.Entity;
     KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
+    KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *data, true);
 }
-void Stop(void*,void* value,Kite::SDK::EntityRef) { static_cast<Data*>(value)->Running=false; }
+void Stop(void*,void* value,Kite::SDK::EntityRef) {
+    auto* data=static_cast<Data*>(value);
+    data->Running=false;
+    KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *data);
+}
 void TransformPoint(const Kite::SDK::Transform& t,const float* point,float* out) {
     const float v[]{point[0]*t.Scale[0],point[1]*t.Scale[1],point[2]*t.Scale[2]};
     const auto* q=t.Rotation;
@@ -208,6 +218,7 @@ void Update(void*,void* value,Kite::SDK::EntityRef entity,Kite::SDK::Phase phase
     if(!services||!value||phase!=Kite::SDK::Phase::Late) return;
     auto& data=*static_cast<Data*>(value); if(!data.Running||!data.Valid()) return;
     KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
     Kite::SDK::Transform transform{}; if(!services->GetTransform(services->User,owner,entity,&transform)) return;
     const auto stride=std::max(1u,std::max(data.Width,data.Depth)/16);
     const auto point=[&](unsigned x,unsigned z,float* p) { p[0]=x*data.Spacing; p[1]=data.Elevation+data.Heights[z*data.Width+x]; p[2]=z*data.Spacing; };
@@ -241,6 +252,7 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
         auto* data=static_cast<Data*>(instances[idx]);
         if(!data||!data->Running||!data->Valid()) continue;
         KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *data, false);
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *data, false);
         const std::uint64_t sceneId=entities[idx].Scene;
         if(sceneId==0u) continue;
         if(sceneId!=currentScene) {
@@ -290,72 +302,323 @@ void EmitWalkableGeometry(void*,
         const Data& data=item.TerrainData;
         Kite::SDK::Transform t{{0.f,0.f,0.f},{1.f,0.f,0.f,0.f},{1.f,1.f,1.f}};
         (void)services->GetTransform(services->User, owner, item.Entity, &t);
-        const std::uint32_t tagId = ComputeSurfaceTagId(data.SurfaceTag);
         const std::uint32_t w = data.Width;
         const std::uint32_t d = data.Depth;
-        verticesXYZ.resize(std::size_t(w) * d * 3u);
-        for(std::uint32_t z=0; z<d; ++z) {
-            for(std::uint32_t x=0; x<w; ++x) {
-                const float localPt[3] = {
-                    x * data.Spacing,
-                    data.Elevation + data.Heights[std::size_t(z) * w + x],
-                    z * data.Spacing
+        const std::uint32_t cxCount = data.ChunksX();
+        const std::uint32_t czCount = data.ChunksZ();
+        const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
+        const std::uint32_t quadStride = (w > 1u) ? (w - 1u) : 1u;
+
+        for(std::uint32_t cz = 0u; cz < czCount; ++cz) {
+            for(std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+                const std::uint32_t startX = cx * step;
+                const std::uint32_t startZ = cz * step;
+                const std::uint32_t endX = std::min(startX + step, w - 1u);
+                const std::uint32_t endZ = std::min(startZ + step, d - 1u);
+                if(endX <= startX || endZ <= startZ) continue;
+                const std::uint32_t nx = (endX - startX) + 1u;
+                const std::uint32_t nz = (endZ - startZ) + 1u;
+
+                verticesXYZ.resize(std::size_t(nx) * nz * 3u);
+                float chunkMin[3] = {
+                    std::numeric_limits<float>::max(),
+                    std::numeric_limits<float>::max(),
+                    std::numeric_limits<float>::max()
                 };
-                float worldPt[3]{};
-                TransformPoint(t, localPt, worldPt);
-                const std::size_t vIdx = (std::size_t(z) * w + x) * 3u;
-                verticesXYZ[vIdx + 0u] = worldPt[0];
-                verticesXYZ[vIdx + 1u] = worldPt[1];
-                verticesXYZ[vIdx + 2u] = worldPt[2];
-            }
-        }
-        indices.clear();
-        triSurfaceTags.clear();
-        for(std::uint32_t z=0; z+1u<d; ++z) {
-            for(std::uint32_t x=0; x+1u<w; ++x) {
-                const std::uint32_t i00 = z * w + x;
-                const std::uint32_t i10 = z * w + (x + 1u);
-                const std::uint32_t i01 = (z + 1u) * w + x;
-                const std::uint32_t i11 = (z + 1u) * w + (x + 1u);
-                if(hasClip) {
-                    const std::uint32_t cidx[4] = {i00, i10, i01, i11};
-                    float cmin[3] = {verticesXYZ[i00*3+0], verticesXYZ[i00*3+1], verticesXYZ[i00*3+2]};
-                    float cmax[3] = {cmin[0], cmin[1], cmin[2]};
-                    for(int k=1; k<4; ++k) {
+                float chunkMax[3] = {
+                    std::numeric_limits<float>::lowest(),
+                    std::numeric_limits<float>::lowest(),
+                    std::numeric_limits<float>::lowest()
+                };
+
+                for(std::uint32_t lz=0; lz<nz; ++lz) {
+                    const std::uint32_t gz = startZ + lz;
+                    for(std::uint32_t lx=0; lx<nx; ++lx) {
+                        const std::uint32_t gx = startX + lx;
+                        const float localPt[3] = {
+                            gx * data.Spacing,
+                            data.Elevation + data.Heights[std::size_t(gz) * w + gx],
+                            gz * data.Spacing
+                        };
+                        float worldPt[3]{};
+                        TransformPoint(t, localPt, worldPt);
+                        const std::size_t vIdx = (std::size_t(lz) * nx + lx) * 3u;
+                        verticesXYZ[vIdx + 0u] = worldPt[0];
+                        verticesXYZ[vIdx + 1u] = worldPt[1];
+                        verticesXYZ[vIdx + 2u] = worldPt[2];
                         for(int axis=0; axis<3; ++axis) {
-                            const float val = verticesXYZ[std::size_t(cidx[k])*3u + axis];
-                            if(val < cmin[axis]) cmin[axis] = val;
-                            if(val > cmax[axis]) cmax[axis] = val;
+                            chunkMin[axis] = std::min(chunkMin[axis], worldPt[axis]);
+                            chunkMax[axis] = std::max(chunkMax[axis], worldPt[axis]);
                         }
                     }
-                    if(cmax[0] < clipMin3[0] || cmin[0] > clipMax3[0] ||
-                       cmax[1] < clipMin3[1] || cmin[1] > clipMax3[1] ||
-                       cmax[2] < clipMin3[2] || cmin[2] > clipMax3[2]) {
-                        continue;
+                }
+
+                if(hasClip && (chunkMax[0] < clipMin3[0] || chunkMin[0] > clipMax3[0] ||
+                               chunkMax[1] < clipMin3[1] || chunkMin[1] > clipMax3[1] ||
+                               chunkMax[2] < clipMin3[2] || chunkMin[2] > clipMax3[2])) {
+                    continue;
+                }
+
+                indices.clear();
+                triSurfaceTags.clear();
+                for(std::uint32_t lz=0; lz+1u<nz; ++lz) {
+                    const std::uint32_t qz = startZ + lz;
+                    for(std::uint32_t lx=0; lx+1u<nx; ++lx) {
+                        const std::uint32_t qx = startX + lx;
+                        const std::size_t holeIdx = std::size_t(qz) * quadStride + qx;
+                        if(!data.HoleQuads.empty() && holeIdx < data.HoleQuads.size() && data.HoleQuads[holeIdx] != 0u) {
+                            continue;
+                        }
+                        const std::uint32_t i00 = lz * nx + lx;
+                        const std::uint32_t i10 = lz * nx + (lx + 1u);
+                        const std::uint32_t i01 = (lz + 1u) * nx + lx;
+                        const std::uint32_t i11 = (lz + 1u) * nx + (lx + 1u);
+                        if(hasClip) {
+                            const std::uint32_t cidx[4] = {i00, i10, i01, i11};
+                            float cmin[3] = {verticesXYZ[i00*3+0], verticesXYZ[i00*3+1], verticesXYZ[i00*3+2]};
+                            float cmax[3] = {cmin[0], cmin[1], cmin[2]};
+                            for(int k=1; k<4; ++k) {
+                                for(int axis=0; axis<3; ++axis) {
+                                    const float val = verticesXYZ[std::size_t(cidx[k])*3u + axis];
+                                    if(val < cmin[axis]) cmin[axis] = val;
+                                    if(val > cmax[axis]) cmax[axis] = val;
+                                }
+                            }
+                            if(cmax[0] < clipMin3[0] || cmin[0] > clipMax3[0] ||
+                               cmax[1] < clipMin3[1] || cmin[1] > clipMax3[1] ||
+                               cmax[2] < clipMin3[2] || cmin[2] > clipMax3[2]) {
+                                continue;
+                            }
+                        }
+                        const std::uint32_t tagId = KiteTerrain::SampleQuadDominantLayer(data, qx, qz).SurfaceTagId;
+                        indices.push_back(i00); indices.push_back(i01); indices.push_back(i10);
+                        indices.push_back(i10); indices.push_back(i01); indices.push_back(i11);
+                        triSurfaceTags.push_back(tagId);
+                        triSurfaceTags.push_back(tagId);
                     }
                 }
-                indices.push_back(i00); indices.push_back(i01); indices.push_back(i10);
-                indices.push_back(i10); indices.push_back(i01); indices.push_back(i11);
-                triSurfaceTags.push_back(tagId);
-                triSurfaceTags.push_back(tagId);
+                if(indices.empty()) continue;
+                Kite::SDK::NavTriangleChunkPOD chunk{};
+                chunk.StructSize = sizeof(chunk);
+                chunk.Version = Kite::SDK::Version;
+                chunk.VerticesXYZ = verticesXYZ.data();
+                chunk.VertexCount = static_cast<std::uint32_t>(nx * nz);
+                chunk.Indices = indices.data();
+                chunk.IndexCount = static_cast<std::uint32_t>(indices.size());
+                chunk.PerTriangleSurfaceTags = triSurfaceTags.data();
+                chunk.TriangleCount = static_cast<std::uint32_t>(triSurfaceTags.size());
+                emit(emitUser, &chunk);
             }
         }
-        if(indices.empty()) continue;
-        Kite::SDK::NavTriangleChunkPOD chunk{};
-        chunk.StructSize = sizeof(chunk);
-        chunk.Version = Kite::SDK::Version;
-        chunk.VerticesXYZ = verticesXYZ.data();
-        chunk.VertexCount = static_cast<std::uint32_t>(w * d);
-        chunk.Indices = indices.data();
-        chunk.IndexCount = static_cast<std::uint32_t>(indices.size());
-        chunk.PerTriangleSurfaceTags = triSurfaceTags.data();
-        chunk.TriangleCount = static_cast<std::uint32_t>(triSurfaceTags.size());
-        emit(emitUser, &chunk);
+    }
+}
+
+void NotifyTerrainModified(const Data& data,
+                           const float localMin3[3],
+                           const float localMax3[3],
+                           std::uint32_t modMask) {
+    if(data.SceneId == 0u || modMask == 0u) return;
+    Kite::SDK::Transform t{{0.f,0.f,0.f},{1.f,0.f,0.f,0.f},{1.f,1.f,1.f}};
+    if(services && services->GetTransform && data.EntityId != 0u) {
+        (void)services->GetTransform(services->User, owner, {data.SceneId, data.EntityId}, &t);
+    }
+    float worldMin[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float worldMax[3]{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+    for(int ix = 0; ix < 2; ++ix) {
+        for(int iy = 0; iy < 2; ++iy) {
+            for(int iz = 0; iz < 2; ++iz) {
+                const float corner[3]{
+                    ix ? localMax3[0] : localMin3[0],
+                    iy ? localMax3[1] : localMin3[1],
+                    iz ? localMax3[2] : localMin3[2]
+                };
+                float worldCorner[3]{};
+                TransformPoint(t, corner, worldCorner);
+                for(int a = 0; a < 3; ++a) {
+                    worldMin[a] = std::min(worldMin[a], worldCorner[a]);
+                    worldMax[a] = std::max(worldMax[a], worldCorner[a]);
+                }
+            }
+        }
+    }
+    if((modMask & 0x3u) != 0u && navService && navService->InvalidateWalkableBounds) {
+        navService->InvalidateWalkableBounds(navService->User, owner, data.SceneId, worldMin, worldMax);
+    }
+    if(busService && busService->PublishPluginEvent) {
+        Kite::SDK::Contracts::TerrainModifiedEventV1 evt{};
+        evt.StructSize = sizeof(evt);
+        evt.Version = Kite::SDK::Version;
+        evt.SceneId = data.SceneId;
+        std::memcpy(evt.BoundsMin, worldMin, sizeof(evt.BoundsMin));
+        std::memcpy(evt.BoundsMax, worldMax, sizeof(evt.BoundsMax));
+        evt.ModificationMask = modMask;
+        busService->PublishPluginEvent(
+            busService->User, owner, data.SceneId, Kite::SDK::Contracts::kTerrainModifiedEventTopic,
+            &evt, sizeof(evt));
+    }
+}
+
+void MarkVertexChunksDirty(Data& data, std::uint32_t vx, std::uint32_t vz, std::uint32_t mask) {
+    const std::uint32_t cxCount = data.ChunksX();
+    const std::uint32_t czCount = data.ChunksZ();
+    if(cxCount == 0u || czCount == 0u) return;
+    const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
+    const std::uint32_t combined = (mask & 0x7u) | ((mask & 0x7u) << 3u);
+    for(std::uint32_t cz = 0u; cz < czCount; ++cz) {
+        const std::uint32_t startZ = cz * step;
+        const std::uint32_t endZ = std::min(startZ + step, data.Depth - 1u);
+        if(vz < startZ || vz > endZ) continue;
+        for(std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+            const std::uint32_t startX = cx * step;
+            const std::uint32_t endX = std::min(startX + step, data.Width - 1u);
+            if(vx < startX || vx > endX) continue;
+            const std::uint32_t idx = cz * cxCount + cx;
+            if(idx < data.Chunks.size()) {
+                data.Chunks[idx].DirtyFlags |= combined;
+            }
+        }
     }
 }
 }
 KITE_PLUGIN_EXPORT float* kite_terrain_elevation(void* value) noexcept { return value?&static_cast<Data*>(value)->Elevation:nullptr; }
 KITE_PLUGIN_EXPORT float* kite_terrain_spacing(void* value) noexcept { return value?&static_cast<Data*>(value)->Spacing:nullptr; }
+KITE_PLUGIN_EXPORT bool kite_terrain_set_height(void* value, std::uint32_t x, std::uint32_t z, float height) noexcept {
+    if(!value || !std::isfinite(height)) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(x >= data.Width || z >= data.Depth) return false;
+    data.Heights[std::size_t(z) * data.Width + x] = height;
+    MarkVertexChunksDirty(data, x, z, 0x1u);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_set_hole(void* value, std::uint32_t qx, std::uint32_t qz, bool isHole) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(data.Width < 2u || data.Depth < 2u || qx >= data.Width - 1u || qz >= data.Depth - 1u) return false;
+    data.HoleQuads[std::size_t(qz) * (data.Width - 1u) + qx] = isHole ? 1u : 0u;
+    const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
+    const std::uint32_t cx = std::min(qx / step, data.ChunksX() - 1u);
+    const std::uint32_t cz = std::min(qz / step, data.ChunksZ() - 1u);
+    const std::uint32_t idx = cz * data.ChunksX() + cx;
+    if(idx < data.Chunks.size()) {
+        data.Chunks[idx].DirtyFlags |= (0x2u | (0x2u << 3u));
+    }
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_set_splat_weight(void* value,
+                                                      std::uint32_t chunkIdx,
+                                                      std::uint32_t px,
+                                                      std::uint32_t py,
+                                                      std::uint32_t layerIdx,
+                                                      std::uint8_t weight) noexcept {
+    if(!value || layerIdx >= 8u) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(chunkIdx >= data.Chunks.size()) return false;
+    const std::uint32_t res = data.SplatResolutionPerChunk;
+    if(px >= res || py >= res) return false;
+    auto& chunk = data.Chunks[chunkIdx];
+    const std::size_t off = (std::size_t(py) * res + px) * 4u + (layerIdx % 4u);
+    if(layerIdx < 4u) {
+        chunk.Splat0RGBA[off] = weight;
+    } else {
+        chunk.Splat1RGBA[off] = weight;
+    }
+    chunk.DirtyFlags |= (0x4u | (0x4u << 3u));
+    data.SplatsDirty = true;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_set_layer_info(void* value,
+                                                    std::uint32_t layerIdx,
+                                                    const char* name,
+                                                    const char* surfaceTag,
+                                                    float r,
+                                                    float g,
+                                                    float b) noexcept {
+    if(!value || layerIdx >= 8u) return false;
+    auto& data = *static_cast<Data*>(value);
+    data.EnsureRuntimeStorage(false);
+    if(layerIdx >= data.Layers.size()) {
+        data.Layers.resize(layerIdx + 1u);
+    }
+    auto& layer = data.Layers[layerIdx];
+    if(name) layer.Name = name;
+    if(surfaceTag) layer.SurfaceTag = surfaceTag;
+    layer.GroundAlbedoRGB = {r, g, b};
+    data.MaterialArraysDirty = true;
+    data.MarkAllChunksDirty(0x4u);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_commit_dirty(void* value, std::uint32_t modMask) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!data.Valid()) return false;
+    const std::uint32_t cxCount = data.ChunksX();
+    const std::uint32_t czCount = data.ChunksZ();
+    const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
+    float localMin[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float localMax[3]{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+    bool anyDirtyBounds = false;
+    for(std::uint32_t cz = 0u; cz < czCount; ++cz) {
+        for(std::uint32_t cx = 0u; cx < cxCount; ++cx) {
+            const std::uint32_t idx = cz * cxCount + cx;
+            if(idx >= data.Chunks.size() || (data.Chunks[idx].DirtyFlags & 0x3Fu) == 0u) continue;
+            const std::uint32_t startX = cx * step;
+            const std::uint32_t startZ = cz * step;
+            const std::uint32_t endX = std::min(startX + step, data.Width - 1u);
+            const std::uint32_t endZ = std::min(startZ + step, data.Depth - 1u);
+            localMin[0] = std::min(localMin[0], float(startX) * data.Spacing);
+            localMax[0] = std::max(localMax[0], float(endX) * data.Spacing);
+            localMin[2] = std::min(localMin[2], float(startZ) * data.Spacing);
+            localMax[2] = std::max(localMax[2], float(endZ) * data.Spacing);
+            for(std::uint32_t gz = startZ; gz <= endZ; ++gz) {
+                for(std::uint32_t gx = startX; gx <= endX; ++gx) {
+                    const float h = data.Elevation + data.Heights[std::size_t(gz) * data.Width + gx];
+                    localMin[1] = std::min(localMin[1], h);
+                    localMax[1] = std::max(localMax[1], h);
+                }
+            }
+            anyDirtyBounds = true;
+        }
+    }
+    if(!anyDirtyBounds) {
+        localMin[0] = 0.0f; localMin[1] = data.Elevation + data.MinHeight; localMin[2] = 0.0f;
+        localMax[0] = float(data.Width > 0u ? data.Width - 1u : 0u) * data.Spacing;
+        localMax[1] = data.Elevation + data.MaxHeight;
+        localMax[2] = float(data.Depth > 0u ? data.Depth - 1u : 0u) * data.Spacing;
+    }
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    if(data.Running) {
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
+    }
+    const std::uint32_t effectiveMask = (modMask != 0u) ? modMask : 0x7u;
+    NotifyTerrainModified(data, localMin, localMax, effectiveMask);
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_save_ktdc(void* value, const char* projectRelPath) noexcept {
+    if(!value || !projectRelPath || projectRelPath[0] == '\0' || !assetIOService) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!KiteTerrain::TerrainContainer::SaveToVfsProject(projectRelPath, data, assetIOService, owner)) {
+        return false;
+    }
+    data.DataPath = projectRelPath;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_load_ktdc(void* value, const char* virtualPath) noexcept {
+    if(!value || !virtualPath || virtualPath[0] == '\0' || !assetIOService) return false;
+    auto& data = *static_cast<Data*>(value);
+    if(!KiteTerrain::TerrainContainer::LoadFromVfs(virtualPath, assetIOService, owner, data)) {
+        return false;
+    }
+    data.DataPath = virtualPath;
+    data.MaterialArraysDirty = true;
+    data.MarkAllChunksDirty(0x7u);
+    return kite_terrain_commit_dirty(value, 0x7u);
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_chunk_count(const void* value) noexcept {
+    return value ? static_cast<const Data*>(value)->ChunkCount() : 0u;
+}
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -367,6 +630,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         owner=host->owner_id;
         procGeoService=static_cast<const Kite::SDK::ProceduralGeometryService*>(
             host->get_service(host->user_data,Kite::SDK::ProceduralGeometryServiceId,sizeof(Kite::SDK::ProceduralGeometryService)));
+        physicsService=static_cast<const Kite::SDK::PhysicsService*>(
+            host->get_service(host->user_data,Kite::SDK::PhysicsServiceId,sizeof(Kite::SDK::PhysicsService)));
         assetIOService=static_cast<const Kite::SDK::AssetIOService*>(
             host->get_service(host->user_data,Kite::SDK::AssetIOServiceId,sizeof(Kite::SDK::AssetIOService)));
         Kite::SDK::ComponentType type{};
@@ -409,11 +674,12 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         std::lock_guard<std::mutex> lock(instancesMutex);
         for(auto& entry : trackedInstances) {
             if(entry.Instance) {
+                KiteTerrain::TerrainPhysics::DestroyPhysicsHandles(physicsService, owner, *entry.Instance);
                 KiteTerrain::TerrainMeshBuilder::DestroyRenderHandles(procGeoService, owner, *entry.Instance);
             }
         }
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
-    busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
+    busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; physicsService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }

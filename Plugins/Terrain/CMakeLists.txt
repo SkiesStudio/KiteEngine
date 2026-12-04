@@ -5,6 +5,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainHeightmapIO.cpp
         Runtime/src/TerrainMeshBuilder.cpp
         Runtime/src/TerrainQuery.cpp
+        Runtime/src/TerrainPhysics.cpp
     )
     if(TARGET TerrainRuntime)
         target_include_directories(TerrainRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")
