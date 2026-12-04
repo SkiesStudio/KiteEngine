@@ -1,6 +1,6 @@
 # Milestone 29C — Animation Performance, Compression & Modularity Plan
 
-- **Status:** Proposed — executes strictly after [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) and **in parallel with [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md)** directly ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`M29 → (M29B || M29C) → M30`); execution starts only when explicitly released.
+- **Status:** Proposed — executes strictly after [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) and **in parallel with [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) and [M29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md)** directly ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`M29 → (M29B || M29C || M29D) → M30`); execution starts only when explicitly released.
 - **Execution Structure:** **3 Release Waves / 6 Batches (`M29C-A0`..`M29C-C2`) / 12 Atomic Checkpoints (`M29C-A0.1` → `M29C-C2.2`)** across Phases `58C.0`–`58C.2`, covering all **10 canonical requirements (`C29C-01`..`C29C-10`)**.
 - **Baseline:** Post-M19 (Pose Graph VM & `space6` skinning), M22 (`enkiTS` actor ticks, URO, Bone LOD), M25 (file decomposition standards), M27 (Foot IK & Jolt Ragdoll), and [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) (`ComputeDeformedArenaVisBuffer` seam).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -17,7 +17,7 @@
 **Explicit Non-Goals:** Morph Targets/BlendShapes, Look-At/Hand/FABRIK IK, Spring/Jiggle Bones, Dual Quaternion Skinning (`DQS`), Stride/Orientation Warping, Foot Locking, Runtime Retargeting, and Motion Matching are explicitly owned by [Milestone 38 (Character Animation & Deformation 2.0)](../MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md).
 
 **Cross-Milestone Handoffs:**
-- Parallel-safe with [Milestone 29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (`~95%` file-disjoint after M29).
+- Parallel-safe with [Milestone 29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (`~95%` file-disjoint after M29) and [Milestone 29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md) (`100%` file-disjoint).
 - Locks cooked `KTDC ANIM`, `48 B` `SkeletalVertex` (including `8 B` UV1/Morph headroom), and SIMD crowd CPU baselines directly into [**M30 Performance Rollout**](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) and [**M38 Character Animation 2.0**](../MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md).
 
 ---
