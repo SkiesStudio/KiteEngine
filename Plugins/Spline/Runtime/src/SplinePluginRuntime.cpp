@@ -3,6 +3,8 @@
 #include <KiteSpline/NativeSpline.hpp>
 #include <KiteSpline/SplineCurve.hpp>
 #include <KiteSpline/SplineExtruder.hpp>
+#include <KiteSpline/SplineFollower.hpp>
+#include <KiteSpline/SplineMeshDeformer.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -13,12 +15,16 @@
 namespace {
 
 using Data = KiteSpline::NativeSpline;
+using FollowerData = KiteSpline::NativeSplineFollower;
 
 const Kite::SDK::RuntimeServices* services = nullptr;
 const Kite::SDK::PluginBusService* busService = nullptr;
 const Kite::SDK::ProceduralGeometryService* procGeoService = nullptr;
 const Kite::SDK::PhysicsService* physicsService = nullptr;
+const Kite::SDK::AssetIOService* assetIOService = nullptr;
+const Kite::SDK::WorldQueryService* worldQueryService = nullptr;
 std::uint64_t owner = 0u;
+constexpr std::uint64_t kWorldQueryProviderId = 1u;
 
 struct SceneEntityKey {
     std::uint64_t SceneId = 0u;
@@ -34,6 +40,7 @@ struct SceneEntityKeyHash {
 
 std::unordered_map<SceneEntityKey, Data*, SceneEntityKeyHash> g_SceneSplines;
 std::vector<Kite::SDK::Transform> scratchTransforms;
+std::vector<Kite::SDK::Transform> followerTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
 
 void DestroySplineRuntimeHandles(Data& spline) {
@@ -56,6 +63,152 @@ void DestroySplineRuntimeHandles(Data& spline) {
             physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.DeformerPhysicsBodyId);
             spline.DeformerPhysicsBodyId = 0u;
         }
+    }
+}
+
+void CreateOrReplaceStaticMeshCollider(std::uint64_t sceneId,
+                                       std::uint64_t entityId,
+                                       const std::vector<float>& localVerticesXYZ,
+                                       const std::vector<std::uint32_t>& indices,
+                                       const std::vector<std::uint32_t>* surfaceTagIds,
+                                       std::uint64_t& inOutBodyId) {
+    if (!physicsService) return;
+    if (inOutBodyId != 0u && physicsService->DestroyPluginBody) {
+        physicsService->DestroyPluginBody(physicsService->User, owner, sceneId, inOutBodyId);
+        inOutBodyId = 0u;
+    }
+    if (!physicsService->CreateStaticMeshBody || localVerticesXYZ.empty() || indices.empty()) return;
+
+    Kite::SDK::Transform xf{};
+    xf.Rotation[0] = 1.0f;
+    xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
+    if (services && services->GetTransform) {
+        (void)services->GetTransform(services->User, owner, {sceneId, entityId}, &xf);
+    }
+
+    std::vector<float> scaledVerts = localVerticesXYZ;
+    for (std::size_t i = 0u; i + 2u < scaledVerts.size(); i += 3u) {
+        scaledVerts[i + 0u] *= xf.Scale[0];
+        scaledVerts[i + 1u] *= xf.Scale[1];
+        scaledVerts[i + 2u] *= xf.Scale[2];
+    }
+
+    Kite::SDK::StaticMeshBodyDescPOD bodyDesc{};
+    bodyDesc.StructSize = sizeof(bodyDesc);
+    bodyDesc.Version = Kite::SDK::Version;
+    std::memcpy(bodyDesc.Position, xf.Position, sizeof(bodyDesc.Position));
+    std::memcpy(bodyDesc.RotationWxyz, xf.Rotation, sizeof(bodyDesc.RotationWxyz));
+    bodyDesc.VerticesXYZ = scaledVerts.data();
+    bodyDesc.VertexCount = static_cast<std::uint32_t>(scaledVerts.size() / 3u);
+    bodyDesc.Indices = indices.data();
+    bodyDesc.IndexCount = static_cast<std::uint32_t>(indices.size());
+    if (surfaceTagIds && !surfaceTagIds->empty()) {
+        bodyDesc.PerTriangleSurfaceTagIds = surfaceTagIds->data();
+        bodyDesc.TriangleTagCount = static_cast<std::uint32_t>(surfaceTagIds->size());
+    }
+    bodyDesc.ActiveEdgeCosThreshold = 0.9659258f;
+    bodyDesc.Friction = 0.6f;
+    bodyDesc.UserData = entityId;
+    (void)physicsService->CreateStaticMeshBody(physicsService->User, owner, sceneId, &bodyDesc, &inOutBodyId);
+}
+
+void RebuildSplineDeformer(Data& spline,
+                           const KiteSpline::SplineArcLengthTable& localTable,
+                           bool buildPhysicsIfReady) {
+    if (spline.DeformerMeshPath.empty() || !assetIOService || !assetIOService->ReadSourceMeshGeometry || !procGeoService) {
+        if (procGeoService && procGeoService->DestroyMeshProxy && spline.DeformerProxyId != 0u) {
+            procGeoService->DestroyMeshProxy(procGeoService->User, owner, spline.SceneId, spline.DeformerProxyId);
+            spline.DeformerProxyId = 0u;
+        }
+        if (physicsService && physicsService->DestroyPluginBody && spline.DeformerPhysicsBodyId != 0u) {
+            physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.DeformerPhysicsBodyId);
+            spline.DeformerPhysicsBodyId = 0u;
+        }
+        return;
+    }
+
+    struct SourceMeshCapture {
+        std::vector<Kite::SDK::ProceduralVertexPOD> Vertices;
+        std::vector<std::uint32_t> Indices;
+    } capture{};
+    float srcMin[3]{0.0f, 0.0f, 0.0f};
+    float srcMax[3]{0.0f, 0.0f, 0.0f};
+
+    const auto ioStatus = assetIOService->ReadSourceMeshGeometry(
+        assetIOService->User,
+        owner,
+        spline.DeformerMeshPath.c_str(),
+        [](void* u, const Kite::SDK::ProceduralVertexPOD* verts, std::uint32_t count) -> bool {
+            if (count > 0u && !verts) return false;
+            static_cast<SourceMeshCapture*>(u)->Vertices.assign(verts, verts + count);
+            return true;
+        },
+        [](void* u, const std::uint32_t* inds, std::uint32_t count) -> bool {
+            if (count > 0u && !inds) return false;
+            static_cast<SourceMeshCapture*>(u)->Indices.assign(inds, inds + count);
+            return true;
+        },
+        srcMin,
+        srcMax,
+        &capture);
+
+    if (ioStatus != Kite::SDK::AssetIOStatus::Ok || capture.Vertices.empty() || capture.Indices.size() < 3u) {
+        return;
+    }
+
+    const KiteSpline::DeformedMeshResult deformed = KiteSpline::SplineMeshDeformer::DeformAlongSpline(
+        localTable, capture.Vertices, capture.Indices, srcMin, srcMax, spline.DeformerSpacing);
+    if (deformed.Vertices.empty() || deformed.Indices.empty()) return;
+
+    if (spline.DeformerProxyId == 0u) {
+        Kite::SDK::ProceduralMeshProxyDescPOD desc{};
+        desc.StructSize = sizeof(desc);
+        desc.Version = Kite::SDK::Version;
+        desc.AttachedEntity = {spline.SceneId, spline.EntityId};
+        desc.RotationWxyz[0] = 1.0f;
+        desc.Scale[0] = desc.Scale[1] = desc.Scale[2] = 1.0f;
+        std::memcpy(desc.LocalBoundsMin, deformed.LocalBoundsMin, sizeof(desc.LocalBoundsMin));
+        std::memcpy(desc.LocalBoundsMax, deformed.LocalBoundsMax, sizeof(desc.LocalBoundsMax));
+        desc.UseEntityTransform = 1u;
+        desc.Visible = 1u;
+        desc.CastsShadows = 1u;
+        desc.MaterialPath = spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str();
+        procGeoService->CreateMeshProxy(procGeoService->User, owner, spline.SceneId, &desc, &spline.DeformerProxyId);
+    }
+
+    if (spline.DeformerProxyId != 0u) {
+        Kite::SDK::ProceduralMeshLODDescPOD lod0{};
+        lod0.StructSize = sizeof(lod0);
+        lod0.Version = Kite::SDK::Version;
+        lod0.Vertices = deformed.Vertices.data();
+        lod0.VertexCount = static_cast<std::uint32_t>(deformed.Vertices.size());
+        lod0.Indices = deformed.Indices.data();
+        lod0.IndexCount = static_cast<std::uint32_t>(deformed.Indices.size());
+        lod0.MaxDistance = 250.0f;
+        procGeoService->UpdateMeshProxy(procGeoService->User, owner, spline.SceneId, spline.DeformerProxyId, &lod0);
+
+        const float pos[3]{0.0f, 0.0f, 0.0f};
+        const float rot[4]{1.0f, 0.0f, 0.0f, 0.0f};
+        const float scl[3]{1.0f, 1.0f, 1.0f};
+        procGeoService->SetProxyTransformAndBounds(
+            procGeoService->User, owner, spline.SceneId, spline.DeformerProxyId,
+            pos, rot, scl, deformed.LocalBoundsMin, deformed.LocalBoundsMax, true);
+        procGeoService->SetProxyMaterialAndOverrides(
+            procGeoService->User, owner, spline.SceneId, spline.DeformerProxyId,
+            spline.MaterialPath.empty() ? nullptr : spline.MaterialPath.c_str(),
+            nullptr, 0u, nullptr, 0u);
+        procGeoService->SetProxyVisibility(
+            procGeoService->User, owner, spline.SceneId, spline.DeformerProxyId, true, true);
+    }
+
+    if (buildPhysicsIfReady && spline.GenerateCollider) {
+        CreateOrReplaceStaticMeshCollider(
+            spline.SceneId,
+            spline.EntityId,
+            deformed.PhysicsVerticesXYZ,
+            deformed.PhysicsIndices,
+            nullptr,
+            spline.DeformerPhysicsBodyId);
     }
 }
 
@@ -115,43 +268,14 @@ void RebuildSplinePresentation(Data& spline, bool buildPhysicsIfReady) {
                         procGeoService->User, owner, spline.SceneId, spline.RenderProxyId, true, true);
                 }
 
-                if (buildPhysicsIfReady && spline.GenerateCollider && physicsService && physicsService->CreateStaticMeshBody &&
-                    !extruded.PhysicsVerticesXYZ.empty() && !extruded.PhysicsIndices.empty()) {
-                    if (spline.PhysicsBodyId != 0u && physicsService->DestroyPluginBody) {
-                        physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.PhysicsBodyId);
-                        spline.PhysicsBodyId = 0u;
-                    }
-                    Kite::SDK::Transform xf{};
-                    xf.Rotation[0] = 1.0f;
-                    xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
-                    if (services && services->GetTransform) {
-                        (void)services->GetTransform(services->User, owner, {spline.SceneId, spline.EntityId}, &xf);
-                    }
-                    // Apply entity scale into physics vertices if non-unit scale
-                    std::vector<float> scaledVerts = extruded.PhysicsVerticesXYZ;
-                    for (std::size_t i = 0u; i + 2u < scaledVerts.size(); i += 3u) {
-                        scaledVerts[i + 0u] *= xf.Scale[0];
-                        scaledVerts[i + 1u] *= xf.Scale[1];
-                        scaledVerts[i + 2u] *= xf.Scale[2];
-                    }
-                    Kite::SDK::StaticMeshBodyDescPOD bodyDesc{};
-                    bodyDesc.StructSize = sizeof(bodyDesc);
-                    bodyDesc.Version = Kite::SDK::Version;
-                    std::memcpy(bodyDesc.Position, xf.Position, sizeof(bodyDesc.Position));
-                    std::memcpy(bodyDesc.RotationWxyz, xf.Rotation, sizeof(bodyDesc.RotationWxyz));
-                    bodyDesc.VerticesXYZ = scaledVerts.data();
-                    bodyDesc.VertexCount = static_cast<std::uint32_t>(scaledVerts.size() / 3u);
-                    bodyDesc.Indices = extruded.PhysicsIndices.data();
-                    bodyDesc.IndexCount = static_cast<std::uint32_t>(extruded.PhysicsIndices.size());
-                    bodyDesc.PerTriangleSurfaceTagIds = extruded.PhysicsSurfaceTagIds.empty()
-                        ? nullptr
-                        : extruded.PhysicsSurfaceTagIds.data();
-                    bodyDesc.TriangleTagCount = static_cast<std::uint32_t>(extruded.PhysicsSurfaceTagIds.size());
-                    bodyDesc.ActiveEdgeCosThreshold = 0.9659258f;
-                    bodyDesc.Friction = 0.6f;
-                    bodyDesc.UserData = spline.EntityId;
-                    (void)physicsService->CreateStaticMeshBody(
-                        physicsService->User, owner, spline.SceneId, &bodyDesc, &spline.PhysicsBodyId);
+                if (buildPhysicsIfReady && spline.GenerateCollider) {
+                    CreateOrReplaceStaticMeshCollider(
+                        spline.SceneId,
+                        spline.EntityId,
+                        extruded.PhysicsVerticesXYZ,
+                        extruded.PhysicsIndices,
+                        &extruded.PhysicsSurfaceTagIds,
+                        spline.PhysicsBodyId);
                 }
             }
         } else if (spline.RenderProxyId != 0u && procGeoService->DestroyMeshProxy) {
@@ -160,9 +284,17 @@ void RebuildSplinePresentation(Data& spline, bool buildPhysicsIfReady) {
         }
     }
 
-    if (!spline.GenerateCollider && spline.PhysicsBodyId != 0u && physicsService && physicsService->DestroyPluginBody) {
-        physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.PhysicsBodyId);
-        spline.PhysicsBodyId = 0u;
+    RebuildSplineDeformer(spline, localTable, buildPhysicsIfReady);
+
+    if (!spline.GenerateCollider && physicsService && physicsService->DestroyPluginBody) {
+        if (spline.PhysicsBodyId != 0u) {
+            physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.PhysicsBodyId);
+            spline.PhysicsBodyId = 0u;
+        }
+        if (spline.DeformerPhysicsBodyId != 0u) {
+            physicsService->DestroyPluginBody(physicsService->User, owner, spline.SceneId, spline.DeformerPhysicsBodyId);
+            spline.DeformerPhysicsBodyId = 0u;
+        }
     }
 
     spline.GeometryDirty = false;
@@ -186,6 +318,23 @@ bool BuildWorldSplineTable(std::uint64_t sceneId,
 
 void FillSplineSampleV1(const KiteSpline::SplineFrameSample& src,
                         Kite::SDK::Contracts::SplineSampleV1* dst) {
+    *dst = {};
+    dst->StructSize = sizeof(*dst);
+    dst->Version = Kite::SDK::Version;
+    dst->Valid = 1u;
+    dst->ClosedLoop = src.ClosedLoop ? 1u : 0u;
+    std::memcpy(dst->Position, src.Position, sizeof(dst->Position));
+    std::memcpy(dst->Tangent, src.Tangent, sizeof(dst->Tangent));
+    std::memcpy(dst->Up, src.Up, sizeof(dst->Up));
+    std::memcpy(dst->Right, src.Right, sizeof(dst->Right));
+    dst->Distance = src.Distance;
+    dst->Width = src.Width;
+    dst->RollDeg = src.RollDeg;
+    dst->SurfaceTagId = src.SurfaceTagId;
+}
+
+void FillWorldSplineSamplePOD(const KiteSpline::SplineFrameSample& src,
+                              Kite::SDK::WorldSplineSamplePOD* dst) {
     *dst = {};
     dst->StructSize = sizeof(*dst);
     dst->Version = Kite::SDK::Version;
@@ -270,6 +419,30 @@ Kite::SDK::Contracts::SplineCurveInterfaceV1 g_SplineBusVTable{
     &BusClosestPoint,
     &BusListSceneSplines
 };
+
+bool WorldQuerySplineAtDistance(void*,
+                                std::uint64_t sceneId,
+                                std::uint64_t entityId,
+                                float distance,
+                                Kite::SDK::WorldSplineSamplePOD* outSample) {
+    if (!outSample || !std::isfinite(distance)) return false;
+    KiteSpline::SplineArcLengthTable table;
+    if (!BuildWorldSplineTable(sceneId, entityId, table)) return false;
+    FillWorldSplineSamplePOD(table.SampleAtDistance(distance), outSample);
+    return true;
+}
+
+bool WorldQuerySplineClosest(void*,
+                             std::uint64_t sceneId,
+                             std::uint64_t entityId,
+                             const float* worldPos3,
+                             Kite::SDK::WorldSplineSamplePOD* outSample) {
+    if (!outSample || !worldPos3) return false;
+    KiteSpline::SplineArcLengthTable table;
+    if (!BuildWorldSplineTable(sceneId, entityId, table)) return false;
+    FillWorldSplineSamplePOD(table.ClosestPoint(worldPos3), outSample);
+    return true;
+}
 
 void* Create(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_t count) {
     try {
@@ -432,6 +605,99 @@ void UpdateBatch(void*,
     flushScene();
 }
 
+// ---------- SplineFollower Component Hooks ----------
+
+void* FollowerCreate(void*, Kite::SDK::EntityRef, const char* bytes, std::uint32_t count) {
+    try {
+        auto value = std::make_unique<FollowerData>();
+        if (count && (!bytes || !value->Read(std::string(bytes, count)))) return nullptr;
+        return value.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void FollowerDestroy(void*, void* value) {
+    delete static_cast<FollowerData*>(value);
+}
+
+bool FollowerSerialize(void*, const void* value, Kite::SDK::TextSink sink, void* user) {
+    try {
+        if (!value || !sink) return false;
+        const std::string text = static_cast<const FollowerData*>(value)->Write();
+        return !text.empty() && sink(user, text.data(), static_cast<std::uint32_t>(text.size()));
+    } catch (...) {
+        return false;
+    }
+}
+
+void* FollowerClone(void*,
+                    const void* value,
+                    Kite::SDK::EntityRef,
+                    const Kite::SDK::EntityRemap* remaps,
+                    std::uint32_t remapCount) {
+    try {
+        if (!value) return nullptr;
+        auto copy = std::make_unique<FollowerData>(*static_cast<const FollowerData*>(value));
+        copy->Running = false;
+        copy->RemapEntities(remaps, remapCount);
+        return copy.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void FollowerStart(void*, void* value, Kite::SDK::EntityRef) {
+    static_cast<FollowerData*>(value)->Running = true;
+}
+
+void FollowerStop(void*, void* value, Kite::SDK::EntityRef) {
+    static_cast<FollowerData*>(value)->Running = false;
+}
+
+void FollowerUpdate(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::Phase phase, float dt) {
+    if (!services || !value || phase != Kite::SDK::Phase::FixedControls) return;
+    auto* f = static_cast<FollowerData*>(value);
+    if (!f->Running || !f->Valid() || f->TargetSplineEntityUUID == 0u) return;
+
+    KiteSpline::SplineArcLengthTable table;
+    if (!BuildWorldSplineTable(entity.Scene, f->TargetSplineEntityUUID, table)) return;
+
+    Kite::SDK::Transform xf{};
+    if (!services->GetTransform(services->User, owner, entity, &xf)) return;
+    f->Step(table, dt, xf);
+    services->SetTransform(services->User, owner, entity, &xf);
+}
+
+void FollowerUpdateBatch(void*,
+                         void* const* instances,
+                         const Kite::SDK::EntityRef* entities,
+                         std::uint32_t count,
+                         Kite::SDK::Phase phase,
+                         float dt) {
+    if (!services || !instances || !entities || count == 0u || phase != Kite::SDK::Phase::FixedControls) return;
+    followerTransforms.resize(count);
+    services->BatchGetTransforms(services->User, owner, entities, followerTransforms.data(), count);
+
+    std::uint64_t cachedScene = 0u;
+    std::uint64_t cachedSplineId = 0u;
+    KiteSpline::SplineArcLengthTable cachedTable;
+    bool cachedValid = false;
+
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        auto* f = static_cast<FollowerData*>(instances[i]);
+        if (!f || !f->Running || !f->Valid() || f->TargetSplineEntityUUID == 0u) continue;
+        if (entities[i].Scene != cachedScene || f->TargetSplineEntityUUID != cachedSplineId) {
+            cachedScene = entities[i].Scene;
+            cachedSplineId = f->TargetSplineEntityUUID;
+            cachedValid = BuildWorldSplineTable(cachedScene, cachedSplineId, cachedTable);
+        }
+        if (!cachedValid) continue;
+        f->Step(cachedTable, dt, followerTransforms[i]);
+    }
+    services->BatchSetTransforms(services->User, owner, entities, followerTransforms.data(), count);
+}
+
 } // namespace
 
 KITE_PLUGIN_EXPORT float* kite_spline_width(void* value) noexcept { return value ? &static_cast<Data*>(value)->Width : nullptr; }
@@ -465,23 +731,43 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data, Kite::SDK::ProceduralGeometryServiceId, sizeof(Kite::SDK::ProceduralGeometryService)));
         physicsService = static_cast<const Kite::SDK::PhysicsService*>(
             host->get_service(host->user_data, Kite::SDK::PhysicsServiceId, sizeof(Kite::SDK::PhysicsService)));
+        assetIOService = static_cast<const Kite::SDK::AssetIOService*>(
+            host->get_service(host->user_data, Kite::SDK::AssetIOServiceId, sizeof(Kite::SDK::AssetIOService)));
         busService = static_cast<const Kite::SDK::PluginBusService*>(
             host->get_service(host->user_data, Kite::SDK::PluginBusServiceId, sizeof(Kite::SDK::PluginBusService)));
+        worldQueryService = static_cast<const Kite::SDK::WorldQueryService*>(
+            host->get_service(host->user_data, Kite::SDK::WorldQueryServiceId, sizeof(Kite::SDK::WorldQueryService)));
 
-        Kite::SDK::ComponentType type{};
-        type.StructSize = sizeof(type);
-        type.TypeId = "kite.spline/Spline";
-        type.Schema = 2;
-        type.Required = true;
-        type.Create = Create;
-        type.Destroy = Destroy;
-        type.Serialize = Serialize;
-        type.Clone = Clone;
-        type.Start = Start;
-        type.Stop = Stop;
-        type.Update = Update;
-        type.UpdateBatch = UpdateBatch;
-        if (!services->RegisterComponent(services->User, owner, &type)) return false;
+        Kite::SDK::ComponentType splineType{};
+        splineType.StructSize = sizeof(splineType);
+        splineType.TypeId = "kite.spline/Spline";
+        splineType.Schema = 2;
+        splineType.Required = true;
+        splineType.Create = Create;
+        splineType.Destroy = Destroy;
+        splineType.Serialize = Serialize;
+        splineType.Clone = Clone;
+        splineType.Start = Start;
+        splineType.Stop = Stop;
+        splineType.Update = Update;
+        splineType.UpdateBatch = UpdateBatch;
+        if (!services->RegisterComponent(services->User, owner, &splineType)) return false;
+
+        Kite::SDK::ComponentType followerType{};
+        followerType.StructSize = sizeof(followerType);
+        followerType.TypeId = "kite.spline/SplineFollower";
+        followerType.Schema = 1;
+        followerType.Required = true;
+        followerType.ContainsEntityReferences = true;
+        followerType.Create = FollowerCreate;
+        followerType.Destroy = FollowerDestroy;
+        followerType.Serialize = FollowerSerialize;
+        followerType.Clone = FollowerClone;
+        followerType.Start = FollowerStart;
+        followerType.Stop = FollowerStop;
+        followerType.Update = FollowerUpdate;
+        followerType.UpdateBatch = FollowerUpdateBatch;
+        if (!services->RegisterComponent(services->User, owner, &followerType)) return false;
 
         if (busService && busService->RegisterPluginInterface) {
             busService->RegisterPluginInterface(
@@ -490,6 +776,11 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                 &g_SplineBusVTable,
                 sizeof(g_SplineBusVTable));
         }
+        if (worldQueryService && worldQueryService->RegisterSplineCurveProvider) {
+            worldQueryService->RegisterSplineCurveProvider(
+                worldQueryService->User, owner, kWorldQueryProviderId,
+                &WorldQuerySplineAtDistance, &WorldQuerySplineClosest, nullptr);
+        }
         return true;
     } catch (...) {
         return false;
@@ -497,12 +788,18 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (worldQueryService && worldQueryService->UnregisterSplineCurveProvider && owner != 0u) {
+        worldQueryService->UnregisterSplineCurveProvider(worldQueryService->User, owner, kWorldQueryProviderId);
+    }
     if (busService && busService->UnregisterPluginInterface && owner != 0u) {
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kSplineCurveInterfaceV1);
     }
     g_SceneSplines.clear();
     scratchTransforms.clear();
+    followerTransforms.clear();
     scratchLines.clear();
+    worldQueryService = nullptr;
+    assetIOService = nullptr;
     procGeoService = nullptr;
     physicsService = nullptr;
     busService = nullptr;
