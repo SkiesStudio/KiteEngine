@@ -748,4 +748,52 @@ if(KITE_BUILD_EDITOR)
         COMMAND KiteTerrainLayerAndErosionTests
     )
     set_tests_properties(TerrainLayerAndErosionTests PROPERTIES LABELS "plugins;terrain;cpu;m34" TIMEOUT 120)
+
+    add_executable(KiteSplineNetworkAndWaterTests
+        src/Test_SplineNetworkAndWater.cpp
+    )
+    add_dependencies(KiteSplineNetworkAndWaterTests
+        KiteTestTerrainRuntimeDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_link_libraries(KiteSplineNetworkAndWaterTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteSplineNetworkAndWaterTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteSplineNetworkAndWaterTests)
+    endif()
+    add_custom_command(TARGET KiteSplineNetworkAndWaterTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteSplineNetworkAndWaterTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteSplineNetworkAndWaterTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteSplineNetworkAndWaterTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME SplineNetworkAndWaterTests
+        COMMAND KiteSplineNetworkAndWaterTests
+    )
+    set_tests_properties(SplineNetworkAndWaterTests PROPERTIES LABELS "plugins;spline;cpu;m34" TIMEOUT 120)
+
+    add_test(
+        NAME SplineNetworkAndWaterTests_GPU
+        COMMAND KiteSplineNetworkAndWaterTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(SplineNetworkAndWaterTests_GPU PROPERTIES LABELS "plugins;spline;gpu;m34" TIMEOUT 180)
 endif()

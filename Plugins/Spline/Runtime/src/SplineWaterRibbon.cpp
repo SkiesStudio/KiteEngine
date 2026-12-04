@@ -273,7 +273,30 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
         }
     }
 
-    // Closed watertight sensor volume mesh (4 corners per cross-section: LT, RT, RB, LB)
+    // Closed watertight sensor volume mesh with guaranteed outward-facing CCW normals
+    auto pushOutwardTri = [&](std::uint32_t i0, std::uint32_t i1, std::uint32_t i2, const float refCenter[3]) {
+        const float* p0 = &outMesh.SensorVerticesXYZ[i0 * 3u];
+        const float* p1 = &outMesh.SensorVerticesXYZ[i1 * 3u];
+        const float* p2 = &outMesh.SensorVerticesXYZ[i2 * 3u];
+        const float ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+        const float vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+        const float nx = uy * vz - uz * vy;
+        const float ny = uz * vx - ux * vz;
+        const float nz = ux * vy - uy * vx;
+        const float cx = (p0[0] + p1[0] + p2[0]) / 3.0f - refCenter[0];
+        const float cy = (p0[1] + p1[1] + p2[1]) / 3.0f - refCenter[1];
+        const float cz = (p0[2] + p1[2] + p2[2]) / 3.0f - refCenter[2];
+        if ((nx * cx + ny * cy + nz * cz) >= 0.0f) {
+            outMesh.SensorIndices.push_back(i0);
+            outMesh.SensorIndices.push_back(i1);
+            outMesh.SensorIndices.push_back(i2);
+        } else {
+            outMesh.SensorIndices.push_back(i0);
+            outMesh.SensorIndices.push_back(i2);
+            outMesh.SensorIndices.push_back(i1);
+        }
+    };
+
     outMesh.SensorVerticesXYZ.reserve(static_cast<std::size_t>(rows) * 4u * 3u);
     for (std::uint32_t r = 0u; r < rows; ++r) {
         const std::array<std::array<float, 3>, 4> ring{leftTopLocal[r], rightTopLocal[r], rightBotLocal[r], leftBotLocal[r]};
@@ -283,23 +306,43 @@ bool SplineWaterRibbonBuilder::Build(const NativeWaterRibbon& ribbon,
             outMesh.SensorVerticesXYZ.push_back(p[2]);
         }
     }
+    auto computeSliceBoxCenter = [&](std::uint32_t rA, std::uint32_t rB, float outCenter[3]) {
+        outCenter[0] = outCenter[1] = outCenter[2] = 0.0f;
+        for (std::uint32_t r : {rA, rB}) {
+            for (std::uint32_t k = 0u; k < 4u; ++k) {
+                const float* p = &outMesh.SensorVerticesXYZ[(r * 4u + k) * 3u];
+                outCenter[0] += p[0];
+                outCenter[1] += p[1];
+                outCenter[2] += p[2];
+            }
+        }
+        outCenter[0] *= 0.125f;
+        outCenter[1] *= 0.125f;
+        outCenter[2] *= 0.125f;
+    };
     for (std::uint32_t r = 0u; r + 1u < rows; ++r) {
         const std::uint32_t b0 = r * 4u;
         const std::uint32_t b1 = (r + 1u) * 4u;
+        float center[3]{};
+        computeSliceBoxCenter(r, r + 1u, center);
         for (std::uint32_t side = 0u; side < 4u; ++side) {
             const std::uint32_t next = (side + 1u) % 4u;
             const std::uint32_t v00 = b0 + side, v10 = b0 + next, v01 = b1 + side, v11 = b1 + next;
-            outMesh.SensorIndices.push_back(v00); outMesh.SensorIndices.push_back(v01); outMesh.SensorIndices.push_back(v10);
-            outMesh.SensorIndices.push_back(v10); outMesh.SensorIndices.push_back(v01); outMesh.SensorIndices.push_back(v11);
+            pushOutwardTri(v00, v01, v10, center);
+            pushOutwardTri(v10, v01, v11, center);
         }
     }
     // End caps
     if (rows >= 2u) {
-        outMesh.SensorIndices.push_back(0u); outMesh.SensorIndices.push_back(1u); outMesh.SensorIndices.push_back(2u);
-        outMesh.SensorIndices.push_back(0u); outMesh.SensorIndices.push_back(2u); outMesh.SensorIndices.push_back(3u);
+        float startCenter[3]{};
+        computeSliceBoxCenter(0u, 1u, startCenter);
+        pushOutwardTri(0u, 1u, 2u, startCenter);
+        pushOutwardTri(0u, 2u, 3u, startCenter);
+        float endCenter[3]{};
+        computeSliceBoxCenter(rows - 2u, rows - 1u, endCenter);
         const std::uint32_t last = (rows - 1u) * 4u;
-        outMesh.SensorIndices.push_back(last + 0u); outMesh.SensorIndices.push_back(last + 2u); outMesh.SensorIndices.push_back(last + 1u);
-        outMesh.SensorIndices.push_back(last + 0u); outMesh.SensorIndices.push_back(last + 3u); outMesh.SensorIndices.push_back(last + 2u);
+        pushOutwardTri(last + 0u, last + 2u, last + 1u, endCenter);
+        pushOutwardTri(last + 0u, last + 3u, last + 2u, endCenter);
     }
     outMesh.SensorSurfaceTagIds.assign(outMesh.SensorIndices.size() / 3u, waterSurfaceTagId);
     std::memcpy(outMesh.LocalBoundsMin, bmin, sizeof(bmin));
