@@ -29,6 +29,8 @@
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/ShaderPrewarmer.hpp>
+#include <Kite/SplineCooker.hpp>
+#include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/UUID.hpp>
@@ -987,7 +989,10 @@ namespace Kite {
                     }
 
                     if (!wroteStrippedDoc) {
-                        if (!writer.AddFile(virtPath, path, uuid, assetType)) throw std::runtime_error("Failed to append required package input");
+                        const bool allowPkgCompression = (ext != ".kiteterrain");
+                        if (!writer.AddFile(virtPath, path, uuid, assetType, allowPkgCompression)) {
+                            throw std::runtime_error("Failed to append required package input");
+                        }
                     }
                     packagedNormPaths.insert(normVirt);
                     result.TotalAssetsCooked++;
@@ -1045,7 +1050,7 @@ namespace Kite {
                     }
                 }
 
-                if (settings.CookPhysicsShapes && !discoveredGraph.RuntimePhysicsShapeUsages.empty()) {
+                if (settings.CookPhysicsShapes) {
                     auto loadMeshSourceForPhysics = [](const std::filesystem::path& meshPath,
                                                        KiteMeshSource& outMesh) -> bool {
                         std::string mExt = PathToUtf8(meshPath.extension());
@@ -1200,6 +1205,170 @@ namespace Kite {
                             result.PhysicsShapesCooked++;
                         }
                         cookManifest.AddPhysicsShape(std::move(physEntry));
+                    }
+
+                    // M33-D2.1a: Pre-cook KTDC TERR terrains and passive scene Splines into KTDC PHYS shapes
+                    for (const auto& fileDisk : assetFiles) {
+                        if (IsCancelled(settings)) {
+                            result.Cancelled = true;
+                            result.ErrorMessage = "Cook cancelled";
+                            return result;
+                        }
+                        std::string fExt = PathToUtf8(fileDisk.extension());
+                        std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        std::error_code relEc;
+                        const auto relFile = std::filesystem::relative(fileDisk, assetDir, relEc);
+                        if (relEc) continue;
+                        const std::string normFile = NormalizeCookRef(PathToUtf8(relFile));
+                        if (editorOnlySet.count(normFile) && !requiredRuntimeSet.count(normFile)) continue;
+
+                        if (fExt == ".kiteterrain") {
+                            bool hashOk = false;
+                            const SHA256Digest srcHash = SHA256Hasher::ComputeFile(fileDisk, &hashOk);
+                            if (!hashOk) continue;
+                            std::uint64_t terrUuid = 0u;
+                            FileSystem::ReadFileIdentity(fileDisk, terrUuid);
+                            const SHA256Digest productKey = TerrainCooker::ComputeTerrainPhysicsProductKey(
+                                terrUuid, normFile, srcHash, profileHash);
+                            const std::string derivedPath = "derived/phys/terrain_" + productKey.ToHex().substr(0, 16) + ".kitephys";
+
+                            std::vector<uint8_t> ktdcPhys;
+                            TerrainPhysicsCookResult terrRes{};
+                            std::string cacheErr;
+                            auto produceTerrainPhys = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                const auto rawTerrain = FileSystem::ReadBinaryFile(fileDisk);
+                                ParsedTerrainKtdc parsedTerr{};
+                                if (!TerrainCooker::ParseKtdcTerrain(rawTerrain, parsedTerr, &outErr)) {
+                                    return false;
+                                }
+                                if (!TerrainCooker::CookTerrainPhysicsBinary(parsedTerr, productKey, terrRes)) {
+                                    outErr = terrRes.ErrorMessage;
+                                    return false;
+                                }
+                                outBytes = std::move(terrRes.CookedBytes);
+                                return true;
+                            };
+
+                            if (derivedCache) {
+                                bool fromCache = false;
+                                if (!derivedCache->GetOrBuild(productKey, "PHYS", produceTerrainPhys, ktdcPhys, &fromCache, &cacheErr)) {
+                                    KITE_WARN("ProjectCooker: Skipping terrain physics cook for '{0}': {1}", normFile, cacheErr);
+                                    continue;
+                                }
+                                if (fromCache) ++result.DerivedCacheHits;
+                                else ++result.DerivedCacheMisses;
+                            } else if (!produceTerrainPhys(ktdcPhys, cacheErr)) {
+                                KITE_WARN("ProjectCooker: Skipping terrain physics cook for '{0}': {1}", normFile, cacheErr);
+                                continue;
+                            }
+
+                            CookPhysicsShapeManifestEntry physEntry;
+                            physEntry.AuthoredMeshRef = normFile;
+                            physEntry.ShapeKindTag = "TerrainMesh";
+                            physEntry.DerivedPath = derivedPath;
+                            physEntry.SourceRevision = fnvRevision64(ktdcPhys);
+                            physEntry.JoltVersion = PhysicsShapeSerializer::GetExpectedJoltVersion();
+                            physEntry.JoltFeatures = PhysicsShapeSerializer::GetExpectedJoltFeatures();
+                            physEntry.TriangleOrVertexCount = terrRes.Success ? terrRes.TriangleCount : 0u;
+
+                            if (emittedDerivedPhysPaths.insert(derivedPath).second) {
+                                if (!writer.AddData(derivedPath, ktdcPhys.data(), ktdcPhys.size(),
+                                                    UUID(terrUuid), static_cast<uint16_t>(AssetType::Mesh))) {
+                                    throw std::runtime_error("Failed to append cooked terrain physics shape: " + derivedPath);
+                                }
+                                result.TotalAssetsCooked++;
+                                result.PhysicsShapesCooked++;
+                            }
+                            cookManifest.AddPhysicsShape(std::move(physEntry));
+                        } else if (fExt == ".kitescene") {
+                            const std::string sceneText = FileSystem::ReadTextFile(fileDisk);
+                            SceneData sceneDocData;
+                            if (!SceneDataDocument::Deserialize(sceneText, sceneDocData)) continue;
+                            std::uint64_t sceneUuid = 0u;
+                            FileSystem::ReadFileIdentity(fileDisk, sceneUuid);
+
+                            auto& reg = sceneDocData.GetRegistry();
+                            for (auto ent : reg.view<IDComponent>()) {
+                                const std::uint64_t entUuid = static_cast<std::uint64_t>(reg.get<IDComponent>(ent).ID);
+                                const auto* passive = sceneDocData.GetPassiveSections(Entity{ ent, &sceneDocData });
+                                if (!passive) continue;
+                                bool isEditorOnlyEnt = false;
+                                for (const auto& sec : *passive) {
+                                    if (sec.SectionName == "EntityStateComponent") {
+                                        for (const auto& line : sec.Lines) {
+                                            std::string k, v;
+                                            if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "EditorOnly" &&
+                                                (v == "true" || v == "1")) {
+                                                isEditorOnlyEnt = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                if (isEditorOnlyEnt) continue;
+                                for (const auto& sec : *passive) {
+                                    if (sec.SectionName != kSplinePluginPassiveSection) continue;
+                                    std::string payloadHex, payloadText;
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "Payload") {
+                                            payloadHex = v;
+                                            break;
+                                        }
+                                    }
+                                    ParsedPassiveSpline parsedSpline{};
+                                    if (payloadHex.empty() ||
+                                        !TerrainCooker::HexDecode(payloadHex, payloadText) ||
+                                        !SplineCooker::ParsePassiveSplinePayload(payloadText, parsedSpline) ||
+                                        !parsedSpline.GenerateCollider || !parsedSpline.EnableExtrusion) {
+                                        continue;
+                                    }
+                                    const SHA256Digest productKey = SplineCooker::ComputeSplinePhysicsProductKey(
+                                        sceneUuid, entUuid, parsedSpline, profileHash);
+                                    const std::string derivedPath = "derived/phys/spline_" + productKey.ToHex().substr(0, 16) + ".kitephys";
+
+                                    std::vector<uint8_t> ktdcPhys;
+                                    SplinePhysicsCookResult spRes{};
+                                    std::string cacheErr;
+                                    auto produceSplinePhys = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                                        if (!SplineCooker::CookSplinePhysicsBinary(parsedSpline, productKey, spRes)) {
+                                            outErr = spRes.ErrorMessage;
+                                            return false;
+                                        }
+                                        outBytes = std::move(spRes.CookedBytes);
+                                        return true;
+                                    };
+                                    if (derivedCache) {
+                                        bool fromCache = false;
+                                        if (!derivedCache->GetOrBuild(productKey, "PHYS", produceSplinePhys, ktdcPhys, &fromCache, &cacheErr)) {
+                                            continue;
+                                        }
+                                        if (fromCache) ++result.DerivedCacheHits;
+                                        else ++result.DerivedCacheMisses;
+                                    } else if (!produceSplinePhys(ktdcPhys, cacheErr)) {
+                                        continue;
+                                    }
+
+                                    CookPhysicsShapeManifestEntry physEntry;
+                                    physEntry.AuthoredMeshRef = normFile + "#" + std::to_string(entUuid);
+                                    physEntry.ShapeKindTag = "SplineRoadMesh";
+                                    physEntry.DerivedPath = derivedPath;
+                                    physEntry.SourceRevision = fnvRevision64(ktdcPhys);
+                                    physEntry.JoltVersion = PhysicsShapeSerializer::GetExpectedJoltVersion();
+                                    physEntry.JoltFeatures = PhysicsShapeSerializer::GetExpectedJoltFeatures();
+                                    physEntry.TriangleOrVertexCount = spRes.Success ? spRes.TriangleCount : 0u;
+
+                                    if (emittedDerivedPhysPaths.insert(derivedPath).second) {
+                                        if (!writer.AddData(derivedPath, ktdcPhys.data(), ktdcPhys.size(),
+                                                            UUID(sceneUuid ^ entUuid), static_cast<uint16_t>(AssetType::Mesh))) {
+                                            throw std::runtime_error("Failed to append cooked spline physics shape: " + derivedPath);
+                                        }
+                                        result.TotalAssetsCooked++;
+                                        result.PhysicsShapesCooked++;
+                                    }
+                                    cookManifest.AddPhysicsShape(std::move(physEntry));
+                                }
+                            }
+                        }
                     }
                 }
 

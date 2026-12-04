@@ -1,0 +1,123 @@
+#pragma once
+
+#include <Kite/CryptoHash.hpp>
+#include <Kite/PhysicsShapeCooker.hpp>
+
+#include <glm/glm.hpp>
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Kite {
+
+    inline constexpr std::string_view kTerrainPluginPassiveSection = "KitePlugin_6b6974652e7465727261696e2f5465727261696e";
+
+    struct CookedTerrainLayerInfo {
+        std::string Name = "Layer";
+        std::string AlbedoPath;
+        std::string NormalPath;
+        std::string ORMPath;
+        std::string SurfaceTag = "Terrain";
+        float TilingScale = 0.25f;
+        float RoughnessScale = 1.0f;
+        float MetallicScale = 0.0f;
+        std::array<float, 3> GroundAlbedoRGB{ 0.5f, 0.5f, 0.5f };
+        float SlopeMinDeg = 0.0f;
+        float SlopeMaxDeg = 90.0f;
+        float HeightMin = -10000.0f;
+        float HeightMax = 10000.0f;
+    };
+
+    struct ParsedPassiveTerrainV2 {
+        bool IsLegacyV1 = false;
+        uint32_t Width = 0;
+        uint32_t Depth = 0;
+        uint32_t ChunkSize = 33;
+        uint32_t SplatResolutionPerChunk = 32;
+        float Spacing = 1.0f;
+        float Elevation = 0.0f;
+        float MinHeight = 0.0f;
+        float MaxHeight = 60.0f;
+        float Friction = 0.85f;
+        float Restitution = 0.05f;
+        std::string SurfaceTag = "Terrain";
+        std::string AssetPath;
+        std::string DataPath;
+        std::string MaterialPath;
+        std::vector<CookedTerrainLayerInfo> Layers;
+    };
+
+    struct ParsedTerrainChunkSplat {
+        std::vector<uint8_t> Splat0RGBA;
+        std::vector<uint8_t> Splat1RGBA;
+    };
+
+    struct ParsedTerrainKtdc {
+        uint32_t Width = 0;
+        uint32_t Depth = 0;
+        uint32_t ChunkSize = 33;
+        uint32_t ChunksX = 0;
+        uint32_t ChunksZ = 0;
+        uint32_t SplatResolutionPerChunk = 32;
+        float Spacing = 1.0f;
+        float Elevation = 0.0f;
+        float MinHeight = 0.0f;
+        float MaxHeight = 60.0f;
+        float Friction = 0.85f;
+        float Restitution = 0.05f;
+        std::string SurfaceTag = "Terrain";
+        std::string MaterialPath;
+        std::vector<CookedTerrainLayerInfo> Layers;
+        std::vector<float> Heights;
+        std::vector<uint8_t> HoleQuads;
+        std::vector<ParsedTerrainChunkSplat> Chunks;
+    };
+
+    struct TerrainPhysicsCookResult {
+        bool Success = false;
+        std::string DerivedPath;
+        SHA256Digest ProductKey{};
+        std::vector<uint8_t> CookedBytes;
+        uint32_t JoltVersion = 0;
+        uint32_t JoltFeatures = 0;
+        uint32_t TriangleCount = 0;
+        std::string ErrorMessage;
+    };
+
+    /**
+     * @brief Headless Level-5 cooker utilities for .kiteterrain (KTDC TERR) and terrain-native-v2 payloads.
+     */
+    class TerrainCooker {
+    public:
+        static constexpr uint32_t ProducerSchemaVersion = 1;
+
+        static bool HexDecode(std::string_view hex, std::string& out);
+        static bool DecodeHexToken(std::string_view token, std::string& out);
+
+        static bool ParsePassiveTerrainV2Payload(std::string_view payloadText, ParsedPassiveTerrainV2& out);
+
+        static bool ParseKtdcTerrain(std::span<const uint8_t> bytes,
+                                     ParsedTerrainKtdc& out,
+                                     std::string* outError = nullptr);
+
+        static void BuildWalkableTriangles(const ParsedTerrainKtdc& terrain,
+                                           std::vector<glm::vec3>& outVertices,
+                                           std::vector<uint32_t>& outIndices,
+                                           std::vector<uint32_t>* outPerTriSurfaceTagIds = nullptr,
+                                           bool useNavSurfaceTagHash = false);
+
+        static SHA256Digest ComputeTerrainPhysicsProductKey(uint64_t canonicalAssetUUID,
+                                                            const std::string& normalizedDataPath,
+                                                            const SHA256Digest& ktdcSourceHash,
+                                                            const SHA256Digest& cookProfileHash);
+
+        static bool CookTerrainPhysicsBinary(const ParsedTerrainKtdc& terrain,
+                                             const SHA256Digest& productKey,
+                                             TerrainPhysicsCookResult& outResult);
+    };
+
+} // namespace Kite

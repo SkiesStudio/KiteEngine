@@ -13,6 +13,8 @@
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/SplineCooker.hpp>
+#include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 
@@ -782,6 +784,102 @@ namespace Kite {
                         std::string k, v;
                         if (getKV(l, k, v) && k == "BakedAssetPath" && !v.empty()) {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".BakedAssetPath", v, CookTargetKind::NavMesh, navReq);
+                        }
+                    }
+                } else if (sectionName == kTerrainPluginPassiveSection) {
+                    const AssetEdgeRequirement terrainReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    std::string payloadText;
+                    ParsedPassiveTerrainV2 parsed{};
+                    if (!payloadHex.empty() &&
+                        TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                        TerrainCooker::ParsePassiveTerrainV2Payload(payloadText, parsed) &&
+                        !parsed.IsLegacyV1) {
+                        std::string dataNormKey;
+                        if (!parsed.DataPath.empty()) {
+                            dataNormKey = EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".DataPath", parsed.DataPath,
+                                CookTargetKind::Unknown, terrainReq);
+                        }
+                        if (!parsed.MaterialPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".MaterialPath", parsed.MaterialPath,
+                                CookTargetKind::Material, terrainReq);
+                        }
+                        auto emitLayerEdges = [&](const std::vector<CookedTerrainLayerInfo>& layers,
+                                                  const std::filesystem::path& ownerDir) {
+                            for (size_t li = 0; li < layers.size(); ++li) {
+                                const auto& l = layers[li];
+                                const std::string lp = nodePrefix + ".Layers[" + std::to_string(li) + "]";
+                                if (!l.AlbedoPath.empty()) {
+                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".AlbedoPath",
+                                                      l.AlbedoPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::Color_sRGB);
+                                }
+                                if (!l.NormalPath.empty()) {
+                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".NormalPath",
+                                                      l.NormalPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::NormalMap);
+                                }
+                                if (!l.ORMPath.empty()) {
+                                    EmitReferenceEdge(sourceUUID, sourcePath, ownerDir, lp + ".ORMPath",
+                                                      l.ORMPath, CookTargetKind::Texture, terrainReq, TextureUsageTag::Data_Linear);
+                                }
+                            }
+                        };
+                        emitLayerEdges(parsed.Layers, sourceDirRel);
+                        if (!dataNormKey.empty()) {
+                            if (const auto* ktdcFile = FindSnapshotFile(dataNormKey)) {
+                                const auto bytes = FileSystem::ReadBinaryFile(ktdcFile->AbsolutePath);
+                                ParsedTerrainKtdc ktdc{};
+                                if (!bytes.empty() && TerrainCooker::ParseKtdcTerrain(bytes, ktdc, nullptr)) {
+                                    if (!ktdc.MaterialPath.empty()) {
+                                        EmitReferenceEdge(
+                                            ktdcFile->EmbeddedUUID, ktdcFile->RelativePath,
+                                            PathFromUtf8(ktdcFile->RelativePath).parent_path(),
+                                            "TerrainKTDC.MaterialPath", ktdc.MaterialPath,
+                                            CookTargetKind::Material, terrainReq);
+                                    }
+                                    emitLayerEdges(ktdc.Layers, PathFromUtf8(ktdcFile->RelativePath).parent_path());
+                                }
+                            }
+                        }
+                    }
+                } else if (sectionName == kSplinePluginPassiveSection) {
+                    const AssetEdgeRequirement splineReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    std::string payloadText;
+                    ParsedPassiveSpline parsed{};
+                    if (!payloadHex.empty() &&
+                        TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                        SplineCooker::ParsePassiveSplinePayload(payloadText, parsed)) {
+                        if (!parsed.MaterialPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".MaterialPath", parsed.MaterialPath,
+                                CookTargetKind::Material, splineReq);
+                        }
+                        if (!parsed.DeformerMeshPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".DeformerMeshPath", parsed.DeformerMeshPath,
+                                CookTargetKind::Mesh, splineReq);
                         }
                     }
                 }

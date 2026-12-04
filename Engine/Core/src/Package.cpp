@@ -1082,15 +1082,16 @@ namespace Kite {
             const uint8_t* writePtr = rawData;
             uint64_t writeSize = rawSize;
 
-            // Keep VPAG .kitebin containers uncompressed in KTPK v2 (PackageCompressionCodec::None) to avoid double-LZ4
-            // and allow O(1) direct random-access reads of individual streaming pages via Package::TryReadEntryRange.
+            // Keep VPAG .kitebin and TERR .kiteterrain containers uncompressed in KTPK v2 (PackageCompressionCodec::None)
+            // to avoid double-LZ4 and allow O(1) direct random-access reads via Package::TryReadEntryRange.
             bool allowEntryCompression = m_CompressionEnabled && pending.AllowCompression;
             if (allowEntryCompression &&
                 rawData != nullptr &&
                 rawSize >= sizeof(KTDCHeader) &&
                 std::memcmp(rawData, "KTDC", 4) == 0 &&
-                SectionedBinaryReader::HasSectionInBuffer(
-                    std::span<const uint8_t>(rawData, static_cast<size_t>(rawSize)), "VPAG", "MESH")) {
+                (std::memcmp(rawData + 8, "TERR", 4) == 0 ||
+                 SectionedBinaryReader::HasSectionInBuffer(
+                     std::span<const uint8_t>(rawData, static_cast<size_t>(rawSize)), "VPAG", "MESH"))) {
                 allowEntryCompression = false;
             }
 
