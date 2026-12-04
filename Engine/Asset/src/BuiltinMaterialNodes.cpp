@@ -33,6 +33,14 @@ namespace {
         inputWorldPos.Signatures = {{{}, {{"position", Type::Float3, {}}}}};
         Add(registry, std::move(inputWorldPos));
 
+        MaterialNodeDefinition sceneWind; sceneWind.Type = "SceneWind";
+        sceneWind.Signatures = {{{}, {
+            {"windDirection", Type::Float3, {}},
+            {"windSpeed", Type::Float, {}},
+            {"windVector", Type::Float3, {}}
+        }}};
+        Add(registry, std::move(sceneWind));
+
         MaterialNodeDefinition parameter; parameter.Type = "ParameterRef";
         parameter.ParameterAttribute = "parameter";
         parameter.Attributes = {StringProperty("parameter")};

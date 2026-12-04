@@ -1409,6 +1409,7 @@ namespace Kite::Passes {
                                     if (!descriptor && address == ShaderAddress{0, 5}) descriptor = ctx.LocalShadowCBV;
                                     if (!descriptor && address == ShaderAddress{0, 6}) descriptor = ctx.ReflectionProbeCBV;
                                     if (!descriptor && address == ShaderAddress{0, 8}) descriptor = ctx.ActiveForwardDDGICBV;
+                                    if (!descriptor && address == ShaderAddress{0, 12}) descriptor = ctx.WindCBV;
                                     if (!descriptor && supportsFog && address == ShaderAddress{0, 7}) {
                                         descriptor = !transparent ? ctx.DisabledFogCBV
                                             : (item.SurfaceType == SurfaceType::Additive ? ctx.AdditiveFogCBV : ctx.TransparentFogCBV);

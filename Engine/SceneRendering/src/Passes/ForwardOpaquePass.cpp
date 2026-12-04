@@ -169,8 +169,16 @@ namespace Kite::Passes {
         }
         if (!slot.SceneConstantBuffer.Init(RHIBufferDesc::Constant(
                 sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
-            !slot.LightBuffer.Init(*m_Device)) {
+            !slot.LightBuffer.Init(*m_Device) ||
+            !slot.WindConstantBuffer.Init(RHIBufferDesc::Constant(
+                (sizeof(RenderWindEnvironment) + 255u) & ~255u, RHIMemoryLocation::HostUpload, "ForwardWindCB"))) {
             return false;
+        }
+        {
+            const RenderWindEnvironment zeroWind{};
+            if (!slot.WindConstantBuffer.UpdateData(&zeroWind, sizeof(zeroWind))) {
+                return false;
+            }
         }
 
         slot.DefaultDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
@@ -1201,6 +1209,11 @@ namespace Kite::Passes {
         if (!m_Owner->GetSceneConstantBuffer().IsValid() ||
             !m_Owner->GetSceneConstantBuffer().UpdateData(&fs.SceneConstants, sizeof(RHISceneConstants))) {
             return RenderPassResult::Failed("scene uniform update failed");
+        }
+
+        if (!m_Owner->GetWindConstantBuffer().IsValid() ||
+            !m_Owner->GetWindConstantBuffer().UpdateData(&world.Wind, sizeof(RenderWindEnvironment))) {
+            return RenderPassResult::Failed("wind uniform update failed");
         }
 
         return resolvedReflection.State == ReflectionState::Fallback

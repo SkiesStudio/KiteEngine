@@ -1551,6 +1551,9 @@ namespace Kite::Passes {
                                 if (!desc && address == ShaderAddress{0, 8}) {
                                     desc = fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV();
                                 }
+                                if (!desc && address == ShaderAddress{0, 12}) {
+                                    desc = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+                                }
                             } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 3u) {
                                 if (address.RegisterIndex == 1u) desc = fs.ClusterHeaderSRV;
                                 else if (address.RegisterIndex == 2u) desc = fs.ClusterGridSRV;

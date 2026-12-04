@@ -16,7 +16,8 @@ namespace Kite {
                (buffer.Name == "LocalShadowReceiver" && buffer.Space == 0 && buffer.BindPoint == 5) ||
                (buffer.Name == "ReflectionProbeBuffer" && buffer.Space == 0 && buffer.BindPoint == 6) ||
                (buffer.Name == "VolumetricFogConstants" && buffer.Space == 0 && buffer.BindPoint == 7) ||
-               (buffer.Name == "DDGIConstants" && buffer.Space == 0 && buffer.BindPoint == 8);
+               (buffer.Name == "DDGIConstants" && buffer.Space == 0 && buffer.BindPoint == 8) ||
+               (buffer.Name == "EngineWind" && buffer.Space == 0 && buffer.BindPoint == 12);
     }
 
     bool IsMaterialSurfaceEngineResource(const RHI::RHIShaderResourceBinding& resource) {
@@ -32,7 +33,8 @@ namespace Kite {
                    (resource.Name == "LocalShadowReceiver" && resource.Space == 0 && resource.BindPoint == 5) ||
                    (resource.Name == "ReflectionProbeBuffer" && resource.Space == 0 && resource.BindPoint == 6) ||
                    (resource.Name == "VolumetricFogConstants" && resource.Space == 0 && resource.BindPoint == 7) ||
-                   (resource.Name == "DDGIConstants" && resource.Space == 0 && resource.BindPoint == 8);
+                   (resource.Name == "DDGIConstants" && resource.Space == 0 && resource.BindPoint == 8) ||
+                   (resource.Name == "EngineWind" && resource.Space == 0 && resource.BindPoint == 12);
         if (resource.Type == RHIResourceType::StructuredBuffer && resource.Space == 3) {
             return (resource.BindPoint == 1 && resource.Name == "g_ClusterLightHeader") ||
                    (resource.BindPoint == 2 && resource.Name == "g_ClusterGrid") ||
@@ -102,6 +104,7 @@ namespace Kite {
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
                 : buffer.Name == "VolumetricFogConstants" ? 352u
                 : buffer.Name == "DDGIConstants" ? 256u
+                : buffer.Name == "EngineWind" ? 1072u
                 : 1680u;
             if (buffer.Size != expected) {
                 diagnostic = "Reserved material surface buffer has incompatible layout: " + buffer.Name;

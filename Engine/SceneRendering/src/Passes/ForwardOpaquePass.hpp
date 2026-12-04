@@ -230,6 +230,8 @@ namespace Kite::Passes {
         const RHI::RHIBuffer& GetSceneConstantBuffer() const { return m_Slots[m_ActiveSlot].SceneConstantBuffer; }
         RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_Slots[m_ActiveSlot].LightBuffer; }
         const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_Slots[m_ActiveSlot].LightBuffer; }
+        RHI::RHIBuffer& GetWindConstantBuffer() { return m_Slots[m_ActiveSlot].WindConstantBuffer; }
+        const RHI::RHIBuffer& GetWindConstantBuffer() const { return m_Slots[m_ActiveSlot].WindConstantBuffer; }
         RHI::RHITexture& GetAreaLightLTC() { return m_AreaLightLTC; }
         const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
 
@@ -245,6 +247,7 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPool DescriptorPool;
             RHI::RHIBuffer SceneConstantBuffer;
             RHI::RHIMultiLightBuffer LightBuffer;
+            RHI::RHIBuffer WindConstantBuffer;
             RHI::RHIBuffer IndirectMaterialBuffer;
             uint32_t IndirectMaterialCapacity = 0u;
             nri::DescriptorSet* DefaultDescriptorSet = nullptr;

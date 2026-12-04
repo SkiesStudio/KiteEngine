@@ -262,7 +262,7 @@ bool MaterialGraphProgram::ValidateVisMaterialEvalLayout(const MaterialHLSLSourc
         bool allowed = false;
         if (resource.Space == 0u) {
             allowed = (resource.Type == RHIResourceType::ConstantBuffer &&
-                       (resource.BindPoint == 0u || resource.BindPoint == 1u || resource.BindPoint == 9u)) ||
+                       (resource.BindPoint == 0u || resource.BindPoint == 1u || resource.BindPoint == 9u || resource.BindPoint == 12u)) ||
                       (resource.Type == RHIResourceType::Sampler && resource.BindPoint <= 3u);
         } else if (resource.Space == 2u) {
             allowed = (resource.Type == RHIResourceType::StorageTexture && resource.BindPoint <= 7u) ||

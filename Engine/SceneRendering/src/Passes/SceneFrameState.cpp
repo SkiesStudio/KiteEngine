@@ -68,6 +68,7 @@ namespace Kite::Passes {
         ctx.LocalShadowCBV = ShadowsPass->GetLocalShadows().GetConstantsCBV();
         ctx.ReflectionProbeCBV = EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
         ctx.ActiveForwardDDGICBV = ActiveForwardDDGICBV;
+        ctx.WindCBV = ForwardPass ? ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
         ctx.DisabledFogCBV = ForwardPass->GetDisabledFogConstantBuffer().GetCBV();
         ctx.TransparentFogCBV = TransparentFogCBV;
         ctx.AdditiveFogCBV = AdditiveFogCBV;
