@@ -3,6 +3,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainPluginRuntime.cpp
         Runtime/src/TerrainContainer.cpp
         Runtime/src/TerrainHeightmapIO.cpp
+        Runtime/src/TerrainLayerStack.cpp
         Runtime/src/TerrainMeshBuilder.cpp
         Runtime/src/TerrainQuery.cpp
         Runtime/src/TerrainPhysics.cpp

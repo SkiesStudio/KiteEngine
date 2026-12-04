@@ -1,4 +1,5 @@
 #pragma once
+#include <KiteTerrain/TerrainLayerStack.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -99,6 +100,9 @@ struct NativeTerrain {
     std::vector<float> Heights = std::vector<float>(std::size_t(33u) * 33u, 0.0f);
     std::vector<std::uint8_t> HoleQuads = std::vector<std::uint8_t>(std::size_t(32u) * 32u, 0u);
     std::vector<TerrainChunkRuntimeState> Chunks;
+    TerrainLayerStack LayerStack;
+    std::vector<std::uint8_t> ErosionFlowMask;
+    std::vector<std::uint8_t> ErosionDepositionMask;
 
     // Transient runtime/ownership handles (never serialized)
     bool Running = false;
@@ -138,6 +142,11 @@ struct NativeTerrain {
             : 0u;
         if (resetData || Heights.size() != vertCount) {
             Heights.assign(vertCount, 0.0f);
+            if (resetData) {
+                LayerStack.Clear();
+                ErosionFlowMask.clear();
+                ErosionDepositionMask.clear();
+            }
         }
         if (resetData || HoleQuads.size() != quadCount) {
             HoleQuads.assign(quadCount, 0u);

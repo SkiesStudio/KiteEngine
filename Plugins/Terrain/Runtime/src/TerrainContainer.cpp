@@ -194,8 +194,40 @@ bool TryDecompressChunk(const Kite::SDK::AssetIOService* assetIO,
 
 struct SectionInput {
     char FourCC[4]{};
+    std::uint32_t SchemaVersion = 1u;
+    std::uint32_t Flags = kTerrSectionMandatory;
     std::vector<std::uint8_t> Data;
 };
+
+struct TerrLayrHeaderPOD {
+    std::uint32_t Magic = 0x4C415952u; // 'RYAL'
+    std::uint32_t FormatVersion = 2u;
+    std::uint32_t ActiveLayerId = 0u;
+    std::uint32_t NextLayerId = 1u;
+    std::uint32_t EditLayerCount = 0u;
+    std::uint32_t BaseHeightStoredSize = 0u;
+    std::uint32_t BaseHeightUncompressedSize = 0u;
+    std::uint8_t BaseHeightCompressed = 0u;
+    std::uint8_t HasBaseSplats = 0u;
+    std::uint8_t Reserved[2]{};
+};
+static_assert(std::is_trivially_copyable_v<TerrLayrHeaderPOD>);
+
+struct TerrLayrEntryHeaderPOD {
+    std::uint32_t LayerId = 0u;
+    std::uint8_t Kind = 0u;
+    std::uint8_t BlendMode = 0u;
+    std::uint8_t Reserved[2]{};
+    float Opacity = 1.0f;
+    std::uint32_t Flags = 0u;
+    std::uint64_t LinkedSplineUUID = 0u;
+    float CarveEmbankmentWidth = 4.0f;
+    std::int32_t CarveRoadLayerIndex = -1;
+    float CarveHeightOffset = 0.0f;
+    std::uint32_t HeightTileCount = 0u;
+    std::uint32_t SplatTileCount = 0u;
+};
+static_assert(std::is_trivially_copyable_v<TerrLayrEntryHeaderPOD>);
 
 bool BuildKTDCBytes(const std::vector<SectionInput>& sections, std::vector<std::uint8_t>& outBytes) {
     outBytes.clear();
@@ -209,8 +241,8 @@ bool BuildKTDCBytes(const std::vector<SectionInput>& sections, std::vector<std::
     std::uint64_t cursor = Align8(hdr.PayloadOffset64);
     for (std::size_t i = 0u; i < sections.size(); ++i) {
         std::memcpy(entries[i].SectionFourCC, sections[i].FourCC, 4u);
-        entries[i].SectionSchemaVersion = 1u;
-        entries[i].SectionFlags = kTerrSectionMandatory;
+        entries[i].SectionSchemaVersion = sections[i].SchemaVersion;
+        entries[i].SectionFlags = sections[i].Flags;
         entries[i].Offset64 = cursor;
         entries[i].Size64 = static_cast<std::uint64_t>(sections[i].Data.size());
         entries[i].SectionCRC32 = sections[i].Data.empty()
@@ -447,15 +479,165 @@ bool TerrainContainer::SerializeToBytes(const NativeTerrain& terrain,
         AppendPod(metaBytes, &l.HeightMax, sizeof(l.HeightMax));
     }
 
-    std::vector<SectionInput> sections(4u);
-    std::memcpy(sections[0].FourCC, "META", 4u);
-    sections[0].Data = std::move(metaBytes);
-    std::memcpy(sections[1].FourCC, "CHKH", 4u);
-    sections[1].Data = std::move(chkhBytes);
-    std::memcpy(sections[2].FourCC, "HOLE", 4u);
-    sections[2].Data = std::move(holeBytes);
-    std::memcpy(sections[3].FourCC, "SPLA", 4u);
-    sections[3].Data = std::move(splaBytes);
+    std::vector<SectionInput> sections;
+    sections.reserve(5u);
+    {
+        SectionInput s{};
+        std::memcpy(s.FourCC, "META", 4u);
+        s.Data = std::move(metaBytes);
+        sections.push_back(std::move(s));
+    }
+    {
+        SectionInput s{};
+        std::memcpy(s.FourCC, "CHKH", 4u);
+        s.Data = std::move(chkhBytes);
+        sections.push_back(std::move(s));
+    }
+    {
+        SectionInput s{};
+        std::memcpy(s.FourCC, "HOLE", 4u);
+        s.Data = std::move(holeBytes);
+        sections.push_back(std::move(s));
+    }
+    {
+        SectionInput s{};
+        std::memcpy(s.FourCC, "SPLA", 4u);
+        s.Data = std::move(splaBytes);
+        sections.push_back(std::move(s));
+    }
+
+    if (terrain.LayerStack.Initialized || !terrain.LayerStack.EditLayers.empty()) {
+        std::vector<std::uint8_t> layrPayload;
+        const std::vector<float>& baseH =
+            (terrain.LayerStack.Initialized && terrain.LayerStack.BaseHeights.size() == terrain.Heights.size())
+                ? terrain.LayerStack.BaseHeights
+                : terrain.Heights;
+        std::vector<std::uint8_t> baseHCompressedBytes;
+        bool baseHCompressed = false;
+        TryCompressChunk(assetIO, owner, baseH.data(), baseH.size() * sizeof(float),
+                         baseHCompressedBytes, baseHCompressed);
+
+        const bool hasBaseSplats =
+            (terrain.LayerStack.BaseSplat0.size() == totalChunks &&
+             terrain.LayerStack.BaseSplat1.size() == totalChunks);
+
+        TerrLayrHeaderPOD lhdr{};
+        lhdr.ActiveLayerId = terrain.LayerStack.ActiveLayerId;
+        lhdr.NextLayerId = std::max(1u, terrain.LayerStack.NextLayerId);
+        lhdr.EditLayerCount = static_cast<std::uint32_t>(terrain.LayerStack.EditLayers.size());
+        lhdr.BaseHeightStoredSize = static_cast<std::uint32_t>(baseHCompressedBytes.size());
+        lhdr.BaseHeightUncompressedSize = static_cast<std::uint32_t>(baseH.size() * sizeof(float));
+        lhdr.BaseHeightCompressed = baseHCompressed ? 1u : 0u;
+        lhdr.HasBaseSplats = hasBaseSplats ? 1u : 0u;
+        AppendPod(layrPayload, &lhdr, sizeof(lhdr));
+        if (!baseHCompressedBytes.empty()) {
+            AppendPod(layrPayload, baseHCompressedBytes.data(), baseHCompressedBytes.size());
+        }
+
+        if (hasBaseSplats) {
+            for (std::uint32_t ci = 0u; ci < totalChunks; ++ci) {
+                std::vector<std::uint8_t> sBuf;
+                bool sComp = false;
+                TryCompressChunk(assetIO, owner, terrain.LayerStack.BaseSplat0[ci].data(),
+                                 terrain.LayerStack.BaseSplat0[ci].size(), sBuf, sComp);
+                const std::uint32_t sz0 = static_cast<std::uint32_t>(sBuf.size());
+                const std::uint32_t uncomp0 = static_cast<std::uint32_t>(terrain.LayerStack.BaseSplat0[ci].size());
+                const std::uint8_t c0 = sComp ? 1u : 0u;
+                AppendPod(layrPayload, &sz0, sizeof(sz0));
+                AppendPod(layrPayload, &uncomp0, sizeof(uncomp0));
+                AppendPod(layrPayload, &c0, sizeof(c0));
+                if (!sBuf.empty()) AppendPod(layrPayload, sBuf.data(), sBuf.size());
+
+                TryCompressChunk(assetIO, owner, terrain.LayerStack.BaseSplat1[ci].data(),
+                                 terrain.LayerStack.BaseSplat1[ci].size(), sBuf, sComp);
+                const std::uint32_t sz1 = static_cast<std::uint32_t>(sBuf.size());
+                const std::uint32_t uncomp1 = static_cast<std::uint32_t>(terrain.LayerStack.BaseSplat1[ci].size());
+                const std::uint8_t c1 = sComp ? 1u : 0u;
+                AppendPod(layrPayload, &sz1, sizeof(sz1));
+                AppendPod(layrPayload, &uncomp1, sizeof(uncomp1));
+                AppendPod(layrPayload, &c1, sizeof(c1));
+                if (!sBuf.empty()) AppendPod(layrPayload, sBuf.data(), sBuf.size());
+            }
+        }
+
+        for (const auto& layer : terrain.LayerStack.EditLayers) {
+            AppendStr(layrPayload, layer.Name);
+            TerrLayrEntryHeaderPOD le{};
+            le.LayerId = layer.LayerId;
+            le.Kind = static_cast<std::uint8_t>(layer.Kind);
+            le.BlendMode = static_cast<std::uint8_t>(layer.BlendMode);
+            le.Opacity = layer.Opacity;
+            le.Flags = layer.Flags;
+            le.LinkedSplineUUID = layer.LinkedSplineUUID;
+            le.CarveEmbankmentWidth = layer.CarveEmbankmentWidth;
+            le.CarveRoadLayerIndex = layer.CarveRoadLayerIndex;
+            le.CarveHeightOffset = layer.CarveHeightOffset;
+            le.HeightTileCount = static_cast<std::uint32_t>(layer.HeightTiles.size());
+            le.SplatTileCount = static_cast<std::uint32_t>(layer.SplatTiles.size());
+            AppendPod(layrPayload, &le, sizeof(le));
+
+            std::vector<std::uint32_t> hKeys;
+            hKeys.reserve(layer.HeightTiles.size());
+            for (const auto& [cid, _] : layer.HeightTiles) hKeys.push_back(cid);
+            std::sort(hKeys.begin(), hKeys.end());
+            for (std::uint32_t cid : hKeys) {
+                const auto& tile = layer.HeightTiles.at(cid);
+                std::vector<std::uint8_t> vBuf, mBuf;
+                bool vComp = false, mComp = false;
+                TryCompressChunk(assetIO, owner, tile.Values.data(), tile.Values.size() * sizeof(float), vBuf, vComp);
+                TryCompressChunk(assetIO, owner, tile.Masks.data(), tile.Masks.size(), mBuf, mComp);
+                const std::uint32_t vCount = static_cast<std::uint32_t>(tile.Values.size());
+                const std::uint32_t mCount = static_cast<std::uint32_t>(tile.Masks.size());
+                const std::uint32_t vStored = static_cast<std::uint32_t>(vBuf.size());
+                const std::uint32_t mStored = static_cast<std::uint32_t>(mBuf.size());
+                const std::uint8_t vc = vComp ? 1u : 0u;
+                const std::uint8_t mc = mComp ? 1u : 0u;
+                AppendPod(layrPayload, &cid, sizeof(cid));
+                AppendPod(layrPayload, &vCount, sizeof(vCount));
+                AppendPod(layrPayload, &mCount, sizeof(mCount));
+                AppendPod(layrPayload, &vStored, sizeof(vStored));
+                AppendPod(layrPayload, &vc, sizeof(vc));
+                AppendPod(layrPayload, &mStored, sizeof(mStored));
+                AppendPod(layrPayload, &mc, sizeof(mc));
+                if (!vBuf.empty()) AppendPod(layrPayload, vBuf.data(), vBuf.size());
+                if (!mBuf.empty()) AppendPod(layrPayload, mBuf.data(), mBuf.size());
+            }
+
+            std::vector<std::uint32_t> sKeys;
+            sKeys.reserve(layer.SplatTiles.size());
+            for (const auto& [cid, _] : layer.SplatTiles) sKeys.push_back(cid);
+            std::sort(sKeys.begin(), sKeys.end());
+            for (std::uint32_t cid : sKeys) {
+                const auto& tile = layer.SplatTiles.at(cid);
+                std::vector<std::uint8_t> wBuf, mBuf;
+                bool wComp = false, mComp = false;
+                TryCompressChunk(assetIO, owner, tile.TargetWeights8.data(), tile.TargetWeights8.size(), wBuf, wComp);
+                TryCompressChunk(assetIO, owner, tile.Mask.data(), tile.Mask.size(), mBuf, mComp);
+                const std::uint32_t wLen = static_cast<std::uint32_t>(tile.TargetWeights8.size());
+                const std::uint32_t mLen = static_cast<std::uint32_t>(tile.Mask.size());
+                const std::uint32_t wStored = static_cast<std::uint32_t>(wBuf.size());
+                const std::uint32_t mStored = static_cast<std::uint32_t>(mBuf.size());
+                const std::uint8_t wc = wComp ? 1u : 0u;
+                const std::uint8_t mc = mComp ? 1u : 0u;
+                AppendPod(layrPayload, &cid, sizeof(cid));
+                AppendPod(layrPayload, &wLen, sizeof(wLen));
+                AppendPod(layrPayload, &mLen, sizeof(mLen));
+                AppendPod(layrPayload, &wStored, sizeof(wStored));
+                AppendPod(layrPayload, &wc, sizeof(wc));
+                AppendPod(layrPayload, &mStored, sizeof(mStored));
+                AppendPod(layrPayload, &mc, sizeof(mc));
+                if (!wBuf.empty()) AppendPod(layrPayload, wBuf.data(), wBuf.size());
+                if (!mBuf.empty()) AppendPod(layrPayload, mBuf.data(), mBuf.size());
+            }
+        }
+
+        SectionInput s{};
+        std::memcpy(s.FourCC, "LAYR", 4u);
+        s.SchemaVersion = 2u;
+        s.Flags = 0u;
+        s.Data = std::move(layrPayload);
+        sections.push_back(std::move(s));
+    }
 
     return BuildKTDCBytes(sections, outBytes);
 }
@@ -591,6 +773,145 @@ bool TerrainContainer::DeserializeFromBytes(const std::uint8_t* bytes,
                 return false;
             }
         }
+    }
+
+    // Optional LAYR section (KTDC TERR v2 non-destructive edit stack)
+    if (const auto* secLayr = FindEntry(entries, count, "LAYR"); secLayr && secLayr->Size64 >= sizeof(TerrLayrHeaderPOD)) {
+        const std::uint8_t* lCur = bytes + secLayr->Offset64;
+        const std::uint8_t* lEnd = lCur + secLayr->Size64;
+        TerrLayrHeaderPOD lhdr{};
+        if (!ReadPod(lCur, lEnd, &lhdr, sizeof(lhdr)) || lhdr.Magic != 0x4C415952u || lhdr.FormatVersion != 2u) {
+            return false;
+        }
+        if (lhdr.BaseHeightStoredSize > static_cast<std::size_t>(lEnd - lCur)) return false;
+        const std::size_t expectedBaseBytes = parsed.Heights.size() * sizeof(float);
+        if (lhdr.BaseHeightUncompressedSize != expectedBaseBytes) return false;
+        std::vector<std::uint8_t> baseHBytes;
+        if (!TryDecompressChunk(assetIO, owner, lCur, lhdr.BaseHeightStoredSize, expectedBaseBytes,
+                                lhdr.BaseHeightCompressed != 0u, baseHBytes) ||
+            baseHBytes.size() != expectedBaseBytes) {
+            return false;
+        }
+        lCur += lhdr.BaseHeightStoredSize;
+        parsed.LayerStack.BaseHeights.resize(parsed.Heights.size());
+        std::memcpy(parsed.LayerStack.BaseHeights.data(), baseHBytes.data(), expectedBaseBytes);
+        parsed.LayerStack.Initialized = true;
+        parsed.LayerStack.ActiveLayerId = lhdr.ActiveLayerId;
+        parsed.LayerStack.NextLayerId = std::max(1u, lhdr.NextLayerId);
+
+        if (lhdr.HasBaseSplats != 0u) {
+            parsed.LayerStack.BaseSplat0.resize(totalChunks);
+            parsed.LayerStack.BaseSplat1.resize(totalChunks);
+            for (std::uint32_t ci = 0u; ci < totalChunks; ++ci) {
+                std::uint32_t sz0 = 0u, uncomp0 = 0u;
+                std::uint8_t c0 = 0u;
+                if (!ReadPod(lCur, lEnd, &sz0, sizeof(sz0)) ||
+                    !ReadPod(lCur, lEnd, &uncomp0, sizeof(uncomp0)) ||
+                    !ReadPod(lCur, lEnd, &c0, sizeof(c0)) ||
+                    sz0 > static_cast<std::size_t>(lEnd - lCur)) {
+                    return false;
+                }
+                if (!TryDecompressChunk(assetIO, owner, lCur, sz0, uncomp0, c0 != 0u, parsed.LayerStack.BaseSplat0[ci])) {
+                    return false;
+                }
+                lCur += sz0;
+
+                std::uint32_t sz1 = 0u, uncomp1 = 0u;
+                std::uint8_t c1 = 0u;
+                if (!ReadPod(lCur, lEnd, &sz1, sizeof(sz1)) ||
+                    !ReadPod(lCur, lEnd, &uncomp1, sizeof(uncomp1)) ||
+                    !ReadPod(lCur, lEnd, &c1, sizeof(c1)) ||
+                    sz1 > static_cast<std::size_t>(lEnd - lCur)) {
+                    return false;
+                }
+                if (!TryDecompressChunk(assetIO, owner, lCur, sz1, uncomp1, c1 != 0u, parsed.LayerStack.BaseSplat1[ci])) {
+                    return false;
+                }
+                lCur += sz1;
+            }
+        }
+
+        parsed.LayerStack.EditLayers.resize(lhdr.EditLayerCount);
+        for (std::uint32_t li = 0u; li < lhdr.EditLayerCount; ++li) {
+            auto& layer = parsed.LayerStack.EditLayers[li];
+            TerrLayrEntryHeaderPOD le{};
+            if (!ReadStr(lCur, lEnd, layer.Name) || !ReadPod(lCur, lEnd, &le, sizeof(le))) {
+                return false;
+            }
+            layer.LayerId = le.LayerId;
+            layer.Kind = static_cast<TerrainEditLayerKind>(le.Kind);
+            layer.BlendMode = static_cast<TerrainLayerBlendMode>(le.BlendMode);
+            layer.Opacity = le.Opacity;
+            layer.Flags = le.Flags;
+            layer.LinkedSplineUUID = le.LinkedSplineUUID;
+            layer.CarveEmbankmentWidth = le.CarveEmbankmentWidth;
+            layer.CarveRoadLayerIndex = le.CarveRoadLayerIndex;
+            layer.CarveHeightOffset = le.CarveHeightOffset;
+
+            for (std::uint32_t ti = 0u; ti < le.HeightTileCount; ++ti) {
+                std::uint32_t cid = 0u, vCount = 0u, mCount = 0u, vStored = 0u, mStored = 0u;
+                std::uint8_t vc = 0u, mc = 0u;
+                if (!ReadPod(lCur, lEnd, &cid, sizeof(cid)) ||
+                    !ReadPod(lCur, lEnd, &vCount, sizeof(vCount)) ||
+                    !ReadPod(lCur, lEnd, &mCount, sizeof(mCount)) ||
+                    !ReadPod(lCur, lEnd, &vStored, sizeof(vStored)) ||
+                    !ReadPod(lCur, lEnd, &vc, sizeof(vc)) ||
+                    !ReadPod(lCur, lEnd, &mStored, sizeof(mStored)) ||
+                    !ReadPod(lCur, lEnd, &mc, sizeof(mc)) ||
+                    static_cast<std::size_t>(vStored) + mStored > static_cast<std::size_t>(lEnd - lCur)) {
+                    return false;
+                }
+                std::vector<std::uint8_t> vRaw, mRaw;
+                if (!TryDecompressChunk(assetIO, owner, lCur, vStored, static_cast<std::size_t>(vCount) * sizeof(float),
+                                        vc != 0u, vRaw)) {
+                    return false;
+                }
+                lCur += vStored;
+                if (!TryDecompressChunk(assetIO, owner, lCur, mStored, mCount, mc != 0u, mRaw)) {
+                    return false;
+                }
+                lCur += mStored;
+                TerrainChunkHeightTile tile{};
+                tile.ChunkIndex = cid;
+                tile.Values.resize(vCount);
+                if (!vRaw.empty()) std::memcpy(tile.Values.data(), vRaw.data(), vRaw.size());
+                tile.Masks = std::move(mRaw);
+                layer.HeightTiles[cid] = std::move(tile);
+            }
+
+            for (std::uint32_t ti = 0u; ti < le.SplatTileCount; ++ti) {
+                std::uint32_t cid = 0u, wLen = 0u, mLen = 0u, wStored = 0u, mStored = 0u;
+                std::uint8_t wc = 0u, mc = 0u;
+                if (!ReadPod(lCur, lEnd, &cid, sizeof(cid)) ||
+                    !ReadPod(lCur, lEnd, &wLen, sizeof(wLen)) ||
+                    !ReadPod(lCur, lEnd, &mLen, sizeof(mLen)) ||
+                    !ReadPod(lCur, lEnd, &wStored, sizeof(wStored)) ||
+                    !ReadPod(lCur, lEnd, &wc, sizeof(wc)) ||
+                    !ReadPod(lCur, lEnd, &mStored, sizeof(mStored)) ||
+                    !ReadPod(lCur, lEnd, &mc, sizeof(mc)) ||
+                    static_cast<std::size_t>(wStored) + mStored > static_cast<std::size_t>(lEnd - lCur)) {
+                    return false;
+                }
+                std::vector<std::uint8_t> wRaw, mRaw;
+                if (!TryDecompressChunk(assetIO, owner, lCur, wStored, wLen, wc != 0u, wRaw)) {
+                    return false;
+                }
+                lCur += wStored;
+                if (!TryDecompressChunk(assetIO, owner, lCur, mStored, mLen, mc != 0u, mRaw)) {
+                    return false;
+                }
+                lCur += mStored;
+                TerrainChunkSplatTile tile{};
+                tile.ChunkIndex = cid;
+                tile.TargetWeights8 = std::move(wRaw);
+                tile.Mask = std::move(mRaw);
+                layer.SplatTiles[cid] = std::move(tile);
+            }
+        }
+        parsed.LayerStack.RecompositeAll(parsed);
+    } else {
+        // M33 KTDC v1 backward compatibility: capture pristine base heights cleanly
+        parsed.LayerStack.EnsureBaseCaptured(parsed);
     }
 
     // Preserve transient runtime metadata on target container caller
