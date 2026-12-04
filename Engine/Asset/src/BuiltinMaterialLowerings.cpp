@@ -440,6 +440,55 @@ namespace {
         };
         return true;
     }
+
+    bool FoliageWindBend(const MaterialHLSLNodeContext& context,
+                         MaterialHLSLNodeEmission& output,
+                         MaterialGraphDiagnostic&) {
+        const std::string& p = context.Temporary;
+        const std::string& inBaseCol = context.Inputs.at("baseColor");
+        const std::string& inGroundTint = context.Inputs.at("groundColorTint");
+        const std::string& inRootBlend = context.Inputs.at("rootTintBlend");
+        const std::string& inWeights = context.Inputs.at("vertexWeights");
+        const std::string& inWindStr = context.Inputs.at("windStrength");
+        const std::string& inWindFreq = context.Inputs.at("windFrequency");
+        const std::string& inGrassMode = context.Inputs.at("grassMode");
+        const std::string& inBendDir = context.Inputs.at("grassBendDir");
+        const std::string& inSubTint = context.Inputs.at("subsurfaceTint");
+        const std::string& inBacklight = context.Inputs.at("backlightStrength");
+        std::ostringstream ss;
+        ss << "    float3 " << p << "_windVec = KiteSampleEngineWind(g_KiteGraphWorldPos, g_KiteGraphTime);\n"
+           << "    float  " << p << "_windSpd = length(" << p << "_windVec);\n"
+           << "    float3 " << p << "_windDir = (" << p << "_windSpd > 1e-5) ? (" << p << "_windVec / " << p << "_windSpd) : float3(1.0, 0.0, 0.0);\n"
+           << "    float3 " << p << "_perpDir = float3(-" << p << "_windDir.z, 0.0, " << p << "_windDir.x);\n"
+           << "    float3 " << p << "_w = saturate(" << inWeights << ");\n"
+           << "    float  " << p << "_freq = max(0.1, " << inWindFreq << ");\n"
+           << "    float  " << p << "_str = max(0.0, " << inWindStr << ");\n"
+           << "    float  " << p << "_phase = dot(g_KiteGraphWorldPos, float3(0.37, 0.19, 0.53));\n"
+           << "    float  " << p << "_trunkOsc = sin(g_KiteGraphTime * " << p << "_freq * 0.65 + " << p << "_phase * 0.25);\n"
+           << "    float  " << p << "_branchOsc = sin(g_KiteGraphTime * " << p << "_freq * 1.45 + " << p << "_phase * 0.70 + g_KiteGraphWorldPos.y * 0.35);\n"
+           << "    float  " << p << "_leafOscA = sin(g_KiteGraphTime * " << p << "_freq * 3.80 + " << p << "_phase * 2.10);\n"
+           << "    float  " << p << "_leafOscB = cos(g_KiteGraphTime * " << p << "_freq * 4.70 + " << p << "_phase * 1.70);\n"
+           << "    float3 " << p << "_treeWPO = " << p << "_windDir * (" << p << "_trunkOsc * " << p << "_w.x * (0.18 * " << p << "_windSpd + 0.05) * " << p << "_str)\n"
+           << "        + " << p << "_windDir * (" << p << "_branchOsc * " << p << "_w.y * (0.12 * " << p << "_windSpd + 0.03) * " << p << "_str)\n"
+           << "        + (" << p << "_perpDir * " << p << "_leafOscA + float3(0.0, " << p << "_leafOscB * 0.25, 0.0)) * (" << p << "_w.z * (0.06 * " << p << "_windSpd + 0.02) * " << p << "_str);\n"
+           << "    float  " << p << "_grassOsc = sin(g_KiteGraphTime * " << p << "_freq * 2.20 + dot(g_KiteGraphWorldPos.xz, float2(0.85, 0.63)));\n"
+           << "    float3 " << p << "_bendVec = (" << inBendDir << ") * " << p << "_w.z;\n"
+           << "    float  " << p << "_bendAmt = saturate(length(" << inBendDir << "));\n"
+           << "    float3 " << p << "_grassWPO = " << p << "_windDir * (" << p << "_grassOsc * " << p << "_w.z * (0.20 * " << p << "_windSpd + 0.04) * " << p << "_str)\n"
+           << "        + float3(" << p << "_bendVec.x, -0.25 * saturate(length(" << p << "_bendVec)), " << p << "_bendVec.z);\n"
+           << "    float3 " << p << "_outWPO = lerp(" << p << "_treeWPO, " << p << "_grassWPO, saturate(" << inGrassMode << "));\n"
+           << "    float  " << p << "_rootMix = saturate((1.0 - " << p << "_w.z) * saturate(" << inRootBlend << "));\n"
+           << "    float3 " << p << "_outAlb = lerp(" << inBaseCol << ", " << inGroundTint << ", " << p << "_rootMix);\n"
+           << "    float3 " << p << "_outSub = " << inSubTint << " * " << p << "_outAlb * saturate(" << inBacklight << ");\n";
+        output.Statements = ss.str();
+        output.Outputs = {
+            {"worldPositionOffset", p + "_outWPO"},
+            {"baseColor", p + "_outAlb"},
+            {"subsurfaceColor", p + "_outSub"},
+            {"bendMask", p + "_bendAmt"}
+        };
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -488,6 +537,7 @@ namespace {
                 {"SplatWeightArray1", "Linear", "LinearClamp", "White", true}
             }});
             add({"WaterRibbonSurface", 1, 1, WaterRibbonSurface, {}, {}, {}});
+            add({"FoliageWindBend", 1, 1, FoliageWindBend, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();
