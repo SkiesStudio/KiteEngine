@@ -487,6 +487,7 @@ if(KITE_BUILD_EDITOR)
     add_library(KiteTestSplineRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplinePluginRuntime.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
     )
     target_include_directories(KiteTestSplineRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"

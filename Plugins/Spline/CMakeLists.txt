@@ -2,6 +2,7 @@ if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(SplineRuntime runtime
         Runtime/src/SplinePluginRuntime.cpp
         Runtime/src/SplineCurve.cpp
+        Runtime/src/SplineExtruder.cpp
     )
     if(TARGET SplineRuntime)
         target_include_directories(SplineRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")
