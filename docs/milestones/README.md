@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29D`, `M30`–`M38`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M39`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M38`)
+## Active Milestones (`M24`–`M39`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -18,9 +18,10 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M26 Production Nanite Virtual Geometry | 55 | [Plan](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
 | M28 Advanced Scene Rendering (Probes, Decals & Route Unification) | 57 | [Plan](MILESTONE_28_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_28_SCENE_RENDERING/ARCHITECTURE.md) |
 | M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite | 58 | [Plan](MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) | [Architecture](MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) |
-| M29B Render Architecture Hardening, Concurrency & Transient VRAM *(Post-M29 / Pre-M30, Parallel to M29C & M29D)* | 58B | [Plan](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) | [Architecture](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md) |
-| M29C Animation Performance, Compression & Modularity *(Post-M29, Parallel to M29B & M29D)* | 58C | [Plan](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md) | [Architecture](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/ARCHITECTURE.md) |
-| M29D Physics Performance, Concurrency & Open-World Scale Hardening *(Post-M27/M32, Parallel to M29B & M29C)* | 58D | [Plan](MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md) | [Architecture](MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/ARCHITECTURE.md) |
+| M29B Render Architecture Hardening, Concurrency & Transient VRAM *(Post-M29 / Pre-M30, Parallel to M29C–M29E)* | 58B | [Plan](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) | [Architecture](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md) |
+| M29C Animation Performance, Compression & Modularity *(Post-M29, Parallel to M29B, M29D–M29E)* | 58C | [Plan](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md) | [Architecture](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/ARCHITECTURE.md) |
+| M29D Physics Performance, Concurrency & Open-World Scale Hardening *(Post-M27/M32, Parallel to M29B, M29C, M29E)* | 58D | [Plan](MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md) | [Architecture](MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/ARCHITECTURE.md) |
+| M29E VFX Performance, Concurrency & GPU Compute Hardening *(Post-M20/M32, Parallel to M29B–M29D)* | 58E | [Plan](MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/PLAN.md) | [Architecture](MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/ARCHITECTURE.md) |
 | M30 Performance Profiling, Parity & Master Rollout | 59 | [Plan](MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M31 Navigation System & `Plugins/AI` Foundation *(Post-M30 Rollout)* | 60 | [Plan](MILESTONE_31_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
 | M32 Unified Deterministic Wind & `Plugins/Weather` Foundation *(Post-M30 Rollout)* | 61 | [Plan](MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) | [Architecture](MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) |
@@ -30,6 +31,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M36 Material System 2.0 (`MaterialInstance`, `MaterialFunction`, 70+ Nodes, `Cutout` VisBuffer & Mip Texture Streaming) *(Post-M26/M28/M33 Wave 0)* | 65 | [Plan](MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md) |
 | M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
 | M38 Character Animation & Deformation 2.0 *(Era 6 — Post-M29/M29C/M30/M32)* | 67 | [Plan](MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) |
+| M39 Visual FX 2.0 (Full GPU Parity, Depth Collision, Half-Res, Particle Lights & Beams) *(Era 6 — Post-M29B/M29E/M30/M32)* | 68 | [Plan](MILESTONE_39_VFX_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_39_VFX_SYSTEM_2_0/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 

@@ -1,0 +1,101 @@
+# Milestone 39 — Visual FX 2.0: Full GPU Parity, Depth Collision, Half-Res & AAA Effects Architecture
+
+- **Status:** Proposed (`Phase 68.0`–`68.3` — `4` Release Waves / `8` Batches `M39-A0`..`M39-D2` / `16` Atomic Checkpoints `M39-A0.1`..`M39-D2.2`, covering `12` Canonical Requirements `C39-01`..`C39-12`).
+- **Baseline:** Post-M20 (pure-CPU `Kite::VFX`, `VFXGpuUberCS`, `VFXProgramIR`, `space7` vertex-pulling), [M28](../MILESTONE_28_SCENE_RENDERING/ARCHITECTURE.md) (`DecalBufferPass`), [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md) (`AsyncComputeQueue` & Unified RDG Physical Transient Aliasing), [M29E](../MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/ARCHITECTURE.md) (stage-batched GPU sim, live `ExposedParam` CBV, `128K` GPU Radix Sort, `space3` clustered VFX), [M30](../MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) (Rollout baselines), [M32](../MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) (`WindField` parity), and optional [M38](../MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) (`space6` deformed skeletal mesh emission).
+- **Scheduling & Handoffs:** Executes in **Era 6** alongside [`M36 Material System 2.0`](../MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md), [`M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0`](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md), and [`M38 Character Animation & Deformation 2.0`](../MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md). Officially adopts M30's deferred GPU VFX parity candidates (`CurlNoise`, `DepthCollision`, `ForceFields`) and scales KiteEngine VFX to full AAA fidelity atop M29E's hardened compute/clustered architecture under strict `<= 64`-DWORD Root Signatures and zero `Engine/VFX` RHI/Physics coupling.
+- **Execution Plan:** [`PLAN.md`](PLAN.md).
+
+---
+
+## 1. Clean-Slate Architecture & 6 Resolved AAA VFX Feature Gaps
+
+Building atop M29E's parallel CPU/Radix-Sort/Clustered foundation, **Milestone 39** closes all 6 AAA simulation-parity, fillrate, and visual output gaps while obeying [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json):
+
+1. **Full GPU Simulation Parity — 1D Curve/Gradient LUTs, `CurlNoise`, `ForceFields`, `RateOverDistance` & `Prewarm` (`C39-01`–`C39-03`):**
+   - [`VFXRoutePolicy.cpp`](../../../Engine/VFX/src/VFXRoutePolicy.cpp#L12-L70) currently forces complex emitters onto CPU whenever they use `CurlNoise`, `ForceFields`, `RateOverDistance`, `PrewarmTime`, or non-linear curves/gradients (`VFXGpuUberCS.hlsl` only supports linear `lerp(Start, End)`), while [`VFXGraphNodeKind::SampleCurve`](../../../Engine/VFX/include/Kite/VFXGraph.hpp#L63) and `SampleGradient` fall into `default: "false"` in [`VFXHlslGenerator.cpp`](../../../Engine/VFX/src/VFXHlslGenerator.cpp#L179-L182).
+   - *Resolution:* Bake 1D sampled Curves & Color Gradients into a packed **`RGBA16F` Curve/Gradient LUT Atlas** uploaded cleanly for GPU simulation & shading, implement full lowering of `SampleCurve`/`SampleGradient` in `VFXProgramIR` + `VFXHlslGenerator`, port M20 [`CurlNoise`](../../../Engine/VFX/include/Kite/CurlNoise.hpp) & bounded GPU `ForceFields` (`<= 32` Attractors/Vortexes/DragZones matching [`ParticleForceField.hpp`](../../../Engine/VFX/include/Kite/ParticleForceField.hpp)) into [`VFXGpuUberCS.hlsl`](../../../Engine/Resources/Shaders/VFXGpuUberCS.hlsl), add GPU `RateOverDistance` sub-step interpolation and bounded tick GPU `Prewarm`, and flip `SupportsGpuCurlNoise = true`.
+
+2. **GPU Depth-Buffer & Analytic Collision + GPU-to-GPU Sub-Emitters & GPU Ribbons (`C39-04`–`C39-06`):**
+   - [`ParticleCollision.hpp`](../../../Engine/VFX/include/Kite/ParticleCollision.hpp) executes only CPU analytic planes/boxes/spheres or budgeted Jolt raycasts, while Sub-Emitters (`SupportsGpuSubEmitterSource = false`) and Ribbons (`SupportsGpuRibbon = false`) require CPU execution or round-trip stalls.
+   - *Resolution:* Add **GPU Scene Depth-Buffer Collision** (sampling prior-frame Scene Depth + reconstructed/G-Buffer normals with configurable thickness, bounce, friction, and kill-on-hit for `100K+` rain/sparks/debris particles) plus **GPU Analytic Collision Primitives** (`SupportsGpuAnalyticCollision = true`); implement a bounded **GPU Event Ring Buffer** enabling zero-readback **GPU-to-GPU Sub-Emitters** (`Birth`/`Death`/`Collision`, `SupportsGpuSubEmitterSource = true`); and implement **GPU Compute Ribbon Topology Generation** building `VFXRibbonNode` strips directly in VRAM (`SupportsGpuRibbon = true`).
+
+3. **Half-Res / Quarter-Res Offscreen Particle Pass & Bilateral Upsample (`C39-07`):**
+   - Full-resolution smoke, volumetric dust, and explosions create extreme pixel overdraw even with clustered lighting.
+   - *Resolution:* Add opt-in per-emitter/effect `VFXOffscreenResolution::{Full, Half, Quarter}` rendering heavy low-frequency transparent emitters into M29B Unified RDG transient aliased `RGBA16F` targets with nearest/min-max downsampled depth and depth-aware bilateral upsampling (**`4×–16×` pixel fillrate savings**) composited cleanly before final Full-Res transparents.
+
+4. **Dynamic Particle Lights (`C39-08`):**
+   - High-impact sparks, muzzle flashes, magic bolts, and explosions currently cannot dynamically illuminate surrounding opaque geometry without spawning heavy Scene Entity `PointLightComponent`s.
+   - *Resolution:* Add `VFXParticleLightConfig` allowing a bounded subset of particles (per emitter cap `<= 16` lights, lifetime intensity & radius curves) to emit transient point lights directly into M23/M29B `ClusterLightCull` before scene lighting (`<= 64` total frame budget).
+
+5. **Motion-Vector Flipbooks & Cooked 3D Vector Fields (`.fga` / `VFLD`, `C39-09`):**
+   - Slow-motion smoke/fire sprite sheets step visibly between frames under linear blending, and authored fluid-sim swirl fields lack 3D volumetric lookup.
+   - *Resolution:* Support **Optical-Flow / Motion-Vector Flipbook Blending** in [`VFXParticleUber.hlsl`](../../../Engine/Resources/Shaders/VFXParticleUber.hlsl) and VFX MaterialGraph nodes (`Texture2D` `RG` flowmap distortion between frame `f0`/`f1`); add cooked `KTDC` `VFLD` 3D Vector Field volumes (`.fga` ingestion in `Engine/Cooker` + trilinear `Texture3D` advection in CPU `ParticleSystem` & `VFXGpuUberCS`).
+
+6. **GPU Mesh/Skeletal Surface Sampling, Beam & Decal Outputs, Studio Tooling & `AssetLinter` `V001`–`V004` (`C39-10`–`C39-12`):**
+   - `MeshSurface` emitters only sample static meshes on CPU, and `VFXOutputKind` ([`VFXSchemaTypes.hpp`](../../../Engine/VFX/include/Kite/VFXSchemaTypes.hpp#L51-L55)) supports `Billboard`, `Ribbon`, and `Mesh` only.
+   - *Resolution:* Cook **Alias-Method / CDF Triangle Area Tables** into GPU SRVs for `O(1)` GPU `MeshSurface` emission (`SupportsGpuMeshSurfaceShape = true`) and optionally bind `space6` skinned buffers for live character surface emission; add **`VFXOutputKind::Beam`** (procedural segmented arcs/lightning/lasers with noise displacement) and **`VFXOutputKind::Decal`** (spawning transient/deferred blast/scorch decals into M28 [`DecalBufferPass`](../../../Engine/SceneRendering/src/Passes/DecalBufferPass.cpp)); upgrade [`VFXEditorPanel.hpp`](../../../Engine/UI/include/Kite/VFXEditorPanel.hpp) / [`VFXStudioPanel.hpp`](../../../Engine/UI/include/Kite/VFXStudioPanel.hpp); and add Cooker [`AssetLinter`](../../../Engine/Cooker/include/Kite/AssetLinter.hpp) rules **`V001`–`V004`**.
+
+---
+
+## 2. Layered Module Ownership (`scripts/architecture_rules.json`)
+
+All Milestone 39 additions strictly obey [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) (`0` allowances):
+
+| Layer | Module(s) | Owns in M39 | Must Exclude |
+|---|---|---|---|
+| **Level 0** | `Core`, `Asset` (`OBJECT`) | `SectionedBinaryContainer` `VFLD` (Vector Field) & `VCRV` (Curve LUT) sections; `MemoryTelemetryRegistry` `VFXVectorFields` & `VFXCurveLUTs` domains. | `RHI`, `Renderer`, `VFX`, `Scene` |
+| **Level 2** | `VFX`, `Renderer` (`OBJECT`) | **Pure-CPU `Engine/VFX`:** Curve/Gradient LUT baker, `SampleCurve`/`SampleGradient` IR lowering, `ParticleVectorField` CPU evaluator, `VFXBeamConfig`/`DecalConfig`/`ParticleLightConfig`, updated `VFXRoutePolicy` capability flags (**zero RHI/Scene/Jolt links**). **`Renderer`:** `VFXOffscreenResolution`, GPU Curve/Force/Event/Triangle-CDF packet descriptors. | `RHI`, `Scene`, `SceneRendering`, `Jolt/` |
+| **Level 3** | `Scene` (`OBJECT`) | Dynamic Particle Light gathering into scene light frame, Skeletal/Mesh surface emitter transforms & M28 transient Decal emission bridge in [`SceneVFXSystem`](../../../Engine/Scene/include/Kite/SceneVFXSystem.hpp). | `SceneRendering`, GPU/RHI headers |
+| **Level 4** | `SceneRendering` (`Engine/SceneRendering`) | [`VFXGpuUberCS.hlsl`](../../../Engine/Resources/Shaders/VFXGpuUberCS.hlsl) GPU Curve LUT / CurlNoise / ForceFields / Depth-Buffer Collision / Event Ring Sub-Emitters / GPU Ribbon & Beam Compute / Triangle CDF + `space6` skeletal sampling; Unified RDG Half/Quarter-Res Offscreen Pass + Bilateral Upsample; Optical-Flow Flipbooks in `VFXParticleUber.hlsl`. | `<imgui.h>`, `Editor` |
+| **Level 5** | `Cooker`, `UI`, `Editor`, `Runtime`, `Tests` | `.fga` -> `KTDC VFLD` cooker, Mesh CDF & Curve LUT pre-baking, `AssetLinter` rules **`V001`–`V004`**, [`VFXEditorPanel`](../../../Engine/UI/include/Kite/VFXEditorPanel.hpp) Curve/LUT/VectorField/HalfRes/Beam/Decal/DepthCollision inspector & gizmos, Strict VFS `verify_runtime_export.py` `5/5`, and `KiteM39*` suites. | Direct bypass of `AssetSerializer` / Cooker VFS |
+
+---
+
+## 3. Data-Flow Pipeline
+
+```mermaid
+flowchart LR
+    subgraph AuthorCook ["M21/M39 Cooking & Graph IR (CPU)"]
+        Curves["Curves, Gradients & .fga Vector Fields"] -->|"Bake"| LUTs["RGBA16F Curve/Gradient Atlas + 3D Texture3D VFLD"]
+        Graph["VFXGraph SampleCurve / CurlNoise / ForceFields"] -->|"M29E Exposed CBV"| HLSL["Generated VFXGpuCustomGraphCS"]
+    end
+
+    subgraph GPUSim2 ["Full-Parity GPU Simulation (AsyncComputeQueue)"]
+        LUTs --> Sim["VFXGpuUberCS: CurlNoise, ForceFields, VFLD, Depth-Buffer Collision"]
+        MeshCDF["Triangle CDF + space6 Skinned Surface"] --> Sim
+        Sim -->|"GPU Event Ring"| Sub["GPU-to-GPU Sub-Emitters & GPU Ribbons / Beams"]
+    end
+
+    subgraph Shading2 ["Adaptive Shading & Scene Integration"]
+        Sub -->|"Dynamic Particle Lights"| Cluster["space3 Clustered Light Cull"]
+        Sub -->|"Heavy Smoke/Fire"| HalfRes["Half/Quarter-Res Transient RDG + Bilateral Upsample"]
+        Sub -->|"Full-Res / FlowMap Flipbook"| Trans["Full-Res VFXTranslucentPass"]
+        Sub -->|"VFXOutputKind::Decal"| Decal["M28 DecalBufferPass"]
+    end
+```
+
+---
+
+## 4. Detailed Subsystem Contracts (`4.1`–`4.4`) & Explicit Non-Goals
+
+### 4.1 Curve/Gradient LUT, `SampleCurve`/`SampleGradient` & GPU Parity (`M39-A0`..`A1`)
+- **Curve/Gradient LUT Atlas (`M39-A0.1`):** Pack scalar curves and `LinearColorGradient` ramps into immutable `RGBA16F` horizontal strip atlases (`128` samples/row); `VFXHlslGenerator` lowers `VFXGraphNodeKind::SampleCurve` & `VFXGraphNodeKind::SampleGradient` into indexed bilinear `Texture2D.SampleLevel` lookups without falling back to `"false"`.
+- **Full GPU Simulation Parity (`M39-A1.1`):** Align GPU `VFXSampleCurlNoise3D` and `KiteEvalForceField()` equations directly against pure-CPU [`CurlNoise.hpp`](../../../Engine/VFX/include/Kite/CurlNoise.hpp) & [`ParticleForceField.hpp`](../../../Engine/VFX/include/Kite/ParticleForceField.hpp), support `RateOverDistance` continuous spawn interpolation from previous/current `u_LocalToWorld`, and implement bounded `<= 600`-step GPU prewarm dispatches on pool initialization (`ComputeDeformed/Prewarm` budget capped).
+
+### 4.2 GPU Depth Collision, Event Ring Sub-Emitters & GPU Ribbons (`M39-B1`..`B2`)
+- **Depth-Buffer Collision:** Read prior-frame full-res/Hi-Z Scene Depth (`t3, space2`) + View-to-World depth/normal estimation inside `UpdateAndCompactCS`; when particle penetrates `(sceneZ - posZ) ∈ [0, thickness]`, reflect velocity by `(normal, restitution, friction)`, trigger GPU Event Ring collision records, and honor `KillOnCollision`. Zero CPU/Jolt cost at `100K+` colliding sparks/raindrops.
+- **GPU Event Ring Buffer:** Allocate bounded per-effect `VFXGpuEventRecord` ring UAVs populated atomically during `UpdateAndCompactCS`/`SpawnCS` (`Death`, `Collision`, `Birth`) and consumed directly by child GPU emitter `ReserveSpawnCS`/`SpawnCS` in the same simulation frame with `0` CPU readback.
+- **GPU Ribbon Strip Builder:** Compute per-trail ring history and camera/axial quad strip indices in VRAM feeding M20 `g_VFXRibbonNodes` (`space7`), lifting `SupportsGpuRibbon` restriction.
+
+### 4.3 Half-Res Offscreen Particle Compositing, Particle Lights & Vector Fields (`M39-C1`..`C2`)
+- **Half/Quarter-Res RDG Path:** Render emitters flagged `Half`/`Quarter` against a downsampled min/max `R32_FLOAT` depth buffer using pre-multiplied `RGBA16F` transient aliased RDG targets; composite over scene color using bilateral edge-aware depth weights to eliminate silhouettes bleeding around foreground meshes.
+- **Dynamic Particle Lights:** Bounded `u32 MaxLightsPerEmitter <= 16` list pushes particle-driven point lights (position, radius, attenuated color) cleanly into scene light collection ahead of `ClusterLightCullPass`.
+- **Optical-Flow Flipbooks & `KTDC` `VFLD`:** Decode motion-vector flowmap frames blending UV offsets scaled by `SubFrameBlend` (`FlowStrength`), and cook Unreal/EmberGen `.fga` ASCII grids into `KTDC VFLD` `RGBA16F` `Texture3D` payloads sampled identically on CPU & GPU.
+
+### 4.4 Cooker Validation (`V001`–`V004`) & Explicit Non-Goals (`M39-D1`..`D2`)
+- **Cooker `AssetLinter` `V001`–`V004`:**
+  - `V001`: GPU emitter pool capacity × emitter count exceeding project VRAM budget cap or missing required fallback bounds.
+  - `V002`: `SampleCurve`/`SampleGradient` or `ExposedParam` referencing missing/type-mismatched blackboard ID.
+  - `V003`: `.fga` Vector Field dimensions/stride invalid, empty `MeshSurface` reference, or `HalfRes` active without premultiplied/soft alpha safety.
+  - `V004`: GPU Sub-Emitter cycle / missing target emitter ID or `ParticleLight` cap exceeding frame light budget.
+- **Explicit Non-Goals:** Real-time 3D Eulerian Grid Fluid / FLIP Smoke Solvers, full cloth/hair strand grooming physics, and hardware Ray-Traced Refraction through transparent particles remain out of scope for Milestone 39 (`Engine/VFX` remains strictly free of `RHI` and `Jolt/` dependencies).
