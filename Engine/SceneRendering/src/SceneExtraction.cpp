@@ -1933,6 +1933,10 @@ namespace Kite {
                 if (stack.Config.Modules.Size) simFlags |= 1u;
                 if (stack.Config.Modules.Color || stack.Config.Modules.Alpha) simFlags |= 2u;
                 if (step.ResetPool) simFlags |= 4u;
+                if (stack.Config.FollowSceneWind && stack.Config.Modules.Forces) simFlags |= 16u;
+                const uint32_t packedWindInf = static_cast<uint32_t>(
+                    std::clamp(stack.Config.WindInfluence, 0.0f, 16.0f) * 4095.0f + 0.5f);
+                simFlags |= (packedWindInf & 0xFFFFu) << 16u;
                 params.FlagsAndBridge = glm::uvec4(
                     (stack.Config.SimulationSpace == ParticleSimulationSpace::Local) ? 1u : 0u,
                     static_cast<uint32_t>(stack.Config.Shape.Type),

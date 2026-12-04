@@ -107,6 +107,7 @@ namespace Kite::Passes {
 
         struct FrameSlot {
             RHI::RHIBuffer ParamsCBVBuffer;
+            RHI::RHIBuffer WindCB;
             RHI::RHIBuffer BridgeSpawnBuffer;
             RHI::RHIBuffer AsyncCountersReadbackBuffer;
             RHI::RHIDescriptorPool DescriptorPool;

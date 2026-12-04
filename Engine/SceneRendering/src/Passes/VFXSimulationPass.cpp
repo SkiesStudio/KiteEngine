@@ -50,6 +50,7 @@ namespace Kite::Passes {
         for (auto& slot : m_Slots) {
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
+            slot.WindCB.Shutdown();
             slot.BridgeSpawnBuffer.Shutdown();
             slot.AsyncCountersReadbackBuffer.Shutdown();
             slot.BridgeSet = nullptr;
@@ -100,10 +101,13 @@ namespace Kite::Passes {
             return false;
         }
 
-        nri::RootDescriptorDesc rootCBV{};
-        rootCBV.registerIndex = 0u;
-        rootCBV.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        rootCBV.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        nri::RootDescriptorDesc rootCBVs[2]{};
+        rootCBVs[0].registerIndex = 0u;
+        rootCBVs[0].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        rootCBVs[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        rootCBVs[1].registerIndex = 12u;
+        rootCBVs[1].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        rootCBVs[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
 
         nri::DescriptorRangeDesc uavRange{};
         uavRange.baseRegisterIndex = 0u;
@@ -127,8 +131,8 @@ namespace Kite::Passes {
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0u;
-        layoutDesc.rootDescriptors = &rootCBV;
-        layoutDesc.rootDescriptorNum = 1u;
+        layoutDesc.rootDescriptors = rootCBVs;
+        layoutDesc.rootDescriptorNum = 2u;
         layoutDesc.descriptorSets = sets;
         layoutDesc.descriptorSetNum = 2u;
         layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
@@ -170,6 +174,18 @@ namespace Kite::Passes {
                 !EnsureSlotBridgeCapacity(slot, 64u) ||
                 !EnsureSlotAsyncReadbackCapacity(slot, 16u)) {
                 return false;
+            }
+            if (!slot.WindCB.Init(RHIBufferDesc::Constant(
+                    (sizeof(RenderWindEnvironment) + 255u) & ~255u,
+                    RHIMemoryLocation::HostUpload,
+                    "VFXSim_WindCB_" + std::to_string(i)))) {
+                return false;
+            }
+            {
+                std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+                if (!slot.WindCB.UpdateData(paddedWind.data(), paddedWind.size())) {
+                    return false;
+                }
             }
             RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = kMaxInitialSlotUavSets + 8u;
@@ -494,6 +510,13 @@ namespace Kite::Passes {
         if (!slot.ParamsCBVBuffer.UpdateData(cbBytes.data(), cbBytes.size())) {
             return false;
         }
+        {
+            std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
+            std::memcpy(paddedWind.data(), &world.Wind, sizeof(RenderWindEnvironment));
+            if (!slot.WindCB.IsValid() || !slot.WindCB.UpdateData(paddedWind.data(), paddedWind.size())) {
+                return false;
+            }
+        }
 
         // Reclaim pools untouched for > 240 frames cleanly
         for (auto it = m_Pools.begin(); it != m_Pools.end();) {
@@ -572,6 +595,7 @@ namespace Kite::Passes {
         graph.AddPass(GetName(), {});
         const auto& slot = m_Slots[m_ActiveSlot];
         (void)graph.DeclareRead(GetName(), slot.ParamsCBVBuffer.GetCBV());
+        (void)graph.DeclareRead(GetName(), slot.WindCB.GetCBV());
         if (slot.BridgeSet) {
             (void)graph.DeclareRead(GetName(), slot.BridgeSet);
         }
@@ -664,6 +688,7 @@ namespace Kite::Passes {
             GpuPool& pool = it->second;
 
             cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+            cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
             if (!m_Recorder.BindDescriptor(0u, slot.UavSets[i], nri::BindPoint::COMPUTE)) {
                 return RenderPassResult::Failed("VFXSimulation: failed to bind pool UAV descriptor set");
             }

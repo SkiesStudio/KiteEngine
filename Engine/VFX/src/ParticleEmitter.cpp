@@ -584,6 +584,7 @@ namespace Kite {
                 target.ConstantAcceleration = source.ConstantAcceleration;
                 target.Wind = source.Wind;
                 target.WindInfluence = source.WindInfluence;
+                target.FollowSceneWind = source.FollowSceneWind;
                 target.Buoyancy = source.Buoyancy;
                 target.ForceFields = source.ForceFields;
                 target.Modules.Forces = source.Modules.Forces;
