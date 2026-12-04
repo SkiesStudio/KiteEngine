@@ -58,7 +58,7 @@ namespace Kite {
         std::string DeformationDiagnostic;
         std::shared_ptr<SkeletalMeshLODChain> LODChain;
         std::string LODDiagnostic;
-        bool Validate(std::string* diagnostic = nullptr) const;
+        KITE_API bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
         void ComputeTangents();
@@ -79,9 +79,9 @@ namespace Kite {
         SkeletalMesh& operator=(SkeletalMesh&&) = delete;
 
         // Factory function: validates draft and publishes an immutable snapshot (deep-copying SkeletonRef), returning nullptr on failure
-        static std::shared_ptr<SkeletalMesh> Create(SkeletalMeshData meshData, std::string* diagnostic = nullptr);
+        KITE_API static std::shared_ptr<SkeletalMesh> Create(SkeletalMeshData meshData, std::string* diagnostic = nullptr);
         // Factory function reusing an already validated immutable Skeleton flyweight without cloning.
-        static std::shared_ptr<const SkeletalMesh> CreateWithPublishedRig(SkeletalMeshData meshData,
+        KITE_API static std::shared_ptr<const SkeletalMesh> CreateWithPublishedRig(SkeletalMeshData meshData,
                                                                           std::shared_ptr<const Skeleton> publishedRig,
                                                                           std::string* diagnostic = nullptr);
 

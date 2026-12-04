@@ -1007,8 +1007,10 @@ namespace Kite {
                 MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::TintColor>("TintColor", PropertyType::Color4),
                 MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::Opacity>("Opacity", PropertyType::Float)
                     .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::OverrideRoughness>("OverrideRoughness", PropertyType::Bool),
                 MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::RoughnessOverride>("RoughnessOverride", PropertyType::Float)
-                    .WithRange(0.0f, 1.0f, 0.01f),
+                    .WithRange(0.04f, 1.0f, 0.01f),
+                MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::OverrideMetallic>("OverrideMetallic", PropertyType::Bool),
                 MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::MetallicOverride>("MetallicOverride", PropertyType::Float)
                     .WithRange(0.0f, 1.0f, 0.01f),
                 MakeProperty<DecalVolumeComponent, &DecalVolumeComponent::NormalStrength>("NormalStrength", PropertyType::Float)

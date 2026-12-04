@@ -232,6 +232,7 @@ namespace Kite::Passes {
             uint64_t Generation = 0;
             uint32_t TextureFlags = 0;
             uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+            bool IsSkinned = false;
             bool RefractionReady = false;
             float SubsurfaceObjectKey = 0.0f;
             glm::vec4 MaterialExtra{0.0f};
@@ -245,6 +246,7 @@ namespace Kite::Passes {
                 return Generation == o.Generation &&
                        TextureFlags == o.TextureFlags &&
                        DecalReceiverMask == o.DecalReceiverMask &&
+                       IsSkinned == o.IsSkinned &&
                        RefractionReady == o.RefractionReady &&
                        SubsurfaceObjectKey == o.SubsurfaceObjectKey &&
                        std::memcmp(&MaterialExtra, &o.MaterialExtra, sizeof(MaterialExtra)) == 0 &&
@@ -265,6 +267,7 @@ namespace Kite::Passes {
                 mix(k.Generation);
                 mix(k.TextureFlags);
                 mix(k.DecalReceiverMask);
+                mix(k.IsSkinned ? 1ull : 0ull);
                 mix(k.RefractionReady ? 1ull : 0ull);
                 mix(std::bit_cast<uint32_t>(k.SubsurfaceObjectKey));
                 mix(std::bit_cast<uint32_t>(k.MaterialExtra.x));
@@ -368,6 +371,7 @@ namespace Kite::Passes {
             key.Generation = item.Surface.Generation;
             key.TextureFlags = item.Surface.TextureFlags;
             key.DecalReceiverMask = item.DecalReceiverMask;
+            key.IsSkinned = item.IsSkinned;
             key.RefractionReady = refractionReady;
             key.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
             key.MaterialExtra = item.PushConsts.MaterialExtra;
@@ -1035,7 +1039,8 @@ namespace Kite::Passes {
                                                              const RHIObjectPushConstants* cutoutParams,
                                                              float subsurfaceObjectKey,
                                                              const glm::vec4& lodDitherParams,
-                                                             uint32_t decalReceiverMask) const {
+                                                             uint32_t decalReceiverMask,
+                                                             bool isSkinned) const {
         if (!ctx.ForwardDescriptorPool || !ctx.MaterialTextures ||
             !ctx.IrradianceSRV || !ctx.PrefilterSRV || !ctx.BrdfLUTSRV ||
             !ctx.CascadeShadowSRV || !ctx.LocalShadowSRV) {
@@ -1044,6 +1049,7 @@ namespace Kite::Passes {
         RHIMaterialConstants materialData = surface.ToMaterialConstants();
         materialData.Reserved[0] = lodDitherParams;
         std::memcpy(&materialData.Reserved[1].x, &decalReceiverMask, sizeof(uint32_t));
+        materialData.Reserved[1].y = isSkinned ? 2.0f : 1.0f;
         const float emissiveStrength =
             glm::max(surface.EmissionColor.r, std::max(surface.EmissionColor.g, surface.EmissionColor.b)) *
             surface.EmissionIntensity;
@@ -1348,7 +1354,7 @@ namespace Kite::Passes {
                             !resource.DecalReceiverCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "CustomDecalReceiverCB"))) {
                             return false;
                         }
-                        const glm::uvec4 receiverData(item.DecalReceiverMask, 0u, 0u, 0u);
+                        const glm::uvec4 receiverData(item.DecalReceiverMask, item.IsSkinned ? 2u : 1u, 0u, 0u);
                         if (!resource.DecalReceiverCB.UpdateData(&receiverData, sizeof(receiverData))) return false;
                     }
 
@@ -1545,7 +1551,7 @@ namespace Kite::Passes {
                             auto& fbRes = *materialDraws[m_MaterialDrawCursor++];
                             if (!PopulateBuiltinMaterialResource(
                                     item.Surface, fbRes, false, builtinCtx, &item.PushConsts,
-                                    0.0f, item.LODDitherParams, item.DecalReceiverMask)) {
+                                    0.0f, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
                                 return false;
                             }
                             resource.Stage1UsesFallback = true;
@@ -1696,7 +1702,7 @@ namespace Kite::Passes {
             }
             item.DrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
             auto& resource = *materialDraws[m_MaterialDrawCursor++];
-            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams, item.DecalReceiverMask)) {
+            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
                 if (outError) *outError = "built-in material descriptor update failed";
                 return false;
             }

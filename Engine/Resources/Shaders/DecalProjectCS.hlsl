@@ -151,6 +151,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
     }
 
     float3 geomN = SafeNormalizeDecalVec(geomSample.xyz, float3(0.0, 1.0, 0.0));
+    bool isSkeletalReceiver = (geomSample.w > 1.5);
     float rcpW = u_DecalPass.ViewportAndTileParams.z;
     float rcpH = u_DecalPass.ViewportAndTileParams.w;
     float2 pxCenter = float2(dtid.xy) + 0.5;
@@ -176,8 +177,9 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
     float  accumNormalA = 0.0;
     float  accumReplaceNumerator = 0.0;
     float  accumRough = 0.0;
+    float  accumRoughA = 0.0;
     float  accumMetal = 0.0;
-    float  accumRMA = 0.0;
+    float  accumMetalA = 0.0;
     uint   correspondenceHash = 0u;
 
     [loop]
@@ -188,6 +190,10 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
         }
         GPUDecalVolume d = g_DecalVolumes[decalIdx];
         if ((receiverMask & d.MaskAndCorrespondence.x) == 0u) {
+            continue;
+        }
+        if ((isSkeletalReceiver && !KiteDecalAffectsSkeletal(d)) ||
+            (!isSkeletalReceiver && !KiteDecalAffectsStatic(d))) {
             continue;
         }
         uint matIdx = d.MaskAndCorrespondence.z;
@@ -258,26 +264,44 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
             accumAlbedoA = alpha + accumAlbedoA * (1.0 - alpha);
         }
 
-        if ((chMask & KITE_DECAL_CHANNEL_ROUGHNESS) != 0u) {
-            float roughVal = clamp(mat.PBRParams.x, 0.04, 1.0);
-            float metalVal = clamp(mat.PBRParams.y, 0.0, 1.0);
-            if ((texFlags & KITE_DECAL_MAT_FLAG_HAS_ROUGH) != 0u) {
-                float4 rSample = SampleDecalBindless2D(mat.TextureIndices0.z, samplerIdx, uv, duvdx, duvdy);
-                if ((texFlags & KITE_DECAL_MAT_FLAG_PACKED_ORM) != 0u) {
-                    roughVal = clamp(rSample.g * roughVal, 0.04, 1.0);
-                    metalVal = clamp(rSample.b * metalVal, 0.0, 1.0);
-                } else {
-                    roughVal = clamp(rSample.r * roughVal, 0.04, 1.0);
+        bool needRoughChannel = (chMask & KITE_DECAL_CHANNEL_ROUGHNESS) != 0u;
+        bool needMetalChannel = (chMask & KITE_DECAL_CHANNEL_METALLIC) != 0u;
+        if (needRoughChannel || needMetalChannel) {
+            bool usePackedORM = (texFlags & KITE_DECAL_MAT_FLAG_PACKED_ORM) != 0u;
+            bool sampleRoughTex = needRoughChannel && !KiteDecalOverridesRoughness(d) &&
+                                  ((texFlags & KITE_DECAL_MAT_FLAG_HAS_ROUGH) != 0u);
+            bool sampleMetalFromORM = needMetalChannel && !KiteDecalOverridesMetallic(d) &&
+                                      usePackedORM && ((texFlags & KITE_DECAL_MAT_FLAG_HAS_ROUGH) != 0u);
+            float4 ormSample = (sampleRoughTex || sampleMetalFromORM)
+                ? SampleDecalBindless2D(mat.TextureIndices0.z, samplerIdx, uv, duvdx, duvdy)
+                : float4(1.0, 1.0, 1.0, 1.0);
+
+            if (needRoughChannel) {
+                float roughVal = KiteDecalOverridesRoughness(d)
+                    ? clamp(d.MaterialAndFadeParams.x, 0.04, 1.0)
+                    : clamp(mat.PBRParams.x, 0.04, 1.0);
+                if (!KiteDecalOverridesRoughness(d) && ((texFlags & KITE_DECAL_MAT_FLAG_HAS_ROUGH) != 0u)) {
+                    roughVal = clamp((usePackedORM ? ormSample.g : ormSample.r) * roughVal, 0.04, 1.0);
                 }
+                accumRough = roughVal * alpha + accumRough * (1.0 - alpha);
+                accumRoughA = alpha + accumRoughA * (1.0 - alpha);
             }
-            if ((texFlags & KITE_DECAL_MAT_FLAG_HAS_METAL) != 0u &&
-                (texFlags & KITE_DECAL_MAT_FLAG_PACKED_ORM) == 0u) {
-                float4 mSample = SampleDecalBindless2D(mat.TextureIndices0.w, samplerIdx, uv, duvdx, duvdy);
-                metalVal = clamp(mSample.r * metalVal, 0.0, 1.0);
+
+            if (needMetalChannel) {
+                float metalVal = KiteDecalOverridesMetallic(d)
+                    ? saturate(d.MaterialAndFadeParams.y)
+                    : saturate(mat.PBRParams.y);
+                if (!KiteDecalOverridesMetallic(d)) {
+                    if (usePackedORM && ((texFlags & KITE_DECAL_MAT_FLAG_HAS_ROUGH) != 0u)) {
+                        metalVal = saturate(ormSample.b * metalVal);
+                    } else if (!usePackedORM && ((texFlags & KITE_DECAL_MAT_FLAG_HAS_METAL) != 0u)) {
+                        float4 mSample = SampleDecalBindless2D(mat.TextureIndices0.w, samplerIdx, uv, duvdx, duvdy);
+                        metalVal = saturate(mSample.r * metalVal);
+                    }
+                }
+                accumMetal = metalVal * alpha + accumMetal * (1.0 - alpha);
+                accumMetalA = alpha + accumMetalA * (1.0 - alpha);
             }
-            accumRough = roughVal * alpha + accumRough * (1.0 - alpha);
-            accumMetal = metalVal * alpha + accumMetal * (1.0 - alpha);
-            accumRMA = alpha + accumRMA * (1.0 - alpha);
         }
 
         float effNormalStrength = mat.PBRParams.w * max(d.MaterialAndFadeParams.z, 0.0);
@@ -337,16 +361,16 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
     }
 
     out_DecalDBufferBaseColor[px] = float4(accumColor, saturate(accumAlbedoA));
+    float replaceWeight = (accumNormalA > 1e-4) ? saturate(accumReplaceNumerator / accumNormalA) : 0.0;
     if (accumNormalA > 1e-4 && dot(accumNormal, accumNormal) > 1e-8) {
-        out_DecalDBufferNormal[px] = float4(normalize(accumNormal), saturate(accumNormalA));
+        out_DecalDBufferNormal[px] = float4(KiteOctEncodeNormal(normalize(accumNormal)), replaceWeight, saturate(accumNormalA));
     } else {
         out_DecalDBufferNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
     }
-    float replaceWeight = (accumNormalA > 1e-4) ? saturate(accumReplaceNumerator / accumNormalA) : 0.0;
     out_DecalDBufferRoughMetalWeight[px] = float4(
         saturate(accumRough),
+        saturate(accumRoughA),
         saturate(accumMetal),
-        replaceWeight,
-        saturate(accumRMA));
+        saturate(accumMetalA));
     out_DecalCorrespondenceHash[px] = correspondenceHash;
 }

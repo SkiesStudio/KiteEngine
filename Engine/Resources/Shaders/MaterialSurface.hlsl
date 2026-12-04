@@ -98,7 +98,7 @@ Texture2D<float> u_OpaqueSceneDepth : register(t6, space2);
 SamplerState u_ScreenSampler : register(s2, space2);
 #ifdef KITE_STAGE1_RECEIVER_PREP
 cbuffer EngineDecalReceiver : register(b9, space0) {
-    uint4 u_DecalReceiverParams; // x = DecalReceiverMask
+    uint4 u_DecalReceiverParams; // x = DecalReceiverMask, y = ReceiverClass (1 = static, 2 = skeletal)
 };
 #else
 cbuffer EngineRefraction : register(b9, space0) {
@@ -432,7 +432,8 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
         discard;
     }
     Stage1ReceiverOutput outPrep;
-    outPrep.GeometricNormal = float4(KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0)), 1.0);
+    float receiverClass = (u_DecalReceiverParams.y >= 2u) ? 2.0 : 1.0;
+    outPrep.GeometricNormal = float4(KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0)), receiverClass);
     outPrep.LayerMask = u_DecalReceiverParams.x;
     return outPrep;
 }

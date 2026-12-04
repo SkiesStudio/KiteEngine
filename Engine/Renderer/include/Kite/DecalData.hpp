@@ -111,13 +111,26 @@ namespace Kite {
         return selected;
     }
 
+    inline int32_t ComputeEffectiveDecalSortOrder(int32_t priority, int32_t sortOrder) {
+        return (priority != 0) ? priority : sortOrder;
+    }
+
     inline uint32_t PackDecalGPUFlags(DecalChannelMask channelMask,
                                       DecalNormalBlendMode normalBlendMode,
-                                      int32_t sortOrder) {
-        const uint32_t biasedOrder = static_cast<uint32_t>(sortOrder + 32768) & 0xFFFFu;
-        return (static_cast<uint32_t>(channelMask) & 0x7u) |
-               ((static_cast<uint32_t>(normalBlendMode) & 0x1u) << 3u) |
-               (biasedOrder << 16u);
+                                      int32_t effectiveSortOrder,
+                                      bool affectStaticMeshes = true,
+                                      bool affectSkeletalMeshes = true,
+                                      bool overrideRoughness = false,
+                                      bool overrideMetallic = false) {
+        const uint32_t clampedOrder =
+            static_cast<uint32_t>(std::clamp(effectiveSortOrder, -32768, 32767) + 32768) & 0xFFFFu;
+        return (static_cast<uint32_t>(channelMask) & 0xFu) |
+               ((static_cast<uint32_t>(normalBlendMode) & 0x1u) << 4u) |
+               ((affectStaticMeshes ? 1u : 0u) << 5u) |
+               ((affectSkeletalMeshes ? 1u : 0u) << 6u) |
+               ((overrideRoughness ? 1u : 0u) << 7u) |
+               ((overrideMetallic ? 1u : 0u) << 8u) |
+               (clampedOrder << 16u);
     }
 
 } // namespace Kite

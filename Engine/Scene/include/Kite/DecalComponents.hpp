@@ -26,6 +26,7 @@ namespace Kite {
         if (HasDecalChannel(mask, DecalChannelMask::BaseColor)) append("BaseColor");
         if (HasDecalChannel(mask, DecalChannelMask::Normal)) append("Normal");
         if (HasDecalChannel(mask, DecalChannelMask::Roughness)) append("Roughness");
+        if (HasDecalChannel(mask, DecalChannelMask::Metallic)) append("Metallic");
         return out.empty() ? "None" : out;
     }
 
@@ -59,6 +60,7 @@ namespace Kite {
             if (tok == "BaseColor" || tok == "baseColor" || tok == "Albedo") out = out | DecalChannelMask::BaseColor;
             else if (tok == "Normal" || tok == "normal") out = out | DecalChannelMask::Normal;
             else if (tok == "Roughness" || tok == "roughness") out = out | DecalChannelMask::Roughness;
+            else if (tok == "Metallic" || tok == "metallic") out = out | DecalChannelMask::Metallic;
             else if (tok == "All" || tok == "all") out = out | DecalChannelMask::All;
             if (sep == std::string_view::npos) break;
             start = sep + 1;
@@ -85,7 +87,9 @@ namespace Kite {
         float AngleFadeEnd = 0.25f;
         glm::vec4 TintColor{ 1.0f, 1.0f, 1.0f, 1.0f };
         float Opacity = 1.0f;
+        bool OverrideRoughness = false;
         float RoughnessOverride = 0.5f;
+        bool OverrideMetallic = false;
         float MetallicOverride = 0.0f;
         float NormalStrength = 1.0f;
         glm::vec2 UVScale{ 1.0f, 1.0f };
@@ -113,7 +117,9 @@ namespace Kite {
                    AngleFadeEnd == other.AngleFadeEnd &&
                    TintColor == other.TintColor &&
                    Opacity == other.Opacity &&
+                   OverrideRoughness == other.OverrideRoughness &&
                    RoughnessOverride == other.RoughnessOverride &&
+                   OverrideMetallic == other.OverrideMetallic &&
                    MetallicOverride == other.MetallicOverride &&
                    NormalStrength == other.NormalStrength &&
                    UVScale == other.UVScale &&
@@ -131,6 +137,7 @@ namespace Kite {
         decal.BoxExtents.x = std::max(0.01f, sanitizeFloat(decal.BoxExtents.x, 1.0f));
         decal.BoxExtents.y = std::max(0.01f, sanitizeFloat(decal.BoxExtents.y, 1.0f));
         decal.BoxExtents.z = std::max(0.01f, sanitizeFloat(decal.BoxExtents.z, 1.0f));
+        decal.Priority = std::clamp(decal.Priority, -32768, 32767);
         decal.SortOrder = std::clamp(decal.SortOrder, -32768, 32767);
         decal.FadeDistance = std::max(0.0f, sanitizeFloat(decal.FadeDistance, 100.0f));
         decal.FadeRange = std::max(0.0f, sanitizeFloat(decal.FadeRange, 10.0f));
@@ -150,6 +157,14 @@ namespace Kite {
         decal.UVOffset.y = sanitizeFloat(decal.UVOffset.y, 0.0f);
         decal.ChannelMask = static_cast<DecalChannelMask>(
             static_cast<uint32_t>(decal.ChannelMask) & static_cast<uint32_t>(DecalChannelMask::All));
+    }
+
+    inline int32_t GetEffectiveDecalSortOrder(int32_t priority, int32_t sortOrder) {
+        return (priority != 0) ? priority : sortOrder;
+    }
+
+    inline int32_t GetEffectiveDecalSortOrder(const DecalVolumeComponent& decal) {
+        return GetEffectiveDecalSortOrder(decal.Priority, decal.SortOrder);
     }
 
 } // namespace Kite

@@ -146,7 +146,8 @@ namespace Kite {
         BaseColor = 1u << 0,
         Normal    = 1u << 1,
         Roughness = 1u << 2,
-        All       = BaseColor | Normal | Roughness
+        Metallic  = 1u << 3,
+        All       = BaseColor | Normal | Roughness | Metallic
     };
 
     inline constexpr DecalChannelMask operator|(DecalChannelMask lhs, DecalChannelMask rhs) {

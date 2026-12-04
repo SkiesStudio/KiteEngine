@@ -1305,7 +1305,9 @@ namespace Kite {
             rdecal.AngleFadeEnd = decal.AngleFadeEnd;
             rdecal.TintColor = decal.TintColor;
             rdecal.Opacity = decal.Opacity;
+            rdecal.OverrideRoughness = decal.OverrideRoughness;
             rdecal.RoughnessOverride = decal.RoughnessOverride;
+            rdecal.OverrideMetallic = decal.OverrideMetallic;
             rdecal.MetallicOverride = decal.MetallicOverride;
             rdecal.NormalStrength = decal.NormalStrength;
             rdecal.UVScale = decal.UVScale;
@@ -1321,8 +1323,9 @@ namespace Kite {
             world.Decals.push_back(std::move(rdecal));
         }
         std::sort(world.Decals.begin(), world.Decals.end(), [](const RenderDecalVolume& a, const RenderDecalVolume& b) {
-            if (a.Priority != b.Priority) return a.Priority < b.Priority;
-            if (a.SortOrder != b.SortOrder) return a.SortOrder < b.SortOrder;
+            const int32_t orderA = GetEffectiveDecalSortOrder(a.Priority, a.SortOrder);
+            const int32_t orderB = GetEffectiveDecalSortOrder(b.Priority, b.SortOrder);
+            if (orderA != orderB) return orderA < orderB;
             if (a.StableUUID != b.StableUUID) return a.StableUUID < b.StableUUID;
             return a.EntityID < b.EntityID;
         });
@@ -1491,7 +1494,8 @@ namespace Kite {
                 }
             }
 
-            rmi.DecalReceiverMask = mc.ReceiveDecals ? mc.DecalReceiverMask : 0u;
+            const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
+            rmi.DecalReceiverMask = mc.ReceiveDecals ? (mc.DecalReceiverMask & entityLayerBit) : 0u;
             rmi.MaxWPOExtent = std::max(0.0f, mc.MaxWPOExtent);
             world.Meshes.push_back(std::move(rmi));
         }
@@ -1535,7 +1539,8 @@ namespace Kite {
             skin.SourceSkinnedMesh = mesh.Mesh;
             skin.Color = mesh.Color1;
             skin.CastsShadows = mesh.CastShadows;
-            skin.DecalReceiverMask = mesh.ReceiveDecals ? mesh.DecalReceiverMask : 0u;
+            const uint32_t entityLayerBit = 1u << (GetEntityLayerIndex(registry, entity) & 31u);
+            skin.DecalReceiverMask = mesh.ReceiveDecals ? (mesh.DecalReceiverMask & entityLayerBit) : 0u;
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
 

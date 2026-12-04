@@ -444,10 +444,52 @@ namespace Kite {
                 else ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.34f, 1.0f), "%s: %s", diagCode.c_str(), diagMsg.c_str());
 
                 if (ImGui::DragFloat3("Box Extents (m)##DecalExtents", glm::value_ptr(dvc.BoxExtents), 0.05f, 0.01f, 500.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
-                ImGui::DragInt("Priority##DecalPriority", &dvc.Priority, 1.0f, -32768, 32767);
+                if (ImGui::DragInt("Priority##DecalPriority", &dvc.Priority, 1.0f, -32768, 32767)) SanitizeDecalVolumeComponent(dvc);
                 if (ImGui::DragInt("Sort Order##DecalSort", &dvc.SortOrder, 1.0f, -32768, 32767)) SanitizeDecalVolumeComponent(dvc);
                 ImGui::ColorEdit4("Tint Color##DecalTint", glm::value_ptr(dvc.TintColor));
                 if (ImGui::SliderFloat("Opacity##DecalOpacity", &dvc.Opacity, 0.0f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+
+                ImGui::Text("Channel Mask");
+                auto channelToggle = [&](const char* label, DecalChannelMask bit) {
+                    bool enabled = HasDecalChannel(dvc.ChannelMask, bit);
+                    if (ImGui::Checkbox(label, &enabled)) {
+                        dvc.ChannelMask = enabled ? (dvc.ChannelMask | bit) : (dvc.ChannelMask & ~bit);
+                        SanitizeDecalVolumeComponent(dvc);
+                    }
+                };
+                channelToggle("BaseColor##DecalChBase", DecalChannelMask::BaseColor);
+                ImGui::SameLine();
+                channelToggle("Normal##DecalChNorm", DecalChannelMask::Normal);
+                ImGui::SameLine();
+                channelToggle("Roughness##DecalChRough", DecalChannelMask::Roughness);
+                ImGui::SameLine();
+                channelToggle("Metallic##DecalChMetal", DecalChannelMask::Metallic);
+
+                int normalMode = (dvc.NormalBlendMode == DecalNormalBlendMode::LinearBlend) ? 1 : 0;
+                const char* normalModes[] = { "ReorientedNormalMapping", "LinearBlend" };
+                if (ImGui::Combo("Normal Blend##DecalNormBlend", &normalMode, normalModes, 2)) {
+                    dvc.NormalBlendMode = (normalMode == 1)
+                        ? DecalNormalBlendMode::LinearBlend
+                        : DecalNormalBlendMode::ReorientedNormalMapping;
+                }
+                if (ImGui::SliderFloat("Normal Strength##DecalNormStr", &dvc.NormalStrength, 0.0f, 4.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+
+                ImGui::Checkbox("Override Roughness##DecalOvRough", &dvc.OverrideRoughness);
+                if (dvc.OverrideRoughness) {
+                    ImGui::SameLine();
+                    if (ImGui::SliderFloat("##DecalRoughVal", &dvc.RoughnessOverride, 0.04f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+                }
+                ImGui::Checkbox("Override Metallic##DecalOvMetal", &dvc.OverrideMetallic);
+                if (dvc.OverrideMetallic) {
+                    ImGui::SameLine();
+                    if (ImGui::SliderFloat("##DecalMetalVal", &dvc.MetallicOverride, 0.0f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+                }
+
+                if (ImGui::DragFloat("Fade Distance##DecalFadeDist", &dvc.FadeDistance, 0.5f, 0.0f, 1000.0f, "%.1f")) SanitizeDecalVolumeComponent(dvc);
+                if (ImGui::DragFloat("Fade Range##DecalFadeRange", &dvc.FadeRange, 0.25f, 0.0f, 500.0f, "%.1f")) SanitizeDecalVolumeComponent(dvc);
+                if (ImGui::SliderFloat("Angle Fade Start##DecalAngleStart", &dvc.AngleFadeStart, 0.0f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+                if (ImGui::SliderFloat("Angle Fade End##DecalAngleEnd", &dvc.AngleFadeEnd, 0.0f, 1.0f, "%.2f")) SanitizeDecalVolumeComponent(dvc);
+
                 ImGui::DragFloat2("UV Scale##DecalUVScale", glm::value_ptr(dvc.UVScale), 0.05f, -32.0f, 32.0f, "%.2f");
                 ImGui::DragFloat2("UV Offset##DecalUVOffset", glm::value_ptr(dvc.UVOffset), 0.02f, -32.0f, 32.0f, "%.2f");
                 ImGui::InputScalar("Layer Mask (Hex)##DecalLayerMask", ImGuiDataType_U32, &dvc.LayerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);

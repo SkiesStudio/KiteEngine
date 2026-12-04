@@ -948,7 +948,7 @@ namespace Kite::Passes {
             const uint32_t stableKey = d.StableUUID != 0
                 ? static_cast<uint32_t>((d.StableUUID ^ (d.StableUUID >> 32)) & 0xFFFFFFFFu)
                 : (d.EntityID != 0 ? d.EntityID : srcIdx);
-            const int32_t priorityRank = (d.Priority != 0) ? d.Priority : d.SortOrder;
+            const int32_t priorityRank = ComputeEffectiveDecalSortOrder(d.Priority, d.SortOrder);
             orderedCandidates.push_back({ srcIdx, priorityRank, glm::dot(diff, diff), stableKey });
         }
         std::sort(orderedCandidates.begin(), orderedCandidates.end(),
@@ -1003,7 +1003,14 @@ namespace Kite::Passes {
                 matIdx,
                 (matIdx != kInvalidDecalMaterialIndex) ? std::max(1u, matGen) : 0u,
                 kInvalidDecalMaterialIndex,
-                PackDecalGPUFlags(d.ChannelMask, d.NormalBlendMode, d.SortOrder));
+                PackDecalGPUFlags(
+                    d.ChannelMask,
+                    d.NormalBlendMode,
+                    ComputeEffectiveDecalSortOrder(d.Priority, d.SortOrder),
+                    d.AffectStaticMeshes,
+                    d.AffectSkeletalMeshes,
+                    d.OverrideRoughness,
+                    d.OverrideMetallic));
             gpu.MaskAndCorrespondence = glm::uvec4(
                 d.LayerMask,
                 HashDecalCorrespondenceSeed(d, orderedCandidates[i].StableKey),

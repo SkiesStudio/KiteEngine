@@ -305,7 +305,7 @@ namespace Kite {
                 const uint32_t stableKey = d.StableUUID != 0
                     ? static_cast<uint32_t>((d.StableUUID ^ (d.StableUUID >> 32)) & 0xFFFFFFFFu)
                     : (d.EntityID != 0 ? d.EntityID : di);
-                const int32_t rankOrder = (d.Priority != 0) ? d.Priority : d.SortOrder;
+                const int32_t rankOrder = ComputeEffectiveDecalSortOrder(d.Priority, d.SortOrder);
                 decalCandidates.push_back({ di, rankOrder, distSq, stableKey });
             }
             if (!decalCandidates.empty()) {

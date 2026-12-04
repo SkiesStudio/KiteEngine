@@ -239,7 +239,9 @@ namespace Kite {
         float AngleFadeEnd = 0.25f;
         glm::vec4 TintColor{ 1.0f, 1.0f, 1.0f, 1.0f };
         float Opacity = 1.0f;
+        bool OverrideRoughness = false;
         float RoughnessOverride = 0.5f;
+        bool OverrideMetallic = false;
         float MetallicOverride = 0.0f;
         float NormalStrength = 1.0f;
         glm::vec2 UVScale{ 1.0f, 1.0f };

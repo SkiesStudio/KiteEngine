@@ -628,8 +628,14 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
         ? normalize(input.NormalWS)
         : float3(0.0, 1.0, 0.0);
 
+#ifdef KITE_INDIRECT_ARENA_FORWARD
+    float receiverClass = 1.0;
+#else
+    float receiverClass = (u_MaterialReserved[1].y > 1.5) ? 2.0 : 1.0;
+#endif
+
     Stage1ReceiverOutput outPrep;
-    outPrep.GeometricNormal = float4(geomN, 1.0);
+    outPrep.GeometricNormal = float4(geomN, receiverClass);
     outPrep.LayerMask = receiverMask;
     return outPrep;
 }

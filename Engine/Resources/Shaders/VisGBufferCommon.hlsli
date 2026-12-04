@@ -9,6 +9,8 @@
 #define KITE_VIS_GBUFFER_FLAG_HAS_REFLECTION    8u
 #define KITE_VIS_GBUFFER_FLAG_ANISO_SIGN_NEG    16u
 
+#ifndef KITE_OCT_NORMAL_HELPERS_DEFINED
+#define KITE_OCT_NORMAL_HELPERS_DEFINED
 float2 KiteOctEncodeNormal(float3 n) {
     float3 vn = normalize(n);
     float denom = abs(vn.x) + abs(vn.y) + abs(vn.z);
@@ -28,6 +30,7 @@ float3 KiteOctDecodeNormal(float2 oct) {
     }
     return normalize(n);
 }
+#endif
 
 void KiteBuildCanonicalTangentFrame(float3 N, out float3 refT, out float3 refB) {
     float3 up = (abs(N.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);

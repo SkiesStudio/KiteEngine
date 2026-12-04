@@ -12,7 +12,8 @@
 #define KITE_DECAL_CHANNEL_BASE_COLOR 1u
 #define KITE_DECAL_CHANNEL_NORMAL     2u
 #define KITE_DECAL_CHANNEL_ROUGHNESS  4u
-#define KITE_DECAL_CHANNEL_ALL        7u
+#define KITE_DECAL_CHANNEL_METALLIC   8u
+#define KITE_DECAL_CHANNEL_ALL        15u
 
 #define KITE_DECAL_NORMAL_BLEND_RNM    0u
 #define KITE_DECAL_NORMAL_BLEND_LINEAR 1u
@@ -55,23 +56,72 @@ struct DecalPassConstants {
 };
 
 #ifdef KITE_DECAL_ENABLE_DBUFFER_READ
-Texture2D<float4> u_DecalDBufferBaseColor        : register(t13, space4); // RGBA16_FLOAT: rgb = color, a = coverage
-Texture2D<float4> u_DecalDBufferNormal           : register(t14, space4); // RGBA16_FLOAT: rgb = encoded/delta normal, a = coverage
-Texture2D<float4> u_DecalDBufferRoughMetalWeight : register(t15, space4); // RGBA8_UNORM: r=roughness, g=metallic, b=normalBlendReplaceWeight, a=rmWeight
+Texture2D<float4> u_DecalDBufferBaseColor        : register(t13, space4); // RGBA16_FLOAT: rgb = premul color, a = coverage
+Texture2D<float4> u_DecalDBufferNormal           : register(t14, space4); // RGBA16_FLOAT: rg = OctEncoded normal, b = replaceWeight, a = coverage
+Texture2D<float4> u_DecalDBufferRoughMetalWeight : register(t15, space4); // RGBA8_UNORM: r=premulRough, g=roughA, b=premulMetal, a=metalA
 #endif
 
-uint KitePackDecalFlags(uint channelMask, uint normalBlendMode, uint sortOrder) {
-    return (channelMask & 0x7u) |
-           ((normalBlendMode & 0x1u) << 3u) |
+#ifndef KITE_OCT_NORMAL_HELPERS_DEFINED
+#define KITE_OCT_NORMAL_HELPERS_DEFINED
+float2 KiteOctEncodeNormal(float3 n) {
+    float3 vn = normalize(n);
+    float denom = abs(vn.x) + abs(vn.y) + abs(vn.z);
+    float2 oct = (denom > 1e-8) ? (vn.xy / denom) : float2(0.0, 0.0);
+    if (vn.z < 0.0) {
+        float2 signVal = float2(oct.x >= 0.0 ? 1.0 : -1.0, oct.y >= 0.0 ? 1.0 : -1.0);
+        oct = (1.0 - abs(oct.yx)) * signVal;
+    }
+    return oct;
+}
+
+float3 KiteOctDecodeNormal(float2 oct) {
+    float3 n = float3(oct.x, oct.y, 1.0 - abs(oct.x) - abs(oct.y));
+    if (n.z < 0.0) {
+        float2 signVal = float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+        n.xy = (1.0 - abs(n.yx)) * signVal;
+    }
+    return normalize(n);
+}
+#endif
+
+uint KitePackDecalFlags(uint channelMask,
+                        uint normalBlendMode,
+                        uint sortOrder,
+                        bool affectStatic = true,
+                        bool affectSkeletal = true,
+                        bool overrideRoughness = false,
+                        bool overrideMetallic = false) {
+    return (channelMask & 0xFu) |
+           ((normalBlendMode & 0x1u) << 4u) |
+           ((affectStatic ? 1u : 0u) << 5u) |
+           ((affectSkeletal ? 1u : 0u) << 6u) |
+           ((overrideRoughness ? 1u : 0u) << 7u) |
+           ((overrideMetallic ? 1u : 0u) << 8u) |
            ((sortOrder & 0xFFFFu) << 16u);
 }
 
 uint KiteDecalChannelMask(GPUDecalVolume d) {
-    return d.TextureHandlesAndFlags.w & 0x7u;
+    return d.TextureHandlesAndFlags.w & 0xFu;
 }
 
 uint KiteDecalNormalBlendMode(GPUDecalVolume d) {
-    return (d.TextureHandlesAndFlags.w >> 3u) & 0x1u;
+    return (d.TextureHandlesAndFlags.w >> 4u) & 0x1u;
+}
+
+bool KiteDecalAffectsStatic(GPUDecalVolume d) {
+    return ((d.TextureHandlesAndFlags.w >> 5u) & 0x1u) != 0u;
+}
+
+bool KiteDecalAffectsSkeletal(GPUDecalVolume d) {
+    return ((d.TextureHandlesAndFlags.w >> 6u) & 0x1u) != 0u;
+}
+
+bool KiteDecalOverridesRoughness(GPUDecalVolume d) {
+    return ((d.TextureHandlesAndFlags.w >> 7u) & 0x1u) != 0u;
+}
+
+bool KiteDecalOverridesMetallic(GPUDecalVolume d) {
+    return ((d.TextureHandlesAndFlags.w >> 8u) & 0x1u) != 0u;
 }
 
 float3 KiteTransformWorldToDecalLocal(GPUDecalVolume d, float3 worldPos) {
@@ -127,14 +177,14 @@ void KiteApplyDecalDBufferNormal(
     float3 geomNormalWS,
     inout float3 shadingNormalWS) {
     float4 dbNorm = u_DecalDBufferNormal.Load(int3(pixelCoord, 0));
-    if (dbNorm.a > 1e-4 && dot(dbNorm.xyz, dbNorm.xyz) > 1e-8) {
-        float replaceWeight = u_DecalDBufferRoughMetalWeight.Load(int3(pixelCoord, 0)).b;
+    if (dbNorm.a > 1e-4 && all(isfinite(dbNorm.rg))) {
+        float3 decN = KiteOctDecodeNormal(dbNorm.rg);
         shadingNormalWS = KiteReorientDecalNormalOnSurface(
             geomNormalWS,
             shadingNormalWS,
-            dbNorm.xyz,
+            decN,
             saturate(dbNorm.a),
-            saturate(replaceWeight));
+            saturate(dbNorm.b));
     }
 }
 
@@ -154,20 +204,24 @@ void KiteApplyDecalDBuffer(
         float3 decalAlbedo = max(dbCol.rgb / max(dbCol.a, 1e-4), 0.0);
         baseColor = lerp(baseColor, decalAlbedo, w);
     }
-    if (dbRM.a > 1e-4) {
-        float rmW = saturate(dbRM.a);
-        float decalRough = clamp(dbRM.r / max(dbRM.a, 1e-4), 0.04, 1.0);
-        float decalMetal = saturate(dbRM.g / max(dbRM.a, 1e-4));
-        roughness = clamp(lerp(roughness, decalRough, rmW), 0.04, 1.0);
-        metallic = saturate(lerp(metallic, decalMetal, rmW));
+    if (dbRM.g > 1e-4) {
+        float roughW = saturate(dbRM.g);
+        float decalRough = clamp(dbRM.r / max(dbRM.g, 1e-4), 0.04, 1.0);
+        roughness = clamp(lerp(roughness, decalRough, roughW), 0.04, 1.0);
     }
-    if (dbNorm.a > 1e-4 && dot(dbNorm.xyz, dbNorm.xyz) > 1e-8) {
+    if (dbRM.a > 1e-4) {
+        float metalW = saturate(dbRM.a);
+        float decalMetal = saturate(dbRM.b / max(dbRM.a, 1e-4));
+        metallic = saturate(lerp(metallic, decalMetal, metalW));
+    }
+    if (dbNorm.a > 1e-4 && all(isfinite(dbNorm.rg))) {
+        float3 decN = KiteOctDecodeNormal(dbNorm.rg);
         shadingNormalWS = KiteReorientDecalNormalOnSurface(
             geomNormalWS,
             shadingNormalWS,
-            dbNorm.xyz,
+            decN,
             saturate(dbNorm.a),
-            saturate(dbRM.b));
+            saturate(dbNorm.b));
     }
 }
 #endif

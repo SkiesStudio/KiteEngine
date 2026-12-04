@@ -424,3 +424,26 @@ add_test(
     COMMAND KiteWindFieldTests
 )
 set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)
+
+add_executable(KiteM28ContractAndPolicyTests
+    src/Test_M28ContractAndPolicy.cpp
+)
+target_link_libraries(KiteM28ContractAndPolicyTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28ContractAndPolicyTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28ContractAndPolicyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28ContractAndPolicyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28ContractAndPolicyTests
+    COMMAND KiteM28ContractAndPolicyTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28ContractAndPolicyTests PROPERTIES LABELS "m28;cpu" TIMEOUT 120)

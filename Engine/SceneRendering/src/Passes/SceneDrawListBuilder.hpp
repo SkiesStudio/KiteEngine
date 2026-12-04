@@ -330,7 +330,8 @@ namespace Kite::Passes {
                                              const RHI::RHIObjectPushConstants* cutoutParams = nullptr,
                                              float subsurfaceObjectKey = 0.0f,
                                              const glm::vec4& lodDitherParams = glm::vec4(0.0f),
-                                             uint32_t decalReceiverMask = 0xFFFFFFFFu) const;
+                                             uint32_t decalReceiverMask = 0xFFFFFFFFu,
+                                             bool isSkinned = false) const;
 
         bool PrepareQueueResources(RenderGraph& graph,
                                    std::string_view passName,
