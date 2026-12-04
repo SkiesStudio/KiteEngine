@@ -219,6 +219,7 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::ProceduralGeometryService ProceduralApi{};
     SDK::AssetIOService AssetIOApi{};
     SDK::PluginBusService PluginBusApi{};
+    SDK::WorldQueryService WorldQueryApi{};
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, PluginServicesDetail::PluginOwnedPhysicsBody>> PluginPhysicsBodies;
     std::uint64_t NextPluginPhysicsBodyId = 1;
@@ -854,5 +855,6 @@ void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::ui
 void InitNavigationServiceExtensions(PluginServiceSession::State& state);
 void InitPluginBusService(PluginServiceSession::State& state);
 void ClearOwnerPluginBus(PluginServiceSession::State& state, std::uint64_t owner);
+void InitWorldQueryService(PluginServiceSession::State& state);
 
 } // namespace Kite::PluginServicesDetail

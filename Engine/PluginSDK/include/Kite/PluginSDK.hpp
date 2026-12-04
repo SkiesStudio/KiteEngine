@@ -7,6 +7,7 @@
 #include <Kite/SDK/ProceduralGeometry.hpp>
 #include <Kite/SDK/AssetIO.hpp>
 #include <Kite/SDK/PluginBus.hpp>
+#include <Kite/SDK/WorldQuery.hpp>
 
 #if defined(_WIN32)
 #if defined(KITE_STATIC_RUNTIME)

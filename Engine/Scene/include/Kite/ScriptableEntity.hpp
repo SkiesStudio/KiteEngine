@@ -8,6 +8,7 @@
 #include <Kite/Timestep.hpp>
 #include <Kite/UI/UIDataContext.hpp>
 #include <Kite/WindField.hpp>
+#include <Kite/WorldQueryRegistry.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -344,6 +345,11 @@ namespace Kite {
 
         // Non-virtual ABI v5 environment helper (preserves vtable layout and KITE_SCRIPT_ABI_VERSION)
         KITE_API WindSample SampleWind(const glm::vec3& worldPos, uint32_t layerMask = 0xFFFFFFFFu) const;
+
+        // Non-virtual ABI v5 world-authoring queries (preserves vtable layout and KITE_SCRIPT_ABI_VERSION)
+        KITE_API TerrainSurfaceSample SampleTerrainSurface(float worldX, float worldZ) const;
+        KITE_API SplineQuerySample SampleSplineAtDistance(Entity splineEntity, float distance) const;
+        KITE_API SplineQuerySample ClosestPointOnSpline(Entity splineEntity, const glm::vec3& worldPos) const;
 
         virtual void OnCreate() {}
         virtual void OnEnable() {}

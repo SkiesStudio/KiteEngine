@@ -1,4 +1,5 @@
 #include "PluginServicesInternal.hpp"
+#include <Kite/WorldQueryRegistry.hpp>
 
 namespace Kite {
 using namespace Kite::PluginServicesDetail;
@@ -36,6 +37,7 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
         for (const auto& weak : scenes) if (auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) scene->RollbackOwner(owner);
     }
     SceneNavigationBridge::UnregisterAllProvidersForOwner(owner);
+    WorldQueryRegistry::UnregisterAllProvidersForOwner(owner);
     DestroyOwnerPluginPhysicsBodies(*this, owner);
     ClearOwnerPluginBus(*this, owner);
     if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
@@ -1326,6 +1328,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     InitPhysicsServiceExtensions(*m_State);
     InitNavigationServiceExtensions(*m_State);
     InitPluginBusService(*m_State);
+    InitWorldQueryService(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1353,6 +1356,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::ProceduralGeometryServiceId && size <= sizeof(SDK::ProceduralGeometryService)) return &state->ProceduralApi;
         if (service == SDK::AssetIOServiceId && size <= sizeof(SDK::AssetIOService)) return &state->AssetIOApi;
         if (service == SDK::PluginBusServiceId && size <= sizeof(SDK::PluginBusService)) return &state->PluginBusApi;
+        if (service == SDK::WorldQueryServiceId && size <= sizeof(SDK::WorldQueryService)) return &state->WorldQueryApi;
         return nullptr;
     };
 }
@@ -1401,6 +1405,7 @@ void PluginServiceSession::Stop() {
     m_State->ProceduralApi = {};
     m_State->AssetIOApi = {};
     m_State->PluginBusApi = {};
+    m_State->WorldQueryApi = {};
     SceneExtensionRegistry::Unregister(ExtensionKeyString());
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;
