@@ -113,8 +113,11 @@ public:
         std::optional<int> GTAOSliceCount, GTAOStepCount, ContactShadowSteps, SSRMaxSteps;
         std::optional<float> FogTemporalWeight, Exposure, PlanarScale;
         std::optional<int> HiZLevel;
+        std::optional<int> NaniteVisualizeMode;
     };
     void ApplyRenderFXOverride(const RenderFXOverride& state);
+    void SetNaniteVisualizeMode(Kite::NaniteVisualizeMode mode) { m_NaniteVisualizeMode = mode; }
+    Kite::NaniteVisualizeMode GetNaniteVisualizeMode() const { return m_NaniteVisualizeMode; }
     void SetCameraPose(const glm::vec3& position, const glm::vec3& rotationDeg, bool cameraCut = true);
     void SetGameCameraEjected(bool eject);
     bool SelectEntityByName(const std::string& name);
@@ -150,6 +153,7 @@ private:
     void RenderViewportHeaderBar();
     void RenderFXPopup();
     void RenderDebugOverlayPopup();
+    void RenderNaniteVisualizePopup();
     bool IsViewportFogEnabled() const;
     bool IsViewportDDGIEnabled() const;
     void RenderStatusBar();
@@ -222,6 +226,7 @@ private:
     bool m_EnableSubsurfaceScattering = true;
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;
+    Kite::NaniteVisualizeMode m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;
     bool m_PinRenderFXPopup = false;
     Kite::SceneRenderSettings m_LastRenderSettings;
     std::vector<std::string> m_LastMainViewFallbacks;

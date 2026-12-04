@@ -316,3 +316,27 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26StreamingTests PROPERTIES LABELS "m26;nanite;streaming;gpu;validation" TIMEOUT 240)
+
+add_executable(KiteM26DiagnosticsAndLintTests
+    src/Test_M26DiagnosticsAndLint.cpp
+)
+target_link_libraries(KiteM26DiagnosticsAndLintTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM26DiagnosticsAndLintTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26DiagnosticsAndLintTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26DiagnosticsAndLintTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26DiagnosticsAndLintTests
+    COMMAND KiteM26DiagnosticsAndLintTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26DiagnosticsAndLintTests PROPERTIES LABELS "m26;nanite;diagnostics;lint;gpu;validation" TIMEOUT 360)

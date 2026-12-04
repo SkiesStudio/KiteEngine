@@ -150,7 +150,21 @@ int main() {
         ok &= Check(Kite::ClassifyRenderPassGroup("VFXSimulation") == "VFX", "VFXSimulation -> VFX");
         ok &= Check(Kite::ClassifyRenderPassGroup("PostProcess") == "PostProcess", "PostProcess -> PostProcess");
         ok &= Check(Kite::ClassifyRenderPassGroup("PhysicsDebugOverlay") == "Debug", "PhysicsDebugOverlay -> Debug");
+        ok &= Check(Kite::ClassifyRenderPassGroup("NaniteVisualize") == "Debug", "NaniteVisualize -> Debug");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisBufferDAGSelect") == "Visibility", "VisBufferDAGSelect -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisBufferSWRaster") == "Visibility", "VisBufferSWRaster -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisBufferDepthExport") == "Visibility", "VisBufferDepthExport -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisBinClassify") == "Visibility", "VisBinClassify -> Visibility");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisMaterialEvaluate") == "Geometry", "VisMaterialEvaluate -> Geometry");
+        ok &= Check(Kite::ClassifyRenderPassGroup("VisDeferredLighting") == "Lighting", "VisDeferredLighting -> Lighting");
         ok &= Check(Kite::ClassifyRenderPassGroup("CustomUnknownStage") == "Other", "CustomUnknownStage -> Other");
+
+        for (uint32_t m = 0u; m < Kite::kNaniteVisualizeModeCount; ++m) {
+            const auto mode = static_cast<Kite::NaniteVisualizeMode>(m);
+            const char* label = Kite::NaniteVisualizeModeName(mode);
+            ok &= Check(label != nullptr && std::string_view(label).size() > 0u,
+                        "NaniteVisualizeModeName must return non-empty label for all modes");
+        }
 
         Kite::RenderDiagnostics diag;
         diag.BeginFrame(100ull, 3ull);
@@ -164,6 +178,18 @@ int main() {
         diag.SetFrameGPUTime(3.75, Kite::DiagnosticValidity::Valid, 98ull);
         diag.SetCounters(42u, 3u, 7u, 15000ull, 15000ull, 12000ull);
         diag.SetMemoryTelemetry(100000ull, 200000ull, true, 512ull * 1024ull, 128ull * 1024ull);
+
+        Kite::RenderNaniteDiagnostic nt{};
+        nt.Active = true;
+        nt.TwoStageResolveActive = true;
+        nt.SWRasterActive = true;
+        nt.VisualizeMode = Kite::NaniteVisualizeModeName(Kite::NaniteVisualizeMode::Clusters);
+        nt.EligibleVisDrawCount = 12u;
+        nt.DAGCandidateInstances = 8u;
+        nt.VisBufferBytes = 4096ull;
+        nt.PagePoolUsedBytes = 1024ull;
+        nt.StreamingActive = true;
+        diag.SetNaniteDiagnostic(nt);
 
         const auto& f = diag.GetFrame();
         ok &= Check(f.Passes.size() == 1 &&
@@ -180,6 +206,13 @@ int main() {
                     f.VRAMQueryValid &&
                     std::abs(f.TransientAliasingRatio - 4.0f) < 1e-4f,
                     "Extended frame VRAM, aliasing ratio, and ResolvedGPUFrameIndex must populate cleanly");
+        ok &= Check(f.NaniteTelemetry.Active &&
+                    f.NaniteTelemetry.TwoStageResolveActive &&
+                    f.NaniteTelemetry.SWRasterActive &&
+                    f.NaniteTelemetry.VisualizeMode == "Clusters" &&
+                    f.NaniteTelemetry.EligibleVisDrawCount == 12u &&
+                    f.NaniteTelemetry.StreamingActive,
+                    "RenderNaniteDiagnostic telemetry fields must populate cleanly");
 
         // 150-frame rollover + skipping Unavailable GPU frames in 120-frame percentile window
         for (uint64_t i = 1; i <= 150; ++i) {

@@ -51,6 +51,7 @@ add_library(KiteSceneRendering OBJECT
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
     src/VisBufferSWRasterizer.cpp
+    src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/DecalBufferPass.cpp
     src/VFXMaterialBinding.cpp

@@ -6,6 +6,7 @@
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/LODSelection.hpp>
 #include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/Profiler.hpp>
 #include <Kite/VisBufferInlineShaders.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -74,7 +75,8 @@ namespace Kite::Passes {
           m_ResolveStage(*this),
           m_MaterialEvaluateStage(*this),
           m_DeferredLightingStage(*this),
-          m_CompositeStage(*this) {}
+          m_CompositeStage(*this),
+          m_NaniteVisualizeStage(*this) {}
 
     VisibilityBufferScenePass::~VisibilityBufferScenePass() {
         Shutdown();
@@ -154,6 +156,11 @@ namespace Kite::Passes {
                 KITE_CORE_WARN("VisibilityBufferScenePass: SW Rasterizer64 disabled ({0})", m_SWRasterizer.GetDiagnostic());
                 m_SWRasterizer.Shutdown();
             }
+        }
+        m_NaniteVisualizeAvailable = m_NaniteVisualizePass.Init({ 3u, "SceneNaniteVisualize" });
+        if (!m_NaniteVisualizeAvailable) {
+            KITE_CORE_WARN("VisibilityBufferScenePass: NaniteVisualizePass disabled ({0})", m_NaniteVisualizePass.GetDiagnostic());
+            m_NaniteVisualizePass.Shutdown();
         }
         return true;
     }
@@ -375,6 +382,7 @@ namespace Kite::Passes {
         m_UseMeshShaderForFrame = false;
         m_SWRasterAvailable = false;
         m_SWRasterActiveForFrame = false;
+        m_NaniteVisualizeAvailable = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;
@@ -406,6 +414,7 @@ namespace Kite::Passes {
             culler.Shutdown();
         }
         m_DAGSelector.Shutdown();
+        m_NaniteVisualizePass.Shutdown();
         m_SWRasterizer.Shutdown();
         m_SWRasterDummyBuffer.Shutdown();
         m_Pass.Shutdown();
@@ -552,6 +561,7 @@ namespace Kite::Passes {
         if (m_DAGSelector.IsPrepared()) {
             m_DAGSelector.StampCompletion({});
         }
+        m_NaniteVisualizePass.StampCompletion({});
         m_SWRasterizer.StampCompletion({});
         for (auto& culler : m_Cullers) {
             if (culler.IsPrepared()) {
@@ -1265,6 +1275,14 @@ namespace Kite::Passes {
         m_Owner->m_PreparedEligibleCount = eligibleCount;
         m_Owner->m_LastDAGInputCount = static_cast<uint32_t>(dagInputs.size());
         m_Owner->m_LastActiveCullMask = m_Owner->m_ActiveCullMask;
+        m_Owner->m_LastUsedMeshShader = useMeshShaderForFrame && !dagInputs.empty();
+        {
+            uint32_t wpoCount = 0u;
+            for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                if ((m_Owner->m_ActiveWPOMask & (1u << w)) != 0u) ++wpoCount;
+            }
+            m_Owner->m_LastActiveWPOCount = wpoCount;
+        }
 
         if (!dagInputs.empty()) {
             if (fs.InstanceStream && !fs.InstanceStream->PatchMaterialBuckets(fs.InstanceSlice, bucketPatches)) {
@@ -1334,6 +1352,7 @@ namespace Kite::Passes {
             const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
                                   context.Settings->NaniteSWThresholdPx > 0.0f;
             m_Owner->m_SWRasterActiveForFrame = swActive;
+            m_Owner->m_LastSWRasterActive = swActive;
             cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
             cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO;
 
@@ -1426,6 +1445,8 @@ namespace Kite::Passes {
                 return RenderPassResult::Failed("VisBufferDAGSelect: PrepareDrawData (empty) failed: " + m_Owner->m_Pass.GetDiagnostic());
             }
             m_Owner->m_HasEligibleDraws = false;
+            m_Owner->m_LastSWRasterActive = false;
+            m_Owner->m_LastUsedMeshShader = false;
         }
 
         const uint64_t visBytes = static_cast<uint64_t>(b.Width) * b.Height * 8ull;
@@ -1451,6 +1472,7 @@ namespace Kite::Passes {
     }
 
     RenderPassResult VisibilityBufferScenePass::DAGSelectStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisBufferDAGSelect::Record");
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
             return RenderPassResult::Failed("VisBufferDAGSelect: missing record inputs");
         }
@@ -2160,6 +2182,7 @@ namespace Kite::Passes {
     }
 
     RenderPassResult VisibilityBufferScenePass::SWRasterStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisBufferSWRaster::Record");
         if (!m_Owner->m_Binding.has_value() || !context.Commands) {
             return RenderPassResult::Failed("VisBufferSWRaster: missing record inputs");
         }
@@ -2239,6 +2262,7 @@ namespace Kite::Passes {
     }
 
     RenderPassResult VisibilityBufferScenePass::DepthExportStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisBufferDepthExport::Record");
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
             return RenderPassResult::Failed("VisBufferDepthExport: missing record inputs");
         }
@@ -2703,6 +2727,7 @@ namespace Kite::Passes {
     }
 
     RenderPassResult VisibilityBufferScenePass::MaterialEvaluateStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisMaterialEvaluate::Record");
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
             return RenderPassResult::Failed("VisMaterialEvaluate: missing record inputs");
         }
@@ -2810,6 +2835,7 @@ namespace Kite::Passes {
     }
 
     RenderPassResult VisibilityBufferScenePass::DeferredLightingStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("VisDeferredLighting::Record");
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
             return RenderPassResult::Failed("VisDeferredLighting: missing record inputs");
         }
@@ -2909,11 +2935,114 @@ namespace Kite::Passes {
         m_Recorder.Reset();
     }
 
+    // -------------------------------------------------------------------------
+    // NaniteVisualizeStagePass ("NaniteVisualize" - M26-F1.1)
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::NaniteVisualizeStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            m_Owner->m_Binding->VisualizeMode == NaniteVisualizeMode::None) {
+            return { RenderPassStatus::Disabled, "NaniteVisualize: disabled" };
+        }
+        if (!m_Owner->IsNaniteVisualizeAvailable() || !m_Owner->m_ActiveViewRes ||
+            !m_Owner->m_Binding->VisualizeTargetRTV || m_Owner->m_Binding->VisualizeTargetRes == UINT32_MAX) {
+            return { RenderPassStatus::Disabled, "NaniteVisualize: unavailable or missing target" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::NaniteVisualizeStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            m_Owner->m_Binding->VisualizeMode == NaniteVisualizeMode::None ||
+            !m_Owner->IsNaniteVisualizeAvailable() || !m_Owner->m_ActiveViewRes ||
+            m_Owner->m_Binding->VisualizeTargetRes == UINT32_MAX) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        graph.AddPass(GetName(), {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.VisualizeTargetRes, RHIResourceLayout::ColorAttachment, RenderGraph::Access::ReadWrite, RenderGraph::Load::Load }
+        });
+    }
+
+    RenderPassResult VisibilityBufferScenePass::NaniteVisualizeStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("NaniteVisualize: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+
+        NaniteVisualizeDispatchInputs in{};
+        in.Mode = b.VisualizeMode;
+        in.Width = b.Width;
+        in.Height = b.Height;
+        in.DrawRecordCount = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetMaxOutputClusters() : 0u;
+        in.SelectedClusterCount = in.DrawRecordCount;
+        in.InstanceCount = fs.InstanceSlice.InstanceCount;
+        in.ArenaTotalBytes = (fs.GeometryArena && fs.GeometryArena->GetBuffer())
+            ? static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()) : 0u;
+        in.ShowBorders = true;
+        in.LinearOutput = (b.VisualizeTargetFormat == nri::Format::RGBA16_SFLOAT ||
+                           b.VisualizeTargetFormat == nri::Format::RGBA32_SFLOAT);
+        in.VisBuffer = &viewRes.VisBuffer;
+        in.VisDrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.SelectedClusters = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetSelectedClustersBuffer() : nullptr;
+        in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
+        in.Instances = fs.InstanceSlice.Buffer;
+        in.TargetColorRTVOverride = b.VisualizeTargetRTV;
+        in.TargetColorFormat = b.VisualizeTargetFormat;
+        m_PreparedInputs = in;
+
+        if (!m_Owner->m_NaniteVisualizePass.BeginFrame() ||
+            !m_Owner->m_NaniteVisualizePass.Prepare(m_PreparedInputs) ||
+            !m_Owner->m_NaniteVisualizePass.DeclareReads(*context.Graph, GetName(), m_PreparedInputs)) {
+            return RenderPassResult::Failed("NaniteVisualize: Prepare failed: " + m_Owner->m_NaniteVisualizePass.GetDiagnostic());
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::NaniteVisualizeStagePass::Record(const RenderPassContext& context) {
+        KITE_PROFILE_SCOPE("NaniteVisualize::Record");
+        if (!m_Owner->m_Binding.has_value() || !context.Commands) {
+            return RenderPassResult::Failed("NaniteVisualize: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("NaniteVisualize: BeginPass failed");
+        }
+        const auto& b = *m_Owner->m_Binding;
+        nri::AttachmentDesc col{};
+        col.descriptor = b.VisualizeTargetRTV;
+        col.loadOp = nri::LoadOp::LOAD;
+        col.storeOp = nri::StoreOp::STORE;
+        nri::RenderingDesc rd{};
+        rd.colors = &col;
+        rd.colorNum = 1u;
+        m_Recorder.BeginRendering(rd);
+        if (!m_Owner->m_NaniteVisualizePass.Record(*context.Commands, m_PreparedInputs, false)) {
+            m_Recorder.EndRendering();
+            return RenderPassResult::Failed("NaniteVisualize: Record failed: " + m_Owner->m_NaniteVisualizePass.GetDiagnostic());
+        }
+        m_Recorder.EndRendering();
+        if (b.FrameState && b.FrameState->DrawCallCount) {
+            *b.FrameState->DrawCallCount += 1u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::NaniteVisualizeStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
     void VisibilityBufferScenePass::StampCompletion(RHICompletionToken token) {
         m_Pass.StampCompletion(token);
         if (m_DAGSelector.IsPrepared()) {
             m_DAGSelector.StampCompletion(token);
         }
+        m_NaniteVisualizePass.StampCompletion(token);
         m_SWRasterizer.StampCompletion(token);
         for (auto& culler : m_Cullers) {
             if (culler.IsPrepared()) {

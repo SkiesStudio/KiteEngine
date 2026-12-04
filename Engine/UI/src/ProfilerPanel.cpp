@@ -536,6 +536,35 @@ namespace Kite {
                     ImGui::Text("Decal Route:      %s (%s)", er.EffectiveDecalRoute.c_str(), er.DecalRouteReason.c_str());
                 }
 
+                {
+                    const auto& nt = renderDiag.NaniteTelemetry;
+                    const ImGuiTreeNodeFlags naniteHeaderFlags = nt.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("Nanite Virtual Geometry Telemetry", naniteHeaderFlags)) {
+                        ImGui::Text("Status: %s | Route: %s | Two-Stage Resolve: %s | Visualize: %s",
+                                    nt.Active ? "Active" : "Inactive / Fallback",
+                                    nt.MeshShaderRouteActive ? "MeshShader" : "IndexedIndirect",
+                                    nt.TwoStageResolveActive ? "ON" : "OFF",
+                                    nt.VisualizeMode.c_str());
+                        ImGui::Text("SW Compute Raster64: %s | Draws: Vis=%u FwdFallback=%u Skinned=%u GraphBindless=%u",
+                                    nt.SWRasterActive ? (nt.SWUsesBufferFallback ? "Buffer64" : "R64_UINT") : "OFF",
+                                    nt.EligibleVisDrawCount,
+                                    nt.FallbackForwardDrawCount,
+                                    nt.SkeletalForwardDrawCount,
+                                    nt.MaterialGraphBindlessDrawCount);
+                        ImGui::Text("DAG Candidates: %u | CullBucketMask: 0x%02X | WPO Passes: %u",
+                                    nt.DAGCandidateInstances,
+                                    nt.ActiveCullBucketMask,
+                                    nt.ActiveWPOPassCount);
+                        ImGui::Text("Memory: VisBuffer=%.2f MB | PagePool=%.2f / %.2f MB (Resident=%u, Evicted=%u, WaitingDep=%u)",
+                                    BytesToMB(nt.VisBufferBytes),
+                                    BytesToMB(nt.PagePoolUsedBytes),
+                                    BytesToMB(nt.PagePoolBudgetBytes),
+                                    nt.ResidentPages,
+                                    nt.TotalPagesEvicted,
+                                    nt.WaitingDependencyPages);
+                    }
+                }
+
                 ImGui::EndTabItem();
             }
 
@@ -693,6 +722,15 @@ namespace Kite {
                     ImGui::Text("Decals: Active=%u | Omitted=%u | TileOverflow=%u | MaxOccupancy=%u | Route=%s",
                                 dc.ActiveDecalCount, dc.OmittedViewDecalCount, dc.TileOverflowCount,
                                 dc.MaxTileOccupancy, dc.EffectiveDecalRoute.c_str());
+                    const auto& nt = renderDiag.NaniteTelemetry;
+                    ImGui::Text("Nanite: %s | Route=%s | SWRaster=%s | VisDraws=%u FwdFallback=%u | VisMode=%s | PagePool=%.2f MB",
+                                nt.Active ? "Active" : "Off",
+                                nt.MeshShaderRouteActive ? "MeshShader" : "IndexedIndirect",
+                                nt.SWRasterActive ? (nt.SWUsesBufferFallback ? "Buffer64" : "R64_UINT") : "OFF",
+                                nt.EligibleVisDrawCount,
+                                nt.FallbackForwardDrawCount,
+                                nt.VisualizeMode.c_str(),
+                                BytesToMB(nt.PagePoolUsedBytes));
                     if (!renderDiag.Fallbacks.empty()) {
                         ImGui::TextColored(EditorTheme::PauseAmber, "Fallbacks (%zu):", renderDiag.Fallbacks.size());
                         for (const auto& fb : renderDiag.Fallbacks) {

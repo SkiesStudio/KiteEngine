@@ -2023,6 +2023,12 @@ namespace Kite {
             visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
             visBinding.TimeParams = { world.SceneTime, world.PrevSceneTime, view.DeltaTime, 0.0f };
+            visBinding.VisualizeMode = (!captureActive && !planarActive)
+                ? settings.NaniteVisualize
+                : NaniteVisualizeMode::None;
+            visBinding.VisualizeTargetRes = output;
+            visBinding.VisualizeTargetRTV = colorRTV;
+            visBinding.VisualizeTargetFormat = m_CurrentColorFormat;
             if (visGBufferTex[0] && visGBufferTex[1] && visGBufferTex[2] && visGBufferTex[3]) {
                 for (size_t gi = 0u; gi < 4u; ++gi) {
                     visBinding.GBuffer[gi] = visGBufferTex[gi];
@@ -2068,6 +2074,13 @@ namespace Kite {
         }
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->SetFrameInputs(visBinding);
+        }
+        if (!captureActive && !planarActive &&
+            settings.NaniteVisualize != NaniteVisualizeMode::None &&
+            (!useVisibilityBuffer || !m_VisibilityBufferScenePass ||
+             !m_VisibilityBufferScenePass->IsNaniteVisualizeAvailable())) {
+            viewCtx.Diagnostics().AddFallback(
+                "nanite_visualize_unavailable: VisibilityBuffer route inactive (MSAA 1x and Visibility route required)");
         }
         struct VisSceneScopeGuard {
             Passes::VisibilityBufferScenePass* Pass = nullptr;
@@ -2479,6 +2492,10 @@ namespace Kite {
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage());
         m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->ReactiveMaskStage());
         m_PassScheduler.AddBorrowed(*m_PostProcessPass);
+        if (useVisibilityBuffer && m_VisibilityBufferScenePass &&
+            visBinding.VisualizeMode != NaniteVisualizeMode::None) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->NaniteVisualizeStage());
+        }
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->PhysicsDebugOverlayStage());
         m_PassScheduler.AddBorrowed(*m_ReflectionCapturePass);
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ExportStage());
@@ -2675,6 +2692,26 @@ namespace Kite {
                 fwdStats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount;
                 m_LastReceiverSurfaceStats = fwdStats;
             }
+        }
+        {
+            RenderNaniteDiagnostic naniteDiag{};
+            naniteDiag.Active = useVisibilityBuffer && (m_VisibilityBufferScenePass != nullptr);
+            naniteDiag.TwoStageResolveActive = naniteDiag.Active && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable();
+            naniteDiag.SWRasterActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastSWRasterActive();
+            naniteDiag.SWUsesBufferFallback = naniteDiag.Active && m_VisibilityBufferScenePass->UsesSWBufferFallback();
+            naniteDiag.MeshShaderRouteActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastMeshShaderUsed();
+            naniteDiag.VisualizeMode = NaniteVisualizeModeName(settings.NaniteVisualize);
+            naniteDiag.EligibleVisDrawCount = m_LastReceiverSurfaceStats.EligibleVisDrawCount;
+            naniteDiag.FallbackForwardDrawCount = m_LastReceiverSurfaceStats.FallbackForwardDrawCount;
+            naniteDiag.SkeletalForwardDrawCount = m_LastReceiverSurfaceStats.SkeletalForwardDrawCount;
+            naniteDiag.MaterialGraphBindlessDrawCount = m_LastReceiverSurfaceStats.MaterialGraphBindlessDrawCount;
+            naniteDiag.DAGCandidateInstances = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastDAGCandidateCount() : 0u;
+            naniteDiag.ActiveCullBucketMask = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastActiveCullMask() : 0u;
+            naniteDiag.ActiveWPOPassCount = naniteDiag.Active ? m_VisibilityBufferScenePass->GetLastActiveWPOCount() : 0u;
+            naniteDiag.VisBufferBytes = m_LastReceiverSurfaceStats.VisBufferBytes;
+            naniteDiag.PagePoolUsedBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes;
+            naniteDiag.StreamingActive = (naniteDiag.PagePoolUsedBytes > 0ull);
+            viewCtx.Diagnostics().SetNaniteDiagnostic(std::move(naniteDiag));
         }
         if (clusterCullGuard.Prepared && m_ClusterLightCuller) {
             m_ClusterLightCuller->StampCompletion(frameCompletion);
