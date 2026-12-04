@@ -292,3 +292,22 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26RasterAndCullTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 240)
+
+add_executable(KiteNavigationCoreTests
+    src/Test_NavigationCore.cpp
+)
+target_link_libraries(KiteNavigationCoreTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteNavigationCoreTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteNavigationCoreTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME NavigationCoreUnitTests
+    COMMAND KiteNavigationCoreTests
+)
+set_tests_properties(NavigationCoreUnitTests PROPERTIES LABELS "navigation;cpu" TIMEOUT 120)

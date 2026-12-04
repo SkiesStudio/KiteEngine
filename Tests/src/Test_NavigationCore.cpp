@@ -1,0 +1,674 @@
+#include <Kite/Compression.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+#include <Kite/Navigation/NavGeometryBuilder.hpp>
+#include <Kite/Navigation/NavMeshBaker.hpp>
+#include <Kite/Navigation/NavMeshSerializer.hpp>
+#include <Kite/Navigation/NavMeshTileCache.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/Navigation/NavigationModule.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+    using namespace Kite::Navigation;
+
+    bool Check(bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    NavAgentProfile MakeStandardProfile(uint32_t id, std::string name, float radius) {
+        NavAgentProfile p;
+        p.AgentTypeId = id;
+        p.Name = std::move(name);
+        p.Radius = radius;
+        p.Height = 1.8f;
+        p.MaxClimb = 0.4f;
+        p.MaxSlopeDeg = 45.0f;
+        p.CellSize = 0.25f;
+        p.CellHeight = 0.2f;
+        p.TileSizeVoxels = 32; // 8m x 8m world tiles
+        p.MaxTiles = 512;
+        p.MaxPolysPerTile = 1024;
+        p.MaxAgents = 64;
+        p.MaxLayersPerTile = 8;
+        p.MaxObstacles = 256;
+        return p;
+    }
+
+    float ComputePathLength(const std::vector<glm::vec3>& pts) {
+        float total = 0.0f;
+        for (size_t i = 1; i < pts.size(); ++i) {
+            total += glm::distance(pts[i - 1], pts[i]);
+        }
+        return total;
+    }
+
+    NavGeometryInput BuildArenaSceneGeometry(std::span<const NavAgentProfile> profiles,
+                                             std::span<const float> areaCosts,
+                                             float halfSizeXZ,
+                                             std::optional<NavAreaId> overrideArea = std::nullopt,
+                                             bool withObstacleWallAndFeatures = false) {
+        NavGeometryBuilder builder;
+        builder.SetClipBounds(
+            glm::vec3{-halfSizeXZ, -2.0f, -halfSizeXZ},
+            glm::vec3{+halfSizeXZ, +6.0f, +halfSizeXZ});
+
+        const uint32_t roadTag = ComputeNavSurfaceTagId("Road");
+        builder.SetSurfaceAreaRules({
+            SurfaceAreaRule{roadTag, NavAreaId::Road}
+        });
+
+        builder.AppendPlane(
+            halfSizeXZ * 2.0f,
+            halfSizeXZ * 2.0f,
+            glm::mat4(1.0f),
+            0u,
+            overrideArea,
+            NavGeometrySourceKind::Scene);
+
+        if (withObstacleWallAndFeatures) {
+            // Road strip along Z = -8m
+            const glm::mat4 roadXf = glm::translate(glm::mat4(1.0f), glm::vec3{0.0f, 0.02f, -8.0f});
+            builder.AppendPlane(24.0f, 3.0f, roadXf, roadTag, std::nullopt, NavGeometrySourceKind::Scene);
+
+            // Central barrier wall leaving doorway/bypass room
+            const glm::mat4 wallXf = glm::translate(glm::mat4(1.0f), glm::vec3{0.0f, 1.0f, 0.0f});
+            builder.AppendBox(glm::vec3{0.6f, 1.0f, 5.0f}, wallXf, 0u, std::nullopt, NavGeometrySourceKind::Scene);
+
+            // Mud modifier patch
+            NavModifierInput mudMod;
+            mudMod.Shape = NavModifierShape::Box;
+            mudMod.Center = glm::vec3{6.0f, 0.5f, 6.0f};
+            mudMod.HalfExtents = glm::vec3{2.5f, 1.0f, 2.5f};
+            mudMod.AreaId = NavAreaId::Mud;
+            mudMod.Priority = 1;
+            builder.AppendModifier(mudMod);
+
+            // Bidirectional off-mesh jump link over the wall at Z = 0
+            NavOffMeshLinkInput jumpLink;
+            jumpLink.Start = glm::vec3{-1.5f, 0.0f, 0.0f};
+            jumpLink.End = glm::vec3{+1.5f, 0.0f, 0.0f};
+            jumpLink.Radius = 0.6f;
+            jumpLink.Bidirectional = true;
+            jumpLink.AreaId = NavAreaId::Jump;
+            jumpLink.UserId = 42u;
+            builder.AppendOffMeshLink(jumpLink);
+        }
+
+        return builder.Finalize(profiles, areaCosts);
+    }
+
+    bool TestRecastPolyRef64AndCoreLZ4Roundtrip() {
+        std::cout << "[Test] RecastPolyRef64AndCoreLZ4Roundtrip...\n";
+        bool ok = true;
+
+        ok &= Check(GetNavigationPolyRefBits() == 64u, "GetNavigationPolyRefBits() must be 64");
+        ok &= Check(sizeof(NavPolyRef) == 8u, "NavPolyRef must be 8 bytes");
+        const std::string_view tag = GetNavigationRecastVersionTag();
+        ok &= Check(tag.find("1.6.0") != std::string_view::npos, "Recast version tag must reference 1.6.0");
+
+        std::vector<uint8_t> raw(4096);
+        for (size_t i = 0; i < raw.size(); ++i) {
+            raw[i] = static_cast<uint8_t>((i * 17u) ^ (i >> 3));
+        }
+
+        std::vector<uint8_t> compressed;
+        ok &= Check(Kite::Compression::CompressLZ4(raw, compressed), "Core CompressLZ4(span) must succeed");
+        ok &= Check(!compressed.empty() && compressed.size() < raw.size(), "Structured payload must compress under LZ4");
+
+        std::vector<uint8_t> decompressed;
+        ok &= Check(Kite::Compression::DecompressLZ4(compressed, raw.size(), decompressed), "Core DecompressLZ4(span) must succeed");
+        ok &= Check(decompressed == raw, "LZ4 round-trip payload must match bit-for-bit");
+
+        // Corrupt compressed bytes and assert rejection.
+        std::vector<uint8_t> corrupt = compressed;
+        corrupt[corrupt.size() / 2] ^= 0xFFu;
+        corrupt.resize(corrupt.size() > 4 ? corrupt.size() - 3 : 1);
+        std::vector<uint8_t> badOut;
+        ok &= Check(!Kite::Compression::DecompressLZ4(corrupt, raw.size(), badOut), "Corrupt LZ4 buffer must fail decompression");
+
+        return ok;
+    }
+
+    bool TestGeometryBuilderQuantizationAndSplitHashes() {
+        std::cout << "[Test] GeometryBuilderQuantizationAndSplitHashes...\n";
+        bool ok = true;
+
+        const uint32_t roadA = ComputeNavSurfaceTagId("  Road ");
+        const uint32_t roadB = ComputeNavSurfaceTagId("road");
+        ok &= Check(roadA != 0u && roadA == roadB, "ComputeNavSurfaceTagId must normalize whitespace and ASCII case");
+        ok &= Check(ComputeNavSurfaceTagId("Default") == 0u, "ComputeNavSurfaceTagId('Default') must be 0");
+        ok &= Check(ComputeNavSurfaceTagId("") == 0u, "ComputeNavSurfaceTagId('') must be 0");
+
+        std::vector<NavAgentProfile> profiles = {MakeStandardProfile(0u, "Humanoid", 0.4f)};
+        std::array<float, 64> costs{};
+        costs.fill(1.0f);
+        costs[0] = 0.0f;
+
+        const glm::vec3 extVerts[4] = {
+            {-5.0f, 0.0f, -5.0f},
+            {-5.0f, 0.0f, +5.0f},
+            {+5.0f, 0.0f, +5.0f},
+            {+5.0f, 0.0f, -5.0f}
+        };
+        const uint32_t extIndices[6] = {0, 1, 2, 0, 2, 3};
+
+        NavModifierInput mod1{};
+        mod1.Shape = NavModifierShape::Box;
+        mod1.Center = glm::vec3{1.0f, 0.0f, 1.0f};
+        mod1.HalfExtents = glm::vec3{1.0f, 1.0f, 1.0f};
+        mod1.AreaId = NavAreaId::Mud;
+
+        NavOffMeshLinkInput link1{};
+        link1.Start = glm::vec3{0.0f, 0.0f, 0.0f};
+        link1.End = glm::vec3{2.0f, 0.0f, 0.0f};
+
+        // Builder A: order 1, exact positions, mirrored plane test (det < 0)
+        const glm::mat4 mirroredXf = glm::scale(glm::mat4(1.0f), glm::vec3{-1.0f, 1.0f, 1.0f});
+        NavGeometryBuilder bA;
+        bA.SetClipBounds(glm::vec3{-20.0f, -2.0f, -20.0f}, glm::vec3{20.0f, 5.0f, 20.0f});
+        bA.SetSurfaceAreaRules({SurfaceAreaRule{roadA, NavAreaId::Road}});
+        bA.AppendPlane(20.0f, 20.0f, mirroredXf, 0u, std::nullopt, NavGeometrySourceKind::Scene);
+        bA.AppendBuiltinMesh(Kite::BuiltinMeshId::Cube, glm::translate(glm::mat4(1.0f), glm::vec3{3.0f, 0.5f, 3.0f}), roadA);
+        bA.AppendTriangleSoup(extVerts, extIndices, glm::mat4(1.0f), roadA, std::nullopt, NavGeometrySourceKind::ExternalProvider);
+        bA.AppendModifier(mod1);
+        bA.AppendOffMeshLink(link1);
+        const NavGeometryInput inA = bA.Finalize(profiles, costs);
+
+        // Builder B: reversed insertion order + sub-0.2mm jitter inside 1mm quantization bucket
+        const glm::mat4 jitterMirror = glm::translate(mirroredXf, glm::vec3{0.00018f, -0.00015f, 0.00019f});
+        NavGeometryBuilder bB;
+        bB.SetClipBounds(glm::vec3{-20.0f, -2.0f, -20.0f}, glm::vec3{20.0f, 5.0f, 20.0f});
+        bB.SetSurfaceAreaRules({SurfaceAreaRule{roadA, NavAreaId::Road}});
+        bB.AppendOffMeshLink(link1);
+        bB.AppendModifier(mod1);
+        bB.AppendTriangleSoup(extVerts, extIndices, glm::mat4(1.0f), roadA, std::nullopt, NavGeometrySourceKind::ExternalProvider);
+        bB.AppendBuiltinMesh(Kite::BuiltinMeshId::Cube, glm::translate(glm::mat4(1.0f), glm::vec3{3.0f, 0.5f, 3.0f}), roadA);
+        bB.AppendPlane(20.0f, 20.0f, jitterMirror, 0u, std::nullopt, NavGeometrySourceKind::Scene);
+        const NavGeometryInput inB = bB.Finalize(profiles, costs);
+
+        ok &= Check(inA.HasExternalProviders && inB.HasExternalProviders, "ExternalProvider flag must be true");
+        ok &= Check(inA.Vertices == inB.Vertices, "Canonical quantized vertices must match across insertion order & <0.2mm jitter");
+        ok &= Check(inA.Indices == inB.Indices, "Canonical indices must match across insertion order");
+        ok &= Check(inA.TriangleAreas == inB.TriangleAreas, "Canonical triangle areas must match");
+        ok &= Check(inA.SceneGeometryHash == inB.SceneGeometryHash, "SceneGeometryHash must match");
+        ok &= Check(inA.ExternalProviderHash == inB.ExternalProviderHash, "ExternalProviderHash must match");
+        ok &= Check(inA.ConfigAndLinksHash == inB.ConfigAndLinksHash, "ConfigAndLinksHash must match");
+
+        // Mutate only external provider geometry -> ONLY ExternalProviderHash should change.
+        NavGeometryBuilder bExtMut = bA;
+        bExtMut.AppendPlane(2.0f, 2.0f, glm::mat4(1.0f), 0u, NavAreaId::Grass, NavGeometrySourceKind::ExternalProvider);
+        const NavGeometryInput inExtMut = bExtMut.Finalize(profiles, costs);
+        ok &= Check(inExtMut.SceneGeometryHash == inA.SceneGeometryHash, "External mutation must NOT change SceneGeometryHash");
+        ok &= Check(inExtMut.ConfigAndLinksHash == inA.ConfigAndLinksHash, "External mutation must NOT change ConfigAndLinksHash");
+        ok &= Check(inExtMut.ExternalProviderHash != inA.ExternalProviderHash, "External mutation MUST change ExternalProviderHash");
+
+        // Mutate only an off-mesh link -> ONLY ConfigAndLinksHash should change.
+        NavGeometryBuilder bCfgMut = bA;
+        NavOffMeshLinkInput link2 = link1;
+        link2.End = glm::vec3{4.0f, 0.0f, 0.0f};
+        bCfgMut.AppendOffMeshLink(link2);
+        const NavGeometryInput inCfgMut = bCfgMut.Finalize(profiles, costs);
+        ok &= Check(inCfgMut.SceneGeometryHash == inA.SceneGeometryHash, "Link mutation must NOT change SceneGeometryHash");
+        ok &= Check(inCfgMut.ExternalProviderHash == inA.ExternalProviderHash, "Link mutation must NOT change ExternalProviderHash");
+        ok &= Check(inCfgMut.ConfigAndLinksHash != inA.ConfigAndLinksHash, "Link mutation MUST change ConfigAndLinksHash");
+
+        return ok;
+    }
+
+    bool TestMultiAgentBakeAndWorkerCountDeterminism() {
+        std::cout << "[Test] MultiAgentBakeAndWorkerCountDeterminism...\n";
+        bool ok = true;
+
+        std::vector<NavAgentProfile> profiles = {
+            MakeStandardProfile(0u, "Humanoid", 0.4f),
+            MakeStandardProfile(1u, "Large", 1.0f)
+        };
+        profiles[1].Height = 2.5f;
+
+        NavBakeOptions opts;
+        opts.EnableDynamicObstacles = true;
+        opts.SurfaceRules = {SurfaceAreaRule{ComputeNavSurfaceTagId("Road"), NavAreaId::Road}};
+
+        const NavGeometryInput scene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 20.0f, std::nullopt, true);
+
+        // Pass 1: 1 worker (serial)
+        Kite::JobSystem::Init(1u);
+        opts.MaxWorkerThreads = 1u;
+        const NavBakeResult res1 = NavMeshBaker::BakeSync(scene, profiles, opts);
+        Kite::JobSystem::Shutdown();
+
+        ok &= Check(res1.Succeeded && !res1.Cancelled, "Single-worker BakeSync must succeed");
+        ok &= Check(res1.AssetData.Layers.size() == 2u, "Baked asset must contain 2 agent layers");
+        ok &= Check(!res1.AssetData.Layers[0].Tiles.empty() && !res1.AssetData.Layers[1].Tiles.empty(),
+                    "Both agent layers must contain baked tiles");
+
+        // Pass 2: 4 workers (parallel JobSystem::ParallelFor)
+        Kite::JobSystem::Init(4u);
+        opts.MaxWorkerThreads = 0u;
+        const NavBakeResult res4 = NavMeshBaker::BakeSync(scene, profiles, opts);
+
+        ok &= Check(res4.Succeeded && !res4.Cancelled, "Multi-worker BakeSync must succeed");
+
+        std::vector<uint8_t> bytes1;
+        std::vector<uint8_t> bytes4;
+        ok &= Check(NavMeshSerializer::SerializeToKTDC(res1.AssetData, bytes1), "Serialize 1-worker asset must succeed");
+        ok &= Check(NavMeshSerializer::SerializeToKTDC(res4.AssetData, bytes4), "Serialize 4-worker asset must succeed");
+        ok &= Check(!bytes1.empty() && bytes1 == bytes4,
+                    "1-worker and N-worker KTDC NAVM outputs must be bit-identical");
+
+        // Verify both agent layers mount and support queries cleanly (and Large cannot pass narrow gap if tighter, both have polys).
+        NavigationWorld world;
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{1u, 0, glm::vec3{-20.f, -2.f, -20.f}, glm::vec3{20.f, 6.f, 20.f}},
+                                      res4.AssetData),
+                    "Multi-agent dynamic asset must mount cleanly");
+        ok &= Check(world.FindNearestPoint(0u, glm::vec3{-8.0f, 0.0f, -8.0f}).Valid,
+                    "Agent 0 must find valid navmesh poly");
+        ok &= Check(world.FindNearestPoint(1u, glm::vec3{-8.0f, 0.0f, -8.0f}).Valid,
+                    "Agent 1 must find valid navmesh poly");
+
+        // Verify off-mesh jump link allows path across the central wall for Agent 0.
+        const NavPathResult jumpPath = world.FindPath(0u, glm::vec3{-3.0f, 0.0f, 0.0f}, glm::vec3{+3.0f, 0.0f, 0.0f});
+        ok &= Check(jumpPath.Status == NavPathStatus::Success && jumpPath.Points.size() >= 2u,
+                    "Path over wall via off-mesh link must succeed");
+
+        // Verify static NavMesh mode (EnableDynamicObstacles = false) also bakes and mounts cleanly.
+        NavBakeOptions staticOpts = opts;
+        staticOpts.EnableDynamicObstacles = false;
+        const NavBakeResult staticRes = NavMeshBaker::BakeSync(scene, profiles, staticOpts);
+        ok &= Check(staticRes.Succeeded && !staticRes.AssetData.Layers[0].IsTileCache,
+                    "Static NavMesh bake must succeed");
+        NavigationWorld staticWorld;
+        ok &= Check(staticWorld.MountVolume(NavVolumeMountDesc{2u, 0, glm::vec3{-20.f, -2.f, -20.f}, glm::vec3{20.f, 6.f, 20.f}},
+                                            staticRes.AssetData),
+                    "Static NavMesh asset must mount cleanly");
+        ok &= Check(staticWorld.FindPath(0u, glm::vec3{-8.0f, 0.0f, -8.0f}, glm::vec3{+8.0f, 0.0f, -8.0f}).Status == NavPathStatus::Success,
+                    "Static NavMesh pathfind must succeed");
+
+        Kite::JobSystem::Shutdown();
+        return ok;
+    }
+
+    bool TestAsyncBakeCancelSafety() {
+        std::cout << "[Test] AsyncBakeCancelSafety...\n";
+        bool ok = true;
+
+        Kite::JobSystem::Init(4u);
+        std::vector<NavAgentProfile> profiles = {
+            MakeStandardProfile(0u, "Humanoid", 0.4f),
+            MakeStandardProfile(1u, "Large", 1.0f)
+        };
+        NavBakeOptions opts;
+        const NavGeometryInput scene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 24.0f, std::nullopt, true);
+
+        // Cancelled async bake: callback MUST NOT fire after OperationOwner::Invalidate().
+        {
+            Kite::OperationOwner owner;
+            std::atomic<int> cbCount{0};
+            NavAsyncBakeHandle h = NavMeshBaker::BakeAsync(
+                scene, profiles, opts, owner.GetToken(),
+                [&](NavBakeResult) {
+                    cbCount.fetch_add(1, std::memory_order_relaxed);
+                });
+            owner.Invalidate();
+            h.Job.Wait();
+            Kite::JobSystem::PumpMainThreadCompletions(0);
+            ok &= Check(cbCount.load() == 0, "Cancelled async bake must NEVER invoke main-thread callback");
+            ok &= Check(h.Progress && h.Progress->Finished.load(), "Async bake progress must mark Finished=true on completion/cancel");
+        }
+
+        // Uncancelled async bake: callback MUST fire once on PumpMainThreadCompletions().
+        {
+            Kite::OperationOwner owner;
+            std::atomic<int> cbCount{0};
+            NavBakeResult captured;
+            NavAsyncBakeHandle h = NavMeshBaker::BakeAsync(
+                scene, profiles, opts, owner.GetToken(),
+                [&](NavBakeResult res) {
+                    captured = std::move(res);
+                    cbCount.fetch_add(1, std::memory_order_relaxed);
+                });
+            h.Job.Wait();
+            Kite::JobSystem::PumpMainThreadCompletions(0);
+            ok &= Check(cbCount.load() == 1, "Uncancelled async bake must invoke main-thread callback once");
+            ok &= Check(captured.Succeeded && !captured.Cancelled, "Uncancelled async bake result must succeed");
+            ok &= Check(h.Progress->CompletedTiles.load() == h.Progress->TotalTiles.load() &&
+                        h.Progress->TotalTiles.load() > 0u,
+                        "Progress CompletedTiles must equal TotalTiles on completion");
+        }
+
+        Kite::JobSystem::Shutdown();
+        return ok;
+    }
+
+    bool TestKTDCNavmRoundtripAndCorruptRejection() {
+        std::cout << "[Test] KTDCNavmRoundtripAndCorruptRejection...\n";
+        bool ok = true;
+
+        std::vector<NavAgentProfile> profiles = {MakeStandardProfile(0u, "Humanoid", 0.4f)};
+        NavBakeOptions opts;
+        const NavGeometryInput scene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 15.0f, std::nullopt, true);
+        const NavBakeResult bake = NavMeshBaker::BakeSync(scene, profiles, opts);
+        ok &= Check(bake.Succeeded, "Bake for serialization test must succeed");
+
+        std::vector<uint8_t> ktdc;
+        std::string err;
+        ok &= Check(NavMeshSerializer::SerializeToKTDC(bake.AssetData, ktdc, &err), "SerializeToKTDC must succeed");
+        ok &= Check(ktdc.size() > 80u, "KTDC NAVM binary size must exceed 80-byte header");
+
+        NavMeshMetaV1 peekMeta{};
+        std::vector<NavAgentProfile> peekProfiles;
+        ok &= Check(NavMeshSerializer::PeekMetaFromKTDC(ktdc, peekMeta, &peekProfiles, &err), "PeekMetaFromKTDC must succeed");
+        ok &= Check(peekMeta.FormatVersion == 1u && peekMeta.PolyRefBits == 64u, "PeekMeta version/PolyRefBits must match");
+        ok &= Check(peekMeta.SceneGeometryHash == bake.AssetData.Meta.SceneGeometryHash &&
+                    peekMeta.ConfigAndLinksHash == bake.AssetData.Meta.ConfigAndLinksHash,
+                    "PeekMeta hashes must match");
+        ok &= Check(peekProfiles.size() == 1u && peekProfiles[0].Name == "Humanoid", "PeekMeta profiles must match");
+
+        NavMeshAssetData restored;
+        ok &= Check(NavMeshSerializer::DeserializeFromKTDC(ktdc, restored, &err), "DeserializeFromKTDC must succeed");
+        ok &= Check(restored.Meta.SceneGeometryHash == bake.AssetData.Meta.SceneGeometryHash, "Restored SceneGeometryHash must match");
+        ok &= Check(restored.Layers.size() == bake.AssetData.Layers.size(), "Restored layer count must match");
+        ok &= Check(restored.Layers[0].Tiles.size() == bake.AssetData.Layers[0].Tiles.size(), "Restored tile count must match");
+        ok &= Check(restored.OffMeshLinks.size() == bake.AssetData.OffMeshLinks.size(), "Restored off-mesh link count must match");
+        if (!restored.Layers[0].Tiles.empty()) {
+            ok &= Check(restored.Layers[0].Tiles[0].Data == bake.AssetData.Layers[0].Tiles[0].Data,
+                        "Restored tile LZ4 blob must match bit-for-bit");
+        }
+
+        // Corruption tests
+        {
+            std::vector<uint8_t> badMetaCRC = ktdc;
+            badMetaCRC[164] ^= 0x5Au; // Inside META section payload after 80 + 2*40 byte header/table
+            NavMeshAssetData tmp;
+            std::string badErr;
+            ok &= Check(!NavMeshSerializer::DeserializeFromKTDC(badMetaCRC, tmp, &badErr) && !badErr.empty(),
+                        "Flipped META payload byte (CRC mismatch) must fail cleanly");
+        }
+        {
+            std::vector<uint8_t> badTileCRC = ktdc;
+            badTileCRC[ktdc.size() - 16u] ^= 0x5Au; // Inside TILE section payload before alignment padding
+            NavMeshAssetData tmp;
+            std::string badErr;
+            ok &= Check(!NavMeshSerializer::DeserializeFromKTDC(badTileCRC, tmp, &badErr) && !badErr.empty(),
+                        "Flipped TILE payload byte (CRC mismatch) must fail cleanly");
+        }
+        {
+            std::vector<uint8_t> badDomain = ktdc;
+            badDomain[8] = 'X';
+            NavMeshAssetData tmp;
+            std::string badErr;
+            ok &= Check(!NavMeshSerializer::DeserializeFromKTDC(badDomain, tmp, &badErr) && !badErr.empty(),
+                        "Wrong KTDC domain FourCC must fail cleanly");
+        }
+        {
+            std::vector<uint8_t> truncated(ktdc.begin(), ktdc.begin() + static_cast<ptrdiff_t>(ktdc.size() / 2));
+            NavMeshAssetData tmp;
+            std::string badErr;
+            ok &= Check(!NavMeshSerializer::DeserializeFromKTDC(truncated, tmp, &badErr) && !badErr.empty(),
+                        "Truncated KTDC NAVM buffer must fail cleanly");
+        }
+        {
+            std::vector<uint8_t> tiny = { 'K', 'T', 'D', 'C', 1, 0 };
+            NavMeshMetaV1 m{};
+            std::string badErr;
+            ok &= Check(!NavMeshSerializer::PeekMetaFromKTDC(tiny, m, nullptr, &badErr) && !badErr.empty(),
+                        "Sub-header buffer must fail cleanly");
+        }
+
+        return ok;
+    }
+
+    bool TestDynamicObstacleCarvingAndRebuildBudget() {
+        std::cout << "[Test] DynamicObstacleCarvingAndRebuildBudget...\n";
+        bool ok = true;
+
+        std::vector<NavAgentProfile> profiles = {MakeStandardProfile(0u, "Humanoid", 0.4f)};
+        NavBakeOptions opts;
+        opts.EnableDynamicObstacles = true;
+        const NavGeometryInput scene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 16.0f, std::nullopt, false);
+        const NavBakeResult bake = NavMeshBaker::BakeSync(scene, profiles, opts);
+        ok &= Check(bake.Succeeded, "Dynamic arena bake must succeed");
+
+        NavigationWorld world;
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{1u, 0, glm::vec3{-16.f, -2.f, -16.f}, glm::vec3{16.f, 6.f, 16.f}},
+                                      bake.AssetData),
+                    "Mounting dynamic TileCache volume must succeed");
+
+        const glm::vec3 start{-10.0f, 0.0f, 0.0f};
+        const glm::vec3 end{+10.0f, 0.0f, 0.0f};
+
+        const NavPathResult directPath = world.FindPath(0u, start, end);
+        ok &= Check(directPath.Status == NavPathStatus::Success, "Initial clear path must succeed");
+        const float directLen = ComputePathLength(directPath.Points);
+        ok &= Check(directLen >= 19.5f && directLen <= 20.5f, "Initial clear path must be nearly straight (~20m)");
+
+        // Add blocking oriented box + cylinder in center, PLUS 70 perimeter obstacles to stress batching > MAX_REQUESTS (64).
+        NavObstacleDesc blockBox;
+        blockBox.Shape = NavObstacleShape::OrientedBox;
+        blockBox.Position = glm::vec3{0.0f, 0.5f, 0.0f};
+        blockBox.HalfExtents = glm::vec3{1.5f, 1.5f, 4.0f};
+        blockBox.YawRadians = 0.2f;
+        world.AddOrUpdateObstacle(100ull, blockBox);
+
+        NavObstacleDesc blockCyl;
+        blockCyl.Shape = NavObstacleShape::Cylinder;
+        blockCyl.Position = glm::vec3{0.0f, 0.0f, 4.5f};
+        blockCyl.Radius = 1.5f;
+        blockCyl.Height = 2.0f;
+        world.AddOrUpdateObstacle(101ull, blockCyl);
+
+        for (uint64_t i = 0; i < 70u; ++i) {
+            NavObstacleDesc perim;
+            perim.Shape = NavObstacleShape::Cylinder;
+            const float xPos = -14.0f + (static_cast<float>(i % 10u) * 3.0f);
+            const float zPos = (i < 35u) ? -13.5f : +13.5f;
+            perim.Position = glm::vec3{xPos, 0.0f, zPos};
+            perim.Radius = 0.35f;
+            perim.Height = 1.5f;
+            world.AddOrUpdateObstacle(200ull + i, perim);
+        }
+
+        // Drain with strict budget = 2 tiles/tick.
+        uint32_t ticks = 0;
+        bool converged = false;
+        while (ticks < 200u) {
+            const NavTileUpdateStats st = world.TickTileUpdates(1.0f / 60.0f, 2u);
+            ++ticks;
+            ok &= Check(st.RebuiltTiles <= 2u, "TickTileUpdates must never exceed maxTileRebuildsPerTick=2");
+            if (st.UpToDate) {
+                converged = true;
+                break;
+            }
+        }
+        ok &= Check(converged && ticks > 1u, "Budgeted tile rebuilds must converge across multiple ticks");
+
+        const NavPathResult detourPath = world.FindPath(0u, start, end);
+        ok &= Check(detourPath.Status == NavPathStatus::Success, "Detour path around carved obstacle must succeed");
+        const float detourLen = ComputePathLength(detourPath.Points);
+        float maxAbsZ = 0.0f;
+        for (const auto& pt : detourPath.Points) {
+            maxAbsZ = std::max(maxAbsZ, std::abs(pt.z));
+        }
+        ok &= Check(detourLen > directLen + 1.0f && maxAbsZ > 2.5f,
+                    "Path must visibly detour around center obstacles");
+
+        // Remove blocking center obstacles and confirm straight corridor returns.
+        world.RemoveObstacle(100ull);
+        world.RemoveObstacle(101ull);
+        for (uint32_t t = 0; t < 64u; ++t) {
+            if (world.TickTileUpdates(1.0f / 60.0f, 4u).UpToDate) {
+                break;
+            }
+        }
+        const NavPathResult restoredPath = world.FindPath(0u, start, end);
+        ok &= Check(restoredPath.Status == NavPathStatus::Success, "Restored path after obstacle removal must succeed");
+        ok &= Check(ComputePathLength(restoredPath.Points) <= 20.6f, "Restored path length must return to ~20m straight");
+
+        return ok;
+    }
+
+    bool TestMultiVolumePriorityAndCrowdSteering() {
+        std::cout << "[Test] MultiVolumePriorityAndCrowdSteering...\n";
+        bool ok = true;
+
+        std::vector<NavAgentProfile> profiles = {MakeStandardProfile(0u, "Humanoid", 0.5f)};
+        NavBakeOptions opts;
+        opts.EnableDynamicObstacles = true;
+
+        const NavGeometryInput walkScene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 15.0f, NavAreaId::Walkable, false);
+        const NavGeometryInput roadScene = BuildArenaSceneGeometry(profiles, opts.DefaultAreaCosts, 15.0f, NavAreaId::Road, false);
+        const NavBakeResult walkBake = NavMeshBaker::BakeSync(walkScene, profiles, opts);
+        const NavBakeResult roadBake = NavMeshBaker::BakeSync(roadScene, profiles, opts);
+        ok &= Check(walkBake.Succeeded && roadBake.Succeeded, "Multi-volume test bakes must succeed");
+
+        NavigationWorld world;
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{100u, 1, glm::vec3{-15.f, -2.f, -15.f}, glm::vec3{15.f, 5.f, 15.f}},
+                                      walkBake.AssetData),
+                    "Mount low-priority volume must succeed");
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{200u, 10, glm::vec3{-15.f, -2.f, -15.f}, glm::vec3{15.f, 5.f, 15.f}},
+                                      roadBake.AssetData),
+                    "Mount high-priority volume must succeed");
+
+        const NavPointSample highPriSample = world.FindNearestPoint(0u, glm::vec3{0.0f, 0.0f, 0.0f});
+        ok &= Check(highPriSample.Valid && highPriSample.AreaId == NavAreaId::Road,
+                    "Overlapping volumes must resolve to highest Priority volume (Road)");
+
+        // Equal priority must tie-break deterministically by ascending VolumeId.
+        world.Clear();
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{10u, 5, glm::vec3{-15.f, -2.f, -15.f}, glm::vec3{15.f, 5.f, 15.f}},
+                                      walkBake.AssetData),
+                    "Mount volume ID 10 must succeed");
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{20u, 5, glm::vec3{-15.f, -2.f, -15.f}, glm::vec3{15.f, 5.f, 15.f}},
+                                      roadBake.AssetData),
+                    "Mount volume ID 20 must succeed");
+        const NavPointSample tieSample = world.FindNearestPoint(0u, glm::vec3{0.0f, 0.0f, 0.0f});
+        ok &= Check(tieSample.Valid && tieSample.AreaId == NavAreaId::Walkable,
+                    "Equal-priority overlapping volumes must tie-break by ascending VolumeId");
+
+        // Crowd steering + spatial queries + debug lines + memory telemetry + incremental tile replacement.
+        world.Clear();
+        ok &= Check(world.MountVolume(NavVolumeMountDesc{1u, 0, glm::vec3{-15.f, -2.f, -15.f}, glm::vec3{15.f, 5.f, 15.f}},
+                                      walkBake.AssetData),
+                    "Mount clean crowd volume must succeed");
+
+        NavCrowdAgentParams ap;
+        ap.Radius = 0.5f;
+        ap.Height = 1.8f;
+        ap.MaxSpeed = 4.0f;
+        ap.MaxAcceleration = 12.0f;
+        ap.ObstacleAvoidance = true;
+        ap.Separation = true;
+
+        const NavCrowdAgentHandle agentA = world.AddAgent(0u, glm::vec3{-7.0f, 0.0f, 0.0f}, ap);
+        const NavCrowdAgentHandle agentB = world.AddAgent(0u, glm::vec3{+7.0f, 0.0f, 0.1f}, ap);
+        ok &= Check(agentA != kInvalidCrowdAgentHandle && agentB != kInvalidCrowdAgentHandle,
+                    "Both crowd agents must be added successfully");
+        ok &= Check(world.RequestMoveTarget(agentA, glm::vec3{+7.0f, 0.0f, 0.0f}), "RequestMoveTarget A must succeed");
+        ok &= Check(world.RequestMoveTarget(agentB, glm::vec3{-7.0f, 0.0f, 0.0f}), "RequestMoveTarget B must succeed");
+
+        float minSep = 1e6f;
+        for (int step = 0; step < 240; ++step) {
+            world.TickCrowd(1.0f / 60.0f);
+            NavCrowdAgentState sA, sB;
+            ok &= Check(world.GetAgentState(agentA, sA) && world.GetAgentState(agentB, sB),
+                        "GetAgentState must succeed during simulation");
+            if (step == 30) {
+                ok &= Check(world.SyncAgentPositionAndVelocity(agentA, sA.Position, sA.Velocity, 0.75f),
+                            "SyncAgentPositionAndVelocity must succeed");
+            }
+            minSep = std::min(minSep, glm::distance(sA.Position, sB.Position));
+        }
+
+        NavCrowdAgentState endA, endB;
+        ok &= Check(world.GetAgentState(agentA, endA) && world.GetAgentState(agentB, endB),
+                    "Final GetAgentState must succeed");
+        ok &= Check(endA.Position.x > 2.0f && endB.Position.x < -2.0f,
+                    "Crossing crowd agents must make substantial progress toward targets");
+        ok &= Check(minSep >= 0.4f, "RVO/separation must keep crossing crowd agents from passing through center zero-distance");
+
+        // Raycast across boundary
+        const NavRaycastHit hit = world.RaycastNavMesh(0u, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{25.0f, 0.0f, 0.0f});
+        ok &= Check(hit.Hit && hit.T < 1.0f && hit.HitPoint.x <= 15.2f, "Raycast must hit navmesh outer edge");
+
+        // Seeded deterministic random samples
+        const NavPointSample r1 = world.FindRandomPoint(0u, {}, 12345u);
+        const NavPointSample r2 = world.FindRandomPoint(0u, {}, 12345u);
+        ok &= Check(r1.Valid && r2.Valid && glm::distance(r1.Position, r2.Position) < 1e-5f,
+                    "Seeded FindRandomPoint must be deterministic");
+
+        const NavPointSample c1 = world.FindRandomPointAroundCircle(0u, glm::vec3{0.0f, 0.0f, 0.0f}, 4.0f, {}, 67890u);
+        const NavPointSample c2 = world.FindRandomPointAroundCircle(0u, glm::vec3{0.0f, 0.0f, 0.0f}, 4.0f, {}, 67890u);
+        ok &= Check(c1.Valid && c2.Valid && glm::distance(c1.Position, c2.Position) < 1e-5f,
+                    "Seeded FindRandomPointAroundCircle must be deterministic");
+
+        // Debug lines & memory telemetry
+        std::vector<NavDebugLine> lines;
+        world.ExtractDebugLines(NavDebugDraw_All, lines);
+        ok &= Check(!lines.empty(), "ExtractDebugLines(NavDebugDraw_All) must emit lines");
+        ok &= Check(world.GetTotalResidentMemoryBytes() > 0u, "Resident NavMesh memory telemetry must be > 0");
+        const auto stats = Kite::MemoryTelemetryRegistry::Get().GetSnapshot();
+        bool foundDomain = false;
+        for (const auto& d : stats.Domains) {
+            if (d.Name == "NavigationTiles" && d.CurrentBytes > 0u) {
+                foundDomain = true;
+                break;
+            }
+        }
+        ok &= Check(foundDomain, "MemoryTelemetryRegistry must track non-zero 'NavigationTiles' gauge");
+
+        // Incremental dirty tile rebuild & hot swap
+        std::vector<NavBakeTileData> rebuiltTiles;
+        ok &= Check(NavMeshBaker::RebuildDirtyTiles(
+                        walkScene, profiles[0], opts,
+                        glm::vec3{-2.0f, -1.0f, -2.0f}, glm::vec3{2.0f, 2.0f, 2.0f},
+                        rebuiltTiles) && !rebuiltTiles.empty(),
+                    "RebuildDirtyTiles must produce updated tiles");
+        ok &= Check(world.ReplaceVolumeLayerTiles(1u, 0u, rebuiltTiles),
+                    "ReplaceVolumeLayerTiles must hot-swap tiles cleanly");
+
+        ok &= Check(world.RemoveAgent(agentA) && world.RemoveAgent(agentB), "Removing crowd agents must succeed");
+        world.Clear();
+        ok &= Check(world.GetMountedVolumeCount() == 0u, "Clear must unmount all volumes");
+
+        return ok;
+    }
+
+} // namespace
+
+int main() {
+    bool ok = true;
+
+    ok &= TestRecastPolyRef64AndCoreLZ4Roundtrip();
+    ok &= TestGeometryBuilderQuantizationAndSplitHashes();
+    ok &= TestMultiAgentBakeAndWorkerCountDeterminism();
+    ok &= TestAsyncBakeCancelSafety();
+    ok &= TestKTDCNavmRoundtripAndCorruptRejection();
+    ok &= TestDynamicObstacleCarvingAndRebuildBudget();
+    ok &= TestMultiVolumePriorityAndCrowdSteering();
+
+    Kite::MemoryTelemetryRegistry::Get().Shutdown();
+
+    if (!ok) {
+        std::cerr << "KiteNavigationCoreTests: FAIL\n";
+        return 1;
+    }
+    std::cout << "KiteNavigationCoreTests: PASS\n";
+    return 0;
+}

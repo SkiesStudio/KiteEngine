@@ -58,9 +58,9 @@
 
 | Req ID | Legacy ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|---|
-| `C31-01` | `M25-05` | Core LZ4/`SectionedBinaryWriter` exports, vendored `recastnavigation` `v1.6.0` (`DT_POLYREF64`), Level-1 `Engine/Navigation` + `architecture_rules.json` bans | `M31-A0.1a`, `M31-A0.1b` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks` | Pending |
-| `C31-02` | `M25-05` | `NavAgentProfile`, `NavAreaId` (`0..63`), `NavQueryFilter`, `SurfaceAreaRule`, `NavGeometryBuilder`, `NavMeshTileCache` (LZ4), `NavigationWorld` queries | `M31-A0.2` | §4.1 | `NavigationCoreUnitTests` | Pending |
-| `C31-03` | `M25-06` | Deterministic multi-threaded Recast/TileCache async baker (`JobSystem` + `OperationOwner` cancel/progress) & `KTDC` `NAVM` serialization | `M31-A1.1`, `M31-A1.2` | §4.1 | `NavigationCoreUnitTests` | Pending |
+| `C31-01` | `M25-05` | Core LZ4/`SectionedBinaryWriter` exports, vendored `recastnavigation` `v1.6.0` (`DT_POLYREF64`), Level-1 `Engine/Navigation` + `architecture_rules.json` bans | `M31-A0.1a`, `M31-A0.1b` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks` | Verified (Wave 0) |
+| `C31-02` | `M25-05` | `NavAgentProfile`, `NavAreaId` (`0..63`), `NavQueryFilter`, `SurfaceAreaRule`, `NavGeometryBuilder`, `NavMeshTileCache` (LZ4), `NavigationWorld` queries | `M31-A0.2` | §4.1 | `NavigationCoreUnitTests` | Verified (Wave 0) |
+| `C31-03` | `M25-06` | Deterministic multi-threaded Recast/TileCache async baker (`JobSystem` + `OperationOwner` cancel/progress) & `KTDC` `NAVM` serialization | `M31-A1.1`, `M31-A1.2` | §4.1 | `NavigationCoreUnitTests` | Verified (Wave 0) |
 | `C31-04` | `M25-06` | Dual thin walkable adapters (Cooker `.kitescene`/delta-Prefab/`AssetSerializer` + live `SceneNavigationBridge`) + `Terrain` SDK provider feeding `NavGeometryBuilder` | `M31-B1.1`, `M31-C2.1b` | §1.2, §4.2 | `NavigationCoreUnitTests` | Pending |
 | `C31-05` | `M25-06` | `KTDC` `NAVM` `.kitenav` split hashes, `CookGraph` reachability, `NavigationCooker` (`DerivedCacheStore` + `KTPK` v2), `AssetLinter` `N001`–`N004` | `M31-B1.2`, `M31-B2.1`, `M31-B2.2` | §1.2, §4.2 | `NavigationCoreUnitTests` | Pending |
 | `C31-06` | `M25-07` | ECS Nav components (`NavMeshVolume` Tier-2 + `BakedNavBytes`, 4 Tier-1 components) via M25 `TypeDescriptor` codecs/Prefabs/Undo | `M31-C1.1` | §1.5, §4.3 | `NavigationCoreUnitTests`, `ReflectionAndSerializationTests` | Pending |
