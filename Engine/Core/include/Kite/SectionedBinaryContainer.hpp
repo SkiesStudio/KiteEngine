@@ -53,19 +53,19 @@ namespace Kite {
             uint32_t UncompressedSizeOrFlags = 0;
         };
 
-        static bool Serialize(const char domainFourCC[4],
-                              const SHA256Digest& productKey,
-                              const std::vector<SectionInput>& sections,
-                              std::vector<uint8_t>& outBytes,
-                              uint32_t flags = 0,
-                              std::string* outError = nullptr);
+        KITE_API static bool Serialize(const char domainFourCC[4],
+                                       const SHA256Digest& productKey,
+                                       const std::vector<SectionInput>& sections,
+                                       std::vector<uint8_t>& outBytes,
+                                       uint32_t flags = 0,
+                                       std::string* outError = nullptr);
 
-        static bool WriteToFile(const std::filesystem::path& path,
-                                const char domainFourCC[4],
-                                const SHA256Digest& productKey,
-                                const std::vector<SectionInput>& sections,
-                                uint32_t flags = 0,
-                                std::string* outError = nullptr);
+        KITE_API static bool WriteToFile(const std::filesystem::path& path,
+                                         const char domainFourCC[4],
+                                         const SHA256Digest& productKey,
+                                         const std::vector<SectionInput>& sections,
+                                         uint32_t flags = 0,
+                                         std::string* outError = nullptr);
     };
 
     class SectionedBinaryReader {
