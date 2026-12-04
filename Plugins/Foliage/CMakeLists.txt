@@ -2,6 +2,7 @@ if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(FoliageRuntime runtime
         Runtime/src/FoliagePluginRuntime.cpp
         Runtime/src/FoliageContainer.cpp
+        Runtime/src/FoliageScatterEngine.cpp
     )
     if(TARGET FoliageRuntime)
         target_include_directories(FoliageRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")

@@ -26,6 +26,7 @@ struct FoliageCellSpeciesGroup {
     std::uint64_t SpecHash = 0ull;
     std::vector<Kite::SDK::FoliageInstancePOD> Instances;
     std::vector<std::uint64_t> VisibilityBitmask;
+    std::uint64_t BatchId = 0ull;
 };
 
 struct FoliageSpatialCell {

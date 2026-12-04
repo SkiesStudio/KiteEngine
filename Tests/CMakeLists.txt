@@ -634,6 +634,7 @@ if(KITE_BUILD_EDITOR)
     add_library(KiteTestFoliageRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePluginRuntime.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
     )
     target_include_directories(KiteTestFoliageRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"

@@ -1,6 +1,7 @@
 #include <Kite/PluginSDK.hpp>
 #include <Kite/Contracts/WorldPluginContracts.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
+#include <KiteFoliage/FoliageScatterEngine.hpp>
 #include <KiteFoliage/NativeFoliage.hpp>
 
 #include <algorithm>
@@ -25,6 +26,8 @@ const Kite::SDK::WorldQueryService* worldQueryService = nullptr;
 const Kite::SDK::PluginBusService* busService = nullptr;
 const Kite::SDK::SimulationScaleService* simScaleService = nullptr;
 std::uint64_t g_Owner = 0ull;
+std::uint64_t g_TerrainModSubId = 0ull;
+std::uint64_t g_SplineModSubId = 0ull;
 
 std::mutex g_VolumesMutex;
 std::vector<Data*> g_TrackedVolumes;
@@ -34,8 +37,14 @@ void SyncVolumeBatchesToGPU(Data& data) {
         return;
     }
     for (auto& cell : data.Cells) {
-        for (const auto& sp : cell.Species) {
-            if (sp.Instances.empty()) continue;
+        for (auto& sp : cell.Species) {
+            if (sp.Instances.empty()) {
+                if (sp.BatchId != 0ull && procGeoService->DestroyInstancedBatch) {
+                    procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, sp.BatchId);
+                    sp.BatchId = 0ull;
+                }
+                continue;
+            }
             Kite::SDK::InstancedBatchDescPOD desc{};
             desc.StructSize = sizeof(desc);
             desc.Version = Kite::SDK::Version;
@@ -49,7 +58,7 @@ void SyncVolumeBatchesToGPU(Data& data) {
             desc.LODDistances = sp.LODDistances.data();
             desc.LODCount = std::clamp<std::uint32_t>(sp.LODCount, 1u, 4u);
             desc.ShadowPolicy = sp.ShadowPolicy;
-            desc.Visible = data.Visible ? 1u : 0u;
+            desc.Visible = (data.Visible && cell.Resident) ? 1u : 0u;
             std::copy_n(cell.BoundsMin.begin(), 3, desc.BoundsMin);
             std::copy_n(cell.BoundsMax.begin(), 3, desc.BoundsMax);
             desc.CullDistance = sp.CullDistance;
@@ -58,11 +67,11 @@ void SyncVolumeBatchesToGPU(Data& data) {
             desc.Instances = sp.Instances.data();
             desc.InstanceCount = static_cast<std::uint32_t>(sp.Instances.size());
 
-            std::uint64_t assignedId = cell.BatchId;
+            std::uint64_t assignedId = sp.BatchId;
             if (procGeoService->UpsertInstancedBatch(
-                    procGeoService->User, g_Owner, data.SceneId, cell.BatchId, &desc, &assignedId) ==
+                    procGeoService->User, g_Owner, data.SceneId, sp.BatchId, &desc, &assignedId) ==
                 Kite::SDK::ProceduralGeometryStatus::Ok) {
-                cell.BatchId = assignedId;
+                sp.BatchId = assignedId;
             }
         }
     }
@@ -77,12 +86,52 @@ void SyncVolumeBatchesToGPU(Data& data) {
 void DestroyVolumeBatches(Data& data) {
     if (procGeoService && procGeoService->DestroyInstancedBatch && g_Owner != 0ull && data.SceneId != 0ull) {
         for (auto& cell : data.Cells) {
-            if (cell.BatchId != 0ull) {
-                procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, cell.BatchId);
-                cell.BatchId = 0ull;
+            for (auto& sp : cell.Species) {
+                if (sp.BatchId != 0ull) {
+                    procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, sp.BatchId);
+                    sp.BatchId = 0ull;
+                }
+            }
+            cell.BatchId = 0ull;
+        }
+    }
+}
+
+void MarkOverlappingCellsDirty(std::uint64_t sceneId, const float boundsMin[3], const float boundsMax[3]) {
+    std::lock_guard<std::mutex> lock(g_VolumesMutex);
+    for (Data* d : g_TrackedVolumes) {
+        if (!d || d->SceneId != sceneId) continue;
+        for (auto& cell : d->Cells) {
+            if (cell.BoundsMax[0] >= boundsMin[0] && cell.BoundsMin[0] <= boundsMax[0] &&
+                cell.BoundsMax[2] >= boundsMin[2] && cell.BoundsMin[2] <= boundsMax[2]) {
+                cell.Dirty = true;
             }
         }
     }
+}
+
+void OnTerrainModifiedEvent(void*,
+                            std::uint64_t sceneId,
+                            const char*,
+                            const void* payloadBytes,
+                            std::uint32_t byteSize) {
+    if (!payloadBytes || byteSize < sizeof(Kite::SDK::Contracts::TerrainModifiedEventV1)) return;
+    Kite::SDK::Contracts::TerrainModifiedEventV1 evt{};
+    std::memcpy(&evt, payloadBytes, sizeof(evt));
+    MarkOverlappingCellsDirty(evt.SceneId != 0ull ? evt.SceneId : sceneId, evt.BoundsMin, evt.BoundsMax);
+}
+
+void OnSplineModifiedEvent(void*,
+                           std::uint64_t sceneId,
+                           const char*,
+                           const void* payloadBytes,
+                           std::uint32_t byteSize) {
+    if (!payloadBytes || byteSize < sizeof(Kite::SDK::Contracts::SplineModifiedEventV1)) return;
+    Kite::SDK::Contracts::SplineModifiedEventV1 evt{};
+    std::memcpy(&evt, payloadBytes, sizeof(evt));
+    const float expandedMin[3]{evt.BoundsMin[0] - 8.0f, evt.BoundsMin[1] - 8.0f, evt.BoundsMin[2] - 8.0f};
+    const float expandedMax[3]{evt.BoundsMax[0] + 8.0f, evt.BoundsMax[1] + 8.0f, evt.BoundsMax[2] + 8.0f};
+    MarkOverlappingCellsDirty(evt.SceneId != 0ull ? evt.SceneId : sceneId, expandedMin, expandedMax);
 }
 
 void ParsePayload(Data& d, const char* payload, std::uint32_t bytes) {
@@ -157,7 +206,10 @@ void* Clone(void*, const void* srcRaw, Kite::SDK::EntityRef dstEntity, const Kit
     copy->SceneId = dstEntity.Scene;
     copy->EntityId = dstEntity.Entity;
     copy->Running = false;
-    for (auto& cell : copy->Cells) cell.BatchId = 0ull;
+    for (auto& cell : copy->Cells) {
+        cell.BatchId = 0ull;
+        for (auto& sp : cell.Species) sp.BatchId = 0ull;
+    }
     std::lock_guard<std::mutex> lock(g_VolumesMutex);
     g_TrackedVolumes.push_back(copy);
     return copy;
@@ -174,6 +226,7 @@ void Start(void*, void* raw, Kite::SDK::EntityRef entity) {
         if (KiteFoliage::FoliageContainer::LoadFromVfsProject(
                 d->DataPath.c_str(), assetIOService, g_Owner, cellSize, d->Cells)) {
             d->CellSizeMeters = cellSize;
+            for (auto& c : d->Cells) c.Resident = true;
         }
     }
     SyncVolumeBatchesToGPU(*d);
@@ -192,6 +245,31 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
     if (!d) return;
     d->SceneId = entity.Scene;
     d->EntityId = entity.Entity;
+    bool rebuiltAny = false;
+    for (const auto& c : d->Cells) {
+        if (c.Dirty) { rebuiltAny = true; break; }
+    }
+    if (rebuiltAny && !d->SpeciesPalette.empty()) {
+        const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
+            busService, worldQueryService, g_Owner, d->SceneId);
+        for (auto& c : d->Cells) {
+            if (!c.Dirty) continue;
+            KiteFoliage::FoliageSpatialCell nextCell{};
+            if (KiteFoliage::FoliageScatterEngine::ScatterCellDirect(
+                    env, d->SpeciesPalette, c.CellX, c.CellZ, d->CellSizeMeters, 1u, nextCell)) {
+                // Transfer existing batch IDs per species before replacing
+                for (auto& newSp : nextCell.Species) {
+                    for (const auto& oldSp : c.Species) {
+                        if (oldSp.SpeciesId == newSp.SpeciesId) {
+                            newSp.BatchId = oldSp.BatchId;
+                            break;
+                        }
+                    }
+                }
+                c = std::move(nextCell);
+            }
+        }
+    }
     SyncVolumeBatchesToGPU(*d);
 }
 
@@ -206,6 +284,75 @@ void UpdateBatch(void*, void* const* instances, const Kite::SDK::EntityRef* enti
 
 KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_api_version() noexcept {
     return 1u;
+}
+
+KITE_PLUGIN_EXPORT bool kite_foliage_scatter_region(void* compPtr,
+                                                    std::int32_t minCellX,
+                                                    std::int32_t minCellZ,
+                                                    std::int32_t maxCellX,
+                                                    std::int32_t maxCellZ,
+                                                    std::uint32_t seedOffset) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d || minCellX > maxCellX || minCellZ > maxCellZ) return false;
+    const auto env = KiteFoliage::FoliageScatterEngine::QueryEnvironmentFromSDK(
+        busService, worldQueryService, g_Owner, d->SceneId);
+    for (std::int32_t cz = minCellZ; cz <= maxCellZ; ++cz) {
+        for (std::int32_t cx = minCellX; cx <= maxCellX; ++cx) {
+            KiteFoliage::FoliageSpatialCell built{};
+            if (!KiteFoliage::FoliageScatterEngine::ScatterCellDirect(
+                    env, d->SpeciesPalette, cx, cz, d->CellSizeMeters, seedOffset, built)) {
+                continue;
+            }
+            bool replaced = false;
+            for (auto& existing : d->Cells) {
+                if (existing.CellX == cx && existing.CellZ == cz) {
+                    for (auto& newSp : built.Species) {
+                        for (const auto& oldSp : existing.Species) {
+                            if (oldSp.SpeciesId == newSp.SpeciesId) {
+                                newSp.BatchId = oldSp.BatchId;
+                                break;
+                            }
+                        }
+                    }
+                    existing = std::move(built);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                d->Cells.push_back(std::move(built));
+            }
+        }
+    }
+    SyncVolumeBatchesToGPU(*d);
+    return true;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_cell_count(const void* compPtr) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    return d ? static_cast<std::uint32_t>(d->Cells.size()) : 0u;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_dirty_cell_count(const void* compPtr) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    if (!d) return 0u;
+    std::uint32_t n = 0u;
+    for (const auto& c : d->Cells) {
+        if (c.Dirty) ++n;
+    }
+    return n;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_instance_count(const void* compPtr) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    if (!d) return 0u;
+    std::uint32_t total = 0u;
+    for (const auto& c : d->Cells) {
+        for (const auto& s : c.Species) {
+            total += static_cast<std::uint32_t>(s.Instances.size());
+        }
+    }
+    return total;
 }
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
@@ -240,6 +387,15 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data, Kite::SDK::SimulationScaleServiceId,
                               sizeof(Kite::SDK::SimulationScaleService)));
 
+        if (busService && busService->SubscribePluginEvent) {
+            (void)busService->SubscribePluginEvent(
+                busService->User, g_Owner, Kite::SDK::Contracts::kTerrainModifiedEventTopic,
+                &OnTerrainModifiedEvent, nullptr, &g_TerrainModSubId);
+            (void)busService->SubscribePluginEvent(
+                busService->User, g_Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
+                &OnSplineModifiedEvent, nullptr, &g_SplineModSubId);
+        }
+
         Kite::SDK::ComponentType type{};
         type.StructSize = sizeof(type);
         type.TypeId = "kite.foliage/FoliageVolume";
@@ -260,6 +416,16 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (busService && busService->UnsubscribePluginEvent && g_Owner != 0ull) {
+        if (g_TerrainModSubId != 0ull) {
+            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_TerrainModSubId);
+            g_TerrainModSubId = 0ull;
+        }
+        if (g_SplineModSubId != 0ull) {
+            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_SplineModSubId);
+            g_SplineModSubId = 0ull;
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(g_VolumesMutex);
         for (Data* d : g_TrackedVolumes) {
