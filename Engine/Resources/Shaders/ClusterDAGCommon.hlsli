@@ -12,6 +12,14 @@
 #define KITE_CDGQ_QHEADER_STRIDE           48u
 #define KITE_CDGQ_FLAG_EXTERIOR_BOUNDARY   1u
 #define KITE_CDGQ_FLAG_HAS_TANGENT         2u
+#define KITE_CBVH_MAGIC                    0x48564243u
+#define KITE_CBVH_VERSION                  1u
+#define KITE_CBVH_FANOUT                   4u
+#define KITE_CBVH_MAX_DEPTH                10u
+#define KITE_CBVH_NODE_STRIDE              256u
+#define KITE_CBVH_SLOT_STRIDE              64u
+#define KITE_CBVH_SLOT_FLAG_VALID          1u
+#define KITE_CBVH_SLOT_FLAG_LEAF           2u
 #define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
 #define KITE_CDAG_MAX_GPU_NODES            4096u
 #define KITE_CDAG_MAX_GPU_GROUPS           2048u
@@ -329,6 +337,131 @@ inline uint3 KiteLoadClusterLocalTriangleIndices(
     uint byte2 = shift + 2u;
     uint i2 = (byte2 < 4u) ? ((w0 >> (byte2 * 8u)) & 0xFFu) : ((w1 >> ((byte2 - 4u) * 8u)) & 0xFFu);
     return uint3(i0, i1, i2);
+}
+
+struct KiteClusterBVHHeader {
+    uint Magic;
+    uint Version;
+    uint BVHNodeCount;
+    uint BVHClusterIndexCount;
+
+    uint RootBVHNodeIndex;
+    uint MaxBVHDepth;
+    uint TotalDAGNodeCount;
+    uint ParentErrorsByteOffset;
+
+    uint BVHNodesByteOffset;
+    uint ClusterIndicesByteOffset;
+    uint DAGNodesByteOffset;
+    uint TotalBlobBytes;
+
+    uint LevelCount;
+    uint QuantizeStepShiftBits;
+    uint GeometryHashLo;
+    uint GeometryHashHi;
+};
+
+struct KiteClusterBVHChildSlot {
+    float4 BoundsMinAndMaxParentError;
+    float4 BoundsMaxAndMinSelfError;
+    float4 LODSphere;
+    uint   ChildOffset;
+    uint   ChildCount;
+    uint   Flags;
+    uint   MaterialMaskOrSlot;
+};
+
+inline KiteClusterBVHHeader KiteLoadClusterBVHHeader(ByteAddressBuffer buf, uint baseOffset) {
+    uint4 w0 = buf.Load4(baseOffset + 0u);
+    uint4 w1 = buf.Load4(baseOffset + 16u);
+    uint4 w2 = buf.Load4(baseOffset + 32u);
+    uint4 w3 = buf.Load4(baseOffset + 48u);
+    KiteClusterBVHHeader h;
+    h.Magic                  = w0.x; h.Version = w0.y; h.BVHNodeCount = w0.z; h.BVHClusterIndexCount = w0.w;
+    h.RootBVHNodeIndex       = w1.x; h.MaxBVHDepth = w1.y; h.TotalDAGNodeCount = w1.z; h.ParentErrorsByteOffset = w1.w;
+    h.BVHNodesByteOffset     = w2.x; h.ClusterIndicesByteOffset = w2.y; h.DAGNodesByteOffset = w2.z; h.TotalBlobBytes = w2.w;
+    h.LevelCount             = w3.x; h.QuantizeStepShiftBits = w3.y; h.GeometryHashLo = w3.z; h.GeometryHashHi = w3.w;
+    return h;
+}
+
+inline KiteClusterBVHChildSlot KiteLoadClusterBVHChildSlot(
+    ByteAddressBuffer buf,
+    uint baseOffset,
+    uint bvhNodesOffset,
+    uint bvhNodeIndex,
+    uint slotIndex)
+{
+    uint addr = baseOffset + bvhNodesOffset + bvhNodeIndex * KITE_CBVH_NODE_STRIDE + slotIndex * KITE_CBVH_SLOT_STRIDE;
+    KiteClusterBVHChildSlot s;
+    s.BoundsMinAndMaxParentError = asfloat(buf.Load4(addr + 0u));
+    s.BoundsMaxAndMinSelfError   = asfloat(buf.Load4(addr + 16u));
+    s.LODSphere                  = asfloat(buf.Load4(addr + 32u));
+    uint4 meta                   = buf.Load4(addr + 48u);
+    s.ChildOffset                = meta.x;
+    s.ChildCount                 = meta.y;
+    s.Flags                      = meta.z;
+    s.MaterialMaskOrSlot         = meta.w;
+    return s;
+}
+
+inline float KiteLoadClusterParentError(ByteAddressBuffer buf, uint baseOffset, uint parentErrorsOffset, uint dagNodeIndex) {
+    return asfloat(buf.Load(baseOffset + parentErrorsOffset + dagNodeIndex * 4u));
+}
+
+inline bool KiteClusterBVHSlotMayContainCut(KiteClusterBVHChildSlot slot, GPUInstanceData inst, DAGCutConstants cut) {
+    if ((slot.Flags & KITE_CBVH_SLOT_FLAG_VALID) == 0u || slot.ChildCount == 0u) {
+        return false;
+    }
+    float3 worldCenter =
+        inst.WorldCol0.xyz * slot.LODSphere.x +
+        inst.WorldCol1.xyz * slot.LODSphere.y +
+        inst.WorldCol2.xyz * slot.LODSphere.z +
+        inst.WorldCol3.xyz;
+    float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
+    float worldRadius = max(slot.LODSphere.w * axisScale, 0.0);
+    float distCenter = length(worldCenter - cut.CameraPosAndNear.xyz);
+    float nearClip = max(cut.CameraPosAndNear.w, 1e-4);
+    float distMin = max(distCenter - worldRadius, nearClip);
+    float distMax = max(distCenter + worldRadius, nearClip);
+    float projScalePixels = cut.ProjectionParams.x;
+    float errThresholdPx = cut.ProjectionParams.y;
+    bool isPersp = (cut.ProjectionParams.w > 0.5);
+
+    float maxParentErr = slot.BoundsMinAndMaxParentError.w;
+    if (maxParentErr < 1e29) {
+        float worldMaxErr = max(maxParentErr * axisScale, 0.0);
+        float upperProjParentErr = isPersp ? (worldMaxErr * projScalePixels / distMin) : (worldMaxErr * projScalePixels);
+        if (!(upperProjParentErr > errThresholdPx)) {
+            return false;
+        }
+    }
+
+    float minSelfErr = slot.BoundsMaxAndMinSelfError.w;
+    if (minSelfErr > 0.0) {
+        float worldMinErr = max(minSelfErr * axisScale, 0.0);
+        float lowerProjSelfErr = isPersp ? (worldMinErr * projScalePixels / distMax) : (worldMinErr * projScalePixels);
+        if (!(lowerProjSelfErr <= errThresholdPx)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool KiteClusterMatchesExactCut(
+    GPUClusterDAGNode node,
+    float parentError,
+    GPUInstanceData inst,
+    DAGCutConstants cut)
+{
+    float selfProjErr = KiteComputeDAGProjectedError(node.SelfSphere, node.ConeAxisAndError.w, inst, cut);
+    if (!(selfProjErr <= cut.ProjectionParams.y)) {
+        return false;
+    }
+    if (parentError >= 1e29) {
+        return true;
+    }
+    float parProjErr = KiteComputeDAGProjectedError(node.ParentSphere, parentError, inst, cut);
+    return (parProjErr > cut.ProjectionParams.y);
 }
 
 #endif // KITE_CLUSTER_DAG_COMMON_HLSLI

@@ -24,6 +24,12 @@ namespace Kite {
     inline constexpr uint32_t kStaticClusterDAGGPUVersion               = 1u;
     inline constexpr uint32_t kStaticClusterDAGQuantizedMagic           = 0x51474443u; // 'CDGQ'
     inline constexpr uint32_t kStaticClusterDAGQuantizedVersion         = 2u;
+    inline constexpr uint32_t kStaticClusterDAGBVHMagic                 = 0x48564243u; // 'CBVH'
+    inline constexpr uint32_t kStaticClusterDAGBVHVersion               = 1u;
+    inline constexpr uint32_t kStaticClusterDAGBVHFanout                = 4u;
+    inline constexpr uint32_t kStaticClusterDAGBVHMaxDepth              = 10u;
+    inline constexpr uint32_t kStaticClusterBVHSlotFlagValid            = 1u << 0;
+    inline constexpr uint32_t kStaticClusterBVHSlotFlagLeaf             = 1u << 1;
     inline constexpr int32_t  kStaticClusterDAGDefaultQuantizeStepShift = -13;
     inline constexpr int32_t  kStaticClusterDAGQuantizedDeltaBias       = 8192;
     inline constexpr int32_t  kStaticClusterDAGQuantizedDeltaMin        = -8192;
@@ -75,6 +81,54 @@ namespace Kite {
         bool operator==(const GPUQuantizedClusterPayloadHeader&) const = default;
     };
     static_assert(sizeof(GPUQuantizedClusterPayloadHeader) == 32, "GPUQuantizedClusterPayloadHeader must be 32 bytes");
+
+    /// Byte-locked 64-byte 4-way Cluster BVH child slot (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct alignas(16) ClusterBVHChildSlot {
+        glm::vec4 BoundsMinAndMaxParentError{ 0.0f }; // xyz = AABB min, w = max ParentError (1e30f if root present)
+        glm::vec4 BoundsMaxAndMinSelfError{ 0.0f };   // xyz = AABB max, w = min SelfError (0.0f if leaf present)
+        glm::vec4 LODSphere{ 0.0f };                  // xyz = conservative enclosing sphere center, w = radius
+        uint32_t ChildOffset = 0u;                    // Internal: child BVH node index; Leaf: offset into BVHClusterIndices
+        uint32_t ChildCount = 0u;                     // Internal: 1; Leaf: cluster count in batch; Empty: 0
+        uint32_t Flags = 0u;                          // bit0=Valid, bit1=IsLeaf, bits8..15=MaxLevel, bits16..31=StreamingPageIndex
+        uint32_t MaterialMaskOrSlot = 0u;             // Uniform material slot or 0xFFFFFFFF if mixed
+
+        bool operator==(const ClusterBVHChildSlot&) const = default;
+    };
+    static_assert(sizeof(ClusterBVHChildSlot) == 64, "ClusterBVHChildSlot must be 64 bytes");
+
+    /// Byte-locked 256-byte 4-way Cluster BVH node (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct alignas(16) ClusterBVHNode {
+        ClusterBVHChildSlot Children[kStaticClusterDAGBVHFanout]{};
+
+        bool operator==(const ClusterBVHNode&) const = default;
+    };
+    static_assert(sizeof(ClusterBVHNode) == 256, "ClusterBVHNode must be 256 bytes");
+
+    /// Byte-locked 64-byte GPU Cluster BVH header (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct alignas(16) ClusterBVHHeader {
+        uint32_t Magic = kStaticClusterDAGBVHMagic;
+        uint32_t Version = kStaticClusterDAGBVHVersion;
+        uint32_t BVHNodeCount = 0u;
+        uint32_t BVHClusterIndexCount = 0u;
+
+        uint32_t RootBVHNodeIndex = 0u;
+        uint32_t MaxBVHDepth = 0u;
+        uint32_t TotalDAGNodeCount = 0u;
+        uint32_t ParentErrorsByteOffset = 0u;
+
+        uint32_t BVHNodesByteOffset = 0u;
+        uint32_t ClusterIndicesByteOffset = 0u;
+        uint32_t DAGNodesByteOffset = 0u;
+        uint32_t TotalBlobBytes = 0u;
+
+        uint32_t LevelCount = 0u;
+        uint32_t QuantizeStepShiftBits = 0u;
+        uint32_t GeometryHashLo = 0u;
+        uint32_t GeometryHashHi = 0u;
+
+        bool operator==(const ClusterBVHHeader&) const = default;
+    };
+    static_assert(sizeof(ClusterBVHHeader) == 64, "ClusterBVHHeader must be 64 bytes");
 
     struct StaticClusterDAGProfile {
         StaticMeshletProfile BaseMeshletProfile{};
@@ -167,6 +221,10 @@ namespace Kite {
         int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
         std::vector<GPUQuantizedClusterHeader> QuantizedClusterHeaders;
         std::vector<QuantizedClusterVertex> QuantizedClusterVertices;
+        uint32_t RootBVHNodeIndex = 0u;
+        uint32_t MaxBVHDepth = 0u;
+        std::vector<ClusterBVHNode> BVHNodes;
+        std::vector<uint32_t> BVHClusterIndices;
 
         bool Empty() const { return Nodes.empty(); }
         uint32_t TotalLeafTriangleCount() const { return static_cast<uint32_t>(LeafSourceTriangleIndices.size()); }
@@ -217,6 +275,11 @@ namespace Kite {
         KITE_API static bool PackQuantizedClusterPayload(const StaticClusterDAGData& data,
                                                          std::vector<uint8_t>& outPayload,
                                                          std::string* outError = nullptr);
+
+        /// Packs a 64B-aligned GPU `CBVH` N-ary Cluster BVH blob scaling beyond 4096 nodes (`1M+` tris/mesh).
+        KITE_API static bool PackGPUBVHBlob(const StaticClusterDAGData& data,
+                                            std::vector<uint8_t>& outBlob,
+                                            std::string* outError = nullptr);
 
         /// Crack-free power-of-2 integer grid position quantization / dequantization.
         KITE_API static int32_t QuantizePositionAxis(float coord, int32_t stepShift);

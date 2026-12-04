@@ -37,6 +37,7 @@ namespace Kite {
         depsHasher.Update(StaticClusterDAGBuilder::ComputeProfileHash(clusterDAGProfile).Bytes.data(), 32u);
         depsHasher.UpdateU32(generateClusterDAG ? 1u : 0u);
         depsHasher.UpdateU32(kStaticClusterDAGSchemaVersion);
+        depsHasher.UpdateU32(kStaticClusterDAGBVHVersion);
 
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalUUID;

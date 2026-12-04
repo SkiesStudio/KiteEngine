@@ -27,8 +27,18 @@ namespace Kite {
             int64_t Y = 0;
             int64_t Z = 0;
 
+            bool operator==(const QuantizedPosKey&) const = default;
             bool operator<(const QuantizedPosKey& o) const {
                 return std::tie(X, Y, Z) < std::tie(o.X, o.Y, o.Z);
+            }
+        };
+
+        struct QuantizedPosKeyHash {
+            size_t operator()(const QuantizedPosKey& k) const noexcept {
+                uint64_t h = static_cast<uint64_t>(k.X) * 0x9e3779b97f4a7c15ull;
+                h ^= static_cast<uint64_t>(k.Y) * 0xbf58476d1ce4e5b9ull;
+                h ^= static_cast<uint64_t>(k.Z) * 0x94d049bb133111ebull;
+                return static_cast<size_t>(h ^ (h >> 30u));
             }
         };
 
@@ -47,31 +57,87 @@ namespace Kite {
             bool operator==(const TriKey&) const = default;
         };
 
-        struct TriKeyHash {
-            size_t operator()(const TriKey& k) const noexcept {
-                uint64_t h = static_cast<uint64_t>(k.A) * 0x9e3779b97f4a7c15ull;
-                h ^= static_cast<uint64_t>(k.B) * 0xbf58476d1ce4e5b9ull;
-                h ^= static_cast<uint64_t>(k.C) * 0x94d049bb133111ebull;
-                return static_cast<size_t>(h ^ (h >> 30u));
-            }
-        };
-
-        struct EdgeKey {
-            uint32_t V0 = 0u;
-            uint32_t V1 = 0u;
-            bool operator==(const EdgeKey&) const = default;
-        };
-
-        struct EdgeKeyHash {
-            size_t operator()(const EdgeKey& k) const noexcept {
-                const uint64_t combined = (static_cast<uint64_t>(k.V0) << 32u) | static_cast<uint64_t>(k.V1);
-                return static_cast<size_t>(combined ^ (combined >> 31u) * 0x9e3779b97f4a7c15ull);
-            }
-        };
-
-        EdgeKey MakeEdgeKey(uint32_t a, uint32_t b) {
-            return (a <= b) ? EdgeKey{ a, b } : EdgeKey{ b, a };
+        uint64_t HashTriKeyU64(const TriKey& k) noexcept {
+            uint64_t h = static_cast<uint64_t>(k.A) * 0x9e3779b97f4a7c15ull;
+            h ^= static_cast<uint64_t>(k.B) * 0xbf58476d1ce4e5b9ull;
+            h ^= static_cast<uint64_t>(k.C) * 0x94d049bb133111ebull;
+            h ^= (h >> 30u);
+            h *= 0xbf58476d1ce4e5b9ull;
+            return h ^ (h >> 31u);
         }
+
+        uint64_t MakeEdgeKeyU64(uint32_t a, uint32_t b) noexcept {
+            const uint32_t lo = (a <= b) ? a : b;
+            const uint32_t hi = (a <= b) ? b : a;
+            return (static_cast<uint64_t>(lo) << 32u) | static_cast<uint64_t>(hi);
+        }
+
+        uint64_t HashEdgeU64(uint64_t k) noexcept {
+            k ^= (k >> 30u);
+            k *= 0xbf58476d1ce4e5b9ull;
+            k ^= (k >> 27u);
+            k *= 0x94d049bb133111ebull;
+            return k ^ (k >> 31u);
+        }
+
+        template<typename TValue>
+        class FlatEdgeMap {
+        public:
+            struct Slot {
+                uint64_t Key = UINT64_MAX;
+                TValue Value{};
+            };
+
+            explicit FlatEdgeMap(size_t expectedItems) {
+                size_t cap = 64u;
+                const size_t minCap = std::max<size_t>(64u, expectedItems * 2u);
+                while (cap < minCap) cap <<= 1u;
+                m_Mask = cap - 1u;
+                m_Slots.resize(cap);
+            }
+
+            TValue& FindOrInsert(uint64_t key, bool& outInserted) {
+                size_t idx = static_cast<size_t>(HashEdgeU64(key)) & m_Mask;
+                for (;;) {
+                    Slot& s = m_Slots[idx];
+                    if (s.Key == key) {
+                        outInserted = false;
+                        return s.Value;
+                    }
+                    if (s.Key == UINT64_MAX) {
+                        s.Key = key;
+                        outInserted = true;
+                        return s.Value;
+                    }
+                    idx = (idx + 1u) & m_Mask;
+                }
+            }
+
+            const TValue* Find(uint64_t key) const {
+                size_t idx = static_cast<size_t>(HashEdgeU64(key)) & m_Mask;
+                for (;;) {
+                    const Slot& s = m_Slots[idx];
+                    if (s.Key == key) return &s.Value;
+                    if (s.Key == UINT64_MAX) return nullptr;
+                    idx = (idx + 1u) & m_Mask;
+                }
+            }
+
+        private:
+            std::vector<Slot> m_Slots;
+            size_t m_Mask = 0u;
+        };
+
+        struct SrcEdgeInfo {
+            uint32_t Count = 0u;
+            uint32_t FirstSlot = UINT32_MAX;
+            uint8_t MultiSlot = 0u;
+        };
+
+        struct EdgeMeshletInfo {
+            uint32_t FirstMeshlet = UINT32_MAX;
+            uint8_t MultiMeshlet = 0u;
+        };
 
         bool NormalizeAndValidateRanges(const std::vector<StaticMeshMaterialRange>& inputRanges,
                                         uint32_t totalIndexCount,
@@ -247,9 +313,11 @@ namespace Kite {
             }
         }
 
-        std::unordered_set<uint64_t> seenClusterIDs;
+        std::vector<uint64_t> seenClusterIDs;
         seenClusterIDs.reserve(data.Meshlets.size());
         std::vector<uint8_t> seenSourceTris(totalSourceTris, 0u);
+        std::vector<uint32_t> seenVertStamp(data.SourceVertexCount, 0u);
+        uint32_t curVertStamp = 0u;
 
         uint32_t expectedVOff = 0u;
         uint32_t expectedTOff = 0u;
@@ -257,9 +325,7 @@ namespace Kite {
 
         for (size_t mi = 0; mi < data.Meshlets.size(); ++mi) {
             const auto& m = data.Meshlets[mi];
-            if (!seenClusterIDs.insert(m.StableClusterID).second) {
-                return fail("Duplicate StableClusterID in meshlet data");
-            }
+            seenClusterIDs.push_back(m.StableClusterID);
             if (m.VertexCount < 3u || m.VertexCount > data.MaxVertices) {
                 return fail("Meshlet VertexCount violates profile bounds");
             }
@@ -293,17 +359,17 @@ namespace Kite {
                 return fail("Meshlet cone bounds non-finite");
             }
 
-            std::unordered_set<uint32_t> localVertSet;
-            localVertSet.reserve(m.VertexCount);
+            ++curVertStamp;
             uint32_t actualBoundaryVerts = 0u;
             for (uint32_t lv = 0u; lv < m.VertexCount; ++lv) {
                 const uint32_t gv = data.MeshletVertices[m.VertexOffset + lv];
                 if (gv >= data.SourceVertexCount) {
                     return fail("Meshlet vertex index out of source vertex bounds");
                 }
-                if (!localVertSet.insert(gv).second) {
+                if (seenVertStamp[gv] == curVertStamp) {
                     return fail("Meshlet contains duplicate global vertex indirection");
                 }
+                seenVertStamp[gv] = curVertStamp;
                 if (data.MeshletVertexBoundaryFlags[m.VertexOffset + lv] != 0u) {
                     ++actualBoundaryVerts;
                 }
@@ -363,6 +429,12 @@ namespace Kite {
             expectedTOff != data.MeshletTriangles.size() ||
             expectedSrcTriOff != data.SourceTriangleIndices.size()) {
             return fail("Meshlet buffer lengths do not match sum of descriptors");
+        }
+        std::sort(seenClusterIDs.begin(), seenClusterIDs.end());
+        for (size_t i = 1u; i < seenClusterIDs.size(); ++i) {
+            if (seenClusterIDs[i] == seenClusterIDs[i - 1u]) {
+                return fail("Duplicate StableClusterID in meshlet data");
+            }
         }
         for (uint8_t seen : seenSourceTris) {
             if (seen == 0u) {
@@ -432,19 +504,27 @@ namespace Kite {
 
         std::unordered_map<uint32_t, uint32_t> slotOrdinals;
 
-        // Precompute source edge and position-coincident material-seam metadata for boundary classification.
-        std::unordered_map<EdgeKey, std::pair<uint32_t, std::set<uint32_t>>, EdgeKeyHash> sourceEdgeInfo;
-        sourceEdgeInfo.reserve(indexCount / 2u);
+        // Precompute source edge and position-coincident material-seam metadata without per-edge heap allocations.
+        FlatEdgeMap<SrcEdgeInfo> sourceEdgeInfo(indexCount / 2u + indexCount / 4u);
         for (const auto& range : normRanges) {
             for (uint32_t p = range.IndexOffset; p < range.IndexOffset + range.IndexCount; p += 3u) {
                 const uint32_t v0 = source.Indices[p + 0u];
                 const uint32_t v1 = source.Indices[p + 1u];
                 const uint32_t v2 = source.Indices[p + 2u];
-                const EdgeKey edges[3] = { MakeEdgeKey(v0, v1), MakeEdgeKey(v1, v2), MakeEdgeKey(v2, v0) };
-                for (const EdgeKey& ek : edges) {
-                    auto& entry = sourceEdgeInfo[ek];
-                    entry.first += 1u;
-                    entry.second.insert(range.MaterialSlot);
+                const uint64_t edges[3] = {
+                    MakeEdgeKeyU64(v0, v1),
+                    MakeEdgeKeyU64(v1, v2),
+                    MakeEdgeKeyU64(v2, v0)
+                };
+                for (uint64_t ek : edges) {
+                    bool inserted = false;
+                    SrcEdgeInfo& entry = sourceEdgeInfo.FindOrInsert(ek, inserted);
+                    entry.Count += 1u;
+                    if (inserted) {
+                        entry.FirstSlot = range.MaterialSlot;
+                    } else if (entry.FirstSlot != range.MaterialSlot) {
+                        entry.MultiSlot = 1u;
+                    }
                 }
             }
         }
@@ -455,7 +535,8 @@ namespace Kite {
                 uint32_t FirstSlot = UINT32_MAX;
                 bool SharedSeam = false;
             };
-            std::map<QuantizedPosKey, PosSlotInfo> posSlots;
+            std::unordered_map<QuantizedPosKey, PosSlotInfo, QuantizedPosKeyHash> posSlots;
+            posSlots.reserve(vertexCount / 2u);
             for (const auto& range : normRanges) {
                 for (uint32_t p = range.IndexOffset; p < range.IndexOffset + range.IndexCount; ++p) {
                     const uint32_t v = source.Indices[p];
@@ -502,13 +583,53 @@ namespace Kite {
                 return fail("meshopt_buildMeshlets produced 0 meshlets");
             }
 
-            // Build exact 1:1 triangle lookup within this material range.
-            std::unordered_map<TriKey, std::deque<uint32_t>, TriKeyHash> triQueue;
-            triQueue.reserve(range.IndexCount / 3u);
-            for (uint32_t p = range.IndexOffset; p < range.IndexOffset + range.IndexCount; p += 3u) {
+            // Build O(1) flat open-addressed triangle -> source-triangle FIFO mapping (zero per-tri allocations).
+            const uint32_t rangeTriCount = range.IndexCount / 3u;
+            const uint32_t rangeFirstTri = range.IndexOffset / 3u;
+            struct TriHashSlot {
+                TriKey Key{};
+                uint32_t HeadLocalTri = UINT32_MAX;
+            };
+            size_t htCap = 64u;
+            while (htCap < static_cast<size_t>(rangeTriCount) * 2u) htCap <<= 1u;
+            const size_t htMask = htCap - 1u;
+            std::vector<TriHashSlot> triTable(htCap);
+            std::vector<uint32_t> triNext(rangeTriCount, UINT32_MAX);
+            // Insert in reverse order so singly-linked list head pops in ascending FIFO source-triangle order.
+            for (uint32_t rt = rangeTriCount; rt-- > 0u;) {
+                const uint32_t p = range.IndexOffset + rt * 3u;
                 const TriKey tk{ source.Indices[p + 0u], source.Indices[p + 1u], source.Indices[p + 2u] };
-                triQueue[tk].push_back(p / 3u);
+                size_t idx = static_cast<size_t>(HashTriKeyU64(tk)) & htMask;
+                for (;;) {
+                    TriHashSlot& slot = triTable[idx];
+                    if (slot.HeadLocalTri == UINT32_MAX) {
+                        slot.Key = tk;
+                        slot.HeadLocalTri = rt;
+                        break;
+                    }
+                    if (slot.Key == tk) {
+                        triNext[rt] = slot.HeadLocalTri;
+                        slot.HeadLocalTri = rt;
+                        break;
+                    }
+                    idx = (idx + 1u) & htMask;
+                }
             }
+            auto popSourceTri = [&](const TriKey& tk, uint32_t& outSrcTri) -> bool {
+                size_t idx = static_cast<size_t>(HashTriKeyU64(tk)) & htMask;
+                for (;;) {
+                    TriHashSlot& slot = triTable[idx];
+                    if (slot.HeadLocalTri == UINT32_MAX) {
+                        if (slot.Key == TriKey{}) return false;
+                    } else if (slot.Key == tk) {
+                        const uint32_t localTri = slot.HeadLocalTri;
+                        slot.HeadLocalTri = triNext[localTri];
+                        outSrcTri = rangeFirstTri + localTri;
+                        return true;
+                    }
+                    idx = (idx + 1u) & htMask;
+                }
+            };
 
             uint32_t& slotOrdinal = slotOrdinals[range.MaterialSlot];
 
@@ -572,22 +693,20 @@ namespace Kite {
                     data.MeshletTriangles.push_back(l2);
 
                     const TriKey tk{ vPtr[l0], vPtr[l1], vPtr[l2] };
-                    auto qIt = triQueue.find(tk);
-                    if (qIt == triQueue.end() || qIt->second.empty()) {
+                    uint32_t mappedSrcTri = 0u;
+                    if (!popSourceTri(tk, mappedSrcTri)) {
                         return fail("Failed mapping emitted meshlet triangle back to source triangle");
                     }
-                    data.SourceTriangleIndices.push_back(qIt->second.front());
-                    qIt->second.pop_front();
+                    data.SourceTriangleIndices.push_back(mappedSrcTri);
                 }
 
                 data.Meshlets.push_back(desc);
             }
         }
 
-        // Compute inter-cluster, open-border, and material-seam locked boundary metadata.
+        // Compute inter-cluster, open-border, and material-seam locked boundary metadata with flat edge map.
         data.MeshletVertexBoundaryFlags.assign(data.MeshletVertices.size(), 0u);
-        std::unordered_map<EdgeKey, std::set<uint32_t>, EdgeKeyHash> edgeToMeshlets;
-        edgeToMeshlets.reserve(data.SourceIndexCount / 2u);
+        FlatEdgeMap<EdgeMeshletInfo> edgeToMeshlets(data.SourceIndexCount / 2u + data.SourceIndexCount / 4u);
         for (uint32_t mi = 0u; mi < static_cast<uint32_t>(data.Meshlets.size()); ++mi) {
             const auto& m = data.Meshlets[mi];
             for (uint32_t t = 0u; t < m.TriangleCount; ++t) {
@@ -595,15 +714,27 @@ namespace Kite {
                 const uint32_t v0 = data.MeshletVertices[m.VertexOffset + data.MeshletTriangles[tBase + 0u]];
                 const uint32_t v1 = data.MeshletVertices[m.VertexOffset + data.MeshletTriangles[tBase + 1u]];
                 const uint32_t v2 = data.MeshletVertices[m.VertexOffset + data.MeshletTriangles[tBase + 2u]];
-                edgeToMeshlets[MakeEdgeKey(v0, v1)].insert(mi);
-                edgeToMeshlets[MakeEdgeKey(v1, v2)].insert(mi);
-                edgeToMeshlets[MakeEdgeKey(v2, v0)].insert(mi);
+                const uint64_t edges[3] = {
+                    MakeEdgeKeyU64(v0, v1),
+                    MakeEdgeKeyU64(v1, v2),
+                    MakeEdgeKeyU64(v2, v0)
+                };
+                for (uint64_t ek : edges) {
+                    bool inserted = false;
+                    EdgeMeshletInfo& info = edgeToMeshlets.FindOrInsert(ek, inserted);
+                    if (inserted) {
+                        info.FirstMeshlet = mi;
+                    } else if (info.FirstMeshlet != mi) {
+                        info.MultiMeshlet = 1u;
+                    }
+                }
             }
         }
 
+        std::vector<uint32_t> boundaryLocalEdges;
         for (uint32_t mi = 0u; mi < static_cast<uint32_t>(data.Meshlets.size()); ++mi) {
             auto& m = data.Meshlets[mi];
-            std::unordered_set<uint32_t> boundaryLocalEdges;
+            boundaryLocalEdges.clear();
             for (uint32_t t = 0u; t < m.TriangleCount; ++t) {
                 const uint32_t tBase = m.TriangleOffset + t * 3u;
                 const uint8_t lIdx[3] = {
@@ -616,22 +747,22 @@ namespace Kite {
                     const uint8_t lb = lIdx[(e + 1u) % 3u];
                     const uint32_t ga = data.MeshletVertices[m.VertexOffset + la];
                     const uint32_t gb = data.MeshletVertices[m.VertexOffset + lb];
-                    const EdgeKey ek = MakeEdgeKey(ga, gb);
+                    const uint64_t ek = MakeEdgeKeyU64(ga, gb);
 
                     uint8_t edgeVertFlags = 0u;
-                    const auto meshletIt = edgeToMeshlets.find(ek);
-                    if (meshletIt != edgeToMeshlets.end() && meshletIt->second.size() > 1u) {
+                    const EdgeMeshletInfo* meshletInfo = edgeToMeshlets.Find(ek);
+                    if (meshletInfo && meshletInfo->MultiMeshlet != 0u) {
                         edgeVertFlags |= kStaticMeshletVertexBoundaryCluster;
                         m.Flags |= kStaticMeshletFlagHasClusterBoundary;
                     }
-                    const auto srcIt = sourceEdgeInfo.find(ek);
-                    if (srcIt != sourceEdgeInfo.end()) {
-                        if (profile.LockOpenBorders && srcIt->second.first == 1u) {
+                    const SrcEdgeInfo* srcInfo = sourceEdgeInfo.Find(ek);
+                    if (srcInfo) {
+                        if (profile.LockOpenBorders && srcInfo->Count == 1u) {
                             edgeVertFlags |= kStaticMeshletVertexBoundaryOpenBorder;
                             m.Flags |= kStaticMeshletFlagHasOpenBorder;
                         }
                         if (profile.LockMaterialSeams &&
-                            (srcIt->second.second.size() > 1u ||
+                            (srcInfo->MultiSlot != 0u ||
                              (vertexPositionSeamFlag[ga] != 0u && vertexPositionSeamFlag[gb] != 0u))) {
                             edgeVertFlags |= kStaticMeshletVertexBoundaryMaterialSeam;
                             m.Flags |= kStaticMeshletFlagHasMaterialSeam;
@@ -643,10 +774,12 @@ namespace Kite {
                         data.MeshletVertexBoundaryFlags[m.VertexOffset + lb] |= edgeVertFlags;
                         const uint32_t eMin = std::min<uint32_t>(la, lb);
                         const uint32_t eMax = std::max<uint32_t>(la, lb);
-                        boundaryLocalEdges.insert((eMin << 16u) | eMax);
+                        boundaryLocalEdges.push_back((eMin << 16u) | eMax);
                     }
                 }
             }
+            std::sort(boundaryLocalEdges.begin(), boundaryLocalEdges.end());
+            boundaryLocalEdges.erase(std::unique(boundaryLocalEdges.begin(), boundaryLocalEdges.end()), boundaryLocalEdges.end());
 
             m.LockedBoundaryEdgeCount = static_cast<uint32_t>(boundaryLocalEdges.size());
             uint32_t bVertCount = 0u;

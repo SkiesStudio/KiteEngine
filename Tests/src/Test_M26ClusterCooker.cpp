@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +25,13 @@ namespace {
     static_assert(sizeof(GPUClusterDAGQuantizedPayloadHeader) == sizeof(GPUQuantizedClusterPayloadHeader));
     static_assert(kClusterDAGQuantizedMagic == kStaticClusterDAGQuantizedMagic);
     static_assert(kClusterDAGQuantizedVersion == kStaticClusterDAGQuantizedVersion);
+    static_assert(sizeof(GPUClusterBVHChildSlot) == sizeof(ClusterBVHChildSlot));
+    static_assert(sizeof(GPUClusterBVHNode) == sizeof(ClusterBVHNode));
+    static_assert(sizeof(GPUClusterBVHHeader) == sizeof(ClusterBVHHeader));
+    static_assert(kClusterDAGBVHMagic == kStaticClusterDAGBVHMagic);
+    static_assert(kClusterDAGBVHVersion == kStaticClusterDAGBVHVersion);
+    static_assert(kClusterDAGBVHFanout == kStaticClusterDAGBVHFanout);
+    static_assert(kClusterDAGBVHMaxDepth == kStaticClusterDAGBVHMaxDepth);
 
     bool Check(bool cond, const std::string& msg) {
         if (!cond) {
@@ -332,6 +340,10 @@ namespace {
         v1Dag.SchemaVersion = kStaticClusterDAGSchemaVersionV1;
         v1Dag.QuantizedClusterHeaders.clear();
         v1Dag.QuantizedClusterVertices.clear();
+        v1Dag.BVHNodes.clear();
+        v1Dag.BVHClusterIndices.clear();
+        v1Dag.RootBVHNodeIndex = 0u;
+        v1Dag.MaxBVHDepth = 0u;
         for (auto& n : v1Dag.Nodes) {
             n.QuantizedOrigin[0] = 0;
             n.QuantizedOrigin[1] = 0;
@@ -377,6 +389,193 @@ namespace {
         return ok;
     }
 
+    GPUInstanceData MakeTestIdentityInstance(uint32_t hierOff, uint32_t hierSize) {
+        GPUInstanceData inst{};
+        inst.WorldCol0 = { 1.0f, 0.0f, 0.0f, 0.0f };
+        inst.WorldCol1 = { 0.0f, 1.0f, 0.0f, 0.0f };
+        inst.WorldCol2 = { 0.0f, 0.0f, 1.0f, 0.0f };
+        inst.WorldCol3 = { 0.0f, 0.0f, 0.0f, 1.0f };
+        inst.LocalBoundsMinAndScale = { -5.0f, -1.0f, -5.0f, 1.0f };
+        inst.MaterialAndFlags.z = kGPUInstanceFlagHasClusterDAG;
+        inst.ClusterAndReserved.y = hierOff;
+        inst.ClusterAndReserved.z = hierSize;
+        inst.IdentityAndGeneration.w = 1u;
+        return inst;
+    }
+
+    bool TestClusterBVHExactCutEquivalence() {
+        bool ok = true;
+        const KiteMeshSource src = MakeDenseWaveGridMesh(64u); // 8,192 tris (~214 nodes <= 4096)
+        const uint32_t halfIndices = static_cast<uint32_t>(src.Indices.size() / 2u);
+        std::vector<StaticMeshMaterialRange> ranges = {
+            { 0u, 0u, halfIndices },
+            { 1u, halfIndices, static_cast<uint32_t>(src.Indices.size()) - halfIndices }
+        };
+
+        const auto buildRes = StaticClusterDAGBuilder::Build(src, {}, ranges);
+        ok &= Check(buildRes.Success, "BVH parity mesh DAG build must succeed: " + buildRes.ErrorMessage);
+        if (!buildRes.Success) return false;
+
+        std::vector<uint8_t> dagBlob;
+        std::vector<uint8_t> bvhBlob;
+        std::string err;
+        ok &= Check(StaticClusterDAGBuilder::PackGPUHierarchyBlob(buildRes.Data, dagBlob, &err),
+                    "PackGPUHierarchyBlob must succeed: " + err);
+        ok &= Check(StaticClusterDAGBuilder::PackGPUBVHBlob(buildRes.Data, bvhBlob, &err),
+                    "PackGPUBVHBlob must succeed: " + err);
+
+        constexpr uint32_t kHierOff = 256u;
+        std::vector<uint8_t> arenaBytes(kHierOff + dagBlob.size(), 0u);
+        std::memcpy(arenaBytes.data() + kHierOff, dagBlob.data(), dagBlob.size());
+
+        const GPUInstanceData inst = MakeTestIdentityInstance(kHierOff, static_cast<uint32_t>(dagBlob.size()));
+        DAGInstanceInput inp{};
+        inp.InstanceIndex = 0u;
+        inp.MaxLocalClustersOverride = kClusterDAGMaxGPUNodesPerMesh;
+
+        const float distances[] = { 1.5f, 15.0f, 180.0f };
+        for (float d : distances) {
+            DAGCutConstants constants{};
+            constants.CameraPosAndNear = { 0.0f, d, 0.5f, 0.1f };
+            constants.ProjectionParams = { 720.0f, 1.5f, 720.0f, 1.0f };
+            constants.Budgets = { 1u, 4096u, 4096u, kClusterDAGMaxGPUNodesPerMesh };
+            constants.FlagsAndArena = { 0u, static_cast<uint32_t>(arenaBytes.size()), 1u, 0u };
+
+            const auto dagCut = EvaluateClusterDAGCutCPU(
+                arenaBytes, std::span<const GPUInstanceData>(&inst, 1u), std::span<const DAGInstanceInput>(&inp, 1u), constants);
+            std::vector<uint32_t> dagSelected;
+            dagSelected.reserve(dagCut.SelectedClusters.size());
+            for (const auto& sc : dagCut.SelectedClusters) {
+                dagSelected.push_back(sc.ClusterIndex);
+            }
+            std::sort(dagSelected.begin(), dagSelected.end());
+
+            std::vector<uint32_t> bvhSelected;
+            uint32_t visited = 0u;
+            uint32_t pruned = 0u;
+            ok &= Check(EvaluateClusterBVHCutCPU(bvhBlob, inst, constants, bvhSelected, &visited, &pruned),
+                        "EvaluateClusterBVHCutCPU must succeed at d=" + std::to_string(d));
+            std::sort(bvhSelected.begin(), bvhSelected.end());
+
+            std::cout << "[INFO] BVH vs DAG cut at d=" << d << ": dagNodes=" << dagSelected.size()
+                      << ", bvhNodes=" << bvhSelected.size()
+                      << ", visitedBVH=" << visited << ", prunedSlots=" << pruned << "\n";
+            ok &= Check(dagSelected == bvhSelected,
+                        "ClusterBVH cut must exactly match unbounded ClusterDAG cut at d=" + std::to_string(d));
+            if (d >= 15.0f) {
+                ok &= Check(pruned > 0u, "ClusterBVH conservative error bounds must prune subtrees at mid/far distance");
+            }
+        }
+        return ok;
+    }
+
+    bool TestDeterministicBuildAndOneMillionTriScale() {
+        bool ok = true;
+
+        // 1. Strict binary determinism check on 32,768 triangles (128x128x2)
+        const KiteMeshSource srcDet = MakeDenseWaveGridMesh(128u);
+        StaticClusterDAGProfile profDet{};
+        profDet.MaxLevels = 16u;
+        const auto detA = StaticClusterDAGBuilder::Build(srcDet, profDet);
+        const auto detB = StaticClusterDAGBuilder::Build(srcDet, profDet);
+        ok &= Check(detA.Success && detB.Success, "Determinism 32768-tri builds must succeed");
+        if (detA.Success && detB.Success) {
+            std::vector<uint8_t> secA, secB, bvhA, bvhB;
+            ok &= Check(StaticClusterDAGBuilder::SerializeClusterDAGSection(detA.Data, secA) &&
+                        StaticClusterDAGBuilder::SerializeClusterDAGSection(detB.Data, secB) &&
+                        secA == secB,
+                        "Serialized CDAG v2 sections must be bit-identical across builds");
+            ok &= Check(StaticClusterDAGBuilder::PackGPUBVHBlob(detA.Data, bvhA) &&
+                        StaticClusterDAGBuilder::PackGPUBVHBlob(detB.Data, bvhB) &&
+                        bvhA == bvhB,
+                        "Packed CBVH GPU blobs must be bit-identical across builds");
+        }
+
+        // 2. 1M+ triangle cooker, validator, quantized payload, serialization, and cap-free BVH cut test
+        const auto tGen0 = std::chrono::steady_clock::now();
+        const KiteMeshSource src1M = MakeDenseWaveGridMesh(725u); // 725*725*2 = 1,051,250 tris, 527,076 verts
+        const uint32_t triCount1M = static_cast<uint32_t>(src1M.Indices.size() / 3u);
+        ok &= Check(triCount1M > 1000000u, "Scale test mesh must exceed 1,000,000 triangles");
+
+        const uint32_t halfIdx1M = static_cast<uint32_t>(src1M.Indices.size() / 2u);
+        std::vector<StaticMeshMaterialRange> ranges1M = {
+            { 0u, 0u, halfIdx1M },
+            { 1u, halfIdx1M, static_cast<uint32_t>(src1M.Indices.size()) - halfIdx1M }
+        };
+
+        StaticClusterDAGProfile prof1M{};
+        prof1M.MaxLevels = 16u;
+        const auto tBuild0 = std::chrono::steady_clock::now();
+        const auto build1M = StaticClusterDAGBuilder::Build(src1M, prof1M, ranges1M);
+        const auto tBuild1 = std::chrono::steady_clock::now();
+        const double genSec = std::chrono::duration<double>(tBuild0 - tGen0).count();
+        const double buildSec = std::chrono::duration<double>(tBuild1 - tBuild0).count();
+
+        ok &= Check(build1M.Success, "1,051,250-tri ClusterDAG+ClusterBVH build must succeed: " + build1M.ErrorMessage);
+        if (!build1M.Success) return false;
+
+        const StaticClusterDAGData& dag1M = build1M.Data;
+        ok &= Check(dag1M.Nodes.size() > kClusterDAGMaxGPUNodesPerMesh,
+                    "1M+ tri mesh must exceed legacy 4096 GPU node cap");
+        ok &= Check(dag1M.MaxBVHDepth >= 2u && dag1M.MaxBVHDepth <= kStaticClusterDAGBVHMaxDepth,
+                    "1M+ tri ClusterBVH depth must be bounded within [2, 10]");
+
+        std::string err;
+        std::vector<uint8_t> sec1M;
+        ok &= Check(StaticClusterDAGBuilder::SerializeClusterDAGSection(dag1M, sec1M, &err),
+                    "SerializeClusterDAGSection on 1M+ tri mesh must succeed: " + err);
+        StaticClusterDAGData rt1M{};
+        ok &= Check(StaticClusterDAGBuilder::DeserializeClusterDAGSection(sec1M, rt1M, &err),
+                    "DeserializeClusterDAGSection on 1M+ tri mesh must succeed: " + err);
+        ok &= Check(rt1M.BVHNodes.size() == dag1M.BVHNodes.size() &&
+                    rt1M.BVHClusterIndices.size() == dag1M.BVHClusterIndices.size() &&
+                    rt1M.MaxBVHDepth == dag1M.MaxBVHDepth &&
+                    rt1M.RootBVHNodeIndex == dag1M.RootBVHNodeIndex,
+                    "Deserialized 1M+ tri ClusterBVH metadata/counts must match");
+
+        std::vector<uint8_t> cdgq1M;
+        ok &= Check(StaticClusterDAGBuilder::PackQuantizedClusterPayload(dag1M, cdgq1M, &err),
+                    "PackQuantizedClusterPayload on 1M+ tri mesh must succeed: " + err);
+        const size_t rawBytes1M =
+            dag1M.ClusterVertices.size() * 48ull +
+            (dag1M.ClusterTriangles.size() / 3ull) * 12ull;
+        const double ratio1M = static_cast<double>(rawBytes1M) / static_cast<double>(cdgq1M.size());
+        ok &= Check(ratio1M >= 3.5, "1M+ tri CDGQ payload must achieve >= 3.5x compression");
+
+        std::vector<uint8_t> cbvh1M;
+        ok &= Check(StaticClusterDAGBuilder::PackGPUBVHBlob(dag1M, cbvh1M, &err),
+                    "PackGPUBVHBlob on 1M+ tri mesh must succeed: " + err);
+
+        const GPUInstanceData inst1M = MakeTestIdentityInstance(0u, 0u);
+        std::vector<uint32_t> farSel, nearSel;
+        uint32_t farVisited = 0u, farPruned = 0u, nearVisited = 0u, nearPruned = 0u;
+
+        DAGCutConstants farConst{};
+        farConst.CameraPosAndNear = { 0.0f, 500.0f, 0.0f, 0.1f };
+        farConst.ProjectionParams = { 720.0f, 2.0f, 720.0f, 1.0f };
+        farConst.Budgets = { 1u, 1000000u, 1000000u, 1000000u };
+        ok &= Check(EvaluateClusterBVHCutCPU(cbvh1M, inst1M, farConst, farSel, &farVisited, &farPruned),
+                    "1M+ tri far BVH cut evaluation must succeed");
+
+        DAGCutConstants nearConst{};
+        nearConst.CameraPosAndNear = { 0.0f, 0.5f, 0.0f, 0.05f };
+        nearConst.ProjectionParams = { 1200.0f, 0.02f, 1080.0f, 1.0f };
+        nearConst.Budgets = { 1u, 1000000u, 1000000u, 1000000u };
+        ok &= Check(EvaluateClusterBVHCutCPU(cbvh1M, inst1M, nearConst, nearSel, &nearVisited, &nearPruned),
+                    "1M+ tri near BVH cut evaluation must succeed");
+
+        std::cout << "[INFO] 1M+ Scale (" << triCount1M << " tris): gen=" << genSec << "s, cook=" << buildSec
+                  << "s, dagNodes=" << dag1M.Nodes.size() << ", groups=" << dag1M.Groups.size()
+                  << ", roots=" << dag1M.RootNodeIndices.size() << ", levels=" << dag1M.LevelCount
+                  << ", bvhNodes=" << dag1M.BVHNodes.size() << ", bvhDepth=" << dag1M.MaxBVHDepth
+                  << ", cbvhBytes=" << cbvh1M.size() << ", ratio=" << ratio1M << "x"
+                  << ", farCut=" << farSel.size() << ", nearCut=" << nearSel.size() << "\n";
+        ok &= Check(!farSel.empty() && farSel.size() < 256u, "Far 1M+ cut must select coarse root clusters");
+        ok &= Check(nearSel.size() > kClusterDAGMaxGPUNodesPerMesh,
+                    "Near 1M+ BVH cut must select > 4096 clusters without node cap");
+        return ok;
+    }
+
     bool TestClusterDAGCommonSM60ShaderCompile() {
         bool ok = true;
         auto& compiler = RHI::RHIShaderCompiler::Get();
@@ -400,9 +599,25 @@ void CSMain(uint3 tid : SV_DispatchThreadID) {
     KiteQuantizedClusterHeader ch = KiteLoadQuantizedClusterHeader(gPayload, 0u, ph.HeadersByteOffset, tid.x);
     KiteDecodedClusterVertex v = KiteDecodeQuantizedClusterVertex(gPayload, 0u, ch, 0u);
     uint3 tri = KiteLoadClusterLocalTriangleIndices(gPayload, 0u, ch, 0u);
+    KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(gPayload, 0u);
+    KiteClusterBVHChildSlot bs = KiteLoadClusterBVHChildSlot(gPayload, 0u, bh.BVHNodesByteOffset, bh.RootBVHNodeIndex, 0u);
+    GPUInstanceData inst;
+    inst.WorldCol0 = float4(1, 0, 0, 0);
+    inst.WorldCol1 = float4(0, 1, 0, 0);
+    inst.WorldCol2 = float4(0, 0, 1, 0);
+    inst.WorldCol3 = float4(0, 0, 0, 1);
+    inst.LocalBoundsMinAndScale = float4(0, 0, 0, 1);
+    DAGCutConstants cut;
+    cut.CameraPosAndNear = float4(0, 5, 0, 0.1);
+    cut.ProjectionParams = float4(720, 1.5, 720, 1);
+    bool keepSlot = KiteClusterBVHSlotMayContainCut(bs, inst, cut);
+    GPUClusterDAGNode dn = KiteLoadDAGNode(gPayload, 0u, bh.DAGNodesByteOffset, 0u);
+    float pErr = KiteLoadClusterParentError(gPayload, 0u, bh.ParentErrorsByteOffset, 0u);
+    bool matchCut = KiteClusterMatchesExactCut(dn, pErr, inst, cut);
     gOut[0] = float4(v.Position, asfloat(tri.x))
             + float4(v.Normal, v.Tangent.w)
-            + float4(v.Tangent.xyz, v.UV0.x + v.UV0.y + float(v.Flags));
+            + float4(v.Tangent.xyz, v.UV0.x + v.UV0.y + float(v.Flags))
+            + float4(keepSlot ? 1.0 : 0.0, matchCut ? 1.0 : 0.0, float(bs.ChildCount), float(bh.MaxBVHDepth));
 }
 )";
 
@@ -441,6 +656,8 @@ int main() {
     allOk &= TestQuantizedCodecPrecision();
     allOk &= TestDenseMultiMaterialMeshAndCrackFreeSeams();
     allOk &= TestKTDCV2RoundTripV1CompatAndFallback();
+    allOk &= TestClusterBVHExactCutEquivalence();
+    allOk &= TestDeterministicBuildAndOneMillionTriScale();
     allOk &= TestClusterDAGCommonSM60ShaderCompile();
     if (!allOk) {
         std::cerr << "[FAIL] KiteM26ClusterCookerTests failed\n";

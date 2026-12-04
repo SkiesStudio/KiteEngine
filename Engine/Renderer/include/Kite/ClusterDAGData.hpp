@@ -21,6 +21,12 @@ namespace Kite {
     inline constexpr uint32_t kClusterDAGGPUVersion           = 1u;
     inline constexpr uint32_t kClusterDAGQuantizedMagic       = 0x51474443u; // 'CDGQ'
     inline constexpr uint32_t kClusterDAGQuantizedVersion     = 2u;
+    inline constexpr uint32_t kClusterDAGBVHMagic             = 0x48564243u; // 'CBVH'
+    inline constexpr uint32_t kClusterDAGBVHVersion           = 1u;
+    inline constexpr uint32_t kClusterDAGBVHFanout            = 4u;
+    inline constexpr uint32_t kClusterDAGBVHMaxDepth          = 10u;
+    inline constexpr uint32_t kClusterBVHSlotFlagValid        = 1u << 0;
+    inline constexpr uint32_t kClusterBVHSlotFlagLeaf         = 1u << 1;
     inline constexpr int32_t  kClusterDAGDefaultStepShift     = -13;
     inline constexpr int32_t  kClusterDAGQuantizedDeltaBias   = 8192;
     inline constexpr uint32_t kClusterDAGInvalidIndex         = 0xFFFFFFFFu;
@@ -63,6 +69,48 @@ namespace Kite {
         uint32_t TotalPayloadBytes = 0u;
     };
     static_assert(sizeof(GPUClusterDAGQuantizedPayloadHeader) == 32);
+
+    /// Byte-locked 64-byte 4-way Cluster BVH child slot (mirrors `ClusterBVHChildSlot` / `ClusterDAGCommon.hlsli`).
+    struct alignas(16) GPUClusterBVHChildSlot {
+        glm::vec4 BoundsMinAndMaxParentError{ 0.0f };
+        glm::vec4 BoundsMaxAndMinSelfError{ 0.0f };
+        glm::vec4 LODSphere{ 0.0f };
+        uint32_t ChildOffset = 0u;
+        uint32_t ChildCount = 0u;
+        uint32_t Flags = 0u;
+        uint32_t MaterialMaskOrSlot = 0u;
+    };
+    static_assert(sizeof(GPUClusterBVHChildSlot) == 64, "GPUClusterBVHChildSlot must be 64 bytes");
+
+    /// Byte-locked 256-byte 4-way Cluster BVH node.
+    struct alignas(16) GPUClusterBVHNode {
+        GPUClusterBVHChildSlot Children[kClusterDAGBVHFanout]{};
+    };
+    static_assert(sizeof(GPUClusterBVHNode) == 256, "GPUClusterBVHNode must be 256 bytes");
+
+    /// Byte-locked 64-byte GPU Cluster BVH header.
+    struct alignas(16) GPUClusterBVHHeader {
+        uint32_t Magic = kClusterDAGBVHMagic;
+        uint32_t Version = kClusterDAGBVHVersion;
+        uint32_t BVHNodeCount = 0u;
+        uint32_t BVHClusterIndexCount = 0u;
+
+        uint32_t RootBVHNodeIndex = 0u;
+        uint32_t MaxBVHDepth = 0u;
+        uint32_t TotalDAGNodeCount = 0u;
+        uint32_t ParentErrorsByteOffset = 0u;
+
+        uint32_t BVHNodesByteOffset = 0u;
+        uint32_t ClusterIndicesByteOffset = 0u;
+        uint32_t DAGNodesByteOffset = 0u;
+        uint32_t TotalBlobBytes = 0u;
+
+        uint32_t LevelCount = 0u;
+        uint32_t QuantizeStepShiftBits = 0u;
+        uint32_t GeometryHashLo = 0u;
+        uint32_t GeometryHashHi = 0u;
+    };
+    static_assert(sizeof(GPUClusterBVHHeader) == 64, "GPUClusterBVHHeader must be 64 bytes");
 
     inline constexpr uint32_t kDAGCutModeNormal               = 0u;
     inline constexpr uint32_t kSelectedClusterFlagDiscreteFallback = 1u << 0;
@@ -526,6 +574,151 @@ namespace Kite {
             }
         }
         return out;
+    }
+
+    /// Cap-free CPU N-ary Cluster BVH cut evaluator matching `KiteClusterBVHSlotMayContainCut`/`KiteClusterMatchesExactCut`.
+    inline bool EvaluateClusterBVHCutCPU(std::span<const uint8_t> bvhBlob,
+                                         const GPUInstanceData& inst,
+                                         const DAGCutConstants& constants,
+                                         std::vector<uint32_t>& outSelectedNodes,
+                                         uint32_t* outVisitedBVHNodes = nullptr,
+                                         uint32_t* outPrunedSlots = nullptr) {
+        outSelectedNodes.clear();
+        if (outVisitedBVHNodes) *outVisitedBVHNodes = 0u;
+        if (outPrunedSlots) *outPrunedSlots = 0u;
+        if (bvhBlob.size() < sizeof(GPUClusterBVHHeader)) {
+            return false;
+        }
+
+        GPUClusterBVHHeader hdr{};
+        std::memcpy(&hdr, bvhBlob.data(), sizeof(hdr));
+        if (hdr.Magic != kClusterDAGBVHMagic ||
+            hdr.Version != kClusterDAGBVHVersion ||
+            hdr.BVHNodeCount == 0u ||
+            hdr.RootBVHNodeIndex >= hdr.BVHNodeCount ||
+            hdr.TotalDAGNodeCount == 0u ||
+            hdr.TotalBlobBytes > bvhBlob.size()) {
+            return false;
+        }
+
+        auto readBytes = [&](uint64_t off, void* dst, size_t n) -> bool {
+            if (off + n > bvhBlob.size()) return false;
+            std::memcpy(dst, bvhBlob.data() + off, n);
+            return true;
+        };
+
+        const float axisScale = std::max(inst.LocalBoundsMinAndScale.w, 1e-6f);
+        const float projScalePixels = constants.ProjectionParams.x;
+        const float errThresholdPx = constants.ProjectionParams.y;
+        const float nearClip = std::max(constants.CameraPosAndNear.w, 1e-4f);
+        const glm::vec3 camPos(constants.CameraPosAndNear);
+        const bool isPersp = (constants.ProjectionParams.w > 0.5f);
+
+        auto slotMayContainCut = [&](const GPUClusterBVHChildSlot& slot) -> bool {
+            if ((slot.Flags & kClusterBVHSlotFlagValid) == 0u || slot.ChildCount == 0u) {
+                return false;
+            }
+            const glm::vec3 worldCenter =
+                glm::vec3(inst.WorldCol0) * slot.LODSphere.x +
+                glm::vec3(inst.WorldCol1) * slot.LODSphere.y +
+                glm::vec3(inst.WorldCol2) * slot.LODSphere.z +
+                glm::vec3(inst.WorldCol3);
+            const float worldRadius = std::max(slot.LODSphere.w * axisScale, 0.0f);
+            const float distCenter = glm::length(worldCenter - camPos);
+            const float distMin = std::max(distCenter - worldRadius, nearClip);
+            const float distMax = std::max(distCenter + worldRadius, nearClip);
+
+            const float maxParentErr = slot.BoundsMinAndMaxParentError.w;
+            if (maxParentErr < 1e29f) {
+                const float worldMaxErr = std::max(maxParentErr * axisScale, 0.0f);
+                const float upperProjParentErr = isPersp
+                    ? (worldMaxErr * projScalePixels / distMin)
+                    : (worldMaxErr * projScalePixels);
+                if (!(upperProjParentErr > errThresholdPx)) {
+                    return false;
+                }
+            }
+
+            const float minSelfErr = slot.BoundsMaxAndMinSelfError.w;
+            if (minSelfErr > 0.0f) {
+                const float worldMinErr = std::max(minSelfErr * axisScale, 0.0f);
+                const float lowerProjSelfErr = isPersp
+                    ? (worldMinErr * projScalePixels / distMax)
+                    : (worldMinErr * projScalePixels);
+                if (!(lowerProjSelfErr <= errThresholdPx)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        std::vector<uint32_t> stack;
+        stack.reserve(128u);
+        stack.push_back(hdr.RootBVHNodeIndex);
+
+        while (!stack.empty()) {
+            const uint32_t bvhIdx = stack.back();
+            stack.pop_back();
+            if (bvhIdx >= hdr.BVHNodeCount) {
+                return false;
+            }
+            if (outVisitedBVHNodes) {
+                *outVisitedBVHNodes += 1u;
+            }
+
+            GPUClusterBVHNode bvhNode{};
+            if (!readBytes(static_cast<uint64_t>(hdr.BVHNodesByteOffset) +
+                               static_cast<uint64_t>(bvhIdx) * sizeof(GPUClusterBVHNode),
+                           &bvhNode, sizeof(bvhNode))) {
+                return false;
+            }
+
+            for (uint32_t si = 0u; si < kClusterDAGBVHFanout; ++si) {
+                const GPUClusterBVHChildSlot& slot = bvhNode.Children[si];
+                if ((slot.Flags & kClusterBVHSlotFlagValid) == 0u || slot.ChildCount == 0u) {
+                    continue;
+                }
+                if (!slotMayContainCut(slot)) {
+                    if (outPrunedSlots) {
+                        *outPrunedSlots += 1u;
+                    }
+                    continue;
+                }
+                if ((slot.Flags & kClusterBVHSlotFlagLeaf) != 0u) {
+                    for (uint32_t ci = 0u; ci < slot.ChildCount; ++ci) {
+                        uint32_t dagNodeIdx = 0u;
+                        if (!readBytes(static_cast<uint64_t>(hdr.ClusterIndicesByteOffset) +
+                                           static_cast<uint64_t>(slot.ChildOffset + ci) * sizeof(uint32_t),
+                                       &dagNodeIdx, sizeof(uint32_t)) ||
+                            dagNodeIdx >= hdr.TotalDAGNodeCount) {
+                            return false;
+                        }
+                        GPUClusterDAGNode node{};
+                        float parentErr = 1e30f;
+                        if (!readBytes(static_cast<uint64_t>(hdr.DAGNodesByteOffset) +
+                                           static_cast<uint64_t>(dagNodeIdx) * sizeof(GPUClusterDAGNode),
+                                       &node, sizeof(node)) ||
+                            !readBytes(static_cast<uint64_t>(hdr.ParentErrorsByteOffset) +
+                                           static_cast<uint64_t>(dagNodeIdx) * sizeof(float),
+                                       &parentErr, sizeof(float))) {
+                            return false;
+                        }
+
+                        const float selfProjErr = ComputeDAGProjectedErrorCPU(
+                            node.SelfSphere, node.ConeAxisAndError.w, inst, constants);
+                        const bool selfOk = (selfProjErr <= errThresholdPx);
+                        const bool parentCoarse = (parentErr >= 1e29f) ||
+                            (ComputeDAGProjectedErrorCPU(node.ParentSphere, parentErr, inst, constants) > errThresholdPx);
+                        if (selfOk && parentCoarse) {
+                            outSelectedNodes.push_back(dagNodeIdx);
+                        }
+                    }
+                } else {
+                    stack.push_back(slot.ChildOffset);
+                }
+            }
+        }
+        return true;
     }
 
 } // namespace Kite

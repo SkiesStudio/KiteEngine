@@ -28,8 +28,18 @@ namespace Kite {
             int64_t Y = 0;
             int64_t Z = 0;
 
+            bool operator==(const QuantizedPosKey&) const = default;
             bool operator<(const QuantizedPosKey& o) const {
                 return std::tie(X, Y, Z) < std::tie(o.X, o.Y, o.Z);
+            }
+        };
+
+        struct QuantizedPosKeyHash {
+            size_t operator()(const QuantizedPosKey& k) const noexcept {
+                uint64_t h = static_cast<uint64_t>(k.X) * 0x9e3779b97f4a7c15ull;
+                h ^= static_cast<uint64_t>(k.Y) * 0xbf58476d1ce4e5b9ull;
+                h ^= static_cast<uint64_t>(k.Z) * 0x94d049bb133111ebull;
+                return static_cast<size_t>(h ^ (h >> 30u));
             }
         };
 
@@ -51,11 +61,62 @@ namespace Kite {
             }
         };
 
-        struct EdgeKeyHash {
-            size_t operator()(const EdgeKey& k) const noexcept {
-                const uint64_t combined = (static_cast<uint64_t>(k.V0) << 32u) | static_cast<uint64_t>(k.V1);
-                return static_cast<size_t>((combined ^ (combined >> 31u)) * 0x9e3779b97f4a7c15ull);
+        uint64_t MakeEdgeKeyU64(uint32_t a, uint32_t b) noexcept {
+            const uint32_t lo = (a <= b) ? a : b;
+            const uint32_t hi = (a <= b) ? b : a;
+            return (static_cast<uint64_t>(lo) << 32u) | static_cast<uint64_t>(hi);
+        }
+
+        uint64_t HashEdgeU64(uint64_t k) noexcept {
+            k ^= (k >> 30u);
+            k *= 0xbf58476d1ce4e5b9ull;
+            k ^= (k >> 27u);
+            k *= 0x94d049bb133111ebull;
+            return k ^ (k >> 31u);
+        }
+
+        template<typename TValue>
+        class FlatEdgeMap {
+        public:
+            struct Slot {
+                uint64_t Key = UINT64_MAX;
+                TValue Value{};
+            };
+
+            explicit FlatEdgeMap(size_t expectedItems) {
+                size_t cap = 64u;
+                const size_t minCap = std::max<size_t>(64u, expectedItems * 2u);
+                while (cap < minCap) cap <<= 1u;
+                m_Mask = cap - 1u;
+                m_Slots.resize(cap);
             }
+
+            TValue& FindOrInsert(uint64_t key, bool& outInserted) {
+                size_t idx = static_cast<size_t>(HashEdgeU64(key)) & m_Mask;
+                for (;;) {
+                    Slot& s = m_Slots[idx];
+                    if (s.Key == key) {
+                        outInserted = false;
+                        return s.Value;
+                    }
+                    if (s.Key == UINT64_MAX) {
+                        s.Key = key;
+                        outInserted = true;
+                        return s.Value;
+                    }
+                    idx = (idx + 1u) & m_Mask;
+                }
+            }
+
+        private:
+            std::vector<Slot> m_Slots;
+            size_t m_Mask = 0u;
+        };
+
+        struct SrcEdgeInfo {
+            uint32_t Count = 0u;
+            uint32_t FirstSlot = UINT32_MAX;
+            uint8_t MultiSlot = 0u;
         };
 
         EdgeKey MakeEdgeKey(uint32_t a, uint32_t b) {
@@ -63,24 +124,28 @@ namespace Kite {
         }
 
         std::vector<EdgeKey> ComputeOddBoundaryEdges(std::span<const uint32_t> indices) {
-            std::unordered_map<EdgeKey, uint32_t, EdgeKeyHash> counts;
-            counts.reserve(indices.size() / 2u);
+            std::vector<uint64_t> edges;
+            edges.reserve(indices.size());
             for (size_t i = 0u; i + 2u < indices.size(); i += 3u) {
-                const uint32_t a = indices[i + 0u];
-                const uint32_t b = indices[i + 1u];
-                const uint32_t c = indices[i + 2u];
-                counts[MakeEdgeKey(a, b)] += 1u;
-                counts[MakeEdgeKey(b, c)] += 1u;
-                counts[MakeEdgeKey(c, a)] += 1u;
+                edges.push_back(MakeEdgeKeyU64(indices[i + 0u], indices[i + 1u]));
+                edges.push_back(MakeEdgeKeyU64(indices[i + 1u], indices[i + 2u]));
+                edges.push_back(MakeEdgeKeyU64(indices[i + 2u], indices[i + 0u]));
             }
+            std::sort(edges.begin(), edges.end());
             std::vector<EdgeKey> boundary;
-            boundary.reserve(counts.size() / 4u);
-            for (const auto& [ek, cnt] : counts) {
-                if ((cnt & 1u) != 0u) {
-                    boundary.push_back(ek);
+            boundary.reserve(edges.size() / 4u);
+            size_t i = 0u;
+            while (i < edges.size()) {
+                size_t j = i + 1u;
+                while (j < edges.size() && edges[j] == edges[i]) {
+                    ++j;
                 }
+                if (((j - i) & 1u) != 0u) {
+                    const uint64_t ek = edges[i];
+                    boundary.push_back(EdgeKey{ static_cast<uint32_t>(ek >> 32u), static_cast<uint32_t>(ek & 0xFFFFFFFFull) });
+                }
+                i = j;
             }
-            std::sort(boundary.begin(), boundary.end());
             return boundary;
         }
 
@@ -199,9 +264,332 @@ namespace Kite {
             int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
             uint32_t QuantizedHeaderCount = 0u;
             uint32_t QuantizedVertexCount = 0u;
+            uint32_t BVHNodeCount = 0u;
+            uint32_t BVHClusterIndexCount = 0u;
+            uint32_t RootBVHNodeIndex = 0u;
+            uint32_t MaxBVHDepth = 0u;
             uint32_t ReservedV2 = 0u;
         };
-        static_assert(sizeof(ClusterDAGSectionHeaderV2) == 160, "ClusterDAGSectionHeaderV2 must be 160 bytes");
+        static_assert(sizeof(ClusterDAGSectionHeaderV2) == 176, "ClusterDAGSectionHeaderV2 must be 176 bytes");
+
+        struct BVHLeafBatch {
+            glm::vec3 BoundsMin{ 0.0f };
+            glm::vec3 BoundsMax{ 0.0f };
+            glm::vec3 Centroid{ 0.0f };
+            glm::vec3 LODSphereCenter{ 0.0f };
+            float LODSphereRadius = 0.0f;
+            float MaxParentError = 0.0f;
+            float MinSelfError = 0.0f;
+            uint32_t ClusterOffset = 0u;
+            uint32_t ClusterCount = 0u;
+            uint32_t FirstClusterIndex = 0u;
+            uint32_t MaxLevel = 0u;
+            uint32_t MaterialMaskOrSlot = kStaticClusterDAGInvalidIndex;
+        };
+
+        struct BVHBuildItem {
+            bool IsLeaf = false;
+            uint32_t Index = 0u; // LeafBatch index or BVHNodes index
+            uint32_t Depth = 1u; // Depth contribution of this item if placed directly inside a BVHNode slot
+            glm::vec3 BoundsMin{ 0.0f };
+            glm::vec3 BoundsMax{ 0.0f };
+            glm::vec3 Centroid{ 0.0f };
+            glm::vec3 LODSphereCenter{ 0.0f };
+            float LODSphereRadius = 0.0f;
+            float MaxParentError = 0.0f;
+            float MinSelfError = 0.0f;
+            uint32_t MaxLevel = 0u;
+            uint32_t MaterialMaskOrSlot = kStaticClusterDAGInvalidIndex;
+        };
+
+        ClusterBVHChildSlot MakeBVHSlotFromItem(const BVHBuildItem& item, const std::vector<BVHLeafBatch>& leafBatches) {
+            ClusterBVHChildSlot slot{};
+            slot.BoundsMinAndMaxParentError = glm::vec4(item.BoundsMin, item.MaxParentError);
+            slot.BoundsMaxAndMinSelfError = glm::vec4(item.BoundsMax, item.MinSelfError);
+            slot.LODSphere = glm::vec4(item.LODSphereCenter, item.LODSphereRadius);
+            slot.Flags = kStaticClusterBVHSlotFlagValid | ((item.MaxLevel & 0xFFu) << 8u);
+            slot.MaterialMaskOrSlot = item.MaterialMaskOrSlot;
+            if (item.IsLeaf) {
+                const BVHLeafBatch& b = leafBatches[item.Index];
+                slot.ChildOffset = b.ClusterOffset;
+                slot.ChildCount = b.ClusterCount;
+                slot.Flags |= kStaticClusterBVHSlotFlagLeaf;
+            } else {
+                slot.ChildOffset = item.Index;
+                slot.ChildCount = 1u;
+            }
+            return slot;
+        }
+
+        BVHBuildItem MergeBVHItemsIntoNode(std::span<const BVHBuildItem> children,
+                                           const std::vector<BVHLeafBatch>& leafBatches,
+                                           std::vector<ClusterBVHNode>& outNodes) {
+            ClusterBVHNode node{};
+            BVHBuildItem outItem{};
+            outItem.IsLeaf = false;
+            outItem.Index = static_cast<uint32_t>(outNodes.size());
+            outItem.Depth = 1u;
+            outItem.BoundsMin = glm::vec3(std::numeric_limits<float>::max());
+            outItem.BoundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+            outItem.MaxParentError = 0.0f;
+            outItem.MinSelfError = std::numeric_limits<float>::max();
+            outItem.MaxLevel = 0u;
+            outItem.MaterialMaskOrSlot = children[0].MaterialMaskOrSlot;
+
+            for (size_t i = 0u; i < children.size(); ++i) {
+                const BVHBuildItem& ch = children[i];
+                node.Children[i] = MakeBVHSlotFromItem(ch, leafBatches);
+                outItem.BoundsMin = glm::min(outItem.BoundsMin, ch.BoundsMin);
+                outItem.BoundsMax = glm::max(outItem.BoundsMax, ch.BoundsMax);
+                outItem.MaxParentError = std::max(outItem.MaxParentError, ch.MaxParentError);
+                outItem.MinSelfError = std::min(outItem.MinSelfError, ch.MinSelfError);
+                outItem.MaxLevel = std::max(outItem.MaxLevel, ch.MaxLevel);
+                if (outItem.MaterialMaskOrSlot != ch.MaterialMaskOrSlot) {
+                    outItem.MaterialMaskOrSlot = kStaticClusterDAGInvalidIndex;
+                }
+                const uint32_t childSlotDepth = ch.IsLeaf ? 1u : (1u + ch.Depth);
+                outItem.Depth = std::max(outItem.Depth, childSlotDepth);
+                if (i == 0u) {
+                    outItem.LODSphereCenter = ch.LODSphereCenter;
+                    outItem.LODSphereRadius = ch.LODSphereRadius;
+                } else {
+                    ExpandSphereToEncloseSphere(
+                        outItem.LODSphereCenter, outItem.LODSphereRadius, ch.LODSphereCenter, ch.LODSphereRadius);
+                }
+            }
+            if (outItem.MinSelfError == std::numeric_limits<float>::max()) {
+                outItem.MinSelfError = 0.0f;
+            }
+            outItem.Centroid = 0.5f * (outItem.BoundsMin + outItem.BoundsMax);
+            outNodes.push_back(node);
+            return outItem;
+        }
+
+        BVHBuildItem BuildSpatial4WayBVH(std::span<uint32_t> batchOrder,
+                                         const std::vector<BVHLeafBatch>& batches,
+                                         std::vector<ClusterBVHNode>& outNodes) {
+            auto makeLeafItem = [&](uint32_t batchIdx) -> BVHBuildItem {
+                const BVHLeafBatch& b = batches[batchIdx];
+                BVHBuildItem item{};
+                item.IsLeaf = true;
+                item.Index = batchIdx;
+                item.Depth = 1u;
+                item.BoundsMin = b.BoundsMin;
+                item.BoundsMax = b.BoundsMax;
+                item.Centroid = b.Centroid;
+                item.LODSphereCenter = b.LODSphereCenter;
+                item.LODSphereRadius = b.LODSphereRadius;
+                item.MaxParentError = b.MaxParentError;
+                item.MinSelfError = b.MinSelfError;
+                item.MaxLevel = b.MaxLevel;
+                item.MaterialMaskOrSlot = b.MaterialMaskOrSlot;
+                return item;
+            };
+
+            if (batchOrder.size() == 1u) {
+                return makeLeafItem(batchOrder[0]);
+            }
+            if (batchOrder.size() <= kStaticClusterDAGBVHFanout) {
+                std::vector<BVHBuildItem> leafItems;
+                leafItems.reserve(batchOrder.size());
+                for (uint32_t bi : batchOrder) {
+                    leafItems.push_back(makeLeafItem(bi));
+                }
+                return MergeBVHItemsIntoNode(leafItems, batches, outNodes);
+            }
+
+            auto splitOnLongestAxis = [&](std::span<uint32_t> sub, size_t mid) {
+                glm::vec3 cMin(std::numeric_limits<float>::max());
+                glm::vec3 cMax(std::numeric_limits<float>::lowest());
+                for (uint32_t bi : sub) {
+                    cMin = glm::min(cMin, batches[bi].Centroid);
+                    cMax = glm::max(cMax, batches[bi].Centroid);
+                }
+                const glm::vec3 ext = cMax - cMin;
+                uint32_t axis = 0u;
+                if (ext.y > ext.x && ext.y >= ext.z) axis = 1u;
+                else if (ext.z > ext.x && ext.z > ext.y) axis = 2u;
+
+                std::nth_element(sub.begin(), sub.begin() + mid, sub.end(), [&](uint32_t a, uint32_t b) {
+                    const BVHLeafBatch& ba = batches[a];
+                    const BVHLeafBatch& bb = batches[b];
+                    const float va = ba.Centroid[axis];
+                    const float vb = bb.Centroid[axis];
+                    if (va != vb) return va < vb;
+                    return std::tie(ba.Centroid.x, ba.Centroid.y, ba.Centroid.z, ba.FirstClusterIndex) <
+                           std::tie(bb.Centroid.x, bb.Centroid.y, bb.Centroid.z, bb.FirstClusterIndex);
+                });
+            };
+
+            const size_t n = batchOrder.size();
+            const size_t mid = n / 2u;
+            splitOnLongestAxis(batchOrder, mid);
+
+            const size_t q1 = mid / 2u;
+            if (mid >= 2u && q1 > 0u) {
+                splitOnLongestAxis(batchOrder.subspan(0u, mid), q1);
+            }
+            const size_t rightLen = n - mid;
+            const size_t q3Rel = rightLen / 2u;
+            if (rightLen >= 2u && q3Rel > 0u) {
+                splitOnLongestAxis(batchOrder.subspan(mid, rightLen), q3Rel);
+            }
+
+            const std::pair<size_t, size_t> spans[4] = {
+                { 0u, q1 },
+                { q1, mid - q1 },
+                { mid, q3Rel },
+                { mid + q3Rel, rightLen - q3Rel }
+            };
+
+            std::vector<BVHBuildItem> children;
+            children.reserve(4u);
+            for (const auto& [off, cnt] : spans) {
+                if (cnt == 0u) continue;
+                children.push_back(BuildSpatial4WayBVH(batchOrder.subspan(off, cnt), batches, outNodes));
+            }
+            return MergeBVHItemsIntoNode(children, batches, outNodes);
+        }
+
+        void BuildClusterBVH(StaticClusterDAGData& data) {
+            data.BVHNodes.clear();
+            data.BVHClusterIndices.clear();
+            data.RootBVHNodeIndex = 0u;
+            data.MaxBVHDepth = 0u;
+            if (data.Nodes.empty()) {
+                return;
+            }
+
+            std::vector<BVHLeafBatch> leafBatches;
+            leafBatches.reserve(data.Groups.size() + (data.RootNodeIndices.size() + 3u) / 4u + 1u);
+            data.BVHClusterIndices.reserve(data.Nodes.size());
+
+            auto appendBatch = [&](std::span<const uint32_t> memberNodes) -> uint32_t {
+                BVHLeafBatch batch{};
+                batch.ClusterOffset = static_cast<uint32_t>(data.BVHClusterIndices.size());
+                batch.ClusterCount = static_cast<uint32_t>(memberNodes.size());
+                batch.FirstClusterIndex = memberNodes[0];
+                batch.BoundsMin = glm::vec3(std::numeric_limits<float>::max());
+                batch.BoundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+                batch.MaxParentError = 0.0f;
+                batch.MinSelfError = std::numeric_limits<float>::max();
+                batch.MaxLevel = 0u;
+                batch.MaterialMaskOrSlot = data.Nodes[memberNodes[0]].MaterialSlot;
+
+                for (size_t i = 0u; i < memberNodes.size(); ++i) {
+                    const uint32_t ni = memberNodes[i];
+                    const auto& n = data.Nodes[ni];
+                    data.BVHClusterIndices.push_back(ni);
+                    batch.BoundsMin = glm::min(batch.BoundsMin, n.BoundsMin);
+                    batch.BoundsMax = glm::max(batch.BoundsMax, n.BoundsMax);
+                    batch.MaxParentError = std::max(batch.MaxParentError, n.ParentError);
+                    batch.MinSelfError = std::min(batch.MinSelfError, n.SelfError);
+                    batch.MaxLevel = std::max(batch.MaxLevel, n.Level);
+                    if (batch.MaterialMaskOrSlot != n.MaterialSlot) {
+                        batch.MaterialMaskOrSlot = kStaticClusterDAGInvalidIndex;
+                    }
+                    if (i == 0u) {
+                        batch.LODSphereCenter = n.SelfSphereCenter;
+                        batch.LODSphereRadius = n.SelfSphereRadius;
+                    } else {
+                        ExpandSphereToEncloseSphere(
+                            batch.LODSphereCenter, batch.LODSphereRadius, n.SelfSphereCenter, n.SelfSphereRadius);
+                    }
+                    ExpandSphereToEncloseSphere(
+                        batch.LODSphereCenter, batch.LODSphereRadius, n.ParentSphereCenter, n.ParentSphereRadius);
+                }
+                if (batch.MinSelfError == std::numeric_limits<float>::max()) {
+                    batch.MinSelfError = 0.0f;
+                }
+                batch.Centroid = 0.5f * (batch.BoundsMin + batch.BoundsMax);
+                const uint32_t idx = static_cast<uint32_t>(leafBatches.size());
+                leafBatches.push_back(batch);
+                return idx;
+            };
+
+            // Bucket 0: root nodes (ParentGroupIndex == INVALID), spatially sorted by MaterialSlot and batched <= 4.
+            std::vector<uint32_t> rootBucket;
+            {
+                std::vector<uint32_t> rootsSorted = data.RootNodeIndices;
+                std::sort(rootsSorted.begin(), rootsSorted.end(), [&](uint32_t a, uint32_t b) {
+                    const auto& na = data.Nodes[a];
+                    const auto& nb = data.Nodes[b];
+                    if (na.MaterialSlot != nb.MaterialSlot) return na.MaterialSlot < nb.MaterialSlot;
+                    const glm::vec3 ca = 0.5f * (na.BoundsMin + na.BoundsMax);
+                    const glm::vec3 cb = 0.5f * (nb.BoundsMin + nb.BoundsMax);
+                    return std::tie(ca.x, ca.y, ca.z, a) < std::tie(cb.x, cb.y, cb.z, b);
+                });
+                size_t cursor = 0u;
+                while (cursor < rootsSorted.size()) {
+                    const uint32_t slot = data.Nodes[rootsSorted[cursor]].MaterialSlot;
+                    size_t endSameSlot = cursor + 1u;
+                    while (endSameSlot < rootsSorted.size() &&
+                           data.Nodes[rootsSorted[endSameSlot]].MaterialSlot == slot &&
+                           (endSameSlot - cursor) < kStaticClusterDAGBVHFanout) {
+                        ++endSameSlot;
+                    }
+                    rootBucket.push_back(appendBatch(std::span<const uint32_t>(rootsSorted.data() + cursor, endSameSlot - cursor)));
+                    cursor = endSameSlot;
+                }
+            }
+
+            // Group buckets: every non-root DAG node belongs to exactly one group g (GroupChildNodes).
+            std::map<uint32_t, std::vector<uint32_t>> levelBuckets;
+            for (const auto& g : data.Groups) {
+                levelBuckets[g.ChildLevel].push_back(
+                    appendBatch(std::span<const uint32_t>(data.GroupChildNodes.data() + g.ChildOffset, g.ChildCount)));
+            }
+
+            std::vector<BVHBuildItem> bucketRoots;
+            bucketRoots.reserve(1u + levelBuckets.size());
+            if (!rootBucket.empty()) {
+                bucketRoots.push_back(BuildSpatial4WayBVH(rootBucket, leafBatches, data.BVHNodes));
+            }
+            for (auto& [lvl, bucket] : levelBuckets) {
+                (void)lvl;
+                if (!bucket.empty()) {
+                    bucketRoots.push_back(BuildSpatial4WayBVH(bucket, leafBatches, data.BVHNodes));
+                }
+            }
+
+            if (bucketRoots.size() == 1u && bucketRoots[0].IsLeaf) {
+                std::array<BVHBuildItem, 1> single = { bucketRoots[0] };
+                bucketRoots[0] = MergeBVHItemsIntoNode(single, leafBatches, data.BVHNodes);
+            } else {
+                // Depth-aware Huffman-4 merge keeps shallow buckets grouped together so depth stays minimal (<= 10).
+                while (bucketRoots.size() > 1u) {
+                    std::sort(bucketRoots.begin(), bucketRoots.end(), [](const BVHBuildItem& a, const BVHBuildItem& b) {
+                        const uint32_t da = a.IsLeaf ? 0u : a.Depth;
+                        const uint32_t db = b.IsLeaf ? 0u : b.Depth;
+                        if (da != db) return da < db;
+                        return std::tie(a.MaxParentError, a.Index) < std::tie(b.MaxParentError, b.Index);
+                    });
+                    const size_t mergeCount = std::min<size_t>(kStaticClusterDAGBVHFanout, bucketRoots.size());
+                    const BVHBuildItem merged = MergeBVHItemsIntoNode(
+                        std::span<const BVHBuildItem>(bucketRoots.data(), mergeCount), leafBatches, data.BVHNodes);
+                    bucketRoots.erase(bucketRoots.begin(), bucketRoots.begin() + mergeCount);
+                    bucketRoots.push_back(merged);
+                }
+            }
+
+            const BVHBuildItem rootItem = bucketRoots[0];
+            uint32_t oldRootIdx = rootItem.Index;
+            data.MaxBVHDepth = rootItem.Depth;
+            if (oldRootIdx != 0u) {
+                std::swap(data.BVHNodes[0], data.BVHNodes[oldRootIdx]);
+                for (auto& bNode : data.BVHNodes) {
+                    for (uint32_t si = 0u; si < kStaticClusterDAGBVHFanout; ++si) {
+                        auto& slot = bNode.Children[si];
+                        if ((slot.Flags & kStaticClusterBVHSlotFlagValid) != 0u &&
+                            (slot.Flags & kStaticClusterBVHSlotFlagLeaf) == 0u) {
+                            if (slot.ChildOffset == oldRootIdx) slot.ChildOffset = 0u;
+                            else if (slot.ChildOffset == 0u) slot.ChildOffset = oldRootIdx;
+                        }
+                    }
+                }
+            }
+            data.RootBVHNodeIndex = 0u;
+        }
 
         constexpr float kTwoPiF = 6.28318530717958647692f;
 
@@ -388,9 +776,17 @@ namespace Kite {
                 data.QuantizedClusterVertices.size() != data.ClusterVertices.size()) {
                 return fail("ClusterDAG v2 quantized header/vertex array sizes mismatch");
             }
+            if (data.BVHNodes.empty() ||
+                data.RootBVHNodeIndex >= data.BVHNodes.size() ||
+                data.MaxBVHDepth == 0u ||
+                data.MaxBVHDepth > kStaticClusterDAGBVHMaxDepth ||
+                data.BVHClusterIndices.size() != data.Nodes.size()) {
+                return fail("ClusterDAG v2 N-ary BVH arrays or depth metadata invalid");
+            }
         } else {
-            if (!data.QuantizedClusterHeaders.empty() || !data.QuantizedClusterVertices.empty()) {
-                return fail("ClusterDAG v1 schema cannot carry quantized v2 arrays");
+            if (!data.QuantizedClusterHeaders.empty() || !data.QuantizedClusterVertices.empty() ||
+                !data.BVHNodes.empty() || !data.BVHClusterIndices.empty()) {
+                return fail("ClusterDAG v1 schema cannot carry quantized v2/BVH arrays");
             }
         }
         if (data.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
@@ -441,6 +837,9 @@ namespace Kite {
         uint32_t expectedLeafTriOff = 0u;
         uint32_t leafNodeCount = 0u;
         uint32_t maxNodeLevel = 0u;
+
+        std::vector<uint32_t> seenNodeVertStamp(data.SourceVertexCount, 0u);
+        uint32_t curNodeVertStamp = 0u;
 
         for (uint32_t ni = 0u; ni < static_cast<uint32_t>(data.Nodes.size()); ++ni) {
             const auto& n = data.Nodes[ni];
@@ -499,16 +898,16 @@ namespace Kite {
                 return fail("ClusterDAG non-leaf node missing ChildGroupIndex");
             }
 
-            std::unordered_set<uint32_t> localVerts;
-            localVerts.reserve(n.VertexCount);
+            ++curNodeVertStamp;
             for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
                 const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
                 if (gv >= data.SourceVertexCount) {
                     return fail("ClusterDAG vertex index out of source bounds");
                 }
-                if (!localVerts.insert(gv).second) {
+                if (seenNodeVertStamp[gv] == curNodeVertStamp) {
                     return fail("ClusterDAG node contains duplicate vertex indirection");
                 }
+                seenNodeVertStamp[gv] = curNodeVertStamp;
             }
 
             for (uint32_t lt = 0u; lt < n.TriangleCount; ++lt) {
@@ -768,6 +1167,132 @@ namespace Kite {
                     }
                 }
             }
+
+            // Validate N-ary ClusterBVH: tree completeness, exact cluster partition, monotonic errors, conservative bounds.
+            std::vector<uint8_t> bvhNodeState(data.BVHNodes.size(), 0u);
+            std::vector<uint8_t> seenClusterInBVH(data.Nodes.size(), 0u);
+            std::vector<uint8_t> seenBVHIndexSlot(data.BVHClusterIndices.size(), 0u);
+            uint32_t observedMaxDepth = 0u;
+
+            std::function<bool(uint32_t, uint32_t, ClusterBVHChildSlot&)> validateBVHNode =
+                [&](uint32_t bvhIdx, uint32_t depthFromRoot, ClusterBVHChildSlot& outSummary) -> bool {
+                if (bvhIdx >= data.BVHNodes.size()) return fail("ClusterBVH child node index out of range");
+                if (bvhNodeState[bvhIdx] != 0u) return fail("ClusterBVH cycle or DAG-sharing detected across BVH tree");
+                if (depthFromRoot > kStaticClusterDAGBVHMaxDepth) return fail("ClusterBVH exceeded kStaticClusterDAGBVHMaxDepth");
+                bvhNodeState[bvhIdx] = 1u;
+
+                const ClusterBVHNode& bNode = data.BVHNodes[bvhIdx];
+                uint32_t validSlots = 0u;
+                glm::vec3 sumMin(std::numeric_limits<float>::max());
+                glm::vec3 sumMax(std::numeric_limits<float>::lowest());
+                glm::vec3 sumSphC(0.0f);
+                float sumSphR = 0.0f;
+                float sumMaxParErr = 0.0f;
+                float sumMinSelfErr = std::numeric_limits<float>::max();
+
+                for (uint32_t si = 0u; si < kStaticClusterDAGBVHFanout; ++si) {
+                    const ClusterBVHChildSlot& slot = bNode.Children[si];
+                    if ((slot.Flags & kStaticClusterBVHSlotFlagValid) == 0u) {
+                        if (slot.ChildCount != 0u) return fail("ClusterBVH invalid slot has non-zero ChildCount");
+                        continue;
+                    }
+                    if (slot.ChildCount == 0u) return fail("ClusterBVH valid slot cannot have zero ChildCount");
+
+                    ClusterBVHChildSlot childExpect{};
+                    if ((slot.Flags & kStaticClusterBVHSlotFlagLeaf) != 0u) {
+                        observedMaxDepth = std::max(observedMaxDepth, depthFromRoot);
+                        if (static_cast<uint64_t>(slot.ChildOffset) + slot.ChildCount > data.BVHClusterIndices.size()) {
+                            return fail("ClusterBVH leaf ChildOffset/ChildCount out of bounds");
+                        }
+                        childExpect.BoundsMinAndMaxParentError = glm::vec4(glm::vec3(std::numeric_limits<float>::max()), 0.0f);
+                        childExpect.BoundsMaxAndMinSelfError = glm::vec4(glm::vec3(std::numeric_limits<float>::lowest()), std::numeric_limits<float>::max());
+                        for (uint32_t ci = 0u; ci < slot.ChildCount; ++ci) {
+                            const uint32_t idxSlot = slot.ChildOffset + ci;
+                            if (seenBVHIndexSlot[idxSlot] != 0u) return fail("ClusterBVH duplicate BVHClusterIndices slice");
+                            seenBVHIndexSlot[idxSlot] = 1u;
+                            const uint32_t ni = data.BVHClusterIndices[idxSlot];
+                            if (ni >= data.Nodes.size()) return fail("ClusterBVH leaf references out-of-range DAG node");
+                            if (seenClusterInBVH[ni] != 0u) return fail("ClusterBVH covers DAG node multiple times");
+                            seenClusterInBVH[ni] = 1u;
+                            const auto& n = data.Nodes[ni];
+                            if (slot.BoundsMinAndMaxParentError.x > n.BoundsMin.x + 1e-4f ||
+                                slot.BoundsMinAndMaxParentError.y > n.BoundsMin.y + 1e-4f ||
+                                slot.BoundsMinAndMaxParentError.z > n.BoundsMin.z + 1e-4f ||
+                                slot.BoundsMaxAndMinSelfError.x < n.BoundsMax.x - 1e-4f ||
+                                slot.BoundsMaxAndMinSelfError.y < n.BoundsMax.y - 1e-4f ||
+                                slot.BoundsMaxAndMinSelfError.z < n.BoundsMax.z - 1e-4f) {
+                                return fail("ClusterBVH leaf AABB fails to enclose member DAG node");
+                            }
+                            if (n.ParentError >= 1e29f ? (slot.BoundsMinAndMaxParentError.w < 1e29f)
+                                                       : (slot.BoundsMinAndMaxParentError.w + 1e-5f < n.ParentError)) {
+                                return fail("ClusterBVH leaf MaxParentError non-conservative");
+                            }
+                            if (slot.BoundsMaxAndMinSelfError.w - 1e-5f > n.SelfError) {
+                                return fail("ClusterBVH leaf MinSelfError non-conservative");
+                            }
+                            if (glm::length(n.SelfSphereCenter - glm::vec3(slot.LODSphere)) + n.SelfSphereRadius > slot.LODSphere.w + 5e-3f ||
+                                glm::length(n.ParentSphereCenter - glm::vec3(slot.LODSphere)) + n.ParentSphereRadius > slot.LODSphere.w + 5e-3f) {
+                                return fail("ClusterBVH leaf LODSphere fails to enclose member Self/Parent spheres");
+                            }
+                        }
+                    } else {
+                        if (!validateBVHNode(slot.ChildOffset, depthFromRoot + 1u, childExpect)) {
+                            return false;
+                        }
+                        if (slot.BoundsMinAndMaxParentError.x > childExpect.BoundsMinAndMaxParentError.x + 1e-4f ||
+                            slot.BoundsMinAndMaxParentError.y > childExpect.BoundsMinAndMaxParentError.y + 1e-4f ||
+                            slot.BoundsMinAndMaxParentError.z > childExpect.BoundsMinAndMaxParentError.z + 1e-4f ||
+                            slot.BoundsMaxAndMinSelfError.x < childExpect.BoundsMaxAndMinSelfError.x - 1e-4f ||
+                            slot.BoundsMaxAndMinSelfError.y < childExpect.BoundsMaxAndMinSelfError.y - 1e-4f ||
+                            slot.BoundsMaxAndMinSelfError.z < childExpect.BoundsMaxAndMinSelfError.z - 1e-4f) {
+                            return fail("ClusterBVH inner slot AABB fails to enclose child BVH node");
+                        }
+                        if (glm::length(glm::vec3(childExpect.LODSphere) - glm::vec3(slot.LODSphere)) + childExpect.LODSphere.w > slot.LODSphere.w + 5e-3f) {
+                            return fail("ClusterBVH inner slot LODSphere fails to enclose child LODSphere");
+                        }
+                        if (childExpect.BoundsMinAndMaxParentError.w >= 1e29f
+                                ? (slot.BoundsMinAndMaxParentError.w < 1e29f)
+                                : (slot.BoundsMinAndMaxParentError.w + 1e-5f < childExpect.BoundsMinAndMaxParentError.w)) {
+                            return fail("ClusterBVH inner slot MaxParentError non-conservative");
+                        }
+                        if (slot.BoundsMaxAndMinSelfError.w - 1e-5f > childExpect.BoundsMaxAndMinSelfError.w) {
+                            return fail("ClusterBVH inner slot MinSelfError non-conservative");
+                        }
+                    }
+
+                    sumMin = glm::min(sumMin, glm::vec3(slot.BoundsMinAndMaxParentError));
+                    sumMax = glm::max(sumMax, glm::vec3(slot.BoundsMaxAndMinSelfError));
+                    sumMaxParErr = std::max(sumMaxParErr, slot.BoundsMinAndMaxParentError.w);
+                    sumMinSelfErr = std::min(sumMinSelfErr, slot.BoundsMaxAndMinSelfError.w);
+                    if (validSlots == 0u) {
+                        sumSphC = glm::vec3(slot.LODSphere);
+                        sumSphR = slot.LODSphere.w;
+                    } else {
+                        ExpandSphereToEncloseSphere(sumSphC, sumSphR, glm::vec3(slot.LODSphere), slot.LODSphere.w);
+                    }
+                    ++validSlots;
+                }
+                if (validSlots == 0u) return fail("ClusterBVH node contains zero valid child slots");
+                outSummary.BoundsMinAndMaxParentError = glm::vec4(sumMin, sumMaxParErr);
+                outSummary.BoundsMaxAndMinSelfError = glm::vec4(sumMax, sumMinSelfErr);
+                outSummary.LODSphere = glm::vec4(sumSphC, sumSphR);
+                bvhNodeState[bvhIdx] = 2u;
+                return true;
+            };
+
+            ClusterBVHChildSlot rootSummary{};
+            if (!validateBVHNode(data.RootBVHNodeIndex, 1u, rootSummary)) {
+                return false;
+            }
+            if (observedMaxDepth != data.MaxBVHDepth) {
+                return fail("ClusterBVH MaxBVHDepth disagrees with observed tree depth");
+            }
+            for (uint8_t s : bvhNodeState) {
+                if (s != 2u) return fail("ClusterBVH contains unreachable BVH node");
+            }
+            for (uint8_t s : seenClusterInBVH) {
+                if (s == 0u) return fail("ClusterBVH fails to cover all DAG nodes");
+            }
         }
         (void)maxNodeLevel;
         return true;
@@ -825,35 +1350,68 @@ namespace Kite {
                 if (lockedVertexMask[v] != 0u) globalLockedVerts[v] = 1u;
             }
         }
+        std::vector<QuantizedPosKey> vertexPosKeys(vertexCount);
+        bool hasDuplicatePositions = false;
         {
-            std::unordered_map<EdgeKey, std::pair<uint32_t, std::set<uint32_t>>, EdgeKeyHash> srcEdgeInfo;
-            srcEdgeInfo.reserve(indexCount / 2u);
+            std::unordered_set<QuantizedPosKey, QuantizedPosKeyHash> uniqPos;
+            uniqPos.reserve(vertexCount);
+            for (uint32_t v = 0u; v < vertexCount; ++v) {
+                vertexPosKeys[v] = MakePosKey(source.Vertices[v]);
+                if (!uniqPos.insert(vertexPosKeys[v]).second) {
+                    hasDuplicatePositions = true;
+                }
+            }
+        }
+        {
+            FlatEdgeMap<SrcEdgeInfo> srcEdgeInfo(indexCount / 2u + indexCount / 4u);
             for (const auto& r : data.MaterialRanges) {
                 for (uint32_t p = r.IndexOffset; p < r.IndexOffset + r.IndexCount; p += 3u) {
                     const uint32_t a = source.Indices[p + 0u];
                     const uint32_t b = source.Indices[p + 1u];
                     const uint32_t c = source.Indices[p + 2u];
-                    const EdgeKey edges[3] = { MakeEdgeKey(a, b), MakeEdgeKey(b, c), MakeEdgeKey(c, a) };
-                    for (const auto& ek : edges) {
-                        auto& entry = srcEdgeInfo[ek];
-                        entry.first += 1u;
-                        entry.second.insert(r.MaterialSlot);
+                    const uint64_t edges[3] = {
+                        MakeEdgeKeyU64(a, b),
+                        MakeEdgeKeyU64(b, c),
+                        MakeEdgeKeyU64(c, a)
+                    };
+                    for (uint64_t ek : edges) {
+                        bool inserted = false;
+                        SrcEdgeInfo& entry = srcEdgeInfo.FindOrInsert(ek, inserted);
+                        entry.Count += 1u;
+                        if (inserted) {
+                            entry.FirstSlot = r.MaterialSlot;
+                        } else if (entry.FirstSlot != r.MaterialSlot) {
+                            entry.MultiSlot = 1u;
+                        }
+                    }
+                    const SrcEdgeInfo* info0 = nullptr;
+                    (void)info0;
+                }
+            }
+            for (const auto& r : data.MaterialRanges) {
+                for (uint32_t p = r.IndexOffset; p < r.IndexOffset + r.IndexCount; p += 3u) {
+                    const uint32_t a = source.Indices[p + 0u];
+                    const uint32_t b = source.Indices[p + 1u];
+                    const uint32_t c = source.Indices[p + 2u];
+                    const std::pair<uint32_t, uint32_t> pairs[3] = { { a, b }, { b, c }, { c, a } };
+                    for (const auto& pr : pairs) {
+                        bool ins = false;
+                        const SrcEdgeInfo& info = srcEdgeInfo.FindOrInsert(MakeEdgeKeyU64(pr.first, pr.second), ins);
+                        if ((profile.LockOpenBorders && info.Count == 1u) ||
+                            (profile.LockMaterialSeams && info.MultiSlot != 0u)) {
+                            globalLockedVerts[pr.first] = 1u;
+                            globalLockedVerts[pr.second] = 1u;
+                        }
                     }
                 }
             }
-            for (const auto& [ek, info] : srcEdgeInfo) {
-                if ((profile.LockOpenBorders && info.first == 1u) ||
-                    (profile.LockMaterialSeams && info.second.size() > 1u)) {
-                    globalLockedVerts[ek.V0] = 1u;
-                    globalLockedVerts[ek.V1] = 1u;
-                }
-            }
-            if (profile.LockMaterialSeams && data.MaterialRanges.size() > 1u) {
-                std::map<QuantizedPosKey, std::pair<uint32_t, bool>> posSlots;
+            if (profile.LockMaterialSeams && data.MaterialRanges.size() > 1u && hasDuplicatePositions) {
+                std::unordered_map<QuantizedPosKey, std::pair<uint32_t, bool>, QuantizedPosKeyHash> posSlots;
+                posSlots.reserve(vertexCount / 2u);
                 for (const auto& r : data.MaterialRanges) {
                     for (uint32_t p = r.IndexOffset; p < r.IndexOffset + r.IndexCount; ++p) {
                         const uint32_t v = source.Indices[p];
-                        const QuantizedPosKey pk = MakePosKey(source.Vertices[v]);
+                        const QuantizedPosKey& pk = vertexPosKeys[v];
                         auto [it, ins] = posSlots.emplace(pk, std::make_pair(r.MaterialSlot, false));
                         if (!ins && it->second.first != r.MaterialSlot) {
                             it->second.second = true;
@@ -861,17 +1419,19 @@ namespace Kite {
                     }
                 }
                 for (uint32_t v = 0u; v < vertexCount; ++v) {
-                    const auto it = posSlots.find(MakePosKey(source.Vertices[v]));
+                    const auto it = posSlots.find(vertexPosKeys[v]);
                     if (it != posSlots.end() && it->second.second) {
                         globalLockedVerts[v] = 1u;
                     }
                 }
             }
         }
-        std::set<QuantizedPosKey> globalLockedPosKeys;
-        for (uint32_t v = 0u; v < vertexCount; ++v) {
-            if (globalLockedVerts[v] != 0u) {
-                globalLockedPosKeys.insert(MakePosKey(source.Vertices[v]));
+        std::unordered_set<QuantizedPosKey, QuantizedPosKeyHash> globalLockedPosKeys;
+        if (hasDuplicatePositions) {
+            for (uint32_t v = 0u; v < vertexCount; ++v) {
+                if (globalLockedVerts[v] != 0u) {
+                    globalLockedPosKeys.insert(vertexPosKeys[v]);
+                }
             }
         }
 
@@ -960,15 +1520,36 @@ namespace Kite {
             std::vector<uint32_t> Members;
         };
 
-        // Level-synchronous bottom-up hierarchy across all material slots so Groups remain sorted by ChildLevel
+        // Level-synchronous bottom-up hierarchy across all material slots so Groups remain sorted by ChildLevel.
+        // Reusable scratch buffers keep per-group simplification O(groupSize) even on 1M+ triangle meshes.
         std::map<uint32_t, std::vector<uint32_t>> activeBySlot = level0BySlot;
         std::vector<uint32_t> tmpIndices;
+        std::vector<uint32_t> globalToLocal(vertexCount, UINT32_MAX);
+        std::vector<uint32_t> vertSharedStamp(vertexCount, 0u);
+        std::vector<uint32_t> vertOwnerGroup(vertexCount, UINT32_MAX);
+        uint32_t curSharedStamp = 0u;
+        std::vector<uint32_t> vertGroupHead(vertexCount, UINT32_MAX);
+        struct VertGroupNode { uint32_t GroupIdx; uint32_t Next; };
+        std::vector<VertGroupNode> vertGroupPool;
+        std::vector<uint32_t> touchedVerts;
+        std::vector<uint32_t> groupVisitStamp;
+        uint32_t curGroupStamp = 0u;
+
+        std::vector<uint32_t> localToGlobal;
+        std::vector<glm::vec3> localPositions;
+        std::vector<float> localAttrs;
+        std::vector<uint8_t> localLock;
+        std::vector<uint8_t> localIsExterior;
+        std::vector<uint32_t> localChildIndices;
+        std::vector<uint32_t> globalChildIndices;
+        std::vector<QuantizedPosKey> localBoundaryPosKeys;
+        std::vector<uint32_t> idSeed;
         uint32_t maxBuiltLevel = 0u;
 
         for (uint32_t level = 0u; level + 1u < maxLevels; ++level) {
             std::vector<PendingGroupWork> levelGroups;
-            std::map<uint32_t, std::vector<uint8_t>> slotLevelSharedLocks;
-            std::map<uint32_t, std::set<QuantizedPosKey>> slotLevelSharedPosLocks;
+            std::map<uint32_t, std::vector<uint32_t>> slotLevelSharedVerts;
+            std::map<uint32_t, std::unordered_set<QuantizedPosKey, QuantizedPosKeyHash>> slotLevelSharedPosLocks;
 
             for (auto& [slot, activeNodes] : activeBySlot) {
                 if (activeNodes.size() <= 1u) continue;
@@ -994,11 +1575,11 @@ namespace Kite {
                     sizeof(glm::vec3),
                     targetGroupSize);
 
-                std::map<unsigned int, std::vector<uint32_t>> grouped;
+                std::unordered_map<unsigned int, std::vector<uint32_t>> grouped;
+                grouped.reserve(partCount + 1u);
                 for (size_t i = 0u; i < activeNodes.size(); ++i) {
                     grouped[partIds[i]].push_back(activeNodes[i]);
                 }
-                (void)partCount;
 
                 std::vector<std::vector<uint32_t>> orderedGroups;
                 orderedGroups.reserve(grouped.size());
@@ -1009,41 +1590,66 @@ namespace Kite {
                 std::sort(orderedGroups.begin(), orderedGroups.end(),
                           [](const auto& a, const auto& b) { return a.front() < b.front(); });
 
-                // Merge any singleton group into an adjacent group (< 8 nodes) if they share a vertex
+                // Merge any singleton group into an adjacent group (< 8 nodes) via O(N) inverted vertex->group index.
                 if (orderedGroups.size() > 1u) {
-                    std::vector<std::unordered_set<uint32_t>> groupVertSets(orderedGroups.size());
-                    for (size_t gi = 0u; gi < orderedGroups.size(); ++gi) {
+                    vertGroupPool.clear();
+                    touchedVerts.clear();
+                    groupVisitStamp.assign(orderedGroups.size(), 0u);
+                    for (uint32_t gi = 0u; gi < static_cast<uint32_t>(orderedGroups.size()); ++gi) {
                         for (uint32_t ni : orderedGroups[gi]) {
                             const auto& n = data.Nodes[ni];
                             for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
-                                groupVertSets[gi].insert(data.ClusterVertices[n.VertexOffset + lv]);
+                                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                                if (vertGroupHead[gv] == UINT32_MAX) {
+                                    touchedVerts.push_back(gv);
+                                }
+                                const uint32_t entryIdx = static_cast<uint32_t>(vertGroupPool.size());
+                                vertGroupPool.push_back({ gi, vertGroupHead[gv] });
+                                vertGroupHead[gv] = entryIdx;
                             }
                         }
                     }
+
                     for (size_t gi = 0u; gi < orderedGroups.size(); ++gi) {
                         if (orderedGroups[gi].size() != 1u) continue;
+                        ++curGroupStamp;
+                        if (curGroupStamp == 0u) {
+                            groupVisitStamp.assign(orderedGroups.size(), 0u);
+                            curGroupStamp = 1u;
+                        }
                         size_t bestTarget = orderedGroups.size();
-                        for (size_t gj = 0u; gj < orderedGroups.size(); ++gj) {
-                            if (gi == gj || orderedGroups[gj].empty() || orderedGroups[gj].size() >= 8u) continue;
-                            bool touches = false;
-                            for (uint32_t v : groupVertSets[gi]) {
-                                if (groupVertSets[gj].count(v) != 0u) {
-                                    touches = true;
-                                    break;
+                        const uint32_t onlyNode = orderedGroups[gi][0];
+                        const auto& sn = data.Nodes[onlyNode];
+                        for (uint32_t lv = 0u; lv < sn.VertexCount; ++lv) {
+                            const uint32_t gv = data.ClusterVertices[sn.VertexOffset + lv];
+                            for (uint32_t e = vertGroupHead[gv]; e != UINT32_MAX; e = vertGroupPool[e].Next) {
+                                const uint32_t gj = vertGroupPool[e].GroupIdx;
+                                if (gj == gi || groupVisitStamp[gj] == curGroupStamp) continue;
+                                groupVisitStamp[gj] = curGroupStamp;
+                                if (orderedGroups[gj].empty() || orderedGroups[gj].size() >= 8u) continue;
+                                if (bestTarget == orderedGroups.size() ||
+                                    orderedGroups[gj].size() < orderedGroups[bestTarget].size() ||
+                                    (orderedGroups[gj].size() == orderedGroups[bestTarget].size() && gj < bestTarget)) {
+                                    bestTarget = gj;
                                 }
-                            }
-                            if (touches && (bestTarget == orderedGroups.size() ||
-                                            orderedGroups[gj].size() < orderedGroups[bestTarget].size())) {
-                                bestTarget = gj;
                             }
                         }
                         if (bestTarget < orderedGroups.size()) {
-                            orderedGroups[bestTarget].push_back(orderedGroups[gi][0]);
+                            orderedGroups[bestTarget].push_back(onlyNode);
                             std::sort(orderedGroups[bestTarget].begin(), orderedGroups[bestTarget].end());
-                            groupVertSets[bestTarget].insert(groupVertSets[gi].begin(), groupVertSets[gi].end());
+                            for (uint32_t lv = 0u; lv < sn.VertexCount; ++lv) {
+                                const uint32_t gv = data.ClusterVertices[sn.VertexOffset + lv];
+                                const uint32_t entryIdx = static_cast<uint32_t>(vertGroupPool.size());
+                                vertGroupPool.push_back({ static_cast<uint32_t>(bestTarget), vertGroupHead[gv] });
+                                vertGroupHead[gv] = entryIdx;
+                            }
                             orderedGroups[gi].clear();
                         }
                     }
+                    for (uint32_t gv : touchedVerts) {
+                        vertGroupHead[gv] = UINT32_MAX;
+                    }
+
                     orderedGroups.erase(
                         std::remove_if(orderedGroups.begin(), orderedGroups.end(),
                                        [](const auto& g) { return g.empty(); }),
@@ -1053,31 +1659,50 @@ namespace Kite {
                 }
 
                 // Compute cross-group shared vertices & quantized positions for this material slot at this level
-                std::vector<uint32_t> vertGroupOwner(vertexCount, UINT32_MAX);
-                std::vector<uint8_t> vertShared(vertexCount, 0u);
-                std::map<QuantizedPosKey, uint32_t> posGroupOwner;
-                std::set<QuantizedPosKey> posShared;
-
+                ++curSharedStamp;
+                if (curSharedStamp == 0u) {
+                    vertSharedStamp.assign(vertexCount, 0u);
+                    curSharedStamp = 1u;
+                }
+                std::vector<uint32_t> slotTouched;
+                std::vector<uint32_t> slotSharedList;
                 for (uint32_t gi = 0u; gi < static_cast<uint32_t>(orderedGroups.size()); ++gi) {
                     for (uint32_t ni : orderedGroups[gi]) {
                         const auto& n = data.Nodes[ni];
                         for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
                             const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
-                            if (vertGroupOwner[gv] == UINT32_MAX) {
-                                vertGroupOwner[gv] = gi;
-                            } else if (vertGroupOwner[gv] != gi) {
-                                vertShared[gv] = 1u;
-                            }
-                            const QuantizedPosKey pk = MakePosKey(source.Vertices[gv]);
-                            auto [it, ins] = posGroupOwner.emplace(pk, gi);
-                            if (!ins && it->second != gi) {
-                                posShared.insert(pk);
+                            if (vertSharedStamp[gv] != curSharedStamp) {
+                                vertSharedStamp[gv] = curSharedStamp;
+                                vertOwnerGroup[gv] = gi;
+                                slotTouched.push_back(gv);
+                            } else if (vertOwnerGroup[gv] != gi) {
+                                slotSharedList.push_back(gv);
                             }
                         }
                     }
                 }
-                slotLevelSharedLocks[slot] = std::move(vertShared);
-                slotLevelSharedPosLocks[slot] = std::move(posShared);
+                std::sort(slotSharedList.begin(), slotSharedList.end());
+                slotSharedList.erase(std::unique(slotSharedList.begin(), slotSharedList.end()), slotSharedList.end());
+                slotLevelSharedVerts[slot] = std::move(slotSharedList);
+
+                if (hasDuplicatePositions) {
+                    std::unordered_map<QuantizedPosKey, uint32_t, QuantizedPosKeyHash> posGroupOwner;
+                    posGroupOwner.reserve(slotTouched.size() / 2u + 16u);
+                    auto& posShared = slotLevelSharedPosLocks[slot];
+                    for (uint32_t gi = 0u; gi < static_cast<uint32_t>(orderedGroups.size()); ++gi) {
+                        for (uint32_t ni : orderedGroups[gi]) {
+                            const auto& n = data.Nodes[ni];
+                            for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
+                                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                                const QuantizedPosKey& pk = vertexPosKeys[gv];
+                                auto [it, ins] = posGroupOwner.emplace(pk, gi);
+                                if (!ins && it->second != gi) {
+                                    posShared.insert(pk);
+                                }
+                            }
+                        }
+                    }
+                }
 
                 for (auto& members : orderedGroups) {
                     if (members.size() >= 2u) {
@@ -1090,80 +1715,143 @@ namespace Kite {
                 break;
             }
 
+            // Build O(1) lookup set per slot using sorted shared verts or stamp per level/slot?
+            // Convert slotLevelSharedVerts into per-slot stamp checking cleanly via fast sorted binary_search or stamp map:
+            std::map<uint32_t, uint32_t> slotSharedMarkStamp;
+            for (const auto& [slot, sharedVec] : slotLevelSharedVerts) {
+                (void)slot;
+                (void)sharedVec;
+            }
+
             std::map<uint32_t, std::vector<uint32_t>> nextBySlot;
             bool builtAnyGroup = false;
+            std::vector<uint8_t> globalSharedFlag(vertexCount, 0u);
+            uint32_t activeMarkedSlot = UINT32_MAX;
 
             for (const auto& work : levelGroups) {
-                std::vector<uint32_t> childIndices;
+                if (activeMarkedSlot != work.MaterialSlot) {
+                    if (activeMarkedSlot != UINT32_MAX) {
+                        for (uint32_t gv : slotLevelSharedVerts[activeMarkedSlot]) {
+                            globalSharedFlag[gv] = 0u;
+                        }
+                    }
+                    activeMarkedSlot = work.MaterialSlot;
+                    for (uint32_t gv : slotLevelSharedVerts[activeMarkedSlot]) {
+                        globalSharedFlag[gv] = 1u;
+                    }
+                }
+
+                localToGlobal.clear();
+                localPositions.clear();
+                localAttrs.clear();
+                localChildIndices.clear();
+                globalChildIndices.clear();
+
                 float maxChildSelfError = 0.0f;
                 for (uint32_t cIdx : work.Members) {
                     const auto& cn = data.Nodes[cIdx];
                     maxChildSelfError = std::max(maxChildSelfError, cn.SelfError);
-                    data.BuildNodeExpandedIndices(cIdx, tmpIndices);
-                    childIndices.insert(childIndices.end(), tmpIndices.begin(), tmpIndices.end());
+                    for (uint32_t lv = 0u; lv < cn.VertexCount; ++lv) {
+                        const uint32_t gv = data.ClusterVertices[cn.VertexOffset + lv];
+                        if (globalToLocal[gv] == UINT32_MAX) {
+                            const uint32_t localV = static_cast<uint32_t>(localToGlobal.size());
+                            globalToLocal[gv] = localV;
+                            localToGlobal.push_back(gv);
+                            localPositions.push_back(source.Vertices[gv]);
+                            if (attrCount > 0u) {
+                                const float* srcAttr = attrBuffer.data() + static_cast<size_t>(gv) * attrCount;
+                                localAttrs.insert(localAttrs.end(), srcAttr, srcAttr + attrCount);
+                            }
+                        }
+                    }
+                    for (uint32_t lt = 0u; lt < cn.TriangleCount; ++lt) {
+                        const uint32_t tBase = cn.TriangleOffset + lt * 3u;
+                        const uint32_t g0 = data.ClusterVertices[cn.VertexOffset + data.ClusterTriangles[tBase + 0u]];
+                        const uint32_t g1 = data.ClusterVertices[cn.VertexOffset + data.ClusterTriangles[tBase + 1u]];
+                        const uint32_t g2 = data.ClusterVertices[cn.VertexOffset + data.ClusterTriangles[tBase + 2u]];
+                        globalChildIndices.push_back(g0);
+                        globalChildIndices.push_back(g1);
+                        globalChildIndices.push_back(g2);
+                        localChildIndices.push_back(globalToLocal[g0]);
+                        localChildIndices.push_back(globalToLocal[g1]);
+                        localChildIndices.push_back(globalToLocal[g2]);
+                    }
                 }
-                if (childIndices.size() < 6u) {
+
+                if (localChildIndices.size() < 6u) {
+                    for (uint32_t gv : localToGlobal) {
+                        globalToLocal[gv] = UINT32_MAX;
+                    }
                     continue;
                 }
 
-                const std::vector<EdgeKey> childBoundaryEdges = ComputeOddBoundaryEdges(childIndices);
-                std::vector<uint8_t> vertexLock(vertexCount, 0u);
-                const auto& slotShared = slotLevelSharedLocks[work.MaterialSlot];
-                const auto& slotPosShared = slotLevelSharedPosLocks[work.MaterialSlot];
-
-                std::set<QuantizedPosKey> localBoundaryPosKeys;
-                for (const EdgeKey& ek : childBoundaryEdges) {
-                    vertexLock[ek.V0] = meshopt_SimplifyVertex_Lock;
-                    vertexLock[ek.V1] = meshopt_SimplifyVertex_Lock;
-                    localBoundaryPosKeys.insert(MakePosKey(source.Vertices[ek.V0]));
-                    localBoundaryPosKeys.insert(MakePosKey(source.Vertices[ek.V1]));
+                const uint32_t localVertCount = static_cast<uint32_t>(localToGlobal.size());
+                const std::vector<EdgeKey> localBoundaryEdges = ComputeOddBoundaryEdges(localChildIndices);
+                localLock.assign(localVertCount, 0u);
+                localIsExterior.assign(localVertCount, 0u);
+                localBoundaryPosKeys.clear();
+                for (const EdgeKey& ek : localBoundaryEdges) {
+                    localLock[ek.V0] = meshopt_SimplifyVertex_Lock;
+                    localLock[ek.V1] = meshopt_SimplifyVertex_Lock;
+                    localIsExterior[ek.V0] = 1u;
+                    localIsExterior[ek.V1] = 1u;
+                    if (hasDuplicatePositions) {
+                        localBoundaryPosKeys.push_back(vertexPosKeys[localToGlobal[ek.V0]]);
+                        localBoundaryPosKeys.push_back(vertexPosKeys[localToGlobal[ek.V1]]);
+                    }
                 }
-                for (uint32_t cIdx : work.Members) {
-                    const auto& cn = data.Nodes[cIdx];
-                    for (uint32_t lv = 0u; lv < cn.VertexCount; ++lv) {
-                        const uint32_t gv = data.ClusterVertices[cn.VertexOffset + lv];
-                        const QuantizedPosKey pk = MakePosKey(source.Vertices[gv]);
-                        if (globalLockedVerts[gv] != 0u ||
-                            slotShared[gv] != 0u ||
-                            globalLockedPosKeys.count(pk) != 0u ||
+                if (hasDuplicatePositions && !localBoundaryPosKeys.empty()) {
+                    std::sort(localBoundaryPosKeys.begin(), localBoundaryPosKeys.end());
+                    localBoundaryPosKeys.erase(std::unique(localBoundaryPosKeys.begin(), localBoundaryPosKeys.end()),
+                                               localBoundaryPosKeys.end());
+                }
+
+                const auto& slotPosShared = slotLevelSharedPosLocks[work.MaterialSlot];
+                for (uint32_t lv = 0u; lv < localVertCount; ++lv) {
+                    const uint32_t gv = localToGlobal[lv];
+                    if (globalLockedVerts[gv] != 0u || globalSharedFlag[gv] != 0u) {
+                        localLock[lv] = meshopt_SimplifyVertex_Lock;
+                    } else if (hasDuplicatePositions) {
+                        const QuantizedPosKey& pk = vertexPosKeys[gv];
+                        if (globalLockedPosKeys.count(pk) != 0u ||
                             slotPosShared.count(pk) != 0u ||
-                            localBoundaryPosKeys.count(pk) != 0u) {
-                            vertexLock[gv] = meshopt_SimplifyVertex_Lock;
+                            std::binary_search(localBoundaryPosKeys.begin(), localBoundaryPosKeys.end(), pk)) {
+                            localLock[lv] = meshopt_SimplifyVertex_Lock;
                         }
                     }
                 }
 
+                // Dense per-group simplification on ~150-300 local vertices (eliminates O(V) per-group overhead).
                 const uint32_t simplifyOptions =
                     meshopt_SimplifyLockBorder |
-                    meshopt_SimplifySparse |
                     meshopt_SimplifyErrorAbsolute;
 
                 auto trySimplify = [&](float ratio, std::vector<uint32_t>& outSimplified, float& outErr) -> bool {
-                    const size_t triCount = childIndices.size() / 3u;
+                    const size_t triCount = localChildIndices.size() / 3u;
                     const size_t targetTris = std::max<size_t>(1u, static_cast<size_t>(std::floor(static_cast<double>(triCount) * ratio)));
-                    const size_t targetIdxCount = std::min(childIndices.size() - 3u, targetTris * 3u);
-                    outSimplified.resize(childIndices.size());
+                    const size_t targetIdxCount = std::min(localChildIndices.size() - 3u, targetTris * 3u);
+                    outSimplified.resize(localChildIndices.size());
                     const size_t outCount = meshopt_simplifyWithAttributes(
                         outSimplified.data(),
-                        childIndices.data(),
-                        childIndices.size(),
-                        &source.Vertices[0].x,
-                        vertexCount,
+                        localChildIndices.data(),
+                        localChildIndices.size(),
+                        &localPositions[0].x,
+                        localVertCount,
                         sizeof(glm::vec3),
-                        attrCount > 0u ? attrBuffer.data() : nullptr,
+                        attrCount > 0u ? localAttrs.data() : nullptr,
                         attrCount > 0u ? attrCount * sizeof(float) : 0u,
                         attrCount > 0u ? attrWeights.data() : nullptr,
                         attrCount,
-                        vertexLock.data(),
+                        localLock.data(),
                         targetIdxCount,
                         maxAbsError,
                         simplifyOptions,
                         &outErr);
-                    if (outCount == 0u || (outCount % 3u) != 0u || outCount >= childIndices.size()) {
+                    if (outCount == 0u || (outCount % 3u) != 0u || outCount >= localChildIndices.size()) {
                         return false;
                     }
                     outSimplified.resize(outCount);
-                    if (ComputeOddBoundaryEdges(outSimplified) != childBoundaryEdges) {
+                    if (ComputeOddBoundaryEdges(outSimplified) != localBoundaryEdges) {
                         return false;
                     }
                     return true;
@@ -1174,13 +1862,21 @@ namespace Kite {
                 if (!trySimplify(targetRatio, simplified, rawAbsErr)) {
                     const float mildRatio = std::max(targetRatio, 0.75f);
                     if (!trySimplify(mildRatio, simplified, rawAbsErr)) {
+                        for (uint32_t gv : localToGlobal) {
+                            globalToLocal[gv] = UINT32_MAX;
+                        }
                         continue;
                     }
                 }
 
                 const size_t maxParents = meshopt_buildMeshletsBound(
                     simplified.size(), profile.BaseMeshletProfile.MaxVertices, profile.BaseMeshletProfile.MaxTriangles);
-                if (maxParents == 0u) continue;
+                if (maxParents == 0u) {
+                    for (uint32_t gv : localToGlobal) {
+                        globalToLocal[gv] = UINT32_MAX;
+                    }
+                    continue;
+                }
 
                 std::vector<meshopt_Meshlet> pMeshlets(maxParents);
                 std::vector<unsigned int> pVerts(std::max<size_t>(simplified.size(), maxParents * profile.BaseMeshletProfile.MaxVertices));
@@ -1191,32 +1887,37 @@ namespace Kite {
                     pTris.data(),
                     simplified.data(),
                     simplified.size(),
-                    &source.Vertices[0].x,
-                    vertexCount,
+                    &localPositions[0].x,
+                    localVertCount,
                     sizeof(glm::vec3),
                     profile.BaseMeshletProfile.MaxVertices,
                     profile.BaseMeshletProfile.MaxTriangles,
                     profile.BaseMeshletProfile.ConeWeight);
-                if (builtParents == 0u) continue;
+                if (builtParents == 0u) {
+                    for (uint32_t gv : localToGlobal) {
+                        globalToLocal[gv] = UINT32_MAX;
+                    }
+                    continue;
+                }
 
                 // Compute conservative group sphere enclosing every child and parent vertex + child SelfSphere
                 glm::vec3 gMin(std::numeric_limits<float>::max());
                 glm::vec3 gMax(std::numeric_limits<float>::lowest());
-                for (uint32_t gv : childIndices) {
-                    gMin = glm::min(gMin, source.Vertices[gv]);
-                    gMax = glm::max(gMax, source.Vertices[gv]);
+                for (uint32_t lv : localChildIndices) {
+                    gMin = glm::min(gMin, localPositions[lv]);
+                    gMax = glm::max(gMax, localPositions[lv]);
                 }
-                for (uint32_t gv : simplified) {
-                    gMin = glm::min(gMin, source.Vertices[gv]);
-                    gMax = glm::max(gMax, source.Vertices[gv]);
+                for (uint32_t lv : simplified) {
+                    gMin = glm::min(gMin, localPositions[lv]);
+                    gMax = glm::max(gMax, localPositions[lv]);
                 }
                 glm::vec3 groupCenter = 0.5f * (gMin + gMax);
                 float groupRadius = 0.0f;
-                for (uint32_t gv : childIndices) {
-                    groupRadius = std::max(groupRadius, glm::length(source.Vertices[gv] - groupCenter));
+                for (uint32_t lv : localChildIndices) {
+                    groupRadius = std::max(groupRadius, glm::length(localPositions[lv] - groupCenter));
                 }
-                for (uint32_t gv : simplified) {
-                    groupRadius = std::max(groupRadius, glm::length(source.Vertices[gv] - groupCenter));
+                for (uint32_t lv : simplified) {
+                    groupRadius = std::max(groupRadius, glm::length(localPositions[lv] - groupCenter));
                 }
                 groupRadius = groupRadius * (1.0f + 1e-5f) + 1e-5f;
                 for (uint32_t cIdx : work.Members) {
@@ -1226,6 +1927,13 @@ namespace Kite {
 
                 const float cleanRawErr = std::isfinite(rawAbsErr) && rawAbsErr > 0.0f ? rawAbsErr : 1e-5f;
                 const float groupError = std::max(maxChildSelfError + 1e-5f, cleanRawErr);
+
+                // Compute exact global boundary edge metadata matching Validate()'s ComputeOddBoundaryEdges(groupChildIndices)
+                std::vector<EdgeKey> globalBoundaryEdges = localBoundaryEdges;
+                for (EdgeKey& ek : globalBoundaryEdges) {
+                    ek = MakeEdgeKey(localToGlobal[ek.V0], localToGlobal[ek.V1]);
+                }
+                std::sort(globalBoundaryEdges.begin(), globalBoundaryEdges.end());
 
                 const uint32_t groupIndex = static_cast<uint32_t>(data.Groups.size());
                 StaticClusterDAGGroup group{};
@@ -1239,8 +1947,8 @@ namespace Kite {
                 group.BoundsSphereCenter = groupCenter;
                 group.BoundsSphereRadius = groupRadius;
                 group.Error = groupError;
-                group.ExteriorBoundaryEdgeCount = static_cast<uint32_t>(childBoundaryEdges.size());
-                group.ExteriorBoundaryHash = HashEdgeList(childBoundaryEdges);
+                group.ExteriorBoundaryEdgeCount = static_cast<uint32_t>(globalBoundaryEdges.size());
+                group.ExteriorBoundaryHash = HashEdgeList(globalBoundaryEdges);
                 group.StableGroupID = ComputeStableDigestU64(
                     "KITE_CDAG_GROUP", data.SourceGeometryHash, group.ChildLevel, group.GroupIndex, work.Members);
 
@@ -1253,12 +1961,6 @@ namespace Kite {
                     data.GroupChildNodes.push_back(cIdx);
                 }
 
-                std::unordered_set<uint32_t> exteriorLockVertSet;
-                for (const EdgeKey& ek : childBoundaryEdges) {
-                    exteriorLockVertSet.insert(ek.V0);
-                    exteriorLockVertSet.insert(ek.V1);
-                }
-
                 for (size_t pi = 0u; pi < builtParents; ++pi) {
                     const meshopt_Meshlet& gm = pMeshlets[pi];
                     if (gm.triangle_count == 0u || gm.vertex_count < 3u) continue;
@@ -1269,7 +1971,7 @@ namespace Kite {
                         meshopt_optimizeMeshlet(vPtr, tPtr, gm.triangle_count, gm.vertex_count);
                     }
                     const meshopt_Bounds bounds = meshopt_computeMeshletBounds(
-                        vPtr, tPtr, gm.triangle_count, &source.Vertices[0].x, vertexCount, sizeof(glm::vec3));
+                        vPtr, tPtr, gm.triangle_count, &localPositions[0].x, localVertCount, sizeof(glm::vec3));
 
                     StaticClusterDAGNode pNode{};
                     pNode.NodeIndex = static_cast<uint32_t>(data.Nodes.size());
@@ -1293,12 +1995,13 @@ namespace Kite {
                     glm::vec3 bMax(std::numeric_limits<float>::lowest());
                     uint32_t lockedExtCount = 0u;
                     for (uint32_t lv = 0u; lv < gm.vertex_count; ++lv) {
-                        const uint32_t gv = vPtr[lv];
-                        bMin = glm::min(bMin, source.Vertices[gv]);
-                        bMax = glm::max(bMax, source.Vertices[gv]);
+                        const uint32_t localVertIdx = vPtr[lv];
+                        const uint32_t gv = localToGlobal[localVertIdx];
+                        bMin = glm::min(bMin, localPositions[localVertIdx]);
+                        bMax = glm::max(bMax, localPositions[localVertIdx]);
                         data.ClusterVertices.push_back(gv);
                         uint8_t bf = 0u;
-                        if (exteriorLockVertSet.count(gv) != 0u || vertexLock[gv] != 0u) {
+                        if (localIsExterior[localVertIdx] != 0u || localLock[localVertIdx] != 0u) {
                             bf |= kStaticClusterDAGVertexBoundaryExterior;
                             ++lockedExtCount;
                         }
@@ -1321,7 +2024,12 @@ namespace Kite {
                         data.ClusterTriangles.push_back(tPtr[t * 3u + 1u]);
                         data.ClusterTriangles.push_back(tPtr[t * 3u + 2u]);
                     }
-                    std::vector<uint32_t> idSeed = { pNode.Level, pNode.MaterialSlot, groupIndex, gm.vertex_count, gm.triangle_count };
+                    idSeed.clear();
+                    idSeed.push_back(pNode.Level);
+                    idSeed.push_back(pNode.MaterialSlot);
+                    idSeed.push_back(groupIndex);
+                    idSeed.push_back(gm.vertex_count);
+                    idSeed.push_back(gm.triangle_count);
                     idSeed.insert(idSeed.end(), data.ClusterVertices.begin() + pNode.VertexOffset, data.ClusterVertices.end());
                     pNode.StableNodeID = ComputeStableDigestU64(
                         "KITE_CDAG_NODE_PAR", data.SourceGeometryHash, pNode.Level, pNode.NodeIndex, idSeed);
@@ -1333,8 +2041,18 @@ namespace Kite {
                     maxBuiltLevel = std::max(maxBuiltLevel, pNode.Level);
                 }
 
+                for (uint32_t gv : localToGlobal) {
+                    globalToLocal[gv] = UINT32_MAX;
+                }
+
                 data.Groups.push_back(group);
                 builtAnyGroup = true;
+            }
+
+            if (activeMarkedSlot != UINT32_MAX) {
+                for (uint32_t gv : slotLevelSharedVerts[activeMarkedSlot]) {
+                    globalSharedFlag[gv] = 0u;
+                }
             }
 
             if (!builtAnyGroup) {
@@ -1541,6 +2259,8 @@ namespace Kite {
             }
         }
 
+        BuildClusterBVH(data);
+
         std::string valErr;
         if (!Validate(data, &source, &valErr)) {
             return fail("Built ClusterDAG failed validation: " + valErr);
@@ -1616,6 +2336,10 @@ namespace Kite {
             hdr.QuantizeStepShift = data.QuantizeStepShift;
             hdr.QuantizedHeaderCount = static_cast<uint32_t>(data.QuantizedClusterHeaders.size());
             hdr.QuantizedVertexCount = static_cast<uint32_t>(data.QuantizedClusterVertices.size());
+            hdr.BVHNodeCount = static_cast<uint32_t>(data.BVHNodes.size());
+            hdr.BVHClusterIndexCount = static_cast<uint32_t>(data.BVHClusterIndices.size());
+            hdr.RootBVHNodeIndex = data.RootBVHNodeIndex;
+            hdr.MaxBVHDepth = data.MaxBVHDepth;
             appendBytes(&hdr, sizeof(hdr));
         }
 
@@ -1682,6 +2406,10 @@ namespace Kite {
                         data.QuantizedClusterHeaders.size() * sizeof(GPUQuantizedClusterHeader));
             appendBytes(data.QuantizedClusterVertices.data(),
                         data.QuantizedClusterVertices.size() * sizeof(QuantizedClusterVertex));
+            appendBytes(data.BVHNodes.data(),
+                        data.BVHNodes.size() * sizeof(ClusterBVHNode));
+            appendBytes(data.BVHClusterIndices.data(),
+                        data.BVHClusterIndices.size() * sizeof(uint32_t));
         }
         return true;
     }
@@ -1748,7 +2476,7 @@ namespace Kite {
             return true;
         };
         size_t rangeB = 0u, nodeB = 0u, grpB = 0u, rootB = 0u, gChildB = 0u, gParB = 0u, vB = 0u, tB = 0u, bfB = 0u, ltB = 0u;
-        size_t qhB = 0u, qvB = 0u;
+        size_t qhB = 0u, qvB = 0u, bvhNB = 0u, bvhIB = 0u;
         if (!checkedMul(hdr.MaterialRangeCount, sizeof(StaticMeshMaterialRange), rangeB) ||
             !checkedMul(hdr.NodeCount, sizeof(ClusterDAGNodeRecordV1), nodeB) ||
             !checkedMul(hdr.GroupCount, sizeof(ClusterDAGGroupRecordV1), grpB) ||
@@ -1760,12 +2488,14 @@ namespace Kite {
             !checkedMul(hdr.ClusterVertexBoundaryFlagCount, sizeof(uint8_t), bfB) ||
             !checkedMul(hdr.LeafSourceTriangleCount, sizeof(uint32_t), ltB) ||
             (isV2 && (!checkedMul(hdrV2.QuantizedHeaderCount, sizeof(GPUQuantizedClusterHeader), qhB) ||
-                      !checkedMul(hdrV2.QuantizedVertexCount, sizeof(QuantizedClusterVertex), qvB)))) {
+                      !checkedMul(hdrV2.QuantizedVertexCount, sizeof(QuantizedClusterVertex), qvB) ||
+                      !checkedMul(hdrV2.BVHNodeCount, sizeof(ClusterBVHNode), bvhNB) ||
+                      !checkedMul(hdrV2.BVHClusterIndexCount, sizeof(uint32_t), bvhIB)))) {
             return fail("CDAG payload byte size overflow");
         }
 
         size_t totalNeeded = 0u;
-        for (size_t p : { rangeB, nodeB, grpB, rootB, gChildB, gParB, vB, tB, bfB, ltB, qhB, qvB }) {
+        for (size_t p : { rangeB, nodeB, grpB, rootB, gChildB, gParB, vB, tB, bfB, ltB, qhB, qvB, bvhNB, bvhIB }) {
             if (p > std::numeric_limits<size_t>::max() - totalNeeded) return fail("CDAG total payload overflow");
             totalNeeded += p;
         }
@@ -1857,11 +2587,17 @@ namespace Kite {
 
         if (isV2) {
             outData.QuantizeStepShift = hdrV2.QuantizeStepShift;
+            outData.RootBVHNodeIndex = hdrV2.RootBVHNodeIndex;
+            outData.MaxBVHDepth = hdrV2.MaxBVHDepth;
             outData.QuantizedClusterHeaders.resize(hdrV2.QuantizedHeaderCount);
             outData.QuantizedClusterVertices.resize(hdrV2.QuantizedVertexCount);
+            outData.BVHNodes.resize(hdrV2.BVHNodeCount);
+            outData.BVHClusterIndices.resize(hdrV2.BVHClusterIndexCount);
             if (!readBytes(outData.QuantizedClusterHeaders.data(), qhB) ||
-                !readBytes(outData.QuantizedClusterVertices.data(), qvB)) {
-                return fail("CDAG v2 failed reading quantized arrays");
+                !readBytes(outData.QuantizedClusterVertices.data(), qvB) ||
+                !readBytes(outData.BVHNodes.data(), bvhNB) ||
+                !readBytes(outData.BVHClusterIndices.data(), bvhIB)) {
+                return fail("CDAG v2 failed reading quantized/BVH arrays");
             }
             for (uint32_t i = 0u; i < hdr.NodeCount; ++i) {
                 const auto& ch = outData.QuantizedClusterHeaders[i];
@@ -2228,6 +2964,83 @@ namespace Kite {
             std::memcpy(outBlob.data() + indicesByteOffset,
                         expandedIndices.data(),
                         expandedIndices.size() * sizeof(uint32_t));
+        }
+        return true;
+    }
+
+    bool StaticClusterDAGBuilder::PackGPUBVHBlob(const StaticClusterDAGData& data,
+                                                 std::vector<uint8_t>& outBlob,
+                                                 std::string* outError) {
+        outBlob.clear();
+        if (!Validate(data, nullptr, outError)) {
+            return false;
+        }
+        if (data.SchemaVersion != kStaticClusterDAGSchemaVersion || data.BVHNodes.empty()) {
+            if (outError) {
+                *outError = "PackGPUBVHBlob requires CDAG v2 data with built ClusterBVH nodes";
+            }
+            return false;
+        }
+
+        const uint32_t bvhNodeCount = static_cast<uint32_t>(data.BVHNodes.size());
+        const uint32_t clusterIdxCount = static_cast<uint32_t>(data.BVHClusterIndices.size());
+        const uint32_t dagNodeCount = static_cast<uint32_t>(data.Nodes.size());
+
+        const uint32_t bvhNodesByteOffset = AlignUp(static_cast<uint32_t>(sizeof(ClusterBVHHeader)), 64u);
+        const uint32_t clusterIndicesByteOffset = AlignUp(bvhNodesByteOffset + bvhNodeCount * static_cast<uint32_t>(sizeof(ClusterBVHNode)), 16u);
+        const uint32_t dagNodesByteOffset = AlignUp(clusterIndicesByteOffset + clusterIdxCount * static_cast<uint32_t>(sizeof(uint32_t)), 64u);
+        const uint32_t parentErrorsByteOffset = AlignUp(dagNodesByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(GPUBlobNodeV1)), 16u);
+        const uint32_t totalBlobBytes = AlignUp(parentErrorsByteOffset + dagNodeCount * static_cast<uint32_t>(sizeof(float)), 64u);
+
+        outBlob.assign(totalBlobBytes, 0u);
+
+        ClusterBVHHeader hdr{};
+        hdr.Magic = kStaticClusterDAGBVHMagic;
+        hdr.Version = kStaticClusterDAGBVHVersion;
+        hdr.BVHNodeCount = bvhNodeCount;
+        hdr.BVHClusterIndexCount = clusterIdxCount;
+        hdr.RootBVHNodeIndex = data.RootBVHNodeIndex;
+        hdr.MaxBVHDepth = data.MaxBVHDepth;
+        hdr.TotalDAGNodeCount = dagNodeCount;
+        hdr.ParentErrorsByteOffset = parentErrorsByteOffset;
+        hdr.BVHNodesByteOffset = bvhNodesByteOffset;
+        hdr.ClusterIndicesByteOffset = clusterIndicesByteOffset;
+        hdr.DAGNodesByteOffset = dagNodesByteOffset;
+        hdr.TotalBlobBytes = totalBlobBytes;
+        hdr.LevelCount = data.LevelCount;
+        std::memcpy(&hdr.QuantizeStepShiftBits, &data.QuantizeStepShift, sizeof(uint32_t));
+        std::memcpy(&hdr.GeometryHashLo, data.SourceGeometryHash.Bytes.data(), 4u);
+        std::memcpy(&hdr.GeometryHashHi, data.SourceGeometryHash.Bytes.data() + 4u, 4u);
+
+        std::memcpy(outBlob.data(), &hdr, sizeof(hdr));
+        std::memcpy(outBlob.data() + bvhNodesByteOffset, data.BVHNodes.data(), bvhNodeCount * sizeof(ClusterBVHNode));
+        if (clusterIdxCount > 0u) {
+            std::memcpy(outBlob.data() + clusterIndicesByteOffset,
+                        data.BVHClusterIndices.data(),
+                        clusterIdxCount * sizeof(uint32_t));
+        }
+
+        for (uint32_t ni = 0u; ni < dagNodeCount; ++ni) {
+            const auto& n = data.Nodes[ni];
+            GPUBlobNodeV1 bn{};
+            bn.SelfSphere = glm::vec4(n.SelfSphereCenter, n.SelfSphereRadius);
+            bn.ParentSphere = glm::vec4(n.ParentSphereCenter, n.ParentSphereRadius);
+            bn.ConeApexAndCutoff = glm::vec4(n.ConeApex, n.ConeCutoff);
+            bn.ConeAxisAndError = glm::vec4(n.ConeAxis, n.SelfError);
+            bn.IndexRangeAndMeta = glm::uvec4(
+                n.TriangleOffset,
+                n.TriangleCount * 3u,
+                n.Level,
+                n.MaterialSlot);
+            bn.LinksAndFlags = glm::uvec4(
+                n.NodeIndex,
+                n.ParentGroupIndex,
+                n.ChildGroupIndex,
+                n.Flags);
+            std::memcpy(outBlob.data() + dagNodesByteOffset + static_cast<size_t>(ni) * sizeof(GPUBlobNodeV1),
+                        &bn, sizeof(bn));
+            std::memcpy(outBlob.data() + parentErrorsByteOffset + static_cast<size_t>(ni) * sizeof(float),
+                        &n.ParentError, sizeof(float));
         }
         return true;
     }
