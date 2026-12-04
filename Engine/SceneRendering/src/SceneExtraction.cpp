@@ -4,6 +4,8 @@
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/SimulationClock.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DecalComponents.hpp>
@@ -2174,6 +2176,28 @@ namespace Kite {
                     pushLine(rp.Position - glm::vec3(kCross, 0.0f, 0.0f), rp.Position + glm::vec3(kCross, 0.0f, 0.0f), probeXRay, false);
                     pushLine(rp.Position - glm::vec3(0.0f, kCross, 0.0f), rp.Position + glm::vec3(0.0f, kCross, 0.0f), probeXRay, false);
                     pushLine(rp.Position - glm::vec3(0.0f, 0.0f, kCross), rp.Position + glm::vec3(0.0f, 0.0f, kCross), probeXRay, false);
+                }
+            }
+
+            if (options.DebugDraw.ShowNavMesh) {
+                if (const Navigation::NavigationWorld* navWorld = scene.GetNavigationWorld()) {
+                    uint32_t drawMask = Navigation::NavDebugDraw_None;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshPolys"))       drawMask |= Navigation::NavDebugDraw_Polys;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshTileBorders")) drawMask |= Navigation::NavDebugDraw_TileBorders;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavMeshObstacles"))   drawMask |= Navigation::NavDebugDraw_Obstacles;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavOffMeshLinks"))    drawMask |= Navigation::NavDebugDraw_OffMeshLinks;
+                    if (options.DebugDraw.IsNavChannelEnabled("NavAgentPaths"))      drawMask |= Navigation::NavDebugDraw_AgentPaths;
+                    if (drawMask != Navigation::NavDebugDraw_None) {
+                        std::vector<Navigation::NavDebugLine> navLines;
+                        navWorld->ExtractDebugLines(drawMask, navLines);
+                        for (const auto& line : navLines) {
+                            const float r = static_cast<float>(line.ColorABGR & 0xFFu) / 255.0f;
+                            const float g = static_cast<float>((line.ColorABGR >> 8u) & 0xFFu) / 255.0f;
+                            const float b = static_cast<float>((line.ColorABGR >> 16u) & 0xFFu) / 255.0f;
+                            const float a = static_cast<float>((line.ColorABGR >> 24u) & 0xFFu) / 255.0f;
+                            pushLine(line.Start, line.End, glm::vec4(r, g, b, a), true);
+                        }
+                    }
                 }
             }
         }

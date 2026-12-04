@@ -814,6 +814,7 @@ void EditorLayer::OnImGuiRender() {
         ImGui::DockBuilderDockWindow("Console", dock_bottom);
         ImGui::DockBuilderDockWindow("Inspector", dock_right);
         ImGui::DockBuilderDockWindow("Profiler & Diagnostics", dock_right);
+        ImGui::DockBuilderDockWindow("NavMesh Baker", dock_right);
 
         ImGui::DockBuilderFinish(dockspaceID);
     }
@@ -938,6 +939,11 @@ void EditorLayer::OnImGuiRender() {
         m_PhysicsDrawSettings.DrawContacts = telemetry.DrawContacts;
         m_PhysicsDrawSettings.DrawQueryDebug = telemetry.DrawQueryDebug;
         m_PhysicsDrawSettings.DrawCollidersSelectedOnly = telemetry.DrawCollidersSelectedOnly;
+    }
+
+    // 11b. NavMesh Baker Panel (M31-C2.2a)
+    if (!materialWorkspaceActive && m_ShowNavMeshBaker) {
+        m_NavMeshBakerPanel.OnImGuiRender(m_Scene.get(), &m_ShowNavMeshBaker);
     }
 
     // 10. 3D Model Asset Ingestion Confirmation Modal

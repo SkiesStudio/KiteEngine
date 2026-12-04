@@ -9,6 +9,7 @@ add_library(KiteUI STATIC
     src/EditorTheme.cpp
     src/EditorWidgets.cpp
     src/ProfilerPanel.cpp
+    src/NavMeshBakerPanel.cpp
     src/ConsolePanel.cpp
     src/SceneHierarchyPanel.cpp
     src/EntityInspector.cpp
