@@ -29,6 +29,7 @@
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
@@ -1502,6 +1503,73 @@ namespace {
         return doc;
     }
 
+    Kite::MaterialGraphDocument BuildTexturedAnimatedWPOGraph() {
+        using namespace Kite;
+        using Type = MaterialValueType;
+        auto makeVal = [](Type t, std::initializer_list<float> vals) {
+            MaterialValue v{};
+            v.Type = t;
+            v.Components.assign(vals.begin(), vals.end());
+            return v;
+        };
+
+        MaterialGraphDocument doc = BuildAnimatedWPOGraph();
+        doc.Identity = 260702ull;
+        doc.Name = "M26WPOTexturedAnimatedGraph";
+
+        {
+            MaterialGraphNode n{};
+            n.ID = 11u;
+            n.Type = "InputUV";
+            n.Outputs.push_back({ "uv", Type::Float2, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 12u;
+            n.Type = "TilingAndOffset";
+            n.Inputs.push_back({ "uv", Type::Float2, {} });
+            n.Inputs.push_back({ "tiling", Type::Float2, makeVal(Type::Float2, { 3.0f, 3.0f }) });
+            n.Inputs.push_back({ "offset", Type::Float2, makeVal(Type::Float2, { 0.0f, 0.0f }) });
+            n.Outputs.push_back({ "uv", Type::Float2, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 13u;
+            n.Type = "SampleTexture2D";
+            n.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            n.Properties.push_back({ "colorSpace", std::string("sRGB") });
+            n.Properties.push_back({ "sampler", std::string("LinearRepeat") });
+            n.Properties.push_back({ "fallback", std::string("White") });
+            n.Inputs.push_back({ "uv", Type::Float2, {} });
+            n.Outputs.push_back({ "rgba", Type::Float4, {} });
+            n.Outputs.push_back({ "rgb", Type::Float3, {} });
+            n.Outputs.push_back({ "a", Type::Float, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+        {
+            MaterialGraphNode n{};
+            n.ID = 14u;
+            n.Type = "Multiply";
+            n.Inputs.push_back({ "a", Type::Float3, {} });
+            n.Inputs.push_back({ "b", Type::Float3, {} });
+            n.Outputs.push_back({ "result", Type::Float3, {} });
+            doc.Nodes.push_back(std::move(n));
+        }
+
+        doc.Connections.push_back({ { 11u, "uv" }, { 12u, "uv" } });
+        doc.Connections.push_back({ { 12u, "uv" }, { 13u, "uv" } });
+        doc.Connections.push_back({ { 13u, "rgb" }, { 14u, "a" } });
+        doc.Connections.push_back({ { 10u, "value" }, { 14u, "b" } });
+        for (auto& conn : doc.Connections) {
+            if (conn.To.NodeID == 1u && conn.To.Pin == "BaseColor") {
+                conn.From = { 14u, "result" };
+            }
+        }
+        return doc;
+    }
+
     bool RunWPOVisRasterLiveGPUChecks(Kite::RHI::RHIDevice& device, Kite::RHISceneRenderer& renderer) {
         using namespace Kite;
         struct AssetDirScope {
@@ -1726,6 +1794,212 @@ namespace {
                         "WPO frustum-edge VisMeshShader must match CPUForward (PSNR >= 45.0 dB)");
         }
 
+        // 3. M26-B2.2b Textured Animated WPO Derivative Parity (SampleGrad with WPO-displaced triangle corners)
+        {
+            const MaterialGraphDocument texWpoDoc = BuildTexturedAnimatedWPOGraph();
+            struct TexCacheCleanup {
+                CustomProgramCache& Cache;
+                ~TexCacheCleanup() {
+                    Cache.ClearPublishedMaterialGraph("m26_wpo_textured.kitemat");
+                }
+            } texCleanup{ renderer.GetCustomProgramCache() };
+            renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m26_wpo_textured.kitemat", texWpoDoc);
+
+            world.Meshes.clear();
+            {
+                RenderMeshInstance inst{};
+                inst.EntityID = 503u;
+                inst.StableUUID = 503ull;
+                inst.NativeMesh = cube;
+                inst.NativeView = cubeView;
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
+                inst.PrevWorldTransform = inst.WorldTransform;
+                inst.MaxWPOExtent = 0.8f;
+                inst.Material.UseMaterialGraph = true;
+                inst.Material.MaterialPath = "m26_wpo_textured.kitemat";
+                inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+                world.Meshes.push_back(std::move(inst));
+            }
+            world.SceneTime = 0.8f;
+            world.PrevSceneTime = 0.783f;
+
+            std::vector<uint32_t> texFwd, texIdx;
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::CPUForward, texFwd),
+                        "Textured WPO CPUForward render must succeed");
+            ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityIndexed, texIdx),
+                        "Textured WPO VisibilityIndexed render must succeed");
+            const auto& texIdxStats = renderer.GetLastReceiverSurfaceStats();
+            const double texPsnrIdx = ComputeImagePSNR(texFwd, texIdx);
+            std::cout << "[INFO] Textured WPO VisIndexed: eligible=" << texIdxStats.EligibleVisDrawCount
+                      << " fwdFallback=" << texIdxStats.FallbackForwardDrawCount
+                      << " PSNR=" << texPsnrIdx << " dB\n";
+            ok &= Check(texIdxStats.EligibleVisDrawCount >= 1u && texIdxStats.FallbackForwardDrawCount == 0u,
+                        "Textured WPO VisIndexed must stay on VisBuffer with 0 Forward fallbacks");
+            ok &= Check(texPsnrIdx >= 45.0,
+                        "Textured WPO VisIndexed SampleGrad must match CPUForward (PSNR >= 45.0 dB)");
+
+            if (device.GetCapabilities().IsMeshShaderSupported &&
+                device.GetCapabilities().SupportsMeshShaderInterface) {
+                std::vector<uint32_t> texMesh;
+                ok &= Check(renderAndReadColor(GeometryVisibilityMode::VisibilityMeshShader, texMesh),
+                            "Textured WPO VisibilityMeshShader render must succeed");
+                const auto& texMeshStats = renderer.GetLastReceiverSurfaceStats();
+                const double texPsnrMesh = ComputeImagePSNR(texFwd, texMesh);
+                std::cout << "[INFO] Textured WPO VisMeshShader: eligible=" << texMeshStats.EligibleVisDrawCount
+                          << " fwdFallback=" << texMeshStats.FallbackForwardDrawCount
+                          << " PSNR=" << texPsnrMesh << " dB\n";
+                ok &= Check(texMeshStats.EligibleVisDrawCount >= 1u && texMeshStats.FallbackForwardDrawCount == 0u,
+                            "Textured WPO VisMeshShader must stay on VisBuffer with 0 Forward fallbacks");
+                ok &= Check(texPsnrMesh >= 45.0,
+                            "Textured WPO VisMeshShader SampleGrad must match CPUForward (PSNR >= 45.0 dB)");
+            }
+        }
+
+        // 4. M26-B2.2b Dual-Time (t / t-1) WPO Temporal Motion Vector Checks
+        {
+            auto readbackMotion = [&](std::vector<uint64_t>& outMotionPixels) -> bool {
+                const RHI::RHITexture* motionTex = renderer.GetLastReceiverMotionValidityTexture();
+                if (!motionTex || !motionTex->IsValid()) {
+                    return false;
+                }
+                const auto lease = device.GetResources().AcquireNative(motionTex->GetNative());
+                const auto state = lease
+                    ? device.GetResources().GetTextureState(lease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                    : std::nullopt;
+                const RHI::RHIResourceLayout curLayout = state.has_value()
+                    ? FromNRILayout(state->layout)
+                    : RHI::RHIResourceLayout::ShaderResourceStorage;
+                return ReadbackTexturePixels(device, *motionTex, curLayout, outMotionPixels);
+            };
+
+            const glm::mat4 vpZO = cam.GetViewProjectionMatrixZO();
+            auto projectWorldToUV = [&](const glm::vec3& p) -> glm::vec2 {
+                const glm::vec4 clip = vpZO * glm::vec4(p, 1.0f);
+                return {
+                    (clip.x / std::max(clip.w, 1e-6f)) * 0.5f + 0.5f,
+                    0.5f - (clip.y / std::max(clip.w, 1e-6f)) * 0.5f
+                };
+            };
+            auto evalFrontMidpointWorld = [](float tx, float timeSec, float waveAmp) -> glm::vec3 {
+                // CreateCube(0.9f) front face corners at local x = +/-0.45, z = +0.45.
+                // Both quad diagonals interpolate (0,0,+0.45) as 0.5*WPO(-0.45) + 0.5*WPO(+0.45).
+                const float yDisp = std::sin(timeSec + tx) * std::cos(0.45f) * waveAmp;
+                return { tx, yDisp, -2.5f + 0.45f };
+            };
+
+            auto runDualTimeMotionCase = [&](GeometryVisibilityMode mode, const char* modeLabel) -> bool {
+                bool modeOk = true;
+                settings.GeometryRouteMode = mode;
+
+                // Case A: Frozen time with large active WPO (t == prevT == pi/2) -> WPO(t-1) cancels WPO(t) => motion ~ 0
+                world.Meshes.clear();
+                {
+                    RenderMeshInstance inst{};
+                    inst.EntityID = 504u;
+                    inst.StableUUID = 504ull;
+                    inst.NativeMesh = cube;
+                    inst.NativeView = cubeView;
+                    inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
+                    inst.PrevWorldTransform = inst.WorldTransform;
+                    inst.MaxWPOExtent = 0.8f;
+                    inst.Material.UseMaterialGraph = true;
+                    inst.Material.MaterialPath = "m26_wpo_animated.kitemat";
+                    inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+                    world.Meshes.push_back(std::move(inst));
+                }
+                world.SceneTime = 1.5707963f;
+                world.PrevSceneTime = 1.5707963f;
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, true);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO frozen-time Frame 0 must succeed");
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, false);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO frozen-time Frame 1 must succeed");
+                std::vector<uint64_t> frozenMotionPx;
+                modeOk &= Check(readbackMotion(frozenMotionPx), "Frozen-time ReceiverMotionValidity readback must succeed");
+                if (modeOk) {
+                    const glm::vec2 uvCurr = projectWorldToUV(evalFrontMidpointWorld(0.0f, 1.5707963f, 0.45f));
+                    const uint32_t pxX = static_cast<uint32_t>(std::clamp(uvCurr.x * kW, 0.0f, static_cast<float>(kW - 1u)));
+                    const uint32_t pxY = static_cast<uint32_t>(std::clamp(uvCurr.y * kH, 0.0f, static_cast<float>(kH - 1u)));
+                    const glm::vec4 mv = UnpackRGBA16F(frozenMotionPx[static_cast<size_t>(pxY) * kW + pxX]);
+                    std::cout << "[INFO] WPO Motion Frozen-Time (" << modeLabel << "): mv=("
+                              << mv.x << ", " << mv.y << ") val=" << mv.z << "\n";
+                    modeOk &= Check(mv.z > 0.99f && std::abs(mv.x) < 1e-3f && std::abs(mv.y) < 1e-3f,
+                                    "Frozen-time displaced WPO must cancel out to zero temporal motion with validity=1");
+                }
+
+                // Case B: Pure temporal WPO delta (prevT = 0.0 -> currT = 0.6, rigid stationary)
+                world.SceneTime = 0.0f;
+                world.PrevSceneTime = 0.0f;
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, true);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO pure-temporal Frame 0 must succeed");
+                world.SceneTime = 0.6f;
+                world.PrevSceneTime = 0.0f;
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, false);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO pure-temporal Frame 1 must succeed");
+                std::vector<uint64_t> temporalMotionPx;
+                modeOk &= Check(readbackMotion(temporalMotionPx), "Pure-temporal ReceiverMotionValidity readback must succeed");
+                if (modeOk) {
+                    const glm::vec2 uvCurr = projectWorldToUV(evalFrontMidpointWorld(0.0f, 0.6f, 0.45f));
+                    const glm::vec2 uvPrev = projectWorldToUV(evalFrontMidpointWorld(0.0f, 0.0f, 0.45f));
+                    const glm::vec2 expectedMV = uvPrev - uvCurr;
+                    const uint32_t pxX = static_cast<uint32_t>(std::clamp(uvCurr.x * kW, 0.0f, static_cast<float>(kW - 1u)));
+                    const uint32_t pxY = static_cast<uint32_t>(std::clamp(uvCurr.y * kH, 0.0f, static_cast<float>(kH - 1u)));
+                    const glm::vec4 mv = UnpackRGBA16F(temporalMotionPx[static_cast<size_t>(pxY) * kW + pxX]);
+                    std::cout << "[INFO] WPO Motion Pure-Temporal (" << modeLabel << "): mv=("
+                              << mv.x << ", " << mv.y << ") expected=(" << expectedMV.x << ", " << expectedMV.y
+                              << ") val=" << mv.z << "\n";
+                    modeOk &= Check(mv.z > 0.99f &&
+                                    std::abs(mv.x - expectedMV.x) < 2e-3f &&
+                                    std::abs(mv.y - expectedMV.y) < 3e-3f,
+                                    "Pure-temporal WPO motion vector must match exact prevUV - currUV with validity=1");
+                }
+
+                // Case C: Combined rigid translation (-0.25 -> +0.15) + WPO (t=0.0 -> t=0.6)
+                world.Meshes[0].WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.25f, 0.0f, -2.5f));
+                world.Meshes[0].PrevWorldTransform = world.Meshes[0].WorldTransform;
+                world.SceneTime = 0.0f;
+                world.PrevSceneTime = 0.0f;
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, true);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO rigid+WPO Frame 0 must succeed");
+                world.Meshes[0].PrevWorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.25f, 0.0f, -2.5f));
+                world.Meshes[0].WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.15f, 0.0f, -2.5f));
+                world.Meshes[0].HasMotionHistory = true;
+                world.SceneTime = 0.6f;
+                world.PrevSceneTime = 0.0f;
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, false);
+                modeOk &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                "WPO rigid+WPO Frame 1 must succeed");
+                std::vector<uint64_t> combinedMotionPx;
+                modeOk &= Check(readbackMotion(combinedMotionPx), "Combined rigid+WPO ReceiverMotionValidity readback must succeed");
+                if (modeOk) {
+                    const glm::vec2 uvCurr = projectWorldToUV(evalFrontMidpointWorld(0.15f, 0.6f, 0.45f));
+                    const glm::vec2 uvPrev = projectWorldToUV(evalFrontMidpointWorld(-0.25f, 0.0f, 0.45f));
+                    const glm::vec2 expectedMV = uvPrev - uvCurr;
+                    const uint32_t pxX = static_cast<uint32_t>(std::clamp(uvCurr.x * kW, 0.0f, static_cast<float>(kW - 1u)));
+                    const uint32_t pxY = static_cast<uint32_t>(std::clamp(uvCurr.y * kH, 0.0f, static_cast<float>(kH - 1u)));
+                    const glm::vec4 mv = UnpackRGBA16F(combinedMotionPx[static_cast<size_t>(pxY) * kW + pxX]);
+                    std::cout << "[INFO] WPO Motion Rigid+WPO (" << modeLabel << "): mv=("
+                              << mv.x << ", " << mv.y << ") expected=(" << expectedMV.x << ", " << expectedMV.y
+                              << ") val=" << mv.z << "\n";
+                    modeOk &= Check(mv.z > 0.99f &&
+                                    std::abs(mv.x - expectedMV.x) < 3e-3f &&
+                                    std::abs(mv.y - expectedMV.y) < 3e-3f,
+                                    "Combined rigid + WPO motion vector must match exact prevUV - currUV with validity=1");
+                }
+                return modeOk;
+            };
+
+            ok &= runDualTimeMotionCase(GeometryVisibilityMode::VisibilityIndexed, "VisIndexed");
+            if (device.GetCapabilities().IsMeshShaderSupported &&
+                device.GetCapabilities().SupportsMeshShaderInterface) {
+                ok &= runDualTimeMotionCase(GeometryVisibilityMode::VisibilityMeshShader, "VisMeshShader");
+            }
+        }
+
         return ok;
     }
 
@@ -1842,45 +2116,53 @@ namespace {
                         "Bindless compute lowering must reject Fresnel node in WPO with MG_WPO_UNSUPPORTED_NODE");
         }
 
-        // 2. WPO MaterialGraphProgram DXIL + SPIR-V compile & reflection validation (19 descs)
+        // 2. WPO MaterialGraphProgram DXIL + SPIR-V compile & reflection validation (19 descs, both untextured & textured WPO)
+        const Kite::MaterialGraphDocument texWpoDoc = BuildTexturedAnimatedWPOGraph();
         auto& shaderCompiler = RHI::RHIShaderCompiler::Get();
         const bool compilerInitHere = !shaderCompiler.IsInitialized() && shaderCompiler.Init();
         if (shaderCompiler.IsInitialized() || compilerInitHere) {
             RHI::RHIShaderLibrary::Get().SetShaderRootDirectory(std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders");
-            for (const auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
-                const RHI::RHIType backend = (fmt == RHI::RHIShaderFormat::SPIRV)
-                    ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
-                std::vector<RHI::RHIShaderCompileDesc> descs;
-                ok &= Check(MaterialGraphProgram::EnumerateCompileDescs(
-                                wpoDoc, fmt, descs, &diag,
-                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
-                            "EnumerateCompileDescs for WPO MaterialGraph must succeed");
-                ok &= Check(descs.size() == 19u,
-                            "Opaque WPO MaterialGraph must enumerate 19 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS)");
+            for (const auto& [docRef, docLabel] : std::array<std::pair<const Kite::MaterialGraphDocument*, const char*>, 2>{{
+                    { &wpoDoc, "WPO" }, { &texWpoDoc, "TexturedWPO" } }}) {
+                for (const auto fmt : { RHI::RHIShaderFormat::DXIL, RHI::RHIShaderFormat::SPIRV }) {
+                    const RHI::RHIType backend = (fmt == RHI::RHIShaderFormat::SPIRV)
+                        ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
+                    std::vector<RHI::RHIShaderCompileDesc> descs;
+                    ok &= Check(MaterialGraphProgram::EnumerateCompileDescs(
+                                    *docRef, fmt, descs, &diag,
+                                    MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                                "EnumerateCompileDescs for WPO MaterialGraph must succeed");
+                    ok &= Check(descs.size() == 19u,
+                                "Opaque WPO MaterialGraph must enumerate 19 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS)");
 
-                bool sawWPOVS = false;
-                bool sawWPOMS = false;
-                std::vector<RHI::RHIShaderReflection> refls(descs.size());
-                for (size_t i = 0u; i < descs.size(); ++i) {
-                    const auto res = shaderCompiler.Compile(descs[i]);
-                    ok &= Check(res.Success && res.Bytecode.IsValid(),
-                                "WPO MaterialGraph shader blob compile must succeed on DXIL and SPIR-V");
-                    refls[i] = res.Reflection;
-                    if (descs[i].Stage == RHI::RHIShaderStage::Vertex &&
-                        descs[i].SourcePath.find("VisBufferRasterWPO_") != std::string::npos) {
-                        sawWPOVS = true;
+                    bool sawWPOVS = false;
+                    bool sawWPOMS = false;
+                    std::vector<RHI::RHIShaderReflection> refls(descs.size());
+                    for (size_t i = 0u; i < descs.size(); ++i) {
+                        const auto res = shaderCompiler.Compile(descs[i]);
+                        if (!(res.Success && res.Bytecode.IsValid())) {
+                            std::cerr << "[DIAG] " << docLabel << " compile failed entry=" << descs[i].EntryPoint
+                                      << " path=" << descs[i].SourcePath << " err=" << res.ErrorMessage << "\n";
+                        }
+                        ok &= Check(res.Success && res.Bytecode.IsValid(),
+                                    "WPO MaterialGraph shader blob compile must succeed on DXIL and SPIR-V");
+                        refls[i] = res.Reflection;
+                        if (descs[i].Stage == RHI::RHIShaderStage::Vertex &&
+                            descs[i].SourcePath.find("VisBufferRasterWPO_") != std::string::npos) {
+                            sawWPOVS = true;
+                        }
+                        if (descs[i].Stage == RHI::RHIShaderStage::Mesh &&
+                            descs[i].SourcePath.find("VisBufferMeshShaderWPO_") != std::string::npos) {
+                            sawWPOMS = true;
+                        }
                     }
-                    if (descs[i].Stage == RHI::RHIShaderStage::Mesh &&
-                        descs[i].SourcePath.find("VisBufferMeshShaderWPO_") != std::string::npos) {
-                        sawWPOMS = true;
-                    }
+                    ok &= Check(sawWPOVS && sawWPOMS,
+                                "EnumerateCompileDescs must include VisBufferRasterWPO VS and VisBufferMeshShaderWPO MS");
+                    ok &= Check(MaterialGraphProgram::ValidatePrewarmedReflections(
+                                    *docRef, fmt, refls, &diag,
+                                    MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
+                                "ValidatePrewarmedReflections must pass for WPO VisWPORasterVS, VisWPOMeshMS, and VisMaterialEvalCS");
                 }
-                ok &= Check(sawWPOVS && sawWPOMS,
-                            "EnumerateCompileDescs must include VisBufferRasterWPO VS and VisBufferMeshShaderWPO MS");
-                ok &= Check(MaterialGraphProgram::ValidatePrewarmedReflections(
-                                wpoDoc, fmt, refls, &diag,
-                                MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
-                            "ValidatePrewarmedReflections must pass for WPO VisWPORasterVS, VisWPOMeshMS, and VisMaterialEvalCS");
             }
             if (compilerInitHere) {
                 shaderCompiler.Shutdown();
@@ -1938,6 +2220,16 @@ namespace {
             } else {
                 ok &= Check(false, "Deserialized entity must have MeshInstance3D component");
             }
+
+            // SceneExtractionOptions SceneTimeOverride / PrevSceneTimeOverride propagation
+            SceneExtractionOptions timeOpts{};
+            timeOpts.ResolveResources = false;
+            timeOpts.SceneTimeOverride = 3.25f;
+            timeOpts.PrevSceneTimeOverride = 3.20f;
+            const RenderWorld extracted = ExtractRenderWorld(scene, timeOpts);
+            ok &= Check(std::abs(extracted.SceneTime - 3.25f) < 1e-5f &&
+                        std::abs(extracted.PrevSceneTime - 3.20f) < 1e-5f,
+                        "ExtractRenderWorld must propagate SceneTimeOverride and PrevSceneTimeOverride");
         }
 
         return ok;

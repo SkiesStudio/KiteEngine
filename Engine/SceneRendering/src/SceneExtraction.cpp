@@ -4,6 +4,7 @@
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SimulationClock.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DecalComponents.hpp>
 #include <Kite/LightingComponents.hpp>
@@ -930,6 +931,15 @@ namespace Kite {
         const bool isRuntime = scene.IsRuntimeActive();
         const bool isGameplayView = options.IsGameplayViewOverride.value_or(isRuntime);
         const float presentationAlpha = options.PresentationAlphaOverride.value_or(scene.GetPresentationAlpha());
+        if (options.SceneTimeOverride) {
+            world.SceneTime = *options.SceneTimeOverride;
+            world.PrevSceneTime = options.PrevSceneTimeOverride.value_or(world.SceneTime);
+        } else if (const auto* clock = scene.GetObservedSimulationClock(); clock != nullptr) {
+            const double totalSim = clock->GetDiagnostics().TotalSimulationTime;
+            const double frameDt = static_cast<double>(std::max(0.0f, clock->GetFrameSimulationDelta()));
+            world.SceneTime = static_cast<float>(totalSim);
+            world.PrevSceneTime = static_cast<float>(std::max(0.0, totalSim - frameDt));
+        }
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
         auto hasInterpolatedRigAncestor = [&](entt::entity e) -> bool {

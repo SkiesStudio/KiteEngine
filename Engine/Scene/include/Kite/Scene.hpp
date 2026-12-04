@@ -90,6 +90,7 @@ namespace Kite {
         const Scene* GetRuntimeScene() const override { return this; }
         std::shared_ptr<void>* GetPresentationPoseCacheSlot() const override { return &m_PresentationPoseCache; }
         bool IsRuntimeSimulationActive() const override { return m_RuntimeActive; }
+        const SimulationClock* GetObservedSimulationClock() const { return m_ObservedClock; }
         KITE_API void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
         KITE_API void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
         KITE_API void OnCommandsApplied() override;

@@ -181,6 +181,18 @@ float3 KiteComputeWorldNormalFromInstance(GPUInstanceData inst, float3 localN) {
     return (lenSq > 1e-12) ? (nrmWS * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
 }
 
+float3 KiteComputePrevWorldNormalFromInstance(GPUInstanceData inst, float3 localN) {
+    float3 aCol = inst.PrevWorldCol0.xyz;
+    float3 bCol = inst.PrevWorldCol1.xyz;
+    float3 cCol = inst.PrevWorldCol2.xyz;
+    float detSign = dot(aCol, cross(bCol, cCol)) < 0.0 ? -1.0 : 1.0;
+    float3 nrmWS = (cross(bCol, cCol) * localN.x +
+                    cross(cCol, aCol) * localN.y +
+                    cross(aCol, bCol) * localN.z) * detSign;
+    float lenSq = dot(nrmWS, nrmWS);
+    return (lenSq > 1e-12) ? (nrmWS * rsqrt(lenSq)) : float3(0.0, 1.0, 0.0);
+}
+
 float3 KiteSafeNormal(float3 value, float3 fallback) {
     return dot(value, value) > 1e-12 ? normalize(value) : fallback;
 }
@@ -524,6 +536,28 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         float4 prevW0 = KiteInstanceTransformPrevPoint(inst, v0.Position);
         float4 prevW1 = KiteInstanceTransformPrevPoint(inst, v1.Position);
         float4 prevW2 = KiteInstanceTransformPrevPoint(inst, v2.Position);
+#ifdef KITE_MATERIAL_GRAPH_HAS_WPO
+        {
+            KiteWPOInput prevWpoIn0;
+            prevWpoIn0.LocalPos = v0.Position;
+            prevWpoIn0.WorldPos = prevW0.xyz;
+            prevWpoIn0.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v0.Normal);
+            prevWpoIn0.TexCoord = v0.TexCoord;
+            KiteWPOInput prevWpoIn1;
+            prevWpoIn1.LocalPos = v1.Position;
+            prevWpoIn1.WorldPos = prevW1.xyz;
+            prevWpoIn1.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v1.Normal);
+            prevWpoIn1.TexCoord = v1.TexCoord;
+            KiteWPOInput prevWpoIn2;
+            prevWpoIn2.LocalPos = v2.Position;
+            prevWpoIn2.WorldPos = prevW2.xyz;
+            prevWpoIn2.WorldNormal = KiteComputePrevWorldNormalFromInstance(inst, v2.Normal);
+            prevWpoIn2.TexCoord = v2.TexCoord;
+            prevW0.xyz += KiteEvaluateWPO(prevWpoIn0, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);
+            prevW1.xyz += KiteEvaluateWPO(prevWpoIn1, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);
+            prevW2.xyz += KiteEvaluateWPO(prevWpoIn2, u_ResolveTimeParams.y, mat.TextureIndices1AndMeta.x);
+        }
+#endif
         float3 prevWorldPos = lambda.x * prevW0.xyz + lambda.y * prevW1.xyz + lambda.z * prevW2.xyz;
         float4 currClip = mul(u_ResolveViewProjection, float4(worldPos, 1.0));
         float4 prevClip = mul(u_ResolvePrevViewProjection, float4(prevWorldPos, 1.0));

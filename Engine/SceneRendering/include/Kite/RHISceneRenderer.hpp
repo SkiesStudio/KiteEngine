@@ -395,10 +395,10 @@ namespace Kite {
         KITE_API bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
         KITE_API bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
         KITE_API const RHI::RHITexture* GetLastVisBufferTexture() const;
-        const RHI::RHITexture* GetLastReceiverNormalTexture() const;
-        const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
-        const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
-        const RHI::RHITexture* GetLastCorrespondenceTexture() const;
+        KITE_API const RHI::RHITexture* GetLastReceiverNormalTexture() const;
+        KITE_API const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
+        KITE_API const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
+        KITE_API const RHI::RHITexture* GetLastCorrespondenceTexture() const;
         const RHI::RHITexture* GetLastStage1ReceiverNormalTexture() const;
         const RHI::RHITexture* GetLastStage1ReceiverLayerMaskTexture() const;
         const RHI::RHITexture* GetLastDecalDBufferBaseColorTexture() const;

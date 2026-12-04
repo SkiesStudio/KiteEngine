@@ -18,6 +18,8 @@ namespace Kite {
         uint32_t CullingMask = 0xFFFFFFFFu;
         std::optional<bool> IsGameplayViewOverride;
         std::optional<float> PresentationAlphaOverride;
+        std::optional<float> SceneTimeOverride;
+        std::optional<float> PrevSceneTimeOverride;
         std::optional<SkinningRoutePolicy> SkinningRouteOverride;
         std::optional<uint32_t> SkeletalLODOverride;
         std::string SkipTargetTextureId;

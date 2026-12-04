@@ -124,7 +124,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 - [x] **M26-B2.2a (`C26-07`) — `WorldPositionOffset` Graph Pin, M25 Reflected `MaxWPOExtent`, Bounds Inflation & WPO Raster PSOs:**
   - Add the optional `WorldPositionOffset` output pin + shared WPO subgraph `KiteEvaluateWPO(WPOInput, time)` (rejecting implicit-derivative `Sample()` nodes in WPO in favor of `SampleLevel(..., 0)`) in `MaterialGraph.cpp` / `MaterialGraphHLSL.cpp`; add M25 Tier-1 reflected `MaxWPOExtent` property on `MeshInstance3D` (`SceneComponentCodecs.cpp`); add programmable WPO VisBuffer raster PSOs (`u_Time`) and conservative `MaxWPOExtent` cluster/BVH bound inflation in culling.
   - **Acceptance:** Animated WPO meshes rasterize cleanly into `R32_UINT` `packedVisID` with `0` false frustum/Hi-Z culling pops.
-- [ ] **M26-B2.2b (`C26-07`) — Dual-Time (`t` / `t-1`) WPO Resolve & Temporal Motion Vectors:**
+- [x] **M26-B2.2b (`C26-07`) — Dual-Time (`t` / `t-1`) WPO Resolve & Temporal Motion Vectors:**
   - Thread `(u_Time, u_PrevTime)` into resolve constants and evaluate dual-time (`t` and `t-1`) WPO inside `VisMaterialEvaluate` to produce exact surface derivatives and temporal `ReceiverMotionValidity` motion vectors.
   - **Acceptance:** `KiteM26ResolveAndMaterialsTests` confirms accurate temporal motion vectors and derivative parity on animated WPO meshes across D3D12 & Vulkan.
 
@@ -192,7 +192,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 | `C26-04` | Two-stage deferred VisBuffer resolve (`VisMaterialEvaluate` + `VisDeferredLighting`) with `RenderTransientGraph` extended GBuffer (`U9_Materials` parity), Forward-pixel skip, & M28 `u11..u12` slot preservation | `M26-B1.1a`, `M26-B1.1b` | §4.3 | `KiteM26ResolveAndMaterialsTests`, `KiteM23AcceptanceAndScorecardTests` | Done (Debug Verified) |
 | `C26-05` | Bindless `MaterialGraph` compute bin lowering (`g_MaterialGraphParamHeap` + `LowerBindlessCompute`) + `ShaderPrewarmer` `.kiteshader` parity | `M26-B1.2` | §4.3 | `KiteM26ResolveAndMaterialsTests`, `KiteShaderPrewarmTests` | Done (Debug Verified) |
 | `C26-06` | Alpha-tested `SurfaceType::Cutout` programmable VisBuffer raster (`VS`/`PS` & `MS`/`PS`) writing unified 32-bit `packedVisID` | `M26-B2.1` | §4.3 | `KiteM26ResolveAndMaterialsTests` | Done (Debug Verified) |
-| `C26-07` | `WorldPositionOffset` graph pin & subgraph, M25 reflected `MaxWPOExtent` culling inflation, WPO raster PSOs, & dual-time (`t`/`t-1`) WPO resolve | `M26-B2.2a`, `M26-B2.2b` | §4.3 | `KiteM26ResolveAndMaterialsTests` | In Progress (M26-B2.2a Verified) |
+| `C26-07` | `WorldPositionOffset` graph pin & subgraph, M25 reflected `MaxWPOExtent` culling inflation, WPO raster PSOs, & dual-time (`t`/`t-1`) WPO resolve | `M26-B2.2a`, `M26-B2.2b` | §4.3 | `KiteM26ResolveAndMaterialsTests` | Done (Debug Verified) |
 | `C26-08` | Crack-free quantized cluster vertex compression (`CDAG` v2, `>= 3.5x`) and N-ary Cluster BVH (`1M+` tris/mesh) | `M26-C1.1`, `M26-C1.2` | §4.4 | `KiteM26ClusterCookerTests`, `DerivedCacheUnitTests` | Pending |
 | `C26-09` | Deadlock-free Multi-Pass `DispatchIndirect` BVH GPU traversal (`NodeQueueA <-> B`, `>= 65,536` instances, `>= 524,288` clusters) | `M26-C2.1` | §4.5 | `KiteClusterDAGTests`, `KiteM26RasterAndCullTests` | Pending |
 | `C26-10` | Subtree Two-Phase conservative `max()` Hi-Z occlusion + normal-cone culling feeding `SW`/`HW`/`Programmable` cluster queues | `M26-C2.2` | §4.5 | `KiteClusterConeAndHiZTests`, `KiteM26RasterAndCullTests` | Pending |
