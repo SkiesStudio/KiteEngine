@@ -1,5 +1,6 @@
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/ClusterDAGData.hpp>
+#include <Kite/GPUClusterCuller.hpp>
 #include <Kite/GPUClusterDAGSelector.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/JobSystem.hpp>
@@ -11,6 +12,7 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
@@ -88,16 +90,74 @@ namespace {
         return src;
     }
 
+    KiteMeshSource MakeClosedUVSphereMesh(uint32_t segU = 48u, uint32_t segV = 24u, float radius = 2.5f) {
+        KiteMeshSource src{};
+        src.Name = "M26C22ClosedUVSphere";
+        constexpr float kPi = 3.14159265358979323846f;
+        const uint32_t stride = segU + 1u;
+        src.Vertices.reserve(static_cast<size_t>(segV + 1u) * stride);
+        src.Normals.reserve(static_cast<size_t>(segV + 1u) * stride);
+        src.UVs.reserve(static_cast<size_t>(segV + 1u) * stride);
+
+        for (uint32_t v = 0u; v <= segV; ++v) {
+            const float tv = static_cast<float>(v) / static_cast<float>(segV);
+            const float phi = tv * kPi;
+            const float sp = std::sin(phi);
+            const float cp = std::cos(phi);
+            for (uint32_t u = 0u; u <= segU; ++u) {
+                const float tu = static_cast<float>(u) / static_cast<float>(segU);
+                const float theta = tu * 2.0f * kPi;
+                const glm::vec3 n = glm::normalize(glm::vec3(sp * std::cos(theta), cp, sp * std::sin(theta)));
+                src.Vertices.push_back(n * radius);
+                src.Normals.push_back(n);
+                src.UVs.emplace_back(tu, tv);
+            }
+        }
+
+        for (uint32_t v = 0u; v < segV; ++v) {
+            for (uint32_t u = 0u; u < segU; ++u) {
+                const uint32_t i00 = v * stride + u;
+                const uint32_t i10 = i00 + 1u;
+                const uint32_t i01 = i00 + stride;
+                const uint32_t i11 = i01 + 1u;
+                auto pushTriCCWOutward = [&](uint32_t a, uint32_t b, uint32_t c) {
+                    const glm::vec3 pa = src.Vertices[a];
+                    const glm::vec3 pb = src.Vertices[b];
+                    const glm::vec3 pc = src.Vertices[c];
+                    const glm::vec3 faceN = glm::cross(pb - pa, pc - pa);
+                    const glm::vec3 avgP = (pa + pb + pc) / 3.0f;
+                    if (glm::dot(faceN, avgP) < 0.0f) {
+                        std::swap(b, c);
+                    }
+                    src.Indices.push_back(a);
+                    src.Indices.push_back(b);
+                    src.Indices.push_back(c);
+                };
+                if (v > 0u) {
+                    pushTriCCWOutward(i00, i10, i11);
+                }
+                if (v + 1u < segV) {
+                    pushTriCCWOutward(i00, i11, i01);
+                }
+            }
+        }
+        return src;
+    }
+
     struct CookedTestAssets {
         StaticClusterDAGData Dag8k;
         std::vector<uint8_t> Cbv8kExpanded;
         std::vector<uint8_t> Cdag8kLegacy;
         StaticClusterDAGData Dag1M;
         std::vector<uint8_t> Cbv1M;
+        StaticClusterDAGData DagSphere;
+        std::vector<uint8_t> CbvSphere;
         glm::vec3 BoundsMin8k{ -4.0f, -0.45f, -4.0f };
         glm::vec3 BoundsMax8k{ 4.0f, 0.45f, 4.0f };
         glm::vec3 BoundsMin1M{ -4.0f, -0.45f, -4.0f };
         glm::vec3 BoundsMax1M{ 4.0f, 0.45f, 4.0f };
+        glm::vec3 BoundsMinSphere{ -2.5f, -2.5f, -2.5f };
+        glm::vec3 BoundsMaxSphere{ 2.5f, 2.5f, 2.5f };
     };
 
     void ComputeMeshBounds(std::span<const glm::vec3> vertices, glm::vec3& outMin, glm::vec3& outMax) {
@@ -161,6 +221,24 @@ namespace {
             }
         }
 
+        // Closed UV sphere (48x24) for normal-cone culling tests
+        {
+            const KiteMeshSource srcSphere = MakeClosedUVSphereMesh(48u, 24u, 2.5f);
+            std::vector<StaticMeshMaterialRange> ranges = {
+                { 0u, 0u, static_cast<uint32_t>(srcSphere.Indices.size()) }
+            };
+            const auto buildSphere = StaticClusterDAGBuilder::Build(srcSphere, {}, ranges);
+            if (!Check(buildSphere.Success, "Sphere ClusterDAG build failed: " + buildSphere.ErrorMessage)) {
+                return false;
+            }
+            out.DagSphere = buildSphere.Data;
+            ComputeMeshBounds(srcSphere.Vertices, out.BoundsMinSphere, out.BoundsMaxSphere);
+            if (!Check(StaticClusterDAGBuilder::PackGPUBVHBlob(out.DagSphere, out.CbvSphere, &err, false),
+                       "PackGPUBVHBlob(Sphere) failed: " + err)) {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -194,6 +272,82 @@ namespace {
         return inst;
     }
 
+    bool UploadDepthMapAndBuildMaxHiZ(GPUClusterCuller& culler,
+                                         ConservativeHiZPyramid& pyramid,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         const std::vector<float>& depthPixels) {
+        using namespace RHI;
+        auto& device = RHIDevice::Get();
+        if (depthPixels.size() != static_cast<size_t>(width) * height) return false;
+
+        auto texDesc = RHITextureDesc::StorageTexture2D(width, height, RHITextureFormat::R32_FLOAT, "M26C22SyntheticDepth");
+        texDesc.Usage = texDesc.Usage | RHITextureUsage::HostTransfer;
+        RHITexture depthTex;
+        if (!depthTex.Init(texDesc)) return false;
+
+        const uint32_t rowAlign = std::max<uint32_t>(
+            1u, device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment.uploadBufferTextureRow);
+        const uint32_t rowPitch = (width * static_cast<uint32_t>(sizeof(float)) + rowAlign - 1u) & ~(rowAlign - 1u);
+        const uint64_t uploadSize = static_cast<uint64_t>(rowPitch) * height;
+
+        RHIBuffer uploadBuf;
+        RHIBufferDesc bufDesc{};
+        bufDesc.Size = uploadSize;
+        bufDesc.MemoryLocation = RHIMemoryLocation::HostUpload;
+        bufDesc.Usage = RHIBufferUsage::ShaderResource;
+        bufDesc.DebugName = "M26C22SyntheticDepthUpload";
+        std::vector<uint8_t> staged(static_cast<size_t>(uploadSize), 0u);
+        for (uint32_t y = 0u; y < height; ++y) {
+            std::memcpy(staged.data() + static_cast<size_t>(y) * rowPitch,
+                        depthPixels.data() + static_cast<size_t>(y) * width,
+                        static_cast<size_t>(width) * sizeof(float));
+        }
+        if (!uploadBuf.Init(bufDesc, staged.data())) return false;
+
+        {
+            RHICommandBuffer upCmd;
+            if (!upCmd.Init(device.GetGraphicsQueue()) || !upCmd.Begin()) return false;
+            nri::TextureRegionDesc region{};
+            region.width = static_cast<nri::Dim_t>(width);
+            region.height = static_cast<nri::Dim_t>(height);
+            region.depth = 1u;
+            nri::TextureDataLayoutDesc dl{};
+            dl.rowPitch = rowPitch;
+            dl.slicePitch = static_cast<uint32_t>(uploadSize);
+            upCmd.KeepAlive(depthTex.AcquireLease());
+            upCmd.KeepAlive(uploadBuf.AcquireLease());
+            upCmd.UploadBufferToTexture(*depthTex.GetNative(), region, *uploadBuf.GetNative(), dl);
+            upCmd.TransitionTexture(depthTex.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+            if (!upCmd.End() || !upCmd.Submit() || !device.WaitIdle()) return false;
+        }
+
+        RenderGraph graph;
+        const auto depthRes = graph.Import("M26C22SynDepth", depthTex.GetNative(), true);
+        std::vector<RenderGraph::Resource> hizRes;
+        auto curPtrs = pyramid.GetCurrentLevelPtrs();
+        hizRes.reserve(curPtrs.size());
+        for (size_t i = 0u; i < curPtrs.size(); ++i) {
+            hizRes.push_back(graph.Import("CurHiZ_" + std::to_string(i), curPtrs[i]->GetNative(), false));
+        }
+        if (!culler.DeclareCurrentMaxHiZPasses(graph, depthRes, hizRes, "M26C22HiZMax") ||
+            !graph.Compile(true, true)) {
+            return false;
+        }
+
+        RHICommandBuffer cmd;
+        if (!cmd.Init(device.GetGraphicsQueue()) || !cmd.Begin()) return false;
+        uint32_t dispCount = 0u;
+        const bool recOk = culler.RecordCurrentMaxHiZ(cmd, graph, &depthTex, pyramid, dispCount, "M26C22HiZMax", nullptr);
+        graph.EndRecording();
+        if (!recOk || !cmd.End() || !cmd.Submit() || !device.WaitIdle()) {
+            culler.StampCompletion({});
+            return false;
+        }
+        culler.StampCompletion({});
+        return true;
+    }
+
     bool RunSelectorDispatch(GPUClusterDAGSelector& selector,
                              const DAGCutConstants& constants,
                              std::span<const DAGInstanceInput> inputs,
@@ -202,9 +356,16 @@ namespace {
                              DAGCutTelemetry& outTelemetry,
                              std::vector<GPUSelectedCluster>& outClusters,
                              std::vector<VisDrawRecord>& outVisRecords,
-                             std::vector<nri::DrawIndexedDesc>& outArgs) {
+                             std::vector<nri::DrawIndexedDesc>& outArgs,
+                             const ConservativeHiZPyramid* hiZPyramid = nullptr,
+                             bool runPhase2 = false,
+                             DAGQueueRoutingTelemetry* outQueueTelemetry = nullptr,
+                             std::vector<uint32_t>* outSWQueue = nullptr,
+                             std::vector<uint32_t>* outHWQueue = nullptr,
+                             std::vector<uint32_t>* outProgQueue = nullptr,
+                             std::vector<GPUBVHDispatchArg>* outDispatchArgs = nullptr) {
         auto& device = RHI::RHIDevice::Get();
-        if (!Check(selector.Prepare(constants, inputs, arenaBuf, instBuf),
+        if (!Check(selector.Prepare(constants, inputs, arenaBuf, instBuf, hiZPyramid),
                    "GPUClusterDAGSelector::Prepare failed: " + selector.GetDiagnostic())) {
             return false;
         }
@@ -221,6 +382,12 @@ namespace {
             selector.StampCompletion({});
             return false;
         }
+        if (runPhase2 && !Check(selector.RecordSelectPhase2(cmd),
+                               "GPUClusterDAGSelector::RecordSelectPhase2 failed: " + selector.GetDiagnostic())) {
+            cmd.End();
+            selector.StampCompletion({});
+            return false;
+        }
         if (!Check(cmd.End() && cmd.Submit() && device.WaitIdle(),
                    "GPUClusterDAGSelector command submit/wait failed")) {
             selector.StampCompletion({});
@@ -228,8 +395,23 @@ namespace {
         }
         selector.StampCompletion({});
 
-        return Check(selector.ReadbackSelection(outTelemetry, outClusters, outVisRecords, outArgs),
-                     "GPUClusterDAGSelector::ReadbackSelection failed: " + selector.GetDiagnostic());
+        if (!Check(selector.ReadbackSelection(outTelemetry, outClusters, outVisRecords, outArgs),
+                   "GPUClusterDAGSelector::ReadbackSelection failed: " + selector.GetDiagnostic())) {
+            return false;
+        }
+        if (outQueueTelemetry) {
+            std::vector<uint32_t> tmpSW, tmpHW, tmpProg;
+            if (!Check(selector.ReadbackQueueRouting(
+                           *outQueueTelemetry,
+                           outSWQueue ? *outSWQueue : tmpSW,
+                           outHWQueue ? *outHWQueue : tmpHW,
+                           outProgQueue ? *outProgQueue : tmpProg,
+                           outDispatchArgs),
+                       "GPUClusterDAGSelector::ReadbackQueueRouting failed")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool RunBackendTests(RHI::RHIType backend, const CookedTestAssets& assets) {
@@ -283,12 +465,15 @@ namespace {
         uint64_t offCbvh8k = 0ull;
         uint64_t offCdag8k = 0ull;
         uint64_t offCbvh1M = 0ull;
+        uint64_t offCbvhSphere = 0ull;
         if (!Check(arena.SuballocateAndUploadRaw(assets.Cbv8kExpanded.data(), assets.Cbv8kExpanded.size(), offCbvh8k),
                    "Arena upload cbvh8k failed") ||
             !Check(arena.SuballocateAndUploadRaw(assets.Cdag8kLegacy.data(), assets.Cdag8kLegacy.size(), offCdag8k),
                    "Arena upload cdag8k failed") ||
             !Check(arena.SuballocateAndUploadRaw(assets.Cbv1M.data(), assets.Cbv1M.size(), offCbvh1M),
-                   "Arena upload cbvh1M failed")) {
+                   "Arena upload cbvh1M failed") ||
+            !Check(arena.SuballocateAndUploadRaw(assets.CbvSphere.data(), assets.CbvSphere.size(), offCbvhSphere),
+                   "Arena upload cbvhSphere failed")) {
             return false;
         }
 
@@ -296,7 +481,8 @@ namespace {
         const uint64_t usedArenaBytes = std::max({
             offCbvh8k + assets.Cbv8kExpanded.size(),
             offCdag8k + assets.Cdag8kLegacy.size(),
-            offCbvh1M + assets.Cbv1M.size()
+            offCbvh1M + assets.Cbv1M.size(),
+            offCbvhSphere + assets.CbvSphere.size()
         });
         std::vector<uint8_t> arenaSnapshot(static_cast<size_t>(usedArenaBytes), 0u);
         std::memcpy(arenaSnapshot.data() + offCbvh8k, assets.Cbv8kExpanded.data(), assets.Cbv8kExpanded.size());
@@ -775,6 +961,397 @@ namespace {
             }
 
             scaleSelector.Shutdown();
+        }
+
+        // ---------------------------------------------------------------------
+        // Sub-tests 6..8 (M26-C2.2): Subtree Two-Phase Hi-Z, Normal-Cone, Queue Routing
+        // ---------------------------------------------------------------------
+        {
+            GPUClusterDAGSelector c22Selector;
+            GPUClusterDAGSelectorDesc c22Desc{};
+            c22Desc.MaxInstances = 16u;
+            c22Desc.MaxOutputClusters = 32768u;
+            c22Desc.MaxQueueNodes = 131072u;
+            c22Desc.RequestedCountMode = RHIIndirectCountMode::Auto;
+            c22Desc.FrameSlotCount = 2u;
+            c22Desc.DebugName = "M26C22Selector";
+            if (!Check(c22Selector.Init(c22Desc),
+                       "GPUClusterDAGSelector::Init (M26-C2.2) failed: " + c22Selector.GetDiagnostic())) {
+                return false;
+            }
+
+            GPUClusterCuller hizCuller;
+            GPUClusterCullerDesc hcDesc{};
+            hcDesc.MaxCandidates = 16u;
+            hcDesc.MaxDrawCount = 16u;
+            hcDesc.FrameSlotCount = 2u;
+            hcDesc.DebugName = "M26C22HiZBuilder";
+            if (!Check(hizCuller.Init(hcDesc), "GPUClusterCuller::Init (for Hi-Z builder) failed")) {
+                return false;
+            }
+
+            RHIBuffer instBuf;
+            if (!Check(instBuf.Init(RHIBufferDesc::Structured(
+                           16u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "M26C22InstBuf")),
+                       "M26C22 instance buffer init failed")) {
+                return false;
+            }
+
+            // Sub-test 6: Subtree Two-Phase Conservative max() Hi-Z on 1,051,250-tri mesh
+            {
+                constexpr uint32_t kW = 256u;
+                constexpr uint32_t kH = 256u;
+                ConservativeHiZPyramid pyramid;
+                ok &= Check(pyramid.EnsureResolution(kW, kH, 100ull, 1ull), "ConservativeHiZPyramid::EnsureResolution failed");
+
+                const glm::vec3 camPos(0.0f, 10.0f, 0.0f);
+                const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 200.0f);
+                const glm::mat4 vp = proj * view;
+
+                const GPUInstanceData inst1M = MakeInstance(
+                    offCbvh1M, static_cast<uint32_t>(assets.Cbv1M.size()),
+                    assets.BoundsMin1M, assets.BoundsMax1M, glm::vec3(0.0f));
+                ok &= Check(instBuf.UpdateData(&inst1M, sizeof(inst1M)), "Sub-test 6 instance upload failed");
+
+                DAGCutConstants cut{};
+                cut.CameraPosAndNear = { camPos.x, camPos.y, camPos.z, 0.1f };
+                cut.ProjectionParams = { ComputeDAGProjectionScalePixels(proj, kH), 0.12f, static_cast<float>(kH), 1.0f };
+                cut.Budgets = { 1u, c22Desc.MaxOutputClusters, 512u, c22Desc.MaxOutputClusters };
+                cut.FlagsAndArena = { kDAGCutFlagEnableFrustum | kDAGCutFlagEnableHiZ, static_cast<uint32_t>(arena.GetBuffer()->GetSize()), 1u, 0u };
+                PackMatrixColumns(vp, cut.ViewProjCol0, cut.ViewProjCol1, cut.ViewProjCol2, cut.ViewProjCol3);
+                PackMatrixColumns(vp, cut.PrevViewProjCol0, cut.PrevViewProjCol1, cut.PrevViewProjCol2, cut.PrevViewProjCol3);
+                PackMatrixColumns(view, cut.ViewCol0, cut.ViewCol1, cut.ViewCol2, cut.ViewCol3);
+                cut.HiZParams = { static_cast<float>(kW), static_cast<float>(kH), static_cast<float>(pyramid.GetLevelCount()), 1.0f };
+                cut.CullThresholds = { 1e-4f, 1e-4f, 4.0f, static_cast<float>(kW) };
+
+                DAGInstanceInput inp{};
+                inp.InstanceIndex = 0u;
+
+                std::vector<uint32_t> cpuUnoccluded;
+                ok &= Check(EvaluateClusterBVHCutCPU(assets.Cbv1M, inst1M, cut, cpuUnoccluded) && !cpuUnoccluded.empty(),
+                            "Sub-test 6 CPU unoccluded cut failed");
+                std::sort(cpuUnoccluded.begin(), cpuUnoccluded.end());
+
+                const std::vector<float> clearDepth(static_cast<size_t>(kW) * kH, 1.0f);
+                const std::vector<float> fullOcclDepth(static_cast<size_t>(kW) * kH, 0.05f);
+                std::vector<float> halfOcclDepth(static_cast<size_t>(kW) * kH, 1.0f);
+                for (uint32_t y = 0u; y < kH; ++y) {
+                    for (uint32_t x = 0u; x < kW / 2u; ++x) {
+                        halfOcclDepth[static_cast<size_t>(y) * kW + x] = 0.05f;
+                    }
+                }
+
+                // 6a: Unoccluded baseline
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, clearDepth), "6a hist build failed");
+                pyramid.PromoteCurrentToHistory(vp, 100ull, 1ull);
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, clearDepth), "6a cur build failed");
+
+                DAGCutTelemetry baseTel{};
+                DAGQueueRoutingTelemetry baseQTel{};
+                std::vector<GPUSelectedCluster> baseClusters;
+                std::vector<VisDrawRecord> baseVis;
+                std::vector<nri::DrawIndexedDesc> baseArgs;
+                ok &= Check(RunSelectorDispatch(c22Selector, cut, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                baseTel, baseClusters, baseVis, baseArgs, &pyramid, true, &baseQTel),
+                            "6a unoccluded baseline dispatch failed");
+                const uint32_t unocclExpanded = baseQTel.BVHNodesExpanded;
+                const uint32_t unocclEmitted = baseTel.EmittedDrawCount;
+                ok &= Check(unocclExpanded > 0u && unocclEmitted == cpuUnoccluded.size() && baseTel.SubtreesHiZDeferred == 0u,
+                            std::string(backendName) + " 6a unoccluded baseline mismatch");
+
+                // 6b: Full occluder (z = 0.05 in History + Current -> 0 BVH nodes expanded)
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, fullOcclDepth), "6b hist build failed");
+                pyramid.PromoteCurrentToHistory(vp, 100ull, 1ull);
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, fullOcclDepth), "6b cur build failed");
+
+                DAGCutTelemetry fullTel{};
+                DAGQueueRoutingTelemetry fullQTel{};
+                std::vector<GPUSelectedCluster> fullClusters;
+                std::vector<VisDrawRecord> fullVis;
+                std::vector<nri::DrawIndexedDesc> fullArgs;
+                ok &= Check(RunSelectorDispatch(c22Selector, cut, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                fullTel, fullClusters, fullVis, fullArgs, &pyramid, true, &fullQTel),
+                            "6b full occluder dispatch failed");
+                ok &= Check(fullQTel.BVHNodesExpanded == 0u &&
+                            fullTel.SubtreesHiZDeferred == 1u &&
+                            fullTel.SubtreesHiZOccluded >= 1u &&
+                            fullTel.EmittedDrawCount == 0u,
+                            std::string(backendName) + " 6b full occluder must expand 0 BVH nodes and emit 0 clusters");
+
+                // 6c: Partial occluder (left half occluded -> occluded subtrees never expand)
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, halfOcclDepth), "6c hist build failed");
+                pyramid.PromoteCurrentToHistory(vp, 100ull, 1ull);
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, halfOcclDepth), "6c cur build failed");
+
+                DAGCutTelemetry partTel{};
+                DAGQueueRoutingTelemetry partQTel{};
+                std::vector<GPUSelectedCluster> partClusters;
+                std::vector<VisDrawRecord> partVis;
+                std::vector<nri::DrawIndexedDesc> partArgs;
+                ok &= Check(RunSelectorDispatch(c22Selector, cut, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                partTel, partClusters, partVis, partArgs, &pyramid, true, &partQTel),
+                            "6c partial occluder dispatch failed");
+                ok &= Check(partQTel.BVHNodesExpanded < unocclExpanded &&
+                            partTel.SubtreesHiZDeferred > 0u &&
+                            partTel.SubtreesHiZOccluded > 0u &&
+                            partTel.EmittedDrawCount > 0u &&
+                            partTel.EmittedDrawCount < unocclEmitted,
+                            std::string(backendName) + " 6c partial occluder subtree Hi-Z must prune expanded BVH nodes & emitted clusters");
+
+                // 6d: Disocclusion recovery under live RenderGraph::Compile(true, true)
+                // History = z=0.05 (occluded in Phase 1 -> Deferred), Current = z=1.0 (disoccluded in Phase 2 -> Full recovery!)
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, fullOcclDepth), "6d hist build failed");
+                pyramid.PromoteCurrentToHistory(vp, 100ull, 1ull);
+                ok &= Check(UploadDepthMapAndBuildMaxHiZ(hizCuller, pyramid, kW, kH, clearDepth), "6d cur build failed");
+
+                ok &= Check(c22Selector.Prepare(cut, { &inp, 1 }, *arena.GetBuffer(), instBuf, &pyramid),
+                            "6d RenderGraph selector Prepare failed");
+                {
+                    RenderGraph rg;
+                    auto* failTex = pyramid.GetFailOpenTexture();
+                    const auto histPtrs = pyramid.GetHistoryLevelPtrs();
+                    const auto curPtrs = pyramid.GetCurrentLevelPtrs();
+                    const auto failRes = rg.Import("C22FailOpen", failTex->GetNative(), true);
+                    std::vector<RenderGraph::Resource> histRes, curRes;
+                    for (size_t i = 0u; i < histPtrs.size(); ++i) {
+                        histRes.push_back(rg.Import("C22Hist_" + std::to_string(i), histPtrs[i]->GetNative(), true));
+                    }
+                    for (size_t i = 0u; i < curPtrs.size(); ++i) {
+                        curRes.push_back(rg.Import("C22Cur_" + std::to_string(i), curPtrs[i]->GetNative(), true));
+                    }
+                    ok &= Check(c22Selector.DeclareSelectTextures(rg, "C22Phase1Select", histRes, failRes, true) &&
+                                c22Selector.DeclareSelectReads(rg, "C22Phase1Select", *arena.GetBuffer(), instBuf) &&
+                                c22Selector.DeclarePhase2SelectPass(rg, "C22Phase2Select", *arena.GetBuffer(), instBuf, curRes, failRes, true) &&
+                                rg.Compile(true, true),
+                                std::string(backendName) + " 6d two-phase RenderGraph::Compile(true, true) failed: " + rg.GetError());
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(cmd.Init(device.GetGraphicsQueue()) && cmd.Begin() &&
+                                rg.BeginPass("C22Phase1Select", cmd) &&
+                                c22Selector.RecordSelect(cmd) &&
+                                rg.BeginPass("C22Phase2Select", cmd) &&
+                                c22Selector.RecordSelectPhase2(cmd),
+                                std::string(backendName) + " 6d two-phase RenderGraph recording failed: " + rg.GetError());
+                    rg.EndRecording();
+                    ok &= Check(cmd.End() && cmd.Submit() && device.WaitIdle(), "6d two-phase RenderGraph submit failed");
+                    c22Selector.StampCompletion({});
+
+                    DAGCutTelemetry disTel{};
+                    DAGQueueRoutingTelemetry disQTel{};
+                    std::vector<GPUSelectedCluster> disClusters;
+                    std::vector<VisDrawRecord> disVis;
+                    std::vector<nri::DrawIndexedDesc> disArgs;
+                    std::vector<uint32_t> tmpSW, tmpHW, tmpProg;
+                    ok &= Check(c22Selector.ReadbackSelection(disTel, disClusters, disVis, disArgs) &&
+                                c22Selector.ReadbackQueueRouting(disQTel, tmpSW, tmpHW, tmpProg),
+                                "6d disocclusion readback failed");
+
+                    std::vector<uint32_t> gpuRecovered;
+                    gpuRecovered.reserve(disClusters.size());
+                    for (const auto& sc : disClusters) gpuRecovered.push_back(sc.ClusterIndex);
+                    std::sort(gpuRecovered.begin(), gpuRecovered.end());
+                    ok &= Check(disQTel.DeferredNodeCount == 1u &&
+                                disQTel.Phase1EmittedClusters == 0u &&
+                                disQTel.Phase2EmittedClusters == cpuUnoccluded.size() &&
+                                gpuRecovered == cpuUnoccluded,
+                                std::string(backendName) + " 6d disocclusion recovery must recover 100% of CPU oracle clusters with 0 holes");
+
+                    std::cout << "[INFO] " << backendName << " Hi-Z 1M+ (expanded base=" << unocclExpanded
+                              << ", full=" << fullQTel.BVHNodesExpanded << ", partial=" << partQTel.BVHNodesExpanded
+                              << ", recovered=" << gpuRecovered.size() << "/" << cpuUnoccluded.size() << ")\n";
+                }
+                pyramid.Shutdown();
+            }
+
+            // Sub-test 7: Leaf Normal-Cone Culling & Fail-Open Guards on closed UV sphere
+            {
+                const glm::vec3 camPos(0.0f, 0.0f, 12.0f);
+                const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 200.0f);
+                const glm::mat4 vp = proj * view;
+
+                DAGCutConstants coneConst{};
+                coneConst.CameraPosAndNear = { camPos.x, camPos.y, camPos.z, 0.1f };
+                coneConst.ProjectionParams = { ComputeDAGProjectionScalePixels(proj, 720u), 0.15f, 720.0f, 1.0f };
+                coneConst.Budgets = { 1u, c22Desc.MaxOutputClusters, 512u, c22Desc.MaxOutputClusters };
+                coneConst.FlagsAndArena = { kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone,
+                                            static_cast<uint32_t>(arena.GetBuffer()->GetSize()), 1u, 0u };
+                PackMatrixColumns(vp, coneConst.ViewProjCol0, coneConst.ViewProjCol1, coneConst.ViewProjCol2, coneConst.ViewProjCol3);
+                PackMatrixColumns(view, coneConst.ViewCol0, coneConst.ViewCol1, coneConst.ViewCol2, coneConst.ViewCol3);
+                coneConst.CullThresholds = { 1e-4f, 1e-4f, 4.0f, 1280.0f };
+
+                DAGInstanceInput inp{};
+                inp.InstanceIndex = 0u;
+
+                const GPUInstanceData baseSphere = MakeInstance(
+                    offCbvhSphere, static_cast<uint32_t>(assets.CbvSphere.size()),
+                    assets.BoundsMinSphere, assets.BoundsMaxSphere, glm::vec3(0.0f));
+
+                // 7a: Normal-cone enabled standard opaque
+                {
+                    std::vector<uint32_t> cpuCut;
+                    uint32_t cpuConeRej = 0u;
+                    ok &= Check(EvaluateClusterBVHCutCPU(assets.CbvSphere, baseSphere, coneConst, cpuCut, nullptr, nullptr, &cpuConeRej),
+                                "7a CPU sphere cut failed");
+                    std::sort(cpuCut.begin(), cpuCut.end());
+
+                    ok &= Check(instBuf.UpdateData(&baseSphere, sizeof(baseSphere)), "7a instance upload failed");
+                    DAGCutTelemetry tel{};
+                    std::vector<GPUSelectedCluster> gpuClusters;
+                    std::vector<VisDrawRecord> gpuVis;
+                    std::vector<nri::DrawIndexedDesc> gpuArgs;
+                    ok &= Check(RunSelectorDispatch(c22Selector, coneConst, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                    tel, gpuClusters, gpuVis, gpuArgs),
+                                "7a GPU sphere cone dispatch failed");
+
+                    std::vector<uint32_t> gpuCut;
+                    for (const auto& sc : gpuClusters) gpuCut.push_back(sc.ClusterIndex);
+                    std::sort(gpuCut.begin(), gpuCut.end());
+                    ok &= Check(cpuConeRej > 0u && tel.NormalConeRejected == cpuConeRej && gpuCut == cpuCut,
+                                std::string(backendName) + " 7a sphere normal-cone rejection must match CPU oracle (" +
+                                std::to_string(tel.NormalConeRejected) + " vs " + std::to_string(cpuConeRej) + ")");
+                }
+
+                // 7b: Fail-open guards (TwoSided, WPO, Mirrored, NonUniformScale)
+                auto checkFailOpen = [&](const char* label, const GPUInstanceData& guardInst) {
+                    DAGCutConstants noConeConst = coneConst;
+                    noConeConst.FlagsAndArena.x = kDAGCutFlagEnableFrustum;
+                    std::vector<uint32_t> cpuNoCone, cpuWithCone;
+                    uint32_t cpuConeRej = 0u;
+                    ok &= Check(EvaluateClusterBVHCutCPU(assets.CbvSphere, guardInst, noConeConst, cpuNoCone) &&
+                                EvaluateClusterBVHCutCPU(assets.CbvSphere, guardInst, coneConst, cpuWithCone, nullptr, nullptr, &cpuConeRej),
+                                std::string("CPU fail-open eval failed: ") + label);
+                    std::sort(cpuNoCone.begin(), cpuNoCone.end());
+
+                    ok &= Check(instBuf.UpdateData(&guardInst, sizeof(guardInst)), std::string("Upload failed: ") + label);
+                    DAGCutTelemetry tel{};
+                    std::vector<GPUSelectedCluster> gpuClusters;
+                    std::vector<VisDrawRecord> gpuVis;
+                    std::vector<nri::DrawIndexedDesc> gpuArgs;
+                    ok &= Check(RunSelectorDispatch(c22Selector, coneConst, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                    tel, gpuClusters, gpuVis, gpuArgs),
+                                std::string("Dispatch failed: ") + label);
+                    std::vector<uint32_t> gpuCut;
+                    for (const auto& sc : gpuClusters) gpuCut.push_back(sc.ClusterIndex);
+                    std::sort(gpuCut.begin(), gpuCut.end());
+                    ok &= Check(cpuConeRej == 0u && tel.NormalConeRejected == 0u &&
+                                cpuWithCone.size() == cpuNoCone.size() && gpuCut == cpuNoCone,
+                                std::string(backendName) + " fail-open guard (" + label + ") must reject 0 normal cones");
+                };
+
+                GPUInstanceData twoSided = baseSphere;
+                twoSided.MaterialAndFlags.z |= kGPUInstanceFlagTwoSided;
+                checkFailOpen("TwoSided", twoSided);
+
+                GPUInstanceData wpo = baseSphere;
+                wpo.MaterialAndFlags.z |= kGPUInstanceFlagHasWPO;
+                wpo.LocalBoundsMaxAndPad.w = 0.5f;
+                checkFailOpen("WPO", wpo);
+
+                GPUInstanceData mirrored = baseSphere;
+                mirrored.WorldCol0.x = -1.0f;
+                checkFailOpen("Mirrored", mirrored);
+
+                GPUInstanceData nonUniform = baseSphere;
+                nonUniform.WorldCol1.y = 2.0f;
+                checkFailOpen("NonUniformScale", nonUniform);
+            }
+
+            // Sub-test 8: Output Queue Routing (SW / HW / Programmable)
+            {
+                const glm::vec3 camPos(0.0f, 0.0f, 80.0f);
+                const glm::mat4 view = glm::lookAtRH(camPos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+                const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 500.0f);
+                const glm::mat4 vp = proj * view;
+
+                std::vector<GPUInstanceData> qInsts(4);
+                qInsts[0] = MakeInstance(offCbvh8k, static_cast<uint32_t>(assets.Cbv8kExpanded.size()),
+                                         assets.BoundsMin8k, assets.BoundsMax8k, glm::vec3(-4.0f, 0.0f, -220.0f), 0.0f, 1u); // Far opaque -> SW
+                qInsts[1] = MakeInstance(offCbvh8k, static_cast<uint32_t>(assets.Cbv8kExpanded.size()),
+                                         assets.BoundsMin8k, assets.BoundsMax8k, glm::vec3(0.0f, 0.0f, 70.0f), 0.0f, 2u); // Close opaque -> HW
+                qInsts[2] = MakeInstance(offCbvh8k, static_cast<uint32_t>(assets.Cbv8kExpanded.size()),
+                                         assets.BoundsMin8k, assets.BoundsMax8k, glm::vec3(4.0f, 0.0f, -220.0f), 0.0f, 3u); // Cutout -> Programmable
+                qInsts[2].MaterialAndFlags.z |= kGPUInstanceFlagCutout;
+                qInsts[3] = MakeInstance(offCbvh8k, static_cast<uint32_t>(assets.Cbv8kExpanded.size()),
+                                         assets.BoundsMin8k, assets.BoundsMax8k, glm::vec3(3.0f, 0.0f, 65.0f), 0.25f, 4u); // WPO -> Programmable
+                qInsts[3].MaterialAndFlags.z |= kGPUInstanceFlagHasWPO;
+
+                std::vector<DAGInstanceInput> qInputs(4);
+                for (uint32_t i = 0u; i < 4u; ++i) {
+                    qInputs[i].InstanceIndex = i;
+                    qInputs[i].MaterialIndex = i;
+                    qInputs[i].MaterialFlags = (i == 2u) ? kVisMaterialFlagCutout : kVisMaterialFlagBuiltInOpaque;
+                    qInputs[i].PartitionBase = 1u + i * 1000u;
+                }
+                ok &= Check(instBuf.UpdateData(qInsts.data(), qInsts.size() * sizeof(GPUInstanceData)),
+                            "Sub-test 8 instances upload failed");
+
+                DAGCutConstants qConst{};
+                qConst.CameraPosAndNear = { camPos.x, camPos.y, camPos.z, 0.1f };
+                qConst.ProjectionParams = { ComputeDAGProjectionScalePixels(proj, 720u), 0.25f, 720.0f, 1.0f };
+                qConst.Budgets = { 4u, c22Desc.MaxOutputClusters, 512u, c22Desc.MaxOutputClusters };
+                qConst.FlagsAndArena = { kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone | kDAGCutFlagEnableQueueRoute,
+                                         static_cast<uint32_t>(arena.GetBuffer()->GetSize()), 1u, 0u };
+                PackMatrixColumns(vp, qConst.ViewProjCol0, qConst.ViewProjCol1, qConst.ViewProjCol2, qConst.ViewProjCol3);
+                PackMatrixColumns(view, qConst.ViewCol0, qConst.ViewCol1, qConst.ViewCol2, qConst.ViewCol3);
+                qConst.CullThresholds = { 1e-4f, 1e-4f, 4.0f, 1280.0f };
+
+                DAGCutTelemetry qSelTel{};
+                DAGQueueRoutingTelemetry qRouteTel{};
+                std::vector<GPUSelectedCluster> qClusters;
+                std::vector<VisDrawRecord> qVis;
+                std::vector<nri::DrawIndexedDesc> qArgs;
+                std::vector<uint32_t> swQ, hwQ, progQ;
+                std::vector<GPUBVHDispatchArg> dispArgs;
+                ok &= Check(RunSelectorDispatch(c22Selector, qConst, qInputs, *arena.GetBuffer(), instBuf,
+                                                qSelTel, qClusters, qVis, qArgs, nullptr, false,
+                                                &qRouteTel, &swQ, &hwQ, &progQ, &dispArgs),
+                            "Sub-test 8 queue routing dispatch failed");
+
+                GPUClusterBVHHeader bh8k{};
+                std::memcpy(&bh8k, assets.Cbv8kExpanded.data(), sizeof(bh8k));
+                auto verifyQueueEntries = [&](std::span<const uint32_t> q, ClusterRasterQueueKind expectedKind) {
+                    for (uint32_t slotIdx : q) {
+                        if (slotIdx >= qClusters.size()) return false;
+                        const auto& sc = qClusters[slotIdx];
+                        if (sc.InstanceIndex >= 4u || sc.ClusterIndex >= bh8k.TotalDAGNodeCount) return false;
+                        GPUClusterDAGNode node{};
+                        std::memcpy(&node,
+                                    assets.Cbv8kExpanded.data() + bh8k.DAGNodesByteOffset +
+                                        static_cast<size_t>(sc.ClusterIndex) * sizeof(GPUClusterDAGNode),
+                                    sizeof(node));
+                        if (ClassifyClusterQueueCPU(node, qInsts[sc.InstanceIndex], qInputs[sc.InstanceIndex], qConst) != expectedKind) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+
+                const bool swMatch = verifyQueueEntries(swQ, ClusterRasterQueueKind::SW);
+                const bool hwMatch = verifyQueueEntries(hwQ, ClusterRasterQueueKind::HW);
+                const bool progMatch = verifyQueueEntries(progQ, ClusterRasterQueueKind::Programmable);
+                const bool argsValid = (dispArgs.size() == 6u) &&
+                                       (dispArgs[3].DispatchX == qRouteTel.SWClusterCount && dispArgs[3].ActiveCount == qRouteTel.SWClusterCount) &&
+                                       (dispArgs[4].DispatchX == ((qRouteTel.HWClusterCount + 31u) / 32u) && dispArgs[4].ActiveCount == qRouteTel.HWClusterCount) &&
+                                       (dispArgs[5].DispatchX == ((qRouteTel.ProgrammableClusterCount + 31u) / 32u) && dispArgs[5].ActiveCount == qRouteTel.ProgrammableClusterCount);
+
+                std::cout << "[INFO] " << backendName << " QueueRouting: SW=" << qRouteTel.SWClusterCount
+                          << ", HW=" << qRouteTel.HWClusterCount
+                          << ", Prog=" << qRouteTel.ProgrammableClusterCount
+                          << " (Total=" << qSelTel.EmittedDrawCount << ")\n";
+                ok &= Check(qRouteTel.SWClusterCount > 0u &&
+                            qRouteTel.HWClusterCount > 0u &&
+                            qRouteTel.ProgrammableClusterCount > 0u &&
+                            (qRouteTel.SWClusterCount + qRouteTel.HWClusterCount + qRouteTel.ProgrammableClusterCount == qSelTel.EmittedDrawCount) &&
+                            qSelTel.SWClustersQueued == qRouteTel.SWClusterCount &&
+                            qSelTel.HWClustersQueued == qRouteTel.HWClusterCount &&
+                            swMatch && hwMatch && progMatch && argsValid,
+                            std::string(backendName) + " Sub-test 8 cluster queue classification/dispatch arg mismatch");
+            }
+
+            hizCuller.Shutdown();
+            c22Selector.Shutdown();
         }
 
         ok &= Check(!device.GetFirstError().has_value(),

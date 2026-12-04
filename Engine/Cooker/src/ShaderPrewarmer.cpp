@@ -285,6 +285,8 @@ namespace Kite {
                 { "BVHTraverseLevel.hlsl", {
                     { "CSClear", S::Compute },
                     { "CSSeedRootQueue", S::Compute },
+                    { "CSPreparePhase2", S::Compute },
+                    { "CSSeedPhase2Queue", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },
                     { "CSPrepareIndirectArgs", S::Compute },
                     { "CSBVHTraverseLevel", S::Compute, { { "KITE_BVH_TRAVERSE_PASS", "1" } } },
                     { "CSFinalizeMeshTaskArg", S::Compute }

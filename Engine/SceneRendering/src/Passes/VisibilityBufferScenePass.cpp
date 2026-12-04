@@ -1216,6 +1216,9 @@ namespace Kite::Passes {
             const float biasFactor = std::exp2(std::clamp(lodPolicy.LODBias, -8.0f, 8.0f));
             const float errThresh = std::max(0.1f, lodPolicy.MaxProjectedPixelError / biasFactor);
 
+            const bool histHiZValid = viewRes.OcclusionHiZ.IsHistoryValid(
+                viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
+
             DAGCutConstants cutCB{};
             cutCB.CameraPosAndNear = glm::vec4(context.Camera->GetPosition(), std::max(0.001f, context.Camera->GetNearClip()));
             cutCB.ProjectionParams = glm::vec4(projScalePx, errThresh, static_cast<float>(std::max(1u, b.Height)), isPersp ? 1.0f : 0.0f);
@@ -1225,13 +1228,27 @@ namespace Kite::Passes {
                 512u,
                 m_Owner->m_DAGSelector.GetMaxOutputClusters());
             cutCB.FlagsAndArena = glm::uvec4(
-                kDAGCutFlagEnableFrustum,
+                kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone | kDAGCutFlagEnableQueueRoute,
                 static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()),
                 1u,
                 0u);
             PackMatrixColumns(b.ViewProjectionZO, cutCB.ViewProjCol0, cutCB.ViewProjCol1, cutCB.ViewProjCol2, cutCB.ViewProjCol3);
+            PackMatrixColumns(
+                histHiZValid ? viewRes.OcclusionHiZ.GetHistoryViewProj() : b.ViewProjectionZO,
+                cutCB.PrevViewProjCol0, cutCB.PrevViewProjCol1, cutCB.PrevViewProjCol2, cutCB.PrevViewProjCol3);
+            PackMatrixColumns(context.Camera->GetViewMatrix(), cutCB.ViewCol0, cutCB.ViewCol1, cutCB.ViewCol2, cutCB.ViewCol3);
+            cutCB.HiZParams = glm::vec4(
+                static_cast<float>(viewRes.OcclusionHiZ.GetWidth()),
+                static_cast<float>(viewRes.OcclusionHiZ.GetHeight()),
+                static_cast<float>(viewRes.OcclusionHiZ.GetLevelCount()),
+                histHiZValid ? 1.0f : 0.0f);
+            cutCB.CullThresholds = glm::vec4(
+                1e-4f,
+                1e-4f,
+                context.Settings->NaniteSWThresholdPx,
+                static_cast<float>(std::max(1u, b.Width)));
 
-            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer) ||
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ) ||
                 !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }

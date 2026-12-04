@@ -28,8 +28,20 @@ namespace Kite {
     inline constexpr uint32_t kClusterBVHSlotFlagValid        = 1u << 0;
     inline constexpr uint32_t kClusterBVHSlotFlagLeaf         = 1u << 1;
     inline constexpr uint32_t kDAGCutFlagEnableFrustum        = 1u << 0;
+    inline constexpr uint32_t kDAGCutFlagEnableNormalCone     = 1u << 1;
+    inline constexpr uint32_t kDAGCutFlagEnableHiZ            = 1u << 2;
+    inline constexpr uint32_t kDAGCutFlagEnableQueueRoute     = 1u << 3;
+    inline constexpr uint32_t kClusterBVHQueueLegacyCDAGBit    = 0x80000000u;
+    inline constexpr uint32_t kClusterBVHQueueLeafSlotBit      = 0x40000000u;
+    inline constexpr uint32_t kClusterBVHQueueSingleClusterBit = 0x20000000u;
     inline constexpr uint32_t kClusterDAGMaxInstances         = 131072u;
     inline constexpr uint32_t kClusterDAGMaxQueueNodes        = 1048576u;
+
+    enum class ClusterRasterQueueKind : uint32_t {
+        SW           = 0u,
+        HW           = 1u,
+        Programmable = 2u
+    };
 
     struct GPUBVHQueueNode {
         uint32_t InputIndex = 0u;
@@ -50,8 +62,12 @@ namespace Kite {
         uint32_t DstQueue = 1u;
         uint32_t LevelPass = 0u;
         uint32_t MaxQueueNodes = 65536u;
+        uint32_t Phase = 0u;
+        uint32_t Pad0 = 0u;
+        uint32_t Pad1 = 0u;
+        uint32_t Pad2 = 0u;
     };
-    static_assert(sizeof(GPUBVHTraversePushConstants) == 16, "GPUBVHTraversePushConstants must be 16 bytes");
+    static_assert(sizeof(GPUBVHTraversePushConstants) == 32, "GPUBVHTraversePushConstants must be 32 bytes");
     inline constexpr int32_t  kClusterDAGDefaultStepShift     = -13;
     inline constexpr int32_t  kClusterDAGQuantizedDeltaBias   = 8192;
     inline constexpr uint32_t kClusterDAGInvalidIndex         = 0xFFFFFFFFu;
@@ -223,7 +239,7 @@ namespace Kite {
     };
     static_assert(sizeof(DAGInstanceInput) == 32, "DAGInstanceInput must be 32 bytes");
 
-    /// Byte-locked 128-byte cut selection constant buffer (`t10, space2`).
+    /// Byte-locked 288-byte cut selection constant buffer (`t14, space2`).
     struct alignas(16) DAGCutConstants {
         glm::vec4  CameraPosAndNear{ 0.0f, 0.0f, 0.0f, 0.1f }; // xyz = world cam pos, w = nearClip
         glm::vec4  ProjectionParams{ 500.0f, 1.0f, 720.0f, 1.0f }; // x=projScalePx, y=errThresholdPx, z=viewH, w=isPersp
@@ -233,8 +249,18 @@ namespace Kite {
         glm::vec4  ViewProjCol1{ 0.0f, 1.0f, 0.0f, 0.0f };
         glm::vec4  ViewProjCol2{ 0.0f, 0.0f, 1.0f, 0.0f };
         glm::vec4  ViewProjCol3{ 0.0f, 0.0f, 0.0f, 1.0f };
+        glm::vec4  PrevViewProjCol0{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4  PrevViewProjCol1{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4  PrevViewProjCol2{ 0.0f, 0.0f, 1.0f, 0.0f };
+        glm::vec4  PrevViewProjCol3{ 0.0f, 0.0f, 0.0f, 1.0f };
+        glm::vec4  ViewCol0{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4  ViewCol1{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4  ViewCol2{ 0.0f, 0.0f, 1.0f, 0.0f };
+        glm::vec4  ViewCol3{ 0.0f, 0.0f, 0.0f, 1.0f };
+        glm::vec4  HiZParams{ 0.0f }; // x=width, y=height, z=levelCount, w=historyValid
+        glm::vec4  CullThresholds{ 1e-4f, 1e-4f, 4.0f, 1280.0f }; // x=hiZDepthEps, y=coneEps, z=swThresholdPx, w=viewW
     };
-    static_assert(sizeof(DAGCutConstants) == 128, "DAGCutConstants must be 128 bytes");
+    static_assert(sizeof(DAGCutConstants) == 288, "DAGCutConstants must be 288 bytes");
 
     /// Layout of `g_OutIndirectCounts[0..15]`.
     struct DAGCutTelemetry {
@@ -249,11 +275,37 @@ namespace Kite {
         uint32_t GlobalBudgetExhaustedCount   = 0u;
         uint32_t TotalGroupsRefined           = 0u;
         uint32_t TotalClustersEmitted         = 0u;
-        uint32_t Reserved[5]{};
+        uint32_t SubtreesHiZDeferred          = 0u;
+        uint32_t SubtreesHiZOccluded          = 0u;
+        uint32_t NormalConeRejected           = 0u;
+        uint32_t SWClustersQueued             = 0u;
+        uint32_t HWClustersQueued             = 0u;
 
         bool operator==(const DAGCutTelemetry&) const = default;
     };
     static_assert(sizeof(DAGCutTelemetry) == 64, "DAGCutTelemetry must be 64 bytes");
+
+    /// Byte-locked 64-byte layout of `g_QueueCounts[0..15]`.
+    struct alignas(16) DAGQueueRoutingTelemetry {
+        uint32_t QueueACount            = 0u; // [0]
+        uint32_t QueueBCount            = 0u; // [1]
+        uint32_t QueueATruncated        = 0u; // [2]
+        uint32_t QueueBTruncated        = 0u; // [3]
+        uint32_t DeferredNodeCount      = 0u; // [4]
+        uint32_t DeferredNodeTruncated  = 0u; // [5]
+        uint32_t SWClusterCount         = 0u; // [6]
+        uint32_t HWClusterCount         = 0u; // [7]
+        uint32_t ProgrammableClusterCount = 0u; // [8]
+        uint32_t BVHNodesExpanded       = 0u; // [9]
+        uint32_t LeafClustersHiZDeferred = 0u; // [10]
+        uint32_t LeafClustersHiZOccluded = 0u; // [11]
+        uint32_t Phase1EmittedClusters  = 0u; // [12]
+        uint32_t Phase2EmittedClusters  = 0u; // [13]
+        uint32_t Reserved[2]{};               // [14..15]
+
+        bool operator==(const DAGQueueRoutingTelemetry&) const = default;
+    };
+    static_assert(sizeof(DAGQueueRoutingTelemetry) == 64, "DAGQueueRoutingTelemetry must be 64 bytes");
 
     /// Byte-locked 16-byte indirect Task/Mesh dispatch argument written on GPU (`M23-H2.2`).
     struct alignas(16) GPUMeshTaskArg {
@@ -605,16 +657,140 @@ namespace Kite {
         return out;
     }
 
+    /// Exact CPU normal-cone culling oracle matching `ClusterDAGCommon.hlsli:KiteIsDAGNodeConeCulled`.
+    inline bool IsClusterDAGNodeConeCulledCPU(const GPUClusterDAGNode& node,
+                                              const GPUInstanceData& inst,
+                                              const DAGCutConstants& constants) {
+        const uint32_t cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+        if ((inst.MaterialAndFlags.z & (kGPUInstanceFlagTwoSided | kGPUInstanceFlagHasWPO)) != 0u ||
+            inst.LocalBoundsMaxAndPad.w > 0.0f ||
+            cullMode != 0u) {
+            return false;
+        }
+        const float cutoff = node.ConeApexAndCutoff.w;
+        const glm::vec3 localAxis(node.ConeAxisAndError);
+        if (cutoff >= 0.999f || glm::length(localAxis) < 0.5f) {
+            return false;
+        }
+
+        const glm::vec3 c0(inst.WorldCol0);
+        const glm::vec3 c1(inst.WorldCol1);
+        const glm::vec3 c2(inst.WorldCol2);
+        const float s0 = glm::length(c0);
+        const float s1 = glm::length(c1);
+        const float s2 = glm::length(c2);
+        const float sMin = std::min({ s0, s1, s2 });
+        const float sMax = std::max({ s0, s1, s2 });
+        const float det = glm::dot(c0, glm::cross(c1, c2));
+        if (sMin <= 1e-6f || det <= 1e-12f || sMax > sMin * 1.001f) {
+            return false;
+        }
+        if (std::abs(glm::dot(c0, c1)) > 1e-3f * s0 * s1 ||
+            std::abs(glm::dot(c1, c2)) > 1e-3f * s1 * s2 ||
+            std::abs(glm::dot(c2, c0)) > 1e-3f * s2 * s0) {
+            return false;
+        }
+
+        const glm::vec3 worldCenter =
+            c0 * node.SelfSphere.x + c1 * node.SelfSphere.y + c2 * node.SelfSphere.z + glm::vec3(inst.WorldCol3);
+        const float worldRadius = std::max(node.SelfSphere.w * s0, 0.0f);
+        const glm::vec3 viewPos =
+            glm::vec3(constants.ViewCol0) * worldCenter.x +
+            glm::vec3(constants.ViewCol1) * worldCenter.y +
+            glm::vec3(constants.ViewCol2) * worldCenter.z +
+            glm::vec3(constants.ViewCol3);
+        const float depth = -viewPos.z;
+        const float safeNear = std::max(constants.CameraPosAndNear.w, 0.001f);
+        const glm::vec3 camPos(constants.CameraPosAndNear);
+        if ((depth - worldRadius) <= safeNear * 1.05f ||
+            glm::length(worldCenter - camPos) <= worldRadius * 1.05f) {
+            return false;
+        }
+
+        const glm::vec3 worldAxis = glm::normalize(c0 * localAxis.x + c1 * localAxis.y + c2 * localAxis.z);
+        const float coneEps = constants.CullThresholds.y;
+        if (constants.ProjectionParams.w > 0.5f) {
+            const glm::vec3 worldApex =
+                c0 * node.ConeApexAndCutoff.x +
+                c1 * node.ConeApexAndCutoff.y +
+                c2 * node.ConeApexAndCutoff.z +
+                glm::vec3(inst.WorldCol3);
+            const glm::vec3 viewVec = worldApex - camPos;
+            const float dist = glm::length(viewVec);
+            if (dist <= 1e-4f) return false;
+            return glm::dot(viewVec, worldAxis) >= (cutoff + coneEps) * dist;
+        }
+        const glm::vec3 worldForward = glm::normalize(-glm::vec3(constants.ViewCol0.z, constants.ViewCol1.z, constants.ViewCol2.z));
+        return glm::dot(worldForward, worldAxis) >= (cutoff + coneEps);
+    }
+
+    /// Exact CPU cluster raster queue classifier matching `ClusterDAGCommon.hlsli:KiteClassifyClusterQueue`.
+    inline ClusterRasterQueueKind ClassifyClusterQueueCPU(const GPUClusterDAGNode& node,
+                                                          const GPUInstanceData& inst,
+                                                          const DAGInstanceInput& inp,
+                                                          const DAGCutConstants& constants) {
+        if ((inst.MaterialAndFlags.z & (kGPUInstanceFlagCutout | kGPUInstanceFlagHasWPO)) != 0u ||
+            (inp.MaterialFlags & kVisMaterialFlagCutout) != 0u ||
+            inst.LocalBoundsMaxAndPad.w > 0.0f) {
+            return ClusterRasterQueueKind::Programmable;
+        }
+        const float swThresh = constants.CullThresholds.z;
+        if (swThresh <= 0.0f) {
+            return ClusterRasterQueueKind::HW;
+        }
+
+        const float r = std::max(node.SelfSphere.w, 0.0f);
+        const glm::vec3 bMin = glm::vec3(node.SelfSphere) - glm::vec3(r);
+        const glm::vec3 bMax = glm::vec3(node.SelfSphere) + glm::vec3(r);
+        glm::vec2 minNDC(1e9f, 1e9f);
+        glm::vec2 maxNDC(-1e9f, -1e9f);
+        for (uint32_t i = 0u; i < 8u; ++i) {
+            const glm::vec3 lp(
+                (i & 1u) != 0u ? bMax.x : bMin.x,
+                (i & 2u) != 0u ? bMax.y : bMin.y,
+                (i & 4u) != 0u ? bMax.z : bMin.z);
+            const glm::vec4 wp =
+                inst.WorldCol0 * lp.x +
+                inst.WorldCol1 * lp.y +
+                inst.WorldCol2 * lp.z +
+                inst.WorldCol3;
+            const glm::vec4 clip =
+                constants.ViewProjCol0 * wp.x +
+                constants.ViewProjCol1 * wp.y +
+                constants.ViewProjCol2 * wp.z +
+                constants.ViewProjCol3 * wp.w;
+            if (!std::isfinite(clip.x) || !std::isfinite(clip.y) || !std::isfinite(clip.z) || !std::isfinite(clip.w) ||
+                clip.w <= 1e-4f || clip.z <= 0.0f) {
+                return ClusterRasterQueueKind::HW;
+            }
+            const glm::vec2 ndc = glm::vec2(clip.x, clip.y) / clip.w;
+            minNDC = glm::min(minNDC, ndc);
+            maxNDC = glm::max(maxNDC, ndc);
+        }
+
+        const glm::vec2 ndcExtent = glm::max(maxNDC - minNDC, glm::vec2(0.0f));
+        const glm::vec2 viewport(std::max(constants.CullThresholds.w, 1.0f), std::max(constants.ProjectionParams.z, 1.0f));
+        const glm::vec2 screenExtentPx = ndcExtent * 0.5f * viewport;
+        const float triCount = std::max(static_cast<float>(node.IndexRangeAndMeta.y / 3u), 1.0f);
+        const float avgTriEdgePx = std::sqrt(std::max(screenExtentPx.x * screenExtentPx.y, 0.0f) / triCount);
+        const float maxExtentPx = std::max(screenExtentPx.x, screenExtentPx.y);
+        return (avgTriEdgePx <= swThresh && maxExtentPx <= std::max(64.0f, swThresh * 32.0f))
+            ? ClusterRasterQueueKind::SW
+            : ClusterRasterQueueKind::HW;
+    }
+
     /// Cap-free CPU N-ary Cluster BVH cut evaluator matching `KiteClusterBVHSlotMayContainCut`/`KiteClusterMatchesExactCut`.
     inline bool EvaluateClusterBVHCutCPU(std::span<const uint8_t> bvhBlob,
                                          const GPUInstanceData& inst,
                                          const DAGCutConstants& constants,
                                          std::vector<uint32_t>& outSelectedNodes,
                                          uint32_t* outVisitedBVHNodes = nullptr,
-                                         uint32_t* outPrunedSlots = nullptr) {
+                                         uint32_t* outPrunedSlots = nullptr,
+                                         uint32_t* outConeRejected = nullptr) {
         outSelectedNodes.clear();
         if (outVisitedBVHNodes) *outVisitedBVHNodes = 0u;
         if (outPrunedSlots) *outPrunedSlots = 0u;
+        if (outConeRejected) *outConeRejected = 0u;
         if (bvhBlob.size() < sizeof(GPUClusterBVHHeader)) {
             return false;
         }
@@ -804,6 +980,13 @@ namespace Kite {
                             const glm::vec3 sMin = glm::vec3(node.SelfSphere) - glm::vec3(node.SelfSphere.w);
                             const glm::vec3 sMax = glm::vec3(node.SelfSphere) + glm::vec3(node.SelfSphere.w);
                             if (frustumTestLocalAABB(sMin, sMax)) {
+                                if ((constants.FlagsAndArena.x & kDAGCutFlagEnableNormalCone) != 0u &&
+                                    IsClusterDAGNodeConeCulledCPU(node, inst, constants)) {
+                                    if (outConeRejected) {
+                                        *outConeRejected += 1u;
+                                    }
+                                    continue;
+                                }
                                 outSelectedNodes.push_back(dagNodeIdx);
                             }
                         }

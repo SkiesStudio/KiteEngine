@@ -135,6 +135,9 @@ namespace Kite {
         bool EnableDecals = true;
         uint32_t MaxDecalsPerView = 256u;
         ReflectionProbeStorageMode ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
+
+        // M26 Nanite Virtual Geometry
+        float NaniteSWThresholdPx = 4.0f;
     };
 
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/ClusterDAGData.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/GPUInstanceStream.hpp>
@@ -74,26 +75,26 @@ namespace Kite {
     class ConservativeHiZPyramid {
     public:
         ConservativeHiZPyramid() = default;
-        ~ConservativeHiZPyramid();
+        KITE_API ~ConservativeHiZPyramid();
 
         ConservativeHiZPyramid(const ConservativeHiZPyramid&) = delete;
         ConservativeHiZPyramid& operator=(const ConservativeHiZPyramid&) = delete;
 
-        bool EnsureResolution(uint32_t width, uint32_t height, uint64_t viewID, uint64_t targetGeneration);
-        void Shutdown();
+        KITE_API bool EnsureResolution(uint32_t width, uint32_t height, uint64_t viewID, uint64_t targetGeneration);
+        KITE_API void Shutdown();
 
-        void InvalidateHistory();
-        void PromoteCurrentToHistory(const glm::mat4& currentViewProj, uint64_t viewID, uint64_t targetGeneration);
+        KITE_API void InvalidateHistory();
+        KITE_API void PromoteCurrentToHistory(const glm::mat4& currentViewProj, uint64_t viewID, uint64_t targetGeneration);
 
         bool IsValid() const { return m_Initialized && m_LevelCount > 0u; }
-        bool IsHistoryValid(uint32_t width, uint32_t height, uint64_t viewID, uint64_t targetGeneration) const;
+        KITE_API bool IsHistoryValid(uint32_t width, uint32_t height, uint64_t viewID, uint64_t targetGeneration) const;
         uint32_t GetWidth() const { return m_Width; }
         uint32_t GetHeight() const { return m_Height; }
         uint32_t GetLevelCount() const { return m_LevelCount; }
         const glm::mat4& GetHistoryViewProj() const { return m_HistoryViewProj; }
 
-        std::vector<RHI::RHITexture*> GetCurrentLevelPtrs();
-        std::vector<RHI::RHITexture*> GetHistoryLevelPtrs();
+        KITE_API std::vector<RHI::RHITexture*> GetCurrentLevelPtrs();
+        KITE_API std::vector<RHI::RHITexture*> GetHistoryLevelPtrs();
         RHI::RHITexture* GetFailOpenTexture() { return m_FailOpenOneTex.IsValid() ? &m_FailOpenOneTex : nullptr; }
 
     private:
@@ -153,16 +154,16 @@ namespace Kite {
      */
     class GPUClusterCuller {
     public:
-        GPUClusterCuller();
-        ~GPUClusterCuller();
+        KITE_API GPUClusterCuller();
+        KITE_API ~GPUClusterCuller();
 
         GPUClusterCuller(const GPUClusterCuller&) = delete;
         GPUClusterCuller& operator=(const GPUClusterCuller&) = delete;
 
-        bool Init(const GPUClusterCullerDesc& desc = {});
-        void Shutdown();
+        KITE_API bool Init(const GPUClusterCullerDesc& desc = {});
+        KITE_API void Shutdown();
 
-        bool IsValid() const;
+        KITE_API bool IsValid() const;
         bool IsPrepared() const { return m_Prepared; }
         bool UsesHardwareCountBuffer() const { return m_Phase1Batch.UsesHardwareCountBuffer(); }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
@@ -196,10 +197,10 @@ namespace Kite {
         bool DeclarePhase1CullReads(RenderGraph& graph, std::string_view passName) const;
         bool DeclarePhase1DrawReads(RenderGraph& graph, std::string_view passName) const;
 
-        bool DeclareCurrentMaxHiZPasses(RenderGraph& graph,
-                                        RenderGraph::Resource phase1DepthRes,
-                                        std::span<const RenderGraph::Resource> currentHiZResources,
-                                        std::string_view passPrefix = "HiZMax");
+        KITE_API bool DeclareCurrentMaxHiZPasses(RenderGraph& graph,
+                                                 RenderGraph::Resource phase1DepthRes,
+                                                 std::span<const RenderGraph::Resource> currentHiZResources,
+                                                 std::string_view passPrefix = "HiZMax");
         bool DeclareHiZPyramidPasses(RenderGraph& graph,
                                      RenderGraph::Resource depthRes,
                                      std::span<const RenderGraph::Resource> hiZResources,
@@ -220,13 +221,13 @@ namespace Kite {
         bool BindPhase1LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
         bool RecordPhase1DrawIndexed(RHI::RHICommandBuffer& commands) const;
 
-        bool RecordCurrentMaxHiZ(RHI::RHICommandBuffer& commands,
-                                 RenderGraph& graph,
-                                 RHI::RHITexture* phase1Depth,
-                                 ConservativeHiZPyramid& pyramid,
-                                 uint32_t& dispatchCount,
-                                 std::string_view passPrefix = "HiZMax",
-                                 Passes::PassRecorder* recorder = nullptr);
+        KITE_API bool RecordCurrentMaxHiZ(RHI::RHICommandBuffer& commands,
+                                          RenderGraph& graph,
+                                          RHI::RHITexture* phase1Depth,
+                                          ConservativeHiZPyramid& pyramid,
+                                          uint32_t& dispatchCount,
+                                          std::string_view passPrefix = "HiZMax",
+                                          Passes::PassRecorder* recorder = nullptr);
 
         bool RecordMinHiZ(RHI::RHICommandBuffer& commands,
                           RenderGraph& graph,
@@ -240,7 +241,7 @@ namespace Kite {
         bool BindPhase2LookupStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
         bool RecordPhase2DrawIndexed(RHI::RHICommandBuffer& commands) const;
 
-        void StampCompletion(RHI::RHICompletionToken token);
+        KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
         uint32_t GetActiveSlot() const { return m_ActiveSlot; }
         const RHI::RHIIndirectCommandBatch& GetPhase1Batch() const { return m_Phase1Batch; }
