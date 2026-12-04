@@ -581,6 +581,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
     )
     target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
@@ -631,6 +632,7 @@ if(KITE_BUILD_EDITOR)
     add_dependencies(KiteTerrainPluginTests
         KiteTestTerrainRuntimeDll
         KiteTestTerrainEditorDll
+        KiteTestSplineRuntimeDll
         KiteRuntimeHost
         KiteEditorHost
     )
@@ -646,6 +648,7 @@ if(KITE_BUILD_EDITOR)
     target_compile_definitions(KiteTerrainPluginTests PRIVATE
         KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
         KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
         KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     )
     if(KITE_BUILD_SHARED_ENGINE)

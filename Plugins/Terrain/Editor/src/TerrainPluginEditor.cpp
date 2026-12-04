@@ -20,6 +20,10 @@ MODULE_IMPORT float* kite_terrain_spacing(void*) noexcept;
 MODULE_IMPORT bool kite_terrain_save_ktdc(void*, const char*) noexcept;
 MODULE_IMPORT bool kite_terrain_get_dimensions(const void*, std::uint32_t*, std::uint32_t*, std::uint32_t*,
                                                std::uint32_t*, std::uint32_t*, float*, float*) noexcept;
+MODULE_IMPORT void* kite_terrain_carve_spline(void*, std::uint64_t, float, std::int32_t, float) noexcept;
+MODULE_IMPORT bool kite_terrain_carve_undo_apply(void*, void*, bool) noexcept;
+MODULE_IMPORT void kite_terrain_carve_undo_destroy(void*) noexcept;
+MODULE_IMPORT std::uint32_t kite_terrain_carve_undo_bytes(const void*) noexcept;
 
 namespace {
 
@@ -259,6 +263,48 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
             PushDeltaUndo(entity.Scene, entity.Entity, "Terrain Auto-Splat", std::move(delta));
         }
     }
+    if (editor->Button && editor->Button(editor->User, "Carve Spline")) {
+        void* snap = kite_terrain_carve_spline(
+            value, 0ull, 4.0f, g_ToolState.Brush.TargetLayerIndex, 0.0f);
+        if (snap && viewportTools && viewportTools->PushPluginUndoCommand && g_EditorOwner != 0u) {
+            struct SplineCarveUndoPayload {
+                std::uint64_t SceneId = 0u;
+                std::uint64_t EntityId = 0u;
+                void* Snapshot = nullptr;
+            };
+            auto* payload = new SplineCarveUndoPayload{entity.Scene, entity.Entity, snap};
+            Kite::SDK::PluginUndoCallbacksPOD cb{};
+            cb.StructSize = sizeof(cb);
+            cb.Version = Kite::SDK::Version;
+            cb.Data = payload;
+            cb.EstimatedBytes = kite_terrain_carve_undo_bytes(snap);
+            cb.Undo = [](void* d) -> bool {
+                auto* p = static_cast<SplineCarveUndoPayload*>(d);
+                void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+                return comp && kite_terrain_carve_undo_apply(comp, p->Snapshot, false);
+            };
+            cb.Redo = [](void* d) -> bool {
+                auto* p = static_cast<SplineCarveUndoPayload*>(d);
+                void* comp = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+                return comp && kite_terrain_carve_undo_apply(comp, p->Snapshot, true);
+            };
+            cb.Destroy = [](void* d) {
+                auto* p = static_cast<SplineCarveUndoPayload*>(d);
+                if (p) {
+                    kite_terrain_carve_undo_destroy(p->Snapshot);
+                    delete p;
+                }
+            };
+            if (viewportTools->PushPluginUndoCommand(
+                    viewportTools->User, g_EditorOwner, entity.Scene, "Carve Spline", &cb) !=
+                Kite::SDK::EditorViewportToolStatus::Ok) {
+                kite_terrain_carve_undo_destroy(snap);
+                delete payload;
+            }
+        } else if (snap) {
+            kite_terrain_carve_undo_destroy(snap);
+        }
+    }
     if (editor->Button && editor->Button(editor->User, "Save KTDC Terrain")) {
         (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
     }
@@ -353,6 +399,58 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_run_autosplat(std::uint64_t
     }
     const std::uint32_t bytes = delta.EstimatedBytes();
     PushDeltaUndo(sceneId, entityId, "Terrain Auto-Splat", std::move(delta));
+    return bytes;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_carve_spline(std::uint64_t sceneId,
+                                                                   std::uint64_t terrainEntityId,
+                                                                   std::uint64_t splineEntityId,
+                                                                   float embankmentWidth,
+                                                                   std::int32_t roadLayerIndex,
+                                                                   float heightOffset) noexcept {
+    void* comp = LookupTerrainComp(sceneId, terrainEntityId);
+    if (!comp) return 0u;
+    void* snap = kite_terrain_carve_spline(comp, splineEntityId, embankmentWidth, roadLayerIndex, heightOffset);
+    if (!snap) return 0u;
+    const std::uint32_t bytes = kite_terrain_carve_undo_bytes(snap);
+    if (viewportTools && viewportTools->PushPluginUndoCommand && g_EditorOwner != 0u) {
+        struct CarveUndoPayload {
+            std::uint64_t SceneId = 0u;
+            std::uint64_t EntityId = 0u;
+            void* Snapshot = nullptr;
+        };
+        auto* payload = new CarveUndoPayload{sceneId, terrainEntityId, snap};
+        Kite::SDK::PluginUndoCallbacksPOD cb{};
+        cb.StructSize = sizeof(cb);
+        cb.Version = Kite::SDK::Version;
+        cb.Data = payload;
+        cb.EstimatedBytes = bytes;
+        cb.Undo = [](void* d) -> bool {
+            auto* p = static_cast<CarveUndoPayload*>(d);
+            void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+            return c && kite_terrain_carve_undo_apply(c, p->Snapshot, false);
+        };
+        cb.Redo = [](void* d) -> bool {
+            auto* p = static_cast<CarveUndoPayload*>(d);
+            void* c = p ? LookupTerrainComp(p->SceneId, p->EntityId) : nullptr;
+            return c && kite_terrain_carve_undo_apply(c, p->Snapshot, true);
+        };
+        cb.Destroy = [](void* d) {
+            auto* p = static_cast<CarveUndoPayload*>(d);
+            if (p) {
+                kite_terrain_carve_undo_destroy(p->Snapshot);
+                delete p;
+            }
+        };
+        if (viewportTools->PushPluginUndoCommand(
+                viewportTools->User, g_EditorOwner, sceneId, "Carve Spline", &cb) !=
+            Kite::SDK::EditorViewportToolStatus::Ok) {
+            kite_terrain_carve_undo_destroy(snap);
+            delete payload;
+        }
+    } else {
+        kite_terrain_carve_undo_destroy(snap);
+    }
     return bytes;
 }
 

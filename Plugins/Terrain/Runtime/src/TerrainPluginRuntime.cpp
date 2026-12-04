@@ -6,6 +6,7 @@
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
 #include <KiteTerrain/TerrainPhysics.hpp>
 #include <KiteTerrain/TerrainQuery.hpp>
+#include <KiteTerrain/TerrainSplineCarver.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -809,6 +810,44 @@ KITE_PLUGIN_EXPORT bool kite_terrain_commit_bounds(void* value,
         NotifyTerrainModified(data, defMin, defMax, effectiveMask);
     }
     return true;
+}
+KITE_PLUGIN_EXPORT void* kite_terrain_carve_spline(void* value,
+                                                   std::uint64_t splineEntityId,
+                                                   float embankmentWidth,
+                                                   std::int32_t roadLayerIndex,
+                                                   float heightOffset) noexcept {
+    if(!value) return nullptr;
+    auto& data = *static_cast<Data*>(value);
+    auto snap = std::make_unique<KiteTerrain::SplineCarveUndoSnapshot>();
+    KiteTerrain::SplineCarveSettings cfg{embankmentWidth, roadLayerIndex, heightOffset};
+    if(!KiteTerrain::TerrainSplineCarver::CarveSplineIntoTerrain(
+            services, busService, owner, data, splineEntityId, cfg, *snap)) {
+        return nullptr;
+    }
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    if(data.Running) {
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
+    }
+    NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
+    return snap.release();
+}
+KITE_PLUGIN_EXPORT bool kite_terrain_carve_undo_apply(void* value, void* snapshotPtr, bool redo) noexcept {
+    if(!value || !snapshotPtr) return false;
+    auto& data = *static_cast<Data*>(value);
+    auto* snap = static_cast<KiteTerrain::SplineCarveUndoSnapshot*>(snapshotPtr);
+    if(!snap->Apply(data, redo)) return false;
+    KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, data, false);
+    if(data.Running) {
+        KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
+    }
+    NotifyTerrainModified(data, snap->BoundsMin, snap->BoundsMax, snap->ModificationMask);
+    return true;
+}
+KITE_PLUGIN_EXPORT void kite_terrain_carve_undo_destroy(void* snapshotPtr) noexcept {
+    delete static_cast<KiteTerrain::SplineCarveUndoSnapshot*>(snapshotPtr);
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_carve_undo_bytes(const void* snapshotPtr) noexcept {
+    return snapshotPtr ? static_cast<const KiteTerrain::SplineCarveUndoSnapshot*>(snapshotPtr)->EstimatedBytes() : 0u;
 }
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)

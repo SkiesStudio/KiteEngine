@@ -707,6 +707,164 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
         ok &= Check(physicsScene.CastRay({17.0f, 30.0f, 17.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, physHit),
                     "Raycast on solid neighbor quad in chunk 0 must still hit");
 
+        // 3. Wave 3 D1: Viewport Sculpting Brushes, CustomAlphaStamp, Auto-Splat, and Graceful Degrade without kite.spline
+        {
+            using FnGetHeight = bool (*)(const void*, std::uint32_t, std::uint32_t, float*) noexcept;
+            using FnGetHole = bool (*)(const void*, std::uint32_t, std::uint32_t, bool*) noexcept;
+            using FnGetSplat = bool (*)(const void*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint8_t*) noexcept;
+            using FnSetRules = bool (*)(void*, std::uint32_t, float, float, float, float) noexcept;
+
+            using FnSetBrushMode = void (*)(std::int32_t) noexcept;
+            using FnSetBrushParams = void (*)(float, float, float, float, std::int32_t, float, float) noexcept;
+            using FnApplyDab = bool (*)(std::uint64_t, std::uint64_t, float, float, float, bool) noexcept;
+            using FnEndStroke = std::uint32_t (*)(std::uint64_t, std::uint64_t) noexcept;
+            using FnLoadStamp = bool (*)(const char*) noexcept;
+            using FnAutoSplat = std::uint32_t (*)(std::uint64_t, std::uint64_t) noexcept;
+            using FnCarveSpline = std::uint32_t (*)(std::uint64_t, std::uint64_t, std::uint64_t, float, std::int32_t, float) noexcept;
+
+            auto fnGetHeight = runtimeDll.ResolveSymbol<FnGetHeight>("kite_terrain_get_height");
+            auto fnGetHole = runtimeDll.ResolveSymbol<FnGetHole>("kite_terrain_get_hole");
+            auto fnGetSplat = runtimeDll.ResolveSymbol<FnGetSplat>("kite_terrain_get_splat_pixel");
+            auto fnSetRules = runtimeDll.ResolveSymbol<FnSetRules>("kite_terrain_set_layer_rules");
+
+            auto fnSetMode = editorDll.ResolveSymbol<FnSetBrushMode>("kite_terrain_editor_set_brush_mode");
+            auto fnSetParams = editorDll.ResolveSymbol<FnSetBrushParams>("kite_terrain_editor_set_brush_params");
+            auto fnApplyDab = editorDll.ResolveSymbol<FnApplyDab>("kite_terrain_editor_apply_dab_local");
+            auto fnEndStroke = editorDll.ResolveSymbol<FnEndStroke>("kite_terrain_editor_end_stroke");
+            auto fnLoadStamp = editorDll.ResolveSymbol<FnLoadStamp>("kite_terrain_editor_load_alpha_stamp");
+            auto fnAutoSplat = editorDll.ResolveSymbol<FnAutoSplat>("kite_terrain_editor_run_autosplat");
+            auto fnCarveSpline = editorDll.ResolveSymbol<FnCarveSpline>("kite_terrain_editor_carve_spline");
+
+            ok &= Check(fnGetHeight && fnGetHole && fnGetSplat && fnSetRules &&
+                            fnSetMode && fnSetParams && fnApplyDab && fnEndStroke &&
+                            fnLoadStamp && fnAutoSplat && fnCarveSpline,
+                        "All Wave 3 TerrainRuntime/TerrainEditor C-ABI hooks must resolve");
+
+            // Graceful degrade: carve spline when kite.spline is NOT loaded returns 0 cleanly
+            ok &= Check(fnCarveSpline(sceneId, terrainUuid, 0ull, 4.0f, 1, 0.0f) == 0u,
+                        "kite_terrain_editor_carve_spline must degrade cleanly when kite.spline is disabled");
+
+            // Mode 0: RaiseLower + < 64 KB sparse delta Undo/Redo + mouse-up Jolt/Nav commit
+            float preRaiseH = 0.0f;
+            ok &= Check(fnGetHeight(compPtr, 10u, 10u, &preRaiseH), "Read pre-stroke height at (10,10)");
+            fnSetMode(0);
+            fnSetParams(6.0f, 4.0f, 0.5f, 0.0f, 1, 0.08f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 20.0f, 20.0f, 0.5f, false), "Apply RaiseLower dab at (20,20)");
+            const std::uint32_t raiseBytes = fnEndStroke(sceneId, terrainUuid);
+            ok &= Check(raiseBytes > 0u && raiseBytes < 65536u,
+                        "RaiseLower EndStroke delta must be non-empty and < 64 KB");
+
+            float postRaiseH = 0.0f;
+            ok &= Check(fnGetHeight(compPtr, 10u, 10u, &postRaiseH) && postRaiseH > preRaiseH + 0.5f,
+                        "RaiseLower dab must raise height at vertex (10,10)");
+            ok &= Check(physicsScene.CastRay({20.0f, 30.0f, 20.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, physHit) &&
+                            std::abs(physHit.Position.y - (1.5f + postRaiseH)) < 0.2f,
+                        "Mouse-up commit must sync Jolt HeightField to raised height");
+
+            ok &= Check(history.Undo(scene), "Undo RaiseLower stroke must succeed");
+            float undoneH = 0.0f;
+            ok &= Check(fnGetHeight(compPtr, 10u, 10u, &undoneH) && std::abs(undoneH - preRaiseH) < 1e-4f,
+                        "Undo RaiseLower must restore exact pre-stroke height");
+            ok &= Check(history.Redo(scene), "Redo RaiseLower stroke must succeed");
+            float redoneH = 0.0f;
+            ok &= Check(fnGetHeight(compPtr, 10u, 10u, &redoneH) && std::abs(redoneH - postRaiseH) < 1e-4f,
+                        "Redo RaiseLower must re-apply exact post-stroke height");
+
+            // Mode 1: Smooth & Mode 2: Flatten
+            fnSetMode(1);
+            fnSetParams(6.0f, 2.0f, 0.5f, 0.0f, 1, 0.08f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 20.0f, 20.0f, 0.25f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "Smooth brush stroke must succeed");
+            fnSetMode(2);
+            fnSetParams(4.0f, 8.0f, 0.5f, 4.0f, 1, 0.08f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 40.0f, 20.0f, 0.5f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "Flatten brush stroke must succeed");
+
+            // Mode 4: PaintLayer exact sum-to-255
+            fnSetMode(4);
+            fnSetParams(6.0f, 8.0f, 0.5f, 0.0f, 1, 0.08f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 20.0f, 20.0f, 0.5f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "PaintLayer brush stroke must succeed");
+            std::uint8_t paintedWeights[8]{};
+            ok &= Check(fnGetSplat(compPtr, 0u, 5u, 5u, paintedWeights) &&
+                            (static_cast<int>(paintedWeights[0]) + paintedWeights[1]) == 255 &&
+                            paintedWeights[1] > 0u,
+                        "PaintLayer must preserve exact sum-to-255 and paint layer 1");
+
+            // Mode 5: PaintHoles + Jolt miss + Undo
+            fnSetMode(5);
+            fnSetParams(2.0f, 1.0f, 0.5f, 0.0f, 0, 0.08f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 25.0f, 25.0f, 0.1f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "PaintHoles brush stroke must succeed");
+            bool isHoleQuad = false;
+            ok &= Check(fnGetHole(compPtr, 12u, 12u, &isHoleQuad) && isHoleQuad,
+                        "PaintHoles must mark quad (12,12) as hole");
+            ok &= Check(!physicsScene.CastRay({25.0f, 30.0f, 25.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, physHit),
+                        "Jolt raycast must miss painted hole quad");
+            ok &= Check(history.Undo(scene), "Undo PaintHoles must succeed");
+            ok &= Check(fnGetHole(compPtr, 12u, 12u, &isHoleQuad) && !isHoleQuad,
+                        "Undo PaintHoles must restore solid quad");
+
+            // Mode 6: Noise
+            fnSetMode(6);
+            fnSetParams(6.0f, 2.5f, 0.5f, 0.0f, 0, 0.12f, 0.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 40.0f, 40.0f, 0.25f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "Noise brush stroke must perturb vertices cleanly");
+
+            // Mode 7: Rotatable CustomAlphaStamp decoded via AssetIOServiceId = 11
+            std::vector<std::uint16_t> stampPixels(16u * 16u, 0u);
+            for (std::uint32_t sy = 0u; sy < 16u; ++sy) {
+                for (std::uint32_t sx = 0u; sx < 16u; ++sx) {
+                    if (sx >= 3u && sx <= 12u && sy >= 6u && sy <= 9u) {
+                        stampPixels[sy * 16u + sx] = 65535u;
+                    }
+                }
+            }
+            struct EncodedCapture {
+                const Kite::SDK::AssetIOService* IO = nullptr;
+                std::uint64_t Owner = 0u;
+                bool Wrote = false;
+            } stampCap{assetIO, consumerOwner, false};
+            ok &= Check(assetIO && assetIO->EncodePng16 &&
+                            assetIO->EncodePng16(
+                                assetIO->User, consumerOwner, 16u, 16u, 1u, stampPixels.data(),
+                                [](void* u, const void* bytes, std::uint64_t sz) -> bool {
+                                    auto* c = static_cast<EncodedCapture*>(u);
+                                    c->Wrote = (c->IO->WriteProjectBinary(
+                                                    c->IO->User, c->Owner, "terrain/stamp16.png", bytes, sz) ==
+                                                Kite::SDK::AssetIOStatus::Ok);
+                                    return c->Wrote;
+                                },
+                                &stampCap) == Kite::SDK::AssetIOStatus::Ok &&
+                            stampCap.Wrote,
+                        "EncodePng16 + WriteProjectBinary must create test 16-bit alpha stamp");
+            ok &= Check(fnLoadStamp("terrain/stamp16.png"),
+                        "CustomAlphaStamp must decode 16-bit PNG via AssetIOServiceId=11");
+            fnSetMode(7);
+            fnSetParams(6.0f, 3.0f, 0.2f, 0.0f, 0, 0.08f, 45.0f);
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 48.0f, 48.0f, 0.25f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "Rotatable CustomAlphaStamp stroke must succeed");
+
+            // Height/Slope Auto-Splat + Undo
+            ok &= Check(fnSetRules(compPtr, 0u, 0.0f, 35.0f, -10.0f, 100.0f) &&
+                            fnSetRules(compPtr, 1u, 15.0f, 90.0f, 4.0f, 100.0f),
+                        "Set layer height/slope rules for Auto-Splat");
+            const std::uint32_t autoBytes = fnAutoSplat(sceneId, terrainUuid);
+            ok &= Check(autoBytes > 0u, "Auto-Splat must modify terrain splat weights");
+            std::uint8_t autoW[8]{};
+            ok &= Check(fnGetSplat(compPtr, 0u, 2u, 2u, autoW) &&
+                            (static_cast<int>(autoW[0]) + autoW[1]) == 255,
+                        "Auto-Splat weights must sum to exact 255");
+            ok &= Check(history.Undo(scene) && history.Redo(scene),
+                        "Auto-Splat Undo/Redo command must roundtrip cleanly");
+        }
+
         scene.OnRuntimeStop(&physicsScene);
         session.SetSceneTransactionHistory(sceneId, nullptr);
 
@@ -741,6 +899,239 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
     return ok;
 }
 
+bool Test_SplineToTerrainCarving(Kite::PluginServiceSession& session,
+                                 Kite::PluginRuntime::RegistrationRegistry& registry,
+                                 const std::filesystem::path& tempDir) {
+    bool ok = true;
+
+    const bool initPhysHere = !Kite::PhysicsEngine::IsInitialized();
+    if (initPhysHere) Kite::PhysicsEngine::Init();
+    struct PhysInitGuard {
+        bool Owned = false;
+        ~PhysInitGuard() { if (Owned && Kite::PhysicsEngine::IsInitialized()) Kite::PhysicsEngine::Shutdown(); }
+    } physGuard{initPhysHere};
+
+    Kite::SDK::EditorServices editorServices{};
+    editorServices.StructSize = sizeof(editorServices);
+    editorServices.Version = Kite::SDK::Version;
+    editorServices.User = &editorServices;
+    editorServices.Context = [](void* u) -> const void* { return u; };
+    editorServices.RegisterInspector = [](void*, std::uint64_t, const char* typeId,
+                                          Kite::SDK::InspectorDraw draw, void*) -> bool {
+        return typeId && draw;
+    };
+    editorServices.Text = [](void*, const char*) {};
+    editorServices.DragFloat = [](void*, const char*, float*, float) -> bool { return false; };
+    editorServices.Button = [](void*, const char*) -> bool { return false; };
+    KiteEditorHost_BindV1(&editorServices);
+    session.SetEditorServices(KiteEditorHost_GetV1(), nullptr);
+
+    Kite::PluginRuntime::NativePlugin consumerPlugin;
+    ok &= Check(LoadMockConsumer(session, registry, consumerPlugin), "Load MockTerrainConsumer for carve test");
+
+    LoadedTestDll terrainRuntimeDll;
+    LoadedTestDll terrainEditorDll;
+    LoadedTestDll splineRuntimeDll;
+    ok &= Check(terrainRuntimeDll.Load<0>(
+                    KITE_TEST_TERRAIN_RUNTIME_DLL_PATH,
+                    "kite.terrain",
+                    "TerrainRuntime",
+                    KiteRuntimeHost_SdkFingerprint(),
+                    session,
+                    registry),
+                "Load KiteTestTerrainRuntimeDll for carve test");
+    ok &= Check(terrainEditorDll.Load<1>(
+                    KITE_TEST_TERRAIN_EDITOR_DLL_PATH,
+                    "kite.terrain",
+                    "TerrainEditor",
+                    KiteEditorHost_SdkFingerprint(),
+                    session,
+                    registry),
+                "Load KiteTestTerrainEditorDll for carve test");
+    ok &= Check(splineRuntimeDll.Load<2>(
+                    KITE_TEST_SPLINE_RUNTIME_DLL_PATH,
+                    "kite.spline",
+                    "SplineRuntime",
+                    KiteRuntimeHost_SdkFingerprint(),
+                    session,
+                    registry),
+                "Load KiteTestSplineRuntimeDll for carve test");
+    if (!ok) return false;
+
+    using FnGetHeight = bool (*)(const void*, std::uint32_t, std::uint32_t, float*) noexcept;
+    using FnGetSplat = bool (*)(const void*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint8_t*) noexcept;
+    using FnCarveSpline = std::uint32_t (*)(std::uint64_t, std::uint64_t, std::uint64_t, float, std::int32_t, float) noexcept;
+
+    auto fnGetHeight = terrainRuntimeDll.ResolveSymbol<FnGetHeight>("kite_terrain_get_height");
+    auto fnGetSplat = terrainRuntimeDll.ResolveSymbol<FnGetSplat>("kite_terrain_get_splat_pixel");
+    auto fnCarveSpline = terrainEditorDll.ResolveSymbol<FnCarveSpline>("kite_terrain_editor_carve_spline");
+    ok &= Check(fnGetHeight && fnGetSplat && fnCarveSpline, "Resolve carve C-ABI symbols");
+
+    const std::filesystem::path prevAssetDir = Kite::FileSystem::GetAssetDirectory();
+    Kite::FileSystem::SetAssetDirectory(tempDir);
+
+    const auto* assetIO = MockConsumerPlugin::s_AssetIO;
+    const std::uint64_t consumerOwner = MockConsumerPlugin::s_Owner;
+
+    // Author flat 65x65 KTDC ground at h = 2.0 (world Y = Elevation(1.5) + 2.0 = 3.5) with Grass(0) & Road(1)
+    KiteTerrain::NativeTerrain flatTerrain{};
+    flatTerrain.Width = 65u;
+    flatTerrain.Depth = 65u;
+    flatTerrain.ChunkSize = 33u;
+    flatTerrain.SplatResolutionPerChunk = 16u;
+    flatTerrain.Spacing = 2.0f;
+    flatTerrain.Elevation = 1.5f;
+    flatTerrain.MinHeight = -20.0f;
+    flatTerrain.MaxHeight = 80.0f;
+    flatTerrain.MaterialPath = "materials/TerrainCarve.kitemat";
+    flatTerrain.Layers = {
+        KiteTerrain::TerrainLayerInfo{"Grass", {}, {}, {}, "Grass", 0.25f, 1.0f, 0.0f, {0.2f, 0.7f, 0.2f}},
+        KiteTerrain::TerrainLayerInfo{"Road",  {}, {}, {}, "Road",  0.25f, 0.9f, 0.0f, {0.4f, 0.35f, 0.3f}}
+    };
+    flatTerrain.EnsureRuntimeStorage(true);
+    std::fill(flatTerrain.Heights.begin(), flatTerrain.Heights.end(), 2.0f);
+    ok &= Check(KiteTerrain::TerrainContainer::SaveToVfsProject(
+                    "terrain/carve_ground.kiteterrain", flatTerrain, assetIO, consumerOwner),
+                "Save flat terrain for Spline-to-Terrain carve test");
+    flatTerrain.DataPath = "terrain/carve_ground.kiteterrain";
+
+    {
+        Kite::PhysicsScene physicsScene{};
+        Kite::Scene scene;
+        Kite::SceneTransactionHistory history;
+        const std::uint64_t sceneId = scene.GetInstanceId();
+        session.SetSceneTransactionHistory(sceneId, &history);
+
+        Kite::Entity navVolEnt = scene.CreateEntity("CarveNavVol");
+        navVolEnt.AddComponent<Kite::TransformComponent>(glm::vec3{64.0f, 10.0f, 64.0f});
+        auto& navVol = navVolEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        navVol.HalfExtents = glm::vec3{80.0f, 50.0f, 80.0f};
+        navVol.EnableDynamicObstacles = true;
+
+        Kite::Entity terrainEnt = scene.CreateEntity("CarveTerrain");
+        terrainEnt.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+        const std::uint64_t terrainUuid = static_cast<std::uint64_t>(terrainEnt.GetUUID());
+        ok &= Check(scene.DeserializeExtension(
+                        terrainEnt, MakePluginSectionName("kite.terrain/Terrain"),
+                        MakePluginSectionLines(2u, true, false, flatTerrain.Write())),
+                    "Deserialize terrain for carve test");
+
+        // Banked Linear spline running along +X at z=32, y=8.0, Width=6.0, RollDeg=15.0 (GenerateCollider=0 so raycasts measure terrain collider directly)
+        Kite::Entity splineEnt = scene.CreateEntity("CarveRoadSpline");
+        splineEnt.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+        const std::uint64_t splineUuid = static_cast<std::uint64_t>(splineEnt.GetUUID());
+        const std::string splinePayload =
+            "spline-native-v2 6.0 1.0 0 0 1 0 0.05 4.0 - 0 1 - 0.0 0 2 0 "
+            "10.0 8.0 32.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 15.0 0 0 "
+            "54.0 8.0 32.0 -2.0 0.0 0.0 2.0 0.0 0.0 6.0 15.0 0 0";
+        ok &= Check(scene.DeserializeExtension(
+                        splineEnt, MakePluginSectionName("kite.spline/Spline"),
+                        MakePluginSectionLines(2u, true, false, splinePayload)),
+                    "Deserialize banked road spline for carve test");
+
+        const std::uint64_t terrainOwner = terrainRuntimeDll.Plugin.GetHostApi()->owner_id;
+        void* compPtr = KiteRuntimeHost_GetV1()->GetComponent(
+            KiteRuntimeHost_GetV1()->User, terrainOwner, {sceneId, terrainUuid}, "kite.terrain/Terrain");
+        ok &= Check(compPtr != nullptr, "Resolve NativeTerrain component pointer for carve test");
+
+        scene.PropagateEntityState();
+        scene.UpdateWorldTransforms();
+        std::string bakeErr;
+        ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(scene, static_cast<entt::entity>(navVolEnt), &bakeErr),
+                    "Bake NavMeshVolume before Spline-to-Terrain carve");
+        navVol.HasDirtyBounds = false;
+
+        int modEventCount = 0;
+        std::uint64_t subId = 0u;
+        MockConsumerPlugin::s_Bus->SubscribePluginEvent(
+            MockConsumerPlugin::s_Bus->User, consumerOwner,
+            Kite::SDK::Contracts::kTerrainModifiedEventTopic,
+            [](void* u, std::uint64_t, const char*, const void* bytes, std::uint32_t sz) {
+                if (bytes && sz == sizeof(Kite::SDK::Contracts::TerrainModifiedEventV1)) {
+                    ++(*static_cast<int*>(u));
+                }
+            },
+            &modEventCount, &subId);
+
+        scene.OnRuntimeStart(&physicsScene);
+
+        float preCenter = 0.0f, preLeft = 0.0f, preRight = 0.0f;
+        ok &= Check(fnGetHeight(compPtr, 16u, 16u, &preCenter) &&
+                        fnGetHeight(compPtr, 16u, 15u, &preLeft) &&
+                        fnGetHeight(compPtr, 16u, 17u, &preRight),
+                    "Read pre-carve heights at centerline & banking neighbors");
+        std::uint8_t preSplat[8]{};
+        ok &= Check(fnGetSplat(compPtr, 0u, 8u, 7u, preSplat), "Read pre-carve splat weights");
+
+        const std::uint32_t carveBytes = fnCarveSpline(sceneId, terrainUuid, splineUuid, 4.0f, 1, 0.0f);
+        ok &= Check(carveBytes > 0u, "CarveSplineIntoTerrain must return positive Undo snapshot size");
+
+        float carvedCenter = 0.0f, carvedLeft = 0.0f, carvedRight = 0.0f;
+        ok &= Check(fnGetHeight(compPtr, 16u, 16u, &carvedCenter) &&
+                        fnGetHeight(compPtr, 16u, 15u, &carvedLeft) &&
+                        fnGetHeight(compPtr, 16u, 17u, &carvedRight),
+                    "Read carved heights");
+        ok &= Check(std::abs(carvedCenter - 6.5f) < 0.25f,
+                    "Carved spline centerline local height must match world Y=8.0 - Elevation=1.5");
+        ok &= Check(std::abs(carvedLeft - carvedRight) > 0.4f,
+                    "15-degree spline RollDeg banking must tilt carved terrain sides laterally");
+
+        std::uint8_t carvedSplat[8]{};
+        ok &= Check(fnGetSplat(compPtr, 0u, 8u, 7u, carvedSplat) &&
+                        (static_cast<int>(carvedSplat[0]) + carvedSplat[1]) == 255 &&
+                        carvedSplat[1] >= 200u,
+                    "CarveSplineIntoTerrain must paint and normalize Road splat layer along centerline");
+
+        Kite::RayCastHit physHit{};
+        ok &= Check(physicsScene.CastRay({32.0f, 30.0f, 32.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, physHit) &&
+                        std::abs(physHit.Position.y - 8.0f) < 0.25f,
+                    "Jolt raycast must hit carved terrain road height at 8.0m");
+
+        ok &= Check(modEventCount > 0,
+                    "CarveSplineIntoTerrain must publish world.terrain.modified");
+        ok &= Check(navVol.HasDirtyBounds,
+                    "CarveSplineIntoTerrain must trigger M31 InvalidateWalkableBounds");
+
+        // Single atomic Undo/Redo restores/reapplies BOTH heights and splat weights
+        ok &= Check(history.Undo(scene), "Atomic Undo after CarveSpline must succeed");
+        float undoCenter = 0.0f;
+        std::uint8_t undoSplat[8]{};
+        ok &= Check(fnGetHeight(compPtr, 16u, 16u, &undoCenter) && std::abs(undoCenter - preCenter) < 1e-4f &&
+                        fnGetSplat(compPtr, 0u, 8u, 7u, undoSplat) &&
+                        std::memcmp(undoSplat, preSplat, 8u) == 0,
+                    "Atomic CarveSpline Undo must restore both heights and splat weights");
+        ok &= Check(physicsScene.CastRay({32.0f, 30.0f, 32.0f}, {0.0f, -1.0f, 0.0f}, 60.0f, physHit) &&
+                        std::abs(physHit.Position.y - (1.5f + preCenter)) < 0.25f,
+                    "Atomic CarveSpline Undo must sync Jolt collider back to pre-carve height");
+
+        ok &= Check(history.Redo(scene), "Atomic Redo after CarveSpline must succeed");
+        float redoCenter = 0.0f;
+        std::uint8_t redoSplat[8]{};
+        ok &= Check(fnGetHeight(compPtr, 16u, 16u, &redoCenter) && std::abs(redoCenter - carvedCenter) < 1e-4f &&
+                        fnGetSplat(compPtr, 0u, 8u, 7u, redoSplat) &&
+                        std::memcmp(redoSplat, carvedSplat, 8u) == 0,
+                    "Atomic CarveSpline Redo must re-apply both heights and splat weights");
+
+        scene.OnRuntimeStop(&physicsScene);
+        session.SetSceneTransactionHistory(sceneId, nullptr);
+
+        terrainEditorDll.Plugin.Stop();
+        splineRuntimeDll.Plugin.Stop();
+        terrainRuntimeDll.Plugin.Stop();
+        history.Clear();
+        scene.Clear();
+    }
+
+    Kite::FileSystem::SetAssetDirectory(prevAssetDir);
+    terrainEditorDll.Unload();
+    splineRuntimeDll.Unload();
+    terrainRuntimeDll.Unload();
+    consumerPlugin.Stop();
+    session.SetEditorServices(nullptr, nullptr);
+    KiteEditorHost_UnbindV1(&editorServices);
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -769,6 +1160,7 @@ int main() {
     bool ok = true;
     ok &= Test_IndependentManifestAndSerialization(tempDir);
     ok &= Test_FullTerrainDllLifecycle(session, registry, tempDir);
+    ok &= Test_SplineToTerrainCarving(session, registry, tempDir);
 
     std::filesystem::remove_all(tempDir, ec);
     session.Stop();
