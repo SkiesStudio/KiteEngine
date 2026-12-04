@@ -1,3 +1,4 @@
+#include <Kite/AnimationComponents.hpp>
 #include <Kite/AssetLinter.hpp>
 #include <Kite/Compression.hpp>
 #include <Kite/NavigationCooker.hpp>
@@ -18,6 +19,8 @@
 #include <Kite/NavigationComponents.hpp>
 #include <Kite/NavigationGeometryAdapter.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/Scene.hpp>
@@ -1087,6 +1090,125 @@ namespace {
         return ok;
     }
 
+    bool TestClosedLoopPhysicsSteeringAndPawnArbitration() {
+        std::cout << "[Test] ClosedLoopPhysicsSteeringAndPawnArbitration...\n";
+        bool ok = true;
+
+        const bool initializedHere = !Kite::PhysicsEngine::IsInitialized();
+        if (initializedHere) {
+            Kite::PhysicsEngine::Init();
+        }
+        struct PhysicsGuard {
+            bool ShouldShutdown = false;
+            ~PhysicsGuard() {
+                if (ShouldShutdown && Kite::PhysicsEngine::IsInitialized()) {
+                    Kite::PhysicsEngine::Shutdown();
+                }
+            }
+        } physGuard{ initializedHere };
+
+        Kite::PhysicsSettings pSettings;
+        pSettings.DeterministicSimulation = true;
+        Kite::PhysicsScene physicsScene(pSettings);
+
+        Kite::Scene scene;
+        Kite::Entity volEnt = scene.CreateEntity("NavVol");
+        volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+        auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = glm::vec3{ 16.0f, 6.0f, 16.0f };
+        vol.EnableDynamicObstacles = true;
+
+        Kite::Entity floorEnt = scene.CreateEntity("PhysicsFloor");
+        floorEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, -0.5f, 0.0f });
+        floorEnt.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& floorCol = floorEnt.AddComponent<Kite::CollisionShape3D>();
+        floorCol.ShapeType = Kite::CollisionShapeType::Box;
+        floorCol.HalfExtent = glm::vec3{ 15.0f, 0.5f, 15.0f };
+
+        scene.PropagateEntityState();
+        scene.UpdateWorldTransforms();
+
+        std::string bakeErr;
+        ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(scene, static_cast<entt::entity>(volEnt), &bakeErr),
+                    "BakeVolumeSync for closed-loop physics test must succeed");
+
+        Kite::Entity ccAgent = scene.CreateEntity("CrowdCharacter");
+        ccAgent.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 0.25f, 0.0f });
+        ccAgent.AddComponent<Kite::CharacterControllerComponent>();
+        auto& ccPawn = ccAgent.AddComponent<Kite::PawnControlInputComponent>();
+        auto& ccNav = ccAgent.AddComponent<Kite::NavAgentComponent>();
+        ccNav.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::CharacterControllerInput);
+        ccNav.Speed = 4.0f;
+        ccNav.Acceleration = 20.0f;
+        ccNav.YieldToPawnInput = true;
+        ccNav.RepathDeviationThreshold = 0.75f;
+
+        Kite::Entity rmAgent = scene.CreateEntity("RootMotionCharacter");
+        rmAgent.AddComponent<Kite::TransformComponent>(glm::vec3{ -2.0f, 0.25f, -3.0f });
+        auto& rmCtrl = rmAgent.AddComponent<Kite::CharacterControllerComponent>();
+        rmCtrl.MoveDirection = glm::vec3{ 0.0f };
+        auto& rmNav = rmAgent.AddComponent<Kite::NavAgentComponent>();
+        rmNav.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::RootMotion);
+        rmNav.Speed = 4.0f;
+
+        scene.OnRuntimeStart(&physicsScene);
+        ok &= Check(ccAgent.GetComponent<Kite::CharacterControllerComponent>().RuntimeController != nullptr,
+                    "CharacterControllerComponent must create Jolt RuntimeController on start");
+
+        ccAgent.GetComponent<Kite::NavAgentComponent>().HasDestination = true;
+        ccAgent.GetComponent<Kite::NavAgentComponent>().Destination = glm::vec3{ 6.0f, 0.0f, 0.0f };
+        rmAgent.GetComponent<Kite::NavAgentComponent>().HasDestination = true;
+        rmAgent.GetComponent<Kite::NavAgentComponent>().Destination = glm::vec3{ 6.0f, 0.0f, -3.0f };
+
+        bool observedBypassAndSpeed = false;
+        const Kite::Timestep dt(1.0f / 60.0f);
+        for (int i = 0; i < 45; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+            const auto& c = ccAgent.GetComponent<Kite::CharacterControllerComponent>();
+            if (c.DesiredSpeedOverride >= 0.0f && c.BypassLocomotionRamp) {
+                observedBypassAndSpeed = true;
+            }
+            // RootMotion entity must NOT have crowd overwrite its MoveDirection
+            const auto& r = rmAgent.GetComponent<Kite::CharacterControllerComponent>();
+            ok &= Check(glm::length(r.MoveDirection) < 1e-4f && r.DesiredSpeedOverride < 0.0f,
+                        "RootMotion drive mode must not overwrite CharacterControllerComponent MoveDirection");
+        }
+
+        const glm::vec3 posAfterAuto = ccAgent.GetComponent<Kite::TransformComponent>().Translation;
+        ok &= Check(observedBypassAndSpeed, "Crowd steering must set DesiredSpeedOverride and BypassLocomotionRamp");
+        ok &= Check(posAfterAuto.x > 1.2f, "Closed-loop physics CharacterController must advance in +X under Crowd steering");
+
+        // Active PawnControlInput must override crowd via YieldToPawnInput and reset overrides
+        ccPawn.MoveAxis = glm::vec2{ -1.0f, 0.0f };
+        for (int i = 0; i < 15; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        const auto& pawnOwnedCtrl = ccAgent.GetComponent<Kite::CharacterControllerComponent>();
+        ok &= Check(pawnOwnedCtrl.DesiredSpeedOverride < 0.0f && !pawnOwnedCtrl.BypassLocomotionRamp,
+                    "Active PawnControlInputComponent must claim steering and reset DesiredSpeedOverride/BypassLocomotionRamp");
+        ok &= Check(ccAgent.GetComponent<Kite::TransformComponent>().Translation.x < posAfterAuto.x,
+                    "Active pawn reverse input (-X) must push CharacterController backward");
+
+        // Release pawn input -> SyncAgentsFromPhysics keeps dtCrowd synced with physics controller and resumes path
+        ccPawn.MoveAxis = glm::vec2{ 0.0f };
+        scene.ExecuteFixedTick(dt, &physicsScene);
+
+        const glm::vec3 physAfterPawn = ccAgent.GetComponent<Kite::TransformComponent>().Translation;
+        const auto& syncedState = ccAgent.GetComponent<Kite::NavAgentComponent>().LastState;
+        ok &= Check(syncedState.Active && glm::distance(glm::vec2{ syncedState.Position.x, syncedState.Position.z },
+                                                        glm::vec2{ physAfterPawn.x, physAfterPawn.z }) < 0.5f,
+                    "SyncAgentsFromPhysics must keep dtCrowdAgent synced with authoritative physics controller");
+
+        for (int i = 0; i < 30; ++i) {
+            scene.ExecuteFixedTick(dt, &physicsScene);
+        }
+        ok &= Check(ccAgent.GetComponent<Kite::TransformComponent>().Translation.x > physAfterPawn.x + 0.5f,
+                    "Crowd must cleanly resume driving CharacterController in +X after pawn input releases");
+
+        scene.OnRuntimeStop(&physicsScene);
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -1102,7 +1224,9 @@ int main() {
     ok &= TestDualWalkableAdaptersLiveVsCookerParity();
     ok &= TestAssetLinterNavRulesN001ToN004();
     ok &= TestWave1EndToEndCookAndStrictVfsRuntime();
+    ok &= TestClosedLoopPhysicsSteeringAndPawnArbitration();
 
+    Kite::JobSystem::Shutdown();
     Kite::MemoryTelemetryRegistry::Get().Shutdown();
 
     if (!ok) {

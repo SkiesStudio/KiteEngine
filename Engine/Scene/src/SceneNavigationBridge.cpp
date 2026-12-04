@@ -1,5 +1,6 @@
 #include <Kite/SceneNavigationBridge.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/AnimationComponents.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/BuiltinMesh.hpp>
@@ -12,6 +13,7 @@
 #include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/Profiler.hpp>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -794,10 +796,270 @@ namespace Kite {
         }
     }
 
-    // Fixed-tick simulation methods completed in M31-C1.2a / M31-C1.2b.
-    void SceneNavigationBridge::SyncDynamicObstacles(Scene&, float) {}
-    void SceneNavigationBridge::UpdateCrowdAndAgents(Scene&, float) {}
-    void SceneNavigationBridge::SyncAgentsFromPhysics(Scene&) {}
+    void SceneNavigationBridge::SyncDynamicObstacles(Scene& scene, float dt) {
+        KITE_PROFILE_SCOPE_CAT("Navigation::SyncDynamicObstacles", "Navigation");
+        Navigation::NavigationWorld* world = scene.GetNavigationWorld();
+        if (!world || world->GetMountedVolumeCount() == 0u) {
+            return;
+        }
+
+        auto& reg = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+
+        uint32_t maxTileRebuilds = 4u;
+        for (auto volEnt : reg.view<NavMeshVolumeComponent>()) {
+            const auto& v = reg.get<NavMeshVolumeComponent>(volEnt);
+            if (v.RuntimeMounted) {
+                maxTileRebuilds = std::max(maxTileRebuilds, std::clamp(v.MaxTileRebuildsPerTick, 1u, 64u));
+            }
+        }
+
+        std::vector<std::pair<uint64_t, entt::entity>> orderedObstacles;
+        auto obsView = reg.view<NavObstacleComponent, IDComponent>();
+        orderedObstacles.reserve(obsView.size_hint());
+        for (auto ent : obsView) {
+            orderedObstacles.emplace_back(static_cast<uint64_t>(obsView.get<IDComponent>(ent).ID), ent);
+        }
+        std::sort(orderedObstacles.begin(), orderedObstacles.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        for (const auto& [obsUuid, ent] : orderedObstacles) {
+            auto& obs = reg.get<NavObstacleComponent>(ent);
+            const bool shouldCarve = obs.CarveEnabled && IsEntityActive(reg, ent, isRuntime);
+            if (!shouldCarve) {
+                if (obs.RegisteredInWorld) {
+                    world->RemoveObstacle(obsUuid);
+                    obs.RegisteredInWorld = false;
+                }
+                continue;
+            }
+
+            const glm::mat4 worldXf = scene.GetWorldTransform(ent);
+            const glm::vec3 pos{ worldXf[3][0], worldXf[3][1], worldXf[3][2] };
+            const glm::vec3 scale = ExtractScaleFromWorldMatrix(worldXf);
+            const float yaw = ExtractYawFromWorldMatrix(worldXf);
+
+            const bool needsUpdate = !obs.RegisteredInWorld ||
+                glm::distance(pos, obs.LastSyncedPos) >= obs.MoveThreshold ||
+                std::abs(yaw - obs.LastSyncedYaw) >= 0.05f;
+
+            if (needsUpdate) {
+                Navigation::NavObstacleDesc desc;
+                desc.Shape = (obs.Shape == static_cast<uint32_t>(Navigation::NavObstacleShape::OrientedBox))
+                    ? Navigation::NavObstacleShape::OrientedBox
+                    : Navigation::NavObstacleShape::Cylinder;
+                desc.Position = pos;
+                desc.HalfExtents = glm::max(obs.HalfExtents * scale, glm::vec3{ 0.05f });
+                desc.YawRadians = yaw;
+                desc.Radius = std::max(0.05f, obs.Radius * std::max(scale.x, scale.z));
+                desc.Height = std::max(0.1f, obs.Height * scale.y);
+
+                world->AddOrUpdateObstacle(obsUuid, desc);
+                obs.LastSyncedPos = pos;
+                obs.LastSyncedYaw = yaw;
+                obs.RegisteredInWorld = true;
+            }
+        }
+
+        (void)world->TickTileUpdates(dt, maxTileRebuilds);
+    }
+
+    void SceneNavigationBridge::UpdateCrowdAndAgents(Scene& scene, float dt) {
+        KITE_PROFILE_SCOPE_CAT("Navigation::UpdateCrowdAndAgents", "Navigation");
+        Navigation::NavigationWorld* world = scene.GetNavigationWorld();
+        if (!world || world->GetMountedVolumeCount() == 0u || dt <= 1e-6f) {
+            return;
+        }
+
+        auto& reg = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+
+        std::vector<std::pair<uint64_t, entt::entity>> orderedAgents;
+        auto agView = reg.view<NavAgentComponent, TransformComponent, IDComponent>();
+        orderedAgents.reserve(agView.size_hint());
+        for (auto ent : agView) {
+            orderedAgents.emplace_back(static_cast<uint64_t>(agView.get<IDComponent>(ent).ID), ent);
+        }
+        std::sort(orderedAgents.begin(), orderedAgents.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+
+        auto buildCrowdParams = [](const NavAgentComponent& ag) {
+            Navigation::NavCrowdAgentParams p;
+            p.Radius = std::max(0.05f, ag.Radius);
+            p.Height = std::max(0.1f, ag.Height);
+            p.MaxSpeed = std::max(0.0f, ag.Speed);
+            p.MaxAcceleration = std::max(0.1f, ag.Acceleration);
+            p.ObstacleAvoidance = (ag.ObstacleAvoidanceQuality > 0u);
+            p.ObstacleAvoidanceType = static_cast<uint8_t>(std::min<uint32_t>(ag.ObstacleAvoidanceQuality, 3u));
+            p.Separation = (ag.SeparationWeight > 0.0f);
+            p.SeparationWeight = ag.SeparationWeight;
+            p.CollisionQueryRange = p.Radius * 12.0f;
+            p.PathOptimizationRange = p.Radius * 30.0f;
+            return p;
+        };
+
+        for (const auto& [_, ent] : orderedAgents) {
+            auto& ag = reg.get<NavAgentComponent>(ent);
+            if (!IsEntityActive(reg, ent, isRuntime)) {
+                if (ag.CrowdHandle != Navigation::kInvalidCrowdAgentHandle) {
+                    world->RemoveAgent(ag.CrowdHandle);
+                    ag.CrowdHandle = Navigation::kInvalidCrowdAgentHandle;
+                }
+                continue;
+            }
+            if (scene.IsSimulationDormant(ent) || ag.DormantDetached) {
+                continue;
+            }
+
+            const glm::mat4 worldXf = scene.GetWorldTransform(ent);
+            const glm::vec3 worldPos{ worldXf[3][0], worldXf[3][1], worldXf[3][2] };
+            const Navigation::NavCrowdAgentParams cp = buildCrowdParams(ag);
+
+            if (ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
+                ag.CrowdHandle = world->AddAgent(ag.AgentTypeId, worldPos, cp);
+                if (ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
+                    continue;
+                }
+                if (ag.HasDestination) {
+                    (void)world->RequestMoveTarget(ag.CrowdHandle, ag.Destination);
+                }
+            } else {
+                (void)world->UpdateAgentParams(ag.CrowdHandle, cp);
+                Navigation::NavCrowdAgentState curSt;
+                if (world->GetAgentState(ag.CrowdHandle, curSt)) {
+                    if (ag.HasDestination) {
+                        if (!curSt.HasTarget || glm::distance(curSt.TargetPosition, ag.Destination) > 1e-2f) {
+                            (void)world->RequestMoveTarget(ag.CrowdHandle, ag.Destination);
+                        }
+                    } else if (curSt.HasTarget) {
+                        (void)world->ResetMoveTarget(ag.CrowdHandle);
+                    }
+                }
+            }
+        }
+
+        world->TickCrowd(dt);
+
+        for (const auto& [_, ent] : orderedAgents) {
+            auto& ag = reg.get<NavAgentComponent>(ent);
+            if (!IsEntityActive(reg, ent, isRuntime) || scene.IsSimulationDormant(ent) || ag.DormantDetached) {
+                continue;
+            }
+            if (ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
+                continue;
+            }
+
+            Navigation::NavCrowdAgentState st;
+            if (!world->GetAgentState(ag.CrowdHandle, st) || !st.Active) {
+                continue;
+            }
+            ag.LastState = st;
+
+            const glm::vec3 horizDiff{
+                ag.Destination.x - st.Position.x,
+                0.0f,
+                ag.Destination.z - st.Position.z
+            };
+            const bool arrived = ag.HasDestination &&
+                (glm::length(horizDiff) <= std::max(0.01f, ag.StoppingDistance));
+            if (arrived && ag.AutoBrake) {
+                ag.HasDestination = false;
+                (void)world->ResetMoveTarget(ag.CrowdHandle);
+            }
+
+            const NavAgentDriveMode driveMode = (ag.DriveMode <= 2u)
+                ? static_cast<NavAgentDriveMode>(ag.DriveMode)
+                : NavAgentDriveMode::CharacterControllerInput;
+
+            if (driveMode == NavAgentDriveMode::TransformOnly) {
+                auto& tc = reg.get<TransformComponent>(ent);
+                glm::vec3 localPos = st.Position;
+                if (const auto* hc = reg.try_get<HierarchyComponent>(ent);
+                    hc && hc->Parent != entt::null && reg.valid(hc->Parent)) {
+                    const glm::mat4 invParent = glm::inverse(scene.GetWorldTransform(hc->Parent));
+                    const glm::vec4 lp4 = invParent * glm::vec4(st.Position, 1.0f);
+                    localPos = glm::vec3{ lp4.x, lp4.y, lp4.z };
+                }
+                glm::quat rot = tc.Rotation;
+                const glm::vec3 velHoriz{ st.Velocity.x, 0.0f, st.Velocity.z };
+                if (glm::length(velHoriz) > 1e-3f) {
+                    const glm::quat targetRot = glm::angleAxis(std::atan2(velHoriz.x, velHoriz.z), glm::vec3{ 0.0f, 1.0f, 0.0f });
+                    rot = glm::slerp(rot, targetRot, std::min(1.0f, dt * 10.0f));
+                }
+                scene.SetLocalTransform(ent, localPos, rot, tc.Scale);
+            } else if (driveMode == NavAgentDriveMode::CharacterControllerInput) {
+                if (auto* ccc = reg.try_get<CharacterControllerComponent>(ent)) {
+                    const auto* pi = reg.try_get<PawnControlInputComponent>(ent);
+                    const bool pawnActive = pi && ((glm::length(pi->MoveAxis) > 1e-3f) || pi->JumpRequested);
+                    if (!ag.YieldToPawnInput || !pawnActive) {
+                        if (!ag.HasDestination || arrived) {
+                            if (ag.HasDestination || !pi) {
+                                ccc->MoveDirection = glm::vec3{ 0.0f };
+                                ccc->DesiredSpeedOverride = 0.0f;
+                                ccc->BypassLocomotionRamp = true;
+                            }
+                        } else {
+                            glm::vec3 wishVel{ st.DesiredVelocity.x, 0.0f, st.DesiredVelocity.z };
+                            if (glm::length(wishVel) < 1e-4f) {
+                                wishVel = glm::vec3{ st.Velocity.x, 0.0f, st.Velocity.z };
+                            }
+                            const float speed = glm::length(wishVel);
+                            if (speed > 1e-4f) {
+                                ccc->MoveDirection = wishVel / speed;
+                                ccc->DesiredSpeedOverride = std::min(speed, std::max(0.0f, ag.Speed));
+                                ccc->BypassLocomotionRamp = true;
+                            } else {
+                                ccc->MoveDirection = glm::vec3{ 0.0f };
+                                ccc->DesiredSpeedOverride = 0.0f;
+                                ccc->BypassLocomotionRamp = true;
+                            }
+                        }
+                    }
+                }
+            }
+            // NavAgentDriveMode::RootMotion leaves CharacterController velocity to AnimatorComponent.
+        }
+    }
+
+    void SceneNavigationBridge::SyncAgentsFromPhysics(Scene& scene) {
+        KITE_PROFILE_SCOPE_CAT("Navigation::SyncAgentsFromPhysics", "Navigation");
+        Navigation::NavigationWorld* world = scene.GetNavigationWorld();
+        if (!world || world->GetMountedVolumeCount() == 0u) {
+            return;
+        }
+
+        auto& reg = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+
+        auto agView = reg.view<NavAgentComponent, TransformComponent>();
+        for (auto ent : agView) {
+            auto& ag = agView.get<NavAgentComponent>(ent);
+            if (!IsEntityActive(reg, ent, isRuntime) ||
+                scene.IsSimulationDormant(ent) ||
+                ag.DormantDetached ||
+                ag.CrowdHandle == Navigation::kInvalidCrowdAgentHandle) {
+                continue;
+            }
+
+            glm::vec3 worldPos = glm::vec3(scene.GetWorldTransform(ent)[3]);
+            glm::vec3 vel = ag.LastState.Velocity;
+            if (const auto* ccc = reg.try_get<CharacterControllerComponent>(ent)) {
+                if (ccc->RuntimeController) {
+                    worldPos = ccc->RuntimeController->GetPosition();
+                    vel = ccc->RuntimeController->GetLinearVelocity();
+                } else {
+                    vel = ccc->Velocity;
+                }
+            }
+
+            (void)world->SyncAgentPositionAndVelocity(
+                ag.CrowdHandle,
+                worldPos,
+                vel,
+                std::max(0.05f, ag.RepathDeviationThreshold));
+        }
+    }
+
     void SceneNavigationBridge::OnEntityDormancyChanged(Scene&, entt::entity, bool) {}
 
 } // namespace Kite

@@ -331,6 +331,8 @@ namespace Kite {
         float WalkSpeed = 3.5f;               // Walking target speed (m/s)
         float RunSpeed = 7.0f;                // Sprinting / Running target speed (m/s)
         bool IsRunning = false;               // Sprint / Run toggle
+        float DesiredSpeedOverride = -1.0f;   // Transient horizontal speed override (< 0 uses Walk/RunSpeed)
+        bool BypassLocomotionRamp = false;    // Transient ramp bypass (avoids double damping with DetourCrowd)
         bool JumpRequested = false;           // Trigger jump impulse
         float JumpSpeed = 6.0f;               // Vertical jump impulse speed (m/s)
         float TurnSmoothing = 12.0f;          // Smooth yaw rotation rate (s^-1)
@@ -356,6 +358,8 @@ namespace Kite {
         void InitRuntime(PhysicsScene& scene, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
             PurgePendingRootMotion();
             RootMotionDiagnostic.clear();
+            DesiredSpeedOverride = -1.0f;
+            BypassLocomotionRamp = false;
             RuntimeController = std::make_shared<CharacterController>(scene, position, rotation, Settings);
         }
 
@@ -363,6 +367,8 @@ namespace Kite {
             RuntimeController.reset();
             PurgePendingRootMotion();
             RootMotionDiagnostic.clear();
+            DesiredSpeedOverride = -1.0f;
+            BypassLocomotionRamp = false;
         }
 
         void Update(float dt, const glm::vec3* overrideHorizontalVelocity = nullptr) {
@@ -373,7 +379,9 @@ namespace Kite {
             if (overrideHorizontalVelocity) {
                 targetVel = *overrideHorizontalVelocity;
             } else {
-                float targetSpeed = IsRunning ? RunSpeed : WalkSpeed;
+                const float targetSpeed = (DesiredSpeedOverride >= 0.0f)
+                    ? DesiredSpeedOverride
+                    : (IsRunning ? RunSpeed : WalkSpeed);
                 targetVel = MoveDirection * targetSpeed;
             }
             targetVel.y = 0.0f;
@@ -386,8 +394,8 @@ namespace Kite {
                 JumpRequested = false;
             }
 
-            // 3. Step physics simulation (root motion velocity overrides bypass locomotion ramp)
-            RuntimeController->Update(dt, overrideHorizontalVelocity != nullptr);
+            // 3. Step physics simulation (root motion or NavCrowd velocity overrides bypass locomotion ramp)
+            RuntimeController->Update(dt, (overrideHorizontalVelocity != nullptr) || BypassLocomotionRamp);
 
             // 4. Update telemetry buffer
             GroundState = RuntimeController->GetGroundState();

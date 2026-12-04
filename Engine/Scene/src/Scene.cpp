@@ -797,6 +797,8 @@ namespace Kite {
         if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
+        SceneNavigationBridge::SyncDynamicObstacles(*this, fixedDt.GetSeconds());
+        SceneNavigationBridge::UpdateCrowdAndAgents(*this, fixedDt.GetSeconds());
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
         SceneAnimationSystem::PreparePrePhysicsTargetPoses(*this, fixedDt);
@@ -827,6 +829,7 @@ namespace Kite {
         else UpdateWorldTransformsParallel(64);
         if (ps) SceneRagdollBridge::WriteBackRagdollPoses(*this, ps);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
+        SceneNavigationBridge::SyncAgentsFromPhysics(*this);
         ScenePhysicsBridge::DispatchContactEvents(*this, ps);
         if (ps) SceneJointBridge::EvaluateBreakageAndSync(*this, ps, m_ExtensionFixedDelta);
         m_EventBus.Drain(4);
