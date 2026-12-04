@@ -1,6 +1,6 @@
 # Milestone 32 — Unified Deterministic Wind & `Plugins/Weather` Foundation Plan
 
-**Status:** Ready (Refined 10-Commit Plan aligned with post-M26`E1.1`/M31 codebase) — scheduled cleanly alongside remaining M26 Wave 4–5 (`zero` WPO/RenderWorld conflicts) when explicitly released.  
+**Status:** **Completed & Verified (`feat/m32-wind`, `M32-A0.1`..`M32-B2.2b`; commits `345f5628`..`ed84e507` + closure commit)** — Closure report archived at [`docs/reviews/M32_CLOSURE_REPORT.md`](../../reviews/M32_CLOSURE_REPORT.md).  
 **Execution Structure:** **2 Release Waves / 4 Batches (`M32-A0`..`M32-B2`) / 10 Atomic Checkpoints (`M32-A0.1` → `M32-B2.2b`)** across Phases `61.0`–`61.2`, covering **6 canonical requirements (`C32-01`..`C32-06`)** mapped from historical `M25-04`.  
 **Baseline:** Post-M20/M24/M25/M26(`E1.1`)/M27/M31 codebase (M20 VFX + `VFXHlslGenerator`/`VFXProgramIR`, M24 `Kite::Engine` + `ViewportDebugDrawSettings`, M25 `PropertyReflection` + Batch `PluginServices` C-ABI, M27 `RigidBody3D`, landed M26 `WorldPositionOffset` + `MaxWPOExtent` + `VisBufferRasterWPO`/`VisBufferMeshShaderWPO`/`VisMaterialGraphEvaluate`, and completed M31 `SDK::NavigationServiceId = 5`).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -43,12 +43,12 @@
 
 | Req ID | Legacy ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|---|
-| `C32-01` | `M25-04` | `GlobalWindComponent`, `WindZoneComponent` (`uint32_t` enums), deterministic fixed-tick `WindField`, M25 Tier-1 `TypeDescriptor` codecs | `M32-A0.1` | §4.1 | `WindFieldUnitTests`, `ReflectionAndSerializationTests` | Pending |
-| `C32-02` | `M25-04` | `RenderWindEnvironment` (`b12, space0`, `1,072 B`, 16 zones), `WindCommon.hlsli`, `SceneWind` node across Forward & all 3 M26 WPO shaders (exact `t`/`t-1` motion vectors, `< 64` DWORDs, `<= 7` sets) | `M32-A0.2`, `M32-A1.1a`, `M32-A1.1b` | §1.1, §4.2 | `WindFieldUnitTests` | Pending |
-| `C32-03` | `M25-04` | `ParticleEmitterConfig::FollowSceneWind`, `VFXSimulationPass`, `VFXGpuUberCS.hlsl` & `VFXHlslGenerator.cpp` `b12, space0` parity | `M32-A1.2` | §1.2, §4.2 | `WindFieldUnitTests` | Pending |
-| `C32-04` | `M25-04` | CPU `ParticleForceFieldManager`, `RigidBody3D::WindDragCoefficient` relative drag (Dormancy/sleep-safe), `SceneAudioBridge` modulation, M24 default-off `ShowWindFieldGrid` overlay | `M32-B1.1`, `M32-B1.2` | §1.3–§1.5, §4.3 | `WindFieldUnitTests` | Pending |
-| `C32-05` | `M25-04` | Non-virtual `ScriptableEntity::SampleWind` (`ABI v5`) & `SDK::EnvironmentServiceId = 6` (`SDK::Version == 1`, zero-alloc `BatchSampleWind` + owner/scene override teardown) | `M32-B2.1` | §1.6, §4.3 | `WindFieldUnitTests`, `PluginBatchPerformanceTests` | Pending |
-| `C32-06` | `M25-04` | Headless `KiteWindFieldTests` + `KitePluginBatchTests` + `check_architecture.py` + plugin DLL build + `verify_runtime_export.py` Debug/Release closure | `M32-B2.2a`, `M32-B2.2b` | §4.1–§4.3 | `WindFieldUnitTests`, `PluginBatchPerformanceTests`, `ArchitectureBoundaryChecks` | Pending |
+| `C32-01` | `M25-04` | `GlobalWindComponent`, `WindZoneComponent` (`uint32_t` enums), deterministic fixed-tick `WindField`, M25 Tier-1 `TypeDescriptor` codecs | `M32-A0.1` (`345f5628`) | §4.1 | `WindFieldUnitTests`, `ReflectionAndSerializationTests` | **Verified** |
+| `C32-02` | `M25-04` | `RenderWindEnvironment` (`b12, space0`, `1,072 B`, 16 zones), `WindCommon.hlsli`, `SceneWind` node across Forward & all 3 M26 WPO shaders (exact `t`/`t-1` motion vectors, `< 64` DWORDs, `<= 7` sets) | `M32-A0.2` (`84fe8b7c`), `M32-A1.1a` (`02872d08`), `M32-A1.1b` (`e7893f8d`) | §1.1, §4.2 | `WindFieldUnitTests`, `KiteM26ResolveAndMaterialsTests` | **Verified** |
+| `C32-03` | `M25-04` | `ParticleEmitterConfig::FollowSceneWind`, `VFXSimulationPass`, `VFXGpuUberCS.hlsl` & `VFXHlslGenerator.cpp` `b12, space0` parity | `M32-A1.2` (`0a7afd1b`) | §1.2, §4.2 | `WindFieldUnitTests` | **Verified** |
+| `C32-04` | `M25-04` | CPU `ParticleSystem` `SceneWindSampler`, `RigidBody3D::WindDragCoefficient` relative drag (Dormancy/sleep-safe), `SceneAudioBridge` modulation, M24 default-off `ShowWindFieldGrid` overlay | `M32-B1.1` (`2e53f949`), `M32-B1.2` (`64249781`) | §1.3–§1.5, §4.3 | `WindFieldUnitTests` | **Verified** (Live GUI `NOT RUN`) |
+| `C32-05` | `M25-04` | Non-virtual `ScriptableEntity::SampleWind` (`ABI v5`) & `SDK::EnvironmentServiceId = 6` (`SDK::Version == 1`, zero-alloc `BatchSampleWind` + owner/scene override teardown) | `M32-B2.1` (`f686c50b`) | §1.6, §4.3 | `WindFieldUnitTests`, `PluginBatchPerformanceTests` | **Verified** |
+| `C32-06` | `M25-04` | Headless `KiteWindFieldTests` + `KitePluginBatchTests` + `check_architecture.py` + plugin DLL build + `verify_runtime_export.py` Debug/Release closure | `M32-B2.2a` (`ed84e507`), `M32-B2.2b` | §4.1–§4.3 | `WindFieldUnitTests`, `PluginBatchPerformanceTests`, `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | **Verified** |
 
 ---
 
