@@ -619,4 +619,71 @@ if(KITE_BUILD_EDITOR)
     if(MSVC)
         target_compile_options(KiteTestTerrainEditorDll PRIVATE /FS)
     endif()
+
+    add_executable(KiteTerrainPluginTests
+        src/Test_TerrainPlugin.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
+    )
+    add_dependencies(KiteTerrainPluginTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteTerrainPluginTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTerrainPluginTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteTerrainPluginTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainPluginTests)
+    endif()
+    add_custom_command(TARGET KiteTerrainPluginTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainPluginTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainPluginTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteTerrainPluginTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainPluginTests
+        COMMAND KiteTerrainPluginTests
+    )
+    set_tests_properties(TerrainPluginTests PROPERTIES LABELS "plugins;terrain;cpu" TIMEOUT 120)
+
+    add_executable(KiteTerrainGPUParityTests
+        src/Test_TerrainGPUParity.cpp
+    )
+    target_link_libraries(KiteTerrainGPUParityTests PRIVATE
+        Kite::Engine
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainGPUParityTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteTerrainGPUParityTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainGPUParityTests
+        COMMAND KiteTerrainGPUParityTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(TerrainGPUParityTests PROPERTIES LABELS "plugins;terrain;gpu" TIMEOUT 180)
 endif()
