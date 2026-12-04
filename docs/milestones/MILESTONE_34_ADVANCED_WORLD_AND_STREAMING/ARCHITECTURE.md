@@ -1,7 +1,7 @@
 # Milestone 34 — Advanced Open-World Authoring: Non-Destructive Terrain Layers, Road/River Networks & World Streaming Architecture
 
 **Status:** Proposed (`Phase 63.0`–`63.2` — `3` Release Waves / `6` Batches `M34-A0`..`M34-C2` / `12` Atomic Checkpoints `M34-A0.1`..`M34-C2.2`, covering `9` Canonical Requirements `C34-01`..`C34-09`).  
-**Baseline:** Post-[M33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) codebase (`Plugins/Terrain`, `Plugins/Spline`, `SDK::ProceduralGeometryServiceId = 7`, `SDK::PhysicsServiceId = 4` `HeightField`/`Mesh`, `SDK::NavigationServiceId = 5` `InvalidateWalkableBounds`, `SDK::EditorViewportToolServiceId = 8`, `SDK::WorldQueryServiceId = 9`), M32 (`EngineWind` `b12` & `SDK::EnvironmentServiceId = 6`), M22 (`SimulationScale` dormancy tiers), M24 ([`MemoryTelemetryRegistry`](../../../Engine/Core/include/Kite/MemoryTelemetry.hpp) & [`ViewportDebugDrawSettings`](../../../Engine/Renderer/include/Kite/ViewportDebugDrawSettings.hpp)), and M21 (`KTDC` / `KTPK` v2). Zero hard dependency on deferred M16 RT; scales cleanly with M26/M29 when active.  
+**Baseline:** Post-[M33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) codebase (`Plugins/Terrain`, `Plugins/Spline`, `SDK::ProceduralGeometryServiceId = 7`, `SDK::PhysicsServiceId = 4` `HeightField`/`Mesh`, `SDK::NavigationServiceId = 5` `InvalidateWalkableBounds`, `SDK::EditorViewportToolServiceId = 8`, `SDK::WorldQueryServiceId = 9`, `SDK::PluginBusServiceId = 10`, `SDK::AssetIOServiceId = 11`), M32 (`EngineWind` `b12` & `SDK::EnvironmentServiceId = 6`), M22 (`SimulationScale` dormancy tiers), M24 ([`MemoryTelemetryRegistry`](../../../Engine/Core/include/Kite/MemoryTelemetry.hpp) & [`ViewportDebugDrawSettings`](../../../Engine/Renderer/include/Kite/ViewportDebugDrawSettings.hpp)), and M21 (`KTDC` / `KTPK` v2). Zero hard dependency on deferred M16 RT; scales cleanly with M26/M29 when active.  
 **Scheduling & Handoffs:** Scheduled in Era 5 directly atop **M33** to expand single-terrain world authoring into non-destructive edit layers, multi-step erosion, multi-spline road networks & rivers, and open-world (`4km–16km+`) chunk streaming + Distant HLODs. GPU-instanced Foliage, Trees & Grass (`Plugins/Foliage`) live in [Milestone 35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/ARCHITECTURE.md).  
 **Execution Plan:** [`PLAN.md`](PLAN.md).
 
@@ -64,7 +64,7 @@ flowchart LR
 
 - **`KTDC` `TERR` v2 `LAYR` Container:**
   - Extends M33's `KTDC` `TERR` (`META`/`CHKH`/`HOLE`/`SPLA`) with an optional `LAYR` section storing an ordered stack of height + splat delta layers (`LayerId`, `Name`, `Kind = {Base, Sculpt, Stamp, Erosion, SplineCarve}`, `BlendMode = {Add, Max, Min, Alpha}`, `Opacity`, `Flags = {Visible, Solo, Locked}`, `LinkedSplineUUID`, and sparse LZ4-compressed modified chunk tiles).
-  - **Live Recomposition:** Editing, reordering, muting, or moving a `LinkedSplineUUID` recalculates only the dirty chunk intersection against the active layer stack (`< 2 ms`/chunk), updating render proxies, Jolt `HeightFieldShape`/`MeshShape` colliders, `WorldQuery` surface data, and M31 `InvalidateWalkableBounds` cleanly.
+  - **Live Recomposition:** Editing, reordering, muting, or moving a `LinkedSplineUUID` (signaled via `SDK::PluginBusServiceId = 10` `"world.spline.modified"`) recalculates only the dirty chunk intersection against the active layer stack (`< 2 ms`/chunk), updating render proxies, Jolt `HeightFieldShape`/`MeshShape` colliders, `WorldQuery` surface data, M31 `InvalidateWalkableBounds`, and emitting `"world.terrain.modified"` cleanly.
 - **Asynchronous Hydraulic & Thermal Erosion (`TerrainErosion`):**
   - Runs multi-iteration droplet-based hydraulic erosion and talus-angle thermal weathering on `enkiTS` worker threads over a selected region or full terrain, writing the resulting height difference into a non-destructive `ErosionLayer` and emitting an `R8_UNORM` normalized **Flow/Deposition Mask** into `TerrainAutoSplat` (so riverbeds, scree slopes, and sediment fans texture themselves automatically).
 
@@ -78,7 +78,7 @@ flowchart LR
 ### 4.3 Open-World Chunk Streaming, Distant HLOD & Cooking (`C34-07`–`C34-09`)
 
 - **Asynchronous `enkiTS` Chunk Pager:**
-  - Streams `KTDC` `TERR` chunks and `KTDC` `PHYS` payloads asynchronously from `KTPK` v2 (or `DerivedCacheStore` in Editor) around active camera/observer positions using `StreamInRadius` and `StreamOutRadius` (`Hysteresis >= 1.25×` chunk size) to prevent boundary thrashing.
+  - Streams `KTDC` `TERR` chunks and `KTDC` `PHYS` payloads asynchronously from `KTPK` v2 (or `DerivedCacheStore` in Editor) via `SDK::AssetIOServiceId = 11` (`ReadVfsBinaryRange` + `DecompressLZ4`) around active camera/observer positions using `StreamInRadius` and `StreamOutRadius` (`Hysteresis >= 1.25×` chunk size) to prevent boundary thrashing.
   - Enforces configurable RAM and VRAM residency caps reported to M24 `MemoryTelemetryRegistry::RegisterCustomDomain("WorldStreamingChunks", MemoryDomainKind::PhysicalBacking)` with LRU eviction.
 - **Distant Terrain HLOD, Coordinated Subsystems & Linting (`W001`–`W003`):**
   - Pre-cooks coarse per-superchunk (e.g., `4×4` chunk) HLOD proxy meshes (`TerrainCooker`) rendered seamlessly beyond `StreamInRadius` with matching boundary skirts.

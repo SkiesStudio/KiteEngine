@@ -2,9 +2,9 @@
 
 **Status:** Proposed — scheduled directly atop [Milestone 33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) (parallel or post-[Milestone 34](../MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md)) in Era 5; execution starts only when explicitly released.  
 **Execution Structure:** **4 Release Waves / 8 Batches (`M35-A0`..`M35-D2`) / 16 Atomic Checkpoints (`M35-A0.1` → `M35-D2.2`)** across Phases `64.0`–`64.3`, covering **12 canonical requirements (`C35-01`..`C35-12`)**.  
-**Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4`, `NavigationServiceId = 5`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`, `ScriptableEntity` ABI v5), M32 (`EngineWind` `b12`), M23 (`GPUIndirectCuller`/`space8`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), M21 (`KTDC`/`KTPK` v2), and M14/M16 `RenderMaterialData` `Subsurface`.  
+**Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4`, `NavigationServiceId = 5`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`, `PluginBusServiceId = 10`, `AssetIOServiceId = 11`, `ScriptableEntity` ABI v5), M32 (`EngineWind` `b12`), M23 (`GPUIndirectCuller`/`space8`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), M21 (`KTDC`/`KTPK` v2), and M14/M16 `RenderMaterialData` `Subsurface`.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
-**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
+**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & `-L cpu` tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 
@@ -29,14 +29,14 @@
 |---|---|---|---|
 | **M35-A0.1** | `C35-01` | `Engine/SceneData/` (`SceneExtension.hpp`, `SceneData.*`), `Engine/SceneRendering/` (`SceneExtraction.cpp`, `GPUIndirectCuller.*`), `Engine/Renderer/` (`RenderWorld.hpp`) | Add `ExtensionInstancedBatch` (`64B` `FoliageInstancePOD`) & `ExtensionFoliageBendStamp`, route instanced batches into `GPUIndirectCuller` (`space8`), maintain camera-centered `RG16_FLOAT` **Persistent Grass Bend Map** with spring-back decay, and report `"FoliageInstances"` to M24 `MemoryTelemetryRegistry`. |
 | **M35-A0.2** | `C35-01`, `C35-02` | `Engine/PluginSDK/` (`PluginSDK.hpp`, `RuntimeHost.cpp`), `Engine/PluginServices/` (`PluginServices.cpp`) | Extend `SDK::ProceduralGeometryServiceId = 7` (`StructSize`-tiered) with `UpsertInstancedBatch`, `UpdateInstancedMask`, `DestroyInstancedBatch`, and `SetFoliageInteractionStamps` + owner teardown barriers; rebuild `KitePluginSDKPackage`. |
-| **M35-A1.1** | `C35-03` | `scripts/architecture_rules.json`, `Engine/Asset/` (`FoliageSpeciesAsset.*`), `Plugins/Foliage/` (`Foliage.kiteplugin`, `CMakeLists.txt`, `Runtime/`, `Editor/`) | Register `Plugins/Foliage` (`kite.foliage -> kite.terrain, kite.spline`; `FoliageRuntime` + `FoliageEditor` DLLs) in `architecture_rules.json`, add `.kitefoliage` `FoliageSpeciesAsset`, and implement `KTDC` `FOLI` `64m×64m` spatial cell container. |
+| **M35-A1.1** | `C35-03` | `scripts/architecture_rules.json`, `Engine/Asset/` (`FoliageSpeciesAsset.*`), `Plugins/Foliage/` (`Foliage.kiteplugin`, `CMakeLists.txt`, `Runtime/`, `Editor/`) | Register `Plugins/Foliage` (`FoliageRuntime` + `FoliageEditor` DLLs; optional Terrain/Spline integration via `PluginBusServiceId = 10`) in `architecture_rules.json`, add `.kitefoliage` `FoliageSpeciesAsset`, and implement `KTDC` `FOLI` `64m×64m` spatial cell container via `SDK::AssetIOServiceId = 11`. |
 | **M35-A1.2** | `C35-01`..`C35-03` | `Tests/` (`Test_FoliageSDK.cpp`, `Tests/CMakeLists.txt`) | Add `KiteFoliageSDKTests` verifying `64B` `FoliageInstancePOD` lifecycle, `UpdateInstancedMask`, `GrassBendMap` decay/stamping, `GPUIndirectCuller` batch extraction, teardown barriers, and `check_architecture.py`. |
 
 ### Wave 1 — Ecological Scatter, Clustering, Ground-Color Sampling & Viewport Brushes (`M35-B1.1`..`M35-B2.2`)
 
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
-| **M35-B1.1** | `C35-04` | `Plugins/Foliage/Runtime/` (`FoliageScatterEngine.*`, `FoliagePluginRuntime.cpp`) | Implement deterministic **Poisson-Disk / Minimum-Radius Exclusion** and **Parent-Child Ecological Clustering** using Terrain splats, height/slope bounds, optional M34 flowmaps, `WorldQueryServiceId = 9` normal alignment, and Spline road/junction/river exclusion corridors. |
+| **M35-B1.1** | `C35-04` | `Plugins/Foliage/Runtime/` (`FoliageScatterEngine.*`, `FoliagePluginRuntime.cpp`) | Implement deterministic **Poisson-Disk / Minimum-Radius Exclusion** and **Parent-Child Ecological Clustering** querying `"kite.terrain.surface/v1"` & `"kite.spline.curve/v1"` via `PluginBusServiceId = 10` (plus `"world.terrain.modified"`/`"world.spline.modified"` subscriptions & `WorldQueryServiceId = 9`) for splats, height/slope bounds, M34 flowmaps, and road/river exclusion corridors. |
 | **M35-B1.2** | `C35-05` | `Plugins/Foliage/Runtime/` (`FoliageScatterEngine.*`, `FoliageCellManager.*`) | Sample Terrain ground albedo (`GroundColorTintRGBA8`), parallelize `64m×64m` `FOLI` cell generation on `enkiTS`, and coordinate optional M34 chunk streaming residency (with clean resident fallback on M33 terrains). |
 | **M35-B2.1** | `C35-06` | `Plugins/Foliage/Editor/` (`FoliageBrushes.*`, `FoliagePluginEditor.cpp`), `Engine/Renderer/` (`ViewportDebugDrawSettings.hpp`) | Implement `Paint`, `Erase`, `DensityScale`, `ReSeed`, `SpeciesFilter`, and `SinglePlace` brushes via `EditorViewportToolServiceId = 8`, `< 64 KB`/stroke cell-delta Undo, and default-off M24 overlays (`FoliageCells`, `FoliageCollisionPool`, `GrassBendMap`). |
 | **M35-B2.2** | `C35-04`..`C35-06` | `Tests/` (`Test_FoliageScatter.cpp`, `Tests/CMakeLists.txt`) | Add `KiteFoliageScatterTests` verifying Poisson spacing invariants, parent-child clustering, spline exclusion masks, ground-color tint sampling, and cell-delta Undo/Redo. |
@@ -83,10 +83,12 @@
 ## 4. Watchdog Verification Commands (Debug & Release)
 
 ```powershell
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Debug --target KiteEditor KitePluginSDKPackage KiteFoliageSDKTests KiteFoliageScatterTests KiteFoliageRenderingTests KiteFoliagePhysicsAndInteractionTests
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Release --target KiteEditor KitePluginSDKPackage KiteFoliageSDKTests KiteFoliageScatterTests KiteFoliageRenderingTests KiteFoliagePhysicsAndInteractionTests
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Debug -j 8 --target KiteEditor KitePluginSDKPackage KiteFoliageSDKTests KiteFoliageScatterTests KiteFoliageRenderingTests KiteFoliagePhysicsAndInteractionTests
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Release -j 8 --target KiteEditor KitePluginSDKPackage KiteFoliageSDKTests KiteFoliageScatterTests KiteFoliageRenderingTests KiteFoliagePhysicsAndInteractionTests
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/check_architecture.py --root .
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug --output-on-failure -R "FoliageSDKTests|FoliageScatterTests|FoliageRenderingTests|FoliagePhysicsAndInteractionTests|ArchitectureBoundaryChecks"
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release --output-on-failure -R "FoliageSDKTests|FoliageScatterTests|FoliageRenderingTests|FoliagePhysicsAndInteractionTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug -L cpu -j 8 --output-on-failure -R "FoliageSDKTests|FoliageScatterTests|FoliageRenderingTests|FoliagePhysicsAndInteractionTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug -L gpu -j 1 --output-on-failure -V -R "FoliageSDKTests|FoliageRenderingTests"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release -L cpu -j 8 --output-on-failure -R "FoliageSDKTests|FoliageScatterTests|FoliageRenderingTests|FoliagePhysicsAndInteractionTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release -L gpu -j 1 --output-on-failure -V -R "FoliageSDKTests|FoliageRenderingTests"
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --output build/m35-export-verify --configuration Release
 ```
