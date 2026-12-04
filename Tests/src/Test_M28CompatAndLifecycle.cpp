@@ -28,6 +28,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -566,48 +567,524 @@ namespace {
         return ok;
     }
 
+    bool RunC28_08_2_DowngradesAndLifecycle(Kite::RHI::RHIDevice& device,
+                                            Kite::RenderService& svc,
+                                            Kite::RHISceneRenderer& renderer,
+                                            const char* tag,
+                                            const std::filesystem::path& scratchDir) {
+        using namespace Kite;
+        bool ok = true;
+        uint32_t curW = 256u;
+        uint32_t curH = 256u;
+
+        RHI::RHITexture mainCol, mainDep;
+        auto mainVT = std::make_shared<RHI::RHIViewTargets>();
+        if (!ConfigureColorDepthView(curW, curH, mainCol, mainDep, mainVT, 1u)) {
+            return Check(false, std::string(tag) + ": C28-08.2 initial ConfigureColorDepthView failed.");
+        }
+
+        const std::filesystem::path hotDecalPath = scratchDir / (std::string(tag) + "_hot_decal.kitemat");
+        WriteTextFile(hotDecalPath,
+            "MaterialAsset:\n"
+            "  AlbedoColor: [0.92, 0.12, 0.08, 1.0]\n"
+            "  Roughness: 0.30\n"
+            "  Metallic: 0.05\n");
+
+        const std::string mgName = std::string(tag) + "_lifecycle_surface.kitemat";
+        svc.PublishMaterialGraph(mgName, MakeOpaqueGraph("M28LifecycleSurf", 88083ull, { 0.55f, 0.55f, 0.55f }));
+
+        auto cube = RHI::RHIMesh::CreateCube(1.0f);
+        auto sphere = RHI::RHIMesh::CreateSphere(0.7f, 24u, 16u);
+        if (!cube || !sphere) return false;
+        auto cubeView = cube->CaptureView();
+        auto sphereView = sphere->CaptureView();
+
+        RenderWorld world{};
+        {
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.3f, 0.85f, 0.45f));
+            sun.Intensity = 2.0f;
+            sun.AmbientIntensity = 0.25f;
+            sun.CastsShadows = false;
+            world.DirectionalLight = sun;
+
+            RenderMeshInstance floor{};
+            floor.EntityID = 401u;
+            floor.StableUUID = 401ull;
+            floor.NativeMesh = cube;
+            floor.NativeView = cubeView;
+            floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.9f, -3.0f }), { 5.0f, 0.2f, 5.0f });
+            floor.PrevWorldTransform = floor.WorldTransform;
+            floor.Material.UseMaterialGraph = true;
+            floor.Material.MaterialPath = mgName;
+            world.Meshes.push_back(floor);
+
+            RenderMeshInstance ball{};
+            ball.EntityID = 402u;
+            ball.StableUUID = 402ull;
+            ball.NativeMesh = sphere;
+            ball.NativeView = sphereView;
+            ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
+            ball.PrevWorldTransform = ball.WorldTransform;
+            ball.Material.UseMaterialGraph = true;
+            ball.Material.MaterialPath = mgName;
+            world.Meshes.push_back(ball);
+
+            RenderReflectionProbe probe{};
+            probe.EntityID = 403u;
+            probe.StableUUID = 403ull;
+            probe.Position = { 0.0f, 1.0f, -3.0f };
+            probe.BoxExtents = { 8.0f, 6.0f, 8.0f };
+            probe.Intensity = 1.0f;
+            probe.StorageMode = ReflectionProbeStorageMode::Cubemap;
+            world.ReflectionProbes.push_back(probe);
+
+            RenderDecalVolume decal{};
+            decal.EntityID = 404u;
+            decal.StableUUID = 404ull;
+            decal.MaterialPath = hotDecalPath.string();
+            decal.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -2.5f }) *
+                                   glm::scale(glm::mat4(1.0f), { 1.8f, 1.8f, 1.8f });
+            decal.WorldToLocal = glm::inverse(decal.WorldTransform);
+            decal.BoundsCenter = { 0.0f, 0.1f, -2.5f };
+            decal.BoundsRadius = 2.2f;
+            decal.ChannelMask = DecalChannelMask::All;
+            world.Decals.push_back(decal);
+        }
+
+        PerspectiveCamera cam;
+        cam.SetPosition({ 0.0f, 0.2f, 0.8f });
+        cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+
+        SceneRenderSettings settings{};
+        settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+        settings.EnableClusteredLighting = true;
+        settings.EnableBindlessMaterials = true;
+        settings.EnableShadows = false;
+        settings.EnableSkybox = false;
+        settings.EnableDecals = true;
+        settings.EnableTAA = false;
+        settings.ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
+
+        ViewRequest req{};
+        req.Kind = RenderViewKind::Main;
+        req.Width = curW;
+        req.Height = curH;
+        req.Camera = cam;
+        req.CameraCut = true;
+        req.Settings = settings;
+        req.ColorTarget = &mainCol;
+        req.DepthTarget = &mainDep;
+        req.ViewTargets = mainVT;
+        req.ProfilerFrameIndex = 20u;
+
+        // 1. Capability downgrade sweep
+        uint8_t curMsaa = 1u;
+        auto stepDowngrade = [&](const char* label,
+                                 GeometryVisibilityMode mode,
+                                 uint8_t msaa,
+                                 bool tier0,
+                                 bool decals,
+                                 ReflectionProbeStorageMode probeMode,
+                                 EffectiveGeometryRoute expectedGeom,
+                                 EffectiveDecalRoute expectedDecal) {
+            if (msaa != curMsaa) {
+                if (!ConfigureColorDepthView(curW, curH, mainCol, mainDep, mainVT, msaa)) {
+                    ok &= Check(false, std::string(tag) + " C28-08.2 downgrade VT configure failed: " + label);
+                    return;
+                }
+                curMsaa = msaa;
+                req.ColorTarget = &mainCol;
+                req.DepthTarget = &mainDep;
+            }
+            req.Settings.GeometryRouteMode = mode;
+            req.Settings.MSAASamples = msaa;
+            req.Settings.EnableDecals = decals;
+            req.Settings.ProbeStorageMode = probeMode;
+            renderer.SetSimulateBindlessTierZeroForTest(tier0);
+            req.ProfilerFrameIndex += 1u;
+            const RenderResult res = svc.RenderView(world, req);
+            const auto route = renderer.GetLastEffectiveViewRoute();
+            renderer.SetSimulateBindlessTierZeroForTest(false);
+            ok &= Check(res.Success &&
+                        route.GeometryRoute == expectedGeom &&
+                        route.DecalRoute == expectedDecal,
+                        std::string(tag) + " C28-08.2 downgrade step '" + label + "'");
+            std::vector<uint32_t> px;
+            ok &= Check(ReadbackRGBA8(device, mainCol, px) && HasNonBlackPixel(px),
+                        std::string(tag) + " C28-08.2 downgrade step '" + label + "' non-black output");
+        };
+
+        stepDowngrade("VisibilityIndexed",
+                      GeometryVisibilityMode::VisibilityIndexed, 1u, false, true,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::VisibilityIndexedIndirect, EffectiveDecalRoute::NativeDBuffer);
+        stepDowngrade("GPUIndirectLOD",
+                      GeometryVisibilityMode::GPUIndirectLOD, 1u, false, true,
+                      ReflectionProbeStorageMode::Octahedral,
+                      EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD, EffectiveDecalRoute::NativeDBuffer);
+        stepDowngrade("CPUForward",
+                      GeometryVisibilityMode::CPUForward, 1u, false, true,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::CPUForward, EffectiveDecalRoute::NativeDBuffer);
+        stepDowngrade("MSAA4_Downgrade",
+                      GeometryVisibilityMode::VisibilityIndexed, 4u, false, true,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD, EffectiveDecalRoute::FallbackBaseSurface);
+        stepDowngrade("BindlessTier0_Fallback",
+                      GeometryVisibilityMode::VisibilityIndexed, 1u, true, true,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::VisibilityIndexedIndirect, EffectiveDecalRoute::FallbackBaseSurface);
+        stepDowngrade("DecalsOff",
+                      GeometryVisibilityMode::VisibilityIndexed, 1u, false, false,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::VisibilityIndexedIndirect, EffectiveDecalRoute::BypassedIdle);
+        stepDowngrade("Restore_Visibility",
+                      GeometryVisibilityMode::VisibilityIndexed, 1u, false, true,
+                      ReflectionProbeStorageMode::Cubemap,
+                      EffectiveGeometryRoute::VisibilityIndexedIndirect, EffectiveDecalRoute::NativeDBuffer);
+
+        // 2. Live .kitemat hot-reload (valid update + invalid/ineligible retention + missing inputs + >0->0 removal)
+        {
+            const uint32_t gen1 = renderer.GetDecalCachedMaterialGenerationForTest(hotDecalPath.string());
+            std::vector<uint32_t> redPx;
+            ok &= Check(gen1 >= 1u && ReadbackRGBA8(device, mainCol, redPx),
+                        std::string(tag) + " C28-08.2 initial decal generation cached");
+
+            // Valid overwrite with distinct color & file length + advanced timestamp
+            std::error_code ec;
+            WriteTextFile(hotDecalPath,
+                "MaterialAsset:\n"
+                "  AlbedoColor: [0.08, 0.94, 0.14, 1.000]\n"
+                "  Roughness: 0.180\n"
+                "  Metallic: 0.250\n");
+            std::filesystem::last_write_time(
+                hotDecalPath, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(4), ec);
+
+            req.ProfilerFrameIndex += 1u;
+            RenderResult hotRes = svc.RenderView(world, req);
+            const uint32_t gen2 = renderer.GetDecalCachedMaterialGenerationForTest(hotDecalPath.string());
+            std::vector<uint32_t> greenPx;
+            ok &= Check(hotRes.Success && gen2 > gen1 && ReadbackRGBA8(device, mainCol, greenPx),
+                        std::string(tag) + " C28-08.2 valid hot-reload bumped generation (" +
+                            std::to_string(gen1) + " -> " + std::to_string(gen2) + ")");
+            const double reloadDiffPsnr = ComputePSNR(redPx, greenPx);
+            ok &= Check(reloadDiffPsnr < 45.0,
+                        std::string(tag) + " C28-08.2 hot-reload visibly updated pixel output (PSNR=" +
+                            std::to_string(reloadDiffPsnr) + ")");
+
+            // Invalid/ineligible edit (corrupt MaterialGraph syntax) must preserve prior complete generation
+            WriteTextFile(hotDecalPath,
+                "MaterialGraph:\n"
+                "  Name: M28CorruptDecal\n"
+                "  SurfaceType: Subsurface\n"
+                "  Nodes: [\n");
+            std::filesystem::last_write_time(
+                hotDecalPath, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(8), ec);
+
+            req.ProfilerFrameIndex += 1u;
+            hotRes = svc.RenderView(world, req);
+            const uint32_t gen3 = renderer.GetDecalCachedMaterialGenerationForTest(hotDecalPath.string());
+            std::vector<uint32_t> heldPx;
+            ok &= Check(hotRes.Success && gen3 == gen2 && ReadbackRGBA8(device, mainCol, heldPx),
+                        std::string(tag) + " C28-08.2 invalid hot-reload preserved prior complete generation");
+            const double heldPsnr = ComputePSNR(greenPx, heldPx);
+            ok &= Check(heldPsnr >= 60.0,
+                        std::string(tag) + " C28-08.2 invalid hot-reload held visual output (PSNR=" +
+                            std::to_string(heldPsnr) + " dB)");
+
+            // Missing decal material + missing probe cubemap fallback
+            world.Decals.front().MaterialPath = (scratchDir / "missing_decal.kitemat").string();
+            world.ReflectionProbes.front().CubemapPath = (scratchDir / "missing_probe.hdr").string();
+            req.ProfilerFrameIndex += 1u;
+            RenderResult missRes = svc.RenderView(world, req);
+            std::vector<uint32_t> missPx;
+            ok &= Check(missRes.Success && ReadbackRGBA8(device, mainCol, missPx) && HasNonBlackPixel(missPx),
+                        std::string(tag) + " C28-08.2 missing decal/probe inputs fall back cleanly");
+
+            // >0 -> 0 last-decal removal
+            world.ReflectionProbes.front().CubemapPath.clear();
+            world.Decals.clear();
+            for (int f = 0; f < 2; ++f) {
+                req.ProfilerFrameIndex += 1u;
+                RenderResult rmRes = svc.RenderView(world, req);
+                ok &= Check(rmRes.Success &&
+                            renderer.GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::BypassedIdle,
+                            std::string(tag) + " C28-08.2 >0->0 decal removal bypassed cleanly");
+            }
+        }
+
+        // Restore 1 valid decal for resize & RetireView checks
+        {
+            WriteTextFile(hotDecalPath,
+                "MaterialAsset:\n"
+                "  AlbedoColor: [0.85, 0.35, 0.15, 1.0]\n"
+                "  Roughness: 0.32\n"
+                "  Metallic: 0.10\n");
+            RenderDecalVolume decal{};
+            decal.EntityID = 404u;
+            decal.StableUUID = 404ull;
+            decal.MaterialPath = hotDecalPath.string();
+            decal.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -2.5f }) *
+                                   glm::scale(glm::mat4(1.0f), { 1.8f, 1.8f, 1.8f });
+            decal.WorldToLocal = glm::inverse(decal.WorldTransform);
+            decal.BoundsCenter = { 0.0f, 0.1f, -2.5f };
+            decal.BoundsRadius = 2.2f;
+            decal.ChannelMask = DecalChannelMask::All;
+            world.Decals.push_back(decal);
+        }
+
+        // 3. Continuous viewport resize sweep
+        const std::pair<uint32_t, uint32_t> resizeSteps[] = {
+            { 512u, 288u }, { 128u, 128u }, { 384u, 216u }, { 256u, 256u }
+        };
+        for (const auto& [rw, rh] : resizeSteps) {
+            curW = rw;
+            curH = rh;
+            if (!ConfigureColorDepthView(curW, curH, mainCol, mainDep, mainVT, 1u)) {
+                return Check(false, std::string(tag) + " C28-08.2 resize ConfigureColorDepthView failed.");
+            }
+            cam.SetPerspective(55.0f, static_cast<float>(curW) / static_cast<float>(curH), 0.1f, 100.0f);
+            req.Width = curW;
+            req.Height = curH;
+            req.Camera = cam;
+            req.ColorTarget = &mainCol;
+            req.DepthTarget = &mainDep;
+            req.ProfilerFrameIndex += 1u;
+            const RenderResult rRes = svc.RenderView(world, req);
+            std::vector<uint32_t> rPx;
+            ok &= Check(rRes.Success && ReadbackRGBA8(device, mainCol, rPx) && HasNonBlackPixel(rPx),
+                        std::string(tag) + " C28-08.2 resize " + std::to_string(curW) + "x" + std::to_string(curH) + " PASS");
+        }
+
+        // 4. Multi-view RetireView(viewKey) & deferred lease cleanup
+        {
+            RHI::RHITexture col2, dep2;
+            auto vt2 = std::make_shared<RHI::RHIViewTargets>();
+            if (!ConfigureColorDepthView(256u, 256u, col2, dep2, vt2, 1u)) {
+                return Check(false, std::string(tag) + " C28-08.2 view2 ConfigureColorDepthView failed.");
+            }
+            req.ViewInstanceKey = 0xA001ull;
+            req.ProfilerFrameIndex += 1u;
+            ok &= Check(svc.RenderView(world, req).Success, std::string(tag) + " C28-08.2 viewA render");
+            const uint64_t keyA = renderer.GetLastProductViewKeyForTest();
+
+            ViewRequest reqB = req;
+            reqB.ViewInstanceKey = 0xB002ull;
+            reqB.ColorTarget = &col2;
+            reqB.DepthTarget = &dep2;
+            reqB.ViewTargets = vt2;
+            reqB.ProfilerFrameIndex = req.ProfilerFrameIndex + 1u;
+            ok &= Check(svc.RenderView(world, reqB).Success, std::string(tag) + " C28-08.2 viewB render");
+            const uint64_t keyB = renderer.GetLastProductViewKeyForTest();
+
+            const size_t countBefore = renderer.GetDecalViewHistoryCountForTest();
+            ok &= Check(keyA != keyB && countBefore >= 2u,
+                        std::string(tag) + " C28-08.2 distinct ViewInstanceKey entries tracked (" +
+                            std::to_string(countBefore) + ")");
+            renderer.RetireView(keyB);
+            const size_t countAfterB = renderer.GetDecalViewHistoryCountForTest();
+            ok &= Check(countAfterB < countBefore,
+                        std::string(tag) + " C28-08.2 RetireView(keyB) removed history (" +
+                            std::to_string(countBefore) + " -> " + std::to_string(countAfterB) + ")");
+            renderer.RetireView(keyA);
+            const size_t countAfterA = renderer.GetDecalViewHistoryCountForTest();
+            ok &= Check(countAfterA < countAfterB,
+                        std::string(tag) + " C28-08.2 RetireView(keyA) removed history (" +
+                            std::to_string(countAfterB) + " -> " + std::to_string(countAfterA) + ")");
+
+            // Wait idle + 1 idle frame without decals to drain any pending retired decal material leases
+            world.Decals.clear();
+            device.WaitIdle();
+            req.ViewInstanceKey = 0xA001ull;
+            req.ProfilerFrameIndex = reqB.ProfilerFrameIndex + 1u;
+            ok &= Check(svc.RenderView(world, req).Success, std::string(tag) + " C28-08.2 lease drain frame");
+            device.WaitIdle();
+            ok &= Check(renderer.GetDecalPendingRetiredLeaseCountForTest() == 0u,
+                        std::string(tag) + " C28-08.2 zero pending retired decal material leases");
+            renderer.RetireView(renderer.GetLastProductViewKeyForTest());
+        }
+
+        svc.ClearPublishedMaterialGraph(mgName);
+        if (ok) {
+            std::cout << "[INFO] " << tag << " C28-08.2 Downgrades, HotReload, Resize & RetireView PASS\n";
+        }
+        return ok;
+    }
+
     bool RunBackendTests(Kite::RHI::RHIType backend, const std::filesystem::path& scratchDir) {
         using namespace Kite;
         const char* tag = (backend == RHI::RHIType::Vulkan) ? "Vulkan" : "Direct3D12";
         RHI::RHIShaderLibrary::Get().SetShaderRootDirectory(
             std::filesystem::path(KITE_SOURCE_DIR) / "Engine/Resources/Shaders");
 
-        auto& device = RHI::RHIDevice::Get();
-        RHI::RHIDeviceDesc devDesc{};
-        devDesc.PreferredBackend = backend;
-        devDesc.AllowFallback = false;
-        devDesc.Headless = true;
-        devDesc.EnableValidation = true;
-        if (!device.Init(devDesc)) {
-            std::cout << "[WARN] Headless " << tag << " unavailable; skipping.\n";
-            return true;
-        }
-        struct DeviceGuard {
-            ~DeviceGuard() {
-                RHI::RHIBindlessRegistry::Get().Shutdown();
-                RHI::RHIPipelineCache::Get().Clear();
-                RHI::RHIDevice::Get().Shutdown();
+        struct ShaderCompilerGuard {
+            ~ShaderCompilerGuard() {
                 if (RHI::RHIShaderCompiler::Get().IsInitialized()) {
                     RHI::RHIShaderCompiler::Get().Shutdown();
                 }
             }
-        } dGuard;
+        } scGuard;
 
-        auto& svc = RenderService::Get();
-        if (!svc.Init() || !svc.GetSceneRendererForTest()) {
-            return Check(false, std::string(tag) + ": RenderService::Init failed.");
-        }
-        struct ServiceGuard {
-            RHI::RHIDevice* Dev;
-            RenderService* S;
-            ~ServiceGuard() {
-                if (Dev) Dev->WaitIdle();
-                if (S) S->Shutdown();
+        bool ok = true;
+        uint64_t epoch1 = 0u;
+        {
+            auto& device = RHI::RHIDevice::Get();
+            RHI::RHIDeviceDesc devDesc{};
+            devDesc.PreferredBackend = backend;
+            devDesc.AllowFallback = false;
+            devDesc.Headless = true;
+            devDesc.EnableValidation = true;
+            if (!device.Init(devDesc)) {
+                std::cout << "[WARN] Headless " << tag << " unavailable; skipping.\n";
+                return true;
             }
-        } sGuard{ &device, &svc };
-        RHISceneRenderer& renderer = *svc.GetSceneRendererForTest();
+            epoch1 = device.GetEpoch();
+            struct DeviceGuard {
+                ~DeviceGuard() {
+                    RHI::RHIBindlessRegistry::Get().Shutdown();
+                    RHI::RHIPipelineCache::Get().Clear();
+                    RHI::RHIDevice::Get().Shutdown();
+                }
+            } dGuard;
 
-        return RunC28_08_1_CompatCanvasAndTelemetry(device, svc, renderer, tag, scratchDir);
+            auto& svc = RenderService::Get();
+            if (!svc.Init() || !svc.GetSceneRendererForTest()) {
+                return Check(false, std::string(tag) + ": RenderService::Init failed.");
+            }
+            struct ServiceGuard {
+                RHI::RHIDevice* Dev;
+                RenderService* S;
+                ~ServiceGuard() {
+                    if (Dev) Dev->WaitIdle();
+                    if (S) S->Shutdown();
+                }
+            } sGuard{ &device, &svc };
+            RHISceneRenderer& renderer = *svc.GetSceneRendererForTest();
+
+            ok &= RunC28_08_1_CompatCanvasAndTelemetry(device, svc, renderer, tag, scratchDir);
+            ok &= RunC28_08_2_DowngradesAndLifecycle(device, svc, renderer, tag, scratchDir);
+        }
+
+        // C28-08.2 DeviceEpoch reset recovery (Epoch 2 on same backend)
+        {
+            auto& device = RHI::RHIDevice::Get();
+            RHI::RHIDeviceDesc devDesc{};
+            devDesc.PreferredBackend = backend;
+            devDesc.AllowFallback = false;
+            devDesc.Headless = true;
+            devDesc.EnableValidation = true;
+            if (!device.Init(devDesc)) {
+                return Check(false, std::string(tag) + ": DeviceEpoch reset re-init failed.");
+            }
+            const uint64_t epoch2 = device.GetEpoch();
+            ok &= Check(epoch2 > epoch1,
+                        std::string(tag) + " C28-08.2 DeviceEpoch incremented (" +
+                            std::to_string(epoch1) + " -> " + std::to_string(epoch2) + ")");
+            struct DeviceGuard {
+                ~DeviceGuard() {
+                    RHI::RHIBindlessRegistry::Get().Shutdown();
+                    RHI::RHIPipelineCache::Get().Clear();
+                    RHI::RHIDevice::Get().Shutdown();
+                }
+            } dGuard;
+
+            auto& svc = RenderService::Get();
+            if (!svc.Init() || !svc.GetSceneRendererForTest()) {
+                return Check(false, std::string(tag) + ": Epoch2 RenderService::Init failed.");
+            }
+            struct ServiceGuard {
+                RHI::RHIDevice* Dev;
+                RenderService* S;
+                ~ServiceGuard() {
+                    if (Dev) Dev->WaitIdle();
+                    if (S) S->Shutdown();
+                }
+            } sGuard{ &device, &svc };
+
+            RHI::RHITexture resetCol, resetDep;
+            auto resetVT = std::make_shared<RHI::RHIViewTargets>();
+            ok &= Check(ConfigureColorDepthView(256u, 256u, resetCol, resetDep, resetVT, 1u),
+                        std::string(tag) + " C28-08.2 Epoch2 target configure");
+
+            const std::filesystem::path decalMatPath = scratchDir / (std::string(tag) + "_epoch2_decal.kitemat");
+            WriteTextFile(decalMatPath,
+                "MaterialAsset:\n"
+                "  AlbedoColor: [0.25, 0.55, 0.92, 1.0]\n"
+                "  Roughness: 0.25\n"
+                "  Metallic: 0.70\n");
+
+            auto cube = RHI::RHIMesh::CreateCube(1.0f);
+            auto sphere = RHI::RHIMesh::CreateSphere(0.7f, 20u, 12u);
+            if (!cube || !sphere) return false;
+
+            RenderWorld world{};
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.3f, 0.85f, 0.45f));
+            sun.Intensity = 2.0f;
+            sun.AmbientIntensity = 0.25f;
+            sun.CastsShadows = false;
+            world.DirectionalLight = sun;
+
+            RenderMeshInstance ball{};
+            ball.EntityID = 501u;
+            ball.StableUUID = 501ull;
+            ball.NativeMesh = sphere;
+            ball.NativeView = sphere->CaptureView();
+            ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
+            ball.PrevWorldTransform = ball.WorldTransform;
+            world.Meshes.push_back(ball);
+
+            RenderReflectionProbe probe{};
+            probe.EntityID = 502u;
+            probe.StableUUID = 502ull;
+            probe.BoxExtents = { 8.0f, 6.0f, 8.0f };
+            world.ReflectionProbes.push_back(probe);
+
+            RenderDecalVolume decal{};
+            decal.EntityID = 503u;
+            decal.StableUUID = 503ull;
+            decal.MaterialPath = decalMatPath.string();
+            decal.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -2.5f }) *
+                                   glm::scale(glm::mat4(1.0f), { 1.6f, 1.6f, 1.6f });
+            decal.WorldToLocal = glm::inverse(decal.WorldTransform);
+            decal.BoundsCenter = { 0.0f, 0.1f, -2.5f };
+            decal.BoundsRadius = 2.0f;
+            world.Decals.push_back(decal);
+
+            PerspectiveCamera cam;
+            cam.SetPosition({ 0.0f, 0.2f, 0.8f });
+            cam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+
+            ViewRequest req{};
+            req.Kind = RenderViewKind::Main;
+            req.Width = 256u;
+            req.Height = 256u;
+            req.Camera = cam;
+            req.CameraCut = true;
+            req.Settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+            req.Settings.EnableClusteredLighting = true;
+            req.Settings.EnableBindlessMaterials = true;
+            req.Settings.EnableShadows = false;
+            req.Settings.EnableSkybox = false;
+            req.Settings.EnableDecals = true;
+            req.Settings.EnableTAA = false;
+            req.ColorTarget = &resetCol;
+            req.DepthTarget = &resetDep;
+            req.ViewTargets = resetVT;
+
+            for (uint32_t f = 0; f < 3u; ++f) {
+                req.ProfilerFrameIndex = static_cast<uint64_t>(f + 1u);
+                const RenderResult r = svc.RenderView(world, req);
+                ok &= Check(r.Success, std::string(tag) + " C28-08.2 Epoch2 render frame " + std::to_string(f));
+            }
+            std::vector<uint32_t> ep2Px;
+            ok &= Check(ReadbackRGBA8(device, resetCol, ep2Px) && HasNonBlackPixel(ep2Px) &&
+                        svc.GetSceneRendererForTest()->GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::NativeDBuffer,
+                        std::string(tag) + " C28-08.2 DeviceEpoch reset recovered NativeDBuffer rendering PASS");
+            std::cout << "[INFO] " << tag << " C28-08.2 DeviceEpoch reset (" << epoch1 << " -> " << epoch2 << ") PASS\n";
+        }
+        return ok;
     }
 
 } // namespace
