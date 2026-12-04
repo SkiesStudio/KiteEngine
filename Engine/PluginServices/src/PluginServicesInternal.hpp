@@ -196,6 +196,7 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::NavigationService NavApi{};
     SDK::EnvironmentService EnvironmentApi{};
     SDK::ProceduralGeometryService ProceduralApi{};
+    SDK::AssetIOService AssetIOApi{};
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
@@ -820,5 +821,6 @@ inline bool IsFiniteQuat4(const float* q) {
 }
 
 void InitProceduralGeometryService(PluginServiceSession::State& state);
+void InitAssetIOService(PluginServiceSession::State& state);
 
 } // namespace Kite::PluginServicesDetail

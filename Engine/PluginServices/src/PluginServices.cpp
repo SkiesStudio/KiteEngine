@@ -1320,6 +1320,7 @@ bool PluginServiceSession::Bind(std::string& error) {
         return SDK::EnvironmentStatus::Ok;
     };
     InitProceduralGeometryService(*m_State);
+    InitAssetIOService(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1345,6 +1346,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::NavigationServiceId && size <= sizeof(SDK::NavigationService)) return &state->NavApi;
         if (service == SDK::EnvironmentServiceId && size <= sizeof(SDK::EnvironmentService)) return &state->EnvironmentApi;
         if (service == SDK::ProceduralGeometryServiceId && size <= sizeof(SDK::ProceduralGeometryService)) return &state->ProceduralApi;
+        if (service == SDK::AssetIOServiceId && size <= sizeof(SDK::AssetIOService)) return &state->AssetIOApi;
         return nullptr;
     };
 }
@@ -1391,6 +1393,7 @@ void PluginServiceSession::Stop() {
     m_State->NavApi = {};
     m_State->EnvironmentApi = {};
     m_State->ProceduralApi = {};
+    m_State->AssetIOApi = {};
     SceneExtensionRegistry::Unregister(ExtensionKeyString());
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;

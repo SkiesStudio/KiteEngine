@@ -10,7 +10,8 @@ set(KITE_PLUGIN_SDK_HEADERS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Physics.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Navigation.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Environment.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/ProceduralGeometry.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/ProceduralGeometry.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/AssetIO.hpp")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${KITE_PLUGIN_SDK_HEADERS}
