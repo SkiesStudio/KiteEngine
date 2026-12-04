@@ -170,7 +170,7 @@ namespace Kite {
 
         struct ClusterDAGSectionHeaderV1 {
             char Magic[4] = { 'C', 'D', 'A', 'G' };
-            uint32_t SchemaVersion = kStaticClusterDAGSchemaVersion;
+            uint32_t SchemaVersion = kStaticClusterDAGSchemaVersionV1;
             uint32_t MeshOptimizerVersion = 0u;
             uint32_t LevelCount = 0u;
             uint32_t MaxVertices = kStaticMeshletDefaultMaxVertices;
@@ -193,6 +193,42 @@ namespace Kite {
             uint32_t Reserved = 0u;
         };
         static_assert(sizeof(ClusterDAGSectionHeaderV1) == 144, "ClusterDAGSectionHeaderV1 must be 144 bytes");
+
+        struct ClusterDAGSectionHeaderV2 {
+            ClusterDAGSectionHeaderV1 Base{};
+            int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+            uint32_t QuantizedHeaderCount = 0u;
+            uint32_t QuantizedVertexCount = 0u;
+            uint32_t ReservedV2 = 0u;
+        };
+        static_assert(sizeof(ClusterDAGSectionHeaderV2) == 160, "ClusterDAGSectionHeaderV2 must be 160 bytes");
+
+        constexpr float kTwoPiF = 6.28318530717958647692f;
+
+        void BuildOrthonormalBasisCPU(const glm::vec3& n, glm::vec3& outB0, glm::vec3& outB1) {
+            const float s = (n.z >= 0.0f) ? 1.0f : -1.0f;
+            const float a = -1.0f / (s + n.z);
+            const float b = n.x * n.y * a;
+            outB0 = glm::vec3(1.0f + s * n.x * n.x * a, s * b, -s * n.x);
+            outB1 = glm::vec3(b, s + n.y * n.y * a, -n.y);
+        }
+
+        uint32_t AlignUp16U32(uint32_t v) {
+            return (v + 15u) & ~15u;
+        }
+
+        uint32_t AlignUp4U32(uint32_t v) {
+            return (v + 3u) & ~3u;
+        }
+
+        bool ExtractQuantizedDelta(const QuantizedClusterVertex& v, int32_t& outDX, int32_t& outDY, int32_t& outDZ) {
+            outDX = static_cast<int32_t>(v.Word0 & 0x3FFFu) - kStaticClusterDAGQuantizedDeltaBias;
+            outDY = static_cast<int32_t>((v.Word0 >> 14u) & 0x3FFFu) - kStaticClusterDAGQuantizedDeltaBias;
+            outDZ = static_cast<int32_t>(v.Word1 & 0x3FFFu) - kStaticClusterDAGQuantizedDeltaBias;
+            return outDX >= kStaticClusterDAGQuantizedDeltaMin && outDX <= kStaticClusterDAGQuantizedDeltaMax &&
+                   outDY >= kStaticClusterDAGQuantizedDeltaMin && outDY <= kStaticClusterDAGQuantizedDeltaMax &&
+                   outDZ >= kStaticClusterDAGQuantizedDeltaMin && outDZ <= kStaticClusterDAGQuantizedDeltaMax;
+        }
 
         struct ClusterDAGNodeRecordV1 {
             uint64_t StableNodeID = 0ull;
@@ -339,8 +375,23 @@ namespace Kite {
             return false;
         };
 
-        if (data.SchemaVersion != kStaticClusterDAGSchemaVersion) {
+        if (data.SchemaVersion != kStaticClusterDAGSchemaVersionV1 &&
+            data.SchemaVersion != kStaticClusterDAGSchemaVersion) {
             return fail("ClusterDAG SchemaVersion mismatch");
+        }
+        const bool isV2Quantized = (data.SchemaVersion == kStaticClusterDAGSchemaVersion);
+        if (isV2Quantized) {
+            if (data.QuantizeStepShift < -24 || data.QuantizeStepShift > 16) {
+                return fail("ClusterDAG QuantizeStepShift out of range");
+            }
+            if (data.QuantizedClusterHeaders.size() != data.Nodes.size() ||
+                data.QuantizedClusterVertices.size() != data.ClusterVertices.size()) {
+                return fail("ClusterDAG v2 quantized header/vertex array sizes mismatch");
+            }
+        } else {
+            if (!data.QuantizedClusterHeaders.empty() || !data.QuantizedClusterVertices.empty()) {
+                return fail("ClusterDAG v1 schema cannot carry quantized v2 arrays");
+            }
         }
         if (data.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
             return fail("ClusterDAG MeshOptimizerVersion mismatch");
@@ -667,6 +718,56 @@ namespace Kite {
         }
         if (visitedLeaves != leafNodeCount) {
             return fail("ClusterDAG root expansion failed to reach every leaf node");
+        }
+        if (isV2Quantized) {
+            std::vector<int32_t> expectedGrid(static_cast<size_t>(data.SourceVertexCount) * 3ull, 0);
+            std::vector<uint8_t> seenGrid(data.SourceVertexCount, 0u);
+            const double posTol = static_cast<double>(std::ldexp(1.0f, data.QuantizeStepShift)) * 0.5 + 1e-4;
+            for (uint32_t ni = 0u; ni < static_cast<uint32_t>(data.Nodes.size()); ++ni) {
+                const auto& n = data.Nodes[ni];
+                const auto& ch = data.QuantizedClusterHeaders[ni];
+                if (ch.QuantizeStepShift != data.QuantizeStepShift ||
+                    ch.VertexCount != n.VertexCount ||
+                    ch.TriangleCount != n.TriangleCount ||
+                    ch.OriginX != n.QuantizedOrigin[0] ||
+                    ch.OriginY != n.QuantizedOrigin[1] ||
+                    ch.OriginZ != n.QuantizedOrigin[2]) {
+                    return fail("ClusterDAG v2 node quantized header metadata mismatch");
+                }
+                for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
+                    const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                    const auto& qv = data.QuantizedClusterVertices[n.VertexOffset + lv];
+                    int32_t dx = 0, dy = 0, dz = 0;
+                    if (!ExtractQuantizedDelta(qv, dx, dy, dz)) {
+                        return fail("ClusterDAG v2 quantized position delta out of 14-bit range");
+                    }
+                    const int64_t gx64 = static_cast<int64_t>(ch.OriginX) + static_cast<int64_t>(dx);
+                    const int64_t gy64 = static_cast<int64_t>(ch.OriginY) + static_cast<int64_t>(dy);
+                    const int64_t gz64 = static_cast<int64_t>(ch.OriginZ) + static_cast<int64_t>(dz);
+                    const int32_t gx = static_cast<int32_t>(gx64);
+                    const int32_t gy = static_cast<int32_t>(gy64);
+                    const int32_t gz = static_cast<int32_t>(gz64);
+                    if (seenGrid[gv] == 0u) {
+                        seenGrid[gv] = 1u;
+                        expectedGrid[gv * 3u + 0u] = gx;
+                        expectedGrid[gv * 3u + 1u] = gy;
+                        expectedGrid[gv * 3u + 2u] = gz;
+                    } else if (expectedGrid[gv * 3u + 0u] != gx ||
+                               expectedGrid[gv * 3u + 1u] != gy ||
+                               expectedGrid[gv * 3u + 2u] != gz) {
+                        return fail("ClusterDAG v2 seam-locked quantized position mismatch across clusters");
+                    }
+                    if (optionalSource) {
+                        const glm::vec3 decPos = DequantizePosition(ch, qv);
+                        const glm::vec3& srcPos = optionalSource->Vertices[gv];
+                        if (std::fabs(decPos.x - srcPos.x) > posTol ||
+                            std::fabs(decPos.y - srcPos.y) > posTol ||
+                            std::fabs(decPos.z - srcPos.z) > posTol) {
+                            return fail("ClusterDAG v2 dequantized position exceeds quantization tolerance");
+                        }
+                    }
+                }
+            }
         }
         (void)maxNodeLevel;
         return true;
@@ -1249,6 +1350,197 @@ namespace Kite {
             }
         }
 
+        // Compute smooth vertex normals (if absent) and smooth area-weighted vertex tangents across source triangles.
+        const bool hasQuantNormals = (source.Normals.size() == vertexCount);
+        const bool hasQuantUVs = (source.UVs.size() == vertexCount);
+        std::vector<glm::vec3> smoothNormals(vertexCount, glm::vec3(0.0f));
+        if (hasQuantNormals) {
+            for (size_t vi = 0u; vi < vertexCount; ++vi) {
+                const glm::vec3& n = source.Normals[vi];
+                const float len2 = glm::dot(n, n);
+                smoothNormals[vi] = (len2 > 1e-12f) ? (n / std::sqrt(len2)) : glm::vec3(0.0f, 0.0f, 1.0f);
+            }
+        } else {
+            for (size_t ii = 0u; ii + 2u < source.Indices.size(); ii += 3u) {
+                const uint32_t i0 = source.Indices[ii + 0u];
+                const uint32_t i1 = source.Indices[ii + 1u];
+                const uint32_t i2 = source.Indices[ii + 2u];
+                const glm::vec3 fn = glm::cross(source.Vertices[i1] - source.Vertices[i0],
+                                                source.Vertices[i2] - source.Vertices[i0]);
+                smoothNormals[i0] += fn;
+                smoothNormals[i1] += fn;
+                smoothNormals[i2] += fn;
+            }
+            for (size_t vi = 0u; vi < vertexCount; ++vi) {
+                const float len2 = glm::dot(smoothNormals[vi], smoothNormals[vi]);
+                smoothNormals[vi] = (len2 > 1e-12f) ? (smoothNormals[vi] / std::sqrt(len2)) : glm::vec3(0.0f, 0.0f, 1.0f);
+            }
+        }
+
+        std::vector<glm::vec3> accumT(vertexCount, glm::vec3(0.0f));
+        std::vector<glm::vec3> accumB(vertexCount, glm::vec3(0.0f));
+        if (hasQuantUVs) {
+            for (size_t ii = 0u; ii + 2u < source.Indices.size(); ii += 3u) {
+                const uint32_t i0 = source.Indices[ii + 0u];
+                const uint32_t i1 = source.Indices[ii + 1u];
+                const uint32_t i2 = source.Indices[ii + 2u];
+                const glm::vec3 e1 = source.Vertices[i1] - source.Vertices[i0];
+                const glm::vec3 e2 = source.Vertices[i2] - source.Vertices[i0];
+                const float area = 0.5f * glm::length(glm::cross(e1, e2));
+                const float du1 = source.UVs[i1].x - source.UVs[i0].x;
+                const float dv1 = source.UVs[i1].y - source.UVs[i0].y;
+                const float du2 = source.UVs[i2].x - source.UVs[i0].x;
+                const float dv2 = source.UVs[i2].y - source.UVs[i0].y;
+                const float det = du1 * dv2 - du2 * dv1;
+                if (area > 1e-10f && std::fabs(det) > 1e-12f) {
+                    const float invDet = 1.0f / det;
+                    const glm::vec3 tTri = (e1 * dv2 - e2 * dv1) * invDet;
+                    const glm::vec3 bTri = (e2 * du1 - e1 * du2) * invDet;
+                    const float tLen = glm::length(tTri);
+                    const float bLen = glm::length(bTri);
+                    if (tLen > 1e-10f) {
+                        const glm::vec3 tNorm = (tTri / tLen) * area;
+                        accumT[i0] += tNorm;
+                        accumT[i1] += tNorm;
+                        accumT[i2] += tNorm;
+                    }
+                    if (bLen > 1e-10f) {
+                        const glm::vec3 bNorm = (bTri / bLen) * area;
+                        accumB[i0] += bNorm;
+                        accumB[i1] += bNorm;
+                        accumB[i2] += bNorm;
+                    }
+                }
+            }
+        }
+
+        std::vector<glm::vec3> smoothTangents(vertexCount, glm::vec3(1.0f, 0.0f, 0.0f));
+        std::vector<float> smoothTangentSigns(vertexCount, 1.0f);
+        std::vector<uint8_t> vertexHasTangent(vertexCount, 0u);
+        for (size_t vi = 0u; vi < vertexCount; ++vi) {
+            const glm::vec3& n = smoothNormals[vi];
+            const glm::vec3 tOrtho = accumT[vi] - n * glm::dot(n, accumT[vi]);
+            const float tLen2 = glm::dot(tOrtho, tOrtho);
+            if (tLen2 > 1e-10f) {
+                smoothTangents[vi] = tOrtho / std::sqrt(tLen2);
+                smoothTangentSigns[vi] = (glm::dot(glm::cross(n, smoothTangents[vi]), accumB[vi]) < 0.0f) ? -1.0f : 1.0f;
+                vertexHasTangent[vi] = 1u;
+            } else {
+                glm::vec3 b0, b1;
+                BuildOrthonormalBasisCPU(n, b0, b1);
+                smoothTangents[vi] = b0;
+                smoothTangentSigns[vi] = 1.0f;
+                vertexHasTangent[vi] = 0u;
+            }
+        }
+
+        // Select a single mesh-uniform power-of-2 QuantizeStepShift so every vertex across all clusters/LODs
+        // lands on the same crack-free global grid and every cluster fits 14-bit biased signed deltas [-8192, 8191].
+        double maxAbsCoord = 0.0;
+        for (const auto& v : source.Vertices) {
+            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.x)));
+            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.y)));
+            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.z)));
+        }
+        double maxClusterSpan = 0.0;
+        for (const auto& n : data.Nodes) {
+            const glm::vec3 span = n.BoundsMax - n.BoundsMin;
+            maxClusterSpan = std::max(maxClusterSpan, static_cast<double>(span.x));
+            maxClusterSpan = std::max(maxClusterSpan, static_cast<double>(span.y));
+            maxClusterSpan = std::max(maxClusterSpan, static_cast<double>(span.z));
+        }
+
+        int32_t chosenStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        while (chosenStepShift < 16) {
+            const double invStep = std::ldexp(1.0, -chosenStepShift);
+            if (maxClusterSpan * invStep <= 16000.0 && maxAbsCoord * invStep <= 1073741824.0) {
+                break;
+            }
+            ++chosenStepShift;
+        }
+        data.SchemaVersion = kStaticClusterDAGSchemaVersion;
+        data.QuantizeStepShift = chosenStepShift;
+        data.QuantizedClusterHeaders.resize(data.Nodes.size());
+        data.QuantizedClusterVertices.resize(data.ClusterVertices.size());
+
+        std::vector<int32_t> globalGridX(vertexCount, 0);
+        std::vector<int32_t> globalGridY(vertexCount, 0);
+        std::vector<int32_t> globalGridZ(vertexCount, 0);
+        for (size_t vi = 0u; vi < vertexCount; ++vi) {
+            globalGridX[vi] = QuantizePositionAxis(source.Vertices[vi].x, chosenStepShift);
+            globalGridY[vi] = QuantizePositionAxis(source.Vertices[vi].y, chosenStepShift);
+            globalGridZ[vi] = QuantizePositionAxis(source.Vertices[vi].z, chosenStepShift);
+        }
+
+        uint32_t runningVBytes = 0u;
+        uint32_t runningTBytes = 0u;
+        for (uint32_t ni = 0u; ni < static_cast<uint32_t>(data.Nodes.size()); ++ni) {
+            auto& n = data.Nodes[ni];
+            int64_t qMinX = std::numeric_limits<int64_t>::max();
+            int64_t qMinY = std::numeric_limits<int64_t>::max();
+            int64_t qMinZ = std::numeric_limits<int64_t>::max();
+            int64_t qMaxX = std::numeric_limits<int64_t>::lowest();
+            int64_t qMaxY = std::numeric_limits<int64_t>::lowest();
+            int64_t qMaxZ = std::numeric_limits<int64_t>::lowest();
+            glm::vec2 uvMin(std::numeric_limits<float>::max());
+            glm::vec2 uvMax(std::numeric_limits<float>::lowest());
+
+            for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
+                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                qMinX = std::min<int64_t>(qMinX, globalGridX[gv]);
+                qMinY = std::min<int64_t>(qMinY, globalGridY[gv]);
+                qMinZ = std::min<int64_t>(qMinZ, globalGridZ[gv]);
+                qMaxX = std::max<int64_t>(qMaxX, globalGridX[gv]);
+                qMaxY = std::max<int64_t>(qMaxY, globalGridY[gv]);
+                qMaxZ = std::max<int64_t>(qMaxZ, globalGridZ[gv]);
+                const glm::vec2 uv = hasQuantUVs ? source.UVs[gv] : glm::vec2(0.0f);
+                uvMin = glm::min(uvMin, uv);
+                uvMax = glm::max(uvMax, uv);
+            }
+
+            GPUQuantizedClusterHeader ch{};
+            ch.OriginX = static_cast<int32_t>((qMinX + qMaxX) / 2);
+            ch.OriginY = static_cast<int32_t>((qMinY + qMaxY) / 2);
+            ch.OriginZ = static_cast<int32_t>((qMinZ + qMaxZ) / 2);
+            ch.QuantizeStepShift = chosenStepShift;
+            ch.UVMinX = uvMin.x;
+            ch.UVMinY = uvMin.y;
+            const glm::vec2 uvSpan = glm::max(uvMax - uvMin, glm::vec2(0.0f));
+            ch.UVRangeX = (uvSpan.x > 1e-8f) ? uvSpan.x : 0.0f;
+            ch.UVRangeY = (uvSpan.y > 1e-8f) ? uvSpan.y : 0.0f;
+            ch.VertexByteOffset = runningVBytes;
+            ch.TriangleByteOffset = runningTBytes;
+            ch.VertexCount = n.VertexCount;
+            ch.TriangleCount = n.TriangleCount;
+
+            runningVBytes += n.VertexCount * static_cast<uint32_t>(sizeof(QuantizedClusterVertex));
+            runningTBytes += AlignUp4U32(n.TriangleCount * 3u);
+
+            n.QuantizedOrigin[0] = ch.OriginX;
+            n.QuantizedOrigin[1] = ch.OriginY;
+            n.QuantizedOrigin[2] = ch.OriginZ;
+            n.QuantizedUVMin[0] = ch.UVMinX;
+            n.QuantizedUVMin[1] = ch.UVMinY;
+            n.QuantizedUVRange[0] = ch.UVRangeX;
+            n.QuantizedUVRange[1] = ch.UVRangeY;
+            data.QuantizedClusterHeaders[ni] = ch;
+
+            for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
+                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                const glm::vec2 uv = hasQuantUVs ? source.UVs[gv] : glm::vec2(0.0f);
+                const bool isExterior = (data.ClusterVertexBoundaryFlags[n.VertexOffset + lv] & kStaticClusterDAGVertexBoundaryExterior) != 0u;
+                data.QuantizedClusterVertices[n.VertexOffset + lv] = EncodeQuantizedClusterVertex(
+                    ch,
+                    source.Vertices[gv],
+                    smoothNormals[gv],
+                    smoothTangents[gv],
+                    smoothTangentSigns[gv],
+                    vertexHasTangent[gv] != 0u,
+                    uv,
+                    isExterior);
+            }
+        }
+
         std::string valErr;
         if (!Validate(data, &source, &valErr)) {
             return fail("Built ClusterDAG failed validation: " + valErr);
@@ -1278,27 +1570,54 @@ namespace Kite {
             outBytes.insert(outBytes.end(), p, p + n);
         };
 
-        ClusterDAGSectionHeaderV1 hdr{};
-        hdr.SchemaVersion = data.SchemaVersion;
-        hdr.MeshOptimizerVersion = data.MeshOptimizerVersion;
-        hdr.LevelCount = data.LevelCount;
-        hdr.MaxVertices = data.MaxVertices;
-        hdr.MaxTriangles = data.MaxTriangles;
-        hdr.SourceVertexCount = data.SourceVertexCount;
-        hdr.SourceIndexCount = data.SourceIndexCount;
-        std::memcpy(hdr.SourceGeometryHash, data.SourceGeometryHash.Bytes.data(), 32u);
-        std::memcpy(hdr.ProfileHash, data.ProfileHash.Bytes.data(), 32u);
-        hdr.MaterialRangeCount = static_cast<uint32_t>(data.MaterialRanges.size());
-        hdr.NodeCount = static_cast<uint32_t>(data.Nodes.size());
-        hdr.GroupCount = static_cast<uint32_t>(data.Groups.size());
-        hdr.RootNodeCount = static_cast<uint32_t>(data.RootNodeIndices.size());
-        hdr.GroupChildNodeCount = static_cast<uint32_t>(data.GroupChildNodes.size());
-        hdr.GroupParentNodeCount = static_cast<uint32_t>(data.GroupParentNodes.size());
-        hdr.ClusterVertexCount = static_cast<uint32_t>(data.ClusterVertices.size());
-        hdr.ClusterTriangleByteCount = static_cast<uint32_t>(data.ClusterTriangles.size());
-        hdr.ClusterVertexBoundaryFlagCount = static_cast<uint32_t>(data.ClusterVertexBoundaryFlags.size());
-        hdr.LeafSourceTriangleCount = static_cast<uint32_t>(data.LeafSourceTriangleIndices.size());
-        appendBytes(&hdr, sizeof(hdr));
+        if (data.SchemaVersion == kStaticClusterDAGSchemaVersionV1) {
+            ClusterDAGSectionHeaderV1 hdr{};
+            hdr.SchemaVersion = kStaticClusterDAGSchemaVersionV1;
+            hdr.MeshOptimizerVersion = data.MeshOptimizerVersion;
+            hdr.LevelCount = data.LevelCount;
+            hdr.MaxVertices = data.MaxVertices;
+            hdr.MaxTriangles = data.MaxTriangles;
+            hdr.SourceVertexCount = data.SourceVertexCount;
+            hdr.SourceIndexCount = data.SourceIndexCount;
+            std::memcpy(hdr.SourceGeometryHash, data.SourceGeometryHash.Bytes.data(), 32u);
+            std::memcpy(hdr.ProfileHash, data.ProfileHash.Bytes.data(), 32u);
+            hdr.MaterialRangeCount = static_cast<uint32_t>(data.MaterialRanges.size());
+            hdr.NodeCount = static_cast<uint32_t>(data.Nodes.size());
+            hdr.GroupCount = static_cast<uint32_t>(data.Groups.size());
+            hdr.RootNodeCount = static_cast<uint32_t>(data.RootNodeIndices.size());
+            hdr.GroupChildNodeCount = static_cast<uint32_t>(data.GroupChildNodes.size());
+            hdr.GroupParentNodeCount = static_cast<uint32_t>(data.GroupParentNodes.size());
+            hdr.ClusterVertexCount = static_cast<uint32_t>(data.ClusterVertices.size());
+            hdr.ClusterTriangleByteCount = static_cast<uint32_t>(data.ClusterTriangles.size());
+            hdr.ClusterVertexBoundaryFlagCount = static_cast<uint32_t>(data.ClusterVertexBoundaryFlags.size());
+            hdr.LeafSourceTriangleCount = static_cast<uint32_t>(data.LeafSourceTriangleIndices.size());
+            appendBytes(&hdr, sizeof(hdr));
+        } else {
+            ClusterDAGSectionHeaderV2 hdr{};
+            hdr.Base.SchemaVersion = kStaticClusterDAGSchemaVersion;
+            hdr.Base.MeshOptimizerVersion = data.MeshOptimizerVersion;
+            hdr.Base.LevelCount = data.LevelCount;
+            hdr.Base.MaxVertices = data.MaxVertices;
+            hdr.Base.MaxTriangles = data.MaxTriangles;
+            hdr.Base.SourceVertexCount = data.SourceVertexCount;
+            hdr.Base.SourceIndexCount = data.SourceIndexCount;
+            std::memcpy(hdr.Base.SourceGeometryHash, data.SourceGeometryHash.Bytes.data(), 32u);
+            std::memcpy(hdr.Base.ProfileHash, data.ProfileHash.Bytes.data(), 32u);
+            hdr.Base.MaterialRangeCount = static_cast<uint32_t>(data.MaterialRanges.size());
+            hdr.Base.NodeCount = static_cast<uint32_t>(data.Nodes.size());
+            hdr.Base.GroupCount = static_cast<uint32_t>(data.Groups.size());
+            hdr.Base.RootNodeCount = static_cast<uint32_t>(data.RootNodeIndices.size());
+            hdr.Base.GroupChildNodeCount = static_cast<uint32_t>(data.GroupChildNodes.size());
+            hdr.Base.GroupParentNodeCount = static_cast<uint32_t>(data.GroupParentNodes.size());
+            hdr.Base.ClusterVertexCount = static_cast<uint32_t>(data.ClusterVertices.size());
+            hdr.Base.ClusterTriangleByteCount = static_cast<uint32_t>(data.ClusterTriangles.size());
+            hdr.Base.ClusterVertexBoundaryFlagCount = static_cast<uint32_t>(data.ClusterVertexBoundaryFlags.size());
+            hdr.Base.LeafSourceTriangleCount = static_cast<uint32_t>(data.LeafSourceTriangleIndices.size());
+            hdr.QuantizeStepShift = data.QuantizeStepShift;
+            hdr.QuantizedHeaderCount = static_cast<uint32_t>(data.QuantizedClusterHeaders.size());
+            hdr.QuantizedVertexCount = static_cast<uint32_t>(data.QuantizedClusterVertices.size());
+            appendBytes(&hdr, sizeof(hdr));
+        }
 
         appendBytes(data.MaterialRanges.data(), data.MaterialRanges.size() * sizeof(StaticMeshMaterialRange));
 
@@ -1358,6 +1677,12 @@ namespace Kite {
         appendBytes(data.ClusterTriangles.data(), data.ClusterTriangles.size() * sizeof(uint8_t));
         appendBytes(data.ClusterVertexBoundaryFlags.data(), data.ClusterVertexBoundaryFlags.size() * sizeof(uint8_t));
         appendBytes(data.LeafSourceTriangleIndices.data(), data.LeafSourceTriangleIndices.size() * sizeof(uint32_t));
+        if (data.SchemaVersion == kStaticClusterDAGSchemaVersion) {
+            appendBytes(data.QuantizedClusterHeaders.data(),
+                        data.QuantizedClusterHeaders.size() * sizeof(GPUQuantizedClusterHeader));
+            appendBytes(data.QuantizedClusterVertices.data(),
+                        data.QuantizedClusterVertices.size() * sizeof(QuantizedClusterVertex));
+        }
         return true;
     }
 
@@ -1381,15 +1706,28 @@ namespace Kite {
             return true;
         };
 
-        ClusterDAGSectionHeaderV1 hdr{};
+        ClusterDAGSectionHeaderV2 hdrV2{};
+        ClusterDAGSectionHeaderV1& hdr = hdrV2.Base;
         if (!readBytes(&hdr, sizeof(hdr))) {
             return fail("CDAG section smaller than header");
         }
         if (std::memcmp(hdr.Magic, "CDAG", 4) != 0) {
             return fail("CDAG section magic mismatch");
         }
-        if (hdr.SchemaVersion != kStaticClusterDAGSchemaVersion) {
+        if (hdr.SchemaVersion != kStaticClusterDAGSchemaVersionV1 &&
+            hdr.SchemaVersion != kStaticClusterDAGSchemaVersion) {
             return fail("CDAG schema version mismatch");
+        }
+        const bool isV2 = (hdr.SchemaVersion == kStaticClusterDAGSchemaVersion);
+        if (isV2) {
+            const size_t extBytes = sizeof(ClusterDAGSectionHeaderV2) - sizeof(ClusterDAGSectionHeaderV1);
+            if (!readBytes(reinterpret_cast<uint8_t*>(&hdrV2) + sizeof(ClusterDAGSectionHeaderV1), extBytes)) {
+                return fail("CDAG v2 section smaller than extended header");
+            }
+            if (hdrV2.QuantizedHeaderCount != hdr.NodeCount ||
+                hdrV2.QuantizedVertexCount != hdr.ClusterVertexCount) {
+                return fail("CDAG v2 quantized counts mismatch");
+            }
         }
         if (hdr.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
             return fail("CDAG meshoptimizer version mismatch");
@@ -1410,6 +1748,7 @@ namespace Kite {
             return true;
         };
         size_t rangeB = 0u, nodeB = 0u, grpB = 0u, rootB = 0u, gChildB = 0u, gParB = 0u, vB = 0u, tB = 0u, bfB = 0u, ltB = 0u;
+        size_t qhB = 0u, qvB = 0u;
         if (!checkedMul(hdr.MaterialRangeCount, sizeof(StaticMeshMaterialRange), rangeB) ||
             !checkedMul(hdr.NodeCount, sizeof(ClusterDAGNodeRecordV1), nodeB) ||
             !checkedMul(hdr.GroupCount, sizeof(ClusterDAGGroupRecordV1), grpB) ||
@@ -1419,12 +1758,14 @@ namespace Kite {
             !checkedMul(hdr.ClusterVertexCount, sizeof(uint32_t), vB) ||
             !checkedMul(hdr.ClusterTriangleByteCount, sizeof(uint8_t), tB) ||
             !checkedMul(hdr.ClusterVertexBoundaryFlagCount, sizeof(uint8_t), bfB) ||
-            !checkedMul(hdr.LeafSourceTriangleCount, sizeof(uint32_t), ltB)) {
+            !checkedMul(hdr.LeafSourceTriangleCount, sizeof(uint32_t), ltB) ||
+            (isV2 && (!checkedMul(hdrV2.QuantizedHeaderCount, sizeof(GPUQuantizedClusterHeader), qhB) ||
+                      !checkedMul(hdrV2.QuantizedVertexCount, sizeof(QuantizedClusterVertex), qvB)))) {
             return fail("CDAG payload byte size overflow");
         }
 
         size_t totalNeeded = 0u;
-        for (size_t p : { rangeB, nodeB, grpB, rootB, gChildB, gParB, vB, tB, bfB, ltB }) {
+        for (size_t p : { rangeB, nodeB, grpB, rootB, gChildB, gParB, vB, tB, bfB, ltB, qhB, qvB }) {
             if (p > std::numeric_limits<size_t>::max() - totalNeeded) return fail("CDAG total payload overflow");
             totalNeeded += p;
         }
@@ -1514,6 +1855,27 @@ namespace Kite {
             return fail("CDAG failed reading payload arrays");
         }
 
+        if (isV2) {
+            outData.QuantizeStepShift = hdrV2.QuantizeStepShift;
+            outData.QuantizedClusterHeaders.resize(hdrV2.QuantizedHeaderCount);
+            outData.QuantizedClusterVertices.resize(hdrV2.QuantizedVertexCount);
+            if (!readBytes(outData.QuantizedClusterHeaders.data(), qhB) ||
+                !readBytes(outData.QuantizedClusterVertices.data(), qvB)) {
+                return fail("CDAG v2 failed reading quantized arrays");
+            }
+            for (uint32_t i = 0u; i < hdr.NodeCount; ++i) {
+                const auto& ch = outData.QuantizedClusterHeaders[i];
+                auto& n = outData.Nodes[i];
+                n.QuantizedOrigin[0] = ch.OriginX;
+                n.QuantizedOrigin[1] = ch.OriginY;
+                n.QuantizedOrigin[2] = ch.OriginZ;
+                n.QuantizedUVMin[0] = ch.UVMinX;
+                n.QuantizedUVMin[1] = ch.UVMinY;
+                n.QuantizedUVRange[0] = ch.UVRangeX;
+                n.QuantizedUVRange[1] = ch.UVRangeY;
+            }
+        }
+
         return Validate(outData, nullptr, outError);
     }
 
@@ -1522,9 +1884,231 @@ namespace Kite {
                                                                std::string* outError) {
         outSection = {};
         std::memcpy(outSection.FourCC, "CDAG", 4);
-        outSection.SchemaVersion = kStaticClusterDAGSchemaVersion;
+        outSection.SchemaVersion = data.SchemaVersion;
         outSection.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         return SerializeClusterDAGSection(data, outSection.Data, outError);
+    }
+
+    int32_t StaticClusterDAGBuilder::QuantizePositionAxis(float coord, int32_t stepShift) {
+        const double invStep = std::ldexp(1.0, -stepShift);
+        const double scaled = static_cast<double>(coord) * invStep;
+        const long long q = std::llround(scaled);
+        return static_cast<int32_t>(std::clamp<long long>(
+            q,
+            static_cast<long long>(std::numeric_limits<int32_t>::min() / 2),
+            static_cast<long long>(std::numeric_limits<int32_t>::max() / 2)));
+    }
+
+    float StaticClusterDAGBuilder::DequantizePositionAxis(int32_t originAxis, int32_t deltaAxis, int32_t stepShift) {
+        const int64_t grid = static_cast<int64_t>(originAxis) + static_cast<int64_t>(deltaAxis);
+        return static_cast<float>(grid) * std::ldexp(1.0f, stepShift);
+    }
+
+    glm::vec3 StaticClusterDAGBuilder::DequantizePosition(const GPUQuantizedClusterHeader& header,
+                                                            const QuantizedClusterVertex& vtx) {
+        int32_t dx = 0, dy = 0, dz = 0;
+        ExtractQuantizedDelta(vtx, dx, dy, dz);
+        return glm::vec3(
+            DequantizePositionAxis(header.OriginX, dx, header.QuantizeStepShift),
+            DequantizePositionAxis(header.OriginY, dy, header.QuantizeStepShift),
+            DequantizePositionAxis(header.OriginZ, dz, header.QuantizeStepShift));
+    }
+
+    uint16_t StaticClusterDAGBuilder::EncodeOctNormal16(const glm::vec3& normal) {
+        glm::vec3 n = normal;
+        const float len2 = glm::dot(n, n);
+        n = (len2 > 1e-12f) ? (n / std::sqrt(len2)) : glm::vec3(0.0f, 0.0f, 1.0f);
+        const float invL1 = 1.0f / (std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z));
+        float ox = n.x * invL1;
+        float oy = n.y * invL1;
+        if (n.z < 0.0f) {
+            const float wx = (1.0f - std::fabs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+            const float wy = (1.0f - std::fabs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+            ox = wx;
+            oy = wy;
+        }
+        const uint32_t qx = static_cast<uint32_t>(std::clamp(std::lround((ox * 0.5f + 0.5f) * 255.0f), 0l, 255l));
+        const uint32_t qy = static_cast<uint32_t>(std::clamp(std::lround((oy * 0.5f + 0.5f) * 255.0f), 0l, 255l));
+        return static_cast<uint16_t>(qx | (qy << 8u));
+    }
+
+    glm::vec3 StaticClusterDAGBuilder::DecodeOctNormal16(uint16_t packed) {
+        const uint32_t ox = packed & 0xFFu;
+        const uint32_t oy = (packed >> 8u) & 0xFFu;
+        const float fx = static_cast<float>(ox) * (2.0f / 255.0f) - 1.0f;
+        const float fy = static_cast<float>(oy) * (2.0f / 255.0f) - 1.0f;
+        glm::vec3 n(fx, fy, 1.0f - std::fabs(fx) - std::fabs(fy));
+        const float t = std::clamp(-n.z, 0.0f, 1.0f);
+        n.x += (n.x >= 0.0f) ? -t : t;
+        n.y += (n.y >= 0.0f) ? -t : t;
+        const float len2 = glm::dot(n, n);
+        return (len2 > 1e-12f) ? (n / std::sqrt(len2)) : glm::vec3(0.0f, 0.0f, 1.0f);
+    }
+
+    uint32_t StaticClusterDAGBuilder::EncodeTangentAngleSign(const glm::vec3& decodedNormal,
+                                                             const glm::vec3& tangent,
+                                                             float handednessSign,
+                                                             uint32_t& outSignBit) {
+        glm::vec3 b0, b1;
+        BuildOrthonormalBasisCPU(decodedNormal, b0, b1);
+        glm::vec3 tPerp = tangent - decodedNormal * glm::dot(decodedNormal, tangent);
+        const float tLen2 = glm::dot(tPerp, tPerp);
+        tPerp = (tLen2 > 1e-12f) ? (tPerp / std::sqrt(tLen2)) : b0;
+
+        float theta = std::atan2(glm::dot(tPerp, b1), glm::dot(tPerp, b0));
+        if (theta < 0.0f) {
+            theta += kTwoPiF;
+        }
+        const uint32_t qAngle = static_cast<uint32_t>(std::lround((theta / kTwoPiF) * 1024.0f)) & 0x3FFu;
+        outSignBit = (handednessSign < 0.0f) ? 1u : 0u;
+        return qAngle;
+    }
+
+    glm::vec4 StaticClusterDAGBuilder::DecodeTangentAngleSign(const glm::vec3& decodedNormal,
+                                                              uint32_t angle10,
+                                                              uint32_t signBit) {
+        glm::vec3 b0, b1;
+        BuildOrthonormalBasisCPU(decodedNormal, b0, b1);
+        const float angle = static_cast<float>(angle10 & 0x3FFu) * (kTwoPiF / 1024.0f);
+        const glm::vec3 tangentDir = std::cos(angle) * b0 + std::sin(angle) * b1;
+        return glm::vec4(tangentDir, (signBit != 0u) ? -1.0f : 1.0f);
+    }
+
+    QuantizedClusterVertex StaticClusterDAGBuilder::EncodeQuantizedClusterVertex(
+        const GPUQuantizedClusterHeader& header,
+        const glm::vec3& pos,
+        const glm::vec3& normal,
+        const glm::vec3& tangent,
+        float tangentSign,
+        bool hasTangent,
+        const glm::vec2& uv0,
+        bool isExteriorBoundary) {
+        const int32_t qx = QuantizePositionAxis(pos.x, header.QuantizeStepShift);
+        const int32_t qy = QuantizePositionAxis(pos.y, header.QuantizeStepShift);
+        const int32_t qz = QuantizePositionAxis(pos.z, header.QuantizeStepShift);
+        const int32_t dx = std::clamp(qx - header.OriginX, kStaticClusterDAGQuantizedDeltaMin, kStaticClusterDAGQuantizedDeltaMax);
+        const int32_t dy = std::clamp(qy - header.OriginY, kStaticClusterDAGQuantizedDeltaMin, kStaticClusterDAGQuantizedDeltaMax);
+        const int32_t dz = std::clamp(qz - header.OriginZ, kStaticClusterDAGQuantizedDeltaMin, kStaticClusterDAGQuantizedDeltaMax);
+
+        const uint32_t ux = static_cast<uint32_t>(dx + kStaticClusterDAGQuantizedDeltaBias) & 0x3FFFu;
+        const uint32_t uy = static_cast<uint32_t>(dy + kStaticClusterDAGQuantizedDeltaBias) & 0x3FFFu;
+        const uint32_t uz = static_cast<uint32_t>(dz + kStaticClusterDAGQuantizedDeltaBias) & 0x3FFFu;
+
+        uint32_t flags = 0u;
+        if (isExteriorBoundary) {
+            flags |= kStaticClusterDAGQVertexFlagExterior;
+        }
+        if (hasTangent) {
+            flags |= kStaticClusterDAGQVertexFlagHasTangent;
+        }
+
+        const uint16_t oct16 = EncodeOctNormal16(normal);
+        const glm::vec3 decN = DecodeOctNormal16(oct16);
+        uint32_t signBit = 0u;
+        const uint32_t angle10 = EncodeTangentAngleSign(decN, tangent, tangentSign, signBit);
+
+        const float uNorm = (header.UVRangeX > 1e-8f) ? std::clamp((uv0.x - header.UVMinX) / header.UVRangeX, 0.0f, 1.0f) : 0.0f;
+        const float vNorm = (header.UVRangeY > 1e-8f) ? std::clamp((uv0.y - header.UVMinY) / header.UVRangeY, 0.0f, 1.0f) : 0.0f;
+        const uint32_t uQ = static_cast<uint32_t>(std::lround(uNorm * 2047.0f)) & 0x7FFu;
+        const uint32_t vQ = static_cast<uint32_t>(std::lround(vNorm * 2047.0f)) & 0x7FFu;
+
+        QuantizedClusterVertex outV{};
+        outV.Word0 = ux | (uy << 14u) | ((flags & 0xFu) << 28u);
+        outV.Word1 = uz | (static_cast<uint32_t>(oct16) << 14u) | (signBit << 30u) | ((hasTangent ? 1u : 0u) << 31u);
+        outV.Word2 = (angle10 & 0x3FFu) | (uQ << 10u) | (vQ << 21u);
+        return outV;
+    }
+
+    void StaticClusterDAGBuilder::DecodeQuantizedClusterVertex(const GPUQuantizedClusterHeader& header,
+                                                               const QuantizedClusterVertex& vtx,
+                                                               glm::vec3& outPos,
+                                                               glm::vec3& outNormal,
+                                                               glm::vec4& outTangent,
+                                                               glm::vec2& outUV0,
+                                                               bool* outExteriorBoundary,
+                                                               bool* outHasTangent) {
+        outPos = DequantizePosition(header, vtx);
+        const uint16_t oct16 = static_cast<uint16_t>((vtx.Word1 >> 14u) & 0xFFFFu);
+        outNormal = DecodeOctNormal16(oct16);
+        const uint32_t angle10 = vtx.Word2 & 0x3FFu;
+        const uint32_t signBit = (vtx.Word1 >> 30u) & 1u;
+        outTangent = DecodeTangentAngleSign(outNormal, angle10, signBit);
+
+        const uint32_t uQ = (vtx.Word2 >> 10u) & 0x7FFu;
+        const uint32_t vQ = (vtx.Word2 >> 21u) & 0x7FFu;
+        outUV0 = glm::vec2(
+            header.UVMinX + static_cast<float>(uQ) * (header.UVRangeX / 2047.0f),
+            header.UVMinY + static_cast<float>(vQ) * (header.UVRangeY / 2047.0f));
+
+        const uint32_t flags = (vtx.Word0 >> 28u) & 0xFu;
+        if (outExteriorBoundary) {
+            *outExteriorBoundary = (flags & kStaticClusterDAGQVertexFlagExterior) != 0u;
+        }
+        if (outHasTangent) {
+            *outHasTangent = (flags & kStaticClusterDAGQVertexFlagHasTangent) != 0u;
+        }
+    }
+
+    bool StaticClusterDAGBuilder::PackQuantizedClusterPayload(const StaticClusterDAGData& data,
+                                                              std::vector<uint8_t>& outPayload,
+                                                              std::string* outError) {
+        outPayload.clear();
+        if (!Validate(data, nullptr, outError)) {
+            return false;
+        }
+        if (data.SchemaVersion != kStaticClusterDAGSchemaVersion ||
+            data.QuantizedClusterHeaders.size() != data.Nodes.size() ||
+            data.QuantizedClusterVertices.size() != data.ClusterVertices.size()) {
+            if (outError) {
+                *outError = "PackQuantizedClusterPayload requires CDAG v2 quantized data";
+            }
+            return false;
+        }
+
+        const uint32_t nodeCount = static_cast<uint32_t>(data.Nodes.size());
+        const uint32_t headersOff = static_cast<uint32_t>(sizeof(GPUQuantizedClusterPayloadHeader));
+        const uint32_t headersBytes = nodeCount * static_cast<uint32_t>(sizeof(GPUQuantizedClusterHeader));
+        const uint32_t vertsOff = AlignUp16U32(headersOff + headersBytes);
+        const uint32_t vertsBytes = static_cast<uint32_t>(data.QuantizedClusterVertices.size() * sizeof(QuantizedClusterVertex));
+        const uint32_t trisOff = AlignUp16U32(vertsOff + vertsBytes);
+
+        std::vector<GPUQuantizedClusterHeader> gpuHeaders = data.QuantizedClusterHeaders;
+        uint32_t runningTriBytes = 0u;
+        for (uint32_t ni = 0u; ni < nodeCount; ++ni) {
+            const auto& n = data.Nodes[ni];
+            gpuHeaders[ni].VertexByteOffset = vertsOff + n.VertexOffset * static_cast<uint32_t>(sizeof(QuantizedClusterVertex));
+            gpuHeaders[ni].TriangleByteOffset = trisOff + runningTriBytes;
+            runningTriBytes += AlignUp4U32(n.TriangleCount * 3u);
+        }
+
+        const uint32_t totalBytes = AlignUp16U32(trisOff + runningTriBytes);
+        outPayload.assign(totalBytes, 0u);
+
+        GPUQuantizedClusterPayloadHeader hdr{};
+        hdr.Magic = kStaticClusterDAGQuantizedMagic;
+        hdr.Version = kStaticClusterDAGQuantizedVersion;
+        hdr.NodeCount = nodeCount;
+        hdr.QuantizeStepShift = data.QuantizeStepShift;
+        hdr.HeadersByteOffset = headersOff;
+        hdr.VerticesByteOffset = vertsOff;
+        hdr.TrianglesByteOffset = trisOff;
+        hdr.TotalPayloadBytes = totalBytes;
+
+        std::memcpy(outPayload.data(), &hdr, sizeof(hdr));
+        std::memcpy(outPayload.data() + headersOff, gpuHeaders.data(), headersBytes);
+        if (vertsBytes > 0u) {
+            std::memcpy(outPayload.data() + vertsOff, data.QuantizedClusterVertices.data(), vertsBytes);
+        }
+        for (uint32_t ni = 0u; ni < nodeCount; ++ni) {
+            const auto& n = data.Nodes[ni];
+            const size_t srcTriBytes = static_cast<size_t>(n.TriangleCount) * 3ull;
+            if (srcTriBytes > 0u) {
+                std::memcpy(outPayload.data() + gpuHeaders[ni].TriangleByteOffset,
+                            data.ClusterTriangles.data() + n.TriangleOffset,
+                            srcTriBytes);
+            }
+        }
+        return true;
     }
 
     bool StaticClusterDAGBuilder::PackGPUHierarchyBlob(const StaticClusterDAGData& data,

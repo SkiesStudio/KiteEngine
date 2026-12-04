@@ -129,7 +129,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
   - **Acceptance:** `KiteM26ResolveAndMaterialsTests` confirms accurate temporal motion vectors and derivative parity on animated WPO meshes across D3D12 & Vulkan.
 
 ### Phase 55.2 — Quantized Cluster Compression, N-ary BVH & Multi-Pass `DispatchIndirect` Traversal (`Wave 2`)
-- [ ] **M26-C1.1 (`C26-08`) — Crack-Free Quantized Cluster Vertex Encoding (`CDAG` v2):**
+- [x] **M26-C1.1 (`C26-08`) — Crack-Free Quantized Cluster Vertex Encoding (`CDAG` v2):**
   - Encode cluster vertices relative to per-cluster integer origin using a mesh-uniform power-of-two `QuantizeStepShift` locking exterior seam vertices bit-identically, `4B` octahedral normals, quantized tangent/UVs, and `8`-bit local triangle indices inside `KTDC` v3 `CDAG` Schema v2 (retaining v1 compatibility fallback).
   - **Acceptance:** Achieves `>= 3.5x` geometry arena byte reduction versus 64-byte `RHIVertex3D` + `12 B/tri` indices, with `0` boundary-seam crack deltas across adjacent clusters at differing LODs.
 - [ ] **M26-C1.2 (`C26-08`) — Deterministic N-ary Cluster BVH Hierarchy (`ClusterBVHNode`):**
@@ -193,7 +193,7 @@ Milestone 26 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 | `C26-05` | Bindless `MaterialGraph` compute bin lowering (`g_MaterialGraphParamHeap` + `LowerBindlessCompute`) + `ShaderPrewarmer` `.kiteshader` parity | `M26-B1.2` | §4.3 | `KiteM26ResolveAndMaterialsTests`, `KiteShaderPrewarmTests` | Done (Debug Verified) |
 | `C26-06` | Alpha-tested `SurfaceType::Cutout` programmable VisBuffer raster (`VS`/`PS` & `MS`/`PS`) writing unified 32-bit `packedVisID` | `M26-B2.1` | §4.3 | `KiteM26ResolveAndMaterialsTests` | Done (Debug Verified) |
 | `C26-07` | `WorldPositionOffset` graph pin & subgraph, M25 reflected `MaxWPOExtent` culling inflation, WPO raster PSOs, & dual-time (`t`/`t-1`) WPO resolve | `M26-B2.2a`, `M26-B2.2b` | §4.3 | `KiteM26ResolveAndMaterialsTests` | Done (Debug Verified) |
-| `C26-08` | Crack-free quantized cluster vertex compression (`CDAG` v2, `>= 3.5x`) and N-ary Cluster BVH (`1M+` tris/mesh) | `M26-C1.1`, `M26-C1.2` | §4.4 | `KiteM26ClusterCookerTests`, `DerivedCacheUnitTests` | Pending |
+| `C26-08` | Crack-free quantized cluster vertex compression (`CDAG` v2, `>= 3.5x`) and N-ary Cluster BVH (`1M+` tris/mesh) | `M26-C1.1`, `M26-C1.2` | §4.4 | `KiteM26ClusterCookerTests`, `DerivedCacheUnitTests` | In Progress (M26-C1.1 complete) |
 | `C26-09` | Deadlock-free Multi-Pass `DispatchIndirect` BVH GPU traversal (`NodeQueueA <-> B`, `>= 65,536` instances, `>= 524,288` clusters) | `M26-C2.1` | §4.5 | `KiteClusterDAGTests`, `KiteM26RasterAndCullTests` | Pending |
 | `C26-10` | Subtree Two-Phase conservative `max()` Hi-Z occlusion + normal-cone culling feeding `SW`/`HW`/`Programmable` cluster queues | `M26-C2.2` | §4.5 | `KiteClusterConeAndHiZTests`, `KiteM26RasterAndCullTests` | Pending |
 | `C26-11` | `CSClearVisBuffer64` + 64-bit `InterlockedMin` Standard-Z compute Software Rasterizer (`R64_UINT` + `RWByteAddressBuffer` 8×8 fallback) & size heuristic | `M26-D1.1`, `M26-D2.1` | §4.6 | `KiteM26RasterAndCullTests` | Pending |

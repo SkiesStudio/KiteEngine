@@ -16,12 +16,65 @@ namespace Kite {
 
     struct KiteMeshSource;
 
-    inline constexpr uint32_t kStaticClusterDAGSchemaVersion            = 1u;
+    inline constexpr uint32_t kStaticClusterDAGSchemaVersionV1          = 1u;
+    inline constexpr uint32_t kStaticClusterDAGSchemaVersion            = 2u;
     inline constexpr uint32_t kStaticClusterDAGInvalidIndex             = 0xFFFFFFFFu;
     inline constexpr uint32_t kStaticClusterDAGMaxLevels                = 16u;
     inline constexpr uint32_t kStaticClusterDAGGPUMagic                 = 0x47414443u; // 'CDAG'
     inline constexpr uint32_t kStaticClusterDAGGPUVersion               = 1u;
+    inline constexpr uint32_t kStaticClusterDAGQuantizedMagic           = 0x51474443u; // 'CDGQ'
+    inline constexpr uint32_t kStaticClusterDAGQuantizedVersion         = 2u;
+    inline constexpr int32_t  kStaticClusterDAGDefaultQuantizeStepShift = -13;
+    inline constexpr int32_t  kStaticClusterDAGQuantizedDeltaBias       = 8192;
+    inline constexpr int32_t  kStaticClusterDAGQuantizedDeltaMin        = -8192;
+    inline constexpr int32_t  kStaticClusterDAGQuantizedDeltaMax        = 8191;
     inline constexpr uint8_t  kStaticClusterDAGVertexBoundaryExterior   = 1u << 4;
+    inline constexpr uint32_t kStaticClusterDAGQVertexFlagExterior      = 1u << 0;
+    inline constexpr uint32_t kStaticClusterDAGQVertexFlagHasTangent    = 1u << 1;
+
+    /// Byte-locked 12-byte crack-free quantized cluster vertex (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct QuantizedClusterVertex {
+        uint32_t Word0 = 0u; // [0..13]: DeltaX+8192 | [14..27]: DeltaY+8192 | [28..31]: Flags
+        uint32_t Word1 = 0u; // [0..13]: DeltaZ+8192 | [14..21]: OctNX | [22..29]: OctNY | [30]: TanSign | [31]: HasTan
+        uint32_t Word2 = 0u; // [0..9]: TanAngle10 | [10..20]: UV0U11 | [21..31]: UV0V11
+
+        bool operator==(const QuantizedClusterVertex&) const = default;
+    };
+    static_assert(sizeof(QuantizedClusterVertex) == 12, "QuantizedClusterVertex must be 12 bytes");
+
+    /// Byte-locked 48-byte quantized cluster header (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct alignas(16) GPUQuantizedClusterHeader {
+        int32_t OriginX = 0;
+        int32_t OriginY = 0;
+        int32_t OriginZ = 0;
+        int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        float UVMinX = 0.0f;
+        float UVMinY = 0.0f;
+        float UVRangeX = 0.0f;
+        float UVRangeY = 0.0f;
+        uint32_t VertexByteOffset = 0u;
+        uint32_t TriangleByteOffset = 0u;
+        uint32_t VertexCount = 0u;
+        uint32_t TriangleCount = 0u;
+
+        bool operator==(const GPUQuantizedClusterHeader&) const = default;
+    };
+    static_assert(sizeof(GPUQuantizedClusterHeader) == 48, "GPUQuantizedClusterHeader must be 48 bytes");
+
+    /// Byte-locked 32-byte quantized cluster payload header (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
+    struct alignas(16) GPUQuantizedClusterPayloadHeader {
+        uint32_t Magic = kStaticClusterDAGQuantizedMagic;
+        uint32_t Version = kStaticClusterDAGQuantizedVersion;
+        uint32_t NodeCount = 0u;
+        int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        uint32_t HeadersByteOffset = 0u;
+        uint32_t VerticesByteOffset = 0u;
+        uint32_t TrianglesByteOffset = 0u;
+        uint32_t TotalPayloadBytes = 0u;
+
+        bool operator==(const GPUQuantizedClusterPayloadHeader&) const = default;
+    };
+    static_assert(sizeof(GPUQuantizedClusterPayloadHeader) == 32, "GPUQuantizedClusterPayloadHeader must be 32 bytes");
 
     struct StaticClusterDAGProfile {
         StaticMeshletProfile BaseMeshletProfile{};
@@ -62,6 +115,9 @@ namespace Kite {
         glm::vec3 ConeApex{ 0.0f };
         glm::vec3 ConeAxis{ 0.0f };
         float ConeCutoff = 1.0f;
+        int32_t QuantizedOrigin[3]{};
+        float QuantizedUVMin[2]{};
+        float QuantizedUVRange[2]{};
 
         bool operator==(const StaticClusterDAGNode&) const = default;
     };
@@ -108,6 +164,9 @@ namespace Kite {
         std::vector<uint8_t> ClusterTriangles;
         std::vector<uint8_t> ClusterVertexBoundaryFlags;
         std::vector<uint32_t> LeafSourceTriangleIndices;
+        int32_t QuantizeStepShift = kStaticClusterDAGDefaultQuantizeStepShift;
+        std::vector<GPUQuantizedClusterHeader> QuantizedClusterHeaders;
+        std::vector<QuantizedClusterVertex> QuantizedClusterVertices;
 
         bool Empty() const { return Nodes.empty(); }
         uint32_t TotalLeafTriangleCount() const { return static_cast<uint32_t>(LeafSourceTriangleIndices.size()); }
@@ -153,6 +212,47 @@ namespace Kite {
         KITE_API static bool PackGPUHierarchyBlob(const StaticClusterDAGData& data,
                                          std::vector<uint8_t>& outBlob,
                                          std::string* outError = nullptr);
+
+        /// Packs a 16B-aligned GPU `CDGQ` quantized cluster vertex + local triangle payload matching `ClusterDAGCommon.hlsli`.
+        KITE_API static bool PackQuantizedClusterPayload(const StaticClusterDAGData& data,
+                                                         std::vector<uint8_t>& outPayload,
+                                                         std::string* outError = nullptr);
+
+        /// Crack-free power-of-2 integer grid position quantization / dequantization.
+        KITE_API static int32_t QuantizePositionAxis(float coord, int32_t stepShift);
+        KITE_API static float DequantizePositionAxis(int32_t originAxis, int32_t deltaAxis, int32_t stepShift);
+        KITE_API static glm::vec3 DequantizePosition(const GPUQuantizedClusterHeader& header, const QuantizedClusterVertex& vtx);
+
+        /// Octahedral 8.8 normal codec matching `KiteDecodeOctNormal16` in `ClusterDAGCommon.hlsli`.
+        KITE_API static uint16_t EncodeOctNormal16(const glm::vec3& normal);
+        KITE_API static glm::vec3 DecodeOctNormal16(uint16_t packed);
+
+        /// 10-bit tangent angle + 1-bit handedness codec in the orthonormal basis of `decodedNormal`.
+        KITE_API static uint32_t EncodeTangentAngleSign(const glm::vec3& decodedNormal,
+                                                        const glm::vec3& tangent,
+                                                        float handednessSign,
+                                                        uint32_t& outSignBit);
+        KITE_API static glm::vec4 DecodeTangentAngleSign(const glm::vec3& decodedNormal,
+                                                         uint32_t angle10,
+                                                         uint32_t signBit);
+
+        KITE_API static QuantizedClusterVertex EncodeQuantizedClusterVertex(const GPUQuantizedClusterHeader& header,
+                                                                            const glm::vec3& pos,
+                                                                            const glm::vec3& normal,
+                                                                            const glm::vec3& tangent,
+                                                                            float tangentSign,
+                                                                            bool hasTangent,
+                                                                            const glm::vec2& uv0,
+                                                                            bool isExteriorBoundary);
+
+        KITE_API static void DecodeQuantizedClusterVertex(const GPUQuantizedClusterHeader& header,
+                                                          const QuantizedClusterVertex& vtx,
+                                                          glm::vec3& outPos,
+                                                          glm::vec3& outNormal,
+                                                          glm::vec4& outTangent,
+                                                          glm::vec2& outUV0,
+                                                          bool* outExteriorBoundary = nullptr,
+                                                          bool* outHasTangent = nullptr);
     };
 
 } // namespace Kite

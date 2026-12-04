@@ -246,3 +246,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM26ResolveAndMaterialsTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM26ClusterCookerTests
+    src/Test_M26ClusterCooker.cpp
+)
+target_link_libraries(KiteM26ClusterCookerTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM26ClusterCookerTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM26ClusterCookerTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM26ClusterCookerTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM26ClusterCookerTests
+    COMMAND KiteM26ClusterCookerTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM26ClusterCookerTests PROPERTIES LABELS "m26;nanite;cooker;cpu" TIMEOUT 180)

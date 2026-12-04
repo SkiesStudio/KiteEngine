@@ -632,8 +632,14 @@ namespace Kite {
 
             std::span<const uint8_t> optPayload;
             std::string optDiag;
+            uint32_t expectedOptSchema = KITEBIN_M23_OPTIONAL_SCHEMA_VERSION;
+            if (std::memcmp(sec.SectionFourCC, "CDAG", 4) == 0 &&
+                (sec.SectionSchemaVersion == kStaticClusterDAGSchemaVersionV1 ||
+                 sec.SectionSchemaVersion == kStaticClusterDAGSchemaVersion)) {
+                expectedOptSchema = sec.SectionSchemaVersion;
+            }
             const auto st = reader.ReadSection(
-                sec.SectionFourCC, KITEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
+                sec.SectionFourCC, expectedOptSchema, optPayload, &optDiag);
             if (std::memcmp(sec.SectionFourCC, "LODS", 4) == 0) {
                 if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
                     StaticMeshLODChain decodedChain;

@@ -19,11 +19,50 @@ namespace Kite {
 
     inline constexpr uint32_t kClusterDAGGPUMagic             = 0x47414443u; // 'CDAG'
     inline constexpr uint32_t kClusterDAGGPUVersion           = 1u;
+    inline constexpr uint32_t kClusterDAGQuantizedMagic       = 0x51474443u; // 'CDGQ'
+    inline constexpr uint32_t kClusterDAGQuantizedVersion     = 2u;
+    inline constexpr int32_t  kClusterDAGDefaultStepShift     = -13;
+    inline constexpr int32_t  kClusterDAGQuantizedDeltaBias   = 8192;
     inline constexpr uint32_t kClusterDAGInvalidIndex         = 0xFFFFFFFFu;
     inline constexpr uint32_t kClusterDAGMaxGPUNodesPerMesh   = 4096u;
     inline constexpr uint32_t kClusterDAGMaxGPUGroupsPerMesh  = 2048u;
     inline constexpr uint32_t kClusterDAGMaxLevels            = 16u;
     inline constexpr uint32_t kClusterDAGTelemetryCount       = 16u;
+
+    struct GPUClusterDAGQuantizedVertex {
+        uint32_t Word0 = 0u;
+        uint32_t Word1 = 0u;
+        uint32_t Word2 = 0u;
+    };
+    static_assert(sizeof(GPUClusterDAGQuantizedVertex) == 12);
+
+    struct alignas(16) GPUClusterDAGQuantizedHeader {
+        int32_t OriginX = 0;
+        int32_t OriginY = 0;
+        int32_t OriginZ = 0;
+        int32_t QuantizeStepShift = kClusterDAGDefaultStepShift;
+        float UVMinX = 0.0f;
+        float UVMinY = 0.0f;
+        float UVRangeX = 0.0f;
+        float UVRangeY = 0.0f;
+        uint32_t VertexByteOffset = 0u;
+        uint32_t TriangleByteOffset = 0u;
+        uint32_t VertexCount = 0u;
+        uint32_t TriangleCount = 0u;
+    };
+    static_assert(sizeof(GPUClusterDAGQuantizedHeader) == 48);
+
+    struct alignas(16) GPUClusterDAGQuantizedPayloadHeader {
+        uint32_t Magic = kClusterDAGQuantizedMagic;
+        uint32_t Version = kClusterDAGQuantizedVersion;
+        uint32_t NodeCount = 0u;
+        int32_t QuantizeStepShift = kClusterDAGDefaultStepShift;
+        uint32_t HeadersByteOffset = 0u;
+        uint32_t VerticesByteOffset = 0u;
+        uint32_t TrianglesByteOffset = 0u;
+        uint32_t TotalPayloadBytes = 0u;
+    };
+    static_assert(sizeof(GPUClusterDAGQuantizedPayloadHeader) == 32);
 
     inline constexpr uint32_t kDAGCutModeNormal               = 0u;
     inline constexpr uint32_t kSelectedClusterFlagDiscreteFallback = 1u << 0;
