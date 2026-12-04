@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29B`, `M30`–`M37`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29C`, `M30`–`M38`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M37`)
+## Active Milestones (`M24`–`M38`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -19,6 +19,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M28 Advanced Scene Rendering (Probes, Decals & Route Unification) | 57 | [Plan](MILESTONE_28_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_28_SCENE_RENDERING/ARCHITECTURE.md) |
 | M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite | 58 | [Plan](MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) | [Architecture](MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) |
 | M29B Render Architecture Hardening, Concurrency & Transient VRAM *(Post-M29 / Pre-M30)* | 58B | [Plan](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) | [Architecture](MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/ARCHITECTURE.md) |
+| M29C Animation Performance, Compression & Modularity *(Post-M29, Parallel to M29B)* | 58C | [Plan](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md) | [Architecture](MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/ARCHITECTURE.md) |
 | M30 Performance Profiling, Parity & Master Rollout | 59 | [Plan](MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M31 Navigation System & `Plugins/AI` Foundation *(Post-M30 Rollout)* | 60 | [Plan](MILESTONE_31_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_31_NAVIGATION/ARCHITECTURE.md) |
 | M32 Unified Deterministic Wind & `Plugins/Weather` Foundation *(Post-M30 Rollout)* | 61 | [Plan](MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) | [Architecture](MILESTONE_32_WIND_ENVIRONMENT/ARCHITECTURE.md) |
@@ -27,6 +28,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M35 Production Foliage & Vegetation Ecosystem (`Plugins/Foliage`, Hierarchical Wind, Grass Interaction & Impostors) *(Post-M33)* | 64 | [Plan](MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) | [Architecture](MILESTONE_35_FOLIAGE_AND_VEGETATION/ARCHITECTURE.md) |
 | M36 Material System 2.0 (`MaterialInstance`, `MaterialFunction`, 70+ Nodes, `Cutout` VisBuffer & Mip Texture Streaming) *(Post-M26/M28/M33 Wave 0)* | 65 | [Plan](MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_36_MATERIAL_SYSTEM_2_0/ARCHITECTURE.md) |
 | M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
+| M38 Character Animation & Deformation 2.0 *(Era 6 — Post-M29/M29C/M30/M32)* | 67 | [Plan](MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
