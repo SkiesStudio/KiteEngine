@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 #include <memory>
@@ -33,41 +34,43 @@ namespace Kite::RHI {
         nri::Descriptor* UAV = nullptr;
         bool IsLive() const { return Lease.IsLive(); }
     };
-    RHITransientView MakeTransientView(const RHITexture& texture);
-    RHITransientView MakeTransientView(const RHIBuffer& buffer);
-    bool SameTransientDescription(const RHITransientDesc& a, const RHITransientDesc& b);
-    bool ValidateTransientView(const RHITransientView& view);
+    KITE_API RHITransientView MakeTransientView(const RHITexture& texture);
+    KITE_API RHITransientView MakeTransientView(const RHIBuffer& buffer);
+    KITE_API bool SameTransientDescription(const RHITransientDesc& a, const RHITransientDesc& b);
+    KITE_API bool ValidateTransientView(const RHITransientView& view);
 
     // Render-owner factory. Replacement is transactional; all native requirements
     // are queried from the created objects, not trusted from a CPU graph estimate.
     class RHITransientResources {
     public:
-        RHITransientResources();
-        ~RHITransientResources();
-        RHITransientResources(RHITransientResources&&) noexcept;
-        RHITransientResources& operator=(RHITransientResources&&) noexcept;
+        KITE_API RHITransientResources();
+        KITE_API ~RHITransientResources();
+        KITE_API RHITransientResources(RHITransientResources&&) noexcept;
+        KITE_API RHITransientResources& operator=(RHITransientResources&&) noexcept;
         RHITransientResources(const RHITransientResources&) = delete;
         RHITransientResources& operator=(const RHITransientResources&) = delete;
-        bool InitCommitted(const std::vector<RHITransientDesc>& descriptions);
-        static bool QueryRequirements(const RHITransientDesc& description, RHITransientRequirements& requirements);
+        KITE_API bool InitCommitted(const std::vector<RHITransientDesc>& descriptions);
+        KITE_API static bool QueryRequirements(const RHITransientDesc& description, RHITransientRequirements& requirements);
         // Optional block IDs allow explicit overlap. The caller owns the lifetime
         // and alias-barrier proof. Shared blocks require identical descriptions
         // and native requirements, no dedicated allocations, and device support.
-        bool InitPlaced(const std::vector<RHITransientDesc>& descriptions, const std::vector<uint32_t>& blocks = {});
-        bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next, RHIAccess nextAccess);
-        bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next,
-                         RHIAccess previousAccess, RHIAccess nextAccess);
-        bool ResetTrackedStates();
-        bool KeepAliveAll(RHICommandBuffer& commands) const;
+        KITE_API bool InitPlaced(const std::vector<RHITransientDesc>& descriptions, const std::vector<uint32_t>& blocks = {});
+        KITE_API bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next, RHIAccess nextAccess);
+        KITE_API bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next,
+                                  RHIAccess previousAccess, RHIAccess nextAccess);
+        KITE_API bool ResetTrackedStates();
+        KITE_API bool KeepAliveAll(RHICommandBuffer& commands) const;
         // Explicit startup/diagnostic probe, never an automatic per-frame wait.
         // Only a successful real copy/clear/readback parity and memory reduction
         // probe enables the device capability for the conservative resource class.
-        static RHITransientAliasingProbe ProbeAliasing();
-        const RHITransientView* Get(uint32_t index) const;
-        RHITexture* GetTexture(uint32_t index);
-        const RHITexture* GetTexture(uint32_t index) const;
-        const RHITransientRequirements* GetRequirements(uint32_t index) const;
-        uint64_t GetAllocatedBytes() const;
+        KITE_API static RHITransientAliasingProbe ProbeAliasing();
+        KITE_API const RHITransientView* Get(uint32_t index) const;
+        KITE_API RHITexture* GetTexture(uint32_t index);
+        KITE_API const RHITexture* GetTexture(uint32_t index) const;
+        KITE_API RHIBuffer* GetBuffer(uint32_t index);
+        KITE_API const RHIBuffer* GetBuffer(uint32_t index) const;
+        KITE_API const RHITransientRequirements* GetRequirements(uint32_t index) const;
+        KITE_API uint64_t GetAllocatedBytes() const;
     private:
         struct Storage;
         std::unique_ptr<Storage> m_Storage;

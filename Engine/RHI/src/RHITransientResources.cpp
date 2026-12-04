@@ -266,6 +266,18 @@ namespace Kite::RHI {
         const auto& tex = m_Storage->Entries[index].Texture;
         return tex.IsValid() ? &tex : nullptr;
     }
+    RHIBuffer* RHITransientResources::GetBuffer(uint32_t index) {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || index >= m_Storage->Entries.size()) return nullptr;
+        auto& buf = m_Storage->Entries[index].Buffer;
+        return buf.IsValid() ? &buf : nullptr;
+    }
+    const RHIBuffer* RHITransientResources::GetBuffer(uint32_t index) const {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || index >= m_Storage->Entries.size()) return nullptr;
+        const auto& buf = m_Storage->Entries[index].Buffer;
+        return buf.IsValid() ? &buf : nullptr;
+    }
     const RHITransientRequirements* RHITransientResources::GetRequirements(uint32_t index) const {
         return Get(index) ? &m_Storage->Entries[index].Requirements : nullptr;
     }

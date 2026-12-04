@@ -48,6 +48,7 @@ add_library(KiteSceneRendering OBJECT
     src/GPUClusterDAGSelector.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
+    src/VisBufferSWRasterizer.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/DecalBufferPass.cpp
     src/VFXMaterialBinding.cpp

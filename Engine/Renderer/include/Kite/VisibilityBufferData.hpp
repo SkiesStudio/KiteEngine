@@ -49,6 +49,69 @@ namespace Kite {
         return true;
     }
 
+    inline constexpr uint64_t kVisBuffer64ClearValue = 0xFFFFFFFF00000000ull;
+    inline constexpr uint32_t kVisBuffer64ClearLo    = 0x00000000u;
+    inline constexpr uint32_t kVisBuffer64ClearHi    = 0xFFFFFFFFu;
+
+    inline constexpr uint32_t ComputeVisBuffer64TileCountX(uint32_t width) {
+        return (std::max(width, 1u) + 7u) >> 3u;
+    }
+
+    inline constexpr uint32_t ComputeVisBuffer64TileCountY(uint32_t height) {
+        return (std::max(height, 1u) + 7u) >> 3u;
+    }
+
+    inline constexpr uint64_t ComputeVisBuffer64SwizzledElementCount(uint32_t width, uint32_t height) {
+        return static_cast<uint64_t>(ComputeVisBuffer64TileCountX(width)) *
+               static_cast<uint64_t>(ComputeVisBuffer64TileCountY(height)) * 64ull;
+    }
+
+    inline constexpr uint64_t ComputeVisBuffer64SwizzleIndex(uint32_t x, uint32_t y, uint32_t width) {
+        const uint64_t tilesX = static_cast<uint64_t>(ComputeVisBuffer64TileCountX(width));
+        const uint64_t tileIdx = static_cast<uint64_t>(y >> 3u) * tilesX + static_cast<uint64_t>(x >> 3u);
+        return (tileIdx << 6u) | static_cast<uint64_t>((y & 7u) << 3u) | static_cast<uint64_t>(x & 7u);
+    }
+
+    inline constexpr uint64_t PackVisBuffer64Key(uint32_t depthBits, uint32_t packedVisID) {
+        return (static_cast<uint64_t>(depthBits) << 32u) | static_cast<uint64_t>(packedVisID);
+    }
+
+    inline constexpr void UnpackVisBuffer64Key(uint64_t key, uint32_t& outDepthBits, uint32_t& outPackedVisID) {
+        outDepthBits = static_cast<uint32_t>(key >> 32u);
+        outPackedVisID = static_cast<uint32_t>(key & 0xFFFFFFFFull);
+    }
+
+    inline constexpr uint32_t kVisSWRasterModeIndirectQueue     = 1u << 0;
+    inline constexpr uint32_t kVisSWRasterModeExplicitCullState = 1u << 1;
+    inline constexpr uint32_t kVisSWRasterModeEnableStats       = 1u << 2;
+
+    /// Byte-locked 128-byte compute SW rasterizer constants (`b0, space0` in `VisBufferSWRaster.hlsl`).
+    struct alignas(16) VisBufferSWRasterConstants {
+        glm::mat4  ViewProjection{ 1.0f };
+        uint32_t   ViewportWidth = 0u;
+        uint32_t   ViewportHeight = 0u;
+        uint32_t   ClusterBaseOffset = 0u;
+        uint32_t   ClusterCount = 0u;
+        uint32_t   ModeFlags = 0u;
+        uint32_t   ExplicitCullState = 0u; // bits 0..1 = Kite::CullMode (0=Back,1=Front,2=None), bit 2 = ReverseWinding
+        uint32_t   TilesX = 0u;
+        uint32_t   Reserved0 = 0u;
+        glm::vec4  CameraPosAndNear{ 0.0f };
+        glm::uvec4 Reserved1{ 0u };
+    };
+    static_assert(sizeof(VisBufferSWRasterConstants) == 128, "VisBufferSWRasterConstants must be 128 bytes");
+
+    /// Byte-locked 16-byte GPU compute SW rasterizer telemetry counters (`u1, space2`).
+    struct alignas(16) VisBufferSWRasterStats {
+        uint32_t ClustersDispatched = 0u;
+        uint32_t TrianglesProcessed = 0u;
+        uint32_t TrianglesRasterized = 0u;
+        uint32_t PixelsWritten = 0u;
+
+        bool operator==(const VisBufferSWRasterStats&) const = default;
+    };
+    static_assert(sizeof(VisBufferSWRasterStats) == 16, "VisBufferSWRasterStats must be 16 bytes");
+
     inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck         = 1u << 0;
     inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs    = 1u << 1;
     inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence   = 1u << 2;

@@ -13,9 +13,13 @@
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
 #include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <Kite/RenderGraph.hpp>
+#include <Kite/RenderTransientFrame.hpp>
+#include <Kite/RenderTransientGraph.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 
 #include <glm/glm.hpp>
@@ -146,6 +150,7 @@ namespace {
 
     struct CookedTestAssets {
         StaticClusterDAGData Dag8k;
+        std::vector<RHI::RHIVertex3D> Vertices8k;
         std::vector<uint8_t> Cbv8kExpanded;
         std::vector<uint8_t> Cdag8kLegacy;
         StaticClusterDAGData Dag1M;
@@ -178,6 +183,12 @@ namespace {
         // 8,192 triangles (64x64 quads)
         {
             const KiteMeshSource src8k = MakeDenseWaveGridMesh(64u);
+            out.Vertices8k.resize(src8k.Vertices.size());
+            for (size_t vi = 0u; vi < src8k.Vertices.size(); ++vi) {
+                out.Vertices8k[vi].Position = src8k.Vertices[vi];
+                out.Vertices8k[vi].Normal = (vi < src8k.Normals.size()) ? src8k.Normals[vi] : glm::vec3(0.0f, 1.0f, 0.0f);
+                out.Vertices8k[vi].TexCoord = (vi < src8k.UVs.size()) ? src8k.UVs[vi] : glm::vec2(0.0f);
+            }
             const uint32_t halfIdx = static_cast<uint32_t>(src8k.Indices.size() / 2u);
             std::vector<StaticMeshMaterialRange> ranges = {
                 { 0u, 0u, halfIdx },
@@ -1352,6 +1363,568 @@ namespace {
 
             hizCuller.Shutdown();
             c22Selector.Shutdown();
+        }
+
+        // ---------------------------------------------------------------------
+        // Sub-tests 9..11: M26-D1.1 64-bit InterlockedMin SW Rasterizer & Aliasing
+        // ---------------------------------------------------------------------
+        {
+            VisBufferSWRasterizer swRaster;
+            VisBufferSWRasterizerDesc swDesc{};
+            swDesc.FrameSlotCount = 2u;
+            swDesc.PreferredPath = VisBuffer64StoragePath::Auto;
+            swDesc.EnableStats = true;
+            swDesc.DebugName = "M26D11SWRasterizer";
+            if (!Check(swRaster.Init(swDesc),
+                       std::string(backendName) + " VisBufferSWRasterizer::Init failed: " + swRaster.GetDiagnostic())) {
+                return false;
+            }
+            ok &= Check(swRaster.GetLayoutValidation().Valid &&
+                        swRaster.SupportsBufferFallbackPath(),
+                        std::string(backendName) + " VisBufferSWRasterizer must validate root sig and support buffer fallback");
+
+            uint64_t offVerts8k = 0ull;
+            if (!Check(arena.SuballocateAndUploadRaw(
+                           assets.Vertices8k.data(),
+                           assets.Vertices8k.size() * sizeof(RHI::RHIVertex3D),
+                           offVerts8k),
+                       "Arena upload Vertices8k failed")) {
+                return false;
+            }
+
+            // Sub-test 9: Dense sub-pixel mesh routed through GPUClusterDAGSelector SWClusterQueue -> VisBufferSWRasterizer
+            {
+                GPUClusterDAGSelector swSelector;
+                GPUClusterDAGSelectorDesc selDesc{};
+                selDesc.MaxInstances = 8u;
+                selDesc.MaxOutputClusters = 4096u;
+                selDesc.MaxQueueNodes = 65536u;
+                selDesc.FrameSlotCount = 2u;
+                selDesc.DebugName = "M26D11SWSelector";
+                if (!Check(swSelector.Init(selDesc), "Sub-test 9 selector init failed: " + swSelector.GetDiagnostic())) {
+                    return false;
+                }
+
+                const uint32_t kWidth = 260u;
+                const uint32_t kHeight = 180u;
+                const glm::vec3 camPos(0.0f, 0.0f, 50.0f);
+                const glm::vec3 meshPos(0.0f, 0.0f, -60.0f); // distance = 110 -> ~2.0 px/tri (< 4 px threshold)
+                const glm::mat4 view = glm::lookAtRH(camPos, meshPos, glm::vec3(0.0f, 1.0f, 0.0f));
+                const glm::mat4 proj = glm::perspectiveRH_ZO(
+                    glm::radians(60.0f), static_cast<float>(kWidth) / static_cast<float>(kHeight), 0.1f, 500.0f);
+                const glm::mat4 vp = proj * view;
+
+                GPUInstanceData instReal = MakeInstance(
+                    offCbvh8k, static_cast<uint32_t>(assets.Cbv8kExpanded.size()),
+                    assets.BoundsMin8k, assets.BoundsMax8k, meshPos, 0.0f, 1u);
+                instReal.ArenaOffsets.x = static_cast<uint32_t>(offVerts8k);
+                instReal.MaterialAndFlags.z |= kGPUInstanceFlagTwoSided;
+
+                RHIBuffer instBuf;
+                if (!Check(instBuf.Init(RHIBufferDesc::Structured(
+                               1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "M26D11Sub9Inst"),
+                               &instReal),
+                           "Sub-test 9 instBuf init failed")) {
+                    return false;
+                }
+
+                DAGCutConstants cutC{};
+                cutC.CameraPosAndNear = { camPos.x, camPos.y, camPos.z, 0.1f };
+                cutC.ProjectionParams = { ComputeDAGProjectionScalePixels(proj, kHeight), 0.25f, static_cast<float>(kHeight), 1.0f };
+                cutC.Budgets = { 1u, selDesc.MaxOutputClusters, 512u, selDesc.MaxOutputClusters };
+                cutC.FlagsAndArena = { kDAGCutFlagEnableFrustum | kDAGCutFlagEnableQueueRoute,
+                                       static_cast<uint32_t>(arena.GetBuffer()->GetSize()), 1u, 0u };
+                PackMatrixColumns(vp, cutC.ViewProjCol0, cutC.ViewProjCol1, cutC.ViewProjCol2, cutC.ViewProjCol3);
+                PackMatrixColumns(view, cutC.ViewCol0, cutC.ViewCol1, cutC.ViewCol2, cutC.ViewCol3);
+                cutC.CullThresholds = { 1e-4f, 1e-4f, 4.0f, static_cast<float>(kWidth) };
+
+                DAGInstanceInput inp{};
+                inp.InstanceIndex = 0u;
+                inp.PartitionBase = 1u;
+
+                DAGCutTelemetry selTel{};
+                DAGQueueRoutingTelemetry routeTel{};
+                std::vector<GPUSelectedCluster> selClusters;
+                std::vector<VisDrawRecord> selVis;
+                std::vector<nri::DrawIndexedDesc> selArgs;
+                std::vector<uint32_t> swQ, hwQ, progQ;
+                std::vector<GPUBVHDispatchArg> dispArgs;
+                ok &= Check(RunSelectorDispatch(swSelector, cutC, { &inp, 1 }, *arena.GetBuffer(), instBuf,
+                                                selTel, selClusters, selVis, selArgs, nullptr, false,
+                                                &routeTel, &swQ, &hwQ, &progQ, &dispArgs),
+                            "Sub-test 9 selector dispatch failed");
+                ok &= Check(routeTel.SWClusterCount > 0u && routeTel.SWClusterCount == selTel.EmittedDrawCount,
+                            std::string(backendName) + " Sub-test 9 must route dense distant wave grid cleanly into SWClusterQueue (sw=" +
+                            std::to_string(routeTel.SWClusterCount) + "/" + std::to_string(selTel.EmittedDrawCount) + ")");
+
+                std::vector<uint64_t> imgPixels;
+                std::vector<uint64_t> bufPixels;
+
+                // Execute BufferFallback path
+                {
+                    RHIBuffer visBuf64;
+                    ok &= Check(visBuf64.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(
+                                    kWidth, kHeight, "M26D11Sub9Buf")),
+                                "Sub-test 9 VisBuffer64 buffer init failed");
+
+                    VisBufferSWDispatchInputs swIn{};
+                    swIn.Target.BufferTarget = &visBuf64;
+                    swIn.Target.Width = kWidth;
+                    swIn.Target.Height = kHeight;
+                    swIn.Target.UseBufferFallback = true;
+                    swIn.ViewProjection = vp;
+                    swIn.CameraPosition = camPos;
+                    swIn.NearClip = 0.1f;
+                    swIn.Instances = &instBuf;
+                    swIn.SelectedClusters = swSelector.GetSelectedClustersBuffer();
+                    swIn.GeometryArena = arena.GetBuffer();
+                    swIn.SWClusterQueue = swSelector.GetSWClusterQueueBuffer();
+                    swIn.QueueDispatchArgs = swSelector.GetQueueDispatchArgsBuffer();
+                    swIn.QueueDispatchArgsOffsetBytes = 3ull * sizeof(GPUBVHDispatchArg);
+                    swIn.UseIndirectQueue = true;
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(swRaster.Prepare(swIn) && cmd.Init(device.GetGraphicsQueue()) && cmd.Begin() &&
+                                swRaster.RecordClearAndRaster(cmd) && cmd.End() && cmd.Submit() && device.WaitIdle(),
+                                "Sub-test 9 buffer fallback SW raster dispatch failed: " + swRaster.GetDiagnostic());
+                    swRaster.StampCompletion({});
+
+                    VisBufferSWRasterStats stats{};
+                    ok &= Check(swRaster.ReadbackStats(stats), "Sub-test 9 ReadbackStats (buffer) failed");
+                    ok &= Check(swRaster.ReadbackVisBuffer64(swIn.Target, bufPixels), "Sub-test 9 ReadbackVisBuffer64 (buffer) failed");
+
+                    const float avgPxPerTri = (stats.TrianglesRasterized > 0u)
+                        ? (static_cast<float>(stats.PixelsWritten) / static_cast<float>(stats.TrianglesRasterized))
+                        : 0.0f;
+                    std::cout << "[INFO] " << backendName << " Sub-test 9 SW Raster (Buffer64 " << kWidth << "x" << kHeight
+                              << "): clusters=" << stats.ClustersDispatched
+                              << ", trisRast=" << stats.TrianglesRasterized
+                              << ", pxWritten=" << stats.PixelsWritten
+                              << ", avgPxPerTri=" << avgPxPerTri << "\n";
+                    ok &= Check(stats.ClustersDispatched == routeTel.SWClusterCount &&
+                                stats.TrianglesRasterized > 0u &&
+                                stats.PixelsWritten > 0u &&
+                                avgPxPerTri < 4.0f,
+                                std::string(backendName) + " Sub-test 9 buffer SW raster telemetry mismatch");
+                }
+
+                // Execute R64_UINT Image path + verify exact bit parity with BufferFallback
+                if (swRaster.SupportsImagePath()) {
+                    RHITexture visImg64;
+                    ok &= Check(visImg64.Init(VisBufferSWRasterizer::MakeTransientImageDesc(
+                                    kWidth, kHeight, "M26D11Sub9Img")),
+                                "Sub-test 9 R64_UINT image init failed");
+
+                    VisBufferSWDispatchInputs swIn{};
+                    swIn.Target.ImageTarget = &visImg64;
+                    swIn.Target.Width = kWidth;
+                    swIn.Target.Height = kHeight;
+                    swIn.Target.UseBufferFallback = false;
+                    swIn.ViewProjection = vp;
+                    swIn.CameraPosition = camPos;
+                    swIn.NearClip = 0.1f;
+                    swIn.Instances = &instBuf;
+                    swIn.SelectedClusters = swSelector.GetSelectedClustersBuffer();
+                    swIn.GeometryArena = arena.GetBuffer();
+                    swIn.SWClusterQueue = swSelector.GetSWClusterQueueBuffer();
+                    swIn.QueueDispatchArgs = swSelector.GetQueueDispatchArgsBuffer();
+                    swIn.QueueDispatchArgsOffsetBytes = 3ull * sizeof(GPUBVHDispatchArg);
+                    swIn.UseIndirectQueue = true;
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(swRaster.Prepare(swIn) && cmd.Init(device.GetGraphicsQueue()) && cmd.Begin() &&
+                                swRaster.RecordClearAndRaster(cmd) && cmd.End() && cmd.Submit() && device.WaitIdle(),
+                                "Sub-test 9 R64_UINT SW raster dispatch failed: " + swRaster.GetDiagnostic());
+                    swRaster.StampCompletion({});
+
+                    ok &= Check(swRaster.ReadbackVisBuffer64(swIn.Target, imgPixels), "Sub-test 9 ReadbackVisBuffer64 (R64_UINT) failed");
+
+                    uint32_t validPx = 0u;
+                    bool pixelFieldsOk = (imgPixels.size() == static_cast<size_t>(kWidth) * kHeight);
+                    for (uint64_t key : imgPixels) {
+                        if (key == kVisBuffer64ClearValue) continue;
+                        uint32_t depthBits = 0u, packedVisID = 0u;
+                        UnpackVisBuffer64Key(key, depthBits, packedVisID);
+                        float depth = 0.0f;
+                        std::memcpy(&depth, &depthBits, sizeof(float));
+                        uint32_t slotIdx = 0u, triIdx = 0u;
+                        if (!(depth > 0.0f && depth < 1.0f) ||
+                            !DecodeVisBufferID32(packedVisID, slotIdx, triIdx) ||
+                            slotIdx >= selClusters.size()) {
+                            pixelFieldsOk = false;
+                            break;
+                        }
+                        ++validPx;
+                    }
+                    ok &= Check(pixelFieldsOk && validPx > 0u && imgPixels == bufPixels,
+                                std::string(backendName) + " Sub-test 9 R64_UINT image and 8x8 swizzled buffer pixels must be bit-identical (" +
+                                std::to_string(validPx) + " covered pixels)");
+                }
+                swSelector.Shutdown();
+            }
+
+            // Sub-test 10: Standard-Z InterlockedMin depth ordering, watertight top-left fill rule & culling
+            {
+                constexpr uint32_t kW = 64u;
+                constexpr uint32_t kH = 64u;
+                // Pixel-center-exact quad bounds: [16.5, 48.5] -> left/top row=16 included, right/bottom row=48 excluded -> exact 32x32=1024 pixels.
+                const float x0 = (16.5f / static_cast<float>(kW)) * 2.0f - 1.0f;
+                const float x1 = (48.5f / static_cast<float>(kW)) * 2.0f - 1.0f;
+                const float yTop = 1.0f - (16.5f / static_cast<float>(kH)) * 2.0f;
+                const float yBot = 1.0f - (48.5f / static_cast<float>(kH)) * 2.0f;
+
+                std::vector<RHI::RHIVertex3D> synVerts(12);
+                auto setQuad = [&](size_t base, float z) {
+                    synVerts[base + 0].Position = { x0, yTop, z }; // top-left
+                    synVerts[base + 1].Position = { x0, yBot, z }; // bot-left
+                    synVerts[base + 2].Position = { x1, yBot, z }; // bot-right
+                    synVerts[base + 3].Position = { x1, yTop, z }; // top-right
+                };
+                setQuad(0u, 0.25f); // Front quad (cluster depth = 0.25)
+                setQuad(4u, 0.75f); // Back quad  (cluster depth = 0.75)
+                setQuad(8u, 0.50f); // CW quad for backface cull test
+
+                // Tri0: (0, 1, 2) CCW; Tri1: (0, 2, 3) CCW. Diagonal (0 <-> 2) is shared watertight.
+                const std::vector<uint32_t> synIndices = {
+                    0u, 1u, 2u,  0u, 2u, 3u, // CCW Front (firstIdx = 0)
+                    4u, 5u, 6u,  4u, 6u, 7u, // CCW Back  (firstIdx = 6)
+                    8u, 10u, 9u, 8u, 11u, 10u // CW Back-facing (firstIdx = 12)
+                };
+
+                uint64_t offSynVerts = 0ull, offSynIdx = 0ull;
+                ok &= Check(arena.SuballocateAndUploadRaw(synVerts.data(), synVerts.size() * sizeof(RHI::RHIVertex3D), offSynVerts) &&
+                            arena.SuballocateAndUploadRaw(synIndices.data(), synIndices.size() * sizeof(uint32_t), offSynIdx),
+                            "Sub-test 10 synthetic geometry arena upload failed");
+
+                const uint32_t baseVertElem = static_cast<uint32_t>(offSynVerts >> 6u);
+                const uint32_t baseIdxElem = static_cast<uint32_t>(offSynIdx >> 2u);
+
+                GPUInstanceData idInst{};
+                idInst.WorldCol0 = { 1.0f, 0.0f, 0.0f, 0.0f };
+                idInst.WorldCol1 = { 0.0f, 1.0f, 0.0f, 0.0f };
+                idInst.WorldCol2 = { 0.0f, 0.0f, 1.0f, 0.0f };
+                idInst.WorldCol3 = { 0.0f, 0.0f, 0.0f, 1.0f };
+                idInst.MaterialAndFlags = { 0u, PackLODSurfaceCull(1u, 0u, SurfaceType::Opaque, CullMode::Back), kGPUInstanceFlagVisible, 0u };
+                RHIBuffer synInstBuf;
+                ok &= Check(synInstBuf.Init(RHIBufferDesc::Structured(
+                                1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "M26D11SynInst"),
+                                &idInst),
+                            "Sub-test 10 inst init failed");
+
+                auto makeCluster = [&](uint32_t localIdxOffset) {
+                    GPUSelectedCluster sc{};
+                    sc.InstanceIndex = 0u;
+                    sc.ClusterIndex = 0u;
+                    sc.FirstIndex = baseIdxElem + localIdxOffset;
+                    sc.IndexCount = 6u;
+                    sc.BaseVertex = static_cast<int32_t>(baseVertElem);
+                    return sc;
+                };
+
+                RHIBuffer synClustersBuf;
+                ok &= Check(synClustersBuf.Init(RHIBufferDesc::Structured(
+                                4u, sizeof(GPUSelectedCluster), false, RHIMemoryLocation::HostUpload, "M26D11SynClusters")),
+                            "Sub-test 10 clusters buf init failed");
+
+                RHIBuffer visBuf;
+                ok &= Check(visBuf.Init(VisBufferSWRasterizer::MakeTransientBufferDesc(kW, kH, "M26D11Sub10Buf")),
+                            "Sub-test 10 buffer init failed");
+                RHITexture visImg;
+                if (swRaster.SupportsImagePath()) {
+                    ok &= Check(visImg.Init(VisBufferSWRasterizer::MakeTransientImageDesc(kW, kH, "M26D11Sub10Img")),
+                                "Sub-test 10 R64_UINT image init failed");
+                }
+
+                auto runOrderAndVerify = [&](bool backFirst, uint32_t expectedFrontSlot, float expectedDepth) {
+                    const std::array<GPUSelectedCluster, 2> order = backFirst
+                        ? std::array<GPUSelectedCluster, 2>{ makeCluster(6u), makeCluster(0u) }
+                        : std::array<GPUSelectedCluster, 2>{ makeCluster(0u), makeCluster(6u) };
+                    ok &= Check(synClustersBuf.UpdateData(order.data(), sizeof(order)), "Sub-test 10 upload order failed");
+
+                    auto execPath = [&](bool useBuf, std::vector<uint64_t>& outPx) {
+                        VisBufferSWDispatchInputs in{};
+                        in.Target.BufferTarget = useBuf ? &visBuf : nullptr;
+                        in.Target.ImageTarget = useBuf ? nullptr : &visImg;
+                        in.Target.Width = kW;
+                        in.Target.Height = kH;
+                        in.Target.UseBufferFallback = useBuf;
+                        in.ViewProjection = glm::mat4(1.0f);
+                        in.Instances = &synInstBuf;
+                        in.SelectedClusters = &synClustersBuf;
+                        in.GeometryArena = arena.GetBuffer();
+                        in.ClusterBaseOffset = 0u;
+                        in.ClusterCount = 2u;
+                        in.UseExplicitCullState = true;
+                        in.ExplicitCull = CullMode::Back;
+                        in.ExplicitReverseWinding = false;
+
+                        RHICommandBuffer cmd;
+                        ok &= Check(swRaster.Prepare(in) && cmd.Init(device.GetGraphicsQueue()) && cmd.Begin() &&
+                                    swRaster.RecordClearAndRaster(cmd) && cmd.End() && cmd.Submit() && device.WaitIdle(),
+                                    "Sub-test 10 raster dispatch failed");
+                        swRaster.StampCompletion({});
+                        ok &= Check(swRaster.ReadbackVisBuffer64(in.Target, outPx), "Sub-test 10 readback failed");
+                    };
+
+                    std::vector<uint64_t> pxBuf, pxImg;
+                    execPath(true, pxBuf);
+                    if (swRaster.SupportsImagePath()) {
+                        execPath(false, pxImg);
+                        ok &= Check(pxImg == pxBuf, std::string(backendName) + " Sub-test 10 R64_UINT vs Buffer64 parity mismatch");
+                    }
+
+                    uint32_t hitCount = 0u;
+                    uint32_t tri0Count = 0u, tri1Count = 0u;
+                    bool quadValid = (pxBuf.size() == kW * kH);
+                    for (uint32_t y = 0u; y < kH && quadValid; ++y) {
+                        for (uint32_t x = 0u; x < kW; ++x) {
+                            const uint64_t key = pxBuf[static_cast<size_t>(y) * kW + x];
+                            const bool inQuad = (x >= 16u && x < 48u && y >= 16u && y < 48u);
+                            if (!inQuad) {
+                                if (key != kVisBuffer64ClearValue) quadValid = false;
+                                continue;
+                            }
+                            if (key == kVisBuffer64ClearValue) { quadValid = false; break; }
+                            uint32_t dBits = 0u, visId = 0u;
+                            UnpackVisBuffer64Key(key, dBits, visId);
+                            float d = 0.0f;
+                            std::memcpy(&d, &dBits, sizeof(float));
+                            uint32_t cSlot = 0u, tri = 0u;
+                            if (!DecodeVisBufferID32(visId, cSlot, tri) ||
+                                cSlot != expectedFrontSlot ||
+                                std::abs(d - expectedDepth) > 1e-4f ||
+                                (tri > 1u)) {
+                                quadValid = false;
+                                break;
+                            }
+                            ++hitCount;
+                            if (tri == 0u) ++tri0Count; else ++tri1Count;
+                        }
+                    }
+                    ok &= Check(quadValid && hitCount == 1024u && tri0Count > 0u && tri1Count > 0u,
+                                std::string(backendName) + " Sub-test 10 Standard-Z InterlockedMin/top-left fill failed (backFirst=" +
+                                std::to_string(backFirst ? 1 : 0) + ", hits=" + std::to_string(hitCount) + ")");
+                };
+
+                runOrderAndVerify(false, 0u, 0.25f);
+                runOrderAndVerify(true, 1u, 0.25f);
+
+                // Backface vs Two-Sided cull check
+                {
+                    const GPUSelectedCluster cwCluster = makeCluster(12u);
+                    ok &= Check(synClustersBuf.UpdateData(&cwCluster, sizeof(cwCluster)), "Sub-test 10 CW cluster upload failed");
+
+                    VisBufferSWDispatchInputs cullIn{};
+                    cullIn.Target.BufferTarget = &visBuf;
+                    cullIn.Target.Width = kW;
+                    cullIn.Target.Height = kH;
+                    cullIn.Target.UseBufferFallback = true;
+                    cullIn.ViewProjection = glm::mat4(1.0f);
+                    cullIn.Instances = &synInstBuf;
+                    cullIn.SelectedClusters = &synClustersBuf;
+                    cullIn.GeometryArena = arena.GetBuffer();
+                    cullIn.ClusterBaseOffset = 0u;
+                    cullIn.ClusterCount = 1u;
+                    cullIn.UseExplicitCullState = true;
+
+                    // CullMode::Back -> 0 pixels written
+                    cullIn.ExplicitCull = CullMode::Back;
+                    RHICommandBuffer cmdBack;
+                    VisBufferSWRasterStats statsBack{};
+                    ok &= Check(swRaster.Prepare(cullIn) && cmdBack.Init(device.GetGraphicsQueue()) && cmdBack.Begin() &&
+                                swRaster.RecordClearAndRaster(cmdBack) && cmdBack.End() && cmdBack.Submit() && device.WaitIdle() &&
+                                swRaster.ReadbackStats(statsBack) && statsBack.PixelsWritten == 0u,
+                                std::string(backendName) + " Sub-test 10 backface culling must reject CW quad");
+                    swRaster.StampCompletion({});
+
+                    // CullMode::None -> 1024 pixels written
+                    cullIn.ExplicitCull = CullMode::None;
+                    RHICommandBuffer cmdNone;
+                    VisBufferSWRasterStats statsNone{};
+                    ok &= Check(swRaster.Prepare(cullIn) && cmdNone.Init(device.GetGraphicsQueue()) && cmdNone.Begin() &&
+                                swRaster.RecordClearAndRaster(cmdNone) && cmdNone.End() && cmdNone.Submit() && device.WaitIdle() &&
+                                swRaster.ReadbackStats(statsNone) && statsNone.PixelsWritten == 1024u,
+                                std::string(backendName) + " Sub-test 10 CullMode::None must rasterize CW quad cleanly");
+                    swRaster.StampCompletion({});
+                }
+            }
+
+            // Sub-test 11: RenderTransientGraph / RenderTransientBorrowScope aliasing of VisBuffer64 (R64_UINT + Buffer64)
+            {
+                constexpr uint32_t kAW = 128u;
+                constexpr uint32_t kAH = 128u;
+
+                const auto aliasProbe = RHITransientResources::ProbeAliasing();
+                ok &= Check(aliasProbe.Supported == device.GetCapabilities().SupportsTransientResourceAliasing,
+                            "ProbeAliasing consistency check failed");
+
+                RenderTransientCache transientCache;
+                RenderTransientBorrowScope transientScope;
+                struct TransientCacheCleanup {
+                    RenderTransientBorrowScope& Scope;
+                    RenderTransientCache& Cache;
+                    ~TransientCacheCleanup() {
+                        Scope.ClearPublished();
+                        Cache.Clear();
+                    }
+                } tcCleanup{ transientScope, transientCache };
+
+                GPUSelectedCluster scAlias{};
+                // Reuse synthetic front quad vertices already uploaded in arena if available by uploading 1 quick triangle
+                std::vector<RHI::RHIVertex3D> triV(3);
+                triV[0].Position = { -0.5f,  0.5f, 0.30f };
+                triV[1].Position = { -0.5f, -0.5f, 0.30f };
+                triV[2].Position = {  0.5f, -0.5f, 0.30f };
+                const std::vector<uint32_t> triIdx = { 0u, 1u, 2u };
+                uint64_t offTV = 0ull, offTI = 0ull;
+                ok &= Check(arena.SuballocateAndUploadRaw(triV.data(), triV.size() * sizeof(RHI::RHIVertex3D), offTV) &&
+                            arena.SuballocateAndUploadRaw(triIdx.data(), triIdx.size() * sizeof(uint32_t), offTI),
+                            "Sub-test 11 arena upload failed");
+                scAlias.InstanceIndex = 0u;
+                scAlias.ClusterIndex = 0u;
+                scAlias.FirstIndex = static_cast<uint32_t>(offTI >> 2u);
+                scAlias.IndexCount = 3u;
+                scAlias.BaseVertex = static_cast<int32_t>(offTV >> 6u);
+
+                GPUInstanceData idInst{};
+                idInst.WorldCol0 = { 1.0f, 0.0f, 0.0f, 0.0f };
+                idInst.WorldCol1 = { 0.0f, 1.0f, 0.0f, 0.0f };
+                idInst.WorldCol2 = { 0.0f, 0.0f, 1.0f, 0.0f };
+                idInst.WorldCol3 = { 0.0f, 0.0f, 0.0f, 1.0f };
+                idInst.MaterialAndFlags = { 0u, PackLODSurfaceCull(1u, 0u, SurfaceType::Opaque, CullMode::Back), kGPUInstanceFlagVisible, 0u };
+
+                RHIBuffer instBuf11, clustersBuf11;
+                ok &= Check(instBuf11.Init(RHIBufferDesc::Structured(
+                                1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "M26D11AliasInst"), &idInst) &&
+                            clustersBuf11.Init(RHIBufferDesc::Structured(
+                                1u, sizeof(GPUSelectedCluster), false, RHIMemoryLocation::HostUpload, "M26D11AliasCluster"), &scAlias),
+                            "Sub-test 11 input buffer init failed");
+
+                auto runAliasGraph = [&](bool testImage) {
+                    using TG = RenderTransientGraph;
+                    TG tgraph;
+                    TG::Resource resA = UINT32_MAX, resB = UINT32_MAX;
+                    if (testImage) {
+                        auto dA = VisBufferSWRasterizer::MakeTransientImageDesc(kAW, kAH, "Vis64_Img_A");
+                        auto dB = VisBufferSWRasterizer::MakeTransientImageDesc(kAW, kAH, "Vis64_Img_B");
+                        const uint64_t bytes = static_cast<uint64_t>(kAW) * kAH * sizeof(uint64_t);
+                        resA = tgraph.AddResource({ "Vis64_A", TG::Kind::TransientTexture, dA, { bytes, 1, 1, 0, false }, false, true });
+                        resB = tgraph.AddResource({ "Vis64_B", TG::Kind::TransientTexture, dB, { bytes, 1, 1, 0, false }, false, true });
+                    } else {
+                        auto dA = VisBufferSWRasterizer::MakeTransientBufferDesc(kAW, kAH, "Vis64_Buf_A");
+                        auto dB = VisBufferSWRasterizer::MakeTransientBufferDesc(kAW, kAH, "Vis64_Buf_B");
+                        resA = tgraph.AddResource({ "Vis64_A", TG::Kind::TransientBuffer, dA, { dA.Size, 1, 1, 0, false }, false, true });
+                        resB = tgraph.AddResource({ "Vis64_B", TG::Kind::TransientBuffer, dB, { dB.Size, 1, 1, 0, false }, false, true });
+                    }
+                    // Pass0 uses A (Write); Pass1 depends on Pass0 without reading A, then uses B (Write) -> disjoint lifetimes!
+                    const TG::PassId p0 = tgraph.AddPass({ "SWPassA", { { resA, TG::Usage::Storage, TG::Access::Write } }, {} });
+                    tgraph.AddPass({ "SWPassB", { { resB, TG::Usage::Storage, TG::Access::Write } }, { p0 } });
+
+                    TG::Plan plan;
+                    std::string err;
+                    ok &= Check(tgraph.Compile(plan, { true }, &err),
+                                std::string(backendName) + " RenderTransientGraph compile failed: " + err);
+
+                    RHI::RHIViewTargetDesc targetDesc{};
+                    targetDesc.Width = kAW;
+                    targetDesc.Height = kAH;
+                    ok &= Check(transientScope.Prepare(
+                                    transientCache, targetDesc, testImage ? 1u : 2u, plan,
+                                    RenderTransientFrame::AllocationMode::AliasingIfValidated,
+                                    testImage ? 101ull : 102ull),
+                                std::string(backendName) + " RenderTransientBorrowScope::Prepare failed: " + transientScope.GetError());
+
+                    const auto diag = transientScope.GetDiagnostics();
+                    std::cout << "[INFO] " << backendName << " Transient VisBuffer64 Alias ("
+                              << (testImage ? "R64_UINT" : "Buffer64")
+                              << "): requested=" << diag.NativeRequestedBytes
+                              << ", allocated=" << diag.AllocatedBackingBytes
+                              << ", aliasEvents=" << diag.AliasEventCount
+                              << ", aliasing=" << (diag.UsesAliasing ? "YES" : "NO") << "\n";
+                    if (device.GetCapabilities().SupportsTransientResourceAliasing) {
+                        ok &= Check(diag.UsesAliasing &&
+                                    diag.AliasEventCount == 1u &&
+                                    diag.AllocatedBackingBytes < diag.NativeRequestedBytes,
+                                    std::string(backendName) + " VisBuffer64 transient aliasing must reduce backing bytes");
+                    }
+
+                    VisBufferSWDispatchInputs inA{};
+                    inA.Target.Width = kAW;
+                    inA.Target.Height = kAH;
+                    inA.Target.UseBufferFallback = !testImage;
+                    inA.Target.ImageTarget = testImage ? transientScope.GetTexture(resA) : nullptr;
+                    inA.Target.BufferTarget = testImage ? nullptr : transientScope.GetBuffer(resA);
+                    inA.ViewProjection = glm::mat4(1.0f);
+                    inA.Instances = &instBuf11;
+                    inA.SelectedClusters = &clustersBuf11;
+                    inA.GeometryArena = arena.GetBuffer();
+                    inA.ClusterCount = 1u;
+
+                    VisBufferSWDispatchInputs inB = inA;
+                    inB.Target.ImageTarget = testImage ? transientScope.GetTexture(resB) : nullptr;
+                    inB.Target.BufferTarget = testImage ? nullptr : transientScope.GetBuffer(resB);
+
+                    // Execute PassA on aliased slot 0, then PassB on aliased slot 1 in one RenderGraph submission
+                    RenderGraph rg;
+                    ok &= Check(swRaster.Prepare(inA), "Sub-test 11 Prepare(A) failed");
+                    ok &= Check(swRaster.DeclareClearAndRasterPass(rg, "M26D11AliasPassA", inA), "Sub-test 11 DeclarePassA failed");
+                    // Pass B needs a separate Rasterizer instance so FrameSlot 0 stays bound cleanly until B opens
+                    VisBufferSWRasterizer swRasterB;
+                    VisBufferSWRasterizerDesc bDesc = swDesc;
+                    bDesc.DebugName = "M26D11SWRasterizerB";
+                    ok &= Check(swRasterB.Init(bDesc) && swRasterB.Prepare(inB) &&
+                                swRasterB.DeclareClearAndRasterPass(rg, "M26D11AliasPassB", inB, { "M26D11AliasPassA" }),
+                                "Sub-test 11 DeclarePassB failed");
+
+                    rg.SetPrePassAliasHook([&](std::string_view passName,
+                                               const std::vector<nri::Texture*>& textures,
+                                               const std::vector<RHI::RHIResourceLayout>& layouts,
+                                               RHICommandBuffer& cmds) {
+                        if (testImage) {
+                            return transientScope.EmitAliasesForTextures(cmds, textures, layouts);
+                        }
+                        if (passName == "M26D11AliasPassB") {
+                            return transientScope.EmitAliasesForBuffers(
+                                cmds, { inB.Target.BufferTarget->GetNative() }, { RHIAccess::ShaderResourceStorage });
+                        }
+                        return true;
+                    });
+                    ok &= Check(rg.Compile(true, true), std::string("Sub-test 11 RenderGraph::Compile failed: ") + rg.GetError());
+
+                    RHICommandBuffer cmd;
+                    ok &= Check(cmd.Init(device.GetGraphicsQueue()) && cmd.Begin() &&
+                                transientScope.KeepAliveAll(cmd),
+                                "Sub-test 11 CommandBuffer begin failed");
+                    ok &= Check(rg.BeginPass("M26D11AliasPassA", cmd) && swRaster.RecordClearAndRaster(cmd),
+                                "Sub-test 11 PassA record failed: " + rg.GetError());
+                    ok &= Check(rg.BeginPass("M26D11AliasPassB", cmd) && swRasterB.RecordClearAndRaster(cmd),
+                                "Sub-test 11 PassB record failed: " + rg.GetError());
+                    rg.EndRecording();
+                    if (!Check(cmd.End() && cmd.Submit() && device.WaitIdle(), "Sub-test 11 submit/wait failed")) {
+                        transientScope.Abandon();
+                        return;
+                    }
+                    swRaster.StampCompletion({});
+                    swRasterB.StampCompletion({});
+                    transientScope.MarkSubmitted({});
+
+                    VisBufferSWRasterStats statsB{};
+                    std::vector<uint64_t> pxB;
+                    ok &= Check(swRasterB.ReadbackStats(statsB) && statsB.PixelsWritten > 0u &&
+                                swRasterB.ReadbackVisBuffer64(inB.Target, pxB) && !pxB.empty(),
+                                std::string(backendName) + " Sub-test 11 aliased VisBuffer64 passB produced invalid output");
+                    swRasterB.Shutdown();
+                };
+
+                if (swRaster.SupportsImagePath()) {
+                    runAliasGraph(true);
+                }
+                if (swRaster.SupportsBufferFallbackPath()) {
+                    runAliasGraph(false);
+                }
+            }
+
+            swRaster.Shutdown();
         }
 
         ok &= Check(!device.GetFirstError().has_value(),
