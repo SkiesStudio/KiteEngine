@@ -19,6 +19,7 @@
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/NavigationComponents.hpp>
+#include <Kite/WindComponents.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/JointComponents.hpp>
@@ -3630,6 +3631,99 @@ namespace Kite {
                 MakeProperty<NavLinkComponent, &NavLinkComponent::AgentTypeMask>("AgentTypeMask", PropertyType::Bitmask),
             };
             RegisterReflectedCodec<NavLinkComponent>(codecs, std::move(desc));
+        }
+
+        // GlobalWindComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "GlobalWindComponent";
+            desc.DisplayName = "Global Wind";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::Direction>("Direction", PropertyType::Vec3),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::BaseSpeed>("BaseSpeed", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::TurbulenceStrength>("TurbulenceStrength", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::TurbulenceFrequency>("TurbulenceFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::GustStrength>("GustStrength", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::GustFrequency>("GustFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<GlobalWindComponent, &GlobalWindComponent::Enabled>("Enabled", PropertyType::Bool),
+            };
+            RegisterReflectedCodec<GlobalWindComponent>(codecs, std::move(desc));
+        }
+
+        // WindZoneComponent (Tier 1 PureReflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "WindZoneComponent";
+            desc.DisplayName = "Wind Zone";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::PureReflected;
+            desc.Properties = {
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Shape>("Shape", PropertyType::Enum)
+                    .WithEnumNames({ "Directional", "Spherical", "Box" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 0ull) return "Directional";
+                            if (r == 2ull) return "Box";
+                            return "Spherical";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "Directional" || s == "0") o = 0ull;
+                            else if (s == "Box" || s == "2") o = 2ull;
+                            else o = 1ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Mode>("Mode", PropertyType::Enum)
+                    .WithEnumNames({ "Additive", "Override", "Vortex" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 1ull) return "Override";
+                            if (r == 2ull) return "Vortex";
+                            return "Additive";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "Override" || s == "1") o = 1ull;
+                            else if (s == "Vortex" || s == "2") o = 2ull;
+                            else o = 0ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Falloff>("Falloff", PropertyType::Enum)
+                    .WithEnumNames({ "None", "Linear", "InverseSquare" })
+                    .WithEnumCodec(
+                        [](uint64_t r) -> std::string {
+                            if (r == 0ull) return "None";
+                            if (r == 2ull) return "InverseSquare";
+                            return "Linear";
+                        },
+                        [](std::string_view s, uint64_t& o) -> bool {
+                            if (s == "None" || s == "0") o = 0ull;
+                            else if (s == "InverseSquare" || s == "2") o = 2ull;
+                            else o = 1ull;
+                            return true;
+                        }),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Direction>("Direction", PropertyType::Vec3),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Strength>("Strength", PropertyType::Float)
+                    .WithRange(0.0f, 100.0f, 0.1f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Radius>("Radius", PropertyType::Float)
+                    .WithRange(0.1f, 500.0f, 0.25f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::HalfExtents>("HalfExtents", PropertyType::Vec3),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Turbulence>("Turbulence", PropertyType::Float)
+                    .WithRange(0.0f, 50.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::GustFrequency>("GustFrequency", PropertyType::Float)
+                    .WithRange(0.0f, 20.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::GustAmplitude>("GustAmplitude", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Priority>("Priority", PropertyType::Int32),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::AffectLayerMask>("AffectLayerMask", PropertyType::Bitmask),
+                MakeProperty<WindZoneComponent, &WindZoneComponent::Enabled>("Enabled", PropertyType::Bool),
+            };
+            RegisterReflectedCodec<WindZoneComponent>(codecs, std::move(desc));
         }
     }
 

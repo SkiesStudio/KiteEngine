@@ -34,6 +34,7 @@ namespace Kite {
     class SceneSignificance;
     class SceneScheduler;
     class SceneTransformHistory;
+    class WindField;
     class SceneNavigationBridge;
 
     namespace Navigation {
@@ -246,6 +247,10 @@ namespace Kite {
 
         KITE_API Navigation::NavigationWorld* GetNavigationWorld();
         KITE_API const Navigation::NavigationWorld* GetNavigationWorld() const;
+        KITE_API WindField& GetWindField();
+        KITE_API const WindField& GetWindField() const;
+        KITE_API double GetDeterministicSimTimeSeconds() const noexcept;
+        KITE_API double GetInterpolatedWindSimTimeSeconds() const noexcept;
         KITE_API void CancelActiveNavMeshBake();
         KITE_API std::shared_ptr<Navigation::NavBakeProgress> GetActiveNavBakeProgress() const;
         KITE_API bool IsNavMeshBakeInProgress() const;
@@ -305,6 +310,8 @@ namespace Kite {
         uint64_t m_SessionGeneration = 1;
         uint64_t m_DiscontinuityEpoch = 1;
         float m_PreviousFixedDt = 0.0f;
+        float m_LastFixedDt = 1.0f / 60.0f;
+        double m_CommittedSimTime = 0.0;
         const SimulationClock* m_ObservedClock = nullptr;
         uint64_t m_ObservedClockEpoch = 0;
         bool m_PhaseTimingsEnabled = false;
@@ -323,6 +330,7 @@ namespace Kite {
         const CollisionDetail* m_ActiveCollisionDetail = nullptr;
 
         std::unique_ptr<Navigation::NavigationWorld> m_NavigationWorld;
+        std::unique_ptr<WindField> m_WindField;
         OperationOwner m_NavBakeOwner;
         JobHandle m_NavBakeJob;
         std::shared_ptr<Navigation::NavBakeProgress> m_ActiveNavBakeProgress;
