@@ -861,12 +861,12 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-            3u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 128u,
-            96u);
-        ringDesc.PoolDesc.MaxStorageTextures = 40u;
+            5u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
+            128u);
+        ringDesc.PoolDesc.MaxStorageTextures = 48u;
         ringDesc.PoolDesc.MaxStructuredBuffers = 320u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
-        ringDesc.PoolDesc.MaxSamplers = std::max(128u, 4u * m_Space9Budget.MaxSamplers + 16u);
+        ringDesc.PoolDesc.MaxSamplers = std::max(160u, 6u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed initializing descriptor ring.";
@@ -977,7 +977,9 @@ namespace Kite {
                 !s.MatEvalSpace2Set || !s.DeferredLightSpace2Set ||
                 !s.DeferredLightSpace3Set || !s.DeferredLightSpace4Set || !s.DeferredLightSpace5Set ||
                 !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set ||
-                !s.Stage1ExtractSpace8Set || !s.Stage1ExtractSpace2Set) {
+                !s.Stage1ExtractSpace8Set || !s.Stage1ExtractSpace2Set ||
+                (m_Stage1ExtractWPOLayout.IsValid() &&
+                 (!s.Stage1ExtractWPOSpace8Set || !s.Stage1ExtractWPOSpace2Set || !s.Stage1ExtractWPOSpace9Set))) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot descriptor sets.";
                 return false;
             }

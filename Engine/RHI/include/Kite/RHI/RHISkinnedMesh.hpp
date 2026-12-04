@@ -63,35 +63,35 @@ namespace Kite::RHI {
 
     class RHISkinnedMesh {
     public:
-        RHISkinnedMesh() = default;
-        ~RHISkinnedMesh();
+        KITE_API RHISkinnedMesh() = default;
+        KITE_API ~RHISkinnedMesh();
 
         RHISkinnedMesh(const RHISkinnedMesh&) = delete;
         RHISkinnedMesh& operator=(const RHISkinnedMesh&) = delete;
 
-        RHISkinnedMesh(RHISkinnedMesh&& other) noexcept;
-        RHISkinnedMesh& operator=(RHISkinnedMesh&& other) noexcept;
+        KITE_API RHISkinnedMesh(RHISkinnedMesh&& other) noexcept;
+        KITE_API RHISkinnedMesh& operator=(RHISkinnedMesh&& other) noexcept;
 
         // Synchronous VRAM allocation & upload (96-byte RHISkinnedVertex3D, Vertex | SRV).
-        bool Init(std::span<const RHISkinnedVertex3D> vertices,
+        KITE_API bool Init(std::span<const RHISkinnedVertex3D> vertices,
                   std::span<const uint32_t> indices,
                   std::span<const RHISkinnedSubmesh> submeshes = {},
                   const std::string& debugName = "SkinnedMesh");
 
         // Staged upload to Device-local VRAM via RHIStreamer.
-        bool StreamUpload(RHIStreamer& streamer,
+        KITE_API bool StreamUpload(RHIStreamer& streamer,
                           RHICommandBuffer& cmdBuffer,
                           std::span<const RHISkinnedVertex3D> vertices,
                           std::span<const uint32_t> indices,
                           std::span<const RHISkinnedSubmesh> submeshes = {},
                           const std::string& debugName = "SkinnedMesh");
 
-        void Shutdown();
-        std::shared_ptr<const RHISkinnedMeshView> CaptureView() const;
+        KITE_API void Shutdown();
+        KITE_API std::shared_ptr<const RHISkinnedMeshView> CaptureView() const;
 
-        void Bind(RHICommandBuffer& cmdBuffer) const;
-        void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
-        void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
+        KITE_API void Bind(RHICommandBuffer& cmdBuffer) const;
+        KITE_API void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
+        KITE_API void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
 
         bool IsValid() const { return m_VertexBuffer.IsValid() && m_IndexBuffer.IsValid() && m_IndexCount > 0; }
         uint64_t GetDeviceEpoch() const { return m_VertexBuffer.AcquireLease().GetHandle().Epoch; }

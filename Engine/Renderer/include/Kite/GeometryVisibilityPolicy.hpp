@@ -191,7 +191,7 @@ namespace Kite {
         std::string DecalRouteReason;
         std::vector<std::string> Diagnostics;
 
-        std::string ToSummaryString() const;
+        KITE_API std::string ToSummaryString() const;
     };
 
     // Resolves the complete effective rendering route strictly before pass recording
@@ -205,7 +205,7 @@ namespace Kite {
     DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
                                                              DecalRayTracingRayKind rayKind);
 
-    EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
+    KITE_API EffectiveRouteReport BuildEffectiveRouteReport(const EffectiveViewRouteDecision& route,
                                                  std::string probeStorageSummary = {});
 
     KITE_API MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,

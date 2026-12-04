@@ -312,37 +312,37 @@ namespace Kite {
         std::shared_ptr<RHI::RHITexture> GetBRDFLUT() const;
 
         // Dynamic six-face reflection probe capture, invalidation & scheduling (M15-U5-B/C/D)
-        static std::string ResolveDynamicProbeKey(const RenderReflectionProbe& probe);
-        static std::string ResolveDynamicProbeKey(uint64_t entityID, UUID stableUUID = 0);
-        ReflectionCaptureDomainStamps ComputeDynamicCaptureDomainStamps(
+        KITE_API static std::string ResolveDynamicProbeKey(const RenderReflectionProbe& probe);
+        KITE_API static std::string ResolveDynamicProbeKey(uint64_t entityID, UUID stableUUID = 0);
+        KITE_API ReflectionCaptureDomainStamps ComputeDynamicCaptureDomainStamps(
             const RenderWorld& world,
             const RenderReflectionProbe& probe,
             const SceneRenderSettings& settings = SceneRenderSettings{}) const;
-        DynamicReflectionCaptureResult CaptureDynamicReflectionProbe(
+        KITE_API DynamicReflectionCaptureResult CaptureDynamicReflectionProbe(
             const RenderWorld& world,
             const RenderReflectionProbe& probe,
             const SceneRenderSettings& settings = SceneRenderSettings{},
             const ReflectionCaptureContract::ReflectionCapturePolicy* policyOverride = nullptr);
-        void RequestDynamicReflectionCapture(const std::string& probeKey);
-        void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
-        void RequestDynamicReflectionCapture(const RenderReflectionProbe& probe);
-        void InvalidateDynamicReflectionProbe(const std::string& probeKey, const std::string& reason = "manual_invalidation");
-        void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
-        void InvalidateDynamicReflectionProbe(const RenderReflectionProbe& probe, const std::string& reason = "manual_invalidation");
-        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const std::string& probeKey) const;
-        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0) const;
-        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const RenderReflectionProbe& probe) const;
-        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const std::string& probeKey) const;
-        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
-        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const RenderReflectionProbe& probe) const;
-        DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
-        OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
-        std::string GetActiveProbeStorageSummary(ReflectionProbeStorageMode policyDefault) const;
-        void SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes);
-        void ClearDynamicCaptureBudgetOverride();
-        void ClearDynamicReflectionProbes();
+        KITE_API void RequestDynamicReflectionCapture(const std::string& probeKey);
+        KITE_API void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
+        KITE_API void RequestDynamicReflectionCapture(const RenderReflectionProbe& probe);
+        KITE_API void InvalidateDynamicReflectionProbe(const std::string& probeKey, const std::string& reason = "manual_invalidation");
+        KITE_API void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        KITE_API void InvalidateDynamicReflectionProbe(const RenderReflectionProbe& probe, const std::string& reason = "manual_invalidation");
+        KITE_API std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const std::string& probeKey) const;
+        KITE_API std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0) const;
+        KITE_API std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const RenderReflectionProbe& probe) const;
+        KITE_API std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const std::string& probeKey) const;
+        KITE_API std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        KITE_API std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const RenderReflectionProbe& probe) const;
+        KITE_API DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
+        KITE_API OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
+        KITE_API std::string GetActiveProbeStorageSummary(ReflectionProbeStorageMode policyDefault) const;
+        KITE_API void SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes);
+        KITE_API void ClearDynamicCaptureBudgetOverride();
+        KITE_API void ClearDynamicReflectionProbes();
         const ReflectionFrame& GetLastReflectionFrame() const { return m_LastReflectionFrame; }
-        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const;
+        KITE_API const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const;
 
         // Independent mirrored planar reflection capture (M15-U5-46.1..46.3, 46.6)
         PlanarReflectionCaptureResult CapturePlanarReflection(
@@ -399,27 +399,27 @@ namespace Kite {
         KITE_API const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
         KITE_API const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
         KITE_API const RHI::RHITexture* GetLastCorrespondenceTexture() const;
-        const RHI::RHITexture* GetLastStage1ReceiverNormalTexture() const;
-        const RHI::RHITexture* GetLastStage1ReceiverLayerMaskTexture() const;
-        const RHI::RHITexture* GetLastDecalDBufferBaseColorTexture() const;
-        const RHI::RHITexture* GetLastDecalDBufferNormalTexture() const;
-        const RHI::RHITexture* GetLastDecalDBufferRoughMetalTexture() const;
-        const RHI::RHITexture* GetLastDecalCorrespondenceTexture() const;
-        const RHI::RHITexture* GetLastPrevDecalCorrespondenceTexture() const;
-        uint32_t GetDecalCachedMaterialGenerationForTest(const std::string& materialPath) const;
-        size_t GetDecalPendingRetiredLeaseCountForTest() const;
-        RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
-        DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
-        bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
-                                              std::vector<uint32_t>& outTileIndices,
-                                              DecalOverflowTelemetry& outTelemetry,
-                                              uint32_t* outTileCountX = nullptr,
-                                              uint32_t* outTileCountY = nullptr) const;
+        KITE_API const RHI::RHITexture* GetLastStage1ReceiverNormalTexture() const;
+        KITE_API const RHI::RHITexture* GetLastStage1ReceiverLayerMaskTexture() const;
+        KITE_API const RHI::RHITexture* GetLastDecalDBufferBaseColorTexture() const;
+        KITE_API const RHI::RHITexture* GetLastDecalDBufferNormalTexture() const;
+        KITE_API const RHI::RHITexture* GetLastDecalDBufferRoughMetalTexture() const;
+        KITE_API const RHI::RHITexture* GetLastDecalCorrespondenceTexture() const;
+        KITE_API const RHI::RHITexture* GetLastPrevDecalCorrespondenceTexture() const;
+        KITE_API uint32_t GetDecalCachedMaterialGenerationForTest(const std::string& materialPath) const;
+        KITE_API size_t GetDecalPendingRetiredLeaseCountForTest() const;
+        KITE_API RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
+        KITE_API DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
+        KITE_API bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
+                                                       std::vector<uint32_t>& outTileIndices,
+                                                       DecalOverflowTelemetry& outTelemetry,
+                                                       uint32_t* outTileCountX = nullptr,
+                                                       uint32_t* outTileCountY = nullptr) const;
         void SetSimulateBindlessTierZeroForTest(bool enabled) { m_SimulateBindlessTierZeroForTest = enabled; }
         KITE_API void RetireView(uint64_t viewKey);
         KITE_API size_t GetDecalViewHistoryCountForTest() const;
         KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
-        const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
+        KITE_API const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
         nri::Pipeline* GetHDRSkyboxPipeline() const;

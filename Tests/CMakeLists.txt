@@ -447,3 +447,72 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM28ContractAndPolicyTests PROPERTIES LABELS "m28;cpu" TIMEOUT 120)
+
+add_executable(KiteM28ReflectionProbesTests
+    src/Test_M28ReflectionProbes.cpp
+)
+target_link_libraries(KiteM28ReflectionProbesTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28ReflectionProbesTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28ReflectionProbesTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28ReflectionProbesTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28ReflectionProbesTests
+    COMMAND KiteM28ReflectionProbesTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28ReflectionProbesTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM28OctahedralEvalTests
+    src/Test_M28OctahedralEval.cpp
+)
+target_link_libraries(KiteM28OctahedralEvalTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28OctahedralEvalTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28OctahedralEvalTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28OctahedralEvalTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28OctahedralEvalTests
+    COMMAND KiteM28OctahedralEvalTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28OctahedralEvalTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM28DecalBufferTests
+    src/Test_M28DecalBuffer.cpp
+)
+target_link_libraries(KiteM28DecalBufferTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM28DecalBufferTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM28DecalBufferTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM28DecalBufferTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM28DecalBufferTests
+    COMMAND KiteM28DecalBufferTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM28DecalBufferTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 600)

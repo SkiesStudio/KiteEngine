@@ -319,19 +319,19 @@ namespace Kite {
         // (Cube N -> Oct 2*N with 1-texel mirrored border gutters, coarsest mip >= 4x4).
         constexpr uint32_t MinOctahedralMipSize = 4u;
 
-        uint32_t ComputeOctahedralMip0Size(uint32_t cubeResolution);
-        uint32_t ComputeOctahedralMipCount(
+        KITE_API uint32_t ComputeOctahedralMip0Size(uint32_t cubeResolution);
+        KITE_API uint32_t ComputeOctahedralMipCount(
             uint32_t octMip0FullSize,
             uint32_t requestedMaxMips = MaxPrefilterMipCount);
-        uint64_t EstimateOctahedralTextureBytes(
+        KITE_API uint64_t EstimateOctahedralTextureBytes(
             uint32_t octMip0FullSize,
             uint32_t mipCount,
             nri::Format colorFormat = nri::Format::RGBA16_SFLOAT);
-        uint64_t EstimateOctahedralProbeCacheBytes(
+        KITE_API uint64_t EstimateOctahedralProbeCacheBytes(
             uint32_t cubeResolution,
             uint32_t cubeMipCount,
             nri::Format colorFormat = nri::Format::RGBA16_SFLOAT);
-        ReflectionProbeStorageMode ResolveProbeEffectiveStorageMode(
+        KITE_API ReflectionProbeStorageMode ResolveProbeEffectiveStorageMode(
             const RenderBackendPolicy& backendPolicy,
             const SceneRenderSettings& settings,
             const RenderReflectionProbe& probe,
