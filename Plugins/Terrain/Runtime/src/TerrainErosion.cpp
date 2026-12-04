@@ -31,23 +31,23 @@ struct HeightGrad {
     float GradZ = 0.0f;
 };
 
-HeightGrad SampleHeightAndGradient(const std::vector<float>& h,
-                                     std::uint32_t w,
-                                     std::uint32_t d,
-                                     float spacing,
-                                     float x,
-                                     float z) noexcept {
+inline HeightGrad SampleHeightAndGradient(const float* __restrict h,
+                                            std::uint32_t w,
+                                            std::uint32_t d,
+                                            float invSpacing,
+                                            float x,
+                                            float z) noexcept {
     const std::uint32_t xi = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::max(0.0f, x)), w - 2u);
     const std::uint32_t zi = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::max(0.0f, z)), d - 2u);
     const float u = std::clamp(x - static_cast<float>(xi), 0.0f, 1.0f);
     const float v = std::clamp(z - static_cast<float>(zi), 0.0f, 1.0f);
 
-    const float h00 = h[static_cast<std::size_t>(zi) * w + xi];
-    const float h10 = h[static_cast<std::size_t>(zi) * w + (xi + 1u)];
-    const float h01 = h[static_cast<std::size_t>(zi + 1u) * w + xi];
-    const float h11 = h[static_cast<std::size_t>(zi + 1u) * w + (xi + 1u)];
+    const std::size_t row0 = static_cast<std::size_t>(zi) * w + xi;
+    const float h00 = h[row0];
+    const float h10 = h[row0 + 1u];
+    const float h01 = h[row0 + w];
+    const float h11 = h[row0 + w + 1u];
 
-    const float invSpacing = 1.0f / std::max(1e-4f, spacing);
     HeightGrad out{};
     out.GradX = ((h10 - h00) * (1.0f - v) + (h11 - h01) * v) * invSpacing;
     out.GradZ = ((h01 - h00) * (1.0f - u) + (h11 - h10) * u) * invSpacing;
@@ -109,6 +109,11 @@ bool TerrainErosion::RunDeterministicCPU(std::uint32_t width,
     std::vector<float> work = inputHeights;
     std::vector<float> flowAccum(count, 0.0f);
     std::vector<float> depositAccum(count, 0.0f);
+    float* __restrict workPtr = work.data();
+    const float* __restrict inPtr = inputHeights.data();
+    float* __restrict flowPtr = flowAccum.data();
+    float* __restrict depositPtr = depositAccum.data();
+    const float invSpacing = 1.0f / std::max(1e-4f, spacing);
 
     const std::uint32_t radius = std::clamp(params.ErosionRadius, 1u, 4u);
     const std::int32_t rSigned = static_cast<std::int32_t>(radius);
@@ -150,7 +155,7 @@ bool TerrainErosion::RunDeterministicCPU(std::uint32_t width,
             const float cellOffsetX = posX - static_cast<float>(nodeX);
             const float cellOffsetZ = posZ - static_cast<float>(nodeZ);
 
-            const HeightGrad hg = SampleHeightAndGradient(work, width, depth, spacing, posX, posZ);
+            const HeightGrad hg = SampleHeightAndGradient(workPtr, width, depth, invSpacing, posX, posZ);
             dirX = dirX * params.Inertia - hg.GradX * (1.0f - params.Inertia);
             dirZ = dirZ * params.Inertia - hg.GradZ * (1.0f - params.Inertia);
             const float len = std::hypot(dirX, dirZ);
@@ -170,7 +175,7 @@ bool TerrainErosion::RunDeterministicCPU(std::uint32_t width,
                 break;
             }
 
-            const HeightGrad nextHg = SampleHeightAndGradient(work, width, depth, spacing, newPosX, newPosZ);
+            const HeightGrad nextHg = SampleHeightAndGradient(workPtr, width, depth, invSpacing, newPosX, newPosZ);
             const float deltaH = nextHg.Height - hg.Height;
             const float sedimentCap = std::max(
                 -deltaH * speed * water * params.SedimentCapacityFactor,
@@ -191,15 +196,15 @@ bool TerrainErosion::RunDeterministicCPU(std::uint32_t width,
                 const float w01 = (1.0f - cellOffsetX) * cellOffsetZ;
                 const float w11 = cellOffsetX * cellOffsetZ;
 
-                work[i00] += amountToDeposit * w00;
-                work[i10] += amountToDeposit * w10;
-                work[i01] += amountToDeposit * w01;
-                work[i11] += amountToDeposit * w11;
+                workPtr[i00] += amountToDeposit * w00;
+                workPtr[i10] += amountToDeposit * w10;
+                workPtr[i01] += amountToDeposit * w01;
+                workPtr[i11] += amountToDeposit * w11;
 
-                depositAccum[i00] += amountToDeposit * w00;
-                depositAccum[i10] += amountToDeposit * w10;
-                depositAccum[i01] += amountToDeposit * w01;
-                depositAccum[i11] += amountToDeposit * w11;
+                depositPtr[i00] += amountToDeposit * w00;
+                depositPtr[i10] += amountToDeposit * w10;
+                depositPtr[i01] += amountToDeposit * w01;
+                depositPtr[i11] += amountToDeposit * w11;
             } else {
                 const float amountToErode = std::min(
                     (sedimentCap - sediment) * params.ErodeSpeed,
@@ -212,11 +217,11 @@ bool TerrainErosion::RunDeterministicCPU(std::uint32_t width,
                         continue;
                     }
                     const std::size_t gIdx = static_cast<std::size_t>(gz) * width + static_cast<std::size_t>(gx);
-                    const float deltaSediment = (work[gIdx] - inputHeights[gIdx] < -100.0f)
+                    const float deltaSediment = (workPtr[gIdx] - inPtr[gIdx] < -100.0f)
                         ? 0.0f
                         : amountToErode * b.Weight;
-                    work[gIdx] -= deltaSediment;
-                    flowAccum[gIdx] += deltaSediment;
+                    workPtr[gIdx] -= deltaSediment;
+                    flowPtr[gIdx] += deltaSediment;
                     sediment += deltaSediment;
                 }
             }

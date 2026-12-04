@@ -697,4 +697,53 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(TerrainGPUParityTests PROPERTIES LABELS "plugins;terrain;gpu" TIMEOUT 180)
+
+    add_executable(KiteTerrainLayerAndErosionTests
+        src/Test_TerrainLayersAndErosion.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteTerrainLayerAndErosionTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteTerrainLayerAndErosionTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTerrainLayerAndErosionTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteTerrainLayerAndErosionTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainLayerAndErosionTests)
+    endif()
+    add_custom_command(TARGET KiteTerrainLayerAndErosionTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainLayerAndErosionTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainLayerAndErosionTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteTerrainLayerAndErosionTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainLayerAndErosionTests
+        COMMAND KiteTerrainLayerAndErosionTests
+    )
+    set_tests_properties(TerrainLayerAndErosionTests PROPERTIES LABELS "plugins;terrain;cpu;m34" TIMEOUT 120)
 endif()
