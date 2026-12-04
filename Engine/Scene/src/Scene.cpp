@@ -23,6 +23,9 @@
 #include <Kite/Input.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/Navigation/NavigationWorld.hpp>
+#include <Kite/Navigation/NavMeshBaker.hpp>
 #include <Kite/SceneJointBridge.hpp>
 #include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/PhysicsRagdoll.hpp>
@@ -67,7 +70,8 @@ namespace Kite {
           m_SpatialGrid(std::make_unique<SceneSpatialGrid>()),
           m_Significance(std::make_unique<SceneSignificance>(*this)),
           m_Scheduler(std::make_unique<SceneScheduler>(*this)),
-          m_TransformHistory(std::make_unique<SceneTransformHistory>()) {
+          m_TransformHistory(std::make_unique<SceneTransformHistory>()),
+          m_NavigationWorld(std::make_unique<Navigation::NavigationWorld>()) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
         EnableWorldTransformChangeTracking();
         m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
@@ -241,6 +245,7 @@ namespace Kite {
         SceneScriptBridge::OnRuntimeStop(*this);
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
+        SceneNavigationBridge::OnRuntimeStop(*this);
         if (m_VFXSystem) m_VFXSystem->Clear();
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
@@ -261,6 +266,35 @@ namespace Kite {
         m_PendingJointEntities.clear();
         if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Significance) m_Significance->ResetSession();
+    }
+
+    Navigation::NavigationWorld* Scene::GetNavigationWorld() {
+        return m_NavigationWorld.get();
+    }
+
+    const Navigation::NavigationWorld* Scene::GetNavigationWorld() const {
+        return m_NavigationWorld.get();
+    }
+
+    void Scene::CancelActiveNavMeshBake() {
+        m_NavBakeOwner.Invalidate();
+        if (m_NavBakeJob.IsValid()) {
+            m_NavBakeJob.Cancel();
+            if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+                m_NavBakeJob.Wait();
+            }
+            m_NavBakeJob.Detach();
+        }
+        m_NavBakeRunning = false;
+    }
+
+    std::shared_ptr<Navigation::NavBakeProgress> Scene::GetActiveNavBakeProgress() const {
+        return m_ActiveNavBakeProgress;
+    }
+
+    bool Scene::IsNavMeshBakeInProgress() const {
+        return m_NavBakeRunning && m_ActiveNavBakeProgress &&
+               !m_ActiveNavBakeProgress->Finished.load(std::memory_order_acquire);
     }
 
     void Scene::QueueSpatialEntity(entt::registry&, entt::entity entity) {

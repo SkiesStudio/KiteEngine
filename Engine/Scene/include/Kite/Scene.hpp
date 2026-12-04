@@ -9,6 +9,7 @@
 #include <Kite/SceneEventBus.hpp>
 #include <Kite/SceneSpatialGrid.hpp>
 #include <Kite/Entity.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/ScenePhase.hpp>
 #include <Kite/CameraDirector.hpp>
 #include <Kite/UI/UIDataContext.hpp>
@@ -33,6 +34,12 @@ namespace Kite {
     class SceneSignificance;
     class SceneScheduler;
     class SceneTransformHistory;
+    class SceneNavigationBridge;
+
+    namespace Navigation {
+        class NavigationWorld;
+        struct NavBakeProgress;
+    }
     struct SimulationDecision;
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
@@ -237,6 +244,12 @@ namespace Kite {
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
+        KITE_API Navigation::NavigationWorld* GetNavigationWorld();
+        KITE_API const Navigation::NavigationWorld* GetNavigationWorld() const;
+        KITE_API void CancelActiveNavMeshBake();
+        KITE_API std::shared_ptr<Navigation::NavBakeProgress> GetActiveNavBakeProgress() const;
+        KITE_API bool IsNavMeshBakeInProgress() const;
+
         void SetAnimationPresentationCameraHint(const AnimationPresentationCameraHint& hint) {
             m_PresentationCameraHint = hint;
         }
@@ -309,8 +322,15 @@ namespace Kite {
         AnimationPresentationQualitySettings m_AnimationPresentationSettings{};
         const CollisionDetail* m_ActiveCollisionDetail = nullptr;
 
+        std::unique_ptr<Navigation::NavigationWorld> m_NavigationWorld;
+        OperationOwner m_NavBakeOwner;
+        JobHandle m_NavBakeJob;
+        std::shared_ptr<Navigation::NavBakeProgress> m_ActiveNavBakeProgress;
+        bool m_NavBakeRunning = false;
+
         friend class Entity;
         friend class ScenePhysicsBridge;
+        friend class SceneNavigationBridge;
         friend class SimulationDriver;
     };
 

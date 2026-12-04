@@ -298,6 +298,7 @@ add_executable(KiteNavigationCoreTests
 )
 target_link_libraries(KiteNavigationCoreTests PRIVATE
     Kite::Engine
+    Kite::Cooker
 )
 if(KITE_BUILD_SHARED_ENGINE)
     kite_stage_runtime_dlls(KiteNavigationCoreTests)

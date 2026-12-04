@@ -5,6 +5,7 @@ add_library(KiteScene OBJECT
     src/RuntimeComponentCodec.cpp
     src/SceneComponentCodecs.cpp
     src/ScenePhysicsBridge.cpp
+    src/SceneNavigationBridge.cpp
     src/SceneJointBridge.cpp
     src/SceneRagdollBridge.cpp
     src/ScenePhysicsQueries.cpp

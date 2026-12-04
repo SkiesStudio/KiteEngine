@@ -1,4 +1,6 @@
 #include <Kite/Compression.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Navigation/NavGeometryBuilder.hpp>
@@ -8,6 +10,14 @@
 #include <Kite/Navigation/NavTypes.hpp>
 #include <Kite/Navigation/NavigationModule.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
+#include <Kite/NavigationComponents.hpp>
+#include <Kite/NavigationGeometryAdapter.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/SceneSerializer.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -15,6 +25,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -650,6 +661,147 @@ namespace {
         return ok;
     }
 
+    bool TestDualWalkableAdaptersLiveVsCookerParity() {
+        std::cout << "[Test] DualWalkableAdaptersLiveVsCookerParity...\n";
+        bool ok = true;
+
+        namespace fs = std::filesystem;
+        const fs::path tempRoot = fs::temp_directory_path() / "kite_m31_b11_parity";
+        std::error_code ec;
+        fs::remove_all(tempRoot, ec);
+        fs::create_directories(tempRoot, ec);
+
+        struct TempCleanup {
+            fs::path Root;
+            ~TempCleanup() {
+                std::error_code err;
+                fs::remove_all(Root, err);
+            }
+        } cleanup{ tempRoot };
+
+        // 1. Author a Prefab containing a walkable box child and an EditorOnly box child
+        Kite::Scene authorPrefabScene;
+        Kite::Entity pfRoot = authorPrefabScene.CreateEntity("PropPrefabRoot");
+        pfRoot.AddComponent<Kite::TransformComponent>();
+        Kite::Entity pfWalkChild = authorPrefabScene.CreateEntity("WalkablePlatform");
+        auto& pfChildTc = pfWalkChild.AddComponent<Kite::TransformComponent>();
+        pfChildTc.Translation = glm::vec3{ 0.0f, 0.2f, 0.0f };
+        auto& pfChildCol = pfWalkChild.AddComponent<Kite::CollisionShape3D>();
+        pfChildCol.ShapeType = Kite::CollisionShapeType::Box;
+        pfChildCol.HalfExtent = glm::vec3{ 2.0f, 0.25f, 2.0f };
+        pfChildCol.SurfaceTag = "Road";
+        pfWalkChild.SetParent(pfRoot, false);
+
+        Kite::Entity pfEditorOnlyChild = authorPrefabScene.CreateEntity("EditorOnlyGizmo");
+        auto& pfEoTc = pfEditorOnlyChild.AddComponent<Kite::TransformComponent>();
+        pfEoTc.Translation = glm::vec3{ 5.0f, 1.0f, 0.0f };
+        auto& pfEoCol = pfEditorOnlyChild.AddComponent<Kite::CollisionShape3D>();
+        pfEoCol.ShapeType = Kite::CollisionShapeType::Box;
+        pfEoCol.HalfExtent = glm::vec3{ 1.5f, 1.5f, 1.5f };
+        pfEoTc.Scale = glm::vec3{ 1.0f };
+        authorPrefabScene.SetEntityEditorOnly(pfEditorOnlyChild, true);
+        pfEditorOnlyChild.SetParent(pfRoot, false);
+
+        const fs::path prefabPath = tempRoot / "WalkProp.kiteasset";
+        std::string pfErr;
+        ok &= Check(Kite::PrefabSerializer::Serialize(prefabPath, pfRoot, nullptr, nullptr, &pfErr),
+                    "Saving test Prefab asset must succeed");
+
+        // 2. Build live Scene with NavMeshVolume, builtin://plane + collider, Prefab instance override, modifier & link
+        Kite::Scene liveScene;
+        Kite::Entity volEnt = liveScene.CreateEntity("NavVolume");
+        volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 2.0f, 0.0f });
+        auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = glm::vec3{ 20.0f, 8.0f, 20.0f };
+        vol.SurfaceAreaRules.push_back(Kite::NavSurfaceAreaMapping{ "Road", static_cast<uint32_t>(NavAreaId::Road) });
+        vol.AreaCosts[static_cast<size_t>(NavAreaId::Road)] = 0.5f;
+
+        Kite::Entity floorEnt = liveScene.CreateEntity("Floor");
+        floorEnt.AddComponent<Kite::TransformComponent>();
+        auto& floorMesh = floorEnt.AddComponent<Kite::MeshInstance3D>();
+        floorMesh.AssetPath = "builtin://plane";
+        floorEnt.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& floorCol = floorEnt.AddComponent<Kite::CollisionShape3D>();
+        floorCol.ShapeType = Kite::CollisionShapeType::Plane;
+        floorCol.HalfExtent = glm::vec3{ 12.0f, 0.1f, 12.0f };
+        floorCol.SurfaceTag = "Road";
+
+        // Dynamic body entity must be ignored in static geometry bake
+        Kite::Entity dynCrate = liveScene.CreateEntity("DynamicCrate");
+        dynCrate.AddComponent<Kite::TransformComponent>(glm::vec3{ 2.0f, 1.0f, 0.0f });
+        dynCrate.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Dynamic;
+        auto& crateCol = dynCrate.AddComponent<Kite::CollisionShape3D>();
+        crateCol.ShapeType = Kite::CollisionShapeType::Box;
+        crateCol.HalfExtent = glm::vec3{ 0.8f, 0.8f, 0.8f };
+
+        Kite::Entity modEnt = liveScene.CreateEntity("MudZone");
+        modEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ -3.0f, 0.0f, 2.0f });
+        auto& mod = modEnt.AddComponent<Kite::NavModifierVolumeComponent>();
+        mod.HalfExtents = glm::vec3{ 2.5f, 1.0f, 2.5f };
+        mod.AreaId = static_cast<uint32_t>(NavAreaId::Mud);
+
+        Kite::Entity linkEnt = liveScene.CreateEntity("JumpLink");
+        linkEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 4.0f, 0.0f, 0.0f });
+        auto& lnk = linkEnt.AddComponent<Kite::NavLinkComponent>();
+        lnk.StartOffset = glm::vec3{ 0.0f, 0.0f, -1.5f };
+        lnk.EndOffset = glm::vec3{ 0.0f, 0.0f, +1.5f };
+        lnk.Radius = 0.6f;
+
+        std::string instErr;
+        Kite::Entity pfInstRoot = Kite::PrefabComposer::InstantiatePrefab(
+            prefabPath, &liveScene, nullptr, glm::vec3{ -4.0f, 0.0f, -3.0f }, nullptr, nullptr, &instErr);
+        ok &= Check(static_cast<bool>(pfInstRoot), "Instantiating delta prefab into live scene must succeed");
+
+        // Override child platform position on delta prefab instance
+        if (pfInstRoot) {
+            std::vector<Kite::Entity> members;
+            Kite::PrefabComposer::CollectPrefabInstanceMembers(pfInstRoot, members);
+            for (Kite::Entity m : members) {
+                if (m.HasComponent<Kite::TagComponent>() &&
+                    m.GetComponent<Kite::TagComponent>().Tag == "WalkablePlatform") {
+                    m.GetComponent<Kite::TransformComponent>().Translation = glm::vec3{ 1.25f, 0.3f, 0.5f };
+                    liveScene.MarkTransformDirty(static_cast<entt::entity>(m));
+                }
+            }
+        }
+        liveScene.PropagateEntityState();
+        liveScene.UpdateWorldTransforms();
+
+        const fs::path scenePath = tempRoot / "ParityScene.kitescene";
+        ok &= Check(Kite::SceneSerializer(&liveScene).Serialize(scenePath),
+                    "Serializing parity scene must succeed");
+
+        // Extract from LIVE SceneNavigationBridge
+        NavGeometryInput liveGeom;
+        std::string liveErr;
+        ok &= Check(Kite::SceneNavigationBridge::ExtractVolumeGeometry(
+                        liveScene, static_cast<entt::entity>(volEnt), liveGeom, &liveErr),
+                    "Live SceneNavigationBridge::ExtractVolumeGeometry must succeed");
+
+        // Extract from HEADLESS Cooker NavigationGeometryAdapter (reads .kitescene + .kiteasset)
+        Kite::ExtractedSceneNavigation cookedScene;
+        std::string cookErr;
+        ok &= Check(Kite::NavigationGeometryAdapter::ExtractFromSceneFile(scenePath, cookedScene, &cookErr),
+                    "Cooker NavigationGeometryAdapter::ExtractFromSceneFile must succeed");
+        ok &= Check(cookedScene.Volumes.size() == 1u, "Cooker adapter must extract exact 1 NavMeshVolumeComponent");
+
+        if (cookedScene.Volumes.size() == 1u) {
+            const auto& cookedVol = cookedScene.Volumes[0];
+            ok &= Check(liveGeom.SceneGeometryHash != 0ull && cookedVol.Geometry.SceneGeometryHash != 0ull,
+                        "Extracted SceneGeometryHash must be non-zero");
+            ok &= Check(liveGeom.SceneGeometryHash == cookedVol.Geometry.SceneGeometryHash,
+                        "Live and Cooker SceneGeometryHash must be byte-identical across builtins + delta prefabs + EditorOnly pruning");
+            ok &= Check(liveGeom.ConfigAndLinksHash == cookedVol.Geometry.ConfigAndLinksHash,
+                        "Live and Cooker ConfigAndLinksHash must be byte-identical across profiles, rules, modifiers & links");
+            ok &= Check(liveGeom.Indices.size() == cookedVol.Geometry.Indices.size() &&
+                        liveGeom.Modifiers.size() == cookedVol.Geometry.Modifiers.size() &&
+                        liveGeom.OffMeshLinks.size() == cookedVol.Geometry.OffMeshLinks.size(),
+                        "Live and Cooker geometry primitive/modifier/link counts must match");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -662,6 +814,7 @@ int main() {
     ok &= TestKTDCNavmRoundtripAndCorruptRejection();
     ok &= TestDynamicObstacleCarvingAndRebuildBudget();
     ok &= TestMultiVolumePriorityAndCrowdSteering();
+    ok &= TestDualWalkableAdaptersLiveVsCookerParity();
 
     Kite::MemoryTelemetryRegistry::Get().Shutdown();
 
