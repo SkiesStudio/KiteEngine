@@ -9,6 +9,7 @@
 #include <Kite/NavigationComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneSignificance.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
@@ -194,6 +195,50 @@ struct PluginBusSubscriptionEntry {
     void* SubscriberUser = nullptr;
 };
 
+struct RegisteredViewportTool {
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    std::string ToolId;
+    std::string DisplayName;
+    SDK::ViewportToolCallbacksPOD Callbacks{};
+    bool Active = true;
+    ~RegisteredViewportTool() {
+        Active = false;
+        if (Callbacks.User && Callbacks.DestroyUser) {
+            Checked([&] { Callbacks.DestroyUser(Callbacks.User); return true; });
+        }
+        Callbacks.User = nullptr;
+        Callbacks.DestroyUser = nullptr;
+        CodeLease.reset();
+    }
+};
+
+struct PluginUndoEntry {
+    std::weak_ptr<PluginServiceSession::State> State;
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    void* Data = nullptr;
+    bool (*Undo)(void*) = nullptr;
+    bool (*Redo)(void*) = nullptr;
+    void (*Destroy)(void*) = nullptr;
+    bool Disarmed = false;
+
+    void DisarmAndDestroy() {
+        if (Disarmed) return;
+        Disarmed = true;
+        if (Destroy) {
+            Checked([&] { Destroy(Data); return true; });
+        }
+        Data = nullptr;
+        Undo = nullptr;
+        Redo = nullptr;
+        Destroy = nullptr;
+        CodeLease.reset();
+    }
+
+    ~PluginUndoEntry() { DisarmAndDestroy(); }
+};
+
 class PluginScene;
 
 } // namespace Kite::PluginServicesDetail
@@ -220,12 +265,20 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::AssetIOService AssetIOApi{};
     SDK::PluginBusService PluginBusApi{};
     SDK::WorldQueryService WorldQueryApi{};
+    SDK::EditorViewportToolService ViewportToolApi{};
+    EditorViewportToolHostCallbacks ViewportToolHost{};
+    std::shared_ptr<void> ViewportToolHostLifetime;
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, PluginServicesDetail::PluginOwnedPhysicsBody>> PluginPhysicsBodies;
     std::uint64_t NextPluginPhysicsBodyId = 1;
     std::unordered_map<std::string, PluginServicesDetail::PluginBusInterfaceEntry> PluginBusInterfaces;
     std::vector<PluginServicesDetail::PluginBusSubscriptionEntry> PluginBusSubscriptions;
     std::uint64_t NextPluginBusSubscriptionId = 1;
+    std::unordered_map<std::uint64_t, SceneTransactionHistory*> SceneTransactionHistories;
+    std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredViewportTool>> ViewportTools;
+    std::string ExplicitActiveViewportToolId;
+    std::unordered_map<std::uint64_t, std::vector<std::pair<std::uint64_t, PluginViewportOverlayLine>>> SceneViewportOverlayLines;
+    std::unordered_map<std::uint64_t, std::vector<std::weak_ptr<PluginServicesDetail::PluginUndoEntry>>> OwnerUndoEntries;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
         PluginServicesDetail::PluginScene* Scene = nullptr;
@@ -856,5 +909,7 @@ void InitNavigationServiceExtensions(PluginServiceSession::State& state);
 void InitPluginBusService(PluginServiceSession::State& state);
 void ClearOwnerPluginBus(PluginServiceSession::State& state, std::uint64_t owner);
 void InitWorldQueryService(PluginServiceSession::State& state);
+void InitEditorViewportToolService(PluginServiceSession::State& state);
+void ClearOwnerEditorViewportTools(PluginServiceSession::State& state, std::uint64_t owner);
 
 } // namespace Kite::PluginServicesDetail

@@ -40,6 +40,7 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
     WorldQueryRegistry::UnregisterAllProvidersForOwner(owner);
     DestroyOwnerPluginPhysicsBodies(*this, owner);
     ClearOwnerPluginBus(*this, owner);
+    ClearOwnerEditorViewportTools(*this, owner);
     if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
         for (const std::uint64_t sceneId : ovIt->second) {
             if (SceneData* sd = SceneData::FindInstance(sceneId)) {
@@ -1329,6 +1330,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     InitNavigationServiceExtensions(*m_State);
     InitPluginBusService(*m_State);
     InitWorldQueryService(*m_State);
+    InitEditorViewportToolService(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1357,6 +1359,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::AssetIOServiceId && size <= sizeof(SDK::AssetIOService)) return &state->AssetIOApi;
         if (service == SDK::PluginBusServiceId && size <= sizeof(SDK::PluginBusService)) return &state->PluginBusApi;
         if (service == SDK::WorldQueryServiceId && size <= sizeof(SDK::WorldQueryService)) return &state->WorldQueryApi;
+        if (service == SDK::EditorViewportToolServiceId && size <= sizeof(SDK::EditorViewportToolService)) return &state->ViewportToolApi;
         return nullptr;
     };
 }
@@ -1406,6 +1409,11 @@ void PluginServiceSession::Stop() {
     m_State->AssetIOApi = {};
     m_State->PluginBusApi = {};
     m_State->WorldQueryApi = {};
+    m_State->ViewportToolApi = {};
+    m_State->ViewportToolHost = {};
+    m_State->ViewportToolHostLifetime.reset();
+    m_State->SceneTransactionHistories.clear();
+    m_State->SceneViewportOverlayLines.clear();
     SceneExtensionRegistry::Unregister(ExtensionKeyString());
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;

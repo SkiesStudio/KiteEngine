@@ -54,7 +54,7 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
     if (!materialWorkspaceActive && (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay)) {
         if ((m_ViewportHovered || m_ViewportFocused || m_CursorCaptured || IsCursorLocked()) && !ImGui::GetIO().WantTextInput) {
             const bool isManipulatingGizmo = (m_SceneState == SceneState::Edit) && ImGuizmo::IsUsing();
-            if (!isManipulatingGizmo) {
+            if (!isManipulatingGizmo && !m_ActivePluginToolCapturedViewport) {
                 m_CameraController->OnUpdate(ts);
                 if (m_SceneState == SceneState::Edit && IsPilotingCamera()) {
                     SyncPilotedCameraFromController();
@@ -160,6 +160,18 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
 
     std::vector<Kite::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {
+        if (m_PluginSession) {
+            std::vector<Kite::PluginViewportOverlayLine> toolOverlayLines;
+            m_PluginSession->RuntimeServices().ExtractViewportToolOverlayLines(m_Scene->GetInstanceId(), toolOverlayLines);
+            for (const auto& l : toolOverlayLines) {
+                extraDebugLines.push_back(Kite::RenderDebugLine{
+                    nullptr,
+                    glm::vec3(l.From[0], l.From[1], l.From[2]),
+                    glm::vec3(l.To[0], l.To[1], l.To[2]),
+                    glm::vec4(l.Color[0], l.Color[1], l.Color[2], l.Color[3])
+                });
+            }
+        }
         AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
         AppendPhysicsColliderGizmos(extraDebugLines);
         AppendDecalGizmos(extraDebugLines);

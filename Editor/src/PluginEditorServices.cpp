@@ -62,11 +62,70 @@ bool PluginEditorServices::Bind(std::string& error) {
     };
     m_State->Alive = true;
     if (!KiteEditorHost_BindV1(&api)) { m_State->Alive = false; error = "Could not bind canonical Editor services"; return false; }
+    EditorViewportToolHostCallbacks toolHost{};
+    toolHost.User = m_State.get();
+    toolHost.CanDraw = [](void* user) -> bool {
+        const auto* state = static_cast<State*>(user);
+        return state && state->CanDraw();
+    };
+    toolHost.DragVec3 = [](void* user, const char* label, float* values3, float speed) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !values3) return false;
+            const bool changed = ImGui::DragFloat3(label, values3, speed);
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    toolHost.SliderFloat = [](void* user, const char* label, float* value, float minValue, float maxValue) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !value) return false;
+            const bool changed = ImGui::SliderFloat(label, value, minValue, maxValue);
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    toolHost.Checkbox = [](void* user, const char* label, std::uint8_t* value) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !value) return false;
+            bool checked = (*value != 0u);
+            const bool changed = ImGui::Checkbox(label, &checked);
+            if (changed) {
+                *value = checked ? 1u : 0u;
+                state->Changed = true;
+            }
+            return changed;
+        });
+    };
+    toolHost.Combo = [](void* user, const char* label, std::int32_t* currentItem, const char* const* items, std::uint32_t itemCount) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !currentItem || (!items && itemCount) || itemCount == 0u) return false;
+            const bool changed = ImGui::Combo(label, currentItem, items, static_cast<int>(itemCount));
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    toolHost.AssetPicker = [](void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !pathBuffer || bufferBytes == 0u) return false;
+            const bool changed = ImGui::InputText(label, pathBuffer, static_cast<std::size_t>(bufferBytes));
+            if (extensionFilter && extensionFilter[0] != '\0' && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Accepted filter: %s", extensionFilter);
+            }
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    m_Runtime.SetEditorViewportToolHost(&toolHost, m_State);
     m_Runtime.SetEditorServices(KiteEditorHost_GetV1(), m_State); error.clear(); return true;
 }
 void PluginEditorServices::Stop() {
     if (!m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
-    m_State->Alive = false; m_Runtime.SetEditorServices(nullptr, {});
+    m_State->Alive = false; m_Runtime.SetEditorViewportToolHost(nullptr, {}); m_Runtime.SetEditorServices(nullptr, {});
     for (auto& [id, inspector] : m_State->Inspectors) inspector->Active = false;
     m_State->Inspectors.clear(); KiteEditorHost_UnbindV1(m_State.get());
 }

@@ -51,6 +51,8 @@ public:
     std::pair<std::string, std::filesystem::path> BuildProgress() const;
     const std::filesystem::path& ProjectPath() const { return m_ProjectPath; }
     PluginEditorServices& EditorServices() { return m_EditorServices; }
+    PluginServiceSession& RuntimeServices() { return m_Services; }
+    const PluginServiceSession& RuntimeServices() const { return m_Services; }
     bool ClearAbandonedSessions();
 private:
     struct Marker;
