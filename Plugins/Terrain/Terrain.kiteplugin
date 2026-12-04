@@ -5,26 +5,23 @@
   "version": "1.0.0",
   "category": "Environment",
   "author": "KiteEngine Team",
-  "description": "Owned heightfield data, SDK Inspector and lifecycle line preview. Advanced terrain prototypes remain separate.",
+  "description": "Chunked heightfield terrain, Texture2DArray splat blending, Jolt heightfields, and sculpting tools. Uses PluginBus for optional Spline integration.",
   "engineApiVersion": 1,
   "platforms": ["windows-x64"],
-  "dependencies": [{"id": "kite.spline", "version": "1.0.0"}],
+  "dependencies": [],
   "modules": [
     {
       "name": "TerrainRuntime",
       "kind": "runtime",
       "sourceRoot": "Runtime",
-      "dependencies": [
-        "SplineRuntime"
-      ]
+      "dependencies": []
     },
     {
       "name": "TerrainEditor",
       "kind": "editor",
       "sourceRoot": "Editor",
       "dependencies": [
-        "TerrainRuntime",
-        "SplineEditor"
+        "TerrainRuntime"
       ]
     }
   ]

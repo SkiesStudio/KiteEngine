@@ -573,4 +573,47 @@ if(KITE_BUILD_EDITOR)
         COMMAND KiteSplinePluginTests
     )
     set_tests_properties(SplinePluginTests PROPERTIES LABELS "plugins;spline;cpu" TIMEOUT 90)
+
+    add_library(KiteTestTerrainRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
+    )
+    target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTestTerrainRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestTerrainRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.terrain"
+        KITE_PLUGIN_MODULE_NAME="TerrainRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestTerrainRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestTerrainEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
+    )
+    target_include_directories(KiteTestTerrainEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTestTerrainEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestTerrainRuntimeDll
+    )
+    target_compile_definitions(KiteTestTerrainEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.terrain"
+        KITE_PLUGIN_MODULE_NAME="TerrainEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestTerrainEditorDll PRIVATE /FS)
+    endif()
 endif()

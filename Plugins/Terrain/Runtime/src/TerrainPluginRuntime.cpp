@@ -1,5 +1,7 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
+#include <KiteTerrain/TerrainContainer.hpp>
+#include <KiteTerrain/TerrainHeightmapIO.hpp>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -11,6 +13,7 @@ namespace {
 using Data=KiteTerrain::NativeTerrain;
 const Kite::SDK::RuntimeServices* services=nullptr;
 const Kite::SDK::NavigationService* navService=nullptr;
+const Kite::SDK::AssetIOService* assetIOService=nullptr;
 std::uint64_t owner=0;
 constexpr std::uint64_t kTerrainWalkableProviderId = 1u;
 struct TrackedTerrain {
@@ -63,6 +66,12 @@ void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t c
     try {
         auto value=std::make_unique<Data>();
         if(count && (!bytes||!value->Read(std::string(bytes,count)))) return nullptr;
+        if(!value->DataPath.empty() && assetIOService) {
+            (void)KiteTerrain::TerrainContainer::LoadFromVfs(value->DataPath.c_str(), assetIOService, owner, *value);
+        }
+        value->EnsureRuntimeStorage(false);
+        value->SceneId = entity.Scene;
+        value->EntityId = entity.Entity;
         Data* raw=value.release();
         TrackInstance(entity, raw);
         return raw;
@@ -82,6 +91,11 @@ void* Clone(void*,const void* value,Kite::SDK::EntityRef entity,const Kite::SDK:
     try {
         if(!value) return nullptr;
         auto copy=std::make_unique<Data>(*static_cast<const Data*>(value));
+        if(copy->Heights.empty()) {
+            copy->EnsureRuntimeStorage(false);
+        }
+        copy->SceneId = entity.Scene;
+        copy->EntityId = entity.Entity;
         copy->Running=false;
         Data* raw=copy.release();
         TrackInstance(entity, raw);
@@ -261,8 +275,11 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         if(!host||host->struct_size!=sizeof(*host)||host->abi_version!=Kite::PluginRuntime::kPluginAbiVersion||!host->get_service) return false;
         services=static_cast<const Kite::SDK::RuntimeServices*>(host->get_service(host->user_data,Kite::SDK::RuntimeService,sizeof(Kite::SDK::RuntimeServices)));
         if(!services||services!=KiteRuntimeHost_GetV1()) return false;
-        owner=host->owner_id; Kite::SDK::ComponentType type{};
-        type.StructSize=sizeof(type); type.TypeId="kite.terrain/Terrain"; type.Schema=1; type.Required=true;
+        owner=host->owner_id;
+        assetIOService=static_cast<const Kite::SDK::AssetIOService*>(
+            host->get_service(host->user_data,Kite::SDK::AssetIOServiceId,sizeof(Kite::SDK::AssetIOService)));
+        Kite::SDK::ComponentType type{};
+        type.StructSize=sizeof(type); type.TypeId="kite.terrain/Terrain"; type.Schema=2; type.Required=true;
         type.Create=Create; type.Destroy=Destroy; type.Serialize=Serialize; type.Clone=Clone; type.Start=Start; type.Stop=Stop; type.Update=Update; type.UpdateBatch=UpdateBatch;
         if(!services->RegisterComponent(services->User,owner,&type)) return false;
         navService=static_cast<const Kite::SDK::NavigationService*>(
@@ -283,5 +300,5 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
-    navService=nullptr; services=nullptr; owner=0;
+    assetIOService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }
