@@ -545,7 +545,7 @@ namespace Kite {
                 nri::DescriptorRangeDesc dlS2Ranges[3]{};
                 dlS2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 dlS2Ranges[1] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
-                dlS2Ranges[2] = { 0u, 10u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dlS2Ranges[2] = { 1u, 10u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
 
                 nri::DescriptorSetDesc dlSets[4]{};
                 dlSets[0] = { 2u, dlS2Ranges, 3u };
@@ -3138,8 +3138,8 @@ namespace Kite {
             inputs.GBuffer[1]->GetSRV(),
             inputs.GBuffer[2]->GetSRV(),
             inputs.GBuffer[3]->GetSRV(),
-            inputs.SceneDepth->GetSRV(),
-            irr, pref, lut, casDepth, locDepth
+            irr, pref, lut, casDepth, locDepth,
+            inputs.SceneDepth->GetSRV()
         };
         std::vector<nri::Descriptor*> space3SRVs = {
             inputs.ClusterHeaderSRV ? inputs.ClusterHeaderSRV : m_FallbackZeroUIntBuf.GetSRV(),

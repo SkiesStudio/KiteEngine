@@ -102,16 +102,16 @@ RWTexture2D<float4> out_ReflectionEnvironment  : register(u11, space2);
 #endif
 RWTexture2D<float4> out_ReflectionResponse     : register(u12, space2);
 
-Texture2D<float4> g_GBuffer0      : register(t0, space2);
-Texture2D<float4> g_GBuffer1      : register(t1, space2);
-Texture2D<float4> g_GBuffer2      : register(t2, space2);
-Texture2D<float4> g_GBuffer3      : register(t3, space2);
-Texture2D<float>  g_SceneDepth    : register(t4, space2);
+Texture2D<float4> g_GBuffer0      : register(t1, space2);
+Texture2D<float4> g_GBuffer1      : register(t2, space2);
+Texture2D<float4> g_GBuffer2      : register(t3, space2);
+Texture2D<float4> g_GBuffer3      : register(t4, space2);
 TextureCube       u_IrradianceMap : register(t5, space2);
 TextureCube       u_PrefilterMap  : register(t6, space2);
 Texture2D         u_BRDFLUT       : register(t7, space2);
 Texture2D<float>  u_CascadeDepth  : register(t8, space2);
 #include "LocalShadows.hlsli"
+Texture2D<float>  g_SceneDepth    : register(t10, space2);
 
 // =============================================================================
 // space4 & space5: Secondary GI, Probes, LTC, DDGI & Volumetric Froxel Fog

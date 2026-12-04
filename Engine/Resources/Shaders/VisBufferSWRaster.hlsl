@@ -108,6 +108,11 @@ int64_t SWEdgeFunc64(int2 a, int2 b, int2 p)
     return int64_t(b.x - a.x) * int64_t(p.y - a.y) - int64_t(b.y - a.y) * int64_t(p.x - a.x);
 }
 
+int SWEdgeFunc32(int2 a, int2 b, int2 p)
+{
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
 void SWWritePixel64(uint px, uint py, float depth, uint packedVisID)
 {
     const uint64_t key = KitePackVisBuffer64Key(depth, packedVisID);
@@ -331,57 +336,131 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
 
                 if (minX <= maxX && minY <= maxY)
                 {
-                    const int64_t bias0 = SWIsTopLeftEdge(v1, v2) ? int64_t(0) : int64_t(-1);
-                    const int64_t bias1 = SWIsTopLeftEdge(v2, v0) ? int64_t(0) : int64_t(-1);
-                    const int64_t bias2 = SWIsTopLeftEdge(v0, v1) ? int64_t(0) : int64_t(-1);
-
-                    const int2 pStart = int2((minX << 8) + 128, (minY << 8) + 128);
-                    int64_t e0Row = SWEdgeFunc64(v1, v2, pStart) + bias0;
-                    int64_t e1Row = SWEdgeFunc64(v2, v0, pStart) + bias1;
-                    int64_t e2Row = SWEdgeFunc64(v0, v1, pStart) + bias2;
-
-                    const int64_t stepX0 = -int64_t(v2.y - v1.y) * int64_t(256);
-                    const int64_t stepX1 = -int64_t(v0.y - v2.y) * int64_t(256);
-                    const int64_t stepX2 = -int64_t(v1.y - v0.y) * int64_t(256);
-
-                    const int64_t stepY0 = int64_t(v2.x - v1.x) * int64_t(256);
-                    const int64_t stepY1 = int64_t(v0.x - v2.x) * int64_t(256);
-                    const int64_t stepY2 = int64_t(v1.x - v0.x) * int64_t(256);
-
+                    const int spanX = bbMaxX - bbMinX;
+                    const int spanY = bbMaxY - bbMinY;
                     const float invArea = 1.0f / float(area2);
                     const uint packedVisID = ((selectedIdx + 1u) << 7u) | (gtid & 0x7Fu);
                     bool triTouchedPixel = false;
 
-                    [loop]
-                    for (int py = minY; py <= maxY; ++py)
+                    if (spanX <= 20480 && spanY <= 20480)
                     {
-                        int64_t e0 = e0Row;
-                        int64_t e1 = e1Row;
-                        int64_t e2 = e2Row;
+                        const int bias0 = SWIsTopLeftEdge(v1, v2) ? 0 : -1;
+                        const int bias1 = SWIsTopLeftEdge(v2, v0) ? 0 : -1;
+                        const int bias2 = SWIsTopLeftEdge(v0, v1) ? 0 : -1;
 
-                        [loop]
-                        for (int px = minX; px <= maxX; ++px)
+                        const int2 pStart = int2((minX << 8) + 128, (minY << 8) + 128);
+                        int e0Row = SWEdgeFunc32(v1, v2, pStart) + bias0;
+                        int e1Row = SWEdgeFunc32(v2, v0, pStart) + bias1;
+                        int e2Row = SWEdgeFunc32(v0, v1, pStart) + bias2;
+
+                        if (minX == maxX && minY == maxY)
                         {
-                            if ((e0 | e1 | e2) >= int64_t(0))
+                            if ((e0Row | e1Row | e2Row) >= 0)
                             {
-                                const float b1 = float(e1 - bias1) * invArea;
-                                const float b2 = float(e2 - bias2) * invArea;
+                                const float b1 = float(e1Row - bias1) * invArea;
+                                const float b2 = float(e2Row - bias2) * invArea;
                                 const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
                                 if (depth >= 0.0f && depth <= 1.0f)
                                 {
-                                    SWWritePixel64(uint(px), uint(py), depth, packedVisID);
+                                    SWWritePixel64(uint(minX), uint(minY), depth, packedVisID);
                                     ++localPixelsWritten;
                                     triTouchedPixel = true;
                                 }
                             }
-                            e0 += stepX0;
-                            e1 += stepX1;
-                            e2 += stepX2;
                         }
+                        else
+                        {
+                            const int stepX0 = -(v2.y - v1.y) * 256;
+                            const int stepX1 = -(v0.y - v2.y) * 256;
+                            const int stepX2 = -(v1.y - v0.y) * 256;
 
-                        e0Row += stepY0;
-                        e1Row += stepY1;
-                        e2Row += stepY2;
+                            const int stepY0 = (v2.x - v1.x) * 256;
+                            const int stepY1 = (v0.x - v2.x) * 256;
+                            const int stepY2 = (v1.x - v0.x) * 256;
+
+                            [loop]
+                            for (int py = minY; py <= maxY; ++py)
+                            {
+                                int e0 = e0Row;
+                                int e1 = e1Row;
+                                int e2 = e2Row;
+
+                                [loop]
+                                for (int px = minX; px <= maxX; ++px)
+                                {
+                                    if ((e0 | e1 | e2) >= 0)
+                                    {
+                                        const float b1 = float(e1 - bias1) * invArea;
+                                        const float b2 = float(e2 - bias2) * invArea;
+                                        const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
+                                        if (depth >= 0.0f && depth <= 1.0f)
+                                        {
+                                            SWWritePixel64(uint(px), uint(py), depth, packedVisID);
+                                            ++localPixelsWritten;
+                                            triTouchedPixel = true;
+                                        }
+                                    }
+                                    e0 += stepX0;
+                                    e1 += stepX1;
+                                    e2 += stepX2;
+                                }
+
+                                e0Row += stepY0;
+                                e1Row += stepY1;
+                                e2Row += stepY2;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        const int64_t bias0 = SWIsTopLeftEdge(v1, v2) ? int64_t(0) : int64_t(-1);
+                        const int64_t bias1 = SWIsTopLeftEdge(v2, v0) ? int64_t(0) : int64_t(-1);
+                        const int64_t bias2 = SWIsTopLeftEdge(v0, v1) ? int64_t(0) : int64_t(-1);
+
+                        const int2 pStart = int2((minX << 8) + 128, (minY << 8) + 128);
+                        int64_t e0Row = SWEdgeFunc64(v1, v2, pStart) + bias0;
+                        int64_t e1Row = SWEdgeFunc64(v2, v0, pStart) + bias1;
+                        int64_t e2Row = SWEdgeFunc64(v0, v1, pStart) + bias2;
+
+                        const int64_t stepX0 = -int64_t(v2.y - v1.y) * int64_t(256);
+                        const int64_t stepX1 = -int64_t(v0.y - v2.y) * int64_t(256);
+                        const int64_t stepX2 = -int64_t(v1.y - v0.y) * int64_t(256);
+
+                        const int64_t stepY0 = int64_t(v2.x - v1.x) * int64_t(256);
+                        const int64_t stepY1 = int64_t(v0.x - v2.x) * int64_t(256);
+                        const int64_t stepY2 = int64_t(v1.x - v0.x) * int64_t(256);
+
+                        [loop]
+                        for (int py = minY; py <= maxY; ++py)
+                        {
+                            int64_t e0 = e0Row;
+                            int64_t e1 = e1Row;
+                            int64_t e2 = e2Row;
+
+                            [loop]
+                            for (int px = minX; px <= maxX; ++px)
+                            {
+                                if ((e0 | e1 | e2) >= int64_t(0))
+                                {
+                                    const float b1 = float(e1 - bias1) * invArea;
+                                    const float b2 = float(e2 - bias2) * invArea;
+                                    const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
+                                    if (depth >= 0.0f && depth <= 1.0f)
+                                    {
+                                        SWWritePixel64(uint(px), uint(py), depth, packedVisID);
+                                        ++localPixelsWritten;
+                                        triTouchedPixel = true;
+                                    }
+                                }
+                                e0 += stepX0;
+                                e1 += stepX1;
+                                e2 += stepX2;
+                            }
+
+                            e0Row += stepY0;
+                            e1Row += stepY1;
+                            e2Row += stepY2;
+                        }
                     }
 
                     if (triTouchedPixel)
