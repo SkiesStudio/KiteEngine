@@ -2,9 +2,9 @@
 
 **Status:** Proposed — scheduled directly atop [Milestone 33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) in Era 5; execution starts only when explicitly released.  
 **Execution Structure:** **3 Release Waves / 6 Batches (`M34-A0`..`M34-C2`) / 12 Atomic Checkpoints (`M34-A0.1` → `M34-C2.2`)** across Phases `63.0`–`63.2`, covering **9 canonical requirements (`C34-01`..`C34-09`)**.  
-**Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4` `HeightField`/`Mesh`, `NavigationServiceId = 5` `InvalidateWalkableBounds`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`), M32 (`EngineWind` `b12`), M22 (`SimulationScale`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), and M21 (`KTDC`/`KTPK` v2).  
+**Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4` `HeightField`/`Mesh`, `NavigationServiceId = 5` `InvalidateWalkableBounds`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`, `PluginBusServiceId = 10`, `AssetIOServiceId = 11`), M32 (`EngineWind` `b12`), M22 (`SimulationScale`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), and M21 (`KTDC`/`KTPK` v2).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
-**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...` per [`GEMINI.md`](../../../GEMINI.md).
+**Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & `-L cpu` tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
 
 ---
 
@@ -29,7 +29,7 @@
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
 | **M34-A0.1** | `C34-01` | `Plugins/Terrain/Runtime/` (`TerrainContainer.*`, `TerrainLayerStack.*`, `TerrainPluginRuntime.cpp`) | Upgrade `KTDC` `TERR` to v2 (`LAYR` section) supporting ordered height/splat layers (`Base`, `Sculpt`, `Stamp`, `Erosion`, `SplineCarve`), `Add`/`Max`/`Min`/`Alpha` blend modes, mute/solo/lock, and `< 2 ms`/chunk dirty-tile recomposition. |
-| **M34-A0.2** | `C34-02` | `Plugins/Terrain/Runtime/` (`TerrainSplineCarver.*`), `Plugins/Terrain/Editor/` (`TerrainLayerPanel.*`, `TerrainPluginEditor.cpp`) | Upgrade Spline-to-Terrain carving to write non-destructive `SplineCarveLayer` entries keyed by `LinkedSplineUUID` (restoring base terrain cleanly when splines move/delete across save/reload) and expose layer stack UI + layer-aware Undo via `EditorViewportToolServiceId = 8`. |
+| **M34-A0.2** | `C34-02` | `Plugins/Terrain/Runtime/` (`TerrainSplineCarver.*`), `Plugins/Terrain/Editor/` (`TerrainLayerPanel.*`, `TerrainPluginEditor.cpp`) | Upgrade Spline-to-Terrain carving to write non-destructive `SplineCarveLayer` entries keyed by `LinkedSplineUUID` (triggered via `PluginBusServiceId = 10` `"world.spline.modified"`, restoring base terrain cleanly when splines move/delete across save/reload) and expose layer stack UI + layer-aware Undo via `EditorViewportToolServiceId = 8`. |
 | **M34-A1.1** | `C34-03` | `Plugins/Terrain/Runtime/` (`TerrainErosion.*`), `Plugins/Terrain/Editor/` (`TerrainPluginEditor.cpp`) | Implement async `enkiTS` Hydraulic (droplet) & Thermal (talus) Erosion simulator outputting non-destructive `ErosionLayer` height deltas + normalized `R8_UNORM` flow/deposition maps feeding `TerrainAutoSplat`. |
 | **M34-A1.2** | `C34-01`..`C34-03` | `Tests/` (`Test_TerrainLayersAndErosion.cpp`, `Tests/CMakeLists.txt`) | Add `KiteTerrainLayerAndErosionTests` verifying `KTDC` `TERR` v2 `LAYR` roundtrip, spline move/delete base restoration, deterministic async erosion, and flowmap Auto-Splat updates. |
 
@@ -46,7 +46,7 @@
 
 | Checkpoint | Req IDs | Primary Files / Targets | Concrete Deliverable & Batch Gate |
 |---|---|---|---|
-| **M34-C1.1** | `C34-07` | `Plugins/Terrain/Runtime/` (`TerrainStreamPager.*`, `TerrainPluginRuntime.cpp`), `Engine/Core/` | Implement async `enkiTS` `KTDC` `TERR` v2 chunk streaming pager over `KTPK` v2 / `DerivedCacheStore` with `StreamInRadius`/`StreamOutRadius` hysteresis and LRU eviction bounded via M24 `MemoryTelemetryRegistry` (`"WorldStreamingChunks"`). |
+| **M34-C1.1** | `C34-07` | `Plugins/Terrain/Runtime/` (`TerrainStreamPager.*`, `TerrainPluginRuntime.cpp`), `Engine/Core/` | Implement async `enkiTS` `KTDC` `TERR` v2 chunk streaming pager over `KTPK` v2 / `DerivedCacheStore` via `SDK::AssetIOServiceId = 11` (`ReadVfsBinaryRange` + `DecompressLZ4`) with `StreamInRadius`/`StreamOutRadius` hysteresis and LRU eviction bounded via M24 `MemoryTelemetryRegistry` (`"WorldStreamingChunks"`). |
 | **M34-C1.2** | `C34-08` | `Plugins/Terrain/Runtime/` (`TerrainHLOD.*`, `TerrainMeshBuilder.*`), `Engine/Cooker/` (`TerrainCooker.*`, `AssetLinter.cpp`) | Generate & cook coarse Distant Terrain HLOD proxy meshes (`4×4` superchunks) beyond `StreamInRadius` with skirted edges preventing horizon pop or cracks across streamed/unstreamed borders (`TERR` v2 HLOD in `KTPK` v2 + `AssetLinter` `W001`–`W003`). |
 | **M34-C2.1** | `C34-09` | `Plugins/Terrain/Runtime/` (`TerrainPhysics.*`, `TerrainPluginRuntime.cpp`), `Engine/Renderer/` (`ViewportDebugDrawSettings.hpp`), `Engine/Scene/`, `Runtime/` | Synchronize streamed chunk mount/unmount with Jolt `HeightFieldShape`/`MeshShape` colliders, M22 Simulation Scale dormancy rings, and M31 tiled `NavigationWorld` updates; add default-off `StreamingRings` debug channel and validate Strict VFS `KiteRuntime` streaming load. |
 | **M34-C2.2** | `C34-01`..`C34-09` | `Tests/` (`Test_WorldStreaming.cpp`), `docs/reviews/M34_CLOSURE_REPORT.md` | Add `KiteWorldStreamingTests` simulating a `4km×4km` camera flythrough, execute full Debug/Release regression (`KiteTerrainLayerAndErosionTests`, `KiteSplineNetworkAndWaterTests`, `KiteWorldStreamingTests`, `check_architecture.py`, `verify_runtime_export.py` across D3D12 & Vulkan), and archive `docs/reviews/M34_CLOSURE_REPORT.md`. |
@@ -72,10 +72,12 @@
 ## 4. Watchdog Verification Commands (Debug & Release)
 
 ```powershell
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Debug --target KiteEditor KitePluginSDKPackage KiteTerrainLayerAndErosionTests KiteSplineNetworkAndWaterTests KiteWorldStreamingTests
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Release --target KiteEditor KitePluginSDKPackage KiteTerrainLayerAndErosionTests KiteSplineNetworkAndWaterTests KiteWorldStreamingTests
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Debug -j 8 --target KiteEditor KitePluginSDKPackage KiteTerrainLayerAndErosionTests KiteSplineNetworkAndWaterTests KiteWorldStreamingTests
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config Release -j 8 --target KiteEditor KitePluginSDKPackage KiteTerrainLayerAndErosionTests KiteSplineNetworkAndWaterTests KiteWorldStreamingTests
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/check_architecture.py --root .
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug --output-on-failure -R "TerrainLayerAndErosionTests|SplineNetworkAndWaterTests|WorldStreamingTests|ArchitectureBoundaryChecks"
-python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release --output-on-failure -R "TerrainLayerAndErosionTests|SplineNetworkAndWaterTests|WorldStreamingTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug -L cpu -j 8 --output-on-failure -R "TerrainLayerAndErosionTests|SplineNetworkAndWaterTests|WorldStreamingTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Debug -L gpu -j 1 --output-on-failure -V -R "SplineNetworkAndWaterTests|WorldStreamingTests"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release -L cpu -j 8 --output-on-failure -R "TerrainLayerAndErosionTests|SplineNetworkAndWaterTests|WorldStreamingTests|ArchitectureBoundaryChecks"
+python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ctest --test-dir build -C Release -L gpu -j 1 --output-on-failure -V -R "SplineNetworkAndWaterTests|WorldStreamingTests"
 python scripts/run_with_watchdog.py --inactivity-timeout 120 -- python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --output build/m34-export-verify --configuration Release
 ```
