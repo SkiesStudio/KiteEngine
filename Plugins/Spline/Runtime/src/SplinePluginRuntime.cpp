@@ -23,8 +23,11 @@ const Kite::SDK::ProceduralGeometryService* procGeoService = nullptr;
 const Kite::SDK::PhysicsService* physicsService = nullptr;
 const Kite::SDK::AssetIOService* assetIOService = nullptr;
 const Kite::SDK::WorldQueryService* worldQueryService = nullptr;
+const Kite::SDK::NavigationService* navService = nullptr;
 std::uint64_t owner = 0u;
 constexpr std::uint64_t kWorldQueryProviderId = 1u;
+constexpr std::uint64_t kNavProviderId = 1u;
+constexpr std::uint8_t kNavAreaRoad = 2u; // Matches Kite::Navigation::NavAreaId::Road
 
 struct SceneEntityKey {
     std::uint64_t SceneId = 0u;
@@ -42,6 +45,18 @@ std::unordered_map<SceneEntityKey, Data*, SceneEntityKeyHash> g_SceneSplines;
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::Transform> followerTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
+std::vector<Kite::SDK::DebugLineDesc> scratchFrameLines;
+
+void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* out) {
+    const float v[]{point[0] * t.Scale[0], point[1] * t.Scale[1], point[2] * t.Scale[2]};
+    const auto* q = t.Rotation;
+    const float cross[]{2.0f * (q[2] * v[2] - q[3] * v[1]),
+                        2.0f * (q[3] * v[0] - q[1] * v[2]),
+                        2.0f * (q[1] * v[1] - q[2] * v[0])};
+    out[0] = t.Position[0] + v[0] + q[0] * cross[0] + q[2] * cross[2] - q[3] * cross[1];
+    out[1] = t.Position[1] + v[1] + q[0] * cross[1] + q[3] * cross[0] - q[1] * cross[2];
+    out[2] = t.Position[2] + v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
+}
 
 void DestroySplineRuntimeHandles(Data& spline) {
     if (procGeoService && procGeoService->DestroyMeshProxy && spline.SceneId != 0u) {
@@ -316,6 +331,39 @@ bool BuildWorldSplineTable(std::uint64_t sceneId,
     return !outTable.Entries().empty();
 }
 
+void NotifySplineModifiedImpl(Data& spline) {
+    if (!spline.Valid()) return;
+    RebuildSplinePresentation(spline, spline.Running);
+    if (spline.SceneId == 0u || spline.EntityId == 0u) return;
+
+    float worldMin[3]{spline.CachedBoundsMin[0], spline.CachedBoundsMin[1], spline.CachedBoundsMin[2]};
+    float worldMax[3]{spline.CachedBoundsMax[0], spline.CachedBoundsMax[1], spline.CachedBoundsMax[2]};
+    KiteSpline::SplineArcLengthTable worldTable;
+    if (BuildWorldSplineTable(spline.SceneId, spline.EntityId, worldTable)) {
+        worldTable.ComputeBounds(worldMin, worldMax);
+    }
+
+    if (navService && navService->InvalidateWalkableBounds) {
+        navService->InvalidateWalkableBounds(navService->User, owner, spline.SceneId, worldMin, worldMax);
+    }
+    if (busService && busService->PublishPluginEvent) {
+        Kite::SDK::Contracts::SplineModifiedEventV1 ev{};
+        ev.StructSize = sizeof(ev);
+        ev.Version = Kite::SDK::Version;
+        ev.SceneId = spline.SceneId;
+        ev.EntityId = spline.EntityId;
+        std::memcpy(ev.BoundsMin, worldMin, sizeof(ev.BoundsMin));
+        std::memcpy(ev.BoundsMax, worldMax, sizeof(ev.BoundsMax));
+        busService->PublishPluginEvent(
+            busService->User,
+            owner,
+            spline.SceneId,
+            Kite::SDK::Contracts::kSplineModifiedEventTopic,
+            &ev,
+            sizeof(ev));
+    }
+}
+
 void FillSplineSampleV1(const KiteSpline::SplineFrameSample& src,
                         Kite::SDK::Contracts::SplineSampleV1* dst) {
     *dst = {};
@@ -444,6 +492,69 @@ bool WorldQuerySplineClosest(void*,
     return true;
 }
 
+void NavWalkableSplineProvider(void*,
+                               std::uint64_t sceneId,
+                               const float* clipMin3,
+                               const float* clipMax3,
+                               Kite::SDK::NavWalkableEmitFn emit,
+                               void* emitUser) {
+    if (!emit || sceneId == 0u) return;
+
+    for (const auto& [key, spline] : g_SceneSplines) {
+        if (key.SceneId != sceneId || !spline || !spline->Valid() || !spline->ExportNavRoad) continue;
+
+        Kite::SDK::Transform xf{};
+        xf.Rotation[0] = 1.0f;
+        xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
+        if (services && services->GetTransform) {
+            (void)services->GetTransform(services->User, owner, {sceneId, key.EntityId}, &xf);
+        }
+
+        const KiteSpline::ExtrudedSplineResult extruded = KiteSpline::SplineExtruder::Build(*spline, 1u);
+        if (extruded.LODs.empty() || extruded.LODs[0].Vertices.empty() || extruded.LODs[0].Indices.size() < 3u) {
+            continue;
+        }
+
+        const auto& srcVerts = extruded.LODs[0].Vertices;
+        const auto& srcIndices = extruded.LODs[0].Indices;
+        std::vector<float> worldXYZ(srcVerts.size() * 3u);
+        float wmin[3]{1e20f, 1e20f, 1e20f};
+        float wmax[3]{-1e20f, -1e20f, -1e20f};
+        for (std::size_t v = 0u; v < srcVerts.size(); ++v) {
+            TransformPoint(xf, srcVerts[v].Position, worldXYZ.data() + v * 3u);
+            for (int c = 0; c < 3; ++c) {
+                wmin[c] = std::min(wmin[c], worldXYZ[v * 3u + c]);
+                wmax[c] = std::max(wmax[c], worldXYZ[v * 3u + c]);
+            }
+        }
+
+        if (clipMin3 && clipMax3) {
+            if (wmax[0] < clipMin3[0] || wmin[0] > clipMax3[0] ||
+                wmax[1] < clipMin3[1] || wmin[1] > clipMax3[1] ||
+                wmax[2] < clipMin3[2] || wmin[2] > clipMax3[2]) {
+                continue;
+            }
+        }
+
+        const std::uint32_t triCount = static_cast<std::uint32_t>(srcIndices.size() / 3u);
+        std::vector<std::uint8_t> areaOverrides(triCount, kNavAreaRoad);
+
+        Kite::SDK::NavTriangleChunkPOD chunk{};
+        chunk.StructSize = sizeof(chunk);
+        chunk.Version = Kite::SDK::Version;
+        chunk.VerticesXYZ = worldXYZ.data();
+        chunk.VertexCount = static_cast<std::uint32_t>(srcVerts.size());
+        chunk.Indices = srcIndices.data();
+        chunk.IndexCount = static_cast<std::uint32_t>(srcIndices.size());
+        chunk.PerTriangleSurfaceTags = extruded.PhysicsSurfaceTagIds.size() >= triCount
+            ? extruded.PhysicsSurfaceTagIds.data()
+            : nullptr;
+        chunk.PerTriangleAreaOverrides = areaOverrides.data();
+        chunk.TriangleCount = triCount;
+        emit(emitUser, &chunk);
+    }
+}
+
 void* Create(void*, Kite::SDK::EntityRef entity, const char* bytes, std::uint32_t count) {
     try {
         auto value = std::make_unique<Data>();
@@ -533,15 +644,32 @@ void Stop(void*, void* value, Kite::SDK::EntityRef) {
     }
 }
 
-void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* out) {
-    const float v[]{point[0] * t.Scale[0], point[1] * t.Scale[1], point[2] * t.Scale[2]};
-    const auto* q = t.Rotation;
-    const float cross[]{2.0f * (q[2] * v[2] - q[3] * v[1]),
-                        2.0f * (q[3] * v[0] - q[1] * v[2]),
-                        2.0f * (q[1] * v[1] - q[2] * v[0])};
-    out[0] = t.Position[0] + v[0] + q[0] * cross[0] + q[2] * cross[2] - q[3] * cross[1];
-    out[1] = t.Position[1] + v[1] + q[0] * cross[1] + q[3] * cross[0] - q[1] * cross[2];
-    out[2] = t.Position[2] + v[2] + q[0] * cross[2] + q[1] * cross[1] - q[2] * cross[0];
+void AppendSplineFrameTriads(const Data& spline,
+                             const Kite::SDK::Transform& worldTransform,
+                             std::vector<Kite::SDK::DebugLineDesc>& out) {
+    KiteSpline::SplineArcLengthTable table;
+    table.Build(spline, worldTransform, 8u);
+    const float totalLen = table.TotalLength();
+    if (totalLen <= 1e-4f) return;
+
+    const float step = std::max(1.0f, totalLen / 16.0f);
+    for (float d = 0.0f; d <= totalLen + 1e-3f; d += step) {
+        const KiteSpline::SplineFrameSample s = table.SampleAtDistance(std::min(d, totalLen));
+        const float axisLen = std::clamp(s.Width * 0.2f, 0.4f, 1.5f);
+        auto emitAxis = [&](const float dir[3], float r, float g, float b) {
+            Kite::SDK::DebugLineDesc l{};
+            for (int c = 0; c < 3; ++c) {
+                l.From[c] = s.Position[c];
+                l.To[c] = s.Position[c] + dir[c] * axisLen;
+            }
+            l.Color[0] = r; l.Color[1] = g; l.Color[2] = b; l.Color[3] = 1.0f;
+            l.DepthTest = 1u;
+            out.push_back(l);
+        };
+        emitAxis(s.Right, 0.95f, 0.25f, 0.25f);
+        emitAxis(s.Up, 0.25f, 0.95f, 0.25f);
+        emitAxis(s.Tangent, 0.25f, 0.45f, 0.95f);
+    }
 }
 
 void Update(void*, void* value, Kite::SDK::EntityRef entity, Kite::SDK::Phase phase, float) {
@@ -572,12 +700,20 @@ void UpdateBatch(void*,
     scratchTransforms.resize(count);
     services->BatchGetTransforms(services->User, owner, entities, scratchTransforms.data(), count);
     scratchLines.clear();
+    scratchFrameLines.clear();
     std::uint64_t currentScene = 0u;
     auto flushScene = [&]() {
-        if (currentScene != 0u && !scratchLines.empty()) {
-            services->SubmitDebugLines(services->User, owner, currentScene, "Spline",
-                                       scratchLines.data(), static_cast<std::uint32_t>(scratchLines.size()));
-            scratchLines.clear();
+        if (currentScene != 0u) {
+            if (!scratchLines.empty()) {
+                services->SubmitDebugLines(services->User, owner, currentScene, "Spline",
+                                           scratchLines.data(), static_cast<std::uint32_t>(scratchLines.size()));
+                scratchLines.clear();
+            }
+            if (!scratchFrameLines.empty()) {
+                services->SubmitDebugLines(services->User, owner, currentScene, "SplineFrames",
+                                           scratchFrameLines.data(), static_cast<std::uint32_t>(scratchFrameLines.size()));
+                scratchFrameLines.clear();
+            }
         }
     };
     for (std::uint32_t idx = 0u; idx < count; ++idx) {
@@ -601,6 +737,7 @@ void UpdateBatch(void*,
             desc.DepthTest = 1u;
             scratchLines.push_back(desc);
         }
+        AppendSplineFrameTriads(*value, t, scratchFrameLines);
     }
     flushScene();
 }
@@ -711,6 +848,158 @@ KITE_PLUGIN_EXPORT void kite_spline_rebuild_now(void* value) noexcept {
         RebuildSplinePresentation(*data, data->Running);
     }
 }
+KITE_PLUGIN_EXPORT void kite_spline_notify_modified(void* value) noexcept {
+    if (auto* data = static_cast<Data*>(value)) {
+        NotifySplineModifiedImpl(*data);
+    }
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_point_count(void* value) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    return data ? static_cast<std::uint32_t>(data->ControlPoints.size()) : 0u;
+}
+KITE_PLUGIN_EXPORT bool kite_spline_get_point(void* value,
+                                              std::uint32_t idx,
+                                              float* outPos3,
+                                              float* outTanIn3,
+                                              float* outTanOut3,
+                                              float* outWidth,
+                                              float* outRollDeg) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    if (!data || idx >= data->ControlPoints.size()) return false;
+    const auto& cp = data->ControlPoints[idx];
+    if (outPos3) std::memcpy(outPos3, cp.Position.data(), sizeof(float) * 3u);
+    if (outTanIn3) std::memcpy(outTanIn3, cp.TangentIn.data(), sizeof(float) * 3u);
+    if (outTanOut3) std::memcpy(outTanOut3, cp.TangentOut.data(), sizeof(float) * 3u);
+    if (outWidth) *outWidth = cp.Width;
+    if (outRollDeg) *outRollDeg = cp.RollDeg;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_spline_set_point(void* value,
+                                              std::uint32_t idx,
+                                              const float* pos3,
+                                              const float* tanIn3,
+                                              const float* tanOut3,
+                                              float width,
+                                              float rollDeg) noexcept {
+    auto* data = static_cast<Data*>(value);
+    if (!data || idx >= data->ControlPoints.size()) return false;
+    auto& cp = data->ControlPoints[idx];
+    if (pos3) std::memcpy(cp.Position.data(), pos3, sizeof(float) * 3u);
+    if (tanIn3) std::memcpy(cp.TangentIn.data(), tanIn3, sizeof(float) * 3u);
+    if (tanOut3) std::memcpy(cp.TangentOut.data(), tanOut3, sizeof(float) * 3u);
+    if (std::isfinite(width) && width > 0.0f && width <= 100000.0f) cp.Width = width;
+    if (std::isfinite(rollDeg) && std::abs(rollDeg) <= 3600.0f) cp.RollDeg = rollDeg;
+    data->GeometryDirty = true;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_spline_insert_point(void* value,
+                                                 std::uint32_t idx,
+                                                 const float* pos3) noexcept {
+    auto* data = static_cast<Data*>(value);
+    if (!data || !pos3 || data->ControlPoints.size() >= 4096u) return false;
+    KiteSpline::SplineControlPoint cp{};
+    std::memcpy(cp.Position.data(), pos3, sizeof(float) * 3u);
+    cp.Width = data->Width;
+    const std::size_t insertPos = std::min<std::size_t>(idx, data->ControlPoints.size());
+    data->ControlPoints.insert(data->ControlPoints.begin() + static_cast<std::ptrdiff_t>(insertPos), cp);
+    data->GeometryDirty = true;
+    return true;
+}
+KITE_PLUGIN_EXPORT bool kite_spline_remove_point(void* value, std::uint32_t idx) noexcept {
+    auto* data = static_cast<Data*>(value);
+    if (!data || data->ControlPoints.size() <= 2u || idx >= data->ControlPoints.size()) return false;
+    data->ControlPoints.erase(data->ControlPoints.begin() + static_cast<std::ptrdiff_t>(idx));
+    data->GeometryDirty = true;
+    return true;
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_mode(void* value) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    return data ? static_cast<std::uint32_t>(data->Mode) : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_spline_set_mode(void* value, std::uint32_t mode) noexcept {
+    if (auto* data = static_cast<Data*>(value)) {
+        if (mode <= static_cast<std::uint32_t>(KiteSpline::SplineInterpolationMode::Hermite)) {
+            data->Mode = static_cast<KiteSpline::SplineInterpolationMode>(mode);
+            data->GeometryDirty = true;
+        }
+    }
+}
+KITE_PLUGIN_EXPORT bool kite_spline_get_closed(void* value) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    return data ? data->ClosedLoop : false;
+}
+KITE_PLUGIN_EXPORT void kite_spline_set_closed(void* value, bool closed) noexcept {
+    if (auto* data = static_cast<Data*>(value)) {
+        data->ClosedLoop = closed;
+        data->GeometryDirty = true;
+    }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_profile(void* value) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    return data ? static_cast<std::uint32_t>(data->ProfileKind) : 0u;
+}
+KITE_PLUGIN_EXPORT void kite_spline_set_profile(void* value, std::uint32_t profileKind) noexcept {
+    if (auto* data = static_cast<Data*>(value)) {
+        if (profileKind <= static_cast<std::uint32_t>(KiteSpline::SplineProfileKind::CustomPolyline)) {
+            data->ProfileKind = static_cast<KiteSpline::SplineProfileKind>(profileKind);
+            data->GeometryDirty = true;
+        }
+    }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_get_deformer_mesh(void* value, char* outBuf, std::uint32_t cap) noexcept {
+    const auto* data = static_cast<const Data*>(value);
+    if (!data) return 0u;
+    if (outBuf && cap > 0u) {
+        const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(data->DeformerMeshPath.size(), cap - 1u));
+        if (n > 0u) std::memcpy(outBuf, data->DeformerMeshPath.data(), n);
+        outBuf[n] = '\0';
+    }
+    return static_cast<std::uint32_t>(data->DeformerMeshPath.size());
+}
+KITE_PLUGIN_EXPORT void kite_spline_set_deformer_mesh(void* value, const char* path) noexcept {
+    if (auto* data = static_cast<Data*>(value)) {
+        data->DeformerMeshPath = path ? path : "";
+        data->GeometryDirty = true;
+    }
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_spline_serialize_snapshot(void* value, char* outBuf, std::uint32_t cap) noexcept {
+    try {
+        const auto* data = static_cast<const Data*>(value);
+        if (!data) return 0u;
+        const std::string text = data->Write();
+        if (outBuf && cap > 0u) {
+            const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(text.size(), cap - 1u));
+            if (n > 0u) std::memcpy(outBuf, text.data(), n);
+            outBuf[n] = '\0';
+        }
+        return static_cast<std::uint32_t>(text.size());
+    } catch (...) {
+        return 0u;
+    }
+}
+KITE_PLUGIN_EXPORT bool kite_spline_apply_snapshot(void* value, const char* text, std::uint32_t len) noexcept {
+    try {
+        auto* data = static_cast<Data*>(value);
+        if (!data || !text || len == 0u) return false;
+        Data parsed;
+        if (!parsed.Read(std::string(text, len))) return false;
+        // Preserve live scene/proxy/physics ownership across snapshot restores.
+        parsed.Running = data->Running;
+        parsed.SceneId = data->SceneId;
+        parsed.EntityId = data->EntityId;
+        parsed.RenderProxyId = data->RenderProxyId;
+        parsed.DeformerProxyId = data->DeformerProxyId;
+        parsed.PhysicsBodyId = data->PhysicsBodyId;
+        parsed.DeformerPhysicsBodyId = data->DeformerPhysicsBodyId;
+        parsed.GeometryRevision = data->GeometryRevision;
+        *data = std::move(parsed);
+        NotifySplineModifiedImpl(*data);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
@@ -737,6 +1026,8 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             host->get_service(host->user_data, Kite::SDK::PluginBusServiceId, sizeof(Kite::SDK::PluginBusService)));
         worldQueryService = static_cast<const Kite::SDK::WorldQueryService*>(
             host->get_service(host->user_data, Kite::SDK::WorldQueryServiceId, sizeof(Kite::SDK::WorldQueryService)));
+        navService = static_cast<const Kite::SDK::NavigationService*>(
+            host->get_service(host->user_data, Kite::SDK::NavigationServiceId, sizeof(Kite::SDK::NavigationService)));
 
         Kite::SDK::ComponentType splineType{};
         splineType.StructSize = sizeof(splineType);
@@ -781,6 +1072,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                 worldQueryService->User, owner, kWorldQueryProviderId,
                 &WorldQuerySplineAtDistance, &WorldQuerySplineClosest, nullptr);
         }
+        if (navService && navService->RegisterWalkableGeometryProvider) {
+            navService->RegisterWalkableGeometryProvider(
+                navService->User, owner, kNavProviderId, &NavWalkableSplineProvider, nullptr);
+        }
         return true;
     } catch (...) {
         return false;
@@ -788,6 +1083,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (navService && navService->UnregisterWalkableGeometryProvider && owner != 0u) {
+        navService->UnregisterWalkableGeometryProvider(navService->User, owner, kNavProviderId);
+    }
     if (worldQueryService && worldQueryService->UnregisterSplineCurveProvider && owner != 0u) {
         worldQueryService->UnregisterSplineCurveProvider(worldQueryService->User, owner, kWorldQueryProviderId);
     }
@@ -798,6 +1096,8 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     scratchTransforms.clear();
     followerTransforms.clear();
     scratchLines.clear();
+    scratchFrameLines.clear();
+    navService = nullptr;
     worldQueryService = nullptr;
     assetIOService = nullptr;
     procGeoService = nullptr;
