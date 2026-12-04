@@ -719,10 +719,22 @@ namespace Kite {
 
             if (strictVfs) {
                 // Strict VFS mode must load pre-cooked .kitenav directly; runtime Recast baking is strictly forbidden.
-                std::filesystem::path vfsPath = !vol.BakedAssetPath.empty()
-                    ? PathFromUtf8(vol.BakedAssetPath)
+                std::string cleanRel = vol.BakedAssetPath;
+                for (char& ch : cleanRel) {
+                    if (ch == '\\') ch = '/';
+                }
+                while (cleanRel.rfind("./", 0) == 0) cleanRel.erase(0, 2);
+                while (!cleanRel.empty() && cleanRel.front() == '/') cleanRel.erase(0, 1);
+                if (cleanRel.rfind("Assets/", 0) == 0 || cleanRel.rfind("assets/", 0) == 0) {
+                    cleanRel.erase(0, 7);
+                }
+                const std::filesystem::path vfsPath = !cleanRel.empty()
+                    ? PathFromUtf8(cleanRel)
                     : std::filesystem::path("derived/nav/" + std::to_string(volUuid) + ".kitenav");
                 loadedBytes = FileSystem::ReadBinaryFile(vfsPath);
+                if (loadedBytes.empty() && !vol.BakedAssetPath.empty()) {
+                    loadedBytes = FileSystem::ReadBinaryFile(PathFromUtf8(vol.BakedAssetPath));
+                }
                 if (loadedBytes.empty() && !vol.BakedAssetPath.empty()) {
                     const std::filesystem::path fallbackVfs("derived/nav/" + std::to_string(volUuid) + ".kitenav");
                     loadedBytes = FileSystem::ReadBinaryFile(fallbackVfs);

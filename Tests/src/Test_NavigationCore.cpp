@@ -2,6 +2,7 @@
 #include <Kite/Compression.hpp>
 #include <Kite/NavigationCooker.hpp>
 #include <Kite/Project.hpp>
+#include <Kite/ProjectCooker.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
@@ -946,6 +947,146 @@ namespace {
         return ok;
     }
 
+    bool TestWave1EndToEndCookAndStrictVfsRuntime() {
+        std::cout << "[Test] Wave1EndToEndCookAndStrictVfsRuntime...\n";
+        bool ok = true;
+
+        namespace fs = std::filesystem;
+        const fs::path tempRoot = fs::temp_directory_path() / "kite_m31_b22_e2e";
+        std::error_code ec;
+        fs::remove_all(tempRoot, ec);
+        fs::create_directories(tempRoot / "Assets" / "Prefabs", ec);
+        fs::create_directories(tempRoot / "Assets" / "Scenes", ec);
+        fs::create_directories(tempRoot / "Export", ec);
+        fs::create_directories(tempRoot / "DerivedCache", ec);
+
+        struct TempVfsCleanup {
+            fs::path Root;
+            fs::path PrevAssetDir = Kite::FileSystem::GetAssetDirectory();
+            ~TempVfsCleanup() {
+                Kite::FileSystem::SetStrictPackageMode(false);
+                Kite::FileSystem::UnmountPackage();
+                Kite::FileSystem::SetAssetDirectory(PrevAssetDir);
+                std::error_code e;
+                fs::remove_all(Root, e);
+            }
+        } cleanup{ tempRoot };
+
+        Kite::FileSystem::SetAssetDirectory(tempRoot / "Assets");
+
+        // 1. Save a Prefab with a walkable floor slab + EditorOnly child
+        const fs::path prefabPath = tempRoot / "Assets" / "Prefabs" / "FloorSlab.kiteasset";
+        {
+            Kite::Scene pfScene;
+            Kite::Entity root = pfScene.CreateEntity("SlabRoot");
+            root.AddComponent<Kite::TransformComponent>();
+            Kite::Entity walkable = pfScene.CreateEntity("SlabBox");
+            walkable.AddComponent<Kite::TransformComponent>();
+            auto& wc = walkable.AddComponent<Kite::CollisionShape3D>();
+            wc.ShapeType = Kite::CollisionShapeType::Box;
+            wc.HalfExtent = glm::vec3{ 12.0f, 0.25f, 12.0f };
+            walkable.SetParent(root, false);
+
+            Kite::Entity eo = pfScene.CreateEntity("EditorOnlyVolumeBlocker");
+            eo.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+            auto& eoc = eo.AddComponent<Kite::CollisionShape3D>();
+            eoc.ShapeType = Kite::CollisionShapeType::Box;
+            eoc.HalfExtent = glm::vec3{ 4.0f, 2.0f, 4.0f };
+            pfScene.SetEntityEditorOnly(eo, true);
+            eo.SetParent(root, false);
+
+            ok &= Check(Kite::PrefabSerializer::Serialize(prefabPath, root),
+                        "Serializing E2E Prefab asset must succeed");
+        }
+
+        // 2. Author scene referencing Prefab + NavMeshVolumeComponent
+        const fs::path scenePath = tempRoot / "Assets" / "Scenes" / "Main.kitescene";
+        {
+            Kite::Scene scene;
+            Kite::Entity volEnt = scene.CreateEntity("NavVol");
+            volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+            auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+            vol.HalfExtents = glm::vec3{ 16.0f, 6.0f, 16.0f };
+            vol.BakedAssetPath = "Nav/E2E.kitenav";
+
+            Kite::Entity pfInst = Kite::PrefabComposer::InstantiatePrefab(
+                prefabPath, &scene, nullptr, glm::vec3{ 0.0f, -0.25f, 0.0f });
+            ok &= Check(static_cast<bool>(pfInst), "Instantiating E2E Prefab in scene must succeed");
+
+            ok &= Check(Kite::SceneSerializer(&scene).Serialize(scenePath),
+                        "Serializing E2E scene must succeed");
+        }
+
+        // 3. Save Project config
+        const fs::path projPath = tempRoot / "NavE2E.kiteproj";
+        {
+            auto proj = std::make_shared<Kite::Project>();
+            auto& cfg = proj->GetConfig();
+            cfg.Name = "NavE2E";
+            cfg.AssetDirectory = "Assets";
+            cfg.StartScene = "Scenes/Main.kitescene";
+            ok &= Check(Kite::ProjectSerializer(proj).Serialize(projPath),
+                        "Saving E2E project must succeed");
+        }
+
+        // 4. First Cook -> DerivedCache Miss + NavMeshesCooked >= 1 + KTPK v2 packed
+        Kite::CookSettings cs;
+        cs.ProjectPath = projPath;
+        cs.AssetDirectory = tempRoot / "Assets";
+        cs.OutputDirectory = tempRoot / "Export";
+        cs.PackageName = "Data.kitepak";
+        cs.CookTextures = false;
+        cs.BakeMeshesToBinary = false;
+        cs.CookPhysicsShapes = false;
+        cs.CookNavMeshes = true;
+        cs.IncludeShaders = false;
+        cs.PrewarmShaders = false;
+        cs.CopyExecutables = false;
+        cs.RequireScriptsDll = false;
+        cs.EnableDerivedCache = true;
+        cs.DerivedCacheDirectory = tempRoot / "DerivedCache";
+        cs.VerifyStagedPackageIntegrity = true;
+        cs.VerifyStagedRuntimeContent = false;
+
+        const Kite::CookResult cook1 = Kite::ProjectCooker::CookProject(cs);
+        ok &= Check(cook1.Success, cook1.ErrorMessage.empty() ? "First CookProject must succeed" : cook1.ErrorMessage.c_str());
+        ok &= Check(cook1.NavMeshesCooked >= 1u, "First CookProject must cook >= 1 NavMesh");
+        ok &= Check(cook1.DerivedCacheMisses >= 1u, "First CookProject must record DerivedCache miss");
+        ok &= Check(cook1.VerifiedPackageIntegrity, "KTPK v2 package integrity check must pass");
+
+        // 5. Second Cook -> DerivedCache Hit
+        const Kite::CookResult cook2 = Kite::ProjectCooker::CookProject(cs);
+        ok &= Check(cook2.Success, "Second CookProject must succeed");
+        ok &= Check(cook2.NavMeshesCooked >= 1u, "Second CookProject must pack >= 1 NavMesh");
+        ok &= Check(cook2.DerivedCacheHits >= 1u, "Second CookProject must hit DerivedCache for unchanged NavMesh");
+
+        // 6. Strict VFS mount & zero-Recast-bake Scene::OnRuntimeStart -> FindPath
+        Kite::FileSystem::SetAssetDirectory(tempRoot / "MissingNonExistentDiskAssets");
+        ok &= Check(Kite::FileSystem::MountPackage(cook2.PackagePath),
+                    "FileSystem::MountPackage must succeed on cooked Data.kitepak");
+        Kite::FileSystem::SetStrictPackageMode(true);
+
+        const std::string vfsSceneText = Kite::FileSystem::ReadTextFile("Scenes/Main.kitescene");
+        ok &= Check(!vfsSceneText.empty(), "Strict VFS must read Scenes/Main.kitescene from KTPK package");
+
+        Kite::Scene runtimeScene;
+        ok &= Check(Kite::SceneSerializer(&runtimeScene).DeserializeFromString(vfsSceneText),
+                    "Deserializing scene from VFS text must succeed");
+
+        runtimeScene.OnRuntimeStart(nullptr);
+        ok &= Check(runtimeScene.GetNavigationWorld() != nullptr &&
+                        runtimeScene.GetNavigationWorld()->GetMountedVolumeCount() == 1u,
+                    "Scene::OnRuntimeStart in Strict VFS mode must mount pre-cooked .kitenav from KTPK");
+
+        const NavPathResult pathRes = runtimeScene.GetNavigationWorld()->FindPath(
+            0u, glm::vec3{ -8.0f, 0.0f, -8.0f }, glm::vec3{ +8.0f, 0.0f, +8.0f });
+        ok &= Check(pathRes.Status == NavPathStatus::Success && pathRes.Points.size() >= 2u,
+                    "FindPath on Strict-VFS mounted .kitenav (with pruned EditorOnly blocker) must succeed");
+
+        runtimeScene.OnRuntimeStop(nullptr);
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -960,6 +1101,7 @@ int main() {
     ok &= TestMultiVolumePriorityAndCrowdSteering();
     ok &= TestDualWalkableAdaptersLiveVsCookerParity();
     ok &= TestAssetLinterNavRulesN001ToN004();
+    ok &= TestWave1EndToEndCookAndStrictVfsRuntime();
 
     Kite::MemoryTelemetryRegistry::Get().Shutdown();
 

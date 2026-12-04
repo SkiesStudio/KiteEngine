@@ -36,7 +36,8 @@ namespace Kite {
         return DerivedCacheStore::ComputeProductKey(keyInput);
     }
 
-    NavMeshCookResult NavigationCooker::CookVolumeToKTDC(const ExtractedNavVolume& volume) {
+    NavMeshCookResult NavigationCooker::CookVolumeToKTDC(const ExtractedNavVolume& volume,
+                                                       const SHA256Digest* explicitProductKey) {
         NavMeshCookResult res;
 
         Navigation::NavBakeOptions opts;
@@ -56,7 +57,8 @@ namespace Kite {
         }
 
         std::string serErr;
-        if (!Navigation::NavMeshSerializer::SerializeToKTDC(bakeRes.AssetData, res.CookedBytes, &serErr)) {
+        if (!Navigation::NavMeshSerializer::SerializeToKTDC(
+                bakeRes.AssetData, res.CookedBytes, &serErr, explicitProductKey)) {
             res.ErrorMessage = serErr.empty()
                 ? "NavMeshSerializer::SerializeToKTDC failed"
                 : serErr;

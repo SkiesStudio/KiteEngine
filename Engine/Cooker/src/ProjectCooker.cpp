@@ -1233,13 +1233,30 @@ namespace Kite {
                                 return result;
                             }
 
+                            auto cleanPackageRelPath = [](std::string p) -> std::string {
+                                for (char& ch : p) {
+                                    if (ch == '\\') ch = '/';
+                                }
+                                while (p.rfind("./", 0) == 0) p.erase(0, 2);
+                                while (!p.empty() && p.front() == '/') p.erase(0, 1);
+                                if (p.size() >= 7u) {
+                                    std::string head = p.substr(0, 7u);
+                                    std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) {
+                                        return static_cast<char>(std::tolower(c));
+                                    });
+                                    if (head == "assets/") p.erase(0, 7u);
+                                }
+                                return p;
+                            };
+
                             std::string navVirtPath = !vol.BakedAssetPath.empty()
-                                ? NormalizeCookRef(vol.BakedAssetPath)
+                                ? cleanPackageRelPath(vol.BakedAssetPath)
                                 : ("derived/nav/" + std::to_string(vol.VolumeEntityUUID) + ".kitenav");
                             if (navVirtPath.empty()) {
                                 navVirtPath = "derived/nav/" + std::to_string(vol.VolumeEntityUUID) + ".kitenav";
                             }
-                            if (!emittedNavPaths.insert(navVirtPath).second || packagedNormPaths.count(navVirtPath)) {
+                            const std::string navNormKey = NormalizeCookRef(navVirtPath);
+                            if (!emittedNavPaths.insert(navNormKey).second || packagedNormPaths.count(navNormKey)) {
                                 continue;
                             }
 
@@ -1278,7 +1295,7 @@ namespace Kite {
 
                                 std::string cacheErr;
                                 auto produceNav = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
-                                    const NavMeshCookResult cookRes = NavigationCooker::CookVolumeToKTDC(vol);
+                                    const NavMeshCookResult cookRes = NavigationCooker::CookVolumeToKTDC(vol, &productKey);
                                     if (!cookRes.Succeeded) {
                                         outErr = cookRes.ErrorMessage;
                                         return false;
@@ -1312,7 +1329,7 @@ namespace Kite {
                                                 navUuid, static_cast<uint16_t>(AssetType::NavMesh))) {
                                 throw std::runtime_error("Failed to append cooked NavMesh: " + navVirtPath);
                             }
-                            packagedNormPaths.insert(navVirtPath);
+                            packagedNormPaths.insert(navNormKey);
                             result.TotalAssetsCooked++;
                             result.NavMeshesCooked++;
                         }

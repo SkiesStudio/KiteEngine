@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/CryptoHash.hpp>
 #include <Kite/Export.hpp>
 #include <Kite/Navigation/NavTypes.hpp>
 
@@ -13,7 +14,8 @@ namespace Kite::Navigation {
     public:
         static bool SerializeToKTDC(const NavMeshAssetData& asset,
                                     std::vector<uint8_t>& outBytes,
-                                    std::string* outError = nullptr);
+                                    std::string* outError = nullptr,
+                                    const Kite::SHA256Digest* explicitProductKey = nullptr);
 
         static bool DeserializeFromKTDC(std::span<const uint8_t> bytes,
                                         NavMeshAssetData& outAsset,

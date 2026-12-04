@@ -33,7 +33,8 @@ namespace Kite {
                                                                    uint64_t configAndLinksHash,
                                                                    const SHA256Digest& cookProfileHash);
 
-        [[nodiscard]] static NavMeshCookResult CookVolumeToKTDC(const ExtractedNavVolume& volume);
+        [[nodiscard]] static NavMeshCookResult CookVolumeToKTDC(const ExtractedNavVolume& volume,
+                                                                const SHA256Digest* explicitProductKey = nullptr);
 
         [[nodiscard]] static bool ValidatePrebakedNavMesh(std::span<const uint8_t> ktdcBytes,
                                                           const ExtractedNavVolume& volume,

@@ -270,7 +270,8 @@ namespace Kite::Navigation {
 
     bool NavMeshSerializer::SerializeToKTDC(const NavMeshAssetData& asset,
                                             std::vector<uint8_t>& outBytes,
-                                            std::string* outError) {
+                                            std::string* outError,
+                                            const Kite::SHA256Digest* explicitProductKey) {
         if (asset.Meta.FormatVersion != 1u || asset.Meta.PolyRefBits != 64u) {
             if (outError) *outError = "Unsupported NavMeshAssetData header version or PolyRefBits";
             return false;
@@ -364,7 +365,7 @@ namespace Kite::Navigation {
         sections[1].Flags = Kite::KTDC_SECTION_MANDATORY;
         sections[1].Data = std::move(tileWriter.Bytes);
 
-        const Kite::SHA256Digest productKey = ComputeProductKey(asset);
+        const Kite::SHA256Digest productKey = explicitProductKey ? *explicitProductKey : ComputeProductKey(asset);
         return Kite::SectionedBinaryWriter::Serialize(
             kNavmDomain, productKey, sections, outBytes, 0u, outError);
     }
