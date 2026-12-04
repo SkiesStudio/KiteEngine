@@ -28,6 +28,8 @@
 #include <Kite/SceneNavigationBridge.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/SceneSignificance.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/ScriptableEntity.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1403,6 +1405,92 @@ namespace {
         return ok;
     }
 
+    static_assert(Kite::KITE_SCRIPT_ABI_VERSION == 5, "Script ABI v5 must remain unchanged");
+
+    class TestNavScript final : public Kite::ScriptableEntity {
+    public:
+        Kite::Navigation::NavPathResult QueryPath(const glm::vec3& a, const glm::vec3& b) const {
+            return FindNavPath(a, b);
+        }
+        Kite::Navigation::NavRaycastHit QueryRay(const glm::vec3& a, const glm::vec3& b) const {
+            return RaycastNavMesh(a, b);
+        }
+        Kite::Navigation::NavPointSample QueryPoint(const glm::vec3& p) const {
+            return SampleNavMeshPoint(p);
+        }
+        bool GoTo(const glm::vec3& dst) { return SetNavDestination(dst); }
+        bool Halt() { return StopNavAgent(); }
+        Kite::Navigation::NavCrowdAgentState QueryState() const { return GetNavAgentState(); }
+    };
+
+    bool TestScriptableEntityNavHelpers() {
+        std::cout << "[Test] ScriptableEntityNavHelpers...\n";
+        bool ok = true;
+
+        Kite::Scene scene;
+        auto volEnt = scene.CreateEntity("ScriptVol");
+        volEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, 1.0f, 0.0f });
+        auto& vol = volEnt.AddComponent<Kite::NavMeshVolumeComponent>();
+        vol.HalfExtents = glm::vec3{ 16.0f, 6.0f, 16.0f };
+
+        auto floor = scene.CreateEntity("Floor");
+        floor.AddComponent<Kite::TransformComponent>(glm::vec3{ 0.0f, -0.5f, 0.0f });
+        floor.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& col = floor.AddComponent<Kite::CollisionShape3D>();
+        col.ShapeType = Kite::CollisionShapeType::Box;
+        col.HalfExtent = glm::vec3{ 12.0f, 0.5f, 12.0f };
+
+        auto agentEnt = scene.CreateEntity("ScriptAgent");
+        agentEnt.AddComponent<Kite::TransformComponent>(glm::vec3{ -4.0f, 0.0f, 0.0f });
+        auto& ag = agentEnt.AddComponent<Kite::NavAgentComponent>();
+        ag.DriveMode = static_cast<uint32_t>(Kite::NavAgentDriveMode::TransformOnly);
+        ag.Speed = 5.0f;
+        ag.Acceleration = 25.0f;
+
+        scene.PropagateEntityState();
+        scene.UpdateWorldTransforms();
+
+        std::string bakeErr;
+        ok &= Check(Kite::SceneNavigationBridge::BakeVolumeSync(scene, static_cast<entt::entity>(volEnt), &bakeErr),
+                    "BakeVolumeSync for ScriptableEntity test must succeed");
+
+        scene.OnRuntimeStart(nullptr);
+        scene.ExecuteFixedTick(0.016f, nullptr);
+
+        TestNavScript script;
+        script.SetEntity(agentEnt);
+
+        const auto path = script.QueryPath({ -4.0f, 0.0f, 0.0f }, { +4.0f, 0.0f, 0.0f });
+        ok &= Check(path.Status == Kite::Navigation::NavPathStatus::Success && path.Points.size() >= 2u,
+                    "ScriptableEntity::FindNavPath returns valid path");
+
+        const auto hit = script.QueryRay({ -4.0f, 0.0f, 0.0f }, { +4.0f, 0.0f, 0.0f });
+        ok &= Check(!hit.Hit && hit.T >= 0.99f,
+                    "ScriptableEntity::RaycastNavMesh succeeds cleanly");
+
+        const auto sample = script.QueryPoint({ 0.0f, 1.5f, 0.0f });
+        ok &= Check(sample.Valid && std::abs(sample.Position.y) < 0.5f,
+                    "ScriptableEntity::SampleNavMeshPoint snaps onto walkable surface");
+
+        ok &= Check(script.GoTo({ +5.0f, 0.0f, 0.0f }),
+                    "ScriptableEntity::SetNavDestination succeeds");
+        for (int s = 0; s < 5; ++s) {
+            scene.ExecuteFixedTick(0.02f, nullptr);
+        }
+        const auto movingState = script.QueryState();
+        ok &= Check(movingState.Active && movingState.HasTarget &&
+                    glm::length(movingState.Velocity) > 0.1f,
+                    "ScriptableEntity::GetNavAgentState reports active movement toward target");
+
+        ok &= Check(script.Halt(), "ScriptableEntity::StopNavAgent succeeds");
+        const auto stoppedState = script.QueryState();
+        ok &= Check(!ag.HasDestination && !stoppedState.HasTarget,
+                    "ScriptableEntity::StopNavAgent clears agent destination and DetourCrowd target");
+
+        scene.OnRuntimeStop();
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -1420,6 +1508,7 @@ int main() {
     ok &= TestWave1EndToEndCookAndStrictVfsRuntime();
     ok &= TestClosedLoopPhysicsSteeringAndPawnArbitration();
     ok &= TestM22DormancyThrottlingAndSceneEventBus();
+    ok &= TestScriptableEntityNavHelpers();
 
     Kite::JobSystem::Shutdown();
     Kite::MemoryTelemetryRegistry::Get().Shutdown();

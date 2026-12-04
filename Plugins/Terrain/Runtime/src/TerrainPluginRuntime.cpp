@@ -1,25 +1,92 @@
 #include <Kite/PluginSDK.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <mutex>
+#include <string_view>
+#include <utility>
 #include <vector>
 namespace {
 using Data=KiteTerrain::NativeTerrain;
 const Kite::SDK::RuntimeServices* services=nullptr;
+const Kite::SDK::NavigationService* navService=nullptr;
 std::uint64_t owner=0;
+constexpr std::uint64_t kTerrainWalkableProviderId = 1u;
+struct TrackedTerrain {
+    Kite::SDK::EntityRef Entity{};
+    Data* Instance=nullptr;
+};
+std::mutex instancesMutex;
+std::vector<TrackedTerrain> trackedInstances;
 std::vector<Kite::SDK::Transform> scratchTransforms;
 std::vector<Kite::SDK::DebugLineDesc> scratchLines;
-void* Create(void*,Kite::SDK::EntityRef,const char* bytes,std::uint32_t count) {
-    try { auto value=std::make_unique<Data>(); if(count && (!bytes||!value->Read(std::string(bytes,count)))) return nullptr; return value.release(); }
+
+void TrackInstance(Kite::SDK::EntityRef entity, Data* instance) {
+    if(!instance) return;
+    std::lock_guard<std::mutex> lock(instancesMutex);
+    for(auto& entry : trackedInstances) {
+        if(entry.Instance==instance) { entry.Entity=entity; return; }
+    }
+    trackedInstances.push_back(TrackedTerrain{entity, instance});
+}
+void UntrackInstance(Data* instance) {
+    std::lock_guard<std::mutex> lock(instancesMutex);
+    trackedInstances.erase(
+        std::remove_if(trackedInstances.begin(), trackedInstances.end(),
+                       [instance](const TrackedTerrain& e) { return e.Instance==instance; }),
+        trackedInstances.end());
+}
+std::uint32_t ComputeSurfaceTagId(std::string_view tagName) noexcept {
+    while(!tagName.empty()&&(tagName.front()==' '||tagName.front()=='\t'||tagName.front()=='\r'||tagName.front()=='\n')) tagName.remove_prefix(1);
+    while(!tagName.empty()&&(tagName.back()==' '||tagName.back()=='\t'||tagName.back()=='\r'||tagName.back()=='\n')) tagName.remove_suffix(1);
+    if(tagName.empty()) return 0u;
+    auto asciiLower=[](char c) noexcept -> unsigned char {
+        return (c>='A'&&c<='Z') ? static_cast<unsigned char>(c-'A'+'a') : static_cast<unsigned char>(c);
+    };
+    constexpr std::string_view kDefault="default";
+    if(tagName.size()==kDefault.size()) {
+        bool isDefault=true;
+        for(std::size_t i=0;i<kDefault.size();++i) {
+            if(static_cast<char>(asciiLower(tagName[i]))!=kDefault[i]) { isDefault=false; break; }
+        }
+        if(isDefault) return 0u;
+    }
+    std::uint32_t hash=2166136261u;
+    for(char c:tagName) {
+        hash^=asciiLower(c);
+        hash*=16777619u;
+    }
+    return (hash==0u)?1u:hash;
+}
+void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t count) {
+    try {
+        auto value=std::make_unique<Data>();
+        if(count && (!bytes||!value->Read(std::string(bytes,count)))) return nullptr;
+        Data* raw=value.release();
+        TrackInstance(entity, raw);
+        return raw;
+    }
     catch(...) { return nullptr; }
 }
-void Destroy(void*,void* value) { delete static_cast<Data*>(value); }
+void Destroy(void*,void* value) {
+    Data* data=static_cast<Data*>(value);
+    UntrackInstance(data);
+    delete data;
+}
 bool Serialize(void*,const void* value,Kite::SDK::TextSink sink,void* user) {
     try { if(!value||!sink) return false; auto text=static_cast<const Data*>(value)->Write(); return !text.empty()&&sink(user,text.data(),static_cast<std::uint32_t>(text.size())); }
     catch(...) { return false; }
 }
-void* Clone(void*,const void* value,Kite::SDK::EntityRef,const Kite::SDK::EntityRemap*,std::uint32_t) {
-    try { if(!value) return nullptr; auto copy=std::make_unique<Data>(*static_cast<const Data*>(value)); copy->Running=false; return copy.release(); }
+void* Clone(void*,const void* value,Kite::SDK::EntityRef entity,const Kite::SDK::EntityRemap*,std::uint32_t) {
+    try {
+        if(!value) return nullptr;
+        auto copy=std::make_unique<Data>(*static_cast<const Data*>(value));
+        copy->Running=false;
+        Data* raw=copy.release();
+        TrackInstance(entity, raw);
+        return raw;
+    }
     catch(...) { return nullptr; }
 }
 void Start(void*,void* value,Kite::SDK::EntityRef) { static_cast<Data*>(value)->Running=true; }
@@ -92,6 +159,97 @@ void UpdateBatch(void*,void* const* instances,const Kite::SDK::EntityRef* entiti
     }
     flushScene();
 }
+void EmitWalkableGeometry(void*,
+                          std::uint64_t sceneId,
+                          const float* clipMin3,
+                          const float* clipMax3,
+                          Kite::SDK::NavWalkableEmitFn emit,
+                          void* emitUser) {
+    if(!emit||!services||sceneId==0u) return;
+    struct Snapshot {
+        Kite::SDK::EntityRef Entity{};
+        Data TerrainData{};
+    };
+    std::vector<Snapshot> sceneTerrains;
+    {
+        std::lock_guard<std::mutex> lock(instancesMutex);
+        for(const auto& entry : trackedInstances) {
+            if(entry.Entity.Scene==sceneId && entry.Instance && entry.Instance->Valid()) {
+                sceneTerrains.push_back(Snapshot{entry.Entity, *entry.Instance});
+            }
+        }
+    }
+    const bool hasClip = clipMin3 && clipMax3;
+    std::vector<float> verticesXYZ;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> triSurfaceTags;
+    for(const auto& item : sceneTerrains) {
+        const Data& data=item.TerrainData;
+        Kite::SDK::Transform t{{0.f,0.f,0.f},{1.f,0.f,0.f,0.f},{1.f,1.f,1.f}};
+        (void)services->GetTransform(services->User, owner, item.Entity, &t);
+        const std::uint32_t tagId = ComputeSurfaceTagId(data.SurfaceTag);
+        const std::uint32_t w = data.Width;
+        const std::uint32_t d = data.Depth;
+        verticesXYZ.resize(std::size_t(w) * d * 3u);
+        for(std::uint32_t z=0; z<d; ++z) {
+            for(std::uint32_t x=0; x<w; ++x) {
+                const float localPt[3] = {
+                    x * data.Spacing,
+                    data.Elevation + data.Heights[std::size_t(z) * w + x],
+                    z * data.Spacing
+                };
+                float worldPt[3]{};
+                TransformPoint(t, localPt, worldPt);
+                const std::size_t vIdx = (std::size_t(z) * w + x) * 3u;
+                verticesXYZ[vIdx + 0u] = worldPt[0];
+                verticesXYZ[vIdx + 1u] = worldPt[1];
+                verticesXYZ[vIdx + 2u] = worldPt[2];
+            }
+        }
+        indices.clear();
+        triSurfaceTags.clear();
+        for(std::uint32_t z=0; z+1u<d; ++z) {
+            for(std::uint32_t x=0; x+1u<w; ++x) {
+                const std::uint32_t i00 = z * w + x;
+                const std::uint32_t i10 = z * w + (x + 1u);
+                const std::uint32_t i01 = (z + 1u) * w + x;
+                const std::uint32_t i11 = (z + 1u) * w + (x + 1u);
+                if(hasClip) {
+                    const std::uint32_t cidx[4] = {i00, i10, i01, i11};
+                    float cmin[3] = {verticesXYZ[i00*3+0], verticesXYZ[i00*3+1], verticesXYZ[i00*3+2]};
+                    float cmax[3] = {cmin[0], cmin[1], cmin[2]};
+                    for(int k=1; k<4; ++k) {
+                        for(int axis=0; axis<3; ++axis) {
+                            const float val = verticesXYZ[std::size_t(cidx[k])*3u + axis];
+                            if(val < cmin[axis]) cmin[axis] = val;
+                            if(val > cmax[axis]) cmax[axis] = val;
+                        }
+                    }
+                    if(cmax[0] < clipMin3[0] || cmin[0] > clipMax3[0] ||
+                       cmax[1] < clipMin3[1] || cmin[1] > clipMax3[1] ||
+                       cmax[2] < clipMin3[2] || cmin[2] > clipMax3[2]) {
+                        continue;
+                    }
+                }
+                indices.push_back(i00); indices.push_back(i01); indices.push_back(i10);
+                indices.push_back(i10); indices.push_back(i01); indices.push_back(i11);
+                triSurfaceTags.push_back(tagId);
+                triSurfaceTags.push_back(tagId);
+            }
+        }
+        if(indices.empty()) continue;
+        Kite::SDK::NavTriangleChunkPOD chunk{};
+        chunk.StructSize = sizeof(chunk);
+        chunk.Version = Kite::SDK::Version;
+        chunk.VerticesXYZ = verticesXYZ.data();
+        chunk.VertexCount = static_cast<std::uint32_t>(w * d);
+        chunk.Indices = indices.data();
+        chunk.IndexCount = static_cast<std::uint32_t>(indices.size());
+        chunk.PerTriangleSurfaceTags = triSurfaceTags.data();
+        chunk.TriangleCount = static_cast<std::uint32_t>(triSurfaceTags.size());
+        emit(emitUser, &chunk);
+    }
+}
 }
 KITE_PLUGIN_EXPORT float* kite_terrain_elevation(void* value) noexcept { return value?&static_cast<Data*>(value)->Elevation:nullptr; }
 KITE_PLUGIN_EXPORT float* kite_terrain_spacing(void* value) noexcept { return value?&static_cast<Data*>(value)->Spacing:nullptr; }
@@ -106,7 +264,24 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         owner=host->owner_id; Kite::SDK::ComponentType type{};
         type.StructSize=sizeof(type); type.TypeId="kite.terrain/Terrain"; type.Schema=1; type.Required=true;
         type.Create=Create; type.Destroy=Destroy; type.Serialize=Serialize; type.Clone=Clone; type.Start=Start; type.Stop=Stop; type.Update=Update; type.UpdateBatch=UpdateBatch;
-        return services->RegisterComponent(services->User,owner,&type);
+        if(!services->RegisterComponent(services->User,owner,&type)) return false;
+        navService=static_cast<const Kite::SDK::NavigationService*>(
+            host->get_service(host->user_data,Kite::SDK::NavigationServiceId,sizeof(Kite::SDK::NavigationService)));
+        if(navService && navService->RegisterWalkableGeometryProvider) {
+            navService->RegisterWalkableGeometryProvider(
+                navService->User, owner, kTerrainWalkableProviderId, &EmitWalkableGeometry, nullptr);
+        }
+        return true;
     } catch(...) { return false; }
 }
-KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept { scratchTransforms.clear(); scratchLines.clear(); services=nullptr; owner=0; }
+KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if(navService && navService->UnregisterWalkableGeometryProvider && owner!=0u) {
+        navService->UnregisterWalkableGeometryProvider(navService->User, owner, kTerrainWalkableProviderId);
+    }
+    {
+        std::lock_guard<std::mutex> lock(instancesMutex);
+        trackedInstances.clear();
+    }
+    scratchTransforms.clear(); scratchLines.clear();
+    navService=nullptr; services=nullptr; owner=0;
+}
