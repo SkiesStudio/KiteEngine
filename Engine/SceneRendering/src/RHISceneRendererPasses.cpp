@@ -598,7 +598,9 @@ namespace Kite {
         const bool wantVisBufferSW = wantVisBufferGBuffer &&
             m_VisibilityBufferScenePass->IsSWRasterAvailable() &&
             settings.NaniteSWThresholdPx > 0.0f;
-        const bool swUsesBufferFallback = wantVisBufferSW && m_VisibilityBufferScenePass->UsesSWBufferFallback();
+        const bool swUsesBufferFallback = wantVisBufferSW &&
+            (m_VisibilityBufferScenePass->UsesSWBufferFallback() ||
+             (settings.ForceNaniteSWBufferFallback && m_VisibilityBufferScenePass->SupportsSWBufferFallback()));
         RHITexture* visBuffer64ImageTex = nullptr;
         RHIBuffer* visBuffer64Buf = nullptr;
 
@@ -2048,11 +2050,13 @@ namespace Kite {
                 settings.NaniteSWThresholdPx > 0.0f;
             if (useVisBufferSW) {
                 visBinding.EnableSWRasterAndDepthExport = true;
-                visBinding.VisBuffer64UsesBufferFallback = m_VisibilityBufferScenePass->UsesSWBufferFallback();
+                visBinding.VisBuffer64UsesBufferFallback =
+                    m_VisibilityBufferScenePass->UsesSWBufferFallback() ||
+                    (settings.ForceNaniteSWBufferFallback && m_VisibilityBufferScenePass->SupportsSWBufferFallback());
                 if (visBinding.VisBuffer64UsesBufferFallback) {
                     if (visBuffer64Buf && visBuffer64Buf->IsValid()) {
                         visBinding.VisBuffer64Buffer = visBuffer64Buf;
-                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis)) {
+                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis, true)) {
                         visBinding.VisBuffer64Buffer = &viewVis->FallbackVisBuffer64Buffer;
                     } else {
                         visBinding.EnableSWRasterAndDepthExport = false;
@@ -2062,7 +2066,7 @@ namespace Kite {
                         visBinding.VisBuffer64ImageTex = visBuffer64ImageTex;
                         visBinding.VisBuffer64ImageRes = graph.Import(
                             "VisBuffer64", visBuffer64ImageTex->GetNative(), false);
-                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis)) {
+                    } else if (m_VisibilityBufferScenePass->EnsureFallbackVisBuffer64(*viewVis, false)) {
                         visBinding.VisBuffer64ImageTex = &viewVis->FallbackVisBuffer64Image;
                         visBinding.VisBuffer64ImageRes = graph.Import(
                             "VisBuffer64", viewVis->FallbackVisBuffer64Image.GetNative(), false);
@@ -2698,7 +2702,10 @@ namespace Kite {
             naniteDiag.Active = useVisibilityBuffer && (m_VisibilityBufferScenePass != nullptr);
             naniteDiag.TwoStageResolveActive = naniteDiag.Active && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable();
             naniteDiag.SWRasterActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastSWRasterActive();
-            naniteDiag.SWUsesBufferFallback = naniteDiag.Active && m_VisibilityBufferScenePass->UsesSWBufferFallback();
+            naniteDiag.SWUsesBufferFallback = naniteDiag.Active &&
+                m_VisibilityBufferScenePass->WasLastSWRasterActive() &&
+                (m_VisibilityBufferScenePass->UsesSWBufferFallback() ||
+                 (settings.ForceNaniteSWBufferFallback && m_VisibilityBufferScenePass->SupportsSWBufferFallback()));
             naniteDiag.MeshShaderRouteActive = naniteDiag.Active && m_VisibilityBufferScenePass->WasLastMeshShaderUsed();
             naniteDiag.VisualizeMode = NaniteVisualizeModeName(settings.NaniteVisualize);
             naniteDiag.EligibleVisDrawCount = m_LastReceiverSurfaceStats.EligibleVisDrawCount;

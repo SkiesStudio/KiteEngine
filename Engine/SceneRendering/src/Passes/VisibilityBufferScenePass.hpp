@@ -360,7 +360,7 @@ namespace Kite::Passes {
 
         ViewVisibilityResources* EnsureViewResources(uint64_t viewKey, uint32_t width, uint32_t height, uint64_t deviceEpoch);
         bool EnsureFallbackGBuffer(ViewVisibilityResources& viewRes);
-        bool EnsureFallbackVisBuffer64(ViewVisibilityResources& viewRes);
+        bool EnsureFallbackVisBuffer64(ViewVisibilityResources& viewRes, bool forceBufferFallback = false);
         void ResetViewHistory(uint64_t viewKey);
         void RetireView(uint64_t viewKey);
         void SetFrameInputs(const VisibilityBufferSceneBinding& binding);
@@ -383,6 +383,7 @@ namespace Kite::Passes {
         NaniteVisualizeStagePass& NaniteVisualizeStage() { return m_NaniteVisualizeStage; }
         bool IsTwoStageResolveAvailable() const { return m_Pass.IsTwoStageResolveAvailable(); }
         bool IsSWRasterAvailable() const { return m_SWRasterAvailable && m_SWRasterizer.IsValid() && m_SWRasterizer.HasDepthExportPipelines(); }
+        bool SupportsSWBufferFallback() const { return m_SWRasterizer.SupportsBufferFallbackPath(); }
         bool UsesSWBufferFallback() const { return m_SWRasterizer.UsesBufferFallbackByDefault(); }
         bool IsNaniteVisualizeAvailable() const { return m_NaniteVisualizeAvailable && m_NaniteVisualizePass.IsValid(); }
 
