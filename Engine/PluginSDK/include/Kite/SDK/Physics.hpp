@@ -1,0 +1,62 @@
+#pragma once
+#include <Kite/SDK/CoreTypes.hpp>
+#include <cstdint>
+#include <type_traits>
+
+namespace Kite::SDK {
+enum class PhysicsStatus : std::uint32_t {
+    Ok = 0,
+    InvalidArgument = 1,
+    UnsupportedVersion = 2,
+    WrongThread = 3,
+    InactiveScope = 4,
+    SceneMismatchOrReloaded = 5,
+    StaleEntity = 6,
+    NoBody = 7
+};
+
+struct PhysicsRayHitPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    EntityRef HitEntity;
+    float Position[3];
+    float Normal[3];
+    float Distance;
+    std::uint32_t SubShapeIndex;
+    std::uint32_t SurfaceTagId;
+    std::uint8_t IsTrigger;
+    std::uint8_t Reserved[3];
+};
+
+struct PhysicsService {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* SdkFingerprint;
+    void* User;
+    PhysicsStatus (*AddForce)(void* user, std::uint64_t owner, EntityRef entity, const float* force3);
+    PhysicsStatus (*AddForceAtPosition)(void* user, std::uint64_t owner, EntityRef entity, const float* force3, const float* worldPosition3);
+    PhysicsStatus (*AddTorque)(void* user, std::uint64_t owner, EntityRef entity, const float* torque3);
+    PhysicsStatus (*AddImpulse)(void* user, std::uint64_t owner, EntityRef entity, const float* impulse3);
+    PhysicsStatus (*AddImpulseAtPosition)(void* user, std::uint64_t owner, EntityRef entity, const float* impulse3, const float* worldPosition3);
+    PhysicsStatus (*AddAngularImpulse)(void* user, std::uint64_t owner, EntityRef entity, const float* angularImpulse3);
+    PhysicsStatus (*MoveKinematic)(void* user, std::uint64_t owner, EntityRef entity, const float* targetPosition3, const float* targetRotationWxyz4, float deltaTime);
+    PhysicsStatus (*GetLinearVelocity)(void* user, std::uint64_t owner, EntityRef entity, float* outVelocity3);
+    PhysicsStatus (*SetLinearVelocity)(void* user, std::uint64_t owner, EntityRef entity, const float* velocity3);
+    PhysicsStatus (*GetAngularVelocity)(void* user, std::uint64_t owner, EntityRef entity, float* outVelocity3);
+    PhysicsStatus (*SetAngularVelocity)(void* user, std::uint64_t owner, EntityRef entity, const float* velocity3);
+    PhysicsStatus (*CastRay)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                             const float* origin3, const float* direction3, float maxDistance,
+                             std::uint32_t layerMask, bool ignoreTriggers,
+                             EntityRef ignoreEntity, PhysicsRayHitPOD* outHit, bool* outHasHit);
+    PhysicsStatus (*SphereCast)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                const float* origin3, float radius, const float* direction3, float maxDistance,
+                                std::uint32_t layerMask, bool ignoreTriggers,
+                                EntityRef ignoreEntity, PhysicsRayHitPOD* outHit, bool* outHasHit);
+    PhysicsStatus (*OverlapSphere)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                   const float* center3, float radius,
+                                   std::uint32_t layerMask, bool ignoreTriggers,
+                                   EntityRef* outEntities, std::uint32_t maxEntities, std::uint32_t* outCount);
+};
+static_assert(std::is_standard_layout_v<PhysicsRayHitPOD> && std::is_trivially_copyable_v<PhysicsRayHitPOD>);
+static_assert(std::is_standard_layout_v<PhysicsService> && std::is_trivially_copyable_v<PhysicsService>);
+} // namespace Kite::SDK
