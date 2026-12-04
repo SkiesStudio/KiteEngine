@@ -1,5 +1,7 @@
 #pragma once
 #include <Kite/Entity.hpp>
+#include <Kite/Export.hpp>
+#include <Kite/Navigation/NavTypes.hpp>
 #include <Kite/PhysicsHandles.hpp>
 #include <Kite/SceneEventBus.hpp>
 #include <Kite/ScenePhase.hpp>
@@ -316,6 +318,28 @@ namespace Kite {
         float GetTimeScale() const;
         void SetTimeScale(float timeScale);
         void RequestSceneLoad(const std::filesystem::path& scenePath);
+
+        // Non-virtual ABI v5 navigation helpers (preserves vtable layout and KITE_SCRIPT_ABI_VERSION)
+        KITE_API Navigation::NavPathResult FindNavPath(
+            const glm::vec3& start,
+            const glm::vec3& end,
+            uint32_t agentTypeId = 0,
+            const Navigation::NavQueryFilter& filter = {},
+            const glm::vec3& halfExtents = { 2.0f, 4.0f, 2.0f }) const;
+        KITE_API Navigation::NavRaycastHit RaycastNavMesh(
+            const glm::vec3& start,
+            const glm::vec3& end,
+            uint32_t agentTypeId = 0,
+            const Navigation::NavQueryFilter& filter = {},
+            const glm::vec3& halfExtents = { 2.0f, 4.0f, 2.0f }) const;
+        KITE_API Navigation::NavPointSample SampleNavMeshPoint(
+            const glm::vec3& point,
+            uint32_t agentTypeId = 0,
+            const Navigation::NavQueryFilter& filter = {},
+            const glm::vec3& halfExtents = { 2.0f, 4.0f, 2.0f }) const;
+        KITE_API bool SetNavDestination(const glm::vec3& target);
+        KITE_API bool StopNavAgent();
+        KITE_API Navigation::NavCrowdAgentState GetNavAgentState() const;
 
         virtual void OnCreate() {}
         virtual void OnEnable() {}
