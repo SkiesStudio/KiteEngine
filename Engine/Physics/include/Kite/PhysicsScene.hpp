@@ -52,6 +52,37 @@ namespace Kite {
         bool DeterministicSimulation = true;
     };
 
+    struct StaticHeightFieldBodyDesc {
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 Scale{ 1.0f, 1.0f, 1.0f };
+        u32 SampleCount = 0;
+        f32 MinHeight = -1000.0f;
+        f32 MaxHeight = 1000.0f;
+        f32 ActiveEdgeCosThreshold = 0.9659258f; // cos(15 deg) for smooth cross-chunk wheel traversal
+        std::span<const f32> Heights{};
+        std::span<const u8> HoleMask{};
+        std::span<const u8> MaterialIndices{};
+        std::span<const u32> SurfaceTagIds{};
+        f32 Friction = 0.6f;
+        f32 Restitution = 0.0f;
+        u8 LayerIndex = 0;
+        u64 UserData = 0;
+    };
+
+    struct StaticMeshBodyDesc {
+        glm::vec3 Position{ 0.0f };
+        glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        std::span<const glm::vec3> Vertices{};
+        std::span<const u32> Indices{};
+        std::span<const u32> PerTriangleSurfaceTagIds{};
+        f32 ActiveEdgeCosThreshold = 0.9659258f;
+        f32 Friction = 0.6f;
+        f32 Restitution = 0.0f;
+        u8 LayerIndex = 0;
+        bool IsTrigger = false;
+        u64 UserData = 0;
+    };
+
     struct PhysicsStepTelemetry {
         static constexpr u32 ErrorNone = 0;
         static constexpr u32 ErrorManifoldCacheFull = 1u << 0;
@@ -566,6 +597,14 @@ namespace Kite {
                                              const glm::quat& rotation);
 
         KITE_API void DestroyBody(PhysicsBodyHandle handle);
+        KITE_API PhysicsBodyHandle CreateStaticHeightFieldBody(const StaticHeightFieldBodyDesc& desc);
+        KITE_API bool UpdateStaticHeightFieldRegion(PhysicsBodyHandle handle,
+                                                    const StaticHeightFieldBodyDesc& desc,
+                                                    u32 startX,
+                                                    u32 startZ,
+                                                    u32 sizeX,
+                                                    u32 sizeZ);
+        KITE_API PhysicsBodyHandle CreateStaticMeshBody(const StaticMeshBodyDesc& desc);
         KITE_API glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
         KITE_API glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;

@@ -1,12 +1,32 @@
 if(COMMAND kite_add_plugin_module)
-    kite_add_plugin_module(TerrainRuntime runtime Runtime/src/TerrainPluginRuntime.cpp)
+    kite_add_plugin_module(TerrainRuntime runtime
+        Runtime/src/TerrainPluginRuntime.cpp
+        Runtime/src/TerrainContainer.cpp
+        Runtime/src/TerrainErosion.cpp
+        Runtime/src/TerrainHeightmapIO.cpp
+        Runtime/src/TerrainLayerStack.cpp
+        Runtime/src/TerrainMeshBuilder.cpp
+        Runtime/src/TerrainQuery.cpp
+        Runtime/src/TerrainPhysics.cpp
+        Runtime/src/TerrainSplineCarver.cpp
+        Runtime/src/TerrainStreamPager.cpp
+        Runtime/src/TerrainHLOD.cpp
+    )
     if(TARGET TerrainRuntime)
         target_include_directories(TerrainRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")
-        target_link_libraries(TerrainRuntime PRIVATE SplineRuntime)
     endif()
-    kite_add_plugin_module(TerrainEditor editor Editor/src/TerrainPluginEditor.cpp)
+    kite_add_plugin_module(TerrainEditor editor
+        Editor/src/TerrainPluginEditor.cpp
+        Editor/src/TerrainBrushes.cpp
+        Editor/src/TerrainAutoSplat.cpp
+        Editor/src/TerrainLayerPanel.cpp
+    )
     if(TARGET TerrainEditor)
-        target_link_libraries(TerrainEditor PRIVATE TerrainRuntime SplineEditor)
+        target_include_directories(TerrainEditor PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/include"
+        )
+        target_link_libraries(TerrainEditor PRIVATE TerrainRuntime)
     endif()
     return()
 endif()

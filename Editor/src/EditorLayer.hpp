@@ -445,6 +445,7 @@ private:
     Kite::DocumentGuard m_DocumentGuard;
     Kite::SceneTransactionHistory m_SceneHistory;
     bool m_GizmoTransactionActive = false;
+    bool m_ActivePluginToolCapturedViewport = false;
     bool m_PilotTransactionActive = false;
     bool m_ZKeyWasPressed = false;
     bool m_YKeyWasPressed = false;

@@ -588,3 +588,433 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM28AcceptanceAndScorecardTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 900)
+
+add_executable(KiteWorldAuthoringSDKTests
+    src/Test_WorldAuthoringSDK.cpp
+)
+target_link_libraries(KiteWorldAuthoringSDKTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWorldAuthoringSDKTests)
+    add_custom_command(TARGET KiteWorldAuthoringSDKTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldAuthoringSDKTests>"
+        VERBATIM
+    )
+endif()
+if(MSVC)
+    target_compile_options(KiteWorldAuthoringSDKTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WorldAuthoringSDKTests
+    COMMAND KiteWorldAuthoringSDKTests
+)
+set_tests_properties(WorldAuthoringSDKTests PROPERTIES LABELS "world;sdk;cpu" TIMEOUT 180)
+
+add_executable(KiteWorldAuthoringGPUParityTests
+    src/Test_WorldAuthoringGPUParity.cpp
+)
+target_link_libraries(KiteWorldAuthoringGPUParityTests PRIVATE
+    Kite::Engine
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteWorldAuthoringGPUParityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteWorldAuthoringGPUParityTests)
+    add_custom_command(TARGET KiteWorldAuthoringGPUParityTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldAuthoringGPUParityTests>"
+        VERBATIM
+    )
+endif()
+if(MSVC)
+    target_compile_options(KiteWorldAuthoringGPUParityTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME WorldAuthoringGPUParityTests
+    COMMAND KiteWorldAuthoringGPUParityTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(WorldAuthoringGPUParityTests PROPERTIES LABELS "world;gpu" TIMEOUT 240)
+
+if(KITE_BUILD_EDITOR)
+    add_library(KiteTestSplineRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplinePluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineFollower.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineJunction.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineWaterRibbon.cpp
+    )
+    target_include_directories(KiteTestSplineRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteTestSplineRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestSplineRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.spline"
+        KITE_PLUGIN_MODULE_NAME="SplineRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestSplineRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestSplineEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Editor/src/SplinePluginEditor.cpp
+    )
+    target_include_directories(KiteTestSplineEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteTestSplineEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestSplineRuntimeDll
+    )
+    target_compile_definitions(KiteTestSplineEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.spline"
+        KITE_PLUGIN_MODULE_NAME="SplineEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestSplineEditorDll PRIVATE /FS)
+    endif()
+
+    add_executable(KiteSplinePluginTests
+        src/Test_SplinePlugin.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+    )
+    add_dependencies(KiteSplinePluginTests
+        KiteTestSplineRuntimeDll
+        KiteTestSplineEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteSplinePluginTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteSplinePluginTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteSplinePluginTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_SPLINE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestSplineEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteSplinePluginTests)
+    endif()
+    add_custom_command(TARGET KiteSplinePluginTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteSplinePluginTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteSplinePluginTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteSplinePluginTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME SplinePluginTests
+        COMMAND KiteSplinePluginTests
+    )
+    set_tests_properties(SplinePluginTests PROPERTIES LABELS "plugins;spline;cpu" TIMEOUT 90)
+
+    add_library(KiteTestTerrainRuntimeDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainErosion.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainMeshBuilder.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainQuery.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPhysics.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainSplineCarver.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+    )
+    target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTestTerrainRuntimeDll PRIVATE
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteTestTerrainRuntimeDll PRIVATE
+        KITE_PLUGIN_ID="kite.terrain"
+        KITE_PLUGIN_MODULE_NAME="TerrainRuntime"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestTerrainRuntimeDll PRIVATE /FS)
+    endif()
+
+    add_library(KiteTestTerrainEditorDll SHARED
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainPluginEditor.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainBrushes.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainAutoSplat.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/src/TerrainLayerPanel.cpp
+    )
+    target_include_directories(KiteTestTerrainEditorDll PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Editor/include"
+    )
+    target_link_libraries(KiteTestTerrainEditorDll PRIVATE
+        Kite::EditorHost
+        KiteTestTerrainRuntimeDll
+    )
+    target_compile_definitions(KiteTestTerrainEditorDll PRIVATE
+        KITE_PLUGIN_ID="kite.terrain"
+        KITE_PLUGIN_MODULE_NAME="TerrainEditor"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+    )
+    if(MSVC)
+        target_compile_options(KiteTestTerrainEditorDll PRIVATE /FS)
+    endif()
+
+    add_executable(KiteTerrainPluginTests
+        src/Test_TerrainPlugin.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHeightmapIO.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteTerrainPluginTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteTerrainPluginTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTerrainPluginTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteTerrainPluginTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainPluginTests)
+    endif()
+    add_custom_command(TARGET KiteTerrainPluginTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainPluginTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainPluginTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteTerrainPluginTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainPluginTests
+        COMMAND KiteTerrainPluginTests
+    )
+    set_tests_properties(TerrainPluginTests PROPERTIES LABELS "plugins;terrain;cpu" TIMEOUT 120)
+
+    add_executable(KiteTerrainGPUParityTests
+        src/Test_TerrainGPUParity.cpp
+    )
+    target_link_libraries(KiteTerrainGPUParityTests PRIVATE
+        Kite::Engine
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainGPUParityTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteTerrainGPUParityTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainGPUParityTests
+        COMMAND KiteTerrainGPUParityTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(TerrainGPUParityTests PROPERTIES LABELS "plugins;terrain;gpu" TIMEOUT 180)
+
+    add_executable(KiteTerrainLayerAndErosionTests
+        src/Test_TerrainLayersAndErosion.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteTerrainLayerAndErosionTests
+        KiteTestTerrainRuntimeDll
+        KiteTestTerrainEditorDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteTerrainLayerAndErosionTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteTerrainLayerAndErosionTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteTerrainLayerAndErosionTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_TERRAIN_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestTerrainEditorDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteTerrainLayerAndErosionTests)
+    endif()
+    add_custom_command(TARGET KiteTerrainLayerAndErosionTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainLayerAndErosionTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteTerrainLayerAndErosionTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteTerrainLayerAndErosionTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME TerrainLayerAndErosionTests
+        COMMAND KiteTerrainLayerAndErosionTests
+    )
+    set_tests_properties(TerrainLayerAndErosionTests PROPERTIES LABELS "plugins;terrain;cpu;m34" TIMEOUT 120)
+
+    add_executable(KiteSplineNetworkAndWaterTests
+        src/Test_SplineNetworkAndWater.cpp
+    )
+    add_dependencies(KiteSplineNetworkAndWaterTests
+        KiteTestTerrainRuntimeDll
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_link_libraries(KiteSplineNetworkAndWaterTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteSplineNetworkAndWaterTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteSplineNetworkAndWaterTests)
+    endif()
+    add_custom_command(TARGET KiteSplineNetworkAndWaterTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteSplineNetworkAndWaterTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteSplineNetworkAndWaterTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteSplineNetworkAndWaterTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME SplineNetworkAndWaterTests
+        COMMAND KiteSplineNetworkAndWaterTests
+    )
+    set_tests_properties(SplineNetworkAndWaterTests PROPERTIES LABELS "plugins;spline;cpu;m34" TIMEOUT 120)
+
+    add_test(
+        NAME SplineNetworkAndWaterTests_GPU
+        COMMAND KiteSplineNetworkAndWaterTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(SplineNetworkAndWaterTests_GPU PROPERTIES LABELS "plugins;spline;gpu;m34" TIMEOUT 180)
+
+    add_executable(KiteWorldStreamingTests
+        src/Test_WorldStreaming.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+    )
+    add_dependencies(KiteWorldStreamingTests
+        KiteTestTerrainRuntimeDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteWorldStreamingTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+    )
+    target_link_libraries(KiteWorldStreamingTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteWorldStreamingTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteWorldStreamingTests)
+    endif()
+    add_custom_command(TARGET KiteWorldStreamingTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteWorldStreamingTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteWorldStreamingTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteWorldStreamingTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME WorldStreamingTests
+        COMMAND KiteWorldStreamingTests
+    )
+    set_tests_properties(WorldStreamingTests PROPERTIES LABELS "plugins;terrain;cpu;m34" TIMEOUT 180)
+
+    add_test(
+        NAME WorldStreamingTests_GPU
+        COMMAND KiteWorldStreamingTests --gpu
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(WorldStreamingTests_GPU PROPERTIES LABELS "plugins;terrain;gpu;m34" TIMEOUT 180)
+endif()

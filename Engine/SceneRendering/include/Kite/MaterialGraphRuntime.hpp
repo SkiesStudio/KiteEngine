@@ -1,8 +1,10 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/MaterialGraphResources.hpp>
 #include <Kite/ShaderSurface.hpp>
+#include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIDescriptorPool.hpp>
 #include <deque>
 #include <map>
@@ -26,8 +28,9 @@ namespace Kite {
     };
 
     struct MaterialGraphNativeTexture {
-        std::string Symbol, Key;
+        std::string Symbol, Key, SlotName;
         ShaderAddress Address;
+        bool IsTextureArray = false;
         std::shared_ptr<const RHI::RHITexture> Texture;
     };
     struct MaterialGraphNativeSampler {
@@ -59,29 +62,30 @@ namespace Kite {
     // RHI leases protect submitted native resources; stale device epochs cannot draw.
     class MaterialGraphRuntime {
     public:
-        MaterialGraphRuntime(uint64_t assetIdentity, MaterialGraphTarget target, size_t shaderCapacity = 16);
-        bool Reload(std::string_view source, const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+        KITE_API MaterialGraphRuntime(uint64_t assetIdentity, MaterialGraphTarget target, size_t shaderCapacity = 16);
+        KITE_API bool Reload(std::string_view source, const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                     const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
-        bool Reload(const MaterialGraphDocument& document, const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+        KITE_API bool Reload(const MaterialGraphDocument& document, const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                     const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
         const std::shared_ptr<const MaterialGraphReadyGeneration>& Ready() const { return m_Ready; }
         const MaterialGraphDiagnostic& Diagnostic() const { return m_Diagnostic; }
         const MaterialGraphRuntimeStats& Stats() const { return m_Stats; }
         size_t ShaderCacheSize() const { return m_Shaders.size(); }
-        void Clear();
+        KITE_API void Clear();
         // Returns an RHI-cache pipeline for immediate recording; never retain the raw
         // pointer across cache eviction/device reset. Commands retain native leases.
-        static nri::Pipeline* GetPipeline(const MaterialGraphReadyGeneration& generation);
+        KITE_API static nri::Pipeline* GetPipeline(const MaterialGraphReadyGeneration& generation);
         // Canonical CPU inputs/bindings and explicit GPU-evaluation identity.
         // Surface numeric fields are not a CPU evaluation of graph expressions.
-        static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
+        KITE_API static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
             const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {});
-        static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
+        KITE_API static ShaderSurfaceResult ResolveSurface(const MaterialGraphReadyGeneration& generation,
             const ResolvedSurface& baseSurface,
-            const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {});
+            const MaterialGraphInstance& instance = {}, const EngineMaterialValues& view = {},
+            std::span<const RenderProceduralTextureOverride> textureOverrides = {});
         // Populate the texture/sampler ranges of fresh caller-owned descriptor sets.
         // Caller packs/binds cbuffers and retains the generation while recording.
-        static bool WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,
+        KITE_API static bool WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,
                                              RHI::RHIDescriptorPool& pool, std::span<nri::DescriptorSet*> sets);
     private:
         friend class MaterialGraphCompileQueue;

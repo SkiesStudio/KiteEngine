@@ -23,7 +23,13 @@ namespace Kite {
             {"NavMeshObstacles", false},
             {"NavOffMeshLinks", false},
             {"NavAgentPaths", false},
-            {"WindFieldGrid", false}
+            {"WindFieldGrid", false},
+            {"TerrainChunkBounds", false},
+            {"TerrainLODColors", false},
+            {"TerrainSlopeHeatmap", false},
+            {"SplineFrames", false},
+            {"WaterFlow", false},
+            {"StreamingRings", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {

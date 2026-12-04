@@ -118,6 +118,9 @@ namespace Kite::RHI {
         bool operator==(const RHIShaderConstantBuffer&) const = default;
     };
 
+    inline constexpr uint32_t kRHITextureDimension2D = 2u;
+    inline constexpr uint32_t kRHITextureDimension2DArray = 20u;
+
     struct RHIShaderResourceBinding {
         std::string Name;
         RHIResourceType Type = RHIResourceType::Unknown;
@@ -125,7 +128,7 @@ namespace Kite::RHI {
         uint32_t BindCount = 1;
         uint32_t Space = 0;
         RHIShaderStage Stage = RHIShaderStage::Vertex;
-        // Zero means unspecified (legacy/synthetic metadata); 2 means Texture2D.
+        // Zero means unspecified (legacy/synthetic metadata); 2 means Texture2D; 20 means Texture2DArray.
         uint32_t TextureDimension = 0;
         nri::StageBits AdditionalStages{}; // Concrete merged stages; zero means single Stage above.
 

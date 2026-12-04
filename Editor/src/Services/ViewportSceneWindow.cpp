@@ -56,8 +56,67 @@ void EditorLayer::RenderSceneViewportWindow() {
     m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
     Kite::Input::SetViewportHovered(m_ViewportHovered);
 
+    // Deterministic Viewport Input Capture Priority:
+    // 1. Active Tool Capture > 2. Camera Orbit/Pan > 3. ImGuizmo > 4. RHIObjectPicker
+    m_ActivePluginToolCapturedViewport = false;
+    if (m_PluginSession && m_Scene) {
+        m_PluginSession->RuntimeServices().SetSceneTransactionHistory(m_Scene->GetInstanceId(), &m_SceneHistory);
+        if (m_CameraController && m_SceneState == SceneState::Edit && !WorkFrozen() && !Is2DViewMode() &&
+            viewportBounds.x > 0.0f && viewportBounds.y > 0.0f) {
+            const float localMouseX = mousePosNow.x - viewportMin.x;
+            const float localMouseY = mousePosNow.y - viewportMin.y;
+            const float ndcX = (2.0f * (localMouseX / viewportBounds.x)) - 1.0f;
+            const float ndcY = 1.0f - (2.0f * (localMouseY / viewportBounds.y));
+            const glm::mat4 invVP = glm::inverse(m_CameraController->GetCamera().GetViewProjectionMatrix());
+            glm::vec4 nearWorld = invVP * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+            glm::vec4 farWorld = invVP * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+            if (std::abs(nearWorld.w) > 1e-6f) nearWorld /= nearWorld.w;
+            if (std::abs(farWorld.w) > 1e-6f) farWorld /= farWorld.w;
+            const glm::vec3 rayOrigin = glm::vec3(nearWorld);
+            const glm::vec3 rayDelta = glm::vec3(farWorld - nearWorld);
+            const float rayDeltaLen = glm::length(rayDelta);
+            const glm::vec3 rayDir = (std::isfinite(rayDeltaLen) && rayDeltaLen > 1e-6f)
+                ? (rayDelta / rayDeltaLen)
+                : glm::vec3(0.0f, 0.0f, -1.0f);
+
+            Kite::SDK::ViewportMouseStatePOD mouseState{};
+            mouseState.StructSize = sizeof(Kite::SDK::ViewportMouseStatePOD);
+            mouseState.ViewportX = localMouseX;
+            mouseState.ViewportY = localMouseY;
+            mouseState.ViewportWidth = viewportBounds.x;
+            mouseState.ViewportHeight = viewportBounds.y;
+            mouseState.RayOrigin[0] = rayOrigin.x;
+            mouseState.RayOrigin[1] = rayOrigin.y;
+            mouseState.RayOrigin[2] = rayOrigin.z;
+            mouseState.RayDirection[0] = rayDir.x;
+            mouseState.RayDirection[1] = rayDir.y;
+            mouseState.RayDirection[2] = rayDir.z;
+            mouseState.MouseWheelDelta = ImGui::GetIO().MouseWheel;
+            mouseState.LeftDown = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonLeft) ? 1u : 0u;
+            mouseState.LeftPressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) ? 1u : 0u;
+            mouseState.LeftReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Left) ? 1u : 0u;
+            mouseState.RightDown = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight) ? 1u : 0u;
+            mouseState.MiddleDown = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonMiddle) ? 1u : 0u;
+            mouseState.ShiftHeld = (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift)) ? 1u : 0u;
+            mouseState.CtrlHeld = (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftControl) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightControl)) ? 1u : 0u;
+            mouseState.AltHeld = (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftAlt) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightAlt)) ? 1u : 0u;
+            mouseState.Hovered = m_ViewportHovered ? 1u : 0u;
+
+            const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+            const std::uint64_t selectedUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+            const std::uint64_t sceneId = m_Scene->GetInstanceId();
+
+            const bool toolWantsCapture = m_PluginSession->RuntimeServices().QueryViewportToolCapture(sceneId, selectedUUID, mouseState);
+            const bool cameraNavActive = (mouseState.AltHeld != 0u) || (mouseState.RightDown != 0u) || (mouseState.MiddleDown != 0u);
+            const bool allowToolInput = toolWantsCapture || (m_ViewportHovered && !m_PlayUIConsumedMouse && !cameraNavActive);
+            bool toolConsumedInput = false;
+            m_PluginSession->RuntimeServices().DispatchViewportToolFrame(sceneId, selectedUUID, mouseState, allowToolInput, &toolConsumedInput);
+            m_ActivePluginToolCapturedViewport = toolWantsCapture || toolConsumedInput;
+        }
+    }
+
     // Viewport Mouse-Wheel (2D Ortho Zoom, 3D RMB+Wheel Fly Speed, or 3D Dolly)
-    if (m_ViewportHovered && m_CameraController) {
+    if (m_ViewportHovered && m_CameraController && !m_ActivePluginToolCapturedViewport) {
         const float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
             if (m_CameraController->Is2DMode()) {
@@ -498,8 +557,8 @@ void EditorLayer::RenderSceneViewportWindow() {
     const glm::mat4& cameraView = m_CameraController->GetCamera().GetViewMatrix();
     const glm::mat4& cameraProj = m_CameraController->GetCamera().GetProjectionMatrixZO();
 
-    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode & while piloting selected)
-    if (m_SceneState != SceneState::Play && !Is2DViewMode()) {
+    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode, while piloting selected, or when an active plugin tool captures viewport input)
+    if (m_SceneState != SceneState::Play && !Is2DViewMode() && !m_ActivePluginToolCapturedViewport) {
         auto selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
         if (IsPilotingEntity(selectedEntity)) {
             selectedEntity = {};
@@ -729,9 +788,9 @@ void EditorLayer::RenderSceneViewportWindow() {
         }
     }
 
-    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit)
+    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit or active plugin tool capture)
     const bool altOrbitHeld = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftAlt) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightAlt);
-    if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && !m_ActivePluginToolCapturedViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         bool over2DGizmo = m_Viewport2DGizmo.IsOver() || m_Viewport2DGizmo.IsUsing();
         KITE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
             ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight));

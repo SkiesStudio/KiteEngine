@@ -356,14 +356,18 @@ namespace Kite::Passes {
                     viewCtx.Diagnostics().AddFallback("capture_feedback_suppressed: dynamic cubemap material input");
                 }
                 if (!texture) {
-                    texture = request.Role == TextureRole::TangentNormal
-                        ? RHIMaterial::GetDefaultFlatNormalTexture()
-                        : RHIMaterial::GetDefaultWhiteTexture();
+                    texture = request.IsTextureArray
+                        ? (request.Role == TextureRole::TangentNormal
+                            ? RHIMaterial::GetDefaultFlatNormalTexture2DArray()
+                            : RHIMaterial::GetDefaultWhiteTexture2DArray())
+                        : (request.Role == TextureRole::TangentNormal
+                            ? RHIMaterial::GetDefaultFlatNormalTexture()
+                            : RHIMaterial::GetDefaultWhiteTexture());
                 }
                 if (!texture || !texture->GetSRV()) return false;
                 outTextures.push_back(std::move(texture));
             }
-            return FinalizeSurfaceTextureBindings(surface, outTextures, surface.TextureFlags);
+            return FinalizeSurfaceTextureBindings(surface, outTextures, requests, surface.TextureFlags);
         }
 
         MaterialDedupeKey MakeMaterialDedupeKey(const DrawItem& item, bool refractionReady) {
@@ -565,7 +569,8 @@ namespace Kite::Passes {
                             item.Surface.RenderQueue = (item.Surface.Surface == Kite::SurfaceType::Transparent) ? 3000
                                 : (item.Surface.Surface == Kite::SurfaceType::Additive) ? 3100
                                 : (item.Surface.Surface == Kite::SurfaceType::Cutout) ? 2450 : 2000;
-                            auto resolved = MaterialGraphRuntime::ResolveSurface(generation, item.Surface, instance, makeEngineValues());
+                            auto resolved = MaterialGraphRuntime::ResolveSurface(
+                                generation, item.Surface, instance, makeEngineValues(), mat.ProceduralTextureOverrides);
                             if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
                                 if (surface->Surface.Fallback) {
                                     item.Surface.Fallback = true;

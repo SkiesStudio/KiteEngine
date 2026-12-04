@@ -1,0 +1,144 @@
+#pragma once
+#include <Kite/SDK/CoreTypes.hpp>
+#include <cstdint>
+#include <type_traits>
+
+namespace Kite::SDK {
+
+enum class ProceduralGeometryStatus : std::uint32_t {
+    Ok = 0,
+    InvalidArgument = 1,
+    UnsupportedVersion = 2,
+    WrongThread = 3,
+    InactiveScope = 4,
+    InvalidScene = 5,
+    NotFound = 6,
+    ResourceLimit = 7
+};
+
+struct ProceduralVertexPOD {
+    float Position[3];
+    float Normal[3];
+    float Tangent[4];
+    float TexCoord[2];
+    float Color[4];
+};
+static_assert(sizeof(ProceduralVertexPOD) == 64 &&
+              std::is_standard_layout_v<ProceduralVertexPOD> &&
+              std::is_trivially_copyable_v<ProceduralVertexPOD>,
+              "ProceduralVertexPOD must match 64-byte RHIVertex3D layout");
+
+struct ProceduralMeshLODDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const ProceduralVertexPOD* Vertices;
+    std::uint32_t VertexCount;
+    const std::uint32_t* Indices;
+    std::uint32_t IndexCount;
+    float MaxDistance;
+    std::uint32_t Reserved;
+};
+static_assert(std::is_standard_layout_v<ProceduralMeshLODDescPOD> &&
+              std::is_trivially_copyable_v<ProceduralMeshLODDescPOD>);
+
+struct ProceduralMeshProxyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    EntityRef AttachedEntity;
+    float Position[3];
+    float RotationWxyz[4];
+    float Scale[3];
+    float LocalBoundsMin[3];
+    float LocalBoundsMax[3];
+    std::uint8_t UseEntityTransform;
+    std::uint8_t Visible;
+    std::uint8_t CastsShadows;
+    std::uint8_t Reserved;
+    const char* MaterialPath;
+};
+static_assert(std::is_standard_layout_v<ProceduralMeshProxyDescPOD> &&
+              std::is_trivially_copyable_v<ProceduralMeshProxyDescPOD>);
+
+enum class ProceduralTextureFormat : std::uint32_t {
+    RGBA8_UNORM = 0,
+    R8_UNORM = 1,
+    R16_UNORM = 2,
+    RG16_FLOAT = 3,
+    R32_FLOAT = 4
+};
+
+struct ProceduralTextureDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint32_t Width;
+    std::uint32_t Height;
+    std::uint32_t ArrayLayers;
+    ProceduralTextureFormat Format;
+    std::uint8_t IsTextureArray;
+    std::uint8_t SRGB;
+    std::uint8_t Reserved[2];
+    const void* PixelData;
+    std::uint64_t ByteSize;
+};
+static_assert(std::is_standard_layout_v<ProceduralTextureDescPOD> &&
+              std::is_trivially_copyable_v<ProceduralTextureDescPOD>);
+
+struct ProceduralScalarOverridePOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* Name;
+    std::uint8_t ComponentCount;
+    std::uint8_t Reserved[3];
+    float Value[4];
+};
+static_assert(std::is_standard_layout_v<ProceduralScalarOverridePOD> &&
+              std::is_trivially_copyable_v<ProceduralScalarOverridePOD>);
+
+struct ProceduralTextureBindingPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* SlotName;
+    std::uint64_t TextureId;
+};
+static_assert(std::is_standard_layout_v<ProceduralTextureBindingPOD> &&
+              std::is_trivially_copyable_v<ProceduralTextureBindingPOD>);
+
+struct ProceduralGeometryService {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* SdkFingerprint;
+    void* User;
+    ProceduralGeometryStatus (*CreateMeshProxy)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const ProceduralMeshProxyDescPOD* desc, std::uint64_t* outProxyId);
+    ProceduralGeometryStatus (*UpdateMeshProxy)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, const ProceduralMeshLODDescPOD* lod0);
+    ProceduralGeometryStatus (*UpsertMeshProxyLOD)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, std::uint32_t lodIndex, const ProceduralMeshLODDescPOD* lod);
+    ProceduralGeometryStatus (*SetProxyLODChain)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, const ProceduralMeshLODDescPOD* lods, std::uint32_t lodCount);
+    ProceduralGeometryStatus (*DestroyMeshProxy)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId);
+    ProceduralGeometryStatus (*UpsertProceduralTexture)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t textureId, const ProceduralTextureDescPOD* desc, std::uint64_t* outTextureId);
+    ProceduralGeometryStatus (*CreateTextureArrayFromAssets)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t textureId, const char* const* assetPaths, std::uint32_t layerCount,
+        bool srgb, std::uint64_t* outTextureId);
+    ProceduralGeometryStatus (*UpdateTextureRegion)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t textureId, std::uint32_t layer, std::uint32_t x, std::uint32_t y,
+        std::uint32_t width, std::uint32_t height, const void* pixelData, std::uint64_t byteSize);
+    ProceduralGeometryStatus (*DestroyProceduralTexture)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t textureId);
+    ProceduralGeometryStatus (*SetProxyMaterialAndOverrides)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, const char* materialPath,
+        const ProceduralScalarOverridePOD* scalars, std::uint32_t scalarCount,
+        const ProceduralTextureBindingPOD* textures, std::uint32_t textureCount);
+    ProceduralGeometryStatus (*SetProxyTransformAndBounds)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, const float* pos3, const float* rotWxyz4, const float* scale3,
+        const float* boundsMin3, const float* boundsMax3, bool useEntityTransform);
+    ProceduralGeometryStatus (*SetProxyVisibility)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t proxyId, bool visible, bool castsShadows);
+};
+static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
+              std::is_trivially_copyable_v<ProceduralGeometryService>);
+
+} // namespace Kite::SDK

@@ -56,6 +56,7 @@ namespace Kite {
         void CommitTick(const std::function<void(entt::entity, const SimulationDecision&)>& onChanged = {});
         SimulationDecision GetCommittedDecision(entt::entity entity) const;
         const SimulationSignificanceStats& GetStats() const { return m_Stats; }
+        const std::vector<glm::vec3>& GetObserverPositions() const noexcept { return m_ObserverPositions; }
 
     private:
         void OnPolicyChanged(entt::registry&, entt::entity entity);

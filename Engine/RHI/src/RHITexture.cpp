@@ -159,7 +159,7 @@ namespace Kite::RHI {
         texDesc.height = static_cast<nri::Dim_t>(desc.Height);
         texDesc.depth = static_cast<nri::Dim_t>(desc.Depth);
         texDesc.mipNum = static_cast<nri::Dim_t>(desc.MipLevels);
-        texDesc.layerNum = static_cast<nri::Dim_t>(desc.ArrayLayers);
+        texDesc.layerNum = static_cast<nri::Dim_t>((std::max)(1u, desc.ArrayLayers));
         texDesc.sampleNum = static_cast<nri::Sample_t>(desc.SampleCount);
 
         // Separate wrapper/allocation/binding stages expose ownership even if a
@@ -193,7 +193,7 @@ namespace Kite::RHI {
         if (desc.Usage & RHITextureUsage::ShaderResource) {
             nri::TextureViewDesc srvView = {};
             srvView.texture = m_Texture;
-            srvView.type = desc.IsCubeMap ? nri::TextureView::TEXTURE_CUBE : ((desc.ArrayLayers > 1) ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
+            srvView.type = desc.IsCubeMap ? nri::TextureView::TEXTURE_CUBE : (desc.IsArray2D() ? nri::TextureView::TEXTURE_ARRAY : nri::TextureView::TEXTURE);
             srvView.format = ToNRIFormat(desc.Format);
             srvView.mipOffset = 0;
             srvView.mipNum = static_cast<nri::Dim_t>(desc.MipLevels);
@@ -268,12 +268,12 @@ namespace Kite::RHI {
         if (desc.Usage & RHITextureUsage::Storage) {
             nri::TextureViewDesc uavView = {};
             uavView.texture = m_Texture;
-            uavView.type = (desc.ArrayLayers > 1) ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
+            uavView.type = desc.IsArray2D() ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
             uavView.format = ToNRIFormat(desc.Format);
             uavView.mipOffset = 0;
             uavView.mipNum = 1;
             uavView.layerOffset = 0;
-            uavView.layerNum = static_cast<nri::Dim_t>(desc.ArrayLayers);
+            uavView.layerNum = static_cast<nri::Dim_t>((std::max)(1u, desc.ArrayLayers));
             // NRI's REMAINING sentinel resolves to the base depth, not the mip depth.
             if (isVolume) uavView.sliceNum = static_cast<nri::Dim_t>(desc.Depth);
 

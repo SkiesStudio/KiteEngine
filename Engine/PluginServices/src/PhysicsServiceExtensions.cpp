@@ -1,0 +1,199 @@
+#include "PluginServicesInternal.hpp"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace Kite::PluginServicesDetail {
+
+namespace {
+
+SDK::PhysicsStatus ValidateStaticPhysicsScene(void* user,
+                                              std::uint64_t owner,
+                                              std::uint64_t sceneId,
+                                              PluginServiceSession::State*& outState,
+                                              PhysicsScene*& outPhysics) {
+    outState = nullptr;
+    outPhysics = nullptr;
+    auto* state = static_cast<PluginServiceSession::State*>(user);
+    if (!state) return SDK::PhysicsStatus::InactiveScope;
+    if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0)
+        return SDK::PhysicsStatus::WrongThread;
+    if (!state->Access(owner)) return SDK::PhysicsStatus::InactiveScope;
+    SceneData* sd = SceneData::FindInstance(sceneId);
+    if (!sd) return SDK::PhysicsStatus::SceneMismatchOrReloaded;
+    Scene* rt = sd->GetRuntimeScene();
+    if (!rt) return SDK::PhysicsStatus::NoBody;
+    PhysicsScene* physics = rt->GetPhysicsScene();
+    if (!physics) return SDK::PhysicsStatus::NoBody;
+    outState = state;
+    outPhysics = physics;
+    return SDK::PhysicsStatus::Ok;
+}
+
+bool PopulateHeightFieldDesc(const SDK::StaticHeightFieldBodyDescPOD& src, StaticHeightFieldBodyDesc& dst) {
+    if (src.StructSize != sizeof(SDK::StaticHeightFieldBodyDescPOD) || src.Version != SDK::Version) {
+        return false;
+    }
+    if (!IsFiniteFloat3(src.Position) || !IsFiniteFloat3(src.Scale) ||
+        src.Scale[0] <= 1e-4f || src.Scale[1] <= 1e-4f || src.Scale[2] <= 1e-4f ||
+        src.SampleCount < 2u || !src.Heights ||
+        src.HeightSampleCount < static_cast<std::uint64_t>(src.SampleCount) * src.SampleCount ||
+        !std::isfinite(src.MinHeight) || !std::isfinite(src.MaxHeight)) {
+        return false;
+    }
+    dst.Position = { src.Position[0], src.Position[1], src.Position[2] };
+    dst.Scale = { src.Scale[0], src.Scale[1], src.Scale[2] };
+    dst.SampleCount = src.SampleCount;
+    dst.MinHeight = src.MinHeight;
+    dst.MaxHeight = src.MaxHeight;
+    dst.ActiveEdgeCosThreshold = std::isfinite(src.ActiveEdgeCosThreshold) ? src.ActiveEdgeCosThreshold : 0.9659258f;
+    dst.Heights = std::span<const f32>(src.Heights, src.HeightSampleCount);
+    if (src.HoleMask && src.HoleQuadCount > 0u) {
+        dst.HoleMask = std::span<const u8>(src.HoleMask, src.HoleQuadCount);
+    }
+    if (src.MaterialIndices && src.MaterialQuadCount > 0u) {
+        dst.MaterialIndices = std::span<const u8>(src.MaterialIndices, src.MaterialQuadCount);
+    }
+    if (src.SurfaceTagIds && src.SurfaceTagCount > 0u) {
+        dst.SurfaceTagIds = std::span<const u32>(src.SurfaceTagIds, src.SurfaceTagCount);
+    }
+    dst.Friction = std::isfinite(src.Friction) ? src.Friction : 0.6f;
+    dst.Restitution = std::isfinite(src.Restitution) ? src.Restitution : 0.0f;
+    dst.LayerIndex = src.LayerIndex;
+    dst.UserData = src.UserData;
+    return true;
+}
+
+} // namespace
+
+void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner) {
+    const auto ownerIt = state.PluginPhysicsBodies.find(owner);
+    if (ownerIt == state.PluginPhysicsBodies.end()) return;
+    for (const auto& [bodyId, entry] : ownerIt->second) {
+        (void)bodyId;
+        if (entry.Handle.IsInvalid()) continue;
+        if (SceneData* sd = SceneData::FindInstance(entry.SceneId)) {
+            if (Scene* rt = sd->GetRuntimeScene()) {
+                if (PhysicsScene* phys = rt->GetPhysicsScene()) {
+                    phys->DestroyBody(entry.Handle);
+                }
+            }
+        }
+    }
+    state.PluginPhysicsBodies.erase(ownerIt);
+}
+
+void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
+    state.PhysicsApi.CreateStaticHeightFieldBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                       const SDK::StaticHeightFieldBodyDescPOD* desc,
+                                                       std::uint64_t* outBodyId) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc || !outBodyId) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->StructSize != sizeof(SDK::StaticHeightFieldBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+
+        StaticHeightFieldBodyDesc nativeDesc{};
+        if (!PopulateHeightFieldDesc(*desc, nativeDesc)) return SDK::PhysicsStatus::InvalidArgument;
+        if (!st->EnsureOwner(owner)) return SDK::PhysicsStatus::InactiveScope;
+
+        const PhysicsBodyHandle handle = physics->CreateStaticHeightFieldBody(nativeDesc);
+        if (handle.IsInvalid()) return SDK::PhysicsStatus::InvalidArgument;
+
+        const std::uint64_t id = st->NextPluginPhysicsBodyId++;
+        st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, handle });
+        *outBodyId = id;
+        return SDK::PhysicsStatus::Ok;
+    };
+
+    state.PhysicsApi.UpdateStaticHeightFieldRegion = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                         std::uint64_t bodyId, const SDK::StaticHeightFieldBodyDescPOD* desc,
+                                                         std::uint32_t startX, std::uint32_t startZ,
+                                                         std::uint32_t sizeX, std::uint32_t sizeZ) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->StructSize != sizeof(SDK::StaticHeightFieldBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+
+        StaticHeightFieldBodyDesc nativeDesc{};
+        if (!PopulateHeightFieldDesc(*desc, nativeDesc)) return SDK::PhysicsStatus::InvalidArgument;
+
+        const auto oIt = st->PluginPhysicsBodies.find(owner);
+        if (oIt == st->PluginPhysicsBodies.end()) return SDK::PhysicsStatus::NoBody;
+        const auto bIt = oIt->second.find(bodyId);
+        if (bIt == oIt->second.end() || bIt->second.SceneId != sceneId) return SDK::PhysicsStatus::NoBody;
+
+        return physics->UpdateStaticHeightFieldRegion(bIt->second.Handle, nativeDesc, startX, startZ, sizeX, sizeZ)
+            ? SDK::PhysicsStatus::Ok
+            : SDK::PhysicsStatus::NoBody;
+    };
+
+    state.PhysicsApi.CreateStaticMeshBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 const SDK::StaticMeshBodyDescPOD* desc,
+                                                 std::uint64_t* outBodyId) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc || !outBodyId) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->StructSize != sizeof(SDK::StaticMeshBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+        if (!IsFiniteFloat3(desc->Position) || !IsFiniteQuat4(desc->RotationWxyz) ||
+            !desc->VerticesXYZ || desc->VertexCount == 0u || !desc->Indices || desc->IndexCount < 3u) {
+            return SDK::PhysicsStatus::InvalidArgument;
+        }
+        if (!st->EnsureOwner(owner)) return SDK::PhysicsStatus::InactiveScope;
+
+        std::vector<glm::vec3> verts(desc->VertexCount);
+        for (std::uint32_t i = 0; i < desc->VertexCount; ++i) {
+            verts[i] = glm::vec3(desc->VerticesXYZ[i * 3u], desc->VerticesXYZ[i * 3u + 1u], desc->VerticesXYZ[i * 3u + 2u]);
+        }
+
+        StaticMeshBodyDesc nativeDesc{};
+        nativeDesc.Position = { desc->Position[0], desc->Position[1], desc->Position[2] };
+        nativeDesc.Rotation = glm::normalize(glm::quat(
+            desc->RotationWxyz[0], desc->RotationWxyz[1], desc->RotationWxyz[2], desc->RotationWxyz[3]));
+        nativeDesc.Vertices = verts;
+        nativeDesc.Indices = std::span<const u32>(desc->Indices, desc->IndexCount);
+        if (desc->PerTriangleSurfaceTagIds && desc->TriangleTagCount > 0u) {
+            nativeDesc.PerTriangleSurfaceTagIds = std::span<const u32>(desc->PerTriangleSurfaceTagIds, desc->TriangleTagCount);
+        }
+        nativeDesc.ActiveEdgeCosThreshold = std::isfinite(desc->ActiveEdgeCosThreshold) ? desc->ActiveEdgeCosThreshold : 0.9659258f;
+        nativeDesc.Friction = std::isfinite(desc->Friction) ? desc->Friction : 0.6f;
+        nativeDesc.Restitution = std::isfinite(desc->Restitution) ? desc->Restitution : 0.0f;
+        nativeDesc.LayerIndex = desc->LayerIndex;
+        nativeDesc.IsTrigger = (desc->IsTrigger != 0u);
+        nativeDesc.UserData = desc->UserData;
+
+        const PhysicsBodyHandle handle = physics->CreateStaticMeshBody(nativeDesc);
+        if (handle.IsInvalid()) return SDK::PhysicsStatus::InvalidArgument;
+
+        const std::uint64_t id = st->NextPluginPhysicsBodyId++;
+        st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, handle });
+        *outBodyId = id;
+        return SDK::PhysicsStatus::Ok;
+    };
+
+    state.PhysicsApi.DestroyPluginBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                            std::uint64_t bodyId) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        const auto oIt = st->PluginPhysicsBodies.find(owner);
+        if (oIt == st->PluginPhysicsBodies.end()) return SDK::PhysicsStatus::NoBody;
+        const auto bIt = oIt->second.find(bodyId);
+        if (bIt == oIt->second.end() || bIt->second.SceneId != sceneId) return SDK::PhysicsStatus::NoBody;
+
+        physics->DestroyBody(bIt->second.Handle);
+        oIt->second.erase(bIt);
+        return SDK::PhysicsStatus::Ok;
+    };
+}
+
+} // namespace Kite::PluginServicesDetail

@@ -116,6 +116,16 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                (texture.Sampler!="LinearRepeat" && texture.Sampler!="LinearClamp" && texture.Sampler!="PointRepeat" && texture.Sampler!="PointClamp") ||
                (texture.Fallback!="Error" && texture.Fallback!="White" && texture.Fallback!="FlatNormal" && texture.Fallback!="Magenta") ||
                (texture.Fallback=="FlatNormal" && texture.ColorSpace!="Linear"))Fail("MG_RESOURCE","Invalid sampling/fallback contract");
+            if (texture.IsTextureArray && texture.Path.empty()) {
+                ImageSourceData proceduralSource{};
+                proceduralSource.SourceKey = "procedural-array:" + (texture.SlotName.empty() ? texture.TextureSymbol : texture.SlotName);
+                proceduralSource.RequestKey = proceduralSource.SourceKey;
+                Field(candidate.Key, proceduralSource.SourceKey);
+                Field(candidate.Key, texture.TextureSymbol);
+                Field(candidate.Key, texture.Sampler);
+                candidate.Images.push_back({texture, std::move(proceduralSource), proceduralSource.SourceKey, false});
+                continue;
+            }
             ImageDecodeOptions options;options.FlipVertically=true;options.SRGB=texture.ColorSpace=="sRGB";options.GenerateMips=true;
             options.UsageHint=options.SRGB?ImageUsageHint::Color_sRGB:ImageUsageHint::Data_Linear;
             auto bytes=Read(texture.Path);const bool descriptor=Extension(texture.Path)==".kiteasset";

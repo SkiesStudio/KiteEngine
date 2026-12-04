@@ -179,8 +179,6 @@
     "Terrain": [
       "KiteSDK::Runtime",
       "KiteSDK::Editor",
-      "SplineRuntime",
-      "SplineEditor",
       "TerrainRuntime"
     ],
     "UI": [

@@ -11,6 +11,8 @@
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/SplineCooker.hpp>
+#include <Kite/TerrainCooker.hpp>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -337,9 +339,15 @@ namespace Kite {
                 return ref;
             }
             if (!ownerFile.empty()) {
-                const std::filesystem::path relToOwner = ownerFile.parent_path() / ref;
-                if (FileSystem::Exists(relToOwner)) {
-                    return relToOwner;
+                std::filesystem::path probe = ownerFile.parent_path();
+                for (int up = 0; up < 5 && !probe.empty(); ++up) {
+                    const std::filesystem::path cand = probe / ref;
+                    if (FileSystem::Exists(cand)) {
+                        return cand;
+                    }
+                    const std::filesystem::path parent = probe.parent_path();
+                    if (parent == probe) break;
+                    probe = parent;
                 }
             }
             const std::filesystem::path vfsResolved = FileSystem::ResolveAssetPath(ref);
@@ -626,6 +634,10 @@ namespace Kite {
             uint32_t AgentTypeId = 0;
             bool HasNavVolume = false;
             NavVolumeConfig NavVolume;
+            bool HasTerrainV2 = false;
+            std::string TerrainDataPath;
+            bool HasSplineV2 = false;
+            ParsedPassiveSpline SplineData;
         };
 
         bool IsSectionStaticDynamicBody(const ComponentPropertyTree& rbTree) {
@@ -847,6 +859,32 @@ namespace Kite {
                     rule.AreaId = static_cast<Navigation::NavAreaId>(
                         areaId < 64u ? areaId : static_cast<uint32_t>(Navigation::NavAreaId::Walkable));
                     vol.SurfaceRules.push_back(rule);
+                }
+            }
+
+            if (const auto it = comps.find(std::string(kTerrainPluginPassiveSection)); it != comps.end()) {
+                if (const auto p = it->second.Properties.find("Payload"); p != it->second.Properties.end()) {
+                    std::string decoded;
+                    ParsedPassiveTerrainV2 parsed{};
+                    if (TerrainCooker::HexDecode(p->second.StringVal, decoded) &&
+                        TerrainCooker::ParsePassiveTerrainV2Payload(decoded, parsed) &&
+                        !parsed.IsLegacyV1 && !parsed.DataPath.empty()) {
+                        outSnap.HasTerrainV2 = true;
+                        outSnap.TerrainDataPath = std::move(parsed.DataPath);
+                    }
+                }
+            }
+
+            if (const auto it = comps.find(std::string(kSplinePluginPassiveSection)); it != comps.end()) {
+                if (const auto p = it->second.Properties.find("Payload"); p != it->second.Properties.end()) {
+                    std::string decoded;
+                    ParsedPassiveSpline parsed{};
+                    if (TerrainCooker::HexDecode(p->second.StringVal, decoded) &&
+                        SplineCooker::ParsePassiveSplinePayload(decoded, parsed) &&
+                        parsed.ExportNavRoad) {
+                        outSnap.HasSplineV2 = true;
+                        outSnap.SplineData = std::move(parsed);
+                    }
                 }
             }
         }
@@ -1086,7 +1124,9 @@ namespace Kite {
 
             if (const auto* passive = sceneData.GetPassiveSections(Entity{ ent, &sceneData })) {
                 for (const auto& sec : *passive) {
-                    if (sec.SectionName == "kite.terrain/Terrain" || sec.SectionName == "TerrainComponent") {
+                    if (sec.SectionName == "kite.terrain/Terrain" ||
+                        sec.SectionName == "TerrainComponent" ||
+                        sec.SectionName == kTerrainPluginPassiveSection) {
                         outResult.HasTerrainPluginComponents = true;
                     }
                     if (sec.SectionName == "PrefabInstanceComponent" && picCodecReg && picCodecReg->Codec) {
@@ -1203,7 +1243,8 @@ namespace Kite {
 
             for (const auto& [_, node] : composedNodes) {
                 if (node.Components.contains("kite.terrain/Terrain") ||
-                    node.Components.contains("TerrainComponent")) {
+                    node.Components.contains("TerrainComponent") ||
+                    node.Components.contains(std::string(kTerrainPluginPassiveSection))) {
                     outResult.HasTerrainPluginComponents = true;
                 }
             }
@@ -1300,6 +1341,13 @@ namespace Kite {
 
         std::unordered_map<std::string, uint32_t> matTagCache;
         std::unordered_map<std::string, std::pair<std::vector<glm::vec3>, std::vector<uint32_t>>> meshCache;
+        struct CachedTerrainNavGeo {
+            bool Valid = false;
+            std::vector<glm::vec3> Vertices;
+            std::vector<uint32_t> Indices;
+            std::vector<uint32_t> PerTriTagIds;
+        };
+        std::unordered_map<std::string, CachedTerrainNavGeo> terrainNavCache;
 
         // Build canonical NavGeometryInput for each active NavMeshVolumeComponent.
         for (const auto& volSnap : snapshots) {
@@ -1367,6 +1415,48 @@ namespace Kite {
                             if (sub.IsTrigger) continue;
                             const uint32_t tagId = ResolveColliderSurfaceTagId(sub.SurfaceTag, sub.PhysicsMaterialPath, matTagCache);
                             AppendColliderShape(builder, sub, s.WorldTransform, tagId, s.MeshAssetPath, meshCache);
+                        }
+                    }
+                    if ((volCfg.GeometrySourceMask & 0x4u) != 0u) {
+                        if (s.HasTerrainV2) {
+                            auto tIt = terrainNavCache.find(s.TerrainDataPath);
+                            if (tIt == terrainNavCache.end()) {
+                                CachedTerrainNavGeo cached;
+                                const std::filesystem::path ktdcDisk = ResolveAssetReferenceFrom(sceneFilePath, s.TerrainDataPath);
+                                if (!ktdcDisk.empty()) {
+                                    const auto bytes = FileSystem::ReadBinaryFile(ktdcDisk);
+                                    ParsedTerrainKtdc parsedTerr{};
+                                    if (!bytes.empty() && TerrainCooker::ParseKtdcTerrain(bytes, parsedTerr, nullptr)) {
+                                        TerrainCooker::BuildWalkableTriangles(
+                                            parsedTerr, cached.Vertices, cached.Indices, &cached.PerTriTagIds, true);
+                                        cached.Valid = !cached.Vertices.empty() && !cached.Indices.empty();
+                                    }
+                                }
+                                tIt = terrainNavCache.emplace(s.TerrainDataPath, std::move(cached)).first;
+                            }
+                            if (tIt->second.Valid) {
+                                builder.AppendTriangleSoup(
+                                    tIt->second.Vertices,
+                                    tIt->second.Indices,
+                                    s.WorldTransform,
+                                    tIt->second.PerTriTagIds,
+                                    std::span<const uint8_t>{},
+                                    Navigation::NavGeometrySourceKind::ExternalProvider);
+                            }
+                        }
+                        if (s.HasSplineV2) {
+                            std::vector<glm::vec3> roadVerts;
+                            std::vector<uint32_t> roadIndices;
+                            SplineCooker::BuildExtrudedRoadTriangles(s.SplineData, roadVerts, roadIndices);
+                            if (!roadVerts.empty() && !roadIndices.empty()) {
+                                builder.AppendTriangleSoup(
+                                    roadVerts,
+                                    roadIndices,
+                                    s.WorldTransform,
+                                    0u,
+                                    Navigation::NavAreaId::Road,
+                                    Navigation::NavGeometrySourceKind::ExternalProvider);
+                            }
                         }
                     }
                 }

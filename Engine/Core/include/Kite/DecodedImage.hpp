@@ -96,6 +96,16 @@ namespace Kite {
         bool HDR = false;
     };
     KITE_API bool ProbeImageInfo(std::span<const uint8_t> bytes, ImageInfo& outInfo, std::string* error = nullptr);
+    struct DecodedImage16 {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t Channels = 0;
+        std::vector<uint16_t> Pixels;
+    };
+    KITE_API bool DecodeImage16(std::span<const uint8_t> bytes,
+                                uint32_t desiredChannels,
+                                DecodedImage16& outImage,
+                                std::string* error = nullptr);
     ImageSourceData LoadRawImageSource(const std::filesystem::path& path, const ImageDecodeOptions& options = {});
     KITE_API std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
         const ImageDecodeOptions& options = {}, std::string* error = nullptr);

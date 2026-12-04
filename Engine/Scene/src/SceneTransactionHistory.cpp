@@ -82,6 +82,9 @@ namespace Kite {
 
         size_t EstimateEntryBytes(const SceneTransactionEntry& entry) {
             size_t bytes = sizeof(SceneTransactionEntry) + entry.Label.capacity() + entry.CoalesceKey.capacity();
+            if (entry.CustomCommand.has_value()) {
+                bytes += entry.CustomCommand->EstimatedBytes;
+            }
             for (const auto& r : entry.CreatedEntities) bytes += EstimateUndoRecordBytes(r);
             for (const auto& r : entry.DeletedEntities) bytes += EstimateUndoRecordBytes(r);
             for (const auto& d : entry.ModifiedEntities) bytes += EstimateEntityDiffBytes(d);
@@ -579,6 +582,32 @@ namespace Kite {
         return true;
     }
 
+    bool SceneTransactionHistory::PushCustomCommand(std::string label,
+                                                    std::function<bool()> undoFn,
+                                                    std::function<bool()> redoFn,
+                                                    size_t estimatedBytes) {
+        if (m_RecordingSuspended || m_TransactionOpen || !undoFn || !redoFn) {
+            return false;
+        }
+        const u64 revAfter = m_NextRevision++;
+        SceneTransactionEntry entry;
+        entry.Label = label.empty() ? "Custom Edit" : std::move(label);
+        entry.RevisionBefore = m_WorkingRevision;
+        entry.RevisionAfter = revAfter;
+        entry.CustomCommand = SceneCustomUndoCommand{
+            std::move(undoFn),
+            std::move(redoFn),
+            estimatedBytes
+        };
+        entry.EstimatedBytes = EstimateEntryBytes(entry);
+
+        m_UndoStack.push_back(std::move(entry));
+        m_RedoStack.clear();
+        m_WorkingRevision = revAfter;
+        EnforceBudget();
+        return true;
+    }
+
     bool SceneTransactionHistory::Undo(Scene& scene,
                                        PhysicsScene* physicsScene,
                                        const SceneSerializerContext* context) {
@@ -638,6 +667,11 @@ namespace Kite {
                                              bool isUndo,
                                              const SceneSerializerContext* context) {
         if (!scene.CanMutate()) return false;
+        if (entry.CustomCommand.has_value()) {
+            return isUndo
+                ? (entry.CustomCommand->UndoFn ? entry.CustomCommand->UndoFn() : false)
+                : (entry.CustomCommand->RedoFn ? entry.CustomCommand->RedoFn() : false);
+        }
         RegisterRuntimeComponentCodecs();
 
         auto& registry = scene.GetRegistry();

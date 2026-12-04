@@ -8,6 +8,8 @@ add_library(KiteCookerLib STATIC
     src/PhysicsShapeCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
+    src/SplineCooker.cpp
+    src/TerrainCooker.cpp
     src/TextureCooker.cpp
 )
 add_library(Kite::Cooker ALIAS KiteCookerLib)

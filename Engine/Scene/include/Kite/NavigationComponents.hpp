@@ -61,6 +61,11 @@ namespace Kite {
         uint64_t LastLoadedExternalHash = 0;
         uint64_t LastLoadedConfigHash = 0;
         bool RuntimeMounted = false;
+        bool HasDirtyBounds = false;
+        glm::vec3 DirtyBoundsMin{0.0f};
+        glm::vec3 DirtyBoundsMax{0.0f};
+        float DirtyDebounceTimer = 0.0f;
+        uint64_t DirtyRebuildCount = 0;
 
         [[nodiscard]] std::vector<Navigation::SurfaceAreaRule> ResolveSurfaceAreaRules() const {
             std::vector<Navigation::SurfaceAreaRule> resolved;

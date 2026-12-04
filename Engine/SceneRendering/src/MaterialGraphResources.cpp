@@ -21,13 +21,24 @@ bool MaterialGraphRuntime::UploadNativeResources(const MaterialGraphDocument& do
         const auto reflected=std::find_if(candidate.Program.BindingPlan.Textures.begin(),candidate.Program.BindingPlan.Textures.end(),[&](const auto& b){return b.ResourceName==entry.Symbol;});
         if(reflected==candidate.Program.BindingPlan.Textures.end())return fail("MG_TEXTURE_BINDING","Missing graph texture binding",&image.Binding);
         entry.Address=reflected->Address;
+        entry.SlotName=image.Binding.SlotName;
+        entry.IsTextureArray=image.Binding.IsTextureArray;
         if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch)
             for(const auto& previous:previousReady->Textures)if(previous.Key==entry.Key && previous.Texture->IsValid()){entry.Texture=previous.Texture;break;}
         if(!entry.Texture)for(const auto& previous:candidate.Textures)if(previous.Key==entry.Key){entry.Texture=previous.Texture;break;}
-        if(!entry.Texture && !image.Source.SourceKey.empty()) {
+        if(!entry.Texture && !image.Source.SourceKey.empty() && image.Source.Image) {
             entry.Texture = ImageTextureCache::GetNative(image.Source);
         }
+        if(!entry.Texture && image.Binding.IsTextureArray && (!image.Source.Image || image.Binding.Path.empty())) {
+            entry.Texture = (image.Binding.Fallback == "FlatNormal" || image.Binding.SlotName == "NormalArray")
+                ? RHI::RHIMaterial::GetDefaultFlatNormalTexture2DArray()
+                : RHI::RHIMaterial::GetDefaultWhiteTexture2DArray();
+            if(!entry.Texture || !entry.Texture->IsValid())
+                return fail("MG_TEXTURE_GPU","Texture2DArray fallback creation failed: "+image.Binding.TextureSymbol,&image.Binding);
+        }
         if(!entry.Texture) {
+            if(!image.Source.Image)
+                return fail("MG_TEXTURE_GPU","Decoded image unavailable: "+image.Binding.Path,&image.Binding);
             const auto& decoded=*image.Source.Image;
             const CookedPixelFormat fmt = decoded.EffectiveFormat();
             RHI::RHITextureDesc description;description.Width=decoded.Mips[0].Width;description.Height=decoded.Mips[0].Height;

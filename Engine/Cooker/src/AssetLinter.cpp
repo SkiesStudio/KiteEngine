@@ -3,6 +3,7 @@
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/DecodedImage.hpp>
+#include <Kite/DerivedCacheStore.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -16,7 +17,9 @@
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/SplineCooker.hpp>
 #include <Kite/StaticClusterDAG.hpp>
+#include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
 
@@ -1796,6 +1799,494 @@ namespace Kite {
             }
         }
 
+        void ValidateTerrainAndSplineAssets(const CookSnapshot& snapshot,
+                                            const CookGraph& graph,
+                                            const ProjectCookProfileConfig& profile,
+                                            bool isShippingProfile,
+                                            std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            auto resolveSnapshotOrAssetDisk = [&](const std::string& rawRef,
+                                                  const std::filesystem::path& sceneAbsPath,
+                                                  uint64_t* outUuid = nullptr) -> std::filesystem::path {
+                if (rawRef.empty() || IsVirtualPhysicsRef(rawRef)) return {};
+                const std::string key = NormalizeLookupKey(rawRef);
+                if (const auto it = snapshot.FileIndexByKey.find(key);
+                    it != snapshot.FileIndexByKey.end() && it->second < snapshot.Files.size()) {
+                    if (outUuid) *outUuid = static_cast<uint64_t>(snapshot.Files[it->second].EmbeddedUUID);
+                    return snapshot.Files[it->second].AbsolutePath;
+                }
+                std::error_code ec;
+                const std::filesystem::path pAsset = (snapshot.AssetDirectory / PathFromUtf8(rawRef)).lexically_normal();
+                if (std::filesystem::is_regular_file(pAsset, ec)) {
+                    if (outUuid) FileSystem::ReadFileIdentity(pAsset, *outUuid);
+                    return pAsset;
+                }
+                const std::filesystem::path pScene = (sceneAbsPath.parent_path() / PathFromUtf8(rawRef)).lexically_normal();
+                if (std::filesystem::is_regular_file(pScene, ec)) {
+                    if (outUuid) FileSystem::ReadFileIdentity(pScene, *outUuid);
+                    return pScene;
+                }
+                return {};
+            };
+
+            const SHA256Digest profileHash = DerivedCacheStore::ComputeCookProfileHash(profile);
+
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(relPath).extension()));
+                if (extLower != ".kitescene") continue;
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+
+                const CookSnapshotFile& sceneFile = snapshot.Files[idxIt->second];
+                const std::vector<std::string> fallbackProv = { sceneFile.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                const std::string sceneText = FileSystem::ReadTextFile(sceneFile.AbsolutePath);
+                SceneData sceneData;
+                if (!SceneDataDocument::Deserialize(sceneText, sceneData)) continue;
+
+                auto& reg = sceneData.GetRegistry();
+                for (auto ent : reg.view<IDComponent>()) {
+                    const uint64_t entUuid = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+                    const auto* passive = sceneData.GetPassiveSections(Entity{ ent, &sceneData });
+                    if (!passive) continue;
+
+                    bool editorOnly = false;
+                    for (const auto& sec : *passive) {
+                        if (sec.SectionName == "EntityStateComponent") {
+                            for (const auto& line : sec.Lines) {
+                                std::string k, v;
+                                if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "EditorOnly") {
+                                    const std::string lv = ToLowerAscii(v);
+                                    if (lv == "true" || lv == "1") editorOnly = true;
+                                }
+                            }
+                        }
+                    }
+                    if (editorOnly) continue;
+
+                    const std::string entLabel = "Entity[" + std::to_string(entUuid) + "]";
+
+                    for (const auto& sec : *passive) {
+                        std::string payloadHex;
+                        for (const auto& line : sec.Lines) {
+                            std::string k, v;
+                            if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "Payload") {
+                                payloadHex = StripQuotesCopy(v);
+                                break;
+                            }
+                        }
+
+                        if (sec.SectionName == kTerrainPluginPassiveSection) {
+                            std::string payloadText;
+                            ParsedPassiveTerrainV2 parsed{};
+                            const bool decodedOk = !payloadHex.empty() &&
+                                TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                                TerrainCooker::ParsePassiveTerrainV2Payload(payloadText, parsed);
+
+                            if (!decodedOk) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "T001",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".kite.terrain/Terrain",
+                                    "",
+                                    "Corrupt or unparseable kite.terrain/Terrain component payload",
+                                    prov
+                                });
+                                continue;
+                            }
+                            if (parsed.IsLegacyV1) continue;
+
+                            if (isShippingProfile && parsed.DataPath.empty()) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "T001",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".DataPath",
+                                    "",
+                                    "Shipping scene references kite.terrain/Terrain with empty .kiteterrain DataPath",
+                                    prov
+                                });
+                            }
+
+                            ParsedTerrainKtdc ktdc{};
+                            bool ktdcValid = false;
+                            std::filesystem::path ktdcDisk;
+                            uint64_t ktdcUuid = 0u;
+                            if (!parsed.DataPath.empty()) {
+                                ktdcDisk = resolveSnapshotOrAssetDisk(parsed.DataPath, sceneFile.AbsolutePath, &ktdcUuid);
+                                if (ktdcDisk.empty()) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "T001",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".DataPath",
+                                        parsed.DataPath,
+                                        "Missing .kiteterrain container '" + parsed.DataPath + "' referenced by scene",
+                                        prov
+                                    });
+                                } else {
+                                    const auto ktdcBytes = FileSystem::ReadBinaryFile(ktdcDisk);
+                                    std::string kErr;
+                                    ktdcValid = !ktdcBytes.empty() && TerrainCooker::ParseKtdcTerrain(ktdcBytes, ktdc, &kErr);
+                                    if (!ktdcValid) {
+                                        bool containerHeaderOk = false;
+                                        if (!ktdcBytes.empty()) {
+                                            (void)TerrainCooker::InspectKtdcContainerValidity(ktdcBytes, containerHeaderOk, nullptr);
+                                        }
+                                        if (containerHeaderOk) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "W001",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DataPath",
+                                                parsed.DataPath,
+                                                "KTDC TERR container '" + parsed.DataPath +
+                                                    "' has corrupt chunk directory or compressed chunk payload: " + kErr,
+                                                prov
+                                            });
+                                        } else {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "T001",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DataPath",
+                                                parsed.DataPath,
+                                                "Corrupt .kiteterrain KTDC container '" + parsed.DataPath + "': " + kErr,
+                                                prov
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+
+                            // T002: MaterialPath and Texture2DArray layer compatibility
+                            const std::string& matRef = (ktdcValid && !ktdc.MaterialPath.empty())
+                                ? ktdc.MaterialPath : parsed.MaterialPath;
+                            if (!matRef.empty() && !IsVirtualPhysicsRef(matRef) &&
+                                resolveSnapshotOrAssetDisk(matRef, sceneFile.AbsolutePath).empty()) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "T002",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".MaterialPath",
+                                    matRef,
+                                    "Terrain MaterialPath '" + matRef + "' not found in project assets",
+                                    prov
+                                });
+                            }
+
+                            const auto& activeLayers = ktdcValid ? ktdc.Layers : parsed.Layers;
+                            struct ChannelRef {
+                                uint32_t W = 0u, H = 0u;
+                                bool Hdr = false;
+                                bool Set = false;
+                            };
+                            ChannelRef refs[3]{};
+                            const char* const chanNames[3]{ "AlbedoPath", "NormalPath", "ORMPath" };
+
+                            for (size_t li = 0; li < activeLayers.size(); ++li) {
+                                const std::string* paths[3]{
+                                    &activeLayers[li].AlbedoPath,
+                                    &activeLayers[li].NormalPath,
+                                    &activeLayers[li].ORMPath
+                                };
+                                for (int c = 0; c < 3; ++c) {
+                                    const std::string& texRef = *paths[c];
+                                    if (texRef.empty() || IsVirtualPhysicsRef(texRef)) continue;
+                                    std::filesystem::path texDisk = resolveSnapshotOrAssetDisk(texRef, sceneFile.AbsolutePath);
+                                    const std::string field = entLabel + ".Layers[" + std::to_string(li) + "]." + chanNames[c];
+                                    if (texDisk.empty()) {
+                                        outDiagnostics.push_back(CookGraphDiagnostic{
+                                            CookGraphDiagnosticSeverity::Error,
+                                            "T002",
+                                            sceneFile.RelativePath,
+                                            field,
+                                            texRef,
+                                            "Missing Terrain layer texture '" + texRef + "'",
+                                            prov
+                                        });
+                                        continue;
+                                    }
+                                    if (ToLowerAscii(PathToUtf8(texDisk.extension())) == ".kiteasset") {
+                                        TextureDescriptor td{};
+                                        if (TextureDescriptor::Deserialize(FileSystem::ReadTextFile(texDisk), td) && !td.Source.empty()) {
+                                            texDisk = resolveSnapshotOrAssetDisk(td.Source, texDisk);
+                                        }
+                                    }
+                                    if (texDisk.empty()) {
+                                        outDiagnostics.push_back(CookGraphDiagnostic{
+                                            CookGraphDiagnosticSeverity::Error,
+                                            "T002",
+                                            sceneFile.RelativePath,
+                                            field,
+                                            texRef,
+                                            "Terrain layer TextureDescriptor points to missing source image for '" + texRef + "'",
+                                            prov
+                                        });
+                                        continue;
+                                    }
+                                    const auto imgBytes = FileSystem::ReadBinaryFile(texDisk);
+                                    ImageInfo info{};
+                                    std::string pErr;
+                                    if (imgBytes.empty() || !ProbeImageInfo(imgBytes, info, &pErr)) {
+                                        outDiagnostics.push_back(CookGraphDiagnostic{
+                                            CookGraphDiagnosticSeverity::Error,
+                                            "T002",
+                                            sceneFile.RelativePath,
+                                            field,
+                                            texRef,
+                                            "Unreadable Terrain layer texture '" + texRef + "': " + pErr,
+                                            prov
+                                        });
+                                        continue;
+                                    }
+                                    if (!refs[c].Set) {
+                                        refs[c] = ChannelRef{ info.Width, info.Height, info.HDR, true };
+                                    } else if (refs[c].W != info.Width || refs[c].H != info.Height || refs[c].Hdr != info.HDR) {
+                                        outDiagnostics.push_back(CookGraphDiagnostic{
+                                            CookGraphDiagnosticSeverity::Error,
+                                            "T002",
+                                            sceneFile.RelativePath,
+                                            field,
+                                            texRef,
+                                            "Terrain layer texture '" + texRef + "' dimensions/format (" +
+                                                std::to_string(info.Width) + "x" + std::to_string(info.Height) +
+                                                ") mismatch Texture2DArray slice 0 (" +
+                                                std::to_string(refs[c].W) + "x" + std::to_string(refs[c].H) + ")",
+                                            prov
+                                        });
+                                    }
+                                }
+                            }
+
+                            // T004: Pre-cooked KTDC PHYS heightfield staleness check
+                            if (ktdcValid && !ktdcDisk.empty()) {
+                                bool hashOk = false;
+                                const SHA256Digest ktdcHash = SHA256Hasher::ComputeFile(ktdcDisk, &hashOk);
+                                if (hashOk) {
+                                    const SHA256Digest expectedKey = TerrainCooker::ComputeTerrainPhysicsProductKey(
+                                        ktdcUuid, NormalizeLookupKey(parsed.DataPath), ktdcHash, profileHash);
+                                    std::error_code pEc;
+                                    std::filesystem::path sidecarPhys = ktdcDisk;
+                                    sidecarPhys.replace_extension(".kitephys");
+                                    std::filesystem::path appPhys = ktdcDisk;
+                                    appPhys += ".kitephys";
+                                    std::filesystem::path foundSidecar;
+                                    if (std::filesystem::is_regular_file(sidecarPhys, pEc)) foundSidecar = sidecarPhys;
+                                    else if (std::filesystem::is_regular_file(appPhys, pEc)) foundSidecar = appPhys;
+
+                                    if (!foundSidecar.empty()) {
+                                        const auto physBytes = FileSystem::ReadBinaryFile(foundSidecar);
+                                        SectionedBinaryReader physReader;
+                                        if (physBytes.empty() || !physReader.Parse(physBytes, "PHYS") ||
+                                            physReader.ProductKey() != expectedKey) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Warning,
+                                                "T004",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".PreCookedPhysics",
+                                                PathToUtf8(foundSidecar.filename()),
+                                                "Pre-cooked KTDC PHYS heightfield blob is stale relative to '" + parsed.DataPath + "'",
+                                                prov
+                                            });
+                                        }
+                                    } else if (isShippingProfile) {
+                                        const std::filesystem::path cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(snapshot.ProjectPath);
+                                        if (std::filesystem::is_directory(cacheRoot, pEc)) {
+                                            DerivedCacheStore cache(cacheRoot);
+                                            std::vector<uint8_t> cachedPhys;
+                                            bool wasCorrupt = false;
+                                            if (!cache.TryGet(expectedKey, "PHYS", cachedPhys, &wasCorrupt)) {
+                                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                                    CookGraphDiagnosticSeverity::Warning,
+                                                    "T004",
+                                                    sceneFile.RelativePath,
+                                                    entLabel + ".PreCookedPhysics",
+                                                    parsed.DataPath,
+                                                    "Pre-cooked KTDC PHYS heightfield cache entry is missing or stale relative to '" + parsed.DataPath + "'",
+                                                    prov
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // W003: Distant HLOD staleness check (embedded HLOD section vs sidecar/cache .kitehlod)
+                                const SHA256Digest expectedHlodKey = TerrainCooker::ComputeTerrainHlodProductKey(
+                                    ktdcUuid, NormalizeLookupKey(parsed.DataPath), ktdc.LayrAndHeightHash, profileHash);
+                                if (ktdc.HasHlodSection && ktdc.EmbeddedHlodSourceHash != ktdc.LayrAndHeightHash) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning,
+                                        "W003",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".DistantHLOD",
+                                        parsed.DataPath,
+                                        "Embedded 4x4 Distant HLOD hash is stale relative to KTDC TERR LAYR+CHKH stack '" + parsed.DataPath + "'",
+                                        prov
+                                    });
+                                } else {
+                                    std::error_code hEc;
+                                    std::filesystem::path sidecarHlod = ktdcDisk;
+                                    sidecarHlod.replace_extension(".kitehlod");
+                                    std::filesystem::path appHlod = ktdcDisk;
+                                    appHlod += ".kitehlod";
+                                    std::filesystem::path foundSidecarHlod;
+                                    if (std::filesystem::is_regular_file(sidecarHlod, hEc)) foundSidecarHlod = sidecarHlod;
+                                    else if (std::filesystem::is_regular_file(appHlod, hEc)) foundSidecarHlod = appHlod;
+
+                                    if (!foundSidecarHlod.empty()) {
+                                        const auto hlodBytes = FileSystem::ReadBinaryFile(foundSidecarHlod);
+                                        SectionedBinaryReader hlodReader;
+                                        std::span<const uint8_t> secHlod;
+                                        bool sidecarFresh = !hlodBytes.empty() &&
+                                            hlodReader.Parse(hlodBytes, "HLOD") &&
+                                            hlodReader.ReadSection("HLOD", 1u, secHlod) == SectionedBinaryReader::SectionReadStatus::Ok &&
+                                            secHlod.size() >= 48u;
+                                        if (sidecarFresh) {
+                                            SHA256Digest sidecarHash{};
+                                            std::memcpy(sidecarHash.Bytes.data(), secHlod.data() + 8u, 32u);
+                                            sidecarFresh = (sidecarHash == ktdc.LayrAndHeightHash);
+                                        }
+                                        if (!sidecarFresh) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Warning,
+                                                "W003",
+                                                sceneFile.RelativePath,
+                                                entLabel + ".DistantHLOD",
+                                                PathToUtf8(foundSidecarHlod.filename()),
+                                                "Sidecar .kitehlod distant HLOD is stale relative to '" + parsed.DataPath + "'",
+                                                prov
+                                            });
+                                        }
+                                    } else if (isShippingProfile && !ktdc.HasHlodSection) {
+                                        const std::filesystem::path cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(snapshot.ProjectPath);
+                                        if (std::filesystem::is_directory(cacheRoot, hEc)) {
+                                            DerivedCacheStore cache(cacheRoot);
+                                            std::vector<uint8_t> cachedHlod;
+                                            bool wasCorrupt = false;
+                                            if (!cache.TryGet(expectedHlodKey, "HLOD", cachedHlod, &wasCorrupt)) {
+                                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                                    CookGraphDiagnosticSeverity::Warning,
+                                                    "W003",
+                                                    sceneFile.RelativePath,
+                                                    entLabel + ".DistantHLOD",
+                                                    parsed.DataPath,
+                                                    "Pre-cooked Distant HLOD cache entry is missing or stale relative to '" + parsed.DataPath + "'",
+                                                    prov
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (sec.SectionName == kSplinePluginPassiveSection) {
+                            std::string payloadText;
+                            ParsedPassiveSpline parsedSpline{};
+                            const bool decodedOk = !payloadHex.empty() &&
+                                TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                                SplineCooker::ParsePassiveSplinePayload(payloadText, parsedSpline);
+
+                            std::string invalidReason;
+                            bool hasBadTag = decodedOk && (parsedSpline.DefaultSurfaceTagId == 0xFFFFFFFFu);
+                            if (decodedOk && !hasBadTag) {
+                                for (const auto& cp : parsedSpline.ControlPoints) {
+                                    if (cp.SurfaceTagId == 0xFFFFFFFFu) {
+                                        hasBadTag = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!decodedOk) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "T003",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".kite.spline/Spline",
+                                    "",
+                                    "Corrupt or unparseable kite.spline/Spline payload",
+                                    prov
+                                });
+                            } else if (SplineCooker::HasDegenerateOrSelfIntersectingSegments(parsedSpline, &invalidReason)) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "T003",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".ControlPoints",
+                                    "",
+                                    invalidReason,
+                                    prov
+                                });
+                            } else if (hasBadTag) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "T003",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".SurfaceTagId",
+                                    "",
+                                    "Spline references invalid SurfaceTag sentinel ID (0xFFFFFFFF)",
+                                    prov
+                                });
+                            }
+                        } else if (sec.SectionName == "KitePlugin_6b6974652e73706c696e652f5761746572526962626f6e") {
+                            std::string payloadText;
+                            std::string matPath;
+                            bool parsedOk = false;
+                            if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText)) {
+                                std::istringstream win(payloadText);
+                                win.imbue(std::locale::classic());
+                                std::string tag, tokMat;
+                                uint64_t u64Skip = 0u;
+                                float fSkip = 0.0f;
+                                if ((win >> tag) && tag == "waterribbon-native-v1" &&
+                                    (win >> u64Skip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> tokMat) &&
+                                    TerrainCooker::DecodeHexToken(tokMat, matPath)) {
+                                    parsedOk = true;
+                                }
+                            }
+                            if (parsedOk && !matPath.empty() && !IsVirtualPhysicsRef(matPath)) {
+                                const std::filesystem::path matDisk = resolveSnapshotOrAssetDisk(matPath, sceneFile.AbsolutePath);
+                                std::string w002Reason;
+                                if (matDisk.empty()) {
+                                    w002Reason = "WaterRibbon material graph '" + matPath + "' not found in project assets";
+                                } else {
+                                    const std::string matText = FileSystem::ReadTextFile(matDisk);
+                                    MaterialGraphDocument gDoc{};
+                                    MaterialGraphDiagnostic mgDiag{};
+                                    if (!MaterialGraph::Parse(matText, gDoc, &mgDiag)) {
+                                        w002Reason = "WaterRibbon material graph '" + matPath + "' failed parse: " + mgDiag.Message;
+                                    } else {
+                                        MaterialGraphBindlessEligibility elig{};
+                                        MaterialHLSLSource hlsl{};
+                                        if (!MaterialGraphHLSL::EvaluateBindlessEligibility(gDoc, elig, &mgDiag) || !elig.Eligible) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' exceeds descriptor/bindless limits: " +
+                                                         (!mgDiag.Message.empty() ? mgDiag.Message : elig.Reason);
+                                        } else if (!MaterialGraphHLSL::Lower(gDoc, hlsl, &mgDiag)) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' failed HLSL lowering: " + mgDiag.Message;
+                                        } else if (hlsl.SurfaceFunction.find("KiteSampleEngineWind") == std::string::npos) {
+                                            w002Reason = "WaterRibbon material graph '" + matPath + "' must reference WaterRibbonSurface/SceneWind (KiteSampleEngineWind)";
+                                        }
+                                    }
+                                }
+                                if (!w002Reason.empty()) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "W002",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".MaterialPath",
+                                        matPath,
+                                        w002Reason,
+                                        prov
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
     } // namespace
 
     bool AssetLinter::ResolveProfile(const ProjectConfig& config,
@@ -2124,6 +2615,7 @@ namespace Kite {
         ValidatePhysicsAssets(snapshot, graph, report.Diagnostics);
         const bool isShippingProfile = (ToLowerAscii(report.ProfileName) == "shipping");
         ValidateNavigationAssets(snapshot, graph, isShippingProfile, report.Diagnostics);
+        ValidateTerrainAndSplineAssets(snapshot, graph, profile, isShippingProfile, report.Diagnostics);
 
         if (options.ValidateNaniteGeometry) {
             ValidateNaniteGeometryAndMaterials(

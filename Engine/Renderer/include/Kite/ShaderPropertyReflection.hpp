@@ -23,7 +23,8 @@ namespace Kite {
         Color,
         Int,
         Bool,
-        Texture2D
+        Texture2D,
+        Texture2DArray
     };
 
     const char* ShaderPropertyTypeToString(ShaderPropertyType type);

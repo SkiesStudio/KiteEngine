@@ -397,7 +397,7 @@ namespace Kite {
                     if (p.Desc.Type == ShaderPropertyType::Float) out.Properties[base + ".Value"] = PropertyValue::FromFloat(p.FloatVal);
                     else if (p.Desc.Type == ShaderPropertyType::Int) out.Properties[base + ".Value"] = PropertyValue::FromInt(p.IntVal);
                     else if (p.Desc.Type == ShaderPropertyType::Bool) out.Properties[base + ".Value"] = PropertyValue::FromBool(p.BoolVal);
-                    else if (p.Desc.Type == ShaderPropertyType::Texture2D) out.Properties[base + ".Value"] = PropertyValue::FromString(p.TexturePath);
+                    else if (p.Desc.Type == ShaderPropertyType::Texture2D || p.Desc.Type == ShaderPropertyType::Texture2DArray) out.Properties[base + ".Value"] = PropertyValue::FromString(p.TexturePath);
                     else out.Properties[base + ".Value"] = PropertyValue::FromVec4(p.Vec4Val);
                     if (p.Desc.HasRange) {
                         out.Properties[base + ".Range"] = PropertyValue::FromVec2({ p.Desc.MinValue, p.Desc.MaxValue });
@@ -597,7 +597,7 @@ namespace Kite {
                             if (inst.Desc.Type == ShaderPropertyType::Float) inst.FloatVal = vp->AsFloat();
                             else if (inst.Desc.Type == ShaderPropertyType::Int) inst.IntVal = static_cast<int>(vp->AsInt());
                             else if (inst.Desc.Type == ShaderPropertyType::Bool) inst.BoolVal = vp->AsBool();
-                            else if (inst.Desc.Type == ShaderPropertyType::Texture2D) inst.TexturePath = vp->AsString();
+                            else if (inst.Desc.Type == ShaderPropertyType::Texture2D || inst.Desc.Type == ShaderPropertyType::Texture2DArray) inst.TexturePath = vp->AsString();
                             else inst.Vec4Val = vp->AsVec4();
                         }
                         if (const auto* rp = FindProp(tree, base + ".Range")) {
@@ -615,7 +615,7 @@ namespace Kite {
                             if (existing.Desc.Type == ShaderPropertyType::Float) existing.FloatVal = vp->AsFloat(existing.FloatVal);
                             else if (existing.Desc.Type == ShaderPropertyType::Int) existing.IntVal = static_cast<int>(vp->AsInt(existing.IntVal));
                             else if (existing.Desc.Type == ShaderPropertyType::Bool) existing.BoolVal = vp->AsBool(existing.BoolVal);
-                            else if (existing.Desc.Type == ShaderPropertyType::Texture2D) existing.TexturePath = vp->AsString();
+                            else if (existing.Desc.Type == ShaderPropertyType::Texture2D || existing.Desc.Type == ShaderPropertyType::Texture2DArray) existing.TexturePath = vp->AsString();
                             else existing.Vec4Val = vp->AsVec4(existing.Vec4Val);
                         }
                     }
@@ -728,7 +728,7 @@ namespace Kite {
                         if (p.Desc.Type == ShaderPropertyType::Float) out.Properties[base + ".Value"] = PropertyValue::FromFloat(p.FloatVal);
                         else if (p.Desc.Type == ShaderPropertyType::Int) out.Properties[base + ".Value"] = PropertyValue::FromInt(p.IntVal);
                         else if (p.Desc.Type == ShaderPropertyType::Bool) out.Properties[base + ".Value"] = PropertyValue::FromBool(p.BoolVal);
-                        else if (p.Desc.Type == ShaderPropertyType::Texture2D) out.Properties[base + ".Value"] = PropertyValue::FromString(p.TexturePath);
+                        else if (p.Desc.Type == ShaderPropertyType::Texture2D || p.Desc.Type == ShaderPropertyType::Texture2DArray) out.Properties[base + ".Value"] = PropertyValue::FromString(p.TexturePath);
                         else out.Properties[base + ".Value"] = PropertyValue::FromVec4(p.Vec4Val);
                         if (p.Desc.HasRange) out.Properties[base + ".Range"] = PropertyValue::FromVec2({ p.Desc.MinValue, p.Desc.MaxValue });
                     }

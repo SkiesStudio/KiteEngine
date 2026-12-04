@@ -734,4 +734,29 @@ namespace Kite {
         return {};
     }
 
+    TerrainSurfaceSample ScriptableEntity::SampleTerrainSurface(float worldX, float worldZ) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        return WorldQueryRegistry::SampleTerrainSurface(m_Entity.GetSceneData()->GetInstanceId(), worldX, worldZ);
+    }
+
+    SplineQuerySample ScriptableEntity::SampleSplineAtDistance(Entity splineEntity, float distance) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return {};
+        return WorldQueryRegistry::SampleSplineAtDistance(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            distance);
+    }
+
+    SplineQuerySample ScriptableEntity::ClosestPointOnSpline(Entity splineEntity, const glm::vec3& worldPos) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return {};
+        return WorldQueryRegistry::ClosestPointOnSpline(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            worldPos);
+    }
+
 }

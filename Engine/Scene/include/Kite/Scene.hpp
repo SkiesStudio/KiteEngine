@@ -231,6 +231,8 @@ namespace Kite {
         }
         KITE_API SpatialBounds ComputeEntityWorldBounds(entt::entity entity) const;
         KITE_API bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
+        SceneSignificance* GetSignificance() noexcept { return m_Significance.get(); }
+        const SceneSignificance* GetSignificance() const noexcept { return m_Significance.get(); }
         KITE_API SimulationDecision GetSimulationDecision(entt::entity entity) const;
         KITE_API SimulationSignificanceStats GetSimulationSignificanceStats() const;
         KITE_API void RequestSimulationWake(entt::entity entity);

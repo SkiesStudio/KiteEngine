@@ -499,7 +499,13 @@ void EditorLayer::OnDetach() {
         m_RHIViewport.reset();
     }
     Kite::RenderService::Get().Shutdown();
-    if (m_PluginSession) { m_PluginSession->Shutdown(); m_PluginSession.reset(); }
+    if (m_PluginSession) {
+        if (m_Scene) {
+            m_PluginSession->RuntimeServices().SetSceneTransactionHistory(m_Scene->GetInstanceId(), nullptr);
+        }
+        m_PluginSession->Shutdown();
+        m_PluginSession.reset();
+    }
 
     KITE_INFO("EditorLayer::OnDetach -> [11/14] Shutdown PhysicsScene");
     m_PhysicsScene.reset();

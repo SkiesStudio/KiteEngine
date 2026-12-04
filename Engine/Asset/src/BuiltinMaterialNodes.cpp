@@ -173,6 +173,53 @@ namespace {
             {{"result", Type::Float, {}}}
         }};
         Add(registry, std::move(fresnel));
+
+        MaterialNodeDefinition terrainSplat; terrainSplat.Type = "TerrainSplatBlend"; terrainSplat.Revision = 1;
+        terrainSplat.Signatures = {{
+            {
+                Input("uv", Type::Float2, 0.0f),
+                Input("chunkSlice", Type::Float, 0.0f),
+                Input("layerCount", Type::Float, 4.0f),
+                Input("tilingScale", Type::Float, 0.25f),
+                Input("farTilingScale", Type::Float, 0.05f),
+                Input("farBlendStart", Type::Float, 40.0f),
+                Input("farBlendEnd", Type::Float, 140.0f),
+                Input("heightContrast", Type::Float, 0.25f),
+                Input("triplanarThreshold", Type::Float, 0.55f)
+            },
+            {
+                {"baseColor", Type::Float3, {}},
+                {"normal", Type::Float3, {}},
+                {"roughness", Type::Float, {}},
+                {"metallic", Type::Float, {}},
+                {"ao", Type::Float, {}}
+            }
+        }};
+        Add(registry, std::move(terrainSplat));
+
+        MaterialNodeDefinition waterRibbon; waterRibbon.Type = "WaterRibbonSurface"; waterRibbon.Revision = 1;
+        auto shallowIn = Input("shallowColor", Type::Float3, 0.0f); shallowIn.Default->Components = {0.12f, 0.58f, 0.62f};
+        auto deepIn = Input("deepColor", Type::Float3, 0.0f); deepIn.Default->Components = {0.02f, 0.14f, 0.28f};
+        waterRibbon.Signatures = {{
+            {
+                Input("uv", Type::Float2, 0.0f),
+                Input("flowSpeed", Type::Float, 1.2f),
+                Input("depth", Type::Float, 1.5f),
+                std::move(shallowIn),
+                std::move(deepIn),
+                Input("absorption", Type::Float, 0.85f),
+                Input("foamThreshold", Type::Float, 0.35f),
+                Input("rippleStrength", Type::Float, 0.35f)
+            },
+            {
+                {"baseColor", Type::Float3, {}},
+                {"normal", Type::Float3, {}},
+                {"roughness", Type::Float, {}},
+                {"opacity", Type::Float, {}},
+                {"foamMask", Type::Float, {}}
+            }
+        }};
+        Add(registry, std::move(waterRibbon));
     }
 
     void RegisterParticle(MaterialNodeRegistry& registry) {

@@ -145,6 +145,8 @@ namespace Kite {
         KITE_API void DestroyExtensions(Entity entity);
         KITE_API bool UpdateExtensions(ExtensionPhase phase, float dt);
         KITE_API std::vector<ExtensionDebugLine> ExtractExtensionDebug() const;
+        KITE_API std::vector<ExtensionProceduralMesh> ExtractExtensionProceduralMeshes() const;
+        KITE_API std::vector<ExtensionProceduralTexture> ExtractExtensionProceduralTextures() const;
         class ExtensionTransaction {
         public:
             explicit ExtensionTransaction(SceneData& scene) : Scene(scene) { scene.BeginExtensionTransaction(); }

@@ -122,16 +122,30 @@ namespace {
     }
     bool FinalizeSurfaceTextureBindings(ResolvedSurface& surface,
         std::span<const std::shared_ptr<const RHI::RHITexture>> textures, uint32_t effectiveTextureFlags) {
+        return FinalizeSurfaceTextureBindings(surface, textures, {}, effectiveTextureFlags);
+    }
+
+    bool FinalizeSurfaceTextureBindings(ResolvedSurface& surface,
+        std::span<const std::shared_ptr<const RHI::RHITexture>> textures,
+        std::span<const TextureRequest> requests,
+        uint32_t effectiveTextureFlags) {
         uint64_t hash = surface.Generation;
         auto mix = [&](const auto& value) {
             const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
             for (size_t i = 0; i < sizeof(value); ++i) { hash ^= bytes[i]; hash *= 1099511628211ull; }
         };
         mix(effectiveTextureFlags); mix(textures.size());
-        for (const auto& texture : textures) {
-            if (!texture || !IsSurfaceTextureBinding(*texture)) {
+        for (size_t i = 0; i < textures.size(); ++i) {
+            const auto& texture = textures[i];
+            const bool expectArray = (i < requests.size()) ? requests[i].IsTextureArray : false;
+            const bool valid = texture && (i < requests.size()
+                ? (expectArray ? IsSurfaceTextureArrayBinding(*texture) : IsSurfaceTextureBinding(*texture))
+                : (IsSurfaceTextureBinding(*texture) || IsSurfaceTextureArrayBinding(*texture)));
+            if (!valid) {
                 surface.Valid = false;
-                surface.Diagnostic = "SURFACE_TEXTURE_INVALID: effective binding requires a live float Texture2D SRV";
+                surface.Diagnostic = expectArray
+                    ? "SURFACE_TEXTURE_INVALID: effective binding requires a live float Texture2DArray SRV"
+                    : "SURFACE_TEXTURE_INVALID: effective binding requires a live float Texture2D SRV";
                 return false;
             }
             const auto handle = texture->GetHandle();

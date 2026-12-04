@@ -1,6 +1,6 @@
 # Milestone 34 — Advanced Open-World Authoring: Non-Destructive Terrain Layers, Road/River Networks & World Streaming Plan
 
-**Status:** Proposed — scheduled directly atop [Milestone 33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) in Era 5; execution starts only when explicitly released.  
+**Status:** **Completed & Verified (`C34-01`..`C34-09`)** — `feat/m33-terrain-spline` (`12` Checkpoints `M34-A0.1` → `M34-C2.2`); see [Closure Report](../../reviews/M34_CLOSURE_REPORT.md).  
 **Execution Structure:** **3 Release Waves / 6 Batches (`M34-A0`..`M34-C2`) / 12 Atomic Checkpoints (`M34-A0.1` → `M34-C2.2`)** across Phases `63.0`–`63.2`, covering **9 canonical requirements (`C34-01`..`C34-09`)**.  
 **Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4` `HeightField`/`Mesh`, `NavigationServiceId = 5` `InvalidateWalkableBounds`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`, `PluginBusServiceId = 10`, `AssetIOServiceId = 11`), M32 (`EngineWind` `b12`), M22 (`SimulationScale`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), and M21 (`KTDC`/`KTPK` v2).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -57,15 +57,15 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C34-01` | `KTDC` `TERR` v2 `LAYR` non-destructive layer stack + dirty-chunk live compositor | `M34-A0.1` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Pending |
-| `C34-02` | Non-destructive `SplineCarveLayer` keyed by `LinkedSplineUUID` + layer stack UI & Undo | `M34-A0.2` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Pending |
-| `C34-03` | Async `enkiTS` Hydraulic/Thermal Erosion + normalized flow/deposition mask for Auto-Splat | `M34-A1.1`, `M34-A1.2` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Pending |
-| `C34-04` | `kite.spline/Junction` T/X/Y multi-spline deck stitcher, `MeshShape`, M31 `Road`, junction carving | `M34-B1.1`, `M34-B2.2` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Pending |
-| `C34-05` | `kite.spline/WaterRibbon` river/canal mesh, Terrain depth, M32 `EngineWind` `b12` ripples, `< 64`-DWORD `WaterRibbonSurface` | `M34-B1.2`, `M34-B2.1` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Pending |
-| `C34-06` | `WaterRibbon` Jolt sensor/buoyancy volume (`SurfaceTagId = Water` / `NavAreaId::Water`) + `WaterFlow` overlay | `M34-B2.1`, `M34-B2.2` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Pending |
-| `C34-07` | Async `enkiTS` `KTDC` `TERR` chunk pager over `KTPK` v2/`DerivedCacheStore` + hysteresis + M24 `"WorldStreamingChunks"` budget | `M34-C1.1`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests` | Pending |
-| `C34-08` | Pre-cooked Distant Terrain HLOD proxy meshes (`4×4` superchunks) with seamless border skirts + `AssetLinter` `W001`–`W003` | `M34-C1.2`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests`, `ArchitectureBoundaryChecks` | Pending |
-| `C34-09` | Coordinated streaming mount/unmount of Jolt colliders, M22 dormancy rings, M31 NavMesh tiles + `StreamingRings` + Strict VFS Runtime | `M34-C2.1`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests` | Pending |
+| `C34-01` | `KTDC` `TERR` v2 `LAYR` non-destructive layer stack + dirty-chunk live compositor | `M34-A0.1` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Verified |
+| `C34-02` | Non-destructive `SplineCarveLayer` keyed by `LinkedSplineUUID` + layer stack UI & Undo | `M34-A0.2` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Verified |
+| `C34-03` | Async `enkiTS` Hydraulic/Thermal Erosion + normalized flow/deposition mask for Auto-Splat | `M34-A1.1`, `M34-A1.2` | §1.1, §4.1 | `TerrainLayerAndErosionTests` | Verified |
+| `C34-04` | `kite.spline/Junction` T/X/Y multi-spline deck stitcher, `MeshShape`, M31 `Road`, junction carving | `M34-B1.1`, `M34-B2.2` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Verified |
+| `C34-05` | `kite.spline/WaterRibbon` river/canal mesh, Terrain depth, M32 `EngineWind` `b12` ripples, `< 64`-DWORD `WaterRibbonSurface` | `M34-B1.2`, `M34-B2.1` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Verified |
+| `C34-06` | `WaterRibbon` Jolt sensor/buoyancy volume (`SurfaceTagId = Water` / `NavAreaId::Water`) + `WaterFlow` overlay | `M34-B2.1`, `M34-B2.2` | §1.2, §4.2 | `SplineNetworkAndWaterTests` | Verified |
+| `C34-07` | Async `enkiTS` `KTDC` `TERR` chunk pager over `KTPK` v2/`DerivedCacheStore` + hysteresis + M24 `"WorldStreamingChunks"` budget | `M34-C1.1`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests` | Verified |
+| `C34-08` | Pre-cooked Distant Terrain HLOD proxy meshes (`4×4` superchunks) with seamless border skirts + `AssetLinter` `W001`–`W003` | `M34-C1.2`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests`, `ArchitectureBoundaryChecks` | Verified |
+| `C34-09` | Coordinated streaming mount/unmount of Jolt colliders, M22 dormancy rings, M31 NavMesh tiles + `StreamingRings` + Strict VFS Runtime | `M34-C2.1`, `M34-C2.2` | §1.3, §4.3 | `WorldStreamingTests` | Verified |
 
 ---
 

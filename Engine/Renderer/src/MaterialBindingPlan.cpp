@@ -163,8 +163,10 @@ namespace Kite {
             if (resource.BindCount != 1 ||
                 (resource.Type != RHI::RHIResourceType::ConstantBuffer &&
                  resource.Type != RHI::RHIResourceType::Texture && resource.Type != RHI::RHIResourceType::Sampler) ||
-                (resource.Type == RHI::RHIResourceType::Texture && resource.TextureDimension != 0 && resource.TextureDimension != 2))
-                return MaterialBindingError{"UnsupportedResource",resource.Name,"","Only individual cbuffers, Texture2D and ordinary samplers are supported."};
+                (resource.Type == RHI::RHIResourceType::Texture && resource.TextureDimension != 0 &&
+                 resource.TextureDimension != RHI::kRHITextureDimension2D &&
+                 resource.TextureDimension != RHI::kRHITextureDimension2DArray))
+                return MaterialBindingError{"UnsupportedResource",resource.Name,"","Only individual cbuffers, Texture2D, Texture2DArray and ordinary samplers are supported."};
             const uint64_t registerIndex=uint64_t(resource.BindPoint)+(resource.Type==RHI::RHIResourceType::Sampler?128u:0u);
             if(registerIndex>UINT32_MAX || !resourceAddresses.insert((uint64_t(resource.Space)<<32)|registerIndex).second)
                 return MaterialBindingError{"ResourceCollision",resource.Name,"","Resources overlap in the backend descriptor namespace."};
@@ -231,7 +233,9 @@ namespace Kite {
                         binding.Kind = UniformKind::Int32;
                     else if (var.ScalarType == Scalar::Bool && var.Rows == 1 && var.Columns == 1)
                         binding.Kind = UniformKind::Bool32;
-                    else if (var.ScalarType == Scalar::Unknown && declared && declared->Type != ShaderPropertyType::Texture2D)
+                    else if (var.ScalarType == Scalar::Unknown && declared &&
+                             declared->Type != ShaderPropertyType::Texture2D &&
+                             declared->Type != ShaderPropertyType::Texture2DArray)
                         binding.Kind = DeclaredKind(declared->Type); // Compatibility for synthetic/older reflection.
                     else return MaterialBindingError{"UnsupportedType",cb.Name,var.Name,"Missing or unsupported scalar/vector type metadata."};
                     if (GetUniformKindSize(binding.Kind) != var.Size)
@@ -264,6 +268,7 @@ namespace Kite {
                 tb.ResourceName = res.Name;
                 tb.Address.RegisterIndex = res.BindPoint;
                 tb.Address.RegisterSpace = res.Space;
+                tb.IsTextureArray = (res.TextureDimension == RHI::kRHITextureDimension2DArray);
 
                 std::string lower = ToLower(res.Name);
                 if (lower == "u_basemap" || lower == "basemap" || lower == "albedomap") {
@@ -274,7 +279,8 @@ namespace Kite {
                     tb.Role = TextureRole::LinearData;
                 }
 
-                for (const auto& desc : declaredUserProperties) if (desc.Name == res.Name && desc.Type == ShaderPropertyType::Texture2D) {
+                for (const auto& desc : declaredUserProperties) if (desc.Name == res.Name && (desc.Type == ShaderPropertyType::Texture2D || desc.Type == ShaderPropertyType::Texture2DArray)) {
+                    if (desc.Type == ShaderPropertyType::Texture2DArray) tb.IsTextureArray = true;
                     switch (desc.TextureColorSpace) {
                         case ShaderTextureColorSpace::Automatic: break;
                         case ShaderTextureColorSpace::Linear: tb.Role=TextureRole::LinearData; break;
@@ -290,7 +296,7 @@ namespace Kite {
                 if (lower != "u_basemap" && lower != "basemap" && lower != "albedomap") {
                     ShaderPropertyDesc schema;
                     for (const auto& desc : declaredUserProperties) if (desc.Name == res.Name) schema=desc;
-                    schema.Name=res.Name; schema.Type=ShaderPropertyType::Texture2D;
+                    schema.Name=res.Name; schema.Type=tb.IsTextureArray?ShaderPropertyType::Texture2DArray:ShaderPropertyType::Texture2D;
                     plan.PropertySchema.push_back(schema);
                 }
             }
@@ -298,7 +304,7 @@ namespace Kite {
 
         for (const auto& resource : mergedReflection.Resources) if (resource.Type == RHI::RHIResourceType::Sampler) {
             SamplerBinding sampler{resource.Name,{resource.Space,resource.BindPoint},ShaderSamplerPolicy::Default};
-            for (const auto& desc : declaredUserProperties) if (desc.Type==ShaderPropertyType::Texture2D && desc.SamplerName==resource.Name && desc.SamplerPolicy!=ShaderSamplerPolicy::Default) {
+            for (const auto& desc : declaredUserProperties) if ((desc.Type==ShaderPropertyType::Texture2D || desc.Type==ShaderPropertyType::Texture2DArray) && desc.SamplerName==resource.Name && desc.SamplerPolicy!=ShaderSamplerPolicy::Default) {
                 if (!MaterialSamplerDescription(desc.SamplerPolicy))
                     return MaterialBindingError{"SamplerPolicy",resource.Name,"","Unsupported explicit sampler policy."};
                 if (sampler.Policy!=ShaderSamplerPolicy::Default && sampler.Policy!=desc.SamplerPolicy)
@@ -352,7 +358,7 @@ namespace Kite {
             ResolvedMaterialProperty prop;
             prop.Key = key;
             prop.Kind = unif.Kind;
-            if (foundInstance && (foundInstance->Desc.Type == ShaderPropertyType::Texture2D || DeclaredKind(foundInstance->Desc.Type) != unif.Kind))
+            if (foundInstance && (foundInstance->Desc.Type == ShaderPropertyType::Texture2D || foundInstance->Desc.Type == ShaderPropertyType::Texture2DArray || DeclaredKind(foundInstance->Desc.Type) != unif.Kind))
                 foundInstance=nullptr;
 
             if (foundInstance) {
@@ -634,6 +640,7 @@ namespace Kite {
             req.ResourceName = tb.ResourceName;
             req.Address = tb.Address;
             req.Role = tb.Role;
+            req.IsTextureArray = tb.IsTextureArray;
 
             std::string lower = ToLower(tb.ResourceName);
             if (lower == "u_basemap" || lower == "basemap" || lower == "albedomap") {
@@ -641,7 +648,8 @@ namespace Kite {
             } else {
                 // Look up in custom properties
                 for (const auto& p : materialValues.Properties) {
-                    if (p.Desc.Name == tb.ResourceName && p.Desc.Type == ShaderPropertyType::Texture2D) {
+                    if (p.Desc.Name == tb.ResourceName &&
+                        (p.Desc.Type == ShaderPropertyType::Texture2D || p.Desc.Type == ShaderPropertyType::Texture2DArray)) {
                         req.ResolvedPath = p.TexturePath;
                         break;
                     }

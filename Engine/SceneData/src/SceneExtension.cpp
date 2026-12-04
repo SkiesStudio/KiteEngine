@@ -103,6 +103,16 @@ std::vector<ExtensionDebugLine> SceneData::ExtractExtensionDebug() const {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractDebug(lines);
     return lines;
 }
+std::vector<ExtensionProceduralMesh> SceneData::ExtractExtensionProceduralMeshes() const {
+    std::vector<ExtensionProceduralMesh> meshes;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractProceduralMeshes(meshes);
+    return meshes;
+}
+std::vector<ExtensionProceduralTexture> SceneData::ExtractExtensionProceduralTextures() const {
+    std::vector<ExtensionProceduralTexture> textures;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractProceduralTextures(textures);
+    return textures;
+}
 void SceneData::BeginExtensionTransaction() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->BeginTransaction();
 }

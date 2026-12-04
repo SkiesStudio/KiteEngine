@@ -13,6 +13,7 @@ namespace Kite::RHI {
         RGBA8_SRGB,
         BGRA8_UNORM,
         R8_UNORM,
+        R16_UNORM,
         RG16_FLOAT,
         RGBA16_FLOAT,
         RGBA32_FLOAT,
@@ -62,6 +63,7 @@ namespace Kite::RHI {
         uint32_t bpp = 4u;
         switch (format) {
             case RHITextureFormat::R8_UNORM:     bpp = 1u; break;
+            case RHITextureFormat::R16_UNORM:    bpp = 2u; break;
             case RHITextureFormat::RG16_FLOAT:
             case RHITextureFormat::RGBA8_UNORM:
             case RHITextureFormat::RGBA8_SRGB:
@@ -92,6 +94,7 @@ namespace Kite::RHI {
             case RHITextureFormat::RGBA8_SRGB:        return nri::Format::RGBA8_SRGB;
             case RHITextureFormat::BGRA8_UNORM:       return nri::Format::BGRA8_UNORM;
             case RHITextureFormat::R8_UNORM:          return nri::Format::R8_UNORM;
+            case RHITextureFormat::R16_UNORM:         return nri::Format::R16_UNORM;
             case RHITextureFormat::RG16_FLOAT:        return nri::Format::RG16_SFLOAT;
             case RHITextureFormat::RGBA16_FLOAT:      return nri::Format::RGBA16_SFLOAT;
             case RHITextureFormat::RGBA32_FLOAT:      return nri::Format::RGBA32_SFLOAT;
@@ -120,6 +123,7 @@ namespace Kite::RHI {
             case nri::Format::RGBA8_SRGB:        return RHITextureFormat::RGBA8_SRGB;
             case nri::Format::BGRA8_UNORM:       return RHITextureFormat::BGRA8_UNORM;
             case nri::Format::R8_UNORM:          return RHITextureFormat::R8_UNORM;
+            case nri::Format::R16_UNORM:         return RHITextureFormat::R16_UNORM;
             case nri::Format::RG16_SFLOAT:       return RHITextureFormat::RG16_FLOAT;
             case nri::Format::RGBA16_SFLOAT:     return RHITextureFormat::RGBA16_FLOAT;
             case nri::Format::RGBA32_SFLOAT:     return RHITextureFormat::RGBA32_FLOAT;
@@ -178,12 +182,27 @@ namespace Kite::RHI {
         uint32_t ArrayLayers = 1;
         uint32_t SampleCount = 1;
         bool IsCubeMap = false;
+        bool IsTextureArray = false;
         RHITextureFormat Format = RHITextureFormat::RGBA8_UNORM;
         RHITextureUsage Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment;
         std::string DebugName = "RHITexture";
         bool IsVolume = false; // Also identifies a 3D texture with a single depth slice.
 
         bool Is3D() const { return IsVolume || Depth > 1; }
+        bool IsArray2D() const { return !IsCubeMap && !Is3D() && (IsTextureArray || ArrayLayers > 1); }
+
+        static RHITextureDesc Texture2DArray(uint32_t width, uint32_t height, uint32_t layers, uint32_t mipLevels = 1, RHITextureFormat format = RHITextureFormat::RGBA8_UNORM, const std::string& name = "Texture2DArray") {
+            RHITextureDesc desc;
+            desc.Width = width;
+            desc.Height = height;
+            desc.ArrayLayers = (std::max)(1u, layers);
+            desc.MipLevels = (std::max)(1u, mipLevels);
+            desc.IsTextureArray = true;
+            desc.Format = format;
+            desc.Usage = RHITextureUsage::ShaderResource;
+            desc.DebugName = name;
+            return desc;
+        }
 
         static RHITextureDesc RenderTarget2D(uint32_t width, uint32_t height, RHITextureFormat format = RHITextureFormat::RGBA8_UNORM, const std::string& name = "RenderTarget2D") {
             RHITextureDesc desc;

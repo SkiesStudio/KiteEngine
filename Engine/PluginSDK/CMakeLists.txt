@@ -1,19 +1,38 @@
 add_library(KitePluginSDK INTERFACE)
 add_library(Kite::PluginSDK ALIAS KitePluginSDK)
 target_include_directories(KitePluginSDK INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+
+set(KITE_PLUGIN_SDK_HEADERS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/PluginSDK.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/PluginABI.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/CoreTypes.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/SimulationScale.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Physics.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Navigation.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/Environment.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/ProceduralGeometry.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/AssetIO.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/PluginBus.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/WorldQuery.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/SDK/EditorViewportTool.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/Contracts/WorldPluginContracts.hpp")
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${KITE_PLUGIN_SDK_HEADERS}
     "${CMAKE_CURRENT_SOURCE_DIR}/src/RuntimeHost.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorHost.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/KitePluginSDK.cmake.in")
 
-file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/PluginSDK.hpp" sdkHeaderHash)
-file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/include/Kite/PluginABI.hpp" abiHeaderHash)
+set(kAllSdkHeaderHashes "")
+foreach(sdkHeader IN LISTS KITE_PLUGIN_SDK_HEADERS)
+    file(SHA256 "${sdkHeader}" sdkHeaderHash)
+    list(APPEND kAllSdkHeaderHashes "${sdkHeaderHash}")
+endforeach()
+string(JOIN ";" joinedSdkHeaderHashes ${kAllSdkHeaderHashes})
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/KitePluginSDK.cmake.in" sdkRecipeHash)
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/src/RuntimeHost.cpp" runtimeGatewayHash)
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorHost.cpp" editorGatewayHash)
-string(SHA256 KITE_PLUGIN_SDK_HASH "${sdkHeaderHash};${abiHeaderHash};${sdkRecipeHash};${runtimeGatewayHash};${editorGatewayHash};Windows-x64;CXX20;MD;ABI2")
+string(SHA256 KITE_PLUGIN_SDK_HASH "${joinedSdkHeaderHashes};${sdkRecipeHash};${runtimeGatewayHash};${editorGatewayHash};Windows-x64;CXX20;MD;ABI2")
 set(KITE_PLUGIN_TOOLCHAIN_ID "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}-MSVC${MSVC_VERSION}-x64-MD")
 set(KITE_PLUGIN_SDK_HASH "${KITE_PLUGIN_SDK_HASH}" PARENT_SCOPE)
 set(KITE_PLUGIN_TOOLCHAIN_ID "${KITE_PLUGIN_TOOLCHAIN_ID}" PARENT_SCOPE)

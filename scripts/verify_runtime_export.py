@@ -142,7 +142,7 @@ def main():
         if args.configuration:
             assert configuration == args.configuration
         selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
-                            "terrain": ["SplineRuntime", "TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
+                            "terrain": ["TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
         if (product_build / "KiteEngine.sln").is_file():
             solution = (product_build / "KiteEngine.sln").read_text(encoding="utf-8-sig")
             assert not re.search(r'"(?:KiteUI|KiteEditor|KiteEditorHost|KiteScriptTooling|KiteScripts|KiteCookerLib|KiteCooker|KiteBCnEncode|KiteSplineRuntime|KiteTerrainRuntime|\w+Editor)"', solution)

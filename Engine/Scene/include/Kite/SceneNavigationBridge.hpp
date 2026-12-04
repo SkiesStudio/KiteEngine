@@ -63,6 +63,10 @@ namespace Kite {
                                                      entt::entity volumeEntity,
                                                      std::string* outError = nullptr);
 
+        KITE_API static uint32_t InvalidateWalkableBounds(Scene& scene,
+                                                          const glm::vec3& boundsMin,
+                                                          const glm::vec3& boundsMax);
+
         KITE_API static bool SaveVolumeBakedAsset(const Scene& scene,
                                                   entt::entity volumeEntity,
                                                   const std::filesystem::path& outputPath,

@@ -322,4 +322,47 @@ namespace Kite {
         }
         return result;
     }
+
+    bool DecodeImage16(std::span<const uint8_t> bytes,
+                       uint32_t desiredChannels,
+                       DecodedImage16& outImage,
+                       std::string* error) {
+        outImage = {};
+        if (bytes.empty() || bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            if (error) *error = "Invalid or oversized 16-bit image buffer";
+            return false;
+        }
+        if (desiredChannels > 4u) {
+            if (error) *error = "Unsupported desired channel count for DecodeImage16";
+            return false;
+        }
+        int width = 0;
+        int height = 0;
+        int channelsInFile = 0;
+        stbi_us* decoded = stbi_load_16_from_memory(
+            bytes.data(),
+            static_cast<int>(bytes.size()),
+            &width,
+            &height,
+            &channelsInFile,
+            static_cast<int>(desiredChannels));
+        if (!decoded || width <= 0 || height <= 0) {
+            if (error) {
+                const char* reason = stbi_failure_reason();
+                *error = reason ? reason : "stbi_load_16_from_memory failed";
+            }
+            if (decoded) stbi_image_free(decoded);
+            return false;
+        }
+        const uint32_t effectiveChannels = (desiredChannels >= 1u && desiredChannels <= 4u)
+            ? desiredChannels
+            : static_cast<uint32_t>(std::max(1, channelsInFile));
+        const size_t sampleCount = static_cast<size_t>(width) * static_cast<size_t>(height) * effectiveChannels;
+        outImage.Width = static_cast<uint32_t>(width);
+        outImage.Height = static_cast<uint32_t>(height);
+        outImage.Channels = effectiveChannels;
+        outImage.Pixels.assign(decoded, decoded + sampleCount);
+        stbi_image_free(decoded);
+        return true;
+    }
 }
