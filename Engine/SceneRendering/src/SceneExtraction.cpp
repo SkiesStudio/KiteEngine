@@ -2274,6 +2274,52 @@ namespace Kite {
                     }
                 }
             }
+
+            if (options.DebugDraw.IsWindChannelEnabled()) {
+                if (const Scene* runtimeScene = scene.GetRuntimeScene()) {
+                    const WindField& wf = runtimeScene->GetWindField();
+                    const double windTime = runtimeScene->GetInterpolatedWindSimTimeSeconds();
+                    constexpr float kGridSpacing = 4.0f;
+                    const glm::vec3 gridOrigin = glm::floor(world.Camera.Position / kGridSpacing) * kGridSpacing;
+                    for (int iy = -1; iy <= 1; ++iy) {
+                        for (int iz = -3; iz <= 3; ++iz) {
+                            for (int ix = -3; ix <= 3; ++ix) {
+                                const glm::vec3 p = gridOrigin + glm::vec3(
+                                    static_cast<float>(ix) * kGridSpacing,
+                                    static_cast<float>(iy) * kGridSpacing,
+                                    static_cast<float>(iz) * kGridSpacing);
+                                const WindSample ws = wf.Sample(p, windTime);
+                                if (!(ws.Speed > 1e-3f) || !std::isfinite(ws.Speed)) continue;
+                                const glm::vec3 dir = ws.Velocity / ws.Speed;
+                                const float arrowLen = std::clamp(ws.Speed * 0.25f, 0.35f, 3.0f);
+                                const glm::vec3 tip = p + dir * arrowLen;
+                                const float tCol = std::clamp(ws.Speed / 25.0f, 0.0f, 1.0f);
+                                const glm::vec4 col = (tCol < 0.5f)
+                                    ? glm::mix(glm::vec4(0.20f, 0.85f, 1.00f, 0.90f), glm::vec4(1.00f, 0.90f, 0.20f, 0.95f), tCol * 2.0f)
+                                    : glm::mix(glm::vec4(1.00f, 0.90f, 0.20f, 0.95f), glm::vec4(1.00f, 0.25f, 0.20f, 1.00f), (tCol - 0.5f) * 2.0f);
+                                pushLine(p, tip, col, true);
+                                const glm::vec3 upRef = (std::abs(dir.y) < 0.99f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+                                const glm::vec3 side = glm::normalize(glm::cross(dir, upRef));
+                                const glm::vec3 headBase = tip - dir * (arrowLen * 0.25f);
+                                const float headWidth = arrowLen * 0.14f;
+                                pushLine(tip, headBase + side * headWidth, col, true);
+                                pushLine(tip, headBase - side * headWidth, col, true);
+                            }
+                        }
+                    }
+
+                    const glm::vec4 zoneCol(0.25f, 0.90f, 0.95f, 0.70f);
+                    for (const auto& z : wf.GetSortedZones()) {
+                        if (z.Shape == static_cast<uint32_t>(WindZoneShape::Spherical)) {
+                            emitWireCircle(z.WorldPos, z.Radius, {1.0f, 0.0f, 0.0f}, zoneCol, 20, true);
+                            emitWireCircle(z.WorldPos, z.Radius, {0.0f, 1.0f, 0.0f}, zoneCol, 20, true);
+                            emitWireCircle(z.WorldPos, z.Radius, {0.0f, 0.0f, 1.0f}, zoneCol, 20, true);
+                        } else {
+                            emitWireBox(z.WorldPos - z.HalfExtents, z.WorldPos + z.HalfExtents, zoneCol, true);
+                        }
+                    }
+                }
+            }
         }
         if (auto* matCache = matCacheHolder.get()) {
             if (matCache->Entities.size() > world.Meshes.size() * 2 + 64) {

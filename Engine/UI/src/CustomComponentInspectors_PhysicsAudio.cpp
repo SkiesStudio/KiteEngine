@@ -257,6 +257,7 @@ namespace Kite {
                 bodyPropsChanged |= ImGui::DragFloat("Gravity Scale", &rb.GravityFactor, 0.05f, -10.0f, 10.0f, "%.2f");
                 bodyPropsChanged |= ImGui::DragFloat("Max Linear Velocity", &rb.MaxLinearVelocity, 1.0f, 0.0f, 10000.0f, "%.1f");
                 bodyPropsChanged |= ImGui::DragFloat("Max Angular Velocity", &rb.MaxAngularVelocity, 0.5f, 0.0f, 1000.0f, "%.2f");
+                bodyPropsChanged |= ImGui::DragFloat("Wind Drag Coefficient", &rb.WindDragCoefficient, 0.05f, 0.0f, 100.0f, "%.2f");
 
                 if (ImGui::TreeNodeEx("Constraints (Allowed DOFs)", ImGuiTreeNodeFlags_DefaultOpen)) {
                     auto drawFreezeBit = [&](const char* label, uint8_t bitFlag) {
@@ -393,6 +394,9 @@ namespace Kite {
                         if (ImGui::DragFloat("Doppler Factor", &asc.DopplerFactor, 0.05f, 0.0f, 5.0f, "%.2f") && asc.Source) asc.Source->SetDopplerFactor(asc.DopplerFactor);
                     }
                 }
+                ImGui::Separator();
+                ImGui::DragFloat("Wind Volume Scale", &asc.WindVolumeScale, 0.01f, 0.0f, 10.0f, "%.2f");
+                ImGui::DragFloat("Wind Pitch Scale", &asc.WindPitchScale, 0.01f, -1.0f, 1.0f, "%.2f");
             }, true);
         }
 

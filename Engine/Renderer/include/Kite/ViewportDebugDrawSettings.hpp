@@ -14,6 +14,7 @@ namespace Kite {
         bool ShowLightVolumes = false;
         bool ShowReflectionProbes = false;
         bool ShowNavMesh = false;
+        bool ShowWindFieldGrid = false;
         bool ShowExtensionDebug = true;
         bool DepthTestEnabled = true;
         std::unordered_map<std::string, bool> CustomChannels{
@@ -21,7 +22,8 @@ namespace Kite {
             {"NavMeshTileBorders", false},
             {"NavMeshObstacles", false},
             {"NavOffMeshLinks", false},
-            {"NavAgentPaths", false}
+            {"NavAgentPaths", false},
+            {"WindFieldGrid", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {
@@ -32,13 +34,14 @@ namespace Kite {
             s.ShowLightVolumes = false;
             s.ShowReflectionProbes = false;
             s.ShowNavMesh = false;
+            s.ShowWindFieldGrid = false;
             s.ShowExtensionDebug = false;
             return s;
         }
 
         bool HasAnyOverlayEnabled() const {
             if (!Enabled) return false;
-            if (ShowPhysicsDebug || ShowEntityBounds || ShowLightVolumes || ShowReflectionProbes || ShowNavMesh) {
+            if (ShowPhysicsDebug || ShowEntityBounds || ShowLightVolumes || ShowReflectionProbes || ShowNavMesh || ShowWindFieldGrid) {
                 return true;
             }
             for (const auto& [name, on] : CustomChannels) {
@@ -69,6 +72,10 @@ namespace Kite {
                 return it->second;
             }
             return false;
+        }
+
+        bool IsWindChannelEnabled() const {
+            return ShowWindFieldGrid || IsNavChannelEnabled("WindFieldGrid");
         }
 
         void SetChannelEnabled(std::string channel, bool enabled) {
