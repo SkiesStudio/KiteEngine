@@ -951,4 +951,54 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(FoliageSDKTests_GPU PROPERTIES LABELS "plugins;foliage;gpu;m35" TIMEOUT 180)
+
+    add_executable(KiteFoliageScatterTests
+        src/Test_FoliageScatter.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageCellManager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/src/FoliageBrushes.cpp
+    )
+    add_dependencies(KiteFoliageScatterTests
+        KiteTestFoliageRuntimeDll
+        KiteTestFoliageEditorDll
+        KiteRuntimeHost
+        KiteEditorHost
+    )
+    target_include_directories(KiteFoliageScatterTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Editor/include"
+    )
+    target_link_libraries(KiteFoliageScatterTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+        Kite::EditorHost
+    )
+    target_compile_definitions(KiteFoliageScatterTests PRIVATE
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+        KITE_TEST_FOLIAGE_EDITOR_DLL_PATH="$<TARGET_FILE:KiteTestFoliageEditorDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteFoliageScatterTests)
+    endif()
+    add_custom_command(TARGET KiteFoliageScatterTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteFoliageScatterTests>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteEditorHost>"
+            "$<TARGET_FILE_DIR:KiteFoliageScatterTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteFoliageScatterTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME FoliageScatterTests
+        COMMAND KiteFoliageScatterTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(FoliageScatterTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
 endif()

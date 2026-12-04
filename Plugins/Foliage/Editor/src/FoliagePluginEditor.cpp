@@ -13,6 +13,7 @@
 
 MODULE_IMPORT std::uint32_t kite_foliage_get_api_version() noexcept;
 MODULE_IMPORT void kite_foliage_sync_batches(void*) noexcept;
+MODULE_IMPORT void* kite_foliage_find_volume(std::uint64_t, std::uint64_t) noexcept;
 
 namespace {
 
@@ -51,18 +52,18 @@ void PushFoliageDeltaUndo(std::uint64_t sceneId,
     cb.EstimatedBytes = static_cast<std::uint32_t>(payload->Delta.EstimatedBytes());
     cb.Undo = [](void* d) -> bool {
         auto* p = static_cast<FoliageStrokeUndoPayload*>(d);
-        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0ull) return false;
+        if (!p || g_EditorOwner == 0ull) return false;
         auto* comp = static_cast<KiteFoliage::NativeFoliageVolume*>(
-            runtime->GetComponent(runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.foliage/FoliageVolume"));
+            kite_foliage_find_volume(p->SceneId, p->EntityId));
         if (!comp || !p->Delta.ApplyBefore(*comp)) return false;
         kite_foliage_sync_batches(comp);
         return true;
     };
     cb.Redo = [](void* d) -> bool {
         auto* p = static_cast<FoliageStrokeUndoPayload*>(d);
-        if (!p || !runtime || !runtime->GetComponent || g_EditorOwner == 0ull) return false;
+        if (!p || g_EditorOwner == 0ull) return false;
         auto* comp = static_cast<KiteFoliage::NativeFoliageVolume*>(
-            runtime->GetComponent(runtime->User, g_EditorOwner, {p->SceneId, p->EntityId}, "kite.foliage/FoliageVolume"));
+            kite_foliage_find_volume(p->SceneId, p->EntityId));
         if (!comp || !p->Delta.ApplyAfter(*comp)) return false;
         kite_foliage_sync_batches(comp);
         return true;

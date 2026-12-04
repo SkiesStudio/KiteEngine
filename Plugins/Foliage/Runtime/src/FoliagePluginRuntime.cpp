@@ -430,6 +430,29 @@ KITE_PLUGIN_EXPORT void kite_foliage_sync_batches(void* compPtr) noexcept {
     SyncVolumeBatchesToGPU(*d);
 }
 
+KITE_PLUGIN_EXPORT void* kite_foliage_find_volume(std::uint64_t sceneId, std::uint64_t entityId) noexcept {
+    std::lock_guard<std::mutex> lock(g_VolumesMutex);
+    for (Data* d : g_TrackedVolumes) {
+        if (d && d->SceneId == sceneId && d->EntityId == entityId) {
+            return d;
+        }
+    }
+    return nullptr;
+}
+
+KITE_PLUGIN_EXPORT bool kite_foliage_is_cell_resident(const void* compPtr,
+                                                       std::int32_t cellX,
+                                                       std::int32_t cellZ) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    if (!d) return false;
+    for (const auto& c : d->Cells) {
+        if (c.CellX == cellX && c.CellZ == cellZ) {
+            return c.Resident;
+        }
+    }
+    return false;
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
