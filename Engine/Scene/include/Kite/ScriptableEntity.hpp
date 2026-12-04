@@ -7,6 +7,7 @@
 #include <Kite/ScenePhase.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/UI/UIDataContext.hpp>
+#include <Kite/WindField.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -340,6 +341,9 @@ namespace Kite {
         KITE_API bool SetNavDestination(const glm::vec3& target);
         KITE_API bool StopNavAgent();
         KITE_API Navigation::NavCrowdAgentState GetNavAgentState() const;
+
+        // Non-virtual ABI v5 environment helper (preserves vtable layout and KITE_SCRIPT_ABI_VERSION)
+        KITE_API WindSample SampleWind(const glm::vec3& worldPos, uint32_t layerMask = 0xFFFFFFFFu) const;
 
         virtual void OnCreate() {}
         virtual void OnEnable() {}

@@ -2,6 +2,7 @@
 #include "PluginSDKConfig.hpp"
 #include <Kite/Scene.hpp>
 #include <Kite/SceneNavigationBridge.hpp>
+#include <Kite/WindField.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/NavigationComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
@@ -136,6 +137,8 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::SimulationScaleService SimScaleService{};
     SDK::PhysicsService PhysicsApi{};
     SDK::NavigationService NavApi{};
+    SDK::EnvironmentService EnvironmentApi{};
+    std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     struct ActiveBatchContext {
         PluginScene* Scene = nullptr;
@@ -648,6 +651,26 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
         for (const auto& weak : scenes) if (auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) scene->RollbackOwner(owner);
     }
     SceneNavigationBridge::UnregisterAllProvidersForOwner(owner);
+    if (const auto ovIt = WeatherWindOverrideScenes.find(owner); ovIt != WeatherWindOverrideScenes.end()) {
+        for (const std::uint64_t sceneId : ovIt->second) {
+            if (SceneData* sd = SceneData::FindInstance(sceneId)) {
+                if (Scene* runtimeScene = sd->GetRuntimeScene()) {
+                    runtimeScene->GetWindField().ClearWeatherOverride(owner);
+                }
+            }
+        }
+        WeatherWindOverrideScenes.erase(ovIt);
+    }
+    {
+        const auto scenes = Scenes;
+        for (const auto& weak : scenes) {
+            if (auto scene = std::dynamic_pointer_cast<PluginScene>(weak.lock())) {
+                if (Scene* runtimeScene = scene->Scene.GetRuntimeScene()) {
+                    runtimeScene->GetWindField().ClearWeatherOverride(owner);
+                }
+            }
+        }
+    }
     Owners.erase(owner);
 }
 namespace {
@@ -1817,6 +1840,108 @@ bool PluginServiceSession::Bind(std::string& error) {
             ? SDK::NavStatus::Ok
             : SDK::NavStatus::InvalidArgument;
     };
+    m_State->EnvironmentApi = {};
+    m_State->EnvironmentApi.StructSize = sizeof(SDK::EnvironmentService);
+    m_State->EnvironmentApi.Version = SDK::Version;
+    m_State->EnvironmentApi.SdkFingerprint = KITE_PLUGIN_SDK_FINGERPRINT;
+    m_State->EnvironmentApi.User = m_State.get();
+    m_State->EnvironmentApi.SampleWind = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                            const float* worldPos3, std::uint32_t layerMask,
+                                            SDK::WindSamplePOD* outSample) -> SDK::EnvironmentStatus {
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state) return SDK::EnvironmentStatus::InactiveScope;
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0)
+            return SDK::EnvironmentStatus::WrongThread;
+        if (!state->Access(owner)) return SDK::EnvironmentStatus::InactiveScope;
+        if (!IsFiniteFloat3(worldPos3) || !outSample) return SDK::EnvironmentStatus::InvalidArgument;
+        SceneData* sd = SceneData::FindInstance(sceneId);
+        if (!sd) return SDK::EnvironmentStatus::InvalidScene;
+        Scene* rt = sd->GetRuntimeScene();
+        if (!rt) return SDK::EnvironmentStatus::NotReady;
+        const WindSample sample = rt->GetWindField().Sample(
+            glm::vec3(worldPos3[0], worldPos3[1], worldPos3[2]),
+            rt->GetDeterministicSimTimeSeconds(),
+            layerMask);
+        outSample->Velocity[0] = sample.Velocity.x;
+        outSample->Velocity[1] = sample.Velocity.y;
+        outSample->Velocity[2] = sample.Velocity.z;
+        outSample->Direction[0] = sample.Direction.x;
+        outSample->Direction[1] = sample.Direction.y;
+        outSample->Direction[2] = sample.Direction.z;
+        outSample->Speed = sample.Speed;
+        outSample->Reserved = 0u;
+        return SDK::EnvironmentStatus::Ok;
+    };
+    m_State->EnvironmentApi.BatchSampleWind = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 const float* positionsXYZ, float* outVelocitiesXYZ,
+                                                 std::uint32_t count, std::uint32_t layerMask) -> std::uint32_t {
+        if (count == 0u || !positionsXYZ || !outVelocitiesXYZ) return 0u;
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state || state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0)
+            return 0u;
+        if (!state->Access(owner)) return 0u;
+        SceneData* sd = SceneData::FindInstance(sceneId);
+        if (!sd) return 0u;
+        Scene* rt = sd->GetRuntimeScene();
+        if (!rt) return 0u;
+        rt->GetWindField().BatchSample(positionsXYZ, outVelocitiesXYZ, count, rt->GetDeterministicSimTimeSeconds(), layerMask);
+        return count;
+    };
+    m_State->EnvironmentApi.SetWeatherWindOverride = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                        const SDK::WeatherWindOverridePOD* desc) -> SDK::EnvironmentStatus {
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state) return SDK::EnvironmentStatus::InactiveScope;
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0)
+            return SDK::EnvironmentStatus::WrongThread;
+        if (!state->Access(owner)) return SDK::EnvironmentStatus::InactiveScope;
+        if (!desc || desc->StructSize != sizeof(SDK::WeatherWindOverridePOD) || desc->Version != SDK::Version)
+            return SDK::EnvironmentStatus::InvalidArgument;
+        if (!IsFiniteFloat3(desc->Direction) ||
+            !std::isfinite(desc->BaseSpeed) || !std::isfinite(desc->GustStrength) ||
+            !std::isfinite(desc->GustFrequency) || !std::isfinite(desc->TurbulenceStrength) ||
+            !std::isfinite(desc->TurbulenceFrequency)) {
+            return SDK::EnvironmentStatus::InvalidArgument;
+        }
+        SceneData* sd = SceneData::FindInstance(sceneId);
+        if (!sd) return SDK::EnvironmentStatus::InvalidScene;
+        Scene* rt = sd->GetRuntimeScene();
+        if (!rt) return SDK::EnvironmentStatus::NotReady;
+        if (!state->EnsureOwner(owner)) return SDK::EnvironmentStatus::InactiveScope;
+        auto& scenes = state->WeatherWindOverrideScenes[owner];
+        if (std::find(scenes.begin(), scenes.end(), sceneId) == scenes.end()) {
+            scenes.push_back(sceneId);
+        }
+        WeatherWindOverride ov{};
+        ov.OwnerId = owner;
+        ov.Direction = glm::vec3(desc->Direction[0], desc->Direction[1], desc->Direction[2]);
+        ov.BaseSpeed = desc->BaseSpeed;
+        ov.GustStrength = desc->GustStrength;
+        ov.GustFrequency = desc->GustFrequency;
+        ov.TurbulenceStrength = desc->TurbulenceStrength;
+        ov.TurbulenceFrequency = desc->TurbulenceFrequency;
+        ov.Enabled = (desc->Enabled != 0u);
+        rt->GetWindField().SetWeatherOverride(ov);
+        return SDK::EnvironmentStatus::Ok;
+    };
+    m_State->EnvironmentApi.ClearWeatherWindOverride = [](void* user, std::uint64_t owner, std::uint64_t sceneId) -> SDK::EnvironmentStatus {
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state) return SDK::EnvironmentStatus::InactiveScope;
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0)
+            return SDK::EnvironmentStatus::WrongThread;
+        if (!state->Access(owner)) return SDK::EnvironmentStatus::InactiveScope;
+        SceneData* sd = SceneData::FindInstance(sceneId);
+        if (!sd) return SDK::EnvironmentStatus::InvalidScene;
+        Scene* rt = sd->GetRuntimeScene();
+        if (!rt) return SDK::EnvironmentStatus::NotReady;
+        rt->GetWindField().ClearWeatherOverride(owner);
+        if (auto it = state->WeatherWindOverrideScenes.find(owner); it != state->WeatherWindOverrideScenes.end()) {
+            std::erase(it->second, sceneId);
+            if (it->second.empty()) {
+                state->WeatherWindOverrideScenes.erase(it);
+            }
+        }
+        return SDK::EnvironmentStatus::Ok;
+    };
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1840,6 +1965,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::SimulationScaleServiceId && size <= sizeof(SDK::SimulationScaleService)) return &state->SimScaleService;
         if (service == SDK::PhysicsServiceId && size <= sizeof(SDK::PhysicsService)) return &state->PhysicsApi;
         if (service == SDK::NavigationServiceId && size <= sizeof(SDK::NavigationService)) return &state->NavApi;
+        if (service == SDK::EnvironmentServiceId && size <= sizeof(SDK::EnvironmentService)) return &state->EnvironmentApi;
         return nullptr;
     };
 }

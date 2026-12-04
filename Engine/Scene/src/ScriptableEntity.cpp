@@ -726,4 +726,12 @@ namespace Kite {
         return agent.LastState;
     }
 
+    WindSample ScriptableEntity::SampleWind(const glm::vec3& worldPos, uint32_t layerMask) const {
+        if (!m_Entity) return {};
+        if (const auto* scene = m_Entity.GetScene()) {
+            return scene->GetWindField().Sample(worldPos, scene->GetDeterministicSimTimeSeconds(), layerMask);
+        }
+        return {};
+    }
+
 }
