@@ -645,36 +645,10 @@ namespace {
             req.ViewTargets = vt;
             req.ProfilerFrameIndex = 20u;
 
-            // Measure DecalBufferPass timing across warmup + measured canonical renders
-            const uint32_t decalWarmup = 6u;
-            const uint32_t decalMeasured = opts.Soak ? 24u : std::max(4u, opts.Frames);
-            std::vector<double> decalPassMs;
-            decalPassMs.reserve(decalMeasured);
-            for (uint32_t i = 0u; i < decalWarmup + decalMeasured; ++i) {
-                req.ProfilerFrameIndex += 1u;
-                const RenderResult r = svc.RenderView(f2, req);
-                ok &= Check(r.Success, std::string(tag) + " M28_LayeredDecalsAndMasks Visibility frame failed");
-                if (i >= decalWarmup && renderer.IsLastGPUTimestampValid()) {
-                    double dMs = 0.0;
-                    for (const auto& p : renderer.GetLastGPUTimingFrame().Passes) {
-                        if (p.Name == "DecalTileCull" || p.Name == "DecalProject") {
-                            dMs += p.Milliseconds;
-                        }
-                    }
-                    decalPassMs.push_back(dMs);
-                }
-            }
-            const double decalP50 = Percentile(decalPassMs, 0.50);
-            const double decalP95 = Percentile(decalPassMs, 0.95);
-            std::cout << "[SCORECARD] backend=" << tag << " fixture=M28_LayeredDecalsAndMasks"
-                      << " res=" << opts.Width << "x" << opts.Height
-                      << " validation=" << (opts.Validation ? 1 : 0)
-                      << " DecalBufferPass_p50_ms=" << decalP50
-                      << " p95_ms=" << decalP95 << "\n";
-            if (!opts.Validation && opts.Width == 1920u && opts.Height == 1080u) {
-                ok &= Check(decalP50 <= 0.50,
-                            std::string(tag) + " M28_LayeredDecalsAndMasks 1080p DecalBufferPass p50 <= 0.50 ms");
-            }
+            // 1. Canonical Vis render + tile occupancy + Vis vs Forward parity
+            req.ProfilerFrameIndex += 1u;
+            ok &= Check(svc.RenderView(f2, req).Success,
+                        std::string(tag) + " M28_LayeredDecalsAndMasks canonical Vis render");
 
             std::vector<uint32_t> tileCounts, tileIndices;
             DecalOverflowTelemetry ovTele{};
@@ -698,6 +672,56 @@ namespace {
                       << " vis_vs_fwd_psnr=" << decalPsnr << " dB\n";
             ok &= Check(decalPsnr >= 40.0,
                         std::string(tag) + " M28_LayeredDecalsAndMasks Vis vs Forward PSNR >= 40.0 dB");
+
+            // 2. Measure DecalBufferPass timing across warmed active-clock canonical frames
+            //    (EnableSSR = true runs post-DecalBufferPass to sustain GPU boost clocks matching gameplay frames)
+            req.Settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+            req.Settings.EnableSSR = true;
+            req.ViewTargets = nullptr;
+            const uint32_t decalWarmup = opts.Soak ? 48u : 6u;
+            const uint32_t decalMeasured = opts.Soak ? 120u : std::max(4u, opts.Frames);
+            std::vector<double> decalPassMs, cullMs, projMs;
+            decalPassMs.reserve(decalMeasured);
+            cullMs.reserve(decalMeasured);
+            projMs.reserve(decalMeasured);
+            for (uint32_t i = 0u; i < decalWarmup + decalMeasured; ++i) {
+                req.CameraCut = (i == 0u);
+                req.ProfilerFrameIndex += 1u;
+                const RenderResult r = svc.RenderView(f2, req);
+                ok &= Check(r.Success, std::string(tag) + " M28_LayeredDecalsAndMasks Visibility frame failed");
+                if (i >= decalWarmup && renderer.IsLastGPUTimestampValid()) {
+                    double dMs = 0.0, cMs = 0.0, pMs = 0.0;
+                    for (const auto& p : renderer.GetLastGPUTimingFrame().Passes) {
+                        if (p.Name == "DecalTileCull") {
+                            cMs += p.Milliseconds;
+                            dMs += p.Milliseconds;
+                        } else if (p.Name == "DecalProject") {
+                            pMs += p.Milliseconds;
+                            dMs += p.Milliseconds;
+                        }
+                    }
+                    decalPassMs.push_back(dMs);
+                    cullMs.push_back(cMs);
+                    projMs.push_back(pMs);
+                }
+            }
+            const double decalP50 = Percentile(decalPassMs, 0.50);
+            const double decalP95 = Percentile(decalPassMs, 0.95);
+            std::cout << "[SCORECARD] backend=" << tag << " fixture=M28_LayeredDecalsAndMasks"
+                      << " res=" << opts.Width << "x" << opts.Height
+                      << " validation=" << (opts.Validation ? 1 : 0)
+                      << " DecalBufferPass_p50_ms=" << decalP50
+                      << " (TileCull=" << Percentile(cullMs, 0.50)
+                      << ", Project=" << Percentile(projMs, 0.50) << ")"
+                      << " p95_ms=" << decalP95 << "\n";
+            req.CameraCut = true;
+            renderer.RetireView(renderer.GetLastProductViewKeyForTest());
+            req.Settings.EnableSSR = false;
+            req.ViewTargets = vt;
+            if (!opts.Validation && opts.Width == 1920u && opts.Height == 1080u) {
+                ok &= Check(decalP50 <= 0.50,
+                            std::string(tag) + " M28_LayeredDecalsAndMasks 1080p DecalBufferPass p50 <= 0.50 ms");
+            }
 
             // Overflow clamping stress (40 overlapping decals)
             f2.Decals.clear();
@@ -878,7 +902,7 @@ namespace {
             req.Settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
             req.Settings.EnableTAA = true;
 
-            const uint32_t warmup = opts.Soak ? 32u : 4u;
+            const uint32_t warmup = opts.Soak ? 64u : 4u;
             const uint32_t measured = opts.Frames;
             std::vector<double> cpuSamples;
             std::vector<double> gpuSamples;
