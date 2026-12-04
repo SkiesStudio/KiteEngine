@@ -1,8 +1,10 @@
 #include <Kite/PluginSDK.hpp>
+#include <Kite/Contracts/WorldPluginContracts.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
+#include <KiteTerrain/TerrainQuery.hpp>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -16,8 +18,11 @@ const Kite::SDK::RuntimeServices* services=nullptr;
 const Kite::SDK::ProceduralGeometryService* procGeoService=nullptr;
 const Kite::SDK::NavigationService* navService=nullptr;
 const Kite::SDK::AssetIOService* assetIOService=nullptr;
+const Kite::SDK::WorldQueryService* worldQueryService=nullptr;
+const Kite::SDK::PluginBusService* busService=nullptr;
 std::uint64_t owner=0;
 constexpr std::uint64_t kTerrainWalkableProviderId = 1u;
+constexpr std::uint64_t kTerrainWorldQueryProviderId = 1u;
 struct TrackedTerrain {
     Kite::SDK::EntityRef Entity{};
     Data* Instance=nullptr;
@@ -43,27 +48,90 @@ void UntrackInstance(Data* instance) {
         trackedInstances.end());
 }
 std::uint32_t ComputeSurfaceTagId(std::string_view tagName) noexcept {
-    while(!tagName.empty()&&(tagName.front()==' '||tagName.front()=='\t'||tagName.front()=='\r'||tagName.front()=='\n')) tagName.remove_prefix(1);
-    while(!tagName.empty()&&(tagName.back()==' '||tagName.back()=='\t'||tagName.back()=='\r'||tagName.back()=='\n')) tagName.remove_suffix(1);
-    if(tagName.empty()) return 0u;
-    auto asciiLower=[](char c) noexcept -> unsigned char {
-        return (c>='A'&&c<='Z') ? static_cast<unsigned char>(c-'A'+'a') : static_cast<unsigned char>(c);
-    };
-    constexpr std::string_view kDefault="default";
-    if(tagName.size()==kDefault.size()) {
-        bool isDefault=true;
-        for(std::size_t i=0;i<kDefault.size();++i) {
-            if(static_cast<char>(asciiLower(tagName[i]))!=kDefault[i]) { isDefault=false; break; }
-        }
-        if(isDefault) return 0u;
-    }
-    std::uint32_t hash=2166136261u;
-    for(char c:tagName) {
-        hash^=asciiLower(c);
-        hash*=16777619u;
-    }
-    return (hash==0u)?1u:hash;
+    return KiteTerrain::ComputeSurfaceTagId(tagName);
 }
+
+bool SampleSceneTerrainSurface(std::uint64_t sceneId,
+                               float worldX,
+                               float worldZ,
+                               Kite::SDK::Contracts::TerrainSurfaceSampleV1& outSample) {
+    outSample = {};
+    outSample.StructSize = sizeof(outSample);
+    outSample.Version = Kite::SDK::Version;
+    if (!services || !services->GetTransform || sceneId == 0u) {
+        return false;
+    }
+
+    struct Candidate {
+        Kite::SDK::EntityRef Entity{};
+        Data* Instance = nullptr;
+    };
+    std::vector<Candidate> candidates;
+    {
+        std::lock_guard<std::mutex> lock(instancesMutex);
+        for (const auto& entry : trackedInstances) {
+            if (entry.Entity.Scene == sceneId && entry.Instance && entry.Instance->Valid()) {
+                candidates.push_back(Candidate{entry.Entity, entry.Instance});
+            }
+        }
+    }
+
+    for (const auto& c : candidates) {
+        Kite::SDK::Transform xf{};
+        xf.Rotation[0] = 1.0f;
+        xf.Scale[0] = xf.Scale[1] = xf.Scale[2] = 1.0f;
+        if (!services->GetTransform(services->User, owner, c.Entity, &xf)) {
+            continue;
+        }
+        Kite::SDK::Contracts::TerrainSurfaceSampleV1 sample{};
+        if (KiteTerrain::SampleTerrainSurfaceAtWorldXZ(*c.Instance, xf, worldX, worldZ, sample)) {
+            outSample = sample;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WorldQuerySampleTerrain(void*,
+                             std::uint64_t sceneId,
+                             float worldX,
+                             float worldZ,
+                             Kite::SDK::WorldTerrainSamplePOD* outSample) {
+    if (!outSample) return false;
+    *outSample = {};
+    outSample->StructSize = sizeof(*outSample);
+    outSample->Version = Kite::SDK::Version;
+
+    Kite::SDK::Contracts::TerrainSurfaceSampleV1 s{};
+    if (!SampleSceneTerrainSurface(sceneId, worldX, worldZ, s)) {
+        return false;
+    }
+    outSample->Valid = s.Found;
+    outSample->IsHole = s.IsHole;
+    outSample->Height = s.Height;
+    outSample->Normal[0] = s.Normal[0];
+    outSample->Normal[1] = s.Normal[1];
+    outSample->Normal[2] = s.Normal[2];
+    outSample->SurfaceTagId = s.DominantSurfaceTagId;
+    outSample->DominantLayerIndex = s.LayerIndices[0];
+    return true;
+}
+
+bool PluginBusSampleSurface(void*,
+                            std::uint64_t sceneId,
+                            float worldX,
+                            float worldZ,
+                            Kite::SDK::Contracts::TerrainSurfaceSampleV1* outSample) {
+    if (!outSample) return false;
+    return SampleSceneTerrainSurface(sceneId, worldX, worldZ, *outSample);
+}
+
+const Kite::SDK::Contracts::TerrainSurfaceInterfaceV1 g_TerrainSurfaceInterface{
+    sizeof(Kite::SDK::Contracts::TerrainSurfaceInterfaceV1),
+    Kite::SDK::Version,
+    nullptr,
+    &PluginBusSampleSurface
+};
 void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t count) {
     try {
         auto value=std::make_unique<Data>();
@@ -311,10 +379,29 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             navService->RegisterWalkableGeometryProvider(
                 navService->User, owner, kTerrainWalkableProviderId, &EmitWalkableGeometry, nullptr);
         }
+        worldQueryService=static_cast<const Kite::SDK::WorldQueryService*>(
+            host->get_service(host->user_data,Kite::SDK::WorldQueryServiceId,sizeof(Kite::SDK::WorldQueryService)));
+        if(worldQueryService && worldQueryService->RegisterTerrainSurfaceProvider) {
+            worldQueryService->RegisterTerrainSurfaceProvider(
+                worldQueryService->User, owner, kTerrainWorldQueryProviderId, &WorldQuerySampleTerrain, nullptr);
+        }
+        busService=static_cast<const Kite::SDK::PluginBusService*>(
+            host->get_service(host->user_data,Kite::SDK::PluginBusServiceId,sizeof(Kite::SDK::PluginBusService)));
+        if(busService && busService->RegisterPluginInterface) {
+            busService->RegisterPluginInterface(
+                busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1,
+                &g_TerrainSurfaceInterface, sizeof(g_TerrainSurfaceInterface));
+        }
         return true;
     } catch(...) { return false; }
 }
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if(busService && busService->UnregisterPluginInterface && owner!=0u) {
+        busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1);
+    }
+    if(worldQueryService && worldQueryService->UnregisterTerrainSurfaceProvider && owner!=0u) {
+        worldQueryService->UnregisterTerrainSurfaceProvider(worldQueryService->User, owner, kTerrainWorldQueryProviderId);
+    }
     if(navService && navService->UnregisterWalkableGeometryProvider && owner!=0u) {
         navService->UnregisterWalkableGeometryProvider(navService->User, owner, kTerrainWalkableProviderId);
     }
@@ -328,5 +415,5 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         trackedInstances.clear();
     }
     scratchTransforms.clear(); scratchLines.clear();
-    assetIOService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
+    busService=nullptr; worldQueryService=nullptr; assetIOService=nullptr; procGeoService=nullptr; navService=nullptr; services=nullptr; owner=0;
 }
