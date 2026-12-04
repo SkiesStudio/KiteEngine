@@ -17,6 +17,7 @@ KITE_TERRAIN_IMPORT bool kite_terrain_get_splat_pixel(const void*, std::uint32_t
 KITE_TERRAIN_IMPORT bool kite_terrain_set_splat_pixel(void*, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_get_layer_rules(const void*, std::uint32_t, float*, float*, float*, float*) noexcept;
 KITE_TERRAIN_IMPORT bool kite_terrain_commit_bounds(void*, const float*, const float*, std::uint32_t) noexcept;
+KITE_TERRAIN_IMPORT std::uint32_t kite_terrain_get_erosion_masks(const void*, std::uint8_t*, std::uint8_t*, std::uint32_t) noexcept;
 
 namespace KiteTerrainEditor {
 
@@ -108,6 +109,24 @@ bool TerrainAutoSplat::GenerateFromHeightAndSlope(void* terrainComp, TerrainStro
         return h;
     };
 
+    const std::uint32_t vertCount = width * depth;
+    std::vector<std::uint8_t> flowMask;
+    std::vector<std::uint8_t> depositMask;
+    bool hasErosionMasks = false;
+    if (kite_terrain_get_erosion_masks(terrainComp, nullptr, nullptr, 0u) == vertCount && vertCount > 0u) {
+        flowMask.resize(vertCount);
+        depositMask.resize(vertCount);
+        hasErosionMasks = (kite_terrain_get_erosion_masks(
+            terrainComp, flowMask.data(), depositMask.data(), vertCount) == vertCount);
+    }
+    auto sampleMaskBilinear = [&](const std::vector<std::uint8_t>& mask, std::uint32_t x0, std::uint32_t z0, float tx, float tz) -> float {
+        const float m00 = static_cast<float>(mask[static_cast<std::size_t>(z0) * width + x0]) / 255.0f;
+        const float m10 = static_cast<float>(mask[static_cast<std::size_t>(z0) * width + (x0 + 1u)]) / 255.0f;
+        const float m01 = static_cast<float>(mask[static_cast<std::size_t>(z0 + 1u) * width + x0]) / 255.0f;
+        const float m11 = static_cast<float>(mask[static_cast<std::size_t>(z0 + 1u) * width + (x0 + 1u)]) / 255.0f;
+        return (m00 + (m10 - m00) * tx) * (1.0f - tz) + (m01 + (m11 - m01) * tx) * tz;
+    };
+
     const std::uint32_t step = (chunkSize > 1u) ? (chunkSize - 1u) : 1u;
     const std::uint32_t cxCount = (width - 2u) / step + 1u;
     const std::uint32_t czCount = (depth - 2u) / step + 1u;
@@ -151,6 +170,18 @@ bool TerrainAutoSplat::GenerateFromHeightAndSlope(void* terrainComp, TerrainStro
                         const float sScore = SmoothRangeScore(slopeDeg, rules[l].SlopeMinDeg, rules[l].SlopeMaxDeg, 5.0f);
                         const float hScore = SmoothRangeScore(localH, rules[l].HeightMin, rules[l].HeightMax, 2.0f);
                         scores[l] = sScore * hScore;
+                    }
+                    if (hasErosionMasks && activeLayers >= 2u) {
+                        const float flow = sampleMaskBilinear(flowMask, x0, z0, tx, tz);
+                        const float deposit = sampleMaskBilinear(depositMask, x0, z0, tx, tz);
+                        if (activeLayers >= 3u) {
+                            scores[2] = std::max(scores[2], flow * 0.85f) + flow * 1.25f;
+                        } else {
+                            scores[1] = std::max(scores[1], flow * 0.85f) + flow * 1.25f;
+                        }
+                        if (activeLayers >= 4u) {
+                            scores[3] = std::max(scores[3], deposit * 0.85f) + deposit * 1.25f;
+                        }
                     }
 
                     std::uint8_t oldU8[8]{};

@@ -115,6 +115,7 @@ struct NativeTerrain {
     std::uint64_t Splat1ArrayTexId = 0u;
     bool MaterialArraysDirty = true;
     bool SplatsDirty = true;
+    bool ErosionPending = false;
 
     std::uint32_t ChunksX() const noexcept {
         const std::uint32_t step = (ChunkSize > 1u) ? (ChunkSize - 1u) : 1u;

@@ -25,6 +25,7 @@ MODULE_IMPORT void* kite_terrain_carve_spline(void*, std::uint64_t, float, std::
 MODULE_IMPORT bool kite_terrain_carve_undo_apply(void*, void*, bool) noexcept;
 MODULE_IMPORT void kite_terrain_carve_undo_destroy(void*) noexcept;
 MODULE_IMPORT std::uint32_t kite_terrain_carve_undo_bytes(const void*) noexcept;
+MODULE_IMPORT bool kite_terrain_run_erosion_async(void*, std::uint32_t, std::uint32_t, std::uint32_t, float) noexcept;
 
 namespace {
 
@@ -308,6 +309,9 @@ void Draw(void*, Kite::SDK::EntityRef entity, void* value) {
     }
     if (editor->Button && editor->Button(editor->User, "Save KTDC Terrain")) {
         (void)kite_terrain_save_ktdc(value, g_ToolState.KtdcSavePath.c_str());
+    }
+    if (editor->Button && editor->Button(editor->User, "Run Hydraulic/Thermal Erosion")) {
+        (void)kite_terrain_run_erosion_async(value, 1337u, 12000u, 12u, 38.0f);
     }
     KiteTerrainEditor::TerrainLayerPanel::Draw(editor, viewportTools, g_EditorOwner, entity, value);
 }

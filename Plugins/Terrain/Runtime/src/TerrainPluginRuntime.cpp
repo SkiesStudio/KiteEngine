@@ -2,6 +2,7 @@
 #include <Kite/Contracts/WorldPluginContracts.hpp>
 #include <KiteTerrain/NativeTerrain.hpp>
 #include <KiteTerrain/TerrainContainer.hpp>
+#include <KiteTerrain/TerrainErosion.hpp>
 #include <KiteTerrain/TerrainHeightmapIO.hpp>
 #include <KiteTerrain/TerrainMeshBuilder.hpp>
 #include <KiteTerrain/TerrainPhysics.hpp>
@@ -557,6 +558,34 @@ void OnSplineModifiedEvent(void*,
     }
 }
 
+void OnErosionCompletedMainThread(std::uint64_t sceneId,
+                                  std::uint64_t entityId,
+                                  const KiteTerrain::TerrainErosionOutput& output) {
+    Data* found = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(instancesMutex);
+        for (const auto& entry : trackedInstances) {
+            if (entry.Entity.Scene == sceneId && entry.Entity.Entity == entityId && entry.Instance) {
+                found = entry.Instance;
+                break;
+            }
+        }
+    }
+    if (!found) return;
+    found->ErosionPending = false;
+    if (output.HeightDeltas.empty()) return;
+
+    float localMin[3]{0.0f, 0.0f, 0.0f};
+    float localMax[3]{0.0f, 0.0f, 0.0f};
+    if (KiteTerrain::TerrainErosion::ApplyOutputToTerrain(*found, output, localMin, localMax)) {
+        KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(services, procGeoService, owner, *found, false);
+        if (found->Running) {
+            KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, *found, false);
+        }
+        NotifyTerrainModified(*found, localMin, localMax, 0x3u);
+    }
+}
+
 void MarkVertexChunksDirty(Data& data, std::uint32_t vx, std::uint32_t vz, std::uint32_t mask) {
     const std::uint32_t cxCount = data.ChunksX();
     const std::uint32_t czCount = data.ChunksZ();
@@ -1096,6 +1125,42 @@ KITE_PLUGIN_EXPORT bool kite_terrain_layer_recomposite_all(void* value) noexcept
         KiteTerrain::TerrainPhysics::SyncChunkPhysicsBodies(services, physicsService, owner, data, false);
     }
     return true;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_run_erosion_async(void* value,
+                                                       std::uint32_t seed,
+                                                       std::uint32_t hydraulicDroplets,
+                                                       std::uint32_t thermalIterations,
+                                                       float talusAngleDeg) noexcept {
+    if(!value) return false;
+    auto& data = *static_cast<Data*>(value);
+    KiteTerrain::TerrainErosionParams params{};
+    params.Seed = seed;
+    params.HydraulicDroplets = hydraulicDroplets;
+    params.ThermalIterations = thermalIterations;
+    params.TalusAngleDeg = talusAngleDeg;
+    return KiteTerrain::TerrainErosion::SubmitAsync(
+        services, owner, data, params, &OnErosionCompletedMainThread);
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_is_erosion_pending(const void* value) noexcept {
+    return value ? static_cast<const Data*>(value)->ErosionPending : false;
+}
+
+KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_get_erosion_masks(const void* value,
+                                                                std::uint8_t* outFlowR8,
+                                                                std::uint8_t* outDepositR8,
+                                                                std::uint32_t maxPixels) noexcept {
+    if(!value) return 0u;
+    const auto& data = *static_cast<const Data*>(value);
+    const std::size_t expected = static_cast<std::size_t>(data.Width) * data.Depth;
+    if(data.ErosionFlowMask.size() != expected || data.ErosionDepositionMask.size() != expected || expected == 0u) {
+        return 0u;
+    }
+    const std::uint32_t toCopy = static_cast<std::uint32_t>(std::min<std::size_t>(expected, maxPixels));
+    if(outFlowR8 && toCopy > 0u) std::memcpy(outFlowR8, data.ErosionFlowMask.data(), toCopy);
+    if(outDepositR8 && toCopy > 0u) std::memcpy(outDepositR8, data.ErosionDepositionMask.data(), toCopy);
+    return static_cast<std::uint32_t>(expected);
 }
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID,KITE_PLUGIN_MODULE_NAME)
