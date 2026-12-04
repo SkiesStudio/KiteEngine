@@ -13,6 +13,8 @@
 #include <Kite/CameraComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/VFXComponents.hpp>
+#include <Kite/WindField.hpp>
+#include <Kite/WindRenderTypes.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/VFXHashPRNG.hpp>
@@ -2042,6 +2044,74 @@ namespace Kite {
                 if (!inst) continue;
                 for (const auto& stack : inst->Emitters) {
                     if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
+                }
+            }
+        }
+
+        // Pack deterministic Wind environment & top-16 spatial zones into RenderWorld::Wind.
+        {
+            const WindField& windField = scene.GetWindField();
+            const GlobalWindComponent effGlobal = windField.GetEffectiveGlobalWind();
+            world.Wind = {};
+            world.Wind.GlobalDirAndSpeed = glm::vec4(effGlobal.Direction, effGlobal.BaseSpeed);
+            world.Wind.GlobalGustAndTurb = glm::vec4(
+                effGlobal.GustStrength,
+                effGlobal.GustFrequency,
+                effGlobal.TurbulenceStrength,
+                effGlobal.TurbulenceFrequency);
+            world.Wind.Enabled = effGlobal.Enabled ? 1u : 0u;
+            world.Wind.WindSimTime = static_cast<float>(scene.GetInterpolatedWindSimTimeSeconds());
+
+            const auto& allZones = windField.GetSortedZones();
+            if (!allZones.empty()) {
+                struct RankedWindZone {
+                    size_t Index = 0;
+                    int32_t Priority = 0;
+                    float DistSqToCamera = 0.0f;
+                    uint64_t UUID = 0;
+                };
+                std::vector<RankedWindZone> ranked;
+                ranked.reserve(allZones.size());
+                for (size_t i = 0; i < allZones.size(); ++i) {
+                    const auto& z = allZones[i];
+                    const glm::vec3 diff = z.WorldPos - world.Camera.Position;
+                    ranked.push_back(RankedWindZone{
+                        i,
+                        z.Priority,
+                        glm::dot(diff, diff),
+                        z.EntityUUID
+                    });
+                }
+                const size_t keepCount = std::min<size_t>(ranked.size(), kMaxRenderWindZones);
+                if (ranked.size() > keepCount) {
+                    std::nth_element(ranked.begin(), ranked.begin() + keepCount, ranked.end(),
+                        [](const RankedWindZone& a, const RankedWindZone& b) {
+                            if (a.Priority != b.Priority) return a.Priority > b.Priority;
+                            if (a.DistSqToCamera != b.DistSqToCamera) return a.DistSqToCamera < b.DistSqToCamera;
+                            return a.UUID < b.UUID;
+                        });
+                    ranked.resize(keepCount);
+                }
+                // Re-sort the retained zones in ascending Priority (+ UUID tie-break) so GPU evaluation order matches CPU.
+                std::sort(ranked.begin(), ranked.end(), [](const RankedWindZone& a, const RankedWindZone& b) {
+                    if (a.Priority != b.Priority) return a.Priority < b.Priority;
+                    return a.UUID < b.UUID;
+                });
+
+                world.Wind.ZoneCount = static_cast<uint32_t>(ranked.size());
+                for (size_t i = 0; i < ranked.size(); ++i) {
+                    const WindZoneSnapshot& src = allZones[ranked[i].Index];
+                    RenderWindZoneGPU& dst = world.Wind.Zones[i];
+                    dst.WorldPosAndRadius = glm::vec4(src.WorldPos, src.Radius);
+                    dst.WorldDirAndStrength = glm::vec4(src.WorldDir, src.Strength);
+                    dst.HalfExtentsAndTurb = glm::vec4(src.HalfExtents, src.Turbulence);
+                    dst.GustFrequency = src.GustFrequency;
+                    dst.GustAmplitude = src.GustAmplitude;
+                    dst.PackedFlags =
+                        (src.Shape & 0x3u) |
+                        ((src.Mode & 0x3u) << 2u) |
+                        ((src.Falloff & 0x3u) << 4u);
+                    dst.AffectLayerMask = src.AffectLayerMask;
                 }
             }
         }
