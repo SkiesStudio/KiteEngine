@@ -10,6 +10,7 @@ This directory contains the authoritative architectural documentation for **Kite
 | :--- | :--- |
 | [**Engine Layer Architecture & Binary Topology (`ENGINE_LAYERS.md`)**](ENGINE_LAYERS.md) | 31 governed CMake modules across Levels 0–5, strict unidirectional dependency matrix (`scripts/architecture_rules.json` v3.0.0), Dual-Mode `Kite::Engine` (`KiteEngine.dll` vs static Shipping `KiteRuntime.exe`), M14/M24 vendor & backend isolation boundaries, and cross-layer M24 runtime pipelines. |
 | [**`Engine/Core` & `EngineBundle` Architecture (`CORE_ARCHITECTURE.md`)**](CORE_ARCHITECTURE.md) | Internal structure of `Engine/Core` (`Kite::Core` / `Kite::Foundation`), complete Core header catalog, `KITE_API` cross-DLL ABI design, `EngineSubsystemRegistry` 17-node initialization/teardown DAG (`EngineBundle`), lock-free SPSC `ProfilerSession`, `MemoryTelemetryRegistry`, and `JobSystem` async ownership (`OperationOwner` / `OwnerToken`). |
+| [**Material System Architecture (`MATERIAL_SYSTEM.md`)**](MATERIAL_SYSTEM.md) | Complete reference for flat PBR `Material`, programmable `MaterialGraph` (32 built-in nodes, WPO/VFX rules, DXIL/SPIR-V compilation), shared PBR BRDF kernel, M26 Two-Stage VisBuffer / Forward+ / `space9` bindless routing, `.kitetex` / `.kiteshader` cooking, and planned M33–M36 evolution. |
 
 ---
 
@@ -20,7 +21,7 @@ This directory contains the authoritative architectural documentation for **Kite
 | [**RHI / NVIDIA NRI Integration Contract**](../design/NRI_INTEGRATION_CONTRACT.md) | Hardware abstraction contract across Direct3D 12 and Vulkan 1.3 via NVIDIA NRI (`KITE_ENABLE_OPEN_GL` / compatibility OpenGL purged in M24 Wave 0). |
 | [**Milestone 24 Closure Report**](../reviews/M24_CLOSURE_REPORT.md) | Verified test matrices, DX12/Vulkan smoke checks, 5-case Shipping `KiteRuntime.exe` export gate results, and M24 commit history (`2d825143`..`73ecdbc8`). |
 | [**Master Roadmap**](../../ROADMAP.md) | Single source of truth for milestone execution order and active deliverables. |
-| [**Milestones Directory**](../milestones/README.md) | Active milestone `ARCHITECTURE.md` and `PLAN.md` specifications (`M24`–`M32`). |
+| [**Milestones Directory**](../milestones/README.md) | Active milestone `ARCHITECTURE.md` and `PLAN.md` specifications (`M24`–`M37`). |
 
 ---
 
