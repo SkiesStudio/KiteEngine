@@ -1,4 +1,5 @@
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/CookGraph.hpp>
 #include <Kite/FileSystem.hpp>
@@ -9,6 +10,7 @@
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/SkeletalClusterData.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/VFXAssetCodec.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
@@ -646,6 +648,224 @@ namespace {
         return ok;
     }
 
+    bool WriteProceduralSkeletalAssetPair(const std::filesystem::path& assetsDir,
+                                          const std::string& baseName,
+                                          uint32_t ringsY,
+                                          uint32_t sectors,
+                                          bool withSCLU,
+                                          uint64_t skeletonIdSeed) {
+        SkeletonDefinition skelDef{};
+        skelDef.Id = "skel_" + std::to_string(skeletonIdSeed);
+        skelDef.Name = baseName + "_Skel";
+        Bone root{};
+        root.ID = 0;
+        root.Name = "Root";
+        root.ParentID = -1;
+        root.InverseBindMatrix = glm::mat4(1.0f);
+        Bone child{};
+        child.ID = 1;
+        child.Name = "Upper";
+        child.ParentID = 0;
+        child.InverseBindMatrix = glm::mat4(1.0f);
+        skelDef.Bones = { root, child };
+        skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
+        std::string ioErr;
+        if (!AnimationAssetCodec::SaveSkeleton((assetsDir / (baseName + "_skel.kiteasset")).string(), skelDef, &ioErr)) {
+            return false;
+        }
+
+        auto skel = std::make_shared<Skeleton>(skelDef.Name);
+        skel->AddBone(root);
+        skel->AddBone(child);
+
+        SkeletalMeshData meshData{};
+        meshData.Name = baseName;
+        meshData.SkeletonRef = skel;
+        const float height = 2.0f;
+        const float radius = 0.25f;
+        for (uint32_t iy = 0u; iy <= ringsY; ++iy) {
+            const float ty = static_cast<float>(iy) / static_cast<float>(ringsY);
+            const float y = ty * height;
+            const float w1 = glm::clamp((ty - 0.35f) / 0.30f, 0.0f, 1.0f);
+            const float w0 = 1.0f - w1;
+            for (uint32_t is = 0u; is <= sectors; ++is) {
+                const float ts = static_cast<float>(is) / static_cast<float>(sectors);
+                const float ang = ts * 6.28318530718f;
+                const float nx = std::cos(ang);
+                const float nz = std::sin(ang);
+                SkeletalVertex v{};
+                v.Position = glm::vec3(nx * radius, y, nz * radius);
+                v.Normal = glm::vec3(nx, 0.0f, nz);
+                v.Tangent = glm::vec4(-nz, 0.0f, nx, 1.0f);
+                v.TexCoord = glm::vec2(ts, ty);
+                v.Color = glm::vec4(1.0f);
+                v.JointIndices = glm::uvec4(0u, (w1 > 0.0f) ? 1u : 0u, 0u, 0u);
+                v.JointWeights = glm::vec4(w0, w1, 0.0f, 0.0f);
+                meshData.Vertices.push_back(v);
+            }
+        }
+        const uint32_t stride = sectors + 1u;
+        for (uint32_t iy = 0u; iy < ringsY; ++iy) {
+            for (uint32_t is = 0u; is < sectors; ++is) {
+                const uint32_t a = iy * stride + is;
+                const uint32_t b = a + 1u;
+                const uint32_t c = (iy + 1u) * stride + is;
+                const uint32_t d = c + 1u;
+                meshData.Indices.insert(meshData.Indices.end(), { a, c, b, b, c, d });
+            }
+        }
+        SkeletalSubmesh sm{};
+        sm.FirstIndex = 0u;
+        sm.IndexCount = static_cast<uint32_t>(meshData.Indices.size());
+        sm.MaterialSlot = 0u;
+        meshData.Submeshes.push_back(sm);
+        meshData.MaterialSlots.push_back({ "body", "Body", "" });
+        meshData.BoundsMin = { -radius, 0.0f, -radius };
+        meshData.BoundsMax = { radius, height, radius };
+
+        const SHA256Digest prodKey = SHA256Hasher::ComputeString(baseName + "_geom");
+        const std::filesystem::path skelGeomPath = assetsDir / (baseName + ".skelgeom");
+        SkeletalMeshLODProfile lodProf{};
+        if (!AnimationAssetCodec::BakeSkeletalMeshGeometryWithLODs(
+                skelGeomPath.string(),
+                meshData,
+                skelDef.CompatibilitySignature,
+                prodKey,
+                lodProf,
+                false,
+                &ioErr,
+                nullptr,
+                withSCLU,
+                nullptr)) {
+            return false;
+        }
+
+        SkeletalMeshDefinition meshDef{};
+        meshDef.Id = "mesh_" + std::to_string(skeletonIdSeed + 100ull);
+        meshDef.Name = baseName;
+        meshDef.SkeletonRef = baseName + "_skel.kiteasset";
+        meshDef.GeometryRef = baseName + ".skelgeom";
+        meshDef.MaterialSlots = meshData.MaterialSlots;
+        return AnimationAssetCodec::SaveSkeletalMesh((assetsDir / (baseName + ".kiteasset")).string(), meshDef, &ioErr);
+    }
+
+    bool TestG005AndG006VSMAndSkeletalNaniteLint() {
+        bool ok = true;
+        ScopedTempDir tmp("G005_G006");
+        const std::filesystem::path projPath = tmp.Root / "LintFixture.kiteproj";
+        const std::filesystem::path scenePath = tmp.Root / "assets/Start.kitescene";
+
+        ok &= Check(AssetSerializer::SaveToKiteText(tmp.Root / "assets/floor.kite", MakeClosedOctahedronMesh("Floor")),
+                    "Save floor.kite for G005/G006 test");
+        ok &= Check(WriteProceduralSkeletalAssetPair(tmp.Root / "assets", "rig_sclu", 16u, 12u, true, 71001ull),
+                    "Bake rig_sclu with SCLU section");
+        ok &= Check(WriteProceduralSkeletalAssetPair(tmp.Root / "assets", "rig_nosclu", 16u, 12u, false, 72001ull),
+                    "Bake rig_nosclu without SCLU section");
+        ok &= Check(WriteProceduralSkeletalAssetPair(tmp.Root / "assets", "rig_heavy", 80u, 80u, true, 73001ull),
+                    "Bake heavy rig_heavy with SCLU section");
+
+        auto writeSkeletalScene = [&](const std::vector<std::pair<std::string, bool>>& rigs) {
+            std::ostringstream oss;
+            oss << "Scene: LintScene\nEntities:\n"
+                << "  - Entity: 100\n"
+                << "    TagComponent:\n      Tag: Floor\n"
+                << "    MeshInstance3D:\n      AssetPath: \"floor.kite\"\n";
+            uint64_t nextID = 200ull;
+            for (size_t i = 0; i < rigs.size(); ++i) {
+                oss << "  - Entity: " << (nextID++) << "\n"
+                    << "    TagComponent:\n      Tag: Rig_" << i << "\n"
+                    << "    SkeletalMeshComponent:\n"
+                    << "      AssetPath: \"" << rigs[i].first << "\"\n"
+                    << "      EnableNaniteDeformation: " << (rigs[i].second ? "true" : "false") << "\n";
+            }
+            std::string err;
+            return FileSystem::WriteTextFileAtomically(scenePath, oss.str(), &err);
+        };
+
+        auto writeProjectWithM29Budgets = [&](u32 vsmBudgetMB, u32 skelArenaBudgetMB) {
+            auto project = std::make_shared<Project>();
+            auto& cfg = project->GetConfig();
+            cfg.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
+            cfg.Name = "LintFixtureM29";
+            cfg.StartScene = "Start.kitescene";
+            cfg.AssetDirectory = "assets";
+            cfg.DefaultCookProfile = "Development";
+            cfg.CookProfiles = ProjectConfig::MakeDefaultCookProfiles();
+            for (auto& prof : cfg.CookProfiles) {
+                prof.VSMPhysicalPoolBudgetMB = vsmBudgetMB;
+                prof.SkeletalDeformedArenaBudgetMB = skelArenaBudgetMB;
+            }
+            ProjectSerializer serializer(project);
+            return serializer.Serialize(projPath);
+        };
+
+        auto hasDiag = [](const AssetLintReport& r, CookGraphDiagnosticSeverity sev, const char* code) {
+            for (const auto& d : r.Diagnostics) {
+                if (d.Severity == sev && d.Code == code) return true;
+            }
+            return false;
+        };
+
+        // 1. Clean baseline: opt-in with SCLU + non-opt-in without SCLU, default 64 MB VSM & 32 MB Arena
+        ok &= Check(writeSkeletalScene({ { "rig_sclu.kiteasset", true }, { "rig_nosclu.kiteasset", false } }),
+                    "Write clean M29 baseline scene");
+        ok &= Check(writeProjectWithM29Budgets(64u, 32u), "Write clean M29 project");
+        {
+            const AssetLintReport rep = AssetLinter::LintProject(projPath);
+            ok &= Check(rep.Passed(), "Clean M29 baseline must pass AssetLinter");
+            ok &= Check(!hasDiag(rep, CookGraphDiagnosticSeverity::Error, "G005") &&
+                        !hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "G005"),
+                        "Default 64 MB VSM budget must emit 0 G005 diagnostics");
+            ok &= Check(!hasDiag(rep, CookGraphDiagnosticSeverity::Error, "G006") &&
+                        !hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "G006"),
+                        "Valid SCLU opt-in + non-opt-in space6 rig within 32 MB must emit 0 G006 diagnostics");
+        }
+
+        // 2. G005 out-of-range errors & under-provisioned warning
+        ok &= Check(writeProjectWithM29Budgets(8u, 32u), "Write low out-of-range VSM budget");
+        ok &= Check(hasDiag(AssetLinter::LintProject(projPath), CookGraphDiagnosticSeverity::Error, "G005"),
+                    "VSMPhysicalPoolBudgetMB=8 must emit Error G005");
+        ok &= Check(writeProjectWithM29Budgets(512u, 32u), "Write high out-of-range VSM budget");
+        ok &= Check(hasDiag(AssetLinter::LintProject(projPath), CookGraphDiagnosticSeverity::Error, "G005"),
+                    "VSMPhysicalPoolBudgetMB=512 must emit Error G005");
+        ok &= Check(writeProjectWithM29Budgets(32u, 32u), "Write under-provisioned VSM budget");
+        {
+            const AssetLintReport rep = AssetLinter::LintProject(projPath);
+            ok &= Check(rep.Passed() && hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "G005"),
+                        "VSMPhysicalPoolBudgetMB=32 must emit Warning G005");
+        }
+
+        // 3. G006 out-of-range errors
+        ok &= Check(writeProjectWithM29Budgets(64u, 4u), "Write low out-of-range Skeletal arena budget");
+        ok &= Check(hasDiag(AssetLinter::LintProject(projPath), CookGraphDiagnosticSeverity::Error, "G006"),
+                    "SkeletalDeformedArenaBudgetMB=4 must emit Error G006");
+        ok &= Check(writeProjectWithM29Budgets(64u, 1024u), "Write high out-of-range Skeletal arena budget");
+        ok &= Check(hasDiag(AssetLinter::LintProject(projPath), CookGraphDiagnosticSeverity::Error, "G006"),
+                    "SkeletalDeformedArenaBudgetMB=1024 must emit Error G006");
+
+        // 4. G006 warning when opt-in rig lacks SCLU section
+        ok &= Check(writeProjectWithM29Budgets(64u, 32u), "Restore valid budgets for missing SCLU check");
+        ok &= Check(writeSkeletalScene({ { "rig_nosclu.kiteasset", true } }),
+                    "Write opt-in rig without SCLU scene");
+        {
+            const AssetLintReport rep = AssetLinter::LintProject(projPath);
+            ok &= Check(hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "G006"),
+                        "Opt-in SkeletalMeshComponent missing SCLU must emit Warning G006");
+        }
+
+        // 5. G006 warning when opt-in 3-slot deformed footprint exceeds SkeletalDeformedArenaBudgetMB
+        ok &= Check(writeProjectWithM29Budgets(64u, 8u), "Write 8 MB arena budget for over-budget test");
+        std::vector<std::pair<std::string, bool>> heavyCrowd(8u, { "rig_heavy.kiteasset", true });
+        ok &= Check(writeSkeletalScene(heavyCrowd), "Write 8x heavy opt-in crowd scene");
+        {
+            const AssetLintReport rep = AssetLinter::LintProject(projPath);
+            ok &= Check(hasDiag(rep, CookGraphDiagnosticSeverity::Warning, "G006"),
+                        "Opt-in skeletal crowd exceeding 3-slot arena budget must emit Warning G006");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -655,6 +875,7 @@ int main() {
     ok &= TestG002OversizedUnstreamedMeshWarning();
     ok &= TestG003PagePoolBudgetDiagnostics();
     ok &= TestG004MaterialGraphVisBufferFallback();
+    ok &= TestG005AndG006VSMAndSkeletalNaniteLint();
 
     Kite::Log::Shutdown();
 

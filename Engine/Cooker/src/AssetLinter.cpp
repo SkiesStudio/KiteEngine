@@ -24,6 +24,9 @@
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/SkeletalClusterData.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 
 #include <glm/glm.hpp>
 
@@ -1593,6 +1596,371 @@ namespace Kite {
             }
         }
 
+        void ValidateVSMAndSkeletalNanite(const CookSnapshot& snapshot,
+                                          const CookGraph& graph,
+                                          const ProjectCookProfileConfig& profile,
+                                          const std::string& resolvedProfileName,
+                                          bool profileValid,
+                                          const std::string& projRelName,
+                                          std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            constexpr uint32_t kMinVSMBudgetMB = 16u;
+            constexpr uint32_t kMaxVSMBudgetMB = 256u;
+            constexpr uint32_t kRecommendedMinVSMBudgetMB = 64u;
+            constexpr uint32_t kMinSkeletalArenaBudgetMB = 8u;
+            constexpr uint32_t kMaxSkeletalArenaBudgetMB = 512u;
+            constexpr uint64_t kDeformedArenaFrameSlots = 3ull;
+
+            // Rule G005: Virtual Shadow Map physical page pool budget range & adequacy.
+            if (profileValid) {
+                if (profile.VSMPhysicalPoolBudgetMB < kMinVSMBudgetMB ||
+                    profile.VSMPhysicalPoolBudgetMB > kMaxVSMBudgetMB) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "G005",
+                        projRelName,
+                        "CookProfiles." + resolvedProfileName + ".VSMPhysicalPoolBudgetMB",
+                        std::to_string(profile.VSMPhysicalPoolBudgetMB),
+                        "VSM PhysicalPoolBudgetMB (" + std::to_string(profile.VSMPhysicalPoolBudgetMB) +
+                            " MB) in CookProfile '" + resolvedProfileName + "' must be in [" +
+                            std::to_string(kMinVSMBudgetMB) + ".." +
+                            std::to_string(kMaxVSMBudgetMB) + "] MB",
+                        { projRelName }
+                    });
+                } else if (profile.VSMPhysicalPoolBudgetMB < kRecommendedMinVSMBudgetMB) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "G005",
+                        projRelName,
+                        "CookProfiles." + resolvedProfileName + ".VSMPhysicalPoolBudgetMB",
+                        std::to_string(profile.VSMPhysicalPoolBudgetMB),
+                        "VSM PhysicalPoolBudgetMB (" + std::to_string(profile.VSMPhysicalPoolBudgetMB) +
+                            " MB) in CookProfile '" + resolvedProfileName +
+                            "' is below 64 MB (< 1,024 physical 128x128 pages) and may thrash under 16K clipmaps + local lights",
+                        { projRelName }
+                    });
+                }
+            }
+
+            // Rule G006: Skeletal deformed arena budget & opt-in SCLU section checks.
+            if (profileValid &&
+                (profile.SkeletalDeformedArenaBudgetMB < kMinSkeletalArenaBudgetMB ||
+                 profile.SkeletalDeformedArenaBudgetMB > kMaxSkeletalArenaBudgetMB)) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error,
+                    "G006",
+                    projRelName,
+                    "CookProfiles." + resolvedProfileName + ".SkeletalDeformedArenaBudgetMB",
+                    std::to_string(profile.SkeletalDeformedArenaBudgetMB),
+                    "SkeletalDeformedArenaBudgetMB (" + std::to_string(profile.SkeletalDeformedArenaBudgetMB) +
+                        " MB) in CookProfile '" + resolvedProfileName + "' must be in [" +
+                        std::to_string(kMinSkeletalArenaBudgetMB) + ".." +
+                        std::to_string(kMaxSkeletalArenaBudgetMB) + "] MB",
+                    { projRelName }
+                });
+            }
+
+            struct OptInSkeletalRef {
+                std::filesystem::path SourceDirRel;
+                std::string NodeLabel;
+                std::string AssetRef;
+                std::vector<std::string> Provenance;
+            };
+            std::vector<OptInSkeletalRef> optInRefs;
+
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) {
+                    continue;
+                }
+                const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension()));
+                const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+                const std::vector<std::string> fallbackProv = { file.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                if (extLower == ".kitescene") {
+                    const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                    SceneData sceneData;
+                    if (!SceneDataDocument::Deserialize(text, sceneData)) {
+                        continue;
+                    }
+                    auto& registry = sceneData.GetRegistry();
+                    std::unordered_map<uint64_t, bool> directEdOnly;
+                    std::unordered_map<uint64_t, uint64_t> parentMap;
+                    for (auto entHandle : registry.view<IDComponent>()) {
+                        const uint64_t eid = static_cast<uint64_t>(registry.get<IDComponent>(entHandle).ID);
+                        if (registry.all_of<HierarchyComponent>(entHandle)) {
+                            const auto p = registry.get<HierarchyComponent>(entHandle).Parent;
+                            if (p != entt::null && registry.valid(p) && registry.all_of<IDComponent>(p)) {
+                                parentMap[eid] = static_cast<uint64_t>(registry.get<IDComponent>(p).ID);
+                            }
+                        }
+                        Entity ent{ entHandle, &sceneData };
+                        bool ed = false;
+                        if (const auto* passive = sceneData.GetPassiveSections(ent)) {
+                            for (const auto& sec : *passive) {
+                                if (sec.SectionName == "EntityStateComponent") {
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (CodecYaml::TrySplitKeyValue(line, k, v) && TrimCopy(k) == "EditorOnly") {
+                                            const std::string clean = ToLowerAscii(StripQuotesCopy(v));
+                                            ed = (clean == "true" || clean == "1");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        directEdOnly[eid] = ed;
+                    }
+                    std::unordered_map<uint64_t, bool> effectiveEdOnly;
+                    std::function<bool(uint64_t, int)> isEdOnly = [&](uint64_t eid, int depth) -> bool {
+                        if (const auto it = effectiveEdOnly.find(eid); it != effectiveEdOnly.end()) return it->second;
+                        if (depth > 256) return directEdOnly[eid];
+                        bool res = directEdOnly[eid];
+                        if (!res) {
+                            if (const auto pIt = parentMap.find(eid); pIt != parentMap.end() && pIt->second != 0) {
+                                res = isEdOnly(pIt->second, depth + 1);
+                            }
+                        }
+                        effectiveEdOnly[eid] = res;
+                        return res;
+                    };
+
+                    for (auto entHandle : registry.view<IDComponent>()) {
+                        Entity ent{ entHandle, &sceneData };
+                        const uint64_t eid = static_cast<uint64_t>(ent.GetUUID());
+                        if (isEdOnly(eid, 0)) continue;
+                        const auto* passive = sceneData.GetPassiveSections(ent);
+                        if (!passive) continue;
+                        for (const auto& sec : *passive) {
+                            if (sec.SectionName != "SkeletalMeshComponent") continue;
+                            std::string assetPath;
+                            bool naniteDeform = false;
+                            for (const auto& line : sec.Lines) {
+                                std::string k, v;
+                                if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                k = TrimCopy(k);
+                                const std::string clean = StripQuotesCopy(v);
+                                if (k == "AssetPath") {
+                                    assetPath = clean;
+                                } else if (k == "EnableNaniteDeformation") {
+                                    const std::string lower = ToLowerAscii(clean);
+                                    naniteDeform = (lower == "true" || lower == "1");
+                                }
+                            }
+                            if (naniteDeform && !assetPath.empty()) {
+                                optInRefs.push_back(OptInSkeletalRef{
+                                    dirRel,
+                                    "Entity[" + std::to_string(eid) + "]",
+                                    assetPath,
+                                    prov
+                                });
+                            }
+                        }
+                    }
+                } else if (extLower == ".kiteasset" &&
+                           AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) == AssetKind::Prefab) {
+                    const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                    AssetDocument dsl;
+                    if (!AssetDSL::ParseSource(text, dsl) || !dsl.Root || dsl.Kind != AssetKind::Prefab) {
+                        continue;
+                    }
+                    std::unordered_map<uint64_t, bool> directEdOnly;
+                    std::unordered_map<uint64_t, uint64_t> parentMap;
+                    std::unordered_map<uint64_t, const AssetBlock*> nodeBlocks;
+                    for (const auto& child : dsl.Root->Children) {
+                        if (!child || (child->Type != "Node" && child->Type != "AddedNode")) continue;
+                        const uint64_t nid = child->GetUInt64("nodeUUID", 0);
+                        const uint64_t pid = child->GetUInt64("parentUUID", 0);
+                        parentMap[nid] = pid;
+                        nodeBlocks[nid] = child.get();
+                        bool ed = false;
+                        for (const auto& cBlk : child->Children) {
+                            if (!cBlk || cBlk->Type != "Component") continue;
+                            std::string cName = cBlk->GetString("type", "");
+                            if (cName.empty()) cName = cBlk->GetString("name", "");
+                            if (cName == "EntityStateComponent") {
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (pBlk && pBlk->Type == "Property" && pBlk->GetString("path") == "EditorOnly") {
+                                        ed = pBlk->GetBool("value", false);
+                                    }
+                                }
+                            }
+                        }
+                        directEdOnly[nid] = ed;
+                    }
+                    std::unordered_map<uint64_t, bool> effectiveEdOnly;
+                    std::function<bool(uint64_t, int)> isEdOnly = [&](uint64_t nid, int depth) -> bool {
+                        if (const auto it = effectiveEdOnly.find(nid); it != effectiveEdOnly.end()) return it->second;
+                        if (depth > 256) return directEdOnly[nid];
+                        bool res = directEdOnly[nid];
+                        if (!res) {
+                            if (const auto pIt = parentMap.find(nid); pIt != parentMap.end() && pIt->second != 0 && pIt->second != nid) {
+                                res = isEdOnly(pIt->second, depth + 1);
+                            }
+                        }
+                        effectiveEdOnly[nid] = res;
+                        return res;
+                    };
+                    for (const auto& [nid, blk] : nodeBlocks) {
+                        if (isEdOnly(nid, 0)) continue;
+                        for (const auto& cBlk : blk->Children) {
+                            if (!cBlk || cBlk->Type != "Component") continue;
+                            std::string cName = cBlk->GetString("type", "");
+                            if (cName.empty()) cName = cBlk->GetString("name", "");
+                            if (cName != "SkeletalMeshComponent") continue;
+                            std::string assetPath;
+                            bool naniteDeform = false;
+                            for (const auto& pBlk : cBlk->Children) {
+                                if (!pBlk || pBlk->Type != "Property") continue;
+                                const std::string pName = pBlk->GetString("path");
+                                if (pName == "AssetPath") {
+                                    assetPath = pBlk->GetString("value", "");
+                                } else if (pName == "EnableNaniteDeformation") {
+                                    naniteDeform = pBlk->GetBool("value", false);
+                                }
+                            }
+                            if (naniteDeform && !assetPath.empty()) {
+                                optInRefs.push_back(OptInSkeletalRef{
+                                    dirRel,
+                                    "PrefabNode[" + std::to_string(nid) + "]",
+                                    assetPath,
+                                    prov
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (optInRefs.empty()) {
+                return;
+            }
+
+            auto resolveFile = [&](const std::string& rawRef, const std::filesystem::path& ownerDirRel) -> const CookSnapshotFile* {
+                if (rawRef.empty()) return nullptr;
+                if (!ownerDirRel.empty()) {
+                    const std::string relNorm = NormalizeLookupKey(
+                        PathToUtf8((ownerDirRel / PathFromUtf8(rawRef)).lexically_normal()));
+                    if (const auto it = snapshot.FileIndexByKey.find(relNorm);
+                        it != snapshot.FileIndexByKey.end() && it->second < snapshot.Files.size()) {
+                        return &snapshot.Files[it->second];
+                    }
+                }
+                const std::string directNorm = NormalizeLookupKey(rawRef);
+                if (const auto it = snapshot.FileIndexByKey.find(directNorm);
+                    it != snapshot.FileIndexByKey.end() && it->second < snapshot.Files.size()) {
+                    return &snapshot.Files[it->second];
+                }
+                return nullptr;
+            };
+
+            struct SkelGeomCacheEntry {
+                bool HasValidSCLU = false;
+                uint64_t SingleSlotBytes = 0ull;
+            };
+            std::unordered_map<std::string, SkelGeomCacheEntry> skelGeomCache;
+
+            auto alignUp64 = [](uint64_t v, uint64_t a) -> uint64_t {
+                return (v + a - 1ull) & ~(a - 1ull);
+            };
+
+            uint64_t totalSingleSlotBytes = 0ull;
+            uint32_t validOptInInstances = 0u;
+
+            for (const auto& inst : optInRefs) {
+                const CookSnapshotFile* targetFile = resolveFile(inst.AssetRef, inst.SourceDirRel);
+                if (!targetFile) {
+                    continue;
+                }
+                const std::string targetExt = ToLowerAscii(PathToUtf8(PathFromUtf8(targetFile->RelativePath).extension()));
+                const CookSnapshotFile* geomFile = nullptr;
+                if (targetExt == ".skelgeom") {
+                    geomFile = targetFile;
+                } else if (targetExt == ".kiteasset" &&
+                           AssetDSL::PeekAssetKindFromFile(targetFile->AbsolutePath) == AssetKind::SkeletalMesh) {
+                    SkeletalMeshDefinition meshDef;
+                    if (AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(targetFile->AbsolutePath), meshDef) &&
+                        !meshDef.GeometryRef.empty()) {
+                        geomFile = resolveFile(
+                            meshDef.GeometryRef,
+                            PathFromUtf8(targetFile->RelativePath).parent_path());
+                    }
+                }
+                if (!geomFile) {
+                    continue;
+                }
+
+                const std::string geomKey = NormalizeLookupKey(geomFile->RelativePath);
+                auto [cacheIt, inserted] = skelGeomCache.try_emplace(geomKey);
+                if (inserted) {
+                    const std::vector<uint8_t> rawBytes = FileSystem::ReadBinaryFile(geomFile->AbsolutePath);
+                    SectionedBinaryReader reader;
+                    std::span<const uint8_t> scluPayload;
+                    SkeletalClusterData clusterData;
+                    if (!rawBytes.empty() &&
+                        SectionedBinaryReader::HasSectionInBuffer(rawBytes, kSkeletalClusterSectionFourCC, "SKLG") &&
+                        reader.Parse(rawBytes, "SKLG") &&
+                        reader.ReadSection(kSkeletalClusterSectionFourCC, kSkeletalClusterSchemaVersion, scluPayload) ==
+                            SectionedBinaryReader::SectionReadStatus::Ok &&
+                        SkeletalClusterBuilder::DeserializeSCLUSection(scluPayload, clusterData) &&
+                        clusterData.IsValid()) {
+                        cacheIt->second.HasValidSCLU = true;
+                        const uint64_t vertBytes = alignUp64(static_cast<uint64_t>(clusterData.SourceVertexCount) * 64ull, 64ull);
+                        const uint64_t prevPosBytes = alignUp64(static_cast<uint64_t>(clusterData.SourceVertexCount) * 16ull, 64ull);
+                        const uint64_t cbvhPayload =
+                            64ull +
+                            alignUp64(static_cast<uint64_t>(clusterData.BVHNodes.size()) * 256ull, 64ull) +
+                            alignUp64(static_cast<uint64_t>(clusterData.BVHClusterIndices.size()) * 4ull, 16ull) +
+                            alignUp64(static_cast<uint64_t>(clusterData.Clusters.size()) * 96ull, 16ull) +
+                            alignUp64(static_cast<uint64_t>(clusterData.Clusters.size()) * 4ull, 16ull) +
+                            alignUp64(static_cast<uint64_t>(clusterData.ClusterLocalTriangles.size()) * 4ull, 64ull);
+                        cacheIt->second.SingleSlotBytes = vertBytes + prevPosBytes + alignUp64(cbvhPayload, 64ull);
+                    }
+                }
+
+                if (!cacheIt->second.HasValidSCLU) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "G006",
+                        geomFile->RelativePath,
+                        inst.NodeLabel + ".SkeletalMeshComponent",
+                        inst.AssetRef,
+                        "Opt-in Skeletal Nanite mesh '" + geomFile->RelativePath +
+                            "' is missing a valid cooked SCLU cluster section and will fall back to space6 skinning at runtime",
+                        inst.Provenance
+                    });
+                } else {
+                    totalSingleSlotBytes += cacheIt->second.SingleSlotBytes;
+                    ++validOptInInstances;
+                }
+            }
+
+            if (profileValid &&
+                profile.SkeletalDeformedArenaBudgetMB >= kMinSkeletalArenaBudgetMB &&
+                profile.SkeletalDeformedArenaBudgetMB <= kMaxSkeletalArenaBudgetMB &&
+                validOptInInstances > 0u) {
+                const uint64_t estThreeSlotBytes = kDeformedArenaFrameSlots * totalSingleSlotBytes;
+                const uint64_t budgetBytes = static_cast<uint64_t>(profile.SkeletalDeformedArenaBudgetMB) * 1024ull * 1024ull;
+                if (estThreeSlotBytes > budgetBytes) {
+                    const uint64_t estMB = (estThreeSlotBytes + (1024ull * 1024ull) - 1ull) / (1024ull * 1024ull);
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "G006",
+                        projRelName,
+                        "CookProfiles." + resolvedProfileName + ".SkeletalDeformedArenaBudgetMB",
+                        std::to_string(profile.SkeletalDeformedArenaBudgetMB),
+                        "SkeletalDeformedArenaBudgetMB (" + std::to_string(profile.SkeletalDeformedArenaBudgetMB) +
+                            " MB) for 3-slot ComputeSkinningArena is exceeded by estimated opt-in working set (~" +
+                            std::to_string(estMB) + " MB across " + std::to_string(validOptInInstances) +
+                            " opt-in instances); excess rigs will fall back to space6 skinning",
+                        { projRelName }
+                    });
+                }
+            }
+        }
+
 
         void ValidateNavigationAssets(const CookSnapshot& snapshot,
                                       const CookGraph& graph,
@@ -2789,6 +3157,8 @@ namespace Kite {
         if (options.ValidateNaniteGeometry) {
             ValidateNaniteGeometryAndMaterials(
                 snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, options, report.Diagnostics);
+            ValidateVSMAndSkeletalNanite(
+                snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, report.Diagnostics);
         }
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
