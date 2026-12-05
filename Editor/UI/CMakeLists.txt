@@ -64,6 +64,9 @@ target_include_directories(KiteEditorUI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
+target_include_directories(KiteEditorUI PRIVATE
+    ${CMAKE_SOURCE_DIR}/ThirdParty/nanosvg
+)
 
 target_link_libraries(KiteEditorUI
     PUBLIC

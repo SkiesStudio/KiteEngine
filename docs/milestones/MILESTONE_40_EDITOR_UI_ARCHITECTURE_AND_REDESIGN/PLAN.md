@@ -71,9 +71,9 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C40-01` | Relocate `Engine/UI/` → `Editor/UI/`, rename `KiteUI` → `KiteEditorUI` (`Kite::EditorUI`) | `M40-A0.1`, `M40-A1.2` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks`, `KiteEditor` build | Proposed |
-| `C40-02` | Split Editor-only fonts/icons into `Editor/Resources/` (excluded from `KiteRuntime`) | `M40-A0.2`, `M40-A1.2` | §1.1, §4.1 | `verify_runtime_export.py`, `KiteRuntime` inspect | Proposed |
-| `C40-03` | Strip `Engine/UI/include` from Script SDK & forbid `nanosvg` outside `EditorUI` | `M40-A0.1`, `M40-A1.1`, `M40-A1.2` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Proposed |
+| `C40-01` | Relocate `Engine/UI/` → `Editor/UI/`, rename `KiteUI` → `KiteEditorUI` (`Kite::EditorUI`) | `M40-A0.1`, `M40-A1.2` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks`, `KiteEditor` build | Completed (Wave 0) |
+| `C40-02` | Split Editor-only fonts/icons into `Editor/Resources/` (excluded from `KiteRuntime`) | `M40-A0.2`, `M40-A1.2` | §1.1, §4.1 | `verify_runtime_export.py`, `KiteRuntime` inspect | Completed (Wave 0) |
+| `C40-03` | Strip `Engine/UI/include` from Script SDK & forbid `nanosvg` outside `EditorUI` | `M40-A0.1`, `M40-A1.1`, `M40-A1.2` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Completed (Wave 0) |
 | `C40-04` | Vendor `ThirdParty/nanosvg`, build `EditorIconAtlas` (21 SVGs, `currentColor`, DPI buckets) | `M40-A1.1`, `M40-B0.1`, `M40-D1.2` | §1.2, §3, §4.2 | `KiteM40EditorIconRasterTests` | Proposed |
 | `C40-05` | 5-tier Neutral Matte Graphite + Warm Amber `EditorTheme` & Win32 Dark Titlebar | `M40-B0.2`, `M40-B1.1` | §1.3, §4.3 | Visual inspection + `KiteEditor` build | Proposed |
 | `C40-06` | Depth primitives in `EditorWidgets` (bevel, shadow, segmented pill, recessed input, empty state) | `M40-B1.2` | §1.4, §4.4 | Visual inspection + `KiteEditor` build | Proposed |

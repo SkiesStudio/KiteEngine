@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Rotate">
+  <title>Rotate</title>
+  <path d="M19.5 11a7.55 7.55 0 1 0-2.3 6.6m-2-6.6h4.3V6.7"/>
+  <circle cx="12" cy="11.8" r="1.45"/>
+</svg>

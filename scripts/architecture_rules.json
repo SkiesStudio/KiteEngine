@@ -1026,7 +1026,10 @@
       "Extensions/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "SceneData": [
       "GLFW/",
@@ -1036,31 +1039,46 @@
       "NRD",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Platform": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Renderer": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Audio": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Asset": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Physics": [
       "GLFW/",
@@ -1069,7 +1087,10 @@
       "NRD",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Navigation": [
       "GLFW/",
@@ -1078,7 +1099,10 @@
       "NRI",
       "NRD",
       "Extensions/",
-      "entt/"
+      "entt/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Animation": [
       "GLFW/",
@@ -1090,7 +1114,10 @@
       "entt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "VFX": [
       "GLFW/",
@@ -1102,13 +1129,19 @@
       "entt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Project": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "EditorUI": [
       "Jolt/",
@@ -1121,45 +1154,66 @@
       "Jolt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Scene": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Runtime": [
       "imgui.h",
       "Jolt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Scripts": [
       "imgui.h",
       "Jolt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "ScriptTooling": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Plugin": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "PluginRuntime": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "RHI": [
       "entt/",
@@ -1167,7 +1221,10 @@
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "PluginSDK": [
       "entt/",
@@ -1176,25 +1233,37 @@
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "PluginServices": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "PhysicsDebug": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Vehicle": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Cooker": [
       "imgui.h",
@@ -1202,7 +1271,10 @@
       "GLFW/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "KiteCooker": [
       "imgui.h",
@@ -1212,7 +1284,10 @@
       "NRD",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "MaterialGraphCompiler": [
       "imgui.h",
@@ -1222,25 +1297,37 @@
       "entt/",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "SceneRendering": [
       "imgui.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Editor": [
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "EngineBundle": [
       "imgui.h",
       "ImGuizmo.h",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ],
     "Foliage": [
       "imgui.h",
@@ -1251,7 +1338,10 @@
       "NRD",
       "Recast",
       "Detour",
-      "recastnavigation/"
+      "recastnavigation/",
+      "nanosvg.h",
+      "nanosvgrast.h",
+      "nanosvg/"
     ]
   },
   "vendor_include_roots": {
@@ -1260,7 +1350,8 @@
     "ThirdParty/glfw/include/GLFW": "GLFW/",
     "ThirdParty/imgui": "imgui.h/",
     "ThirdParty/NRI": "NRI/",
-    "ThirdParty/recastnavigation": "recastnavigation/"
+    "ThirdParty/recastnavigation": "recastnavigation/",
+    "ThirdParty/nanosvg": "nanosvg/"
   },
   "forbidden_source_patterns": [
     {

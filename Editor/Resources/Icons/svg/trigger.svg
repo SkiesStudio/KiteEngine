@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#B9A6EA" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Trigger">
+  <title>Trigger</title>
+  <path d="m12 3.7 7.5 4.2v8.2L12 20.3l-7.5-4.2V7.9L12 3.7Z"/>
+  <path d="M12 8.8v6.4m-3.2-3.2h6.4" stroke-width="1.4"/>
+  <circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/>
+</svg>
