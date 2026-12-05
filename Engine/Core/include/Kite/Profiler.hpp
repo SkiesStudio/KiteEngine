@@ -18,6 +18,8 @@
 
 namespace Kite {
 
+    struct MemoryTelemetrySnapshot;
+
     enum class ProfileEventType : uint8_t {
         ScopeBegin = 0,
         ScopeEnd = 1,
@@ -44,6 +46,7 @@ namespace Kite {
     struct ProfilerGPUTimingPass {
         std::string Name;
         std::string Group;
+        std::string Queue = "Graphics";
         double CPUTimeMs = 0.0;
         double GPUTimeMs = 0.0;
         uint32_t DrawCalls = 0;
@@ -60,6 +63,15 @@ namespace Kite {
         uint64_t VRAMCommittedBytes = 0;
         uint64_t VRAMBudgetBytes = 0;
         float TransientAliasingRatio = 1.0f;
+        uint64_t TransientUnaliasedBytes = 0;
+        uint64_t TransientAliasedBytes = 0;
+        double AsyncQueueOverlapRatio = 0.0;
+        double ExtractionMs = 0.0;
+        double CommandRecordMs = 0.0;
+        double WorkerJobMs = 0.0;
+        double SimulationLodMs = 0.0;
+        double PhysicsStepMs = 0.0;
+        double VfxCpuMs = 0.0;
         std::vector<ProfilerGPUTimingPass> Passes;
     };
 
@@ -110,6 +122,115 @@ namespace Kite {
         ProfilerGPUTimingFrame GPUTiming{};
     };
 
+    struct BenchmarkMetadata {
+        std::string GpuName;
+        std::string DriverVersion;
+        uint64_t VramBytes = 0;
+        std::string CpuName;
+        std::string OsBuild;
+        std::string Backend;
+        std::string BuildConfig;
+        std::string Resolution;
+        float RenderScale = 1.0f;
+        std::string QualityPreset;
+        std::string CommitHash;
+    };
+
+    struct BenchmarkMetricSummary {
+        double Min = 0.0;
+        double P50 = 0.0;
+        double P95 = 0.0;
+        double P99 = 0.0;
+        double Max = 0.0;
+        double Avg = 0.0;
+        uint64_t SampleCount = 0;
+    };
+
+    struct BenchmarkPassSummary {
+        std::string Name;
+        std::string Group;
+        std::string Queue = "Graphics";
+        double P50Ms = 0.0;
+        double P95Ms = 0.0;
+        double MaxMs = 0.0;
+        double AvgMs = 0.0;
+        uint64_t DrawCalls = 0;
+        uint64_t IndirectDraws = 0;
+        uint64_t Dispatches = 0;
+        uint64_t Triangles = 0;
+        uint64_t ValidFrames = 0;
+    };
+
+    class BenchmarkTelemetryAccumulator {
+    public:
+        BenchmarkTelemetryAccumulator() = default;
+        ~BenchmarkTelemetryAccumulator() = default;
+
+        KITE_API void Reset(const BenchmarkMetadata& metadata = {});
+        KITE_API void SetMetadata(const BenchmarkMetadata& metadata);
+        const BenchmarkMetadata& GetMetadata() const noexcept { return m_Metadata; }
+
+        KITE_API void RecordFrame(const ProfilerFrameRecord& frame);
+        KITE_API void RecordGPUTiming(const ProfilerGPUTimingFrame& gpuFrame);
+
+        uint64_t GetFrameCount() const noexcept { return static_cast<uint64_t>(m_CPUSamples.size()); }
+        uint64_t GetValidGPUFrameCount() const noexcept { return static_cast<uint64_t>(m_GPUSamples.size()); }
+
+        KITE_API BenchmarkMetricSummary GetCPUSummary() const;
+        KITE_API BenchmarkMetricSummary GetGPUSummary() const;
+        KITE_API BenchmarkMetricSummary GetCommandRecordSummary() const;
+        KITE_API BenchmarkMetricSummary GetExtractionSummary() const;
+        KITE_API BenchmarkMetricSummary GetWorkerJobSummary() const;
+        KITE_API BenchmarkMetricSummary GetSimulationLodSummary() const;
+        KITE_API BenchmarkMetricSummary GetPhysicsStepSummary() const;
+        KITE_API BenchmarkMetricSummary GetVfxCpuSummary() const;
+        KITE_API double GetAverageAsyncQueueOverlapRatio() const noexcept;
+        KITE_API std::vector<BenchmarkPassSummary> GetPassSummaries() const;
+
+        KITE_API bool ExportSummaryJson(const std::filesystem::path& outputPath,
+                                        const MemoryTelemetrySnapshot* memorySnapshot = nullptr,
+                                        uint64_t droppedEvents = 0) const;
+
+    private:
+        struct SimPhaseAccum {
+            std::string Name;
+            uint64_t TotalInvocations = 0;
+            double TotalMilliseconds = 0.0;
+            uint64_t SampleCount = 0;
+        };
+
+        struct PassAccum {
+            std::string Name;
+            std::string Group;
+            std::string Queue = "Graphics";
+            std::vector<double> GpuSamplesMs;
+            uint64_t DrawCalls = 0;
+            uint64_t IndirectDraws = 0;
+            uint64_t Dispatches = 0;
+            uint64_t Triangles = 0;
+        };
+
+        BenchmarkMetadata m_Metadata{};
+        std::vector<double> m_CPUSamples;
+        std::vector<double> m_GPUSamples;
+        std::vector<double> m_ExtractionSamples;
+        std::vector<double> m_CommandRecordSamples;
+        std::vector<double> m_WorkerJobSamples;
+        std::vector<double> m_SimulationLodSamples;
+        std::vector<double> m_PhysicsStepSamples;
+        std::vector<double> m_VfxCpuSamples;
+        std::vector<SimPhaseAccum> m_SimPhases;
+        std::vector<PassAccum> m_PassAccum;
+        ProfilerPhysicsTelemetrySnapshot m_LastPhysicsTelemetry{};
+        double m_AsyncOverlapSum = 0.0;
+        uint64_t m_AsyncOverlapCount = 0;
+        uint64_t m_LastVRAMCommitted = 0;
+        uint64_t m_LastVRAMBudget = 0;
+        uint64_t m_LastTransientUnaliased = 0;
+        uint64_t m_LastTransientAliased = 0;
+        float m_LastAliasingRatio = 1.0f;
+    };
+
     class ProfilerSession {
     public:
         static constexpr size_t RingSlotCapacity = 8192;
@@ -151,6 +272,15 @@ namespace Kite {
 
         KITE_API void ClearHistory();
         KITE_API void Shutdown();
+
+        KITE_API void SetBenchmarkMetadata(const BenchmarkMetadata& metadata);
+        KITE_API void BeginBenchmarkCapture(const BenchmarkMetadata& metadata = {});
+        KITE_API void EndBenchmarkCapture();
+        KITE_API bool IsBenchmarkCaptureActive() const noexcept;
+        KITE_API uint64_t GetBenchmarkFrameCount() const noexcept;
+        KITE_API BenchmarkMetricSummary GetBenchmarkCPUSummary() const;
+        KITE_API BenchmarkMetricSummary GetBenchmarkGPUSummary() const;
+        KITE_API BenchmarkMetricSummary GetBenchmarkCommandRecordSummary() const;
 
         KITE_API bool ExportChromeTraceJson(const std::filesystem::path& outputPath) const;
         KITE_API bool ExportSummaryJson(const std::filesystem::path& outputPath) const;

@@ -213,14 +213,15 @@ namespace {
         ok &= Check(traceJson.find("\"traceEvents\"") != std::string::npos &&
                     traceJson.find("RingRolloverFrame") != std::string::npos,
                     "Chrome Trace JSON must contain traceEvents and recorded scope names");
-        ok &= Check(summaryJson.find("\"schemaVersion\": 1") != std::string::npos &&
+        ok &= Check(summaryJson.find("\"schemaVersion\": 2") != std::string::npos &&
                     summaryJson.find("\"cpuMs\"") != std::string::npos &&
                     summaryJson.find("\"gpuMs\"") != std::string::npos &&
                     summaryJson.find("\"p50\"") != std::string::npos &&
                     summaryJson.find("\"p99\"") != std::string::npos &&
                     summaryJson.find("\"vram\"") != std::string::npos &&
-                    summaryJson.find("\"transientAliasingRatio\"") != std::string::npos,
-                    "Summary JSON must contain schemaVersion 1, cpuMs/gpuMs percentiles, and vram/aliasing fields");
+                    summaryJson.find("\"transientAliasingRatio\"") != std::string::npos &&
+                    summaryJson.find("\"memory\"") != std::string::npos,
+                    "Summary JSON must contain schemaVersion 2, cpuMs/gpuMs percentiles, memory, and vram/aliasing fields");
 
         std::filesystem::remove_all(tempDir, ec);
         prof.SetEnabled(false);
@@ -341,6 +342,120 @@ namespace {
         return ok;
     }
 
+    bool TestUnboundedBenchmarkAccumulatorAndSchemaV2(Kite::ProfilerSession& prof) {
+        bool ok = true;
+        prof.ClearHistory();
+        prof.SetPaused(false);
+        prof.SetEnabled(true);
+
+        Kite::BenchmarkMetadata meta{};
+        meta.GpuName = "NVIDIA GeForce RTX 3070";
+        meta.DriverVersion = "560.94";
+        meta.VramBytes = 8589934592ull;
+        meta.CpuName = "TestCPU";
+        meta.OsBuild = "Windows11";
+        meta.Backend = "Direct3D12";
+        meta.BuildConfig = "Debug";
+        meta.Resolution = "1920x1080";
+        meta.RenderScale = 0.75f;
+        meta.QualityPreset = "High";
+        meta.CommitHash = "m30test";
+        prof.BeginBenchmarkCapture(meta);
+
+        constexpr uint64_t kFrames = 1200ull;
+        for (uint64_t f = 1ull; f <= kFrames; ++f) {
+            prof.BeginFrame(f);
+            {
+                KITE_PROFILE_SCOPE("M30::UnboundedTestFrame");
+            }
+            Kite::ProfilerSimulationPhaseCumulative sim[1] = {
+                { "FrameScript", f, f * 200000ull }
+            };
+            prof.IngestSimulationPhases(f, sim, 1);
+
+            Kite::ProfilerPhysicsTelemetrySnapshot phys{};
+            phys.Valid = true;
+            phys.TotalSteps = f;
+            phys.LastStepTimeMs = 0.85f;
+            phys.LastActiveBodies = 64u;
+            phys.LastTotalBodies = 128u;
+            phys.TempAllocatorPeakBytes = 1024ull * 1024ull;
+            prof.AttachPhysicsTelemetry(f, phys);
+            prof.EndFrame();
+
+            // Attach GPU timing 4 frames late (forces rollout beyond 240-frame UI ring later)
+            if (f > 4ull) {
+                Kite::ProfilerGPUTimingFrame gpu{};
+                gpu.FrameIndex = f - 4ull;
+                gpu.TotalGPUTimeMs = 6.5 + static_cast<double>(gpu.FrameIndex % 5u) * 0.25;
+                gpu.Valid = true;
+                gpu.VRAMCommittedBytes = 512ull * 1024ull * 1024ull;
+                gpu.VRAMBudgetBytes = 8ull * 1024ull * 1024ull * 1024ull;
+                gpu.TransientUnaliasedBytes = 166ull * 1024ull * 1024ull;
+                gpu.TransientAliasedBytes = 91ull * 1024ull * 1024ull;
+                gpu.TransientAliasingRatio = 91.0f / 166.0f;
+                gpu.AsyncQueueOverlapRatio = 0.35;
+                gpu.ExtractionMs = 0.45;
+                gpu.CommandRecordMs = 0.65;
+                gpu.WorkerJobMs = 0.25;
+                gpu.SimulationLodMs = 0.30;
+                gpu.VfxCpuMs = 0.20;
+                gpu.Passes.push_back({"VisibilityPass", "Visibility", "Graphics", 0.30, 3.20, 4u, 2u, 0u, 250000ull, true});
+                gpu.Passes.push_back({"ClusterLightCull", "Visibility", "AsyncCompute", 0.12, 1.10, 0u, 0u, 3u, 0ull, true});
+                ok &= Check(prof.AttachGPUTimingFrame(gpu), "Late AttachGPUTimingFrame must succeed for rolled-out frame");
+            }
+        }
+        for (uint64_t f = kFrames - 3ull; f <= kFrames; ++f) {
+            Kite::ProfilerGPUTimingFrame gpu{};
+            gpu.FrameIndex = f;
+            gpu.TotalGPUTimeMs = 6.5;
+            gpu.Valid = true;
+            gpu.AsyncQueueOverlapRatio = 0.35;
+            gpu.CommandRecordMs = 0.65;
+            gpu.Passes.push_back({"VisibilityPass", "Visibility", "Graphics", 0.30, 3.20, 4u, 2u, 0u, 250000ull, true});
+            ok &= Check(prof.AttachGPUTimingFrame(gpu), "Trailing AttachGPUTimingFrame must succeed");
+        }
+        prof.EndBenchmarkCapture();
+
+        ok &= Check(prof.GetBenchmarkFrameCount() == kFrames,
+                    "BenchmarkTelemetryAccumulator must capture all 1200 frames without 240-frame truncation");
+        ok &= Check(prof.GetRecentFrames().size() == Kite::ProfilerSession::FrameHistoryCapacity,
+                    "Interactive 240-frame UI ring capacity must remain unchanged");
+        const auto gpuSummary = prof.GetBenchmarkGPUSummary();
+        const auto cmdRecSummary = prof.GetBenchmarkCommandRecordSummary();
+        ok &= Check(gpuSummary.SampleCount == kFrames && gpuSummary.P95 >= gpuSummary.P50 &&
+                    cmdRecSummary.SampleCount == kFrames && cmdRecSummary.P95 < 1.0,
+                    "BenchmarkTelemetryAccumulator must preserve all 1200 GPU and CommandRecord samples");
+
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteEngine" / "ProfilerSchemaV2Test";
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
+        std::filesystem::create_directories(tempDir, ec);
+        const auto summaryV2Path = tempDir / "summary_v2.json";
+        ok &= Check(prof.ExportSummaryJson(summaryV2Path), "ExportSummaryJson schema v2 must succeed");
+
+        const std::string json = ReadTextFile(summaryV2Path);
+        ok &= Check(json.find("\"schemaVersion\": 2") != std::string::npos &&
+                    json.find("\"frameCount\": 1200") != std::string::npos &&
+                    json.find("\"validFrameCount\": 1200") != std::string::npos &&
+                    json.find("\"gpuName\": \"NVIDIA GeForce RTX 3070\"") != std::string::npos &&
+                    json.find("\"commandRecordMs\"") != std::string::npos &&
+                    json.find("\"asyncQueueOverlapRatio\"") != std::string::npos &&
+                    json.find("\"gpuPasses\"") != std::string::npos &&
+                    json.find("\"queue\": \"AsyncCompute\"") != std::string::npos &&
+                    json.find("\"physicsTelemetry\"") != std::string::npos &&
+                    json.find("\"physicalBacking\"") != std::string::npos &&
+                    json.find("\"logicalBreakdown\"") != std::string::npos,
+                    "ExportSummaryJson schema v2 must emit full 1200-frame benchmark metadata, queues, sub-budgets, physics, and memory domains");
+
+        std::filesystem::remove_all(tempDir, ec);
+        prof.BeginBenchmarkCapture({});
+        prof.EndBenchmarkCapture();
+        prof.ClearHistory();
+        prof.SetEnabled(false);
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -354,6 +469,7 @@ int main() {
     ok &= TestMultithreadedRingsAndHistory(prof);
     ok &= TestMemoryTelemetryDomainsAndHooks();
     ok &= TestDynamicScopeAndCounterMacros(prof);
+    ok &= TestUnboundedBenchmarkAccumulatorAndSchemaV2(prof);
 
     prof.Shutdown();
     Kite::MemoryTelemetryRegistry::Get().Shutdown();
