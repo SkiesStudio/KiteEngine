@@ -1768,3 +1768,23 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30BenchmarkTests PROPERTIES LABELS "m30;benchmark;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM30OpenWorldTests
+    src/Test_M30OpenWorldBenchmark.cpp
+)
+target_include_directories(KiteM30OpenWorldTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM30OpenWorldTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM30OpenWorldTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM30OpenWorldTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30OpenWorldTests
+    COMMAND KiteM30OpenWorldTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30OpenWorldTests PROPERTIES LABELS "m30;benchmark;openworld;gpu;validation" TIMEOUT 300)
