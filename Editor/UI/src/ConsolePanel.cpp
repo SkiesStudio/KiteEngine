@@ -1,6 +1,7 @@
 #include <Kite/ConsolePanel.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorWidgets.hpp>
 #include <Kite/UIVectorIcons.hpp>
 #include <Kite/ImGuiLayer.hpp>
@@ -113,29 +114,64 @@ namespace Kite {
             }
         }
 
-        // Helper lambda for UE5 Slate toggle pills
-        auto DrawToggleButton = [](const char* label, bool* state, ImVec2 size = ImVec2(0.0f, 24.0f),
-                                   const ImVec4& accent = EditorTheme::AccentBlue) -> bool {
+        // Calm matte toggle pills & severity filter pills
+        auto DrawToggleButton = [](const char* label, bool* state, ImVec2 size = ImVec2(0.0f, 24.0f)) -> bool {
             const bool active = *state;
-            ImGui::PushStyleColor(ImGuiCol_Button, active ? EditorTheme::WithAlpha(accent, 0.24f) : EditorTheme::BgElevated);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? EditorTheme::WithAlpha(accent, 0.36f) : EditorTheme::BgHover);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::WithAlpha(accent, 0.50f));
-            ImGui::PushStyleColor(ImGuiCol_Border, active ? accent : EditorTheme::BorderSubtle);
+            ImGui::PushStyleColor(ImGuiCol_Button, active ? EditorTheme::AccentPrimaryDim : EditorTheme::BgElevated);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? EditorTheme::WithAlpha(EditorTheme::AccentPrimary, 0.24f) : EditorTheme::BgHover);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::AccentPrimarySoft);
+            ImGui::PushStyleColor(ImGuiCol_Border, active ? EditorTheme::WithAlpha(EditorTheme::AccentPrimary, 0.55f) : EditorTheme::BorderSubtle);
+            ImGui::PushStyleColor(ImGuiCol_Text, active ? EditorTheme::TextPrimary : EditorTheme::TextSecondary);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
             bool clicked = ImGui::Button(label, size);
             ImGui::PopStyleVar();
-            ImGui::PopStyleColor(4);
+            ImGui::PopStyleColor(5);
             if (clicked) {
                 *state = !(*state);
             }
             return clicked;
         };
 
-        // --- 2. UE5 CONSOLE TOOLBAR ---
+        auto DrawSeverityPill = [](const char* id, EditorIconId iconId, size_t count, bool* state,
+                                   const ImVec4& iconAccent, float width) -> bool {
+            const bool active = *state;
+            const ImVec2 pMin = ImGui::GetCursorScreenPos();
+            const ImVec2 pMax(pMin.x + width, pMin.y + 24.0f);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(width, 24.0f));
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
+            if (clicked) *state = !active;
+
+            const ImVec4 bg = active
+                ? EditorTheme::WithAlpha(iconAccent, held ? 0.26f : (hovered ? 0.22f : 0.16f))
+                : (hovered ? EditorTheme::BgHover : EditorTheme::BgElevated);
+            const ImVec4 border = active ? EditorTheme::WithAlpha(iconAccent, 0.48f) : EditorTheme::BorderSubtle;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            EditorWidgets::DrawElevatedSurface(dl, pMin, pMax, bg, 4.0f, false, true, &border);
+
+            const std::string countStr = std::to_string(count);
+            const float iconSz = 13.0f;
+            const ImVec2 txtSz = ImGui::CalcTextSize(countStr.c_str());
+            const float totalW = iconSz + 5.0f + txtSz.x;
+            const float startX = pMin.x + (std::max)(6.0f, (width - totalW) * 0.5f);
+            const float midY = (pMin.y + pMax.y) * 0.5f;
+
+            const ImVec4 finalIconCol = active ? iconAccent : EditorTheme::WithAlpha(iconAccent, 0.45f);
+            const ImVec4 finalTxtCol = active ? EditorTheme::TextPrimary : EditorTheme::TextMuted;
+            EditorIconAtlas::Get().Draw(dl, ImVec2(startX, midY - iconSz * 0.5f), iconSz, iconId, EditorTheme::ToU32(finalIconCol));
+            dl->AddText(ImVec2(startX + iconSz + 5.0f, midY - txtSz.y * 0.5f), EditorTheme::ToU32(finalTxtCol), countStr.c_str());
+            return clicked;
+        };
+
+        // --- 2. CONSOLE TOOLBAR ---
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::BgElevated);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BgHover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::BgActive);
         if (ImGui::Button(KITE_ICON_CODICON_CLEAR " Clear", ImVec2(64.0f, 24.0f))) {
             Clear();
         }
+        ImGui::PopStyleColor(3);
         ImGui::PopStyleVar();
 
         ImGui::SameLine(0.0f, 4.0f);
@@ -151,12 +187,12 @@ namespace Kite {
         EditorWidgets::SearchInput("##ConsoleSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search logs...", 175.0f);
 
         // Dynamic-width severity pills on the right (never clips 4-digit counts)
-        const std::string infoLabel = std::string(KITE_ICON_INFO " ") + std::to_string(infoCount);
-        const std::string warnLabel = std::string(KITE_ICON_WARNING " ") + std::to_string(warnCount);
-        const std::string errLabel  = std::string(KITE_ICON_ERROR " ") + std::to_string(errorCount);
-        const float infoW = std::max(54.0f, ImGui::CalcTextSize(infoLabel.c_str()).x + 16.0f);
-        const float warnW = std::max(54.0f, ImGui::CalcTextSize(warnLabel.c_str()).x + 16.0f);
-        const float errW  = std::max(54.0f, ImGui::CalcTextSize(errLabel.c_str()).x + 16.0f);
+        const std::string infoCountStr = std::to_string(infoCount);
+        const std::string warnCountStr = std::to_string(warnCount);
+        const std::string errCountStr  = std::to_string(errorCount);
+        const float infoW = std::max(52.0f, ImGui::CalcTextSize(infoCountStr.c_str()).x + 30.0f);
+        const float warnW = std::max(52.0f, ImGui::CalcTextSize(warnCountStr.c_str()).x + 30.0f);
+        const float errW  = std::max(52.0f, ImGui::CalcTextSize(errCountStr.c_str()).x + 30.0f);
         const float rightClusterWidth = infoW + warnW + errW + 18.0f;
 
         float rightTargetX = ImGui::GetWindowWidth() - rightClusterWidth;
@@ -167,18 +203,18 @@ namespace Kite {
         }
 
         bool infoState = m_ShowInfo;
-        if (DrawToggleButton(infoLabel.c_str(), &infoState, ImVec2(infoW, 24.0f), EditorTheme::InfoBlue)) {
+        if (DrawSeverityPill("##ConsoleFilterInfo", EditorIconId::Info, infoCount, &infoState, EditorTheme::InfoBlue, infoW)) {
             m_ShowInfo = infoState;
             m_ShowTrace = infoState;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Information Logs (%zu)", infoCount);
 
         ImGui::SameLine(0.0f, 4.0f);
-        DrawToggleButton(warnLabel.c_str(), &m_ShowWarn, ImVec2(warnW, 24.0f), EditorTheme::WarningAmber);
+        DrawSeverityPill("##ConsoleFilterWarn", EditorIconId::Warning, warnCount, &m_ShowWarn, EditorTheme::WarningAmber, warnW);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Warning Logs (%zu)", warnCount);
 
         ImGui::SameLine(0.0f, 4.0f);
-        DrawToggleButton(errLabel.c_str(), &m_ShowError, ImVec2(errW, 24.0f), EditorTheme::ErrorRed);
+        DrawSeverityPill("##ConsoleFilterErr", EditorIconId::Error, errorCount, &m_ShowError, EditorTheme::ErrorRed, errW);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Error Logs (%zu)", errorCount);
 
         ImGui::Separator();
@@ -235,36 +271,41 @@ namespace Kite {
             const auto& entry = displayEntries[i];
             bool isSelected = (m_SelectedMessageIndex == (int)entry.OriginalIndex);
 
-            // Alternating Slate Obsidian row surface
+            // Alternating Matte Graphite row surface
             ImVec4 rowBg = (i % 2 == 0) ? EditorTheme::WithAlpha(EditorTheme::BgPanel, 0.70f)
                                         : EditorTheme::WithAlpha(EditorTheme::BgElevated, 0.45f);
             if (isSelected) {
-                rowBg = EditorTheme::WithAlpha(EditorTheme::AccentBlue, 0.28f);
+                rowBg = EditorTheme::AccentPrimarySoft;
             }
 
             ImGui::PushStyleColor(ImGuiCol_Header, rowBg);
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, EditorTheme::WithAlpha(EditorTheme::BgHover, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_HeaderActive, EditorTheme::WithAlpha(EditorTheme::AccentBlue, 0.42f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, EditorTheme::WithAlpha(EditorTheme::AccentPrimary, 0.35f));
 
             ImVec4 levelCol = EditorTheme::TextPrimary;
-            int severity = 0; // Info
+            EditorIconId severityIcon = EditorIconId::Info;
+            ImVec4 severityTint = EditorTheme::IconMuted;
             switch (entry.Level) {
                 case LogLevel::Trace:
                     levelCol = EditorTheme::TextMuted;
-                    severity = 0;
+                    severityIcon = EditorIconId::Info;
+                    severityTint = EditorTheme::TextMuted;
                     break;
                 case LogLevel::Info:
                     levelCol = EditorTheme::TextPrimary;
-                    severity = 0;
+                    severityIcon = EditorIconId::Info;
+                    severityTint = EditorTheme::InfoBlue;
                     break;
                 case LogLevel::Warn:
                     levelCol = EditorTheme::WarningAmber;
-                    severity = 1;
+                    severityIcon = EditorIconId::Warning;
+                    severityTint = EditorTheme::WarningAmber;
                     break;
                 case LogLevel::Error:
                 case LogLevel::Critical:
                     levelCol = EditorTheme::ErrorRed;
-                    severity = 2;
+                    severityIcon = EditorIconId::Error;
+                    severityTint = EditorTheme::ErrorRed;
                     break;
                 default:
                     break;
@@ -278,7 +319,8 @@ namespace Kite {
                 m_SelectedMessageIndex = (int)entry.OriginalIndex;
             }
 
-            UIIcons::DrawLogSeverityIcon(ImGui::GetWindowDrawList(), ImVec2(rowMin.x + 6.0f, rowMin.y + 3.5f), 14.0f, severity);
+            EditorIconAtlas::Get().Draw(ImGui::GetWindowDrawList(), ImVec2(rowMin.x + 6.0f, rowMin.y + 3.5f),
+                                        14.0f, severityIcon, EditorTheme::ToU32(severityTint));
 
             ImGui::SameLine(26.0f);
             ImFont* codeFont = ImGuiLayer::GetCodeFont();
@@ -300,7 +342,7 @@ namespace Kite {
                 std::string countStr = std::to_string(entry.Count);
                 float countW = ImGui::CalcTextSize(countStr.c_str()).x + 16.0f;
                 ImGui::SameLine(ImGui::GetWindowWidth() - countW - 20.0f);
-                EditorWidgets::CategoryBadge(countStr.c_str(), EditorTheme::AccentBlue, false);
+                EditorWidgets::CategoryBadge(countStr.c_str(), EditorTheme::AccentPrimary, false);
             }
 
             ImGui::PopStyleColor(3);

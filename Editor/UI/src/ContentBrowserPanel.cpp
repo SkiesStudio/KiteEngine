@@ -199,15 +199,54 @@ namespace Kite {
     }
 
     void ContentBrowserPanel::RenderTopBar() {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float btnH = 24.0f;
+        auto DrawMatteBarBtn = [&](const char* id, EditorIconId iconId, const ImVec4& iconTint,
+                                   const char* label, float width, bool active = false, bool chevron = false) -> bool {
+            const ImVec2 pMin = ImGui::GetCursorScreenPos();
+            const ImVec2 pMax(pMin.x + width, pMin.y + btnH);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(width, btnH));
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
+            const ImVec4 bg = active ? EditorTheme::AccentPrimarySoft
+                            : (held ? EditorTheme::BgActive : (hovered ? EditorTheme::BgHover : EditorTheme::BgElevated));
+            const ImVec4 rim = active ? EditorTheme::AccentPrimary
+                             : (hovered ? EditorTheme::BorderStrong : EditorTheme::BorderSubtle);
+            EditorWidgets::DrawElevatedSurface(dl, pMin, pMax, bg, 4.0f, false, true, &rim);
+
+            const float iconSz = 13.0f;
+            const ImVec2 textSz = (label && *label) ? ImGui::CalcTextSize(label) : ImVec2(0.0f, 0.0f);
+            const float chevW = chevron ? (ImGui::CalcTextSize(KITE_ICON_CHEVRON_DOWN).x + 2.0f) : 0.0f;
+            const float totalW = iconSz + (label && *label ? 5.0f + textSz.x : 0.0f) + chevW;
+            const float startX = pMin.x + (std::max)(6.0f, (width - totalW) * 0.5f);
+            const float midY = (pMin.y + pMax.y) * 0.5f;
+
+            const ImVec4 finalIconTint = active ? EditorTheme::AccentPrimaryHover
+                                       : (hovered ? EditorTheme::TextPrimary : iconTint);
+            EditorIconAtlas::Get().Draw(dl, ImVec2(startX, midY - iconSz * 0.5f), iconSz, iconId,
+                                        EditorTheme::ToU32(finalIconTint));
+            if (label && *label) {
+                const ImVec4 textTint = (active || hovered) ? EditorTheme::TextPrimary : EditorTheme::TextSecondary;
+                dl->AddText(ImVec2(startX + iconSz + 5.0f, midY - textSz.y * 0.5f),
+                            EditorTheme::ToU32(textTint), label);
+            }
+            if (chevron) {
+                const ImVec2 chevSz = ImGui::CalcTextSize(KITE_ICON_CHEVRON_DOWN);
+                dl->AddText(ImVec2(pMax.x - chevSz.x - 5.0f, midY - chevSz.y * 0.5f),
+                            EditorTheme::ToU32(EditorTheme::TextMuted), KITE_ICON_CHEVRON_DOWN);
+            }
+            return clicked;
+        };
+
         if (EditorWidgets::HudIconButton("##CBTreeToggle",
                 m_ShowFolderTree ? KITE_ICON_PANEL_LEFT_CLOSE : KITE_ICON_PANEL_LEFT_OPEN,
-                m_ShowFolderTree, "Toggle Folder Tree Sidebar", {}, ImVec2(28.0f, 24.0f))) {
+                m_ShowFolderTree, "Toggle Folder Tree Sidebar", {}, ImVec2(28.0f, btnH))) {
             m_ShowFolderTree = !m_ShowFolderTree;
         }
         ImGui::SameLine(0.0f, 6.0f);
 
-        if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Add " KITE_ICON_CHEVRON_DOWN "##CBAddBtn",
-                                        EditorTheme::AccentPrimary, ImVec2(72.0f, 24.0f))) {
+        if (DrawMatteBarBtn("##CBAddBtn", EditorIconId::Plus, EditorTheme::IconNeutral,
+                            "Add", 66.0f, ImGui::IsPopupOpen("ProjectCreatePopup"), true)) {
             ImGui::OpenPopup("ProjectCreatePopup");
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -219,13 +258,13 @@ namespace Kite {
             ImGui::EndPopup();
         }
 
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 6.0f);
 
         const bool canGoBack = (m_CurrentDirectory != m_RootDirectory) && std::filesystem::exists(m_CurrentDirectory.parent_path());
         if (!canGoBack) {
             ImGui::BeginDisabled(true);
         }
-        if (ImGui::Button(KITE_ICON_ARROW_LEFT " Back", ImVec2(64.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_ARROW_LEFT " Back", ImVec2(64.0f, btnH))) {
             m_CurrentDirectory = m_CurrentDirectory.parent_path();
             m_SelectedEntry.clear();
         }
@@ -234,7 +273,7 @@ namespace Kite {
         }
 
         ImGui::SameLine(0.0f, 4.0f);
-        if (ImGui::Button(KITE_ICON_REFRESH "##CBRefresh", ImVec2(28.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_REFRESH "##CBRefresh", ImVec2(28.0f, btnH))) {
             RefreshThumbnails();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -243,21 +282,21 @@ namespace Kite {
 
         ImGui::SameLine(0.0f, 6.0f);
         const float searchAvail = ImGui::GetContentRegionAvail().x;
-        const float searchW = std::clamp(searchAvail - 220.0f, 95.0f, 195.0f);
+        const float searchW = std::clamp(searchAvail - 216.0f, 95.0f, 195.0f);
         EditorWidgets::SearchInput("##CBSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search assets...", searchW);
 
         ImGui::SameLine(0.0f, 6.0f);
         EditorWidgets::ToolbarSeparator(16.0f);
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button(KITE_ICON_FOLDER_OPEN " Explore", ImVec2(76.0f, 24.0f))) {
+        if (DrawMatteBarBtn("##CBExploreBtn", EditorIconId::FolderOpen, EditorTheme::IconNeutral, "Explore", 78.0f)) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", m_CurrentDirectory.c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
 #endif
         }
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (EditorWidgets::AccentButton(KITE_ICON_HAMMER " Compile (F9)", EditorTheme::CompileCyan, ImVec2(118.0f, 24.0f))) {
+        if (DrawMatteBarBtn("##CBCompileBtn", EditorIconId::Compile, EditorTheme::IconLight, "Compile", 84.0f)) {
             if (m_OnCompileAssetsCallback) {
                 m_OnCompileAssetsCallback();
             }

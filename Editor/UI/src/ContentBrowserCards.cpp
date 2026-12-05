@@ -7,6 +7,7 @@
 #include <Kite/AssetThumbnailManager.hpp>
 #include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorTheme.hpp>
+#include <Kite/EditorWidgets.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/Path.hpp>
@@ -161,13 +162,21 @@ namespace Kite {
         const float cardH = cardMax.y - cardMin.y;
         ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        const ImU32 bgCol = isSelected ? EditorTheme::ToU32(EditorTheme::AccentPrimarySoft)
-                          : (isHovered ? EditorTheme::ToU32(EditorTheme::BgHover)
-                                       : EditorTheme::ToU32(EditorTheme::BgCardThumb));
-        drawList->AddRectFilled(cardMin, cardMax, bgCol, 6.0f);
+        const ImVec4 cardBg = isSelected ? EditorTheme::BgElevated
+                            : (isHovered ? EditorTheme::BgHover : EditorTheme::BgElevated);
+        const ImVec4 cardBorder = isSelected ? EditorTheme::AccentPrimary
+                                : (isHovered ? EditorTheme::BorderStrong : EditorTheme::BorderSubtle);
+        EditorWidgets::DrawElevatedSurface(drawList, cardMin, cardMax, cardBg, 4.0f, true, true, &cardBorder);
 
         const float iconAreaH = cardH * 0.68f;
-        const ImVec2 iconCenter = ImVec2(cardMin.x + cardW * 0.5f, cardMin.y + iconAreaH * 0.52f);
+        const ImVec2 wellMin(cardMin.x + 3.0f, cardMin.y + 3.0f);
+        const ImVec2 wellMax(cardMax.x - 3.0f, cardMin.y + iconAreaH);
+        const ImVec2 iconCenter((wellMin.x + wellMax.x) * 0.5f, (wellMin.y + wellMax.y) * 0.5f);
+
+        // Dark vertical gradient thumbnail well (Lucky Engine aesthetic)
+        const ImU32 wellTopCol = IM_COL32(16, 16, 16, 255);
+        const ImU32 wellBotCol = IM_COL32(28, 28, 28, 255);
+        drawList->AddRectFilledMultiColor(wellMin, wellMax, wellTopCol, wellTopCol, wellBotCol, wellBotCol);
 
         auto* thumbManager = ContentBrowserAccess::ThumbManager(panel);
         if (!ContentBrowserAccess::GuiLayer(panel)) {
@@ -187,8 +196,8 @@ namespace Kite {
         }
 
         if (thumbTex != 0) {
-            const float availW = cardW - 6.0f;
-            const float availH = iconAreaH - 6.0f;
+            const float availW = std::max(8.0f, (wellMax.x - wellMin.x) - 4.0f);
+            const float availH = std::max(8.0f, (wellMax.y - wellMin.y) - 4.0f);
             const glm::vec2 texDim = thumbManager->GetThumbnailDimensions(path);
             float drawW = availW;
             float drawH = availH;
@@ -199,36 +208,30 @@ namespace Kite {
             }
             const float offX = (availW - drawW) * 0.5f;
             const float offY = (availH - drawH) * 0.5f;
-
-            drawList->AddRectFilled(
-                ImVec2(cardMin.x + 3.0f, cardMin.y + 3.0f),
-                ImVec2(cardMax.x - 3.0f, cardMin.y + iconAreaH),
-                EditorTheme::ToU32(EditorTheme::BgInput), 4.0f
-            );
-
-            const ImVec2 thumbMin = ImVec2(cardMin.x + 3.0f + offX, cardMin.y + 3.0f + offY);
-            const ImVec2 thumbMax = ImVec2(thumbMin.x + drawW, thumbMin.y + drawH);
+            const ImVec2 thumbMin(wellMin.x + 2.0f + offX, wellMin.y + 2.0f + offY);
+            const ImVec2 thumbMax(thumbMin.x + drawW, thumbMin.y + drawH);
             drawList->AddImage(
                 static_cast<ImTextureID>(thumbTex),
                 thumbMin, thumbMax,
                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f)
             );
         } else {
-            const float svgSize = std::clamp(iconAreaH * 0.42f, 18.0f, 32.0f);
+            const float svgSize = std::clamp(iconAreaH * 0.44f, 20.0f, 30.0f);
+            const ImVec4 semantic = isDir ? EditorTheme::CatFolder : GetEditorIconSemanticColor(meta.IconId);
             const ImU32 glyphTint = isDir
-                ? EditorTheme::ToU32(EditorTheme::IconMuted)
-                : EditorTheme::ToU32(EditorTheme::IconNeutral, 0.90f);
+                ? EditorTheme::ToU32(semantic, isHovered ? 0.95f : 0.80f)
+                : EditorTheme::ToU32(semantic, isHovered ? 1.00f : 0.88f);
             EditorIconAtlas::Get().DrawCentered(drawList, iconCenter, svgSize, meta.IconId, glyphTint);
         }
 
+        // Lower Footer Area: Filename + Muted Uppercase Type Tag
         const float footerH = cardH - iconAreaH;
-        const ImVec2 footerMin(cardMin.x, cardMin.y + iconAreaH);
-        const ImVec2 footerMax = cardMax;
-
-        const ImU32 footerBg = isSelected ? EditorTheme::ToU32(EditorTheme::AccentPrimarySoft, 1.35f)
+        const ImVec2 footerMin(cardMin.x + 1.0f, cardMin.y + iconAreaH);
+        const ImVec2 footerMax(cardMax.x - 1.0f, cardMax.y - 1.0f);
+        const ImU32 footerBg = isSelected ? EditorTheme::ToU32(EditorTheme::AccentPrimarySoft)
                              : (isHovered ? EditorTheme::ToU32(EditorTheme::BgHover)
-                                          : EditorTheme::ToU32(EditorTheme::BgElevated));
-        drawList->AddRectFilled(footerMin, footerMax, footerBg, 6.0f, ImDrawFlags_RoundBottom);
+                                          : EditorTheme::ToU32(EditorTheme::BgPanel));
+        drawList->AddRectFilled(footerMin, footerMax, footerBg, 3.5f, ImDrawFlags_RoundBottom);
         drawList->AddLine(footerMin, ImVec2(footerMax.x, footerMin.y), EditorTheme::ToU32(EditorTheme::BorderSubtle), 1.0f);
 
         std::string label = filenameStr;
@@ -242,28 +245,47 @@ namespace Kite {
             }
         }
 
-        ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
-        const float textMaxW = cardW - 8.0f;
+        ImFont* regularFont = ImGuiLayer::GetRegularFont() ? ImGuiLayer::GetRegularFont() : ImGui::GetFont();
+        ImFont* smallFont = ImGuiLayer::GetSmallFont() ? ImGuiLayer::GetSmallFont() : regularFont;
+        const float nameFontSz = ImGui::GetFontSize();
+        const float tagFontSz = smallFont ? std::min(11.5f, nameFontSz * 0.82f) : nameFontSz * 0.82f;
+
+        ImVec2 textSize = regularFont ? regularFont->CalcTextSizeA(nameFontSz, FLT_MAX, -1.0f, label.c_str())
+                                      : ImGui::CalcTextSize(label.c_str());
+        const float textMaxW = cardW - 10.0f;
         if (textSize.x > textMaxW && label.length() > 4) {
-            while (label.length() > 3 && ImGui::CalcTextSize((label + "..").c_str()).x > textMaxW) {
+            while (label.length() > 3) {
+                const std::string probe = label + "..";
+                const float probeW = regularFont ? regularFont->CalcTextSizeA(nameFontSz, FLT_MAX, -1.0f, probe.c_str()).x
+                                                 : ImGui::CalcTextSize(probe.c_str()).x;
+                if (probeW <= textMaxW) break;
                 label.pop_back();
             }
             label += "..";
-            textSize = ImGui::CalcTextSize(label.c_str());
+            textSize = regularFont ? regularFont->CalcTextSizeA(nameFontSz, FLT_MAX, -1.0f, label.c_str())
+                                   : ImGui::CalcTextSize(label.c_str());
         }
 
-        const ImVec2 textPos = ImVec2(cardMin.x + (cardW - textSize.x) * 0.5f,
-                                      footerMin.y + (footerH - textSize.y) * 0.5f);
-        const ImU32 textCol = isSelected ? EditorTheme::ToU32(EditorTheme::TextPrimary)
-                            : (isHovered ? EditorTheme::ToU32(EditorTheme::TextPrimary)
-                                         : EditorTheme::ToU32(EditorTheme::TextSecondary));
-        drawList->AddText(textPos, textCol, label.c_str());
+        const ImVec2 tagSize = smallFont ? smallFont->CalcTextSizeA(tagFontSz, FLT_MAX, -1.0f, meta.Tag)
+                                         : ImGui::CalcTextSize(meta.Tag);
+        const float lineGap = 2.0f;
+        const float blockH = textSize.y + lineGap + tagSize.y;
+        const float startTextY = footerMin.y + std::max(2.0f, (footerH - blockH) * 0.5f);
 
-        const ImU32 borderCol = isSelected ? EditorTheme::ToU32(EditorTheme::AccentPrimary)
-                              : (isHovered ? EditorTheme::ToU32(EditorTheme::BorderStrong)
-                                           : EditorTheme::ToU32(EditorTheme::BorderSubtle));
-        const float borderThickness = isSelected ? 1.5f : 1.0f;
-        drawList->AddRect(cardMin, cardMax, borderCol, 6.0f, 0, borderThickness);
+        const ImU32 nameCol = (isSelected || isHovered)
+            ? EditorTheme::ToU32(EditorTheme::TextPrimary)
+            : EditorTheme::ToU32(EditorTheme::TextSecondary);
+        drawList->AddText(regularFont, nameFontSz,
+                          ImVec2(cardMin.x + (cardW - textSize.x) * 0.5f, startTextY),
+                          nameCol, label.c_str());
+        drawList->AddText(smallFont, tagFontSz,
+                          ImVec2(cardMin.x + (cardW - tagSize.x) * 0.5f, startTextY + textSize.y + lineGap),
+                          EditorTheme::ToU32(isSelected ? EditorTheme::AccentPrimaryHover : EditorTheme::TextMuted),
+                          meta.Tag);
+
+        if (isSelected || isHovered) {
+            drawList->AddRect(cardMin, cardMax, EditorTheme::ToU32(cardBorder), 4.0f, 0, isSelected ? 1.5f : 1.0f);
+        }
 
         if (isHovered) {
             ImGui::BeginTooltip();

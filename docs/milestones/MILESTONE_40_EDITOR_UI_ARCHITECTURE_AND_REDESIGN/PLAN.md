@@ -77,10 +77,10 @@
 | `C40-04` | Vendor `ThirdParty/nanosvg`, build `EditorIconAtlas` (61 SVGs, zero PNGs, `currentColor`, DPI buckets) | `M40-A1.1`, `M40-B0.1`, `M40-D1.2` | §1.2, §3, §4.2 | `KiteM40EditorIconRasterTests` | Completed (Wave 1) |
 | `C40-05` | 5-tier Neutral Matte Graphite + Warm Amber `EditorTheme` & Win32 Dark Titlebar | `M40-B0.2`, `M40-B1.1` | §1.3, §4.3 | Visual inspection + `KiteEditor` build | Completed (Wave 1) |
 | `C40-06` | Depth primitives in `EditorWidgets` (bevel, shadow, segmented pill, recessed input, empty state) | `M40-B1.2` | §1.4, §4.4 | Visual inspection + `KiteEditor` build | Completed (Wave 1) |
-| `C40-07` | Surgical split of `ContentBrowserPanel` & `SceneHierarchyPanel`/Inspector + `EditorAssetSpawnHelper` | `M40-C0.1`, `M40-C0.2`, `M40-C2.2` | §1.5, §4.5 | `KiteEditor` build + CPU CTests | Proposed |
-| `C40-08` | Option-B Top Chrome & Viewport Header Bar segmented `EditorIconAtlas` pills | `M40-C1.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Proposed |
-| `C40-09` | 3-column Hierarchy (`Label \| Components [14px SVG] \| Visibility`) & minimal Inspector | `M40-C1.2`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + Undo/Visibility check | Proposed |
-| `C40-10` | Matte Content Browser cards/folders & calm Console filter/severity hierarchy | `M40-C2.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Proposed |
+| `C40-07` | Surgical split of `ContentBrowserPanel` & `SceneHierarchyPanel`/Inspector + `EditorAssetSpawnHelper` | `M40-C0.1`, `M40-C0.2`, `M40-C2.2` | §1.5, §4.5 | `KiteEditor` build + CPU CTests | Completed (Wave 2) |
+| `C40-08` | Option-B Top Chrome & Viewport Header Bar segmented `EditorIconAtlas` pills | `M40-C1.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Completed (Wave 2) |
+| `C40-09` | 3-column Hierarchy (`Label \| Components [14px SVG] \| Visibility`) & minimal Inspector | `M40-C1.2`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + Undo/Visibility check | Completed (Wave 2) |
+| `C40-10` | Matte Content Browser cards/folders & calm Console filter/severity hierarchy | `M40-C2.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Completed (Wave 2) |
 | `C40-11` | Purge prominent purple/neon hardcodes in secondary panels/studios & retire old `UIVectorIcons` | `M40-D1.1`, `M40-D1.2` | §1.5, §4.2 | Code audit + `KiteEditor` visual inspection | Proposed |
 | `C40-12` | D3D12/Vulkan visual verification, `check_architecture.py`, `verify_runtime_export.py` & closure | `M40-D2.1`, `M40-D2.2` | §2, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Proposed |
 
