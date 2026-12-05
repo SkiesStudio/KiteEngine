@@ -214,8 +214,8 @@ namespace {
         skelData.Vertices[1].Position = { 1.0f, 0.0f, 0.0f };
         skelData.Vertices[2].Position = { 0.0f, 1.0f, 0.0f };
         for (auto& v : skelData.Vertices) {
-            v.JointIndices = { 0u, 0u, 0u, 0u };
-            v.JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+            v.SetJointIndices({ 0u, 0u, 0u, 0u });
+            v.SetJointWeights({ 1.0f, 0.0f, 0.0f, 0.0f });
         }
         skelData.Indices = { 0u, 1u, 2u };
         skelData.Submeshes = { { 0u, 3u, 0u } };

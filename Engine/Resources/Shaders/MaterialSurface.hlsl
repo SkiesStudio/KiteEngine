@@ -256,21 +256,25 @@ PSInput VSMain(VSInput input) {
 
 struct SkinnedVSInput {
     float3 Position     : POSITION;
-    float3 Normal       : NORMAL;
-    float4 Tangent      : TANGENT;
+    float2 NormalOct    : NORMAL;
+    float2 TangentOct   : TANGENT;
     float2 TexCoord     : TEXCOORD0;
     float4 Color        : COLOR0;
     uint4  JointIndices : BLENDINDICES0;
     float4 JointWeights : BLENDWEIGHT0;
+    float2 TexCoord1    : TEXCOORD1;
+    uint   MorphAux     : TEXCOORD2;
 };
 
 PSInput VSMainSkinned(SkinnedVSInput input) {
     PSInput output;
+    float3 bindNormal = KiteDecodeOctahedral(input.NormalOct);
+    float4 bindTangent = KiteDecodeOctahedralTangent(input.TangentOct);
     float3 skinnedPos;
     float3 skinnedNormal;
     float4 skinnedTangent;
     KiteSkinVertex(u_SkinCurrPaletteOffset,
-                   input.Position, input.Normal, input.Tangent,
+                   input.Position, bindNormal, bindTangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNormal, skinnedTangent);
     float4 world = mul(u_Model, float4(skinnedPos, 1.0));

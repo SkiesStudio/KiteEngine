@@ -296,8 +296,9 @@ namespace {
                 for (uint32_t vi = 0u; vi < dAlloc.VertexCount; ++vi) {
                     const auto& sv = rig.MeshData.Vertices[vi];
                     const glm::vec4 p4(sv.Position, 1.0f);
-                    const float w0 = sv.JointWeights.x;
-                    const float w1 = sv.JointWeights.y;
+                    const glm::vec4 weights = sv.GetJointWeights();
+                    const float w0 = weights.x;
+                    const float w1 = weights.y;
 
                     const glm::vec3 expCurr = w0 * sv.Position + w1 * glm::vec3(currBone1 * p4);
                     const glm::vec3 expPrev = w0 * sv.Position + w1 * glm::vec3(prevBone1 * p4);

@@ -12,7 +12,20 @@
 
 #define KITE_SKIN_BVH_SLOT_READY_BIT 0x80000000u
 
-struct KiteSkinnedSourceVertex96 {
+struct KiteSkinnedSourceVertex48 {
+    float3 Position;       // offset  0
+    uint   NormalOct;      // offset 12
+    uint   TangentOct;     // offset 16
+    uint   TexCoord0;      // offset 20
+    uint   Color;          // offset 24
+    uint   JointIndices01; // offset 28
+    uint   JointIndices23; // offset 32
+    uint   JointWeights;   // offset 36
+    uint   TexCoord1;      // offset 40
+    uint   MorphAux;       // offset 44
+};
+
+struct KiteSkinnedSourceVertexUnpacked {
     float3 Position;
     float3 Normal;
     float4 Tangent;
@@ -54,13 +67,21 @@ cbuffer ComputeSkinDispatchCB : register(b0, space0) {
     uint u_Reserved0;
 };
 
-StructuredBuffer<KiteSkinnedSourceVertex96> g_SourceSkinnedVertices : register(t0, space2);
+StructuredBuffer<KiteSkinnedSourceVertex48> g_SourceSkinnedVertices : register(t0, space2);
 ByteAddressBuffer                           g_SourceSCLU            : register(t1, space2);
 RWByteAddressBuffer                         u_DeformedArena         : register(u2, space2);
 
-// Wrapper seam preserving drop-in parity for future M29C 48B SkeletalVertex compaction.
-KiteSkinnedSourceVertex96 KiteLoadSkeletalSourceVertex(uint vertIdx) {
-    return g_SourceSkinnedVertices[vertIdx];
+KiteSkinnedSourceVertexUnpacked KiteLoadSkeletalSourceVertex(uint vertIdx) {
+    KiteSkinnedSourceVertex48 p = g_SourceSkinnedVertices[vertIdx];
+    KiteSkinnedSourceVertexUnpacked o;
+    o.Position = p.Position;
+    o.Normal = KiteDecodeOctahedral(KiteUnpackSnorm16x2(p.NormalOct));
+    o.Tangent = KiteDecodeOctahedralTangent(KiteUnpackSnorm16x2(p.TangentOct));
+    o.TexCoord = KiteUnpackHalf2(p.TexCoord0);
+    o.Color = KiteUnpackUnorm8x4(p.Color);
+    o.JointIndices = KiteUnpackUint16x4(p.JointIndices01, p.JointIndices23);
+    o.JointWeights = KiteUnpackUnorm8x4(p.JointWeights);
+    return o;
 }
 
 [numthreads(64, 1, 1)]
@@ -70,7 +91,7 @@ void CSSkinVertices(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
-    KiteSkinnedSourceVertex96 src = KiteLoadSkeletalSourceVertex(vIdx);
+    KiteSkinnedSourceVertexUnpacked src = KiteLoadSkeletalSourceVertex(vIdx);
 
     float3 outPos = src.Position;
     float3 outNormal = src.Normal;

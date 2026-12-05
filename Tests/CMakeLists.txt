@@ -518,6 +518,29 @@ add_test(
 )
 set_tests_properties(KiteM29CAnimationModularityAndIKTests PROPERTIES LABELS "cpu;animation;m29c" TIMEOUT 120)
 
+add_executable(KiteM29CCompressionAndVertex48BTests
+    src/Test_M29CCompressionAndVertex48B.cpp
+)
+target_link_libraries(KiteM29CCompressionAndVertex48BTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM29CCompressionAndVertex48BTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29CCompressionAndVertex48BTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29CCompressionAndVertex48BTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29CCompressionAndVertex48BTests
+    COMMAND KiteM29CCompressionAndVertex48BTests
+)
+set_tests_properties(KiteM29CCompressionAndVertex48BTests PROPERTIES LABELS "m29c;animation;gpu;validation" TIMEOUT 240)
+
 add_executable(KiteM29ECpuVfxConcurrencyTests
     src/Test_M29ECpuVfxConcurrency.cpp
 )

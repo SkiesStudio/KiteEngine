@@ -19,6 +19,46 @@ cbuffer SkinnedDrawConstants : register(KITE_SKIN_CONSTANTS_REGISTER, space0) {
 
 StructuredBuffer<float4> g_SkinBonePalette : register(t0, space6);
 
+// 48-byte compacted vertex unpacking helpers (must match Kite::VertexPacking bit-for-bit).
+float3 KiteDecodeOctahedral(float2 oct) {
+    float3 n = float3(oct.x, oct.y, 1.0f - abs(oct.x) - abs(oct.y));
+    float t = max(-n.z, 0.0f);
+    n.x += (n.x >= 0.0f) ? -t : t;
+    n.y += (n.y >= 0.0f) ? -t : t;
+    float lenSq = dot(n, n);
+    return (lenSq > 1e-12f) ? (n * rsqrt(lenSq)) : float3(0.0f, 1.0f, 0.0f);
+}
+
+float4 KiteDecodeOctahedralTangent(float2 tanOctSigned) {
+    float handedness = (tanOctSigned.y < 0.0f) ? -1.0f : 1.0f;
+    float qMag = abs(tanOctSigned.y) * 32767.0f;
+    float yMag = clamp((qMag - 1.0f) / 32766.0f, 0.0f, 1.0f);
+    float oy = yMag * 2.0f - 1.0f;
+    return float4(KiteDecodeOctahedral(float2(tanOctSigned.x, oy)), handedness);
+}
+
+float2 KiteUnpackSnorm16x2(uint packed) {
+    int lo = int(packed << 16) >> 16;
+    int hi = int(packed) >> 16;
+    return clamp(float2(float(lo), float(hi)) / 32767.0f, -1.0f, 1.0f);
+}
+
+float2 KiteUnpackHalf2(uint packed) {
+    return float2(f16tof32(packed & 0xFFFFu), f16tof32(packed >> 16u));
+}
+
+float4 KiteUnpackUnorm8x4(uint packed) {
+    return float4(
+        float((packed >> 0u) & 0xFFu),
+        float((packed >> 8u) & 0xFFu),
+        float((packed >> 16u) & 0xFFu),
+        float((packed >> 24u) & 0xFFu)) / 255.0f;
+}
+
+uint4 KiteUnpackUint16x4(uint lo, uint hi) {
+    return uint4(lo & 0xFFFFu, lo >> 16u, hi & 0xFFFFu, hi >> 16u);
+}
+
 void KiteLoadSkinRows(uint paletteOffset, uint jointIndex, out float4 r0, out float4 r1, out float4 r2) {
     const uint clampedJoint = (u_SkinJointCount > 0u) ? min(jointIndex, u_SkinJointCount - 1u) : 0u;
     const uint baseIdx = (paletteOffset + clampedJoint) * 3u;

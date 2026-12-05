@@ -50,12 +50,14 @@ SamplerState MaterialSampler : register(s0,space0);
 
 struct SkinnedInput {
     float3 Position : POSITION;
-    float3 Normal : NORMAL;
-    float4 Tangent : TANGENT;
+    float2 NormalOct : NORMAL;
+    float2 TangentOct : TANGENT;
     float2 UV : TEXCOORD0;
     float4 Color : COLOR0;
     uint4 JointIndices : BLENDINDICES0;
     float4 JointWeights : BLENDWEIGHT0;
+    float2 TexCoord1 : TEXCOORD1;
+    uint MorphAux : TEXCOORD2;
 };
 #endif
 struct Input {

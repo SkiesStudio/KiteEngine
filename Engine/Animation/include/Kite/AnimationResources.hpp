@@ -34,7 +34,7 @@ namespace Kite {
     /// Unified thread-safe weak-pointer flyweight cache for immutable animation runtime resources.
     class AnimationResourceCache {
     public:
-        static AnimationResourceCache& Get();
+        KITE_API static AnimationResourceCache& Get();
 
         std::shared_ptr<const Skeleton> FindSkeleton(const std::string& pathKey, uint64_t revision) const;
         void StoreSkeleton(const std::string& pathKey, uint64_t revision, const std::shared_ptr<const Skeleton>& skeleton);
@@ -58,7 +58,7 @@ namespace Kite {
                           const std::string& rigSignature,
                           const std::shared_ptr<const CompiledControllerProgram>& program);
 
-        void Clear();
+        KITE_API void Clear();
         size_t GetCachedCount() const;
     };
 
@@ -73,7 +73,7 @@ namespace Kite {
     std::shared_ptr<const Skeleton> LoadAnimationSkeleton(const std::string& reference,
                                                           const std::string& ownerPath = "",
                                                           std::string* diagnostic = nullptr);
-    std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string& reference,
+    KITE_API std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string& reference,
                                                                    const std::shared_ptr<const Skeleton>& rig,
                                                                    const std::string& ownerPath = "",
                                                                    std::string* diagnostic = nullptr);
