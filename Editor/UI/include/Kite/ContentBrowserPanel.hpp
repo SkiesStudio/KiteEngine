@@ -55,6 +55,7 @@ namespace Kite {
         void SetImGuiLayer(ImGuiLayer* layer);
 
     private:
+        friend struct ContentBrowserAccess;
         void RenderTopBar();
         void RenderBreadcrumb();
         void RenderFolderTree(float height);

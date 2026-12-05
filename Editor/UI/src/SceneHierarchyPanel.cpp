@@ -32,6 +32,7 @@
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
 #include <Kite/EditorWidgets.hpp>
+#include <Kite/EditorAssetSpawnHelper.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/UI/UINode.hpp>
 #include <Kite/UI/UIDocument.hpp>
@@ -527,72 +528,11 @@ namespace Kite {
 
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
                         const char* pathStr = static_cast<const char*>(payload->Data);
-                        std::filesystem::path p(pathStr);
-                        std::string ext = p.extension().string();
-                        std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                        if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
-                            auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f));
-                            if (spawned) {
-                                m_SelectedEntity = spawned;
-                            }
-                        } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                            {
-                                if (ext != ".kitemesh" && ext != ".kite") {
-                                    std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
-                                    if (!std::filesystem::exists(kitePath)) {
-                                        AssetSerializer::AutoConvertModel(p, kitePath, true);
-                                    }
-                                    p = kitePath;
-                                }
-
-                            auto pkg = AssetSerializer::LoadPackage(p);
-                            if (pkg.Success) {
-                                glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                                if (pkg.IsPackage) {
-                                    std::string rootTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
-                                    auto rootEntity = m_Scene->CreateEntity(rootTag);
-                                    rootEntity.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                    auto& rootHierarchy = rootEntity.AddComponent<HierarchyComponent>();
-
-                                    for (const auto& part : pkg.Parts) {
-                                        auto childEntity = m_Scene->CreateEntity(part.Name);
-                                        auto& ct = childEntity.AddComponent<TransformComponent>(part.LocalTranslation, part.LocalScale);
-                                        ct.Rotation = part.LocalRotation;
-
-                                        auto partFullPath = p.parent_path() / part.RelativePath;
-                                        auto& mc = childEntity.AddComponent<MeshInstance3D>(
-                                            partFullPath.string(),
-                                            part.LoadedMesh.SourceData.PatternMode,
-                                            part.LoadedMesh.SourceData.TileScale,
-                                            part.LoadedMesh.SourceData.ColorPrimary,
-                                            part.LoadedMesh.SourceData.ColorSecondary
-                                        );
-                                        mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                                        childEntity.AddComponent<HierarchyComponent>((entt::entity)rootEntity);
-                                        rootHierarchy.Children.push_back((entt::entity)childEntity);
-                                    }
-                                    m_SelectedEntity = rootEntity;
-                                    KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Scene Hierarchy drop", 
-                                        rootTag, pkg.Parts.size());
-                                } else if (!pkg.Parts.empty()) {
-                                    const auto& part = pkg.Parts[0];
-                                    std::string entityTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
-                                    auto newEnt = m_Scene->CreateEntity(entityTag);
-                                    newEnt.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                    auto& mc = newEnt.AddComponent<MeshInstance3D>(
-                                        p.string(),
-                                        part.LoadedMesh.SourceData.PatternMode,
-                                        part.LoadedMesh.SourceData.TileScale,
-                                        part.LoadedMesh.SourceData.ColorPrimary,
-                                        part.LoadedMesh.SourceData.ColorSecondary
-                                    );
-                                    mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
-                                    m_SelectedEntity = newEnt;
-                                    KITE_INFO("Instantiated 3D model '{0}' via Scene Hierarchy drop", p.filename().string());
-                                }
-                            }
-                        }
+                        const std::filesystem::path p(pathStr);
+                        const auto spawnRes = InstantiateSceneAsset(
+                            *m_Scene, m_PhysicsScene, p, glm::vec3(0.0f, 0.0f, 0.0f), nullptr, "Scene Hierarchy drop");
+                        if (spawnRes.SpawnedEntity) {
+                            m_SelectedEntity = spawnRes.SpawnedEntity;
                         }
                     }
                     ImGui::EndDragDropTarget();
@@ -626,140 +566,7 @@ namespace Kite {
         }
 
         // 2. Properties / Inspector Window
-        if (!p_propertiesOpen || *p_propertiesOpen) {
-            ImGui::SetNextWindowSize(ImVec2(340.0f, 500.0f), ImGuiCond_FirstUseEver);
-            if (ImGui::Begin("Inspector", nullptr)) {
-                bool hasEntity = (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity));
-                bool hasAsset = (!m_SelectedAsset.empty() && std::filesystem::exists(m_SelectedAsset));
-
-                // Dual-Context Mode Switcher Tab Bar
-                if (hasEntity && hasAsset) {
-                    float tabWidth = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.5f;
-                    bool isEntityMode = (m_InspectorMode == InspectorMode::Entity);
-                    bool isAssetMode = (m_InspectorMode == InspectorMode::Asset);
-
-                    if (isEntityMode) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.45f, 0.85f, 1.0f));
-                    if (ImGui::Button("Scene Entity", ImVec2(tabWidth, 24.0f))) {
-                        m_InspectorMode = InspectorMode::Entity;
-                    }
-                    if (isEntityMode) ImGui::PopStyleColor();
-
-                    ImGui::SameLine();
-
-                    if (isAssetMode) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.45f, 0.85f, 1.0f));
-                    if (ImGui::Button("Asset File", ImVec2(tabWidth, 24.0f))) {
-                        m_InspectorMode = InspectorMode::Asset;
-                    }
-                    if (isAssetMode) ImGui::PopStyleColor();
-
-                    ImGui::Separator();
-                    ImGui::Spacing();
-                }
-
-                if (m_InspectorMode == InspectorMode::Entity && hasEntity) {
-                    DrawComponents(m_SelectedEntity);
-                } else if (m_InspectorMode == InspectorMode::Asset && hasAsset) {
-                    DrawAssetProperties(m_SelectedAsset);
-                } else if (hasEntity) {
-                    DrawComponents(m_SelectedEntity);
-                } else if (hasAsset) {
-                    DrawAssetProperties(m_SelectedAsset);
-                } else {
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("No entity selected.");
-                    ImGui::TextWrapped("Select an entity in Hierarchy to inspect its components, or drag a 3D model (.obj) from Project to instantiate.");
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::Spacing();
-
-                    float availW = ImGui::GetContentRegionAvail().x;
-                    if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Create Entity", EditorTheme::AccentBlue, ImVec2(availW, 28.0f))) {
-                        ImGui::OpenPopup("PropsCreateEntityPopup");
-                    }
-
-                    if (ImGui::BeginPopup("PropsCreateEntityPopup")) {
-                        DrawCreateMenu();
-                        ImGui::EndPopup();
-                    }
-
-                    // Drag & Drop to instantiate when no entity selected
-                    if (ImGui::BeginDragDropTarget()) {
-                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                            const char* pathStr = static_cast<const char*>(payload->Data);
-                            std::filesystem::path p(pathStr);
-                            std::string ext = p.extension().string();
-                            std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                            if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
-                                auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f));
-                                if (spawned) {
-                                    m_SelectedEntity = spawned;
-                                }
-                            } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                                {
-                                    if (ext != ".kitemesh" && ext != ".kite") {
-                                        std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
-                                        if (!std::filesystem::exists(kitePath)) {
-                                            AssetSerializer::AutoConvertModel(p, kitePath, true);
-                                        }
-                                        p = kitePath;
-                                    }
-
-                                auto pkg = AssetSerializer::LoadPackage(p);
-                                if (pkg.Success) {
-                                    glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                                    if (pkg.IsPackage) {
-                                        std::string rootTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
-                                        auto rootEntity = m_Scene->CreateEntity(rootTag);
-                                        rootEntity.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                        auto& rootHierarchy = rootEntity.AddComponent<HierarchyComponent>();
-
-                                        for (const auto& part : pkg.Parts) {
-                                            auto childEntity = m_Scene->CreateEntity(part.Name);
-                                            auto& ct = childEntity.AddComponent<TransformComponent>(part.LocalTranslation, part.LocalScale);
-                                            ct.Rotation = part.LocalRotation;
-
-                                            auto partFullPath = p.parent_path() / part.RelativePath;
-                                            auto& mc = childEntity.AddComponent<MeshInstance3D>(
-                                                partFullPath.string(),
-                                                part.LoadedMesh.SourceData.PatternMode,
-                                                part.LoadedMesh.SourceData.TileScale,
-                                                part.LoadedMesh.SourceData.ColorPrimary,
-                                                part.LoadedMesh.SourceData.ColorSecondary
-                                            );
-                                            mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                                            childEntity.AddComponent<HierarchyComponent>((entt::entity)rootEntity);
-                                            rootHierarchy.Children.push_back((entt::entity)childEntity);
-                                        }
-                                        m_SelectedEntity = rootEntity;
-                                        KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Properties drop", 
-                                            rootTag, pkg.Parts.size());
-                                    } else if (!pkg.Parts.empty()) {
-                                        const auto& part = pkg.Parts[0];
-                                        std::string entityTag = pkg.Name.empty() ? p.stem().string() : pkg.Name;
-                                        auto newEnt = m_Scene->CreateEntity(entityTag);
-                                        newEnt.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
-                                        auto& mc = newEnt.AddComponent<MeshInstance3D>(
-                                            p.string(),
-                                            part.LoadedMesh.SourceData.PatternMode,
-                                            part.LoadedMesh.SourceData.TileScale,
-                                            part.LoadedMesh.SourceData.ColorPrimary,
-                                            part.LoadedMesh.SourceData.ColorSecondary
-                                        );
-                                        mc.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
-                                        m_SelectedEntity = newEnt;
-                                        KITE_INFO("Instantiated 3D model '{0}' via Properties drop", p.filename().string());
-                                    }
-                                }
-                            }
-                            }
-                        }
-                        ImGui::EndDragDropTarget();
-                    }
-                }
-            }
-            ImGui::End();
-        }
+        RenderInspectorWindow(p_propertiesOpen);
 
         // Global Scene Hierarchy / Inspector Shortcuts (when not typing in an InputText)
         if (!ImGui::GetIO().WantTextInput) {

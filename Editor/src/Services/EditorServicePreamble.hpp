@@ -51,6 +51,7 @@
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
 #include <Kite/EditorWidgets.hpp>
+#include <Kite/EditorAssetSpawnHelper.hpp>
 
 #ifdef _WIN32
     #ifndef NOMINMAX

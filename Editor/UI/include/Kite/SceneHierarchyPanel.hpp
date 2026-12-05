@@ -106,6 +106,7 @@ namespace Kite {
 
     private:
         friend struct InspectorAccess;
+        void RenderInspectorWindow(bool* p_propertiesOpen);
         void DrawEntityNode(Entity entity);
         void DrawComponents(Entity entity);
         void DrawAddComponentPopup(Entity entity);

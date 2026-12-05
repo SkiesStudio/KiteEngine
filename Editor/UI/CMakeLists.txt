@@ -9,10 +9,12 @@ add_library(KiteEditorUI STATIC
     src/EditorTheme.cpp
     src/EditorIconAtlas.cpp
     src/EditorWidgets.cpp
+    src/EditorAssetSpawnHelper.cpp
     src/ProfilerPanel.cpp
     src/NavMeshBakerPanel.cpp
     src/ConsolePanel.cpp
     src/SceneHierarchyPanel.cpp
+    src/InspectorWindow.cpp
     src/EntityInspector.cpp
     src/ReflectedPropertyDrawer.cpp
     src/CustomComponentInspectors_Rendering.cpp
@@ -20,6 +22,8 @@ add_library(KiteEditorUI STATIC
     src/CustomComponentInspectors_Gameplay.cpp
     src/AssetInspector.cpp
     src/ContentBrowserPanel.cpp
+    src/ContentBrowserCards.cpp
+    src/ContentBrowserActions.cpp
     src/AssetThumbnailManager.cpp
     src/AssetPreviewPanel.cpp
     src/PrefabStudioPanel.cpp

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <Kite/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include <Kite/EditorAssetSpawnHelper.hpp>
 #include "RuntimeBuildConfig.hpp"
 #include <Kite/ProjectRenderSettingsSync.hpp>
 #include <Kite/Application.hpp>
@@ -258,65 +259,11 @@ void EditorLayer::OnAttach() {
     });
 
     m_SceneHierarchyPanel.SetSpawnAssetCallback([this](const std::filesystem::path& path) {
-        std::string ext = Kite::PathToUtf8(path.extension());
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".kiteasset" && Kite::PrefabSerializer::IsPrefabFile(path)) {
-            auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
-            if (ent) {
-                m_SceneHierarchyPanel.SetSelectedEntity(ent);
-            }
-        } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-            std::filesystem::path kitePath = path;
-            if (ext != ".kitemesh" && ext != ".kite") {
-                kitePath = path.parent_path() / (Kite::PathToUtf8(path.stem()) + ".kitemesh");
-                if (!std::filesystem::exists(kitePath)) {
-                    Kite::AssetSerializer::AutoConvertModel(path, kitePath, true);
-                }
-            }
-            auto pkg = Kite::AssetSerializer::LoadPackage(kitePath);
-            if (pkg.Success) {
-                glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                if (pkg.IsPackage) {
-                    std::string rootTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
-                    auto rootEntity = m_Scene->CreateEntity(rootTag);
-                    rootEntity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto& rootHierarchy = rootEntity.AddComponent<Kite::HierarchyComponent>();
-
-                    for (const auto& part : pkg.Parts) {
-                        auto childEntity = m_Scene->CreateEntity(part.Name);
-                        auto& ct = childEntity.AddComponent<Kite::TransformComponent>(part.LocalTranslation, part.LocalScale);
-                        ct.Rotation = part.LocalRotation;
-
-                        auto partFullPath = kitePath.parent_path() / part.RelativePath;
-                        auto& mc = childEntity.AddComponent<Kite::MeshInstance3D>(
-                            Kite::PathToUtf8(partFullPath),
-                            part.LoadedMesh.SourceData.PatternMode,
-                            part.LoadedMesh.SourceData.TileScale,
-                            part.LoadedMesh.SourceData.ColorPrimary,
-                            part.LoadedMesh.SourceData.ColorSecondary
-                        );
-                        mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                        childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
-                        rootHierarchy.Children.push_back((entt::entity)childEntity);
-                    }
-                    m_SceneHierarchyPanel.SetSelectedEntity(rootEntity);
-                } else if (!pkg.Parts.empty()) {
-                    const auto& part = pkg.Parts[0];
-                    std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
-                    auto newEnt = m_Scene->CreateEntity(entityTag);
-                    newEnt.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto& mc = newEnt.AddComponent<Kite::MeshInstance3D>(
-                        Kite::PathToUtf8(kitePath),
-                        part.LoadedMesh.SourceData.PatternMode,
-                        part.LoadedMesh.SourceData.TileScale,
-                        part.LoadedMesh.SourceData.ColorPrimary,
-                        part.LoadedMesh.SourceData.ColorSecondary
-                    );
-                    mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-                    m_SceneHierarchyPanel.SetSelectedEntity(newEnt);
-                }
-            }
+        if (!m_Scene) return;
+        const auto spawnRes = Kite::InstantiateSceneAsset(
+            *m_Scene, m_PhysicsScene.get(), path, glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext, "Editor Spawn");
+        if (spawnRes.SpawnedEntity) {
+            m_SceneHierarchyPanel.SetSelectedEntity(spawnRes.SpawnedEntity);
         }
     });
 
