@@ -343,10 +343,10 @@ namespace Kite {
         }
 
         float QuaternionAngularErrorRadians(const glm::quat& aIn, const glm::quat& bIn) noexcept {
-            const glm::quat a = glm::normalize(aIn);
-            const glm::quat b = glm::normalize(bIn);
-            const float d = std::clamp(std::abs(glm::dot(a, b)), 0.0f, 1.0f);
-            return 2.0f * std::acos(d);
+            const glm::dquat a = glm::normalize(glm::dquat(aIn.w, aIn.x, aIn.y, aIn.z));
+            const glm::dquat b = glm::normalize(glm::dquat(bIn.w, bIn.x, bIn.y, bIn.z));
+            const double d = std::clamp(std::abs(glm::dot(a, b)), 0.0, 1.0);
+            return static_cast<float>(2.0 * std::acos(d));
         }
 
         void AppendTimestamps(std::vector<uint8_t>& blob,
