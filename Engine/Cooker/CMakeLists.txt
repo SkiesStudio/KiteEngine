@@ -2,6 +2,8 @@ add_library(KiteCookerLib STATIC
     src/AssetLinter.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
+    src/FoliageCooker.cpp
+    src/FoliageImpostorBaker.cpp
     src/GeometryCooker.cpp
     src/NavigationCooker.cpp
     src/NavigationGeometryAdapter.cpp

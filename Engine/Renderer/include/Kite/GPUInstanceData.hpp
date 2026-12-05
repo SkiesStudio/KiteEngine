@@ -18,6 +18,8 @@ namespace Kite {
     inline constexpr uint32_t kGPUInstanceFlagArenaResident    = 1u << 8;
     inline constexpr uint32_t kGPUInstanceFlagHasClusterDAG    = 1u << 9;
     inline constexpr uint32_t kGPUInstanceFlagHasWPO           = 1u << 10;
+    inline constexpr uint32_t kGPUInstanceFlagShadowNearOnly   = 1u << 11;
+    inline constexpr uint32_t kGPUInstanceFlagInstancedFoliage = 1u << 12;
 
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;

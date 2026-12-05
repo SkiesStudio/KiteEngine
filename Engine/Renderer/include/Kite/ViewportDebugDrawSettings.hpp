@@ -29,7 +29,10 @@ namespace Kite {
             {"TerrainSlopeHeatmap", false},
             {"SplineFrames", false},
             {"WaterFlow", false},
-            {"StreamingRings", false}
+            {"StreamingRings", false},
+            {"FoliageCells", false},
+            {"FoliageCollisionPool", false},
+            {"GrassBendMap", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {

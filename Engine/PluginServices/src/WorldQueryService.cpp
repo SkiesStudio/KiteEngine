@@ -2,6 +2,8 @@
 #include <Kite/WorldQueryRegistry.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 
 namespace Kite::PluginServicesDetail {
 
@@ -195,6 +197,92 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
             sceneId, entityId, glm::vec3(worldPos3[0], worldPos3[1], worldPos3[2]));
         FillSplineSamplePOD(sample, *outSample);
         return sample.Valid ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.RegisterFoliageInteractionProvider = [](void* user, std::uint64_t owner, std::uint64_t providerId,
+                                                                  SDK::WorldFoliageFellFn fn,
+                                                                  void* providerUser) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!fn) return SDK::WorldQueryStatus::InvalidArgument;
+        auto ctx = st->EnsureOwner(owner);
+        if (!ctx || !ctx->Code) return SDK::WorldQueryStatus::InactiveScope;
+
+        const bool ok = WorldQueryRegistry::RegisterFoliageInteractionProvider(
+            owner, providerId,
+            [weakState = st->weak_from_this(), codeLease = ctx->Code, owner, fn, providerUser](
+                uint64_t sceneId, const glm::vec3& worldPos, float searchRadius, FoliageFellResult& outResult) -> bool {
+                auto locked = weakState.lock();
+                if (!locked || !locked->Access(owner) || !codeLease) return false;
+                SDK::WorldFoliageFellResultPOD pod{};
+                pod.StructSize = sizeof(pod);
+                pod.Version = SDK::Version;
+                const float pos[3]{ worldPos.x, worldPos.y, worldPos.z };
+                if (!Checked([&] { return fn(providerUser, sceneId, pos, searchRadius, &pod); }) || pod.Felled == 0u) {
+                    return false;
+                }
+                outResult.Felled = true;
+                outResult.HasSpawnedEntity = (pod.HasSpawnedEntity != 0u);
+                outResult.MissingPrefabWarning = (pod.MissingPrefabWarning != 0u);
+                outResult.SpawnedEntityUUID = pod.SpawnedEntity.Entity;
+                outResult.WorldPosition = { pod.WorldPosition[0], pod.WorldPosition[1], pod.WorldPosition[2] };
+                outResult.WorldRotation = glm::quat(
+                    pod.WorldRotationWxyz[0], pod.WorldRotationWxyz[1],
+                    pod.WorldRotationWxyz[2], pod.WorldRotationWxyz[3]);
+                outResult.Scale = pod.Scale;
+                outResult.CellX = pod.CellX;
+                outResult.CellZ = pod.CellZ;
+                outResult.InstanceIndex = pod.InstanceIndex;
+                pod.SpeciesId[sizeof(pod.SpeciesId) - 1u] = '\0';
+                pod.DynamicPrefabPath[sizeof(pod.DynamicPrefabPath) - 1u] = '\0';
+                outResult.SpeciesId = pod.SpeciesId;
+                outResult.DynamicPrefabPath = pod.DynamicPrefabPath;
+                return true;
+            });
+        return ok ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::InvalidArgument;
+    };
+
+    state.WorldQueryApi.UnregisterFoliageInteractionProvider = [](void* user, std::uint64_t owner,
+                                                                    std::uint64_t providerId) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        return WorldQueryRegistry::UnregisterFoliageInteractionProvider(owner, providerId)
+            ? SDK::WorldQueryStatus::Ok
+            : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.FellFoliageInstance = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                  const float* worldPos3, float searchRadius,
+                                                  SDK::WorldFoliageFellResultPOD* outResult) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outResult || outResult->StructSize != sizeof(SDK::WorldFoliageFellResultPOD))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (outResult->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        if (!IsFiniteFloat3(worldPos3) || !std::isfinite(searchRadius)) return SDK::WorldQueryStatus::InvalidArgument;
+
+        const FoliageFellResult res = WorldQueryRegistry::FellFoliageInstance(
+            sceneId, glm::vec3(worldPos3[0], worldPos3[1], worldPos3[2]), searchRadius);
+        outResult->Felled = res.Felled ? 1u : 0u;
+        outResult->HasSpawnedEntity = res.HasSpawnedEntity ? 1u : 0u;
+        outResult->MissingPrefabWarning = res.MissingPrefabWarning ? 1u : 0u;
+        outResult->SpawnedEntity = { sceneId, res.SpawnedEntityUUID };
+        outResult->WorldPosition[0] = res.WorldPosition.x;
+        outResult->WorldPosition[1] = res.WorldPosition.y;
+        outResult->WorldPosition[2] = res.WorldPosition.z;
+        outResult->WorldRotationWxyz[0] = res.WorldRotation.w;
+        outResult->WorldRotationWxyz[1] = res.WorldRotation.x;
+        outResult->WorldRotationWxyz[2] = res.WorldRotation.y;
+        outResult->WorldRotationWxyz[3] = res.WorldRotation.z;
+        outResult->Scale = res.Scale;
+        outResult->CellX = res.CellX;
+        outResult->CellZ = res.CellZ;
+        outResult->InstanceIndex = res.InstanceIndex;
+        std::memset(outResult->SpeciesId, 0, sizeof(outResult->SpeciesId));
+        std::memset(outResult->DynamicPrefabPath, 0, sizeof(outResult->DynamicPrefabPath));
+        std::snprintf(outResult->SpeciesId, sizeof(outResult->SpeciesId), "%s", res.SpeciesId.c_str());
+        std::snprintf(outResult->DynamicPrefabPath, sizeof(outResult->DynamicPrefabPath), "%s", res.DynamicPrefabPath.c_str());
+        return res.Felled ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
     };
 }
 

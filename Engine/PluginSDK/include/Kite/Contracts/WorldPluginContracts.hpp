@@ -6,6 +6,7 @@
 namespace Kite::SDK::Contracts {
 
 inline constexpr const char* kTerrainSurfaceInterfaceV1 = "kite.terrain.surface/v1";
+inline constexpr const char* kTerrainFlowmapInterfaceV1 = "kite.terrain.flowmap/v1";
 inline constexpr const char* kSplineCurveInterfaceV1 = "kite.spline.curve/v1";
 inline constexpr const char* kSplineJunctionInterfaceV1 = "kite.spline.junction/v1";
 inline constexpr const char* kTerrainModifiedEventTopic = "world.terrain.modified";
@@ -36,6 +37,27 @@ struct TerrainSurfaceInterfaceV1 {
 };
 static_assert(std::is_standard_layout_v<TerrainSurfaceInterfaceV1> &&
               std::is_trivially_copyable_v<TerrainSurfaceInterfaceV1>);
+
+struct TerrainFlowmapSampleV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint8_t Found;
+    std::uint8_t Reserved[3];
+    float FlowWeight;
+    float DepositionWeight;
+};
+static_assert(std::is_standard_layout_v<TerrainFlowmapSampleV1> &&
+              std::is_trivially_copyable_v<TerrainFlowmapSampleV1>);
+
+struct TerrainFlowmapInterfaceV1 {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* User;
+    bool (*SampleFlowmap)(void* user, std::uint64_t sceneId, float worldX, float worldZ,
+        TerrainFlowmapSampleV1* outSample);
+};
+static_assert(std::is_standard_layout_v<TerrainFlowmapInterfaceV1> &&
+              std::is_trivially_copyable_v<TerrainFlowmapInterfaceV1>);
 
 struct SplineSampleV1 {
     std::uint32_t StructSize;

@@ -113,6 +113,16 @@ std::vector<ExtensionProceduralTexture> SceneData::ExtractExtensionProceduralTex
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractProceduralTextures(textures);
     return textures;
 }
+std::vector<ExtensionInstancedBatch> SceneData::ExtractExtensionInstancedBatches() const {
+    std::vector<ExtensionInstancedBatch> batches;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractInstancedBatches(batches);
+    return batches;
+}
+std::vector<ExtensionFoliageBendStamp> SceneData::ExtractExtensionFoliageBendStamps() const {
+    std::vector<ExtensionFoliageBendStamp> stamps;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractFoliageBendStamps(stamps);
+    return stamps;
+}
 void SceneData::BeginExtensionTransaction() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->BeginTransaction();
 }

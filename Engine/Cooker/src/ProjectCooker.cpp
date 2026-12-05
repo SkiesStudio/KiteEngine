@@ -27,6 +27,9 @@
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
+#include <Kite/FoliageCooker.hpp>
+#include <Kite/FoliageImpostorBaker.hpp>
+#include <Kite/FoliageSpeciesAsset.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
 #include <Kite/ShaderPrewarmer.hpp>
 #include <Kite/SplineCooker.hpp>
@@ -989,7 +992,7 @@ namespace Kite {
                     }
 
                     if (!wroteStrippedDoc) {
-                        const bool allowPkgCompression = (ext != ".kiteterrain");
+                        const bool allowPkgCompression = (ext != ".kiteterrain" && ext != ".kitefoliagecells");
                         if (!writer.AddFile(virtPath, path, uuid, assetType, allowPkgCompression)) {
                             throw std::runtime_error("Failed to append required package input");
                         }
@@ -1407,6 +1410,75 @@ namespace Kite {
                                     cookManifest.AddPhysicsShape(std::move(physEntry));
                                 }
                             }
+                        }
+                    }
+                }
+
+                // M35-D2.1: Pre-cook KTDC FOLI containers into DerivedCacheStore ("FOLI") & derived KTPK blobs
+                {
+                    std::unordered_set<std::string> emittedDerivedFoliagePaths;
+                    for (const auto& fileDisk : assetFiles) {
+                        if (IsCancelled(settings)) {
+                            result.Cancelled = true;
+                            result.ErrorMessage = "Cook cancelled";
+                            return result;
+                        }
+                        std::string fExt = PathToUtf8(fileDisk.extension());
+                        std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (fExt != ".kitefoliagecells") continue;
+
+                        std::error_code relEc;
+                        const auto relFile = std::filesystem::relative(fileDisk, assetDir, relEc);
+                        if (relEc) continue;
+                        const std::string normFile = NormalizeCookRef(PathToUtf8(relFile));
+                        if (editorOnlySet.count(normFile) && !requiredRuntimeSet.count(normFile)) continue;
+
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(fileDisk, &hashOk);
+                        if (!hashOk) continue;
+                        std::uint64_t folUuid = 0u;
+                        FileSystem::ReadFileIdentity(fileDisk, folUuid);
+                        const SHA256Digest productKey = FoliageCooker::ComputeFoliageProductKey(
+                            folUuid, normFile, srcHash, profileHash);
+                        const std::string derivedPath = "derived/foliage/foliage_" + productKey.ToHex().substr(0, 16) + ".kitefoliagecells";
+
+                        std::vector<uint8_t> ktdcFoli;
+                        std::string cacheErr;
+                        auto produceFoliageCook = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            const auto rawFoliage = FileSystem::ReadBinaryFile(fileDisk);
+                            ParsedFoliageKtdc parsedFoli{};
+                            if (!FoliageCooker::ParseFoliageKtdc(rawFoliage, parsedFoli, &outErr)) {
+                                return false;
+                            }
+                            FoliageCookResult folRes{};
+                            if (!FoliageCooker::CookFoliageKtdcBinary(parsedFoli, productKey, folRes)) {
+                                outErr = folRes.ErrorMessage;
+                                return false;
+                            }
+                            outBytes = std::move(folRes.CookedBytes);
+                            return true;
+                        };
+
+                        bool folOk = false;
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            folOk = derivedCache->GetOrBuild(productKey, "FOLI", produceFoliageCook, ktdcFoli, &fromCache, &cacheErr);
+                            if (folOk) {
+                                if (fromCache) ++result.DerivedCacheHits;
+                                else ++result.DerivedCacheMisses;
+                            } else {
+                                KITE_WARN("ProjectCooker: Skipping foliage derived cook for '{0}': {1}", normFile, cacheErr);
+                            }
+                        } else {
+                            folOk = produceFoliageCook(ktdcFoli, cacheErr);
+                        }
+
+                        if (folOk && !ktdcFoli.empty() && emittedDerivedFoliagePaths.insert(derivedPath).second) {
+                            if (!writer.AddData(derivedPath, ktdcFoli.data(), ktdcFoli.size(),
+                                                UUID(folUuid), static_cast<uint16_t>(AssetType::None))) {
+                                throw std::runtime_error("Failed to append cooked foliage derived cells: " + derivedPath);
+                            }
+                            result.TotalAssetsCooked++;
                         }
                     }
                 }

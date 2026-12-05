@@ -1,4 +1,5 @@
 #include <Kite/SceneExtraction.hpp>
+#include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
 #include <Kite/SceneRenderSettings.hpp>
@@ -770,6 +771,23 @@ namespace Kite {
             static const uint32_t s_DomainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
                 "ProceduralPluginGeometry", MemoryDomainKind::PhysicalBacking);
             return s_DomainId;
+        }
+
+        uint32_t GetFoliageInstancesDomainId() {
+            static const uint32_t s_DomainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                "FoliageInstances", MemoryDomainKind::PhysicalBacking);
+            return s_DomainId;
+        }
+
+        struct PersistentGrassBendState {
+            std::mutex Mutex;
+            PersistentGrassBendMap Map;
+            float LastSceneTime = -1.0f;
+            bool Initialized = false;
+        };
+        PersistentGrassBendState& GetPersistentGrassBendState() {
+            static PersistentGrassBendState s_BendState;
+            return s_BendState;
         }
 
         struct ProceduralMeshCacheKey {
@@ -1941,6 +1959,110 @@ namespace Kite {
             for (const auto& kv : gpuCache.Meshes) totalBytes += kv.second.ByteSize;
             for (const auto& kv : gpuCache.Textures) totalBytes += kv.second.ByteSize;
             MemoryTelemetryRegistry::Get().SetGauge(GetProceduralPluginGeometryDomainId(), totalBytes);
+
+            // 6c. Instanced foliage batches & Persistent Grass Bend Map (M35-A0.1)
+            const auto instBatches = scene.ExtractExtensionInstancedBatches();
+            const auto bendStamps = scene.ExtractExtensionFoliageBendStamps();
+
+            world.FoliageBendStamps.reserve(bendStamps.size());
+            for (const auto& st : bendStamps) {
+                RenderFoliageBendStamp rbs;
+                rbs.OwnerId = st.OwnerId;
+                rbs.StampId = st.StampId;
+                rbs.Position = glm::vec3(st.Position[0], st.Position[1], st.Position[2]);
+                rbs.Radius = st.Radius;
+                rbs.Velocity = glm::vec3(st.Velocity[0], st.Velocity[1], st.Velocity[2]);
+                rbs.Strength = st.Strength;
+                world.FoliageBendStamps.push_back(rbs);
+            }
+
+            {
+                auto& bendState = GetPersistentGrassBendState();
+                std::lock_guard<std::mutex> bendLock(bendState.Mutex);
+                if (!bendState.Initialized) {
+                    bendState.Map.Init(PersistentGrassBendMapDesc{});
+                    bendState.Initialized = true;
+                }
+                const float dt = (bendState.LastSceneTime >= 0.0f && world.SceneTime >= bendState.LastSceneTime)
+                    ? std::min(0.25f, world.SceneTime - bendState.LastSceneTime)
+                    : 0.0f;
+                bendState.LastSceneTime = world.SceneTime;
+                bendState.Map.Step(glm::vec2(world.Camera.Position.x, world.Camera.Position.z),
+                                   dt,
+                                   world.FoliageBendStamps,
+                                   nativeReady);
+                world.GrassBendMap.WorldOriginXZ = bendState.Map.GetWorldOriginXZ();
+                world.GrassBendMap.CoverageMeters = bendState.Map.GetCoverageMeters();
+                world.GrassBendMap.Resolution = bendState.Map.GetResolution();
+                world.GrassBendMap.RecoveryRate = bendState.Map.GetRecoveryRate();
+                world.GrassBendMap.Texture = bendState.Map.GetTexture();
+                world.GrassBendMap.ContentRevision = bendState.Map.GetContentRevision();
+            }
+
+            uint64_t foliageInstanceBytes = 0ull;
+            world.InstancedBatches.reserve(instBatches.size());
+            for (const auto& ib : instBatches) {
+                if (!ib.Visible || !ib.Instances || ib.Instances->empty()) continue;
+                RenderInstancedBatch rib;
+                rib.OwnerId = ib.OwnerId;
+                rib.BatchId = ib.BatchId;
+                rib.ContentRevision = ib.ContentRevision;
+                rib.BoundsMin = glm::vec3(ib.BoundsMin[0], ib.BoundsMin[1], ib.BoundsMin[2]);
+                rib.BoundsMax = glm::vec3(ib.BoundsMax[0], ib.BoundsMax[1], ib.BoundsMax[2]);
+                rib.ShadowPolicy = static_cast<RenderFoliageShadowPolicy>(ib.ShadowPolicy);
+                rib.Visible = ib.Visible;
+                rib.CullDistance = ib.CullDistance;
+                rib.ScaleToZeroStart = ib.ScaleToZeroStart;
+                rib.DitherTransitionWidth = ib.DitherTransitionWidth;
+                rib.SpeciesId = ib.SpeciesId;
+                rib.MeshPaths = ib.MeshPaths;
+                rib.LODDistances = ib.LODDistances;
+                rib.LODCount = ib.LODCount;
+                rib.ImpostorAlbedoPath = ib.ImpostorAlbedoPath;
+                rib.ImpostorNormalPath = ib.ImpostorNormalPath;
+                rib.ImpostorDepthPath = ib.ImpostorDepthPath;
+                rib.VisibilityBitmask = ib.VisibilityBitmask;
+
+                auto copiedInstances = std::make_shared<std::vector<RenderFoliageInstancePOD>>(ib.Instances->size());
+                static_assert(sizeof(RenderFoliageInstancePOD) == sizeof(ExtensionFoliageInstancePOD));
+                std::memcpy(copiedInstances->data(), ib.Instances->data(),
+                            ib.Instances->size() * sizeof(RenderFoliageInstancePOD));
+                foliageInstanceBytes += static_cast<uint64_t>(copiedInstances->size()) * sizeof(RenderFoliageInstancePOD);
+                rib.Instances = std::move(copiedInstances);
+
+                if (nativeReady && ib.InlineLODCount > 0u && ib.InlineLODs[0].Vertices && !ib.InlineLODs[0].Vertices->empty() &&
+                    ib.InlineLODs[0].Indices && !ib.InlineLODs[0].Indices->empty()) {
+                    const ProceduralMeshCacheKey key{ ib.OwnerId, ib.BatchId ^ 0x464F4C4900000000ull, 0u };
+                    auto& cached = gpuCache.Meshes[key];
+                    if (!cached.Mesh || !cached.Mesh->IsValid() || !cached.View || !cached.View->IsValid() ||
+                        cached.ContentRevision != ib.ContentRevision) {
+                        std::vector<RHI::RHIVertex3D> scratchVertices;
+                        CopyProceduralVerticesToRHI(*ib.InlineLODs[0].Vertices, scratchVertices);
+                        auto rhiMesh = std::make_shared<RHI::RHIMesh>();
+                        if (rhiMesh->Init(scratchVertices, *ib.InlineLODs[0].Indices,
+                                          "FoliageBatch_" + std::to_string(ib.BatchId))) {
+                            cached.Mesh = std::move(rhiMesh);
+                            cached.View = cached.Mesh->CaptureView();
+                            cached.ByteSize = static_cast<uint64_t>(scratchVertices.size() * sizeof(RHI::RHIVertex3D) +
+                                                                    ib.InlineLODs[0].Indices->size() * sizeof(uint32_t));
+                        } else {
+                            cached.Mesh.reset();
+                            cached.View.reset();
+                            cached.ByteSize = 0u;
+                        }
+                        cached.ContentRevision = ib.ContentRevision;
+                    }
+                    cached.LastUsedTick = currentTick;
+                    rib.NativeMesh = cached.Mesh;
+                    rib.NativeView = cached.View;
+                }
+
+                world.InstancedBatches.push_back(std::move(rib));
+            }
+            if (!world.InstancedBatches.empty() || !world.FoliageBendStamps.empty()) {
+                foliageInstanceBytes += GetPersistentGrassBendState().Map.GetBackingBytes();
+            }
+            MemoryTelemetryRegistry::Get().SetGauge(GetFoliageInstancesDomainId(), foliageInstanceBytes);
         }
 
         // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).

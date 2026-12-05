@@ -103,6 +103,64 @@ struct ProceduralTextureBindingPOD {
 static_assert(std::is_standard_layout_v<ProceduralTextureBindingPOD> &&
               std::is_trivially_copyable_v<ProceduralTextureBindingPOD>);
 
+struct FoliageInstancePOD {
+    float TransformRow0[4];
+    float TransformRow1[4];
+    float TransformRow2[4];
+    std::uint32_t Seed;
+    std::uint32_t GroundColorTintRGBA8;
+    float ScaleBias;
+    std::uint32_t DensityAndMaskFlags;
+};
+static_assert(sizeof(FoliageInstancePOD) == 64 &&
+              std::is_standard_layout_v<FoliageInstancePOD> &&
+              std::is_trivially_copyable_v<FoliageInstancePOD>,
+              "FoliageInstancePOD must be exactly 64 bytes");
+
+enum class FoliageShadowPolicy : std::uint8_t {
+    Full = 0,
+    NearOnly = 1,
+    None = 2
+};
+
+struct InstancedBatchDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* SpeciesId;
+    const char* MaterialPath;
+    const char* const* MeshPaths;
+    const float* LODDistances;
+    std::uint32_t LODCount;
+    FoliageShadowPolicy ShadowPolicy;
+    std::uint8_t Visible;
+    std::uint8_t Reserved[2];
+    float BoundsMin[3];
+    float BoundsMax[3];
+    float CullDistance;
+    float ScaleToZeroStart;
+    float DitherTransitionWidth;
+    const char* ImpostorAlbedoPath;
+    const char* ImpostorNormalPath;
+    const char* ImpostorDepthPath;
+    const ProceduralMeshLODDescPOD* InlineLODs;
+    std::uint32_t InlineLODCount;
+    const FoliageInstancePOD* Instances;
+    std::uint32_t InstanceCount;
+};
+static_assert(std::is_standard_layout_v<InstancedBatchDescPOD> &&
+              std::is_trivially_copyable_v<InstancedBatchDescPOD>);
+
+struct FoliageBendStampPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    float Position[3];
+    float Radius;
+    float Velocity[3];
+    float Strength;
+};
+static_assert(std::is_standard_layout_v<FoliageBendStampPOD> &&
+              std::is_trivially_copyable_v<FoliageBendStampPOD>);
+
 struct ProceduralGeometryService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -137,6 +195,14 @@ struct ProceduralGeometryService {
         const float* boundsMin3, const float* boundsMax3, bool useEntityTransform);
     ProceduralGeometryStatus (*SetProxyVisibility)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         std::uint64_t proxyId, bool visible, bool castsShadows);
+    ProceduralGeometryStatus (*UpsertInstancedBatch)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t batchId, const InstancedBatchDescPOD* desc, std::uint64_t* outBatchId);
+    ProceduralGeometryStatus (*UpdateInstancedMask)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t batchId, const std::uint64_t* bitmaskWords, std::uint32_t wordCount);
+    ProceduralGeometryStatus (*DestroyInstancedBatch)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t batchId);
+    ProceduralGeometryStatus (*SetFoliageInteractionStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const FoliageBendStampPOD* stamps, std::uint32_t stampCount);
 };
 static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
               std::is_trivially_copyable_v<ProceduralGeometryService>);

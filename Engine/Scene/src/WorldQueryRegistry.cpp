@@ -20,9 +20,16 @@ namespace Kite {
             WorldQueryRegistry::SplineClosestPointFn ClosestFn;
         };
 
+        struct FoliageProviderEntry {
+            uint64_t OwnerId = 0;
+            uint64_t ProviderId = 0;
+            WorldQueryRegistry::FoliageFellProviderFn Fn;
+        };
+
         std::mutex g_WorldQueryMutex;
         std::vector<TerrainProviderEntry> g_TerrainProviders;
         std::vector<SplineProviderEntry> g_SplineProviders;
+        std::vector<FoliageProviderEntry> g_FoliageProviders;
     } // namespace
 
     bool WorldQueryRegistry::RegisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId,
@@ -77,6 +84,50 @@ namespace Kite {
         std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
         std::erase_if(g_TerrainProviders, [&](const TerrainProviderEntry& e) { return e.OwnerId == ownerId; });
         std::erase_if(g_SplineProviders, [&](const SplineProviderEntry& e) { return e.OwnerId == ownerId; });
+        std::erase_if(g_FoliageProviders, [&](const FoliageProviderEntry& e) { return e.OwnerId == ownerId; });
+    }
+
+    bool WorldQueryRegistry::RegisterFoliageInteractionProvider(uint64_t ownerId, uint64_t providerId,
+                                                                 FoliageFellProviderFn fn) {
+        if (!fn) return false;
+        std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+        for (auto& e : g_FoliageProviders) {
+            if (e.OwnerId == ownerId && e.ProviderId == providerId) {
+                e.Fn = std::move(fn);
+                return true;
+            }
+        }
+        g_FoliageProviders.push_back({ ownerId, providerId, std::move(fn) });
+        return true;
+    }
+
+    bool WorldQueryRegistry::UnregisterFoliageInteractionProvider(uint64_t ownerId, uint64_t providerId) {
+        std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+        const size_t before = g_FoliageProviders.size();
+        std::erase_if(g_FoliageProviders, [&](const FoliageProviderEntry& e) {
+            return e.OwnerId == ownerId && e.ProviderId == providerId;
+        });
+        return g_FoliageProviders.size() != before;
+    }
+
+    FoliageFellResult WorldQueryRegistry::FellFoliageInstance(uint64_t sceneId,
+                                                               const glm::vec3& worldPos,
+                                                               float searchRadius) {
+        std::vector<FoliageProviderEntry> snapshot;
+        {
+            std::lock_guard<std::mutex> lock(g_WorldQueryMutex);
+            snapshot = g_FoliageProviders;
+        }
+        std::sort(snapshot.begin(), snapshot.end(), [](const FoliageProviderEntry& a, const FoliageProviderEntry& b) {
+            return std::tie(a.OwnerId, a.ProviderId) < std::tie(b.OwnerId, b.ProviderId);
+        });
+        for (const auto& provider : snapshot) {
+            FoliageFellResult result{};
+            if (provider.Fn && provider.Fn(sceneId, worldPos, searchRadius, result) && result.Felled) {
+                return result;
+            }
+        }
+        return {};
     }
 
     TerrainSurfaceSample WorldQueryRegistry::SampleTerrainSurface(uint64_t sceneId, float worldX, float worldZ) {

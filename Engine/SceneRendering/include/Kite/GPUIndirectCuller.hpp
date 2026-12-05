@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/LODSelection.hpp>
@@ -77,71 +78,71 @@ namespace Kite {
         static constexpr uint32_t kScratchBlocksPerView = 256u; // 256 * 256 = 65536 max candidates/view
 
         GPUIndirectCuller() = default;
-        ~GPUIndirectCuller();
+        KITE_API ~GPUIndirectCuller();
 
         GPUIndirectCuller(const GPUIndirectCuller&) = delete;
         GPUIndirectCuller& operator=(const GPUIndirectCuller&) = delete;
 
-        bool Init(const GPUIndirectCullerDesc& desc = {});
-        void Shutdown();
+        KITE_API bool Init(const GPUIndirectCullerDesc& desc = {});
+        KITE_API void Shutdown();
 
-        bool IsValid() const;
+        KITE_API bool IsValid() const;
         RHI::RHIIndirectCountMode GetResolvedCountMode() const { return m_Batch.GetResolvedMode(); }
         bool UsesHardwareCountBuffer() const { return m_Batch.UsesHardwareCountBuffer(); }
         uint32_t GetPreparedViewCount() const { return m_PreparedViewCount; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
 
-        bool Prepare(const GPUInstanceStreamSlice& instanceSlice,
-                     const UnifiedGeometryArena& arena,
-                     std::span<const GPUCullViewDesc> views);
+        KITE_API bool Prepare(const GPUInstanceStreamSlice& instanceSlice,
+                              const UnifiedGeometryArena& arena,
+                              std::span<const GPUCullViewDesc> views);
 
-        bool DeclareCullPass(RenderGraph& graph, std::string_view passName) const;
-        bool DeclareDrawPassReads(RenderGraph& graph, std::string_view passName) const;
-        bool RecordCull(RHI::RHICommandBuffer& commands);
+        KITE_API bool DeclareCullPass(RenderGraph& graph, std::string_view passName) const;
+        KITE_API bool DeclareDrawPassReads(RenderGraph& graph, std::string_view passName) const;
+        KITE_API bool RecordCull(RHI::RHICommandBuffer& commands);
 
-        bool BindInstanceLookupVertexStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
-        bool RecordDrawIndexed(RHI::RHICommandBuffer& commands, uint32_t preparedViewIndex) const;
-        void StampCompletion(RHI::RHICompletionToken token);
+        KITE_API bool BindInstanceLookupVertexStream(RHI::RHICommandBuffer& commands, uint32_t streamSlot = 1u) const;
+        KITE_API bool RecordDrawIndexed(RHI::RHICommandBuffer& commands, uint32_t preparedViewIndex) const;
+        KITE_API void StampCompletion(RHI::RHICompletionToken token);
 
-        const RHI::RHIBuffer* GetActiveArgumentBuffer() const;
-        const RHI::RHIBuffer* GetActiveCountBuffer() const;
-        const RHI::RHIBuffer* GetActiveInstanceLookupBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetActiveArgumentBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetActiveCountBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetActiveInstanceLookupBuffer() const;
 
-        static GPUCullViewDesc BuildCameraCullView(const glm::mat4& viewMatrix,
-                                                   const glm::mat4& projMatrixZO,
-                                                   float nearClip,
-                                                   uint32_t viewportWidth,
-                                                   uint32_t viewportHeight,
-                                                   const LODSelectionPolicy& lodPolicy,
-                                                   uint32_t candidateBase,
-                                                   uint32_t candidateCount,
-                                                   uint32_t argBase,
-                                                   uint32_t argCapacity,
-                                                   uint32_t lookupBase,
-                                                   uint32_t countSlot,
-                                                   uint32_t totalVisibleSlot,
-                                                   uint32_t decisionBase,
-                                                   uint32_t bucketFilter = kGPUPipelineBucketWildcard,
-                                                   uint32_t requiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident,
-                                                   uint32_t excludedFlags = 0u,
-                                                   uint32_t extraModeFlags = kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
+        KITE_API static GPUCullViewDesc BuildCameraCullView(const glm::mat4& viewMatrix,
+                                                            const glm::mat4& projMatrixZO,
+                                                            float nearClip,
+                                                            uint32_t viewportWidth,
+                                                            uint32_t viewportHeight,
+                                                            const LODSelectionPolicy& lodPolicy,
+                                                            uint32_t candidateBase,
+                                                            uint32_t candidateCount,
+                                                            uint32_t argBase,
+                                                            uint32_t argCapacity,
+                                                            uint32_t lookupBase,
+                                                            uint32_t countSlot,
+                                                            uint32_t totalVisibleSlot,
+                                                            uint32_t decisionBase,
+                                                            uint32_t bucketFilter = kGPUPipelineBucketWildcard,
+                                                            uint32_t requiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident,
+                                                            uint32_t excludedFlags = 0u,
+                                                            uint32_t extraModeFlags = kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
 
-        static GPUCullViewDesc BuildShadowCullView(const ShadowDepthView& shadowView,
-                                                   const ShadowLODSelectionPolicy& shadowPolicy,
-                                                   uint32_t candidateBase,
-                                                   uint32_t candidateCount,
-                                                   uint32_t argBase,
-                                                   uint32_t argCapacity,
-                                                   uint32_t lookupBase,
-                                                   uint32_t countSlot,
-                                                   uint32_t totalVisibleSlot,
-                                                   uint32_t decisionBase,
-                                                   uint32_t bucketFilter,
-                                                   uint32_t requiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagCastsShadows | kGPUInstanceFlagArenaResident,
-                                                   uint32_t excludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned,
-                                                   uint32_t extraModeFlags = kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
+        KITE_API static GPUCullViewDesc BuildShadowCullView(const ShadowDepthView& shadowView,
+                                                            const ShadowLODSelectionPolicy& shadowPolicy,
+                                                            uint32_t candidateBase,
+                                                            uint32_t candidateCount,
+                                                            uint32_t argBase,
+                                                            uint32_t argCapacity,
+                                                            uint32_t lookupBase,
+                                                            uint32_t countSlot,
+                                                            uint32_t totalVisibleSlot,
+                                                            uint32_t decisionBase,
+                                                            uint32_t bucketFilter,
+                                                            uint32_t requiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagCastsShadows | kGPUInstanceFlagArenaResident,
+                                                            uint32_t excludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned,
+                                                            uint32_t extraModeFlags = kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
 
-        static std::vector<GPUCullReferenceViewOutput> EvaluateReferenceCPU(
+        KITE_API static std::vector<GPUCullReferenceViewOutput> EvaluateReferenceCPU(
             std::span<const GPUInstanceData> instances,
             std::span<const GPUGeometryLODRecord> lodRecordsByInstance,
             std::span<const GPUCullViewDesc> views);

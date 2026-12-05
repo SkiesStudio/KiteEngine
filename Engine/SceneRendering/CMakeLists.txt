@@ -48,6 +48,7 @@ add_library(KiteSceneRendering OBJECT
     src/VirtualGeometryStreamer.cpp
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
+    src/PersistentGrassBendMap.cpp
     src/GPUClusterCuller.cpp
     src/GPUClusterDAGSelector.cpp
     src/ClusterLightCuller.cpp

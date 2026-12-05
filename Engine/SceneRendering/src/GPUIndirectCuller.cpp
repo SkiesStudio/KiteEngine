@@ -740,7 +740,11 @@ namespace Kite {
             shadowPolicy.TexelDiameterThresholds[3]);
         d.RangeParams = glm::uvec4(candidateBase, candidateCount, argBase, argCapacity);
         d.OutputParams = glm::uvec4(lookupBase, countSlot, totalVisibleSlot, bucketFilter);
-        d.PolicyFlags = glm::uvec4(requiredFlags, excludedFlags, extraModeFlags | kGPUCullModeShadowView, decisionBase);
+        uint32_t effectiveExcluded = excludedFlags;
+        if (!isPersp && shadowView.CascadeIndex >= 2u) {
+            effectiveExcluded |= kGPUInstanceFlagShadowNearOnly;
+        }
+        d.PolicyFlags = glm::uvec4(requiredFlags, effectiveExcluded, extraModeFlags | kGPUCullModeShadowView, decisionBase);
         return d;
     }
 
@@ -767,6 +771,16 @@ namespace Kite {
                 if ((flags & v.PolicyFlags.y) != 0u) continue;
                 if (v.OutputParams.w != kGPUPipelineBucketWildcard && bucket != v.OutputParams.w) continue;
                 if (v.Reserved0.x != 0u && inst.MaterialAndFlags.x != v.Reserved0.x) continue;
+
+                if ((mode & kGPUCullModeShadowView) == 0u &&
+                    (flags & kGPUInstanceFlagInstancedFoliage) != 0u) {
+                    const float cullDist = UIntBitsToFloat(inst.ClusterAndReserved.z);
+                    if (cullDist > 0.0f) {
+                        const glm::mat4 viewMat = ReconstructMatrix(v.ViewCol0, v.ViewCol1, v.ViewCol2, v.ViewCol3);
+                        const glm::vec3 viewPos = glm::vec3(viewMat * glm::vec4(glm::vec3(inst.WorldBoundsSphere), 1.0f));
+                        if (glm::length(viewPos) >= cullDist) continue;
+                    }
+                }
 
                 if ((mode & kGPUCullModeEnableFrustum) != 0u && !CPUFrustumIntersectsBounds(v, inst, mode)) {
                     continue;

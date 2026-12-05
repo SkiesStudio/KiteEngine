@@ -220,6 +220,34 @@ namespace {
             }
         }};
         Add(registry, std::move(waterRibbon));
+
+        MaterialNodeDefinition foliageWind; foliageWind.Type = "FoliageWindBend"; foliageWind.Revision = 1;
+        auto folBaseIn = Input("baseColor", Type::Float3, 0.0f); folBaseIn.Default->Components = {0.22f, 0.44f, 0.16f};
+        auto folGroundIn = Input("groundColorTint", Type::Float3, 0.0f); folGroundIn.Default->Components = {0.35f, 0.30f, 0.18f};
+        auto folWeightsIn = Input("vertexWeights", Type::Float3, 0.0f); folWeightsIn.Default->Components = {0.25f, 0.50f, 0.80f};
+        auto folBendDirIn = Input("grassBendDir", Type::Float3, 0.0f); folBendDirIn.Default->Components = {0.0f, 0.0f, 0.0f};
+        auto folSubTintIn = Input("subsurfaceTint", Type::Float3, 0.0f); folSubTintIn.Default->Components = {0.45f, 0.72f, 0.18f};
+        foliageWind.Signatures = {{
+            {
+                std::move(folBaseIn),
+                std::move(folGroundIn),
+                Input("rootTintBlend", Type::Float, 0.35f),
+                std::move(folWeightsIn),
+                Input("windStrength", Type::Float, 1.0f),
+                Input("windFrequency", Type::Float, 1.5f),
+                Input("grassMode", Type::Float, 0.0f),
+                std::move(folBendDirIn),
+                std::move(folSubTintIn),
+                Input("backlightStrength", Type::Float, 0.6f)
+            },
+            {
+                {"worldPositionOffset", Type::Float3, {}},
+                {"baseColor", Type::Float3, {}},
+                {"subsurfaceColor", Type::Float3, {}},
+                {"bendMask", Type::Float, {}}
+            }
+        }};
+        Add(registry, std::move(foliageWind));
     }
 
     void RegisterParticle(MaterialNodeRegistry& registry) {

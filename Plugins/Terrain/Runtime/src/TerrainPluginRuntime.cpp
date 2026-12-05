@@ -223,6 +223,50 @@ const Kite::SDK::Contracts::TerrainSurfaceInterfaceV1 g_TerrainSurfaceInterface{
     nullptr,
     &PluginBusSampleSurface
 };
+
+bool PluginBusSampleFlowmap(void*,
+                            std::uint64_t sceneId,
+                            float worldX,
+                            float worldZ,
+                            Kite::SDK::Contracts::TerrainFlowmapSampleV1* outSample) {
+    if (!outSample) return false;
+    *outSample = {};
+    outSample->StructSize = sizeof(*outSample);
+    outSample->Version = Kite::SDK::Version;
+    if (!services || !services->GetTransform || sceneId == 0u) return false;
+
+    std::lock_guard<std::mutex> lock(instancesMutex);
+    for (const auto& entry : trackedInstances) {
+        if (entry.Entity.Scene != sceneId || !entry.Instance || !entry.Instance->Valid()) continue;
+        const Data& tData = *entry.Instance;
+        Kite::SDK::Transform xf{{0.f,0.f,0.f},{1.f,0.f,0.f,0.f},{1.f,1.f,1.f}};
+        (void)services->GetTransform(services->User, owner, entry.Entity, &xf);
+        const float lx = worldX - xf.Position[0];
+        const float lz = worldZ - xf.Position[2];
+        const float maxW = float(tData.Width > 1u ? tData.Width - 1u : 0u) * tData.Spacing;
+        const float maxD = float(tData.Depth > 1u ? tData.Depth - 1u : 0u) * tData.Spacing;
+        if (lx < 0.0f || lz < 0.0f || lx > maxW || lz > maxD) continue;
+        const std::uint32_t gx = std::min<std::uint32_t>(tData.Width - 1u, static_cast<std::uint32_t>(std::lround(lx / std::max(0.01f, tData.Spacing))));
+        const std::uint32_t gz = std::min<std::uint32_t>(tData.Depth - 1u, static_cast<std::uint32_t>(std::lround(lz / std::max(0.01f, tData.Spacing))));
+        const std::size_t idx = std::size_t(gz) * tData.Width + gx;
+        outSample->Found = 1u;
+        if (idx < tData.ErosionFlowMask.size()) {
+            outSample->FlowWeight = static_cast<float>(tData.ErosionFlowMask[idx]) / 255.0f;
+        }
+        if (idx < tData.ErosionDepositionMask.size()) {
+            outSample->DepositionWeight = static_cast<float>(tData.ErosionDepositionMask[idx]) / 255.0f;
+        }
+        return true;
+    }
+    return false;
+}
+
+const Kite::SDK::Contracts::TerrainFlowmapInterfaceV1 g_TerrainFlowmapInterface{
+    sizeof(Kite::SDK::Contracts::TerrainFlowmapInterfaceV1),
+    Kite::SDK::Version,
+    nullptr,
+    &PluginBusSampleFlowmap
+};
 void* Create(void*,Kite::SDK::EntityRef entity,const char* bytes,std::uint32_t count) {
     try {
         auto value=std::make_unique<Data>();
@@ -1529,6 +1573,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             busService->RegisterPluginInterface(
                 busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1,
                 &g_TerrainSurfaceInterface, sizeof(g_TerrainSurfaceInterface));
+            busService->RegisterPluginInterface(
+                busService->User, owner, Kite::SDK::Contracts::kTerrainFlowmapInterfaceV1,
+                &g_TerrainFlowmapInterface, sizeof(g_TerrainFlowmapInterface));
         }
         if(busService && busService->SubscribePluginEvent) {
             (void)busService->SubscribePluginEvent(
@@ -1544,6 +1591,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         splineModifiedSubId = 0u;
     }
     if(busService && busService->UnregisterPluginInterface && owner!=0u) {
+        busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kTerrainFlowmapInterfaceV1);
         busService->UnregisterPluginInterface(busService->User, owner, Kite::SDK::Contracts::kTerrainSurfaceInterfaceV1);
     }
     if(worldQueryService && worldQueryService->UnregisterTerrainSurfaceProvider && owner!=0u) {

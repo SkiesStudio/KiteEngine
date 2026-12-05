@@ -759,4 +759,12 @@ namespace Kite {
             worldPos);
     }
 
+    FoliageFellResult ScriptableEntity::FellFoliageInstance(const glm::vec3& worldPos, float searchRadius) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        return WorldQueryRegistry::FellFoliageInstance(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            worldPos,
+            searchRadius);
+    }
+
 }

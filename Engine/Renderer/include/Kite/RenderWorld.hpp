@@ -381,6 +381,68 @@ namespace Kite {
         bool Visible = true;
         bool EnableNaniteDeformation = false;
     };
+    struct RenderFoliageInstancePOD {
+        float TransformRow0[4]{ 1.0f, 0.0f, 0.0f, 0.0f };
+        float TransformRow1[4]{ 0.0f, 1.0f, 0.0f, 0.0f };
+        float TransformRow2[4]{ 0.0f, 0.0f, 1.0f, 0.0f };
+        uint32_t Seed = 0;
+        uint32_t GroundColorTintRGBA8 = 0xFFFFFFFFu;
+        float ScaleBias = 1.0f;
+        uint32_t DensityAndMaskFlags = 0x1u;
+    };
+    static_assert(sizeof(RenderFoliageInstancePOD) == 64 &&
+                  std::is_standard_layout_v<RenderFoliageInstancePOD> &&
+                  std::is_trivially_copyable_v<RenderFoliageInstancePOD>);
+
+    enum class RenderFoliageShadowPolicy : uint8_t {
+        Full = 0,
+        NearOnly = 1,
+        None = 2
+    };
+
+    struct RenderInstancedBatch {
+        uint64_t OwnerId = 0;
+        uint64_t BatchId = 0;
+        uint64_t ContentRevision = 0;
+        glm::vec3 BoundsMin{ 0.0f };
+        glm::vec3 BoundsMax{ 0.0f };
+        RenderFoliageShadowPolicy ShadowPolicy = RenderFoliageShadowPolicy::Full;
+        bool Visible = true;
+        float CullDistance = 250.0f;
+        float ScaleToZeroStart = 200.0f;
+        float DitherTransitionWidth = 8.0f;
+        std::string SpeciesId;
+        RenderMaterialData Material;
+        std::array<std::string, 4> MeshPaths{};
+        std::array<float, 4> LODDistances{ 25.0f, 75.0f, 150.0f, 250.0f };
+        uint32_t LODCount = 1;
+        std::shared_ptr<RHI::RHIMesh> NativeMesh;
+        std::shared_ptr<const RHI::RHIMeshView> NativeView;
+        std::string ImpostorAlbedoPath;
+        std::string ImpostorNormalPath;
+        std::string ImpostorDepthPath;
+        std::shared_ptr<const std::vector<RenderFoliageInstancePOD>> Instances;
+        std::vector<uint64_t> VisibilityBitmask;
+    };
+
+    struct RenderFoliageBendStamp {
+        uint64_t OwnerId = 0;
+        uint64_t StampId = 0;
+        glm::vec3 Position{ 0.0f };
+        float Radius = 1.0f;
+        glm::vec3 Velocity{ 0.0f };
+        float Strength = 1.0f;
+    };
+
+    struct RenderGrassBendMapState {
+        glm::vec2 WorldOriginXZ{ -32.0f, -32.0f };
+        float CoverageMeters = 64.0f;
+        uint32_t Resolution = 512u;
+        float RecoveryRate = 1.5f;
+        std::shared_ptr<const RHI::RHITexture> Texture;
+        uint64_t ContentRevision = 0;
+    };
+
     struct RenderDebugLine {
         std::shared_ptr<void> OwnerLease;
         glm::vec3 From{0}, To{0};
@@ -403,6 +465,9 @@ namespace Kite {
         void Clear() {
             Meshes.clear();
             Skins.clear();
+            InstancedBatches.clear();
+            FoliageBendStamps.clear();
+            GrassBendMap = RenderGrassBendMapState{};
             VFX.Clear();
             DebugLines.clear();
             ErrorMessage.clear();
@@ -431,7 +496,7 @@ namespace Kite {
             TotalEntities = 0;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -449,6 +514,9 @@ namespace Kite {
         RenderCamera Camera;
         std::vector<RenderMeshInstance> Meshes;
         std::vector<RenderSkinInstance> Skins;
+        std::vector<RenderInstancedBatch> InstancedBatches;
+        std::vector<RenderFoliageBendStamp> FoliageBendStamps;
+        RenderGrassBendMapState GrassBendMap;
         RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;
         std::string ErrorMessage;

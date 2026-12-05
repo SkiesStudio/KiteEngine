@@ -97,6 +97,62 @@ struct ExtensionProceduralMesh {
     std::uint32_t LODCount = 0;
 };
 
+struct ExtensionFoliageInstancePOD {
+    float TransformRow0[4]{1.0f, 0.0f, 0.0f, 0.0f};
+    float TransformRow1[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float TransformRow2[4]{0.0f, 0.0f, 1.0f, 0.0f};
+    std::uint32_t Seed = 0;
+    std::uint32_t GroundColorTintRGBA8 = 0xFFFFFFFFu;
+    float ScaleBias = 1.0f;
+    std::uint32_t DensityAndMaskFlags = 0x1u; // bit 0: visible
+};
+static_assert(sizeof(ExtensionFoliageInstancePOD) == 64 &&
+              std::is_standard_layout_v<ExtensionFoliageInstancePOD> &&
+              std::is_trivially_copyable_v<ExtensionFoliageInstancePOD>,
+              "ExtensionFoliageInstancePOD must be exactly 64 bytes");
+
+enum class ExtensionFoliageShadowPolicy : std::uint8_t {
+    Full = 0,
+    NearOnly = 1,
+    None = 2
+};
+
+struct ExtensionInstancedBatch {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t BatchId = 0;
+    std::uint64_t ContentRevision = 0;
+    std::shared_ptr<void> CodeLease;
+    std::array<float, 3> BoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> BoundsMax{0.0f, 0.0f, 0.0f};
+    ExtensionFoliageShadowPolicy ShadowPolicy = ExtensionFoliageShadowPolicy::Full;
+    bool Visible = true;
+    float CullDistance = 250.0f;
+    float ScaleToZeroStart = 200.0f;
+    float DitherTransitionWidth = 8.0f;
+    std::string SpeciesId;
+    std::string MaterialPath;
+    std::array<std::string, 4> MeshPaths{};
+    std::array<float, 4> LODDistances{25.0f, 75.0f, 150.0f, 250.0f};
+    std::uint32_t LODCount = 1;
+    std::string ImpostorAlbedoPath;
+    std::string ImpostorNormalPath;
+    std::string ImpostorDepthPath;
+    std::array<ExtensionProceduralLODLevel, 4> InlineLODs;
+    std::uint32_t InlineLODCount = 0;
+    std::shared_ptr<const std::vector<ExtensionFoliageInstancePOD>> Instances;
+    std::vector<std::uint64_t> VisibilityBitmask;
+};
+
+struct ExtensionFoliageBendStamp {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t StampId = 0;
+    std::shared_ptr<void> CodeLease;
+    std::array<float, 3> Position{0.0f, 0.0f, 0.0f};
+    float Radius = 1.0f;
+    std::array<float, 3> Velocity{0.0f, 0.0f, 0.0f};
+    float Strength = 1.0f;
+};
+
 // Host-owned implementations isolate optional systems from the data/simulation
 // layers. Extension objects retain any executable code required by their data.
 class SceneExtension {
@@ -116,6 +172,8 @@ public:
     virtual void ExtractDebug(std::vector<ExtensionDebugLine>&) const {}
     virtual void ExtractProceduralMeshes(std::vector<ExtensionProceduralMesh>&) const {}
     virtual void ExtractProceduralTextures(std::vector<ExtensionProceduralTexture>&) const {}
+    virtual void ExtractInstancedBatches(std::vector<ExtensionInstancedBatch>&) const {}
+    virtual void ExtractFoliageBendStamps(std::vector<ExtensionFoliageBendStamp>&) const {}
     virtual void BeginTransaction() {}
     virtual bool EndTransaction(bool) { return true; }
 };

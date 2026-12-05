@@ -72,6 +72,28 @@ struct StaticMeshBodyDescPOD {
     std::uint64_t UserData;
 };
 
+enum class StaticPrimitiveShape : std::uint32_t {
+    Capsule = 0,
+    Cylinder = 1
+};
+
+struct StaticPrimitiveBodyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    StaticPrimitiveShape Shape;
+    std::uint32_t Reserved0;
+    float Position[3];
+    float RotationWxyz[4];
+    float Radius;
+    float HalfHeight;
+    float Friction;
+    float Restitution;
+    std::uint8_t LayerIndex;
+    std::uint8_t IsTrigger;
+    std::uint8_t Reserved1[2];
+    std::uint64_t UserData;
+};
+
 struct PhysicsService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -109,10 +131,13 @@ struct PhysicsService {
     PhysicsStatus (*CreateStaticMeshBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
                                           const StaticMeshBodyDescPOD* desc, std::uint64_t* outBodyId);
     PhysicsStatus (*DestroyPluginBody)(void* user, std::uint64_t owner, std::uint64_t sceneId, std::uint64_t bodyId);
+    PhysicsStatus (*CreateStaticPrimitiveBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                               const StaticPrimitiveBodyDescPOD* desc, std::uint64_t* outBodyId);
 };
 inline constexpr std::uint32_t kPhysicsServiceV1Size = static_cast<std::uint32_t>(offsetof(PhysicsService, CreateStaticHeightFieldBody));
 static_assert(std::is_standard_layout_v<PhysicsRayHitPOD> && std::is_trivially_copyable_v<PhysicsRayHitPOD>);
 static_assert(std::is_standard_layout_v<StaticHeightFieldBodyDescPOD> && std::is_trivially_copyable_v<StaticHeightFieldBodyDescPOD>);
 static_assert(std::is_standard_layout_v<StaticMeshBodyDescPOD> && std::is_trivially_copyable_v<StaticMeshBodyDescPOD>);
+static_assert(std::is_standard_layout_v<StaticPrimitiveBodyDescPOD> && std::is_trivially_copyable_v<StaticPrimitiveBodyDescPOD>);
 static_assert(std::is_standard_layout_v<PhysicsService> && std::is_trivially_copyable_v<PhysicsService>);
 } // namespace Kite::SDK

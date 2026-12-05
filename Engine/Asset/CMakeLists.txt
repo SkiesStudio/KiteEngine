@@ -13,6 +13,7 @@ add_library(KiteAsset OBJECT
     src/TextureDescriptor.cpp
     src/ImageSource.cpp
     src/TerrainAsset.cpp
+    src/FoliageSpeciesAsset.cpp
     src/StaticMeshLODBuilder.cpp
     src/StaticMeshletBuilder.cpp
     src/StaticClusterDAGBuilder.cpp

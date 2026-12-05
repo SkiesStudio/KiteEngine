@@ -29,7 +29,8 @@ namespace Kite {
         AnimationClip,
         AnimatorController,
         AnimationRetargetProfile,
-        NavMesh
+        NavMesh,
+        FoliageSpecies
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -53,6 +54,7 @@ namespace Kite {
             case AssetType::AnimatorController: return "AnimatorController";
             case AssetType::AnimationRetargetProfile: return "AnimationRetargetProfile";
             case AssetType::NavMesh:         return "NavMesh";
+            case AssetType::FoliageSpecies:  return "FoliageSpecies";
             case AssetType::None:
             default:                         return "None";
         }
@@ -78,6 +80,7 @@ namespace Kite {
         if (typeStr == "AnimatorController" || typeStr == "Animator") return AssetType::AnimatorController;
         if (typeStr == "AnimationRetargetProfile" || typeStr == "RetargetProfile") return AssetType::AnimationRetargetProfile;
         if (typeStr == "NavMesh")                                return AssetType::NavMesh;
+        if (typeStr == "FoliageSpecies")                         return AssetType::FoliageSpecies;
         return AssetType::None;
     }
 
@@ -86,6 +89,7 @@ namespace Kite {
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
 
         if (ext == ".kitescene" || ext == ".scene") return AssetType::Scene;
+        if (ext == ".kitefoliage") return AssetType::FoliageSpecies;
         if (ext == ".kiteasset") {
             AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
             switch (kind) {
@@ -104,6 +108,7 @@ namespace Kite {
                 case AssetKind::AnimationRetargetProfile: return AssetType::AnimationRetargetProfile;
                 case AssetKind::Prefab:          return AssetType::Prefab;
                 case AssetKind::NavMesh:         return AssetType::NavMesh;
+                case AssetKind::FoliageSpecies:  return AssetType::FoliageSpecies;
                 default:                         return AssetType::None;
             }
         }
