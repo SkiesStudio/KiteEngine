@@ -10,6 +10,7 @@
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -236,15 +237,69 @@ namespace {
                         std::string(tag) + ": Non-decal VSM must resolve VirtualShadowMaps + ForwardDepthPrepassRequired");
 
             const auto mainTele = renderer.GetVSMTelemetryForView(0ull);
-            ok &= Check(mainTele.Active &&
-                        mainTele.ActiveDirectionalClipmaps == 4u &&
-                        mainTele.ActiveLocalVSMViews == 7u &&
-                        mainTele.MarkedDirectionalPagesGPU > 0u &&
-                        mainTele.MarkedLocalPagesGPU > 0u &&
-                        mainTele.PhysicalPagesAllocated > 0u,
-                        std::string(tag) + ": VSMMarkPages must mark directional + local pages and allocate physical tiles");
+            std::cout << "[DIAG] " << tag
+                      << " Active=" << mainTele.Active
+                      << " Dir=" << mainTele.ActiveDirectionalClipmaps
+                      << " Loc=" << mainTele.ActiveLocalVSMViews
+                      << " MarkDir=" << mainTele.MarkedDirectionalPagesGPU
+                      << " MarkLoc=" << mainTele.MarkedLocalPagesGPU
+                      << " Req=" << mainTele.RequestedPagesThisFrame
+                      << " Reused=" << mainTele.CachedPagesReused
+                      << " Alloc=" << mainTele.PhysicalPagesAllocated
+                      << " Overflow=" << mainTele.OverflowDowngradedPages
+                      << " HitRate=" << mainTele.CacheHitRate
+                      << " Dirty=" << mainTele.DirtyPagesInvalidated
+                      << "\n";
+            const bool mainTeleOk = mainTele.Active &&
+                                    mainTele.ActiveDirectionalClipmaps == 4u &&
+                                    mainTele.ActiveLocalVSMViews == 7u &&
+                                    mainTele.MarkedDirectionalPagesGPU > 0u &&
+                                    mainTele.MarkedLocalPagesGPU > 0u &&
+                                    mainTele.PhysicalPagesAllocated > 0u &&
+                                    mainTele.CacheHitRate >= 0.90f &&
+                                    mainTele.DirtyPagesInvalidated == 0u;
+            ok &= Check(mainTeleOk,
+                        std::string(tag) + ": VSMMarkPages + static VSMPageCache must reuse >= 90% pages with 0 dirty pages by frame 3");
             ok &= Check(memReg.GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes == baselinePoolBytes + kPoolBytes,
                         std::string(tag) + ": Main view VSM pool must report 64 MB telemetry");
+
+            // 1b. Verify GPU dirty-tile Standard-Z clear (0x3F800000u) + Edit-Mode caster move invalidation + VPAG upgrade
+            if (auto* vsmMgr = renderer.GetVSMManagerForTest(0ull)) {
+                const auto& pt = vsmMgr->GetCPUPageTable();
+                uint32_t sampleTileIdx = kVSMInvalidPageIndex;
+                for (uint32_t entry : pt) {
+                    if (VSMIsPageMapped(entry)) {
+                        sampleTileIdx = VSMGetPhysicalPageIndex(entry);
+                        break;
+                    }
+                }
+                std::vector<uint32_t> clearedTexels;
+                ok &= Check(sampleTileIdx != kVSMInvalidPageIndex &&
+                            vsmMgr->ReadbackPhysicalTileForTest(sampleTileIdx, clearedTexels) &&
+                            clearedTexels.size() == kVSMPageSizeTexels * kVSMPageSizeTexels &&
+                            clearedTexels[0] == kVSMStandardZClearUInt &&
+                            clearedTexels[clearedTexels.size() / 2u] == kVSMStandardZClearUInt &&
+                            clearedTexels.back() == kVSMStandardZClearUInt,
+                            std::string(tag) + ": CSClearDirtyTiles must clear physical tiles to 0x3F800000u (Standard-Z 1.0f)");
+
+                // Edit-Mode caster move (HasMotionHistory == false, WorldTransform changed)
+                world.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 2.5f, 0.0f, -3.0f });
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                            vsmMgr->GetLastInvalidationSummary().MovedOrResizedCasters >= 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u,
+                            std::string(tag) + ": Edit-Mode caster move must invalidate cached VSM pages");
+
+                // VPAG page upgrade invalidation hook
+                vsmMgr->NotifyVPAGPageUpgraded({ 1.5f, -1.0f, -4.0f }, { 3.5f, 1.0f, -2.0f });
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                            vsmMgr->GetLastInvalidationSummary().VPAGUpgradesApplied == 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u,
+                            std::string(tag) + ": NotifyVPAGPageUpgraded must invalidate overlapping VSM pages");
+            } else {
+                ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
+            }
 
             // 2. Decal + VSM parity (ForwardDepthPrepass skipped; PreOpaqueReceiverPrep populates depth)
             settings.EnableDecals = true;

@@ -69,6 +69,7 @@ namespace Kite::Passes {
         struct PassSlot {
             RHI::RHIDescriptorPool Pool;
             nri::DescriptorSet* Space2Set = nullptr;
+            nri::DescriptorSet* ClearTilesSpace2Set = nullptr;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
         };
@@ -86,9 +87,12 @@ namespace Kite::Passes {
 
         RHI::RHIShaderBytecode m_ClearRequestsCS;
         RHI::RHIShaderBytecode m_MarkPagesCS;
+        RHI::RHIShaderBytecode m_ClearDirtyTilesCS;
         RHI::RHIPipelineLayout m_MarkPagesLayout;
+        RHI::RHIPipelineLayout m_ClearDirtyTilesLayout;
         nri::Pipeline* m_ClearRequestsPSO = nullptr;
         nri::Pipeline* m_MarkPagesPSO = nullptr;
+        nri::Pipeline* m_ClearDirtyTilesPSO = nullptr;
 
         std::array<PassSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
         size_t m_ActivePassSlot = 0u;

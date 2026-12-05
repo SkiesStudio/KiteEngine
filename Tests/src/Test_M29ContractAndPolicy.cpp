@@ -10,8 +10,10 @@
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -698,6 +700,146 @@ namespace {
         return ok;
     }
 
+    bool TestVSMPageCacheEditPlayInvalidationAndCacheHit() {
+        using namespace Kite;
+        bool ok = true;
+
+        VSMPageCache cache;
+        const float extent0 = 16.0f;
+        const float depthRange = 256.0f;
+        const glm::vec3 lightDir = glm::normalize(glm::vec3(0.35f, 1.0f, 0.45f));
+
+        std::vector<VSMViewDesc> views(4u);
+        VSMClipmapPrevState prevStates[4]{};
+        auto buildViews = [&](const glm::dvec3& camPos) {
+            uint32_t stripsInvalidated = 0u;
+            for (uint32_t c = 0u; c < 4u; ++c) {
+                const auto res = ComputeToroidalClipmapLevel(camPos, lightDir, c, extent0, depthRange, prevStates[c]);
+                if (!res.FullInvalidation && (res.DeltaPages.x != 0 || res.DeltaPages.y != 0)) {
+                    (void)res.DeltaPages;
+                    ++stripsInvalidated;
+                }
+                views[c] = res.ViewDesc;
+                prevStates[c].OriginPages = res.OriginPages;
+                prevStates[c].ToroidalOffset = res.NewToroidalOffset;
+                prevStates[c].OriginDepthPage = res.OriginDepthPage;
+                prevStates[c].LightDirection = glm::vec3(res.ViewDesc.LightPositionOrDir);
+                prevStates[c].Valid = true;
+            }
+            return stripsInvalidated;
+        };
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+
+        RenderWorld world{};
+        RenderMeshInstance floor{};
+        floor.EntityID = 1u;
+        floor.StableUUID = 1001ull;
+        floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -1.0f, 0.0f }), { 12.0f, 0.5f, 12.0f });
+        floor.PrevWorldTransform = floor.WorldTransform;
+        floor.CastsShadows = true;
+        world.Meshes.push_back(floor);
+
+        RenderMeshInstance crate{};
+        crate.EntityID = 2u;
+        crate.StableUUID = 1002ull;
+        crate.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.5f, 0.0f });
+        crate.PrevWorldTransform = crate.WorldTransform;
+        crate.CastsShadows = true;
+        world.Meshes.push_back(crate);
+
+        std::vector<uint32_t> pageTable(kVSMPageTableMaxEntries, 0u);
+        std::vector<uint32_t> reqBits(kVSMPageTableMaxEntries, 0u);
+        std::vector<VSMPhysicalTileMeta> tiles(kVSMMaxPhysicalPages);
+
+        VSMPageCache::BuildBootstrapPageRequests(world, views, pageTable, reqBits);
+        (void)cache.DiffAndInvalidate(world, views, pageTable);
+        const auto a0 = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 1ull, views, reqBits, pageTable, tiles);
+        std::vector<uint32_t> dirtyTiles;
+        VSMPageCache::CollectDirtyPhysicalTiles(views, pageTable, dirtyTiles);
+        ok &= Check(a0.AllocatedPages > 0u && !dirtyTiles.empty(),
+                    "Initial VSM frame must allocate pages and collect dirty tiles");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Static frame -> rebuild views with valid prevStates (no full invalidation), expect 100% cache hit
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        const auto invStatic = cache.DiffAndInvalidate(world, views, pageTable);
+        const auto aStatic = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 2ull, views, reqBits, pageTable, tiles);
+        VSMPageCache::CollectDirtyPhysicalTiles(views, pageTable, dirtyTiles);
+        ok &= Check(invStatic.InvalidatedPages == 0u && aStatic.DirtyPages == 0u &&
+                    dirtyTiles.empty() && aStatic.ReusedPages == aStatic.RequestedPages,
+                    "Static VSM frame must achieve 100% cache reuse and 0 dirty tiles");
+
+        // Edit-Mode caster move (HasMotionHistory=false, only WorldTransform changes) -> must invalidate BOTH old & new AABBs
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 3.0f, 0.5f, 0.0f });
+        const auto invEditMove = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invEditMove.MovedOrResizedCasters == 1u && invEditMove.InvalidatedPages > 0u,
+                    "Edit-Mode caster move must trigger DiffAndInvalidate");
+        VSMPageCache::BuildBootstrapPageRequests(world, views, pageTable, reqBits);
+        AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 3ull, views, reqBits, pageTable, tiles);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Toggle CastsShadows off -> must invalidate caster footprint
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].CastsShadows = false;
+        const auto invToggle = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invToggle.ToggledCasters == 1u && invToggle.InvalidatedPages > 0u,
+                    "CastsShadows toggle must invalidate overlapping cached pages");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Re-enable CastsShadows and rasterize, then Delete caster -> must invalidate footprint
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].CastsShadows = true;
+        (void)cache.DiffAndInvalidate(world, views, pageTable);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes.pop_back();
+        const auto invDelete = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invDelete.DeletedCasters == 1u && invDelete.InvalidatedPages > 0u,
+                    "Deleted shadow caster must be tracked and invalidated cleanly");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // VPAG upgrade invalidation + WPO dynamic invalidation
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        cache.QueueVPAGUpgradeInvalidation({ -1.0f, -1.0f, -1.0f }, { 1.0f, 1.0f, 1.0f });
+        const auto invVpag = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invVpag.VPAGUpgradesApplied == 1u && invVpag.InvalidatedPages > 0u,
+                    "VPAG upgrade notification must invalidate overlapping cached pages");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Slow toroidal camera translation -> must invalidate only perimeter strip (>= 90% cache hit across active tiles)
+        std::vector<uint32_t> floorReqBits(kVSMPageTableMaxEntries, 0u);
+        for (uint32_t k = 0u; k < 100u; ++k) {
+            const uint32_t entryIdx = views[0].TableLayoutAndFlags.x + 20u * kVSMDirectionalPageTableDim + (10u + k);
+            floorReqBits[entryIdx] = kVSMPageFlagRequested;
+        }
+        (void)AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 6ull, views, floorReqBits, pageTable, tiles);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        for (uint32_t c = 0u; c < 4u; ++c) {
+            const auto res = ComputeToroidalClipmapLevel(
+                glm::dvec3(0.25, 1.0, 2.0), lightDir, c, extent0, depthRange, prevStates[c]);
+            if (!res.FullInvalidation && (res.DeltaPages.x != 0 || res.DeltaPages.y != 0)) {
+                InvalidateToroidalExposedStrips(
+                    res.ViewDesc.TableLayoutAndFlags.x,
+                    kVSMDirectionalPageTableDim,
+                    prevStates[c].ToroidalOffset,
+                    res.DeltaPages,
+                    pageTable,
+                    tiles);
+            }
+            views[c] = res.ViewDesc;
+        }
+        const auto aTor = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 7ull, views, floorReqBits, pageTable, tiles);
+        const float torHit = aTor.RequestedPages > 0u
+            ? static_cast<float>(aTor.ReusedPages) / static_cast<float>(aTor.RequestedPages)
+            : 0.0f;
+        ok &= Check(torHit >= 0.90f,
+                    "Slow toroidal camera scroll must preserve >= 90% cached VSM pages");
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -709,6 +851,7 @@ int main() {
     ok &= TestProjectBudgetsAndMemoryTelemetry();
     ok &= TestMaterialGraphSpace2VSMWhitelisting();
     ok &= TestToroidalClipmapAndTieredLocalLayout();
+    ok &= TestVSMPageCacheEditPlayInvalidationAndCacheHit();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

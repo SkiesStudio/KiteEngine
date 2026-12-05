@@ -35,14 +35,18 @@ namespace Kite::Passes {
         for (auto& slot : m_Slots) {
             slot.Pool.Shutdown();
             slot.Space2Set = nullptr;
+            slot.ClearTilesSpace2Set = nullptr;
             slot.Completion = {};
             slot.InFlight = false;
         }
         m_ClearRequestsPSO = nullptr;
         m_MarkPagesPSO = nullptr;
+        m_ClearDirtyTilesPSO = nullptr;
         m_MarkPagesLayout.Shutdown();
+        m_ClearDirtyTilesLayout.Shutdown();
         m_ClearRequestsCS = {};
         m_MarkPagesCS = {};
+        m_ClearDirtyTilesCS = {};
         m_Frame.reset();
         m_Device = nullptr;
         m_DeviceEpoch = 0ull;
@@ -104,6 +108,16 @@ namespace Kite::Passes {
         }
         m_MarkPagesCS = std::move(markRes.Bytecode);
 
+        cd.EntryPoint = "CSClearDirtyTiles";
+        cd.Macros = { { "KITE_VSM_CLEAR_TILES", "1" } };
+        auto clearTilesRes = compiler.Compile(cd);
+        if (!clearTilesRes.Success) {
+            m_Diagnostic = "VSMMarkPages CSClearDirtyTiles compile failed: " + clearTilesRes.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_ClearDirtyTilesCS = std::move(clearTilesRes.Bytecode);
+
         const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
         nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
 
@@ -141,15 +155,51 @@ namespace Kite::Passes {
             return false;
         }
 
-        auto createPSO = [&](const RHI::RHIShaderBytecode& code, nri::Pipeline*& outPSO) {
+        // Dirty tile clear pipeline layout: 16-byte push constant + space2 { t0 DirtyTileList, u1 PhysicalPagePool }
+        nri::RootConstantDesc clearTilesRC{ 0u, 16u, cs };
+        nri::DescriptorRangeDesc clearTilesRanges[2]{};
+        clearTilesRanges[0] = { 0u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+        clearTilesRanges[1] = { 1u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+
+        nri::DescriptorSetDesc clearTilesSet{};
+        clearTilesSet.registerSpace = 2u;
+        clearTilesSet.ranges = clearTilesRanges;
+        clearTilesSet.rangeNum = 2u;
+        clearTilesSet.flags = nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET;
+
+        nri::PipelineLayoutDesc clearTilesPL{};
+        clearTilesPL.rootRegisterSpace = 0u;
+        clearTilesPL.rootConstants = &clearTilesRC;
+        clearTilesPL.rootConstantNum = 1u;
+        clearTilesPL.descriptorSets = &clearTilesSet;
+        clearTilesPL.descriptorSetNum = 1u;
+        clearTilesPL.shaderStages = cs;
+
+        RHI::RHIAutoPipelineLayout clearAutoCheck{};
+        clearAutoCheck.ShaderStages = cs;
+        clearAutoCheck.RootConstants.push_back(clearTilesRC);
+        RHI::RHIAutoPipelineLayout::DescriptorSetStorage ctStorage{};
+        ctStorage.RegisterSpace = 2u;
+        ctStorage.Ranges.assign(clearTilesRanges, clearTilesRanges + 2u);
+        clearAutoCheck.DescriptorSets.push_back(std::move(ctStorage));
+
+        const auto clearVal = ValidateM23PipelineRootSignature(clearAutoCheck, M23PipelineFamily::VSMMarkPagesCompute);
+        if (!clearVal.Valid || !m_ClearDirtyTilesLayout.Init(clearTilesPL)) {
+            m_Diagnostic = std::string("VSMClearDirtyTiles layout invalid: ") + clearVal.Diagnostic;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
+        auto createPSO = [&](const RHI::RHIPipelineLayout& layout, const RHI::RHIShaderBytecode& code, nri::Pipeline*& outPSO) {
             RHI::RHIComputePipelineDesc pdesc{};
-            pdesc.Layout = &m_MarkPagesLayout;
+            pdesc.Layout = &layout;
             pdesc.ComputeShader = code;
             outPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(pdesc);
             return outPSO != nullptr;
         };
-        if (!createPSO(m_ClearRequestsCS, m_ClearRequestsPSO) ||
-            !createPSO(m_MarkPagesCS, m_MarkPagesPSO)) {
+        if (!createPSO(m_MarkPagesLayout, m_ClearRequestsCS, m_ClearRequestsPSO) ||
+            !createPSO(m_MarkPagesLayout, m_MarkPagesCS, m_MarkPagesPSO) ||
+            !createPSO(m_ClearDirtyTilesLayout, m_ClearDirtyTilesCS, m_ClearDirtyTilesPSO)) {
             m_Diagnostic = "VSMMarkPages compute PSO creation failed.";
             KITE_CORE_ERROR("{0}", m_Diagnostic);
             return false;
@@ -169,13 +219,14 @@ namespace Kite::Passes {
     bool VSMRenderPass::EnsureDescriptorSlots() {
         for (size_t i = 0u; i < m_Slots.size(); ++i) {
             auto& slot = m_Slots[i];
-            if (slot.Pool.IsValid() && slot.Space2Set != nullptr) {
+            if (slot.Pool.IsValid() && slot.Space2Set != nullptr && slot.ClearTilesSpace2Set != nullptr) {
                 continue;
             }
             RHI::RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = 2u;
+            poolDesc.MaxDescriptorSets = 4u;
             poolDesc.MaxTextures = 4u;
-            poolDesc.MaxStructuredBuffers = 4u;
+            poolDesc.MaxStorageTextures = 4u;
+            poolDesc.MaxStructuredBuffers = 6u;
             poolDesc.MaxStorageStructuredBuffers = 4u;
             poolDesc.MaxConstantBuffers = 0u;
             poolDesc.MaxSamplers = 0u;
@@ -185,7 +236,8 @@ namespace Kite::Passes {
                 return false;
             }
             slot.Space2Set = slot.Pool.AllocateDescriptorSet(m_MarkPagesLayout, 0u);
-            if (!slot.Space2Set) {
+            slot.ClearTilesSpace2Set = slot.Pool.AllocateDescriptorSet(m_ClearDirtyTilesLayout, 0u);
+            if (!slot.Space2Set || !slot.ClearTilesSpace2Set) {
                 return false;
             }
             slot.Completion = {};
@@ -237,9 +289,29 @@ namespace Kite::Passes {
         auto* mgr = f.Manager;
         auto& mgrSlot = mgr->GetActiveSlot();
 
-        graph.AddPass(GetName(), {
+        std::vector<RenderGraph::Use> inputs = {
             { f.SceneDepthRes, RHI::RHIResourceLayout::ShaderResource, RenderGraph::Access::Read }
-        }, f.AfterPasses);
+        };
+        const bool uploadDirtyTiles = (mgr->GetDirtyTileCount() > 0u && mgr->GetPhysicalPagePoolTexture().IsValid());
+        if (uploadDirtyTiles) {
+            const auto physPoolRes = graph.Import(
+                "VSMPhysicalPagePool",
+                mgr->GetPhysicalPagePoolTexture().GetNative(),
+                mgr->IsPhysicalPoolInitializedOnGPU());
+            inputs.push_back({ physPoolRes, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write });
+        }
+
+        graph.AddPass(GetName(), inputs, f.AfterPasses);
+
+        if (uploadDirtyTiles) {
+            (void)graph.DeclareBuffer(
+                GetName(), mgrSlot.DirtyTileListUploadBuffer.AcquireLease(),
+                RHI::RHIAccess::CopySource, RenderGraph::Access::Read, true);
+            (void)graph.DeclareBuffer(
+                GetName(), mgr->GetDirtyTileListBuffer().AcquireLease(),
+                RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceRead,
+                RenderGraph::Access::Write, false);
+        }
 
         (void)graph.DeclareBuffer(GetName(), mgrSlot.MarkConstantsBuffer.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
         (void)graph.DeclareBuffer(GetName(), mgrSlot.ViewDescUploadBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
@@ -293,6 +365,15 @@ namespace Kite::Passes {
             !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 1u, 0u, viewsSRV) ||
             !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 2u, 0u, uavBufs)) {
             return RenderPassResult::Failed("VSMMarkPages: failed updating descriptor set");
+        }
+        if (mgr->GetDirtyTileCount() > 0u) {
+            const std::vector<nri::Descriptor*> dirtyListSRV = { mgr->GetDirtyTileListBuffer().GetSRV() };
+            const std::vector<nri::Descriptor*> poolUAV = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
+            if (!dirtyListSRV[0] || !poolUAV[0] ||
+                !passSlot.Pool.UpdateBufferRange(passSlot.ClearTilesSpace2Set, 0u, 0u, dirtyListSRV) ||
+                !passSlot.Pool.UpdateTextureRange(passSlot.ClearTilesSpace2Set, 1u, 0u, poolUAV)) {
+                return RenderPassResult::Failed("VSMMarkPages: failed updating dirty tile clear descriptor set");
+            }
         }
         return {};
     }
@@ -365,7 +446,6 @@ namespace Kite::Passes {
             cmd.Dispatch((f.Width + 7u) / 8u, (f.Height + 7u) / 8u, 1u);
         }
 
-        // Copy GPU page-request bitmask and mark statistics into slot readback buffers
         const uint64_t reqBytes = static_cast<uint64_t>(kVSMPageTableMaxEntries) * sizeof(uint32_t);
         const uint64_t statsBytes = 4ull * sizeof(uint32_t);
         cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
@@ -374,6 +454,48 @@ namespace Kite::Passes {
         cmd.CopyBuffer(*mgrSlot.MarkStatsReadbackBuffer.GetNative(), 0ull, *mgr->GetMarkStatsBuffer().GetNative(), 0ull, statsBytes);
         cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
         cmd.TransitionBuffer(mgr->GetMarkStatsBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+
+        const uint32_t dirtyTileCount = std::min<uint32_t>(
+            mgr->GetDirtyTileCount(), kVSMMaxSupportedPhysicalPages);
+        if (dirtyTileCount > 0u) {
+            cmd.KeepAlive(mgrSlot.DirtyTileListUploadBuffer.AcquireLease());
+            cmd.KeepAlive(mgr->GetDirtyTileListBuffer().AcquireLease());
+            cmd.KeepAlive(mgr->GetPhysicalPagePoolTexture().AcquireLease());
+
+            const RHI::RHIAccess prevTileAccess = mgr->HasUploadedDirtyTileList()
+                ? RHI::RHIAccess::ShaderResourceRead
+                : RHI::RHIAccess::None;
+            const uint64_t listBytes = static_cast<uint64_t>(dirtyTileCount) * sizeof(uint32_t);
+            cmd.TransitionBuffer(mgr->GetDirtyTileListBuffer().GetNative(), prevTileAccess, RHI::RHIAccess::CopyDest);
+            cmd.CopyBuffer(
+                *mgr->GetDirtyTileListBuffer().GetNative(), 0ull,
+                *mgrSlot.DirtyTileListUploadBuffer.GetNative(), 0ull,
+                listBytes);
+            cmd.TransitionBuffer(
+                mgr->GetDirtyTileListBuffer().GetNative(), RHI::RHIAccess::CopyDest, RHI::RHIAccess::ShaderResourceRead);
+            mgr->MarkDirtyTileListUploaded();
+
+            const auto& poolCfg = mgr->GetPoolConfig();
+            const uint32_t clearConsts[4] = {
+                dirtyTileCount,
+                poolCfg.TilesPerAxis,
+                poolCfg.PageSizeTexels,
+                kVSMStandardZClearUInt
+            };
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner->m_ClearDirtyTilesLayout);
+            passSlot.Pool.Bind(cmd.GetNative());
+            RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0u, passSlot.ClearTilesSpace2Set, nri::BindPoint::COMPUTE);
+            cmd.SetRootConstants(0u, clearConsts, sizeof(clearConsts), nri::BindPoint::COMPUTE);
+            cmd.SetPipeline(m_Owner->m_ClearDirtyTilesPSO);
+            const uint32_t tileGroupsXY = std::max(1u, (poolCfg.PageSizeTexels + 7u) / 8u);
+            cmd.Dispatch(tileGroupsXY, tileGroupsXY, dirtyTileCount);
+
+            mgr->MarkPhysicalPoolInitializedOnGPU();
+            if (f.DispatchCount) {
+                *f.DispatchCount += 1u;
+            }
+        }
+        mgr->MarkDirtyPagesRasterized();
 
         if (f.DispatchCount) {
             *f.DispatchCount += mgr->GetViews().empty() ? 1u : 2u;

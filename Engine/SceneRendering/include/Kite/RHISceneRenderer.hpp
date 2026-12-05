@@ -415,6 +415,7 @@ namespace Kite {
         KITE_API RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
         KITE_API DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
         KITE_API VSMRenderTelemetry GetVSMTelemetryForView(uint64_t viewKey = 0ull) const;
+        KITE_API VirtualShadowMapManager* GetVSMManagerForTest(uint64_t viewKey = 0ull);
         KITE_API size_t GetVSMViewManagerCountForTest() const;
         KITE_API bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
                                                        std::vector<uint32_t>& outTileIndices,

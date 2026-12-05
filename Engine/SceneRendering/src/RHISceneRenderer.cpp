@@ -1321,6 +1321,13 @@ namespace Kite {
         return {};
     }
 
+    VirtualShadowMapManager* RHISceneRenderer::GetVSMManagerForTest(uint64_t viewKey) {
+        if (const auto it = m_VSMManagersByView.find(viewKey); it != m_VSMManagersByView.end()) {
+            return it->second.get();
+        }
+        return nullptr;
+    }
+
     size_t RHISceneRenderer::GetVSMViewManagerCountForTest() const {
         return m_VSMManagersByView.size();
     }

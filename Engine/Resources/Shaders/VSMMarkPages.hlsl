@@ -1,7 +1,50 @@
 // =============================================================================
-// VSMMarkPages.hlsl - Cluster-DAG Virtual Shadow Map Depth Page Marking
-// Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3) for Milestone 29 (M29-A1.2).
+// VSMMarkPages.hlsl - Cluster-DAG Virtual Shadow Map Depth Page Marking & Clear
+// Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3) for Milestone 29 (M29-A1.2/B1.1).
 // =============================================================================
+
+#ifdef KITE_VSM_CLEAR_TILES
+
+struct VSMClearTilesConstants {
+    uint DirtyTileCount;
+    uint TilesPerAxis;
+    uint PageSizeTexels;
+    uint ClearValue;
+};
+
+#if defined(__spirv__)
+[[vk::push_constant]]
+VSMClearTilesConstants u_VSMClear;
+#else
+cbuffer VSMClearTilesCB : register(b0, space0) {
+    VSMClearTilesConstants u_VSMClear;
+};
+#endif
+
+StructuredBuffer<uint> g_DirtyTileList : register(t0, space2);
+#if defined(__spirv__)
+[[vk::image_format("r32ui")]]
+#endif
+RWTexture2D<uint>      u_VSMPhysicalShadowPages : register(u1, space2);
+
+[numthreads(8, 8, 1)]
+void CSClearDirtyTiles(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.z >= u_VSMClear.DirtyTileCount) {
+        return;
+    }
+    uint pageSize = max(u_VSMClear.PageSizeTexels, 1u);
+    if (dtid.x >= pageSize || dtid.y >= pageSize) {
+        return;
+    }
+    uint tilesPerAxis = max(u_VSMClear.TilesPerAxis, 1u);
+    uint physicalTileIndex = g_DirtyTileList[dtid.z];
+    uint tileX = physicalTileIndex % tilesPerAxis;
+    uint tileY = physicalTileIndex / tilesPerAxis;
+    uint2 physCoord = uint2(tileX * pageSize + dtid.x, tileY * pageSize + dtid.y);
+    u_VSMPhysicalShadowPages[physCoord] = u_VSMClear.ClearValue;
+}
+
+#else // !KITE_VSM_CLEAR_TILES
 
 #define VSM_PAGE_FLAG_REQUESTED 0x00002000u
 
@@ -19,17 +62,17 @@ struct VSMMarkPagesConstants {
     float4   CameraPositionAndMaxDist; // xyz = camera world pos, w = max shadow dist
     uint4    ViewportAndCounts;        // x = width, y = height, z = directionalViewCount, w = totalViewCount
     float4   ClipmapParams;            // x = clipmap0Extent, y = scaleRatio, z = nearClip, w = farClip
-    uint4    PoolBudgetParams;         // x = maxPhysicalPages, y = localViewStart, z = pageTableEntryCount, w = flags
+    uint4    PoolBudgetParams;         // x = maxPhysicalPages, y = localViewStart, z = pageTableEntryCount, w = dirtyTileCount
 };
 
 cbuffer VSMMarkPagesCB : register(b0, space0) {
     VSMMarkPagesConstants u_VSMMark;
 };
 
-Texture2D<float>            g_SceneDepth      : register(t0, space2);
-StructuredBuffer<VSMViewDesc> g_VSMViews      : register(t1, space2);
-RWStructuredBuffer<uint>    g_VSMPageRequests : register(u2, space2);
-RWStructuredBuffer<uint>    g_VSMMarkStats    : register(u3, space2); // [0]=dirMarked, [1]=localMarked, [2]=validDepthPixels, [3]=reserved
+Texture2D<float>              g_SceneDepth      : register(t0, space2);
+StructuredBuffer<VSMViewDesc> g_VSMViews        : register(t1, space2);
+RWStructuredBuffer<uint>      g_VSMPageRequests : register(u2, space2);
+RWStructuredBuffer<uint>      g_VSMMarkStats    : register(u3, space2); // [0]=dirMarked, [1]=localMarked, [2]=validDepthPixels, [3]=reserved
 
 int PositiveMod(int value, int modulus) {
     int m = value % modulus;
@@ -82,15 +125,25 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
     float3 worldPos = clipH.xyz / clipH.w;
+
+    // Approximate view-plane world footprint of 1 screen pixel at this depth so
+    // coarse viewports / distant surfaces naturally select an appropriately sized clipmap.
+    float ndcXRight = ((pxCenter.x + 1.0) / float(width)) * 2.0 - 1.0;
+    float4 clipRight = mul(u_VSMMark.InvViewProjectionZO, float4(ndcXRight, ndcY, depth, 1.0));
+    float3 worldRight = (abs(clipRight.w) > 1e-6) ? (clipRight.xyz / clipRight.w) : worldPos;
+    float pixelWorldFootprint = length(worldRight - worldPos);
     InterlockedAdd(g_VSMMarkStats[2], 1u);
 
     uint dirCount = u_VSMMark.ViewportAndCounts.z;
 
-    // 1. Mark finest containing directional clipmap page
+    // 1. Mark finest directional clipmap page matching pixel footprint (falls back to coarsest clipmap)
     for (uint c = 0u; c < dirCount; ++c) {
         VSMViewDesc v = g_VSMViews[c];
         uint dim = v.TableLayoutAndFlags.y;
         if (dim == 0u || (v.TableLayoutAndFlags.w & 1u) == 0u) {
+            continue;
+        }
+        if ((c + 1u) < dirCount && (v.ProjectionParams.x * 6.0) < pixelWorldFootprint) {
             continue;
         }
         float4 lightClip = mul(v.LightViewProjection, float4(worldPos, 1.0));
@@ -146,3 +199,5 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         }
     }
 }
+
+#endif // !KITE_VSM_CLEAR_TILES
