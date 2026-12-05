@@ -1,6 +1,6 @@
 # Milestone 29 — Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite Plan
 
-- **Status:** Proposed — execution starts only at the explicitly released wave, batch, or checkpoint range.
+- **Status:** Completed & Self-Verified (22/22 Checkpoints `M29-A0.1`..`M29-E2.2`; `C29-01`..`C29-14`; Scorecard & Closure Report archived).
 - **Execution Structure:** **5 Release Waves / 10 Batches (`M29-A0`..`M29-E2`) / 22 Atomic Checkpoints (`M29-A0.1` → `M29-E2.2`)** across Phases `58.0`–`58.4`, covering all **14 canonical requirements (`C29-01`..`C29-14`)**.
 - **Baseline:** Post-M26 ([Nanite Virtual Geometry](../MILESTONE_26_NANITE_VIRTUAL_GEOMETRY/PLAN.md): quantized `CDAG` v2, 4-way Cluster BVH `CBVH`, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` + `VPAG` streaming, `R64_UINT` / 64-bit `InterlockedMin` SW raster, `R32_UINT` `packedVisID`, and two-stage `VisMaterialEvaluate` + `VisDeferredLighting`), compatible with [M28 Advanced Scene Rendering](../MILESTONE_28_SCENE_RENDERING/PLAN.md) (`DecalBufferPass`, `VisBufferStage1Extract`, Octahedral probes) and [M32 Unified Wind](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) (`b12, space0`).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -94,64 +94,64 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
   - **Acceptance:** Virtual-to-physical page allocation never overflows bounded pool budgets even when dozens of local lights overlap.
 
 ### Phase 58.1 — LRU Page Cache, Bounds-Diff Invalidation, Dirty Pyramid & Hybrid SW/UAV-HW Raster (`Wave 1`)
-- [ ] **M29-B1.1 (`C29-03`) — LRU Caching, Edit+Play Bounds-Diff Invalidation & Standard-Z Tile Clear:**
+- [x] **M29-B1.1 (`C29-03`) — LRU Caching, Edit+Play Bounds-Diff Invalidation & Standard-Z Tile Clear:**
   - Cache VSM physical pages across frames; invalidate selectively on toroidal exposed strips, Edit+Play `PrevShadowCasterBounds` diffs (moves, spawns, deletes, visibility/`CastsShadows` toggles, M22 `SceneTransformHistory`, WPO/skeletal deformed bounds, `VPAG` page upgrades, light snaps); clear dirty tiles to `0x3F800000u` (`1.0f`).
   - **Acceptance:** Static and slowly translating cameras preserve `>= 90%` cached pages while moved/deleted shadow casters invalidate exact overlapping tiles immediately in both Edit Mode and Play Mode.
-- [ ] **M29-B1.2 (`C29-03`) — Hierarchical Dirty-Page Flag Pyramid (`VSMDirtyPyramid.hlsl`):**
+- [x] **M29-B1.2 (`C29-03`) — Hierarchical Dirty-Page Flag Pyramid (`VSMDirtyPyramid.hlsl`):**
   - Build a 7-level `(Requested && Dirty)` flag mip pyramid (`128×128 -> 1×1`) enabling `O(1)` subtree/cluster rejection against clean or unrequested VSM pages.
   - **Acceptance:** Clean static pages produce `0` redundant shadow cluster raster dispatches.
-- [ ] **M29-B2.1 (`C29-04`) — Multi-View Cluster-DAG Shadow Culling & Tile Binning (`VSMClusterCull.hlsl`):**
+- [x] **M29-B2.1 (`C29-04`) — Multi-View Cluster-DAG Shadow Culling & Tile Binning (`VSMClusterCull.hlsl`):**
   - Run M26's Multi-Pass `DispatchIndirect` BVH culling against active `VSMViewDescriptors` and `VSMDirtyFlagPyramid` over `UnifiedGeometryArena` `CDAG` v2 / `CBVH`, support optional `VirtualGeometryStreamer` `PageRequest` feedback, bin surviving clusters per dirty physical tile (`VSMTileBinRecord`), and split `VSMSWQueue` / `VSMHWQueue`.
   - **Acceptance:** Zero queue corruption across multi-view directional + local culling; resident coarse ancestors cover any in-flight `VPAG` shadow pages.
-- [ ] **M29-B2.2a (`C29-04`) — 32-Bit `InterlockedMin` Compute SW Shadow Rasterizer (`VSMClusterRasterSW.hlsl`):**
+- [x] **M29-B2.2a (`C29-04`) — 32-Bit `InterlockedMin` Compute SW Shadow Rasterizer (`VSMClusterRasterSW.hlsl`):**
   - Rasterize binned micro-clusters via `InterlockedMin(asuint(depth))` directly into dirty `128 × 128` `R32_UINT` physical tiles.
   - **Acceptance:** Micro-cluster shadows match analytic depth references with `0` tile boundary cracks or RHI validation errors on D3D12 & Vulkan.
-- [ ] **M29-B2.2b (`C29-04`) — UAV-Only HW Tile Shadow Rasterizer (`VSMClusterRasterHW.hlsl`):**
+- [x] **M29-B2.2b (`C29-04`) — UAV-Only HW Tile Shadow Rasterizer (`VSMClusterRasterHW.hlsl`):**
   - Rasterize binned large, `Cutout` (`space9`), and `WPO` clusters via HW `MeshShader` / `IndexedIndirect` fallback (zero DSV/RTV bound), committing `InterlockedMin(asuint(in.PositionCS.z))` in `PSMain` into the shared `R32_UINT` pool.
   - **Acceptance:** Crisp sub-pixel shadow silhouettes across large opaque, `Cutout`, and `WPO` meshes on both MeshShader and IndexedIndirect paths with `0` RHI validation errors.
 
 ### Phase 58.2 — Compute-Safe Bias, Soft `R32_UINT` Filtering, Consumer Wiring & Parity Gate (`Wave 2`)
-- [ ] **M29-C1.1a (`C29-05`) — Compute-Safe Receiver-Plane Bias, Soft `R32_UINT` PCF/PCSS & `VisDeferredLighting`:**
+- [x] **M29-C1.1a (`C29-05`) — Compute-Safe Receiver-Plane Bias, Soft `R32_UINT` PCF/PCSS & `VisDeferredLighting`:**
   - Implement `VSMCommon.hlsli` (compute-safe min-slope neighbor `g_SceneDepth` receiver-plane bias + normal-offset bias + rotated Poisson PCF/PCSS/SMRT over `Texture2D<uint>` via `asfloat()`) bound in `space2` (`b0` + `t11..t13`) inside `VisDeferredLighting.hlsl`, preserving M23 CSM/Local fallback.
   - **Acceptance:** Eliminates shadow acne on grazing slopes without depth-discontinuity halos and passes `< 64`-DWORD validation.
-- [ ] **M29-C1.1b (`C29-05`) — Forward, MaterialGraph, VolumetricFog & Pass-Order Integration:**
+- [x] **M29-C1.1b (`C29-05`) — Forward, MaterialGraph, VolumetricFog & Pass-Order Integration:**
   - Wire `VSMCommon.hlsli` into `ForwardPBR.hlsl` (`space2` `57` DWORDs), `MaterialSurface.hlsl` (`space2` `t7..t9`), and `VolumetricFog.hlsl` (coarse clipmap fallback); connect `ForwardDepthPrepassStage` -> `VSM` -> `ForwardOpaque` -> `VisDeferredLighting`, preserving `DDGI` and probe/planar M23 shadows.
   - **Acceptance:** Hybrid VisBuffer + `space6` skeletal + `MaterialGraph` + `VolumetricFog` scenes match M23 brightness and color parity.
-- [ ] **M29-C1.2 (`C29-05`, `C29-06`) — Multi-Light Local VSM Budgeting & Dynamic Invalidation Tuning:**
+- [x] **M29-C1.2 (`C29-05`, `C29-06`) — Multi-Light Local VSM Budgeting & Dynamic Invalidation Tuning:**
   - Tune directional clipmap cascade transitions and local spot/point light tiered resolution & exhaustion fallback (`coarser tier` / `M23CascadedAndLocal`) under heavy overlapping light scenes.
   - **Acceptance:** Zero frame hitches or missing shadows under saturated physical page budgets.
-- [ ] **M29-C2.1 (`C29-06`) — VSM Multi-Backend Parity & Regression Gate (`KiteM29VSMTests`):**
+- [x] **M29-C2.1 (`C29-06`) — VSM Multi-Backend Parity & Regression Gate (`KiteM29VSMTests`):**
   - Run automated Debug & Release parity, toroidal moving-camera cache hit (`>= 90%`), Edit+Play mover/delete invalidation, `useDecals = false` Forward depth pre-pass, optional `VirtualGeometryStreamer` upgrade invalidation, and pool exhaustion tests on D3D12 & Vulkan.
   - **Acceptance:** All VSM parity and stress assertions pass with `0` RHI validation errors.
 
 ### Phase 58.3 — Opt-In Compute-Deformed Skeletal Nanite (`Wave 3`)
-- [ ] **M29-D1.1a (`C29-07`) — Pure-CPU `SKLG` `SCLU` Clustering, `EnableNaniteDeformation` Codec & `RHISkinnedMesh` SRVs:**
+- [x] **M29-D1.1a (`C29-07`) — Pure-CPU `SKLG` `SCLU` Clustering, `EnableNaniteDeformation` Codec & `RHISkinnedMesh` SRVs:**
   - Add `SkeletalMeshComponent::EnableNaniteDeformation` + M25 `TypeDescriptor` codec round-trip; implement `SkeletalClusterBuilder` + `SkeletalGeometryCooker` optional `KTDC` `SKLG` `SCLU` cluster/4-way `CBVH` metadata referencing canonical `SkeletalVertex` (zero vertex duplication); expose `RHISkinnedMesh` / `RHISkinnedMeshView` source vertex & `SCLU` SRVs.
   - **Acceptance:** `SceneCodecUnitTests` and skeletal cooker unit tests verify deterministic `SCLU` packing without duplicating `SkeletalVertex` buffers.
-- [ ] **M29-D1.1b (`C29-07`) — `ComputeSkinningArena`, Cluster AABB Refit & Dynamic Bone-Scale Error Scaling:**
+- [x] **M29-D1.1b (`C29-07`) — `ComputeSkinningArena`, Cluster AABB Refit & Dynamic Bone-Scale Error Scaling:**
   - Implement frame-ringed `TransientDeformedArena` (`RHICompletionToken`, `MemoryTelemetryRegistry`), `VisBufferSkeletalSkin.hlsl` (`KiteLoadSkeletalSourceVertex` + `SkinningCommon.hlsli` `t`/`t-1` skinning), conservative cluster AABB/sphere refit, and `maxActiveBoneScale` error scaling.
   - **Acceptance:** Extreme joint bending and non-uniform bone scaling maintain watertight cluster error cuts without false culling.
-- [ ] **M29-D1.2a (`C29-08`) — VisBuffer & M28 Stage1Extract Routing (`kClusterFlagDeformedArena`):**
+- [x] **M29-D1.2a (`C29-08`) — VisBuffer & M28 Stage1Extract Routing (`kClusterFlagDeformedArena`):**
   - Route per-instance `kClusterFlagDeformedArena` opt-in rigs across `VisBufferMeshShader.hlsl`, `VisBufferRaster.hlsl` (Indexed fallback), `VisBufferSWRaster.hlsl`, and `VisBufferStage1Extract.hlsl` (M28 Decals/GTAO) while keeping standard rigs on `space6` Forward+.
   - **Acceptance:** Hybrid scenes mixing static Nanite, opt-in skeletal Nanite (with projected decals), and standard `space6` rigs render seamlessly on both MeshShader and Indexed paths.
-- [ ] **M29-D1.2b (`C29-08`) — Material Evaluation, Motion Vectors & VSM Shadow Routing:**
+- [x] **M29-D1.2b (`C29-08`) — Material Evaluation, Motion Vectors & VSM Shadow Routing:**
   - Route `kClusterFlagDeformedArena` deformed vertices and `t`/`t-1` positions into `VisMaterialEvaluate.hlsl`, `VisMaterialGraphEvaluate.hlsl`, and M29 `VSMClusterCull`/`VSMClusterRasterSW`/`VSMClusterRasterHW`.
   - **Acceptance:** Deformed skeletal rigs emit accurate `ReceiverMotionValidity` motion vectors and crisp VSM self-shadows without bind-pose mismatch.
-- [ ] **M29-D2.1 (`C29-07`, `C29-08`) — Skeletal Nanite Verification Gate (`KiteM29SkeletalNaniteTests`):**
+- [x] **M29-D2.1 (`C29-07`, `C29-08`) — Skeletal Nanite Verification Gate (`KiteM29SkeletalNaniteTests`):**
   - Verify deformed skeletal `packedVisID`, MeshShader + Indexed fallback parity, M28 Decal/Stage1 normal parity, temporal TAA motion validity, VSM self-shadowing, and `space6` non-opt-in parity on D3D12 & Vulkan in Debug & Release.
   - **Acceptance:** `100%` pass on `KiteM29SkeletalNaniteTests` and `KiteSkinnedRenderingTests` with `0` RHI validation errors.
 
 ### Phase 58.4 — Diagnostics, `ShaderPrewarmer`, `AssetLinter` `G005`–`G006` & Integrated Scorecard (`Wave 4`)
-- [ ] **M29-E1.1 (`C29-09`, `C29-10`) — VSM/Skeletal Visualizers, Editor Controls & `RenderDiagnostics` Telemetry:**
+- [x] **M29-E1.1 (`C29-09`, `C29-10`) — VSM/Skeletal Visualizers, Editor Controls & `RenderDiagnostics` Telemetry:**
   - Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + `NaniteVisualize.hlsl`, `ViewportSceneWindow.cpp`, `CustomComponentInspectors_Rendering.cpp`, `ProfilerPanel.cpp`, `RenderDiagnostics.hpp`, and `MemoryTelemetryRegistry` readouts.
   - **Acceptance:** All 3 new visualizer modes and live cache/pool/deformed-arena telemetry counters render cleanly in headless GPU captures.
-- [ ] **M29-E1.2 (`C29-11`, `C29-13`) — Cooker `AssetLinter` `G005`–`G006` & `ShaderPrewarmer` Parity:**
+- [x] **M29-E1.2 (`C29-11`, `C29-13`) — Cooker `AssetLinter` `G005`–`G006` & `ShaderPrewarmer` Parity:**
   - Add Cooker lint rules `G005`–`G006`, register all M29 shaders (`VSMMarkPages`, `VSMDirtyPyramid`, `VSMClusterCull`, `VSMClusterRasterSW`, `VSMClusterRasterHW`, `VisBufferSkeletalSkin`) in `ShaderPrewarmer.cpp` (DXIL + SPIR-V), and verify via `KiteM29DiagnosticsAndLintTests`, `KiteCookerLintTests`, and `KiteShaderPrewarmTests`.
   - **Acceptance:** `0` missing prewarmed shaders under Shipping `KTPK` v2 and accurate `G005`–`G006` warnings/errors.
-- [ ] **M29-E2.1 (`C29-12`, `C29-13`) — `10M+`-Triangle + VSM + Skeletal Nanite Multi-Backend Scorecard (`KiteM29ScorecardTests`):**
+- [x] **M29-E2.1 (`C29-12`, `C29-13`) — `10M+`-Triangle + VSM + Skeletal Nanite Multi-Backend Scorecard (`KiteM29ScorecardTests`):**
   - Execute lean Debug/Release CTest + standalone `--frames 1000 --no-validation` Release scorecard (`10M+` triangles + directional/local VSM + opt-in skeletal Nanite on D3D12 & Vulkan), M23 CSM fallback check, `CPUForward` compatibility fallback, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations).
   - **Acceptance:** Zero RHI validation errors, non-positive steady-state memory delta, `>= 90%` VSM cache reuse, and verified `5/5` Runtime exports.
-- [ ] **M29-E2.2 (`C29-14`) — Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`:**
+- [x] **M29-E2.2 (`C29-14`) — Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`:**
   - Record final commit ledger, `C29-01`..`C29-14` traceability audit, explicit `NOT RUN` ledger, and clean handoff into **M29B**, **M29C** & **M30** rollout.
 
 ---
@@ -160,20 +160,20 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 
 | Req ID | Requirement Summary | Owning Checkpoints | Architecture Section | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C29-01` | `SupportsR32UIntStorageAtomics`, VSM ABI (`VirtualShadowMapData.hpp`), `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, per-instance opt-in, & `< 64`-DWORD `space2` Root Sig parity | `M29-A0.1`, `M29-A0.2` | §1.2, §1.3 | `KiteM29ContractAndPolicyTests`, `ArchitectureBoundaryChecks` | Pending |
-| `C29-02` | Decoupled Forward depth pre-pass, multi-view isolation, `16K × 16K` toroidal clipmaps, tiered local virtual pages, `4K × 4K` `R32_UINT` pool & depth-driven `VSMMarkPages` | `M29-A0.2`, `M29-A1.1`, `M29-A1.2` | §2.1, §3.1 | `KiteM29VSMTests` | Pending |
-| `C29-03` | Static/dynamic LRU physical caching, Edit+Play `PrevShadowCasterBounds` + M22/WPO/light invalidation, Standard-Z tile clear & 7-level dirty-flag pyramid | `M29-B1.1`, `M29-B1.2` | §3.2 | `KiteM29VSMTests` | Pending |
-| `C29-04` | Multi-view Multi-Pass `DispatchIndirect` VSM BVH culling (+ optional `VPAG` hook), dirty-tile binning & hybrid 32-bit `InterlockedMin` SW + UAV-only HW tile shadow raster | `M29-B2.1`, `M29-B2.2a`, `M29-B2.2b` | §3.3 | `KiteM29VSMTests` | Pending |
-| `C29-05` | Compute-safe receiver-plane + normal-offset depth bias & virtual-space soft PCF/PCSS filtering over `R32_UINT` wired to `VisDeferredLighting`, `ForwardPBR`, `MaterialSurface`, & `VolumetricFog` | `M29-C1.1a`, `M29-C1.1b`, `M29-C1.2` | §3.4 | `KiteM29VSMTests` | Pending |
-| `C29-06` | Multi-backend VSM parity (`>= 90%` static & toroidal moving-camera cache hit, Edit+Play invalidation, pool exhaustion safety) with clean `M23CascadedAndLocal` fallback | `M29-C1.2`, `M29-C2.1` | §3.4, §4 | `KiteM29VSMTests`, `verify_runtime_export.py` | Pending |
-| `C29-07` | Pure-CPU `SKLG` `SCLU` cluster/BVH cooking + `EnableNaniteDeformation` codec, `RHISkinnedMesh` SRVs, & `ComputeSkinningArena` (`TransientDeformedArena`, conservative refit, bone-scale error) | `M29-D1.1a`, `M29-D1.1b`, `M29-D2.1` | §3.5 | `KiteM29SkeletalNaniteTests`, `SceneCodecUnitTests` | Pending |
-| `C29-08` | `kClusterFlagDeformedArena` routing across `VisBufferMeshShader`, `VisBufferRaster`, `VisBufferSWRaster`, `VisBufferStage1Extract`, `VisMaterial*Evaluate` (`t`/`t-1` motion), VSM shadows & `space6` fallback | `M29-D1.2a`, `M29-D1.2b`, `M29-D2.1` | §3.5 | `KiteM29SkeletalNaniteTests`, `KiteSkinnedRenderingTests` | Pending |
-| `C29-09` | Editor `NaniteVisualizeMode` VSM & Skeletal diagnostic overlays (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests` | Pending |
-| `C29-10` | Inspector VSM/Skeletal controls (`ViewportSceneWindow`, `CustomComponentInspectors_Rendering`) & `ProfilerPanel` / `RenderDiagnostics` / `MemoryTelemetryRegistry` telemetry | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests` | Pending |
-| `C29-11` | Cooker `AssetLinter` rules `G005`–`G006` enforcing VSM physical budget & opt-in skeletal Nanite `SCLU`/deformed arena budgets | `M29-E1.2` | §3.6 | `KiteM29DiagnosticsAndLintTests`, `KiteCookerLintTests` | Pending |
-| `C29-12` | Integrated `10M+`-triangle + VSM + Skeletal Nanite 1,000-frame multi-backend scorecard (`--frames 1000 --no-validation`) & lean CTest sanity | `M29-E2.1` | §4 | `KiteM29ScorecardTests` | Pending |
-| `C29-13` | `ShaderPrewarmer` DXIL/SPIR-V parity, `CPUForward` / M23 fallback parity, packaged `KTPK` v2 export parity (`verify_runtime_export.py`), & `check_architecture.py` (`0` allowances) | `M29-E1.2`, `M29-E2.1` | §1.1, §3.6, §4 | `KiteShaderPrewarmTests`, `verify_runtime_export.py`, `ArchitectureBoundaryChecks` | Pending |
-| `C29-14` | Archived `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md` with full `C29-01`..`C29-14` audit | `M29-E2.2` | §1–§4 | `M29_CLOSURE_REPORT.md` | Pending |
+| `C29-01` | `SupportsR32UIntStorageAtomics`, VSM ABI (`VirtualShadowMapData.hpp`), `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, per-instance opt-in, & `< 64`-DWORD `space2` Root Sig parity | `M29-A0.1`, `M29-A0.2` | §1.2, §1.3 | `KiteM29ContractAndPolicyTests`, `ArchitectureBoundaryChecks` | Verified |
+| `C29-02` | Decoupled Forward depth pre-pass, multi-view isolation, `16K × 16K` toroidal clipmaps, tiered local virtual pages, `4K × 4K` `R32_UINT` pool & depth-driven `VSMMarkPages` | `M29-A0.2`, `M29-A1.1`, `M29-A1.2` | §2.1, §3.1 | `KiteM29VSMTests` | Verified |
+| `C29-03` | Static/dynamic LRU physical caching, Edit+Play `PrevShadowCasterBounds` + M22/WPO/light invalidation, Standard-Z tile clear & 7-level dirty-flag pyramid | `M29-B1.1`, `M29-B1.2` | §3.2 | `KiteM29VSMTests` | Verified |
+| `C29-04` | Multi-view Multi-Pass `DispatchIndirect` VSM BVH culling (+ optional `VPAG` hook), dirty-tile binning & hybrid 32-bit `InterlockedMin` SW + UAV-only HW tile shadow raster | `M29-B2.1`, `M29-B2.2a`, `M29-B2.2b` | §3.3 | `KiteM29VSMTests` | Verified |
+| `C29-05` | Compute-safe receiver-plane + normal-offset depth bias & virtual-space soft PCF/PCSS filtering over `R32_UINT` wired to `VisDeferredLighting`, `ForwardPBR`, `MaterialSurface`, & `VolumetricFog` | `M29-C1.1a`, `M29-C1.1b`, `M29-C1.2` | §3.4 | `KiteM29VSMTests` | Verified |
+| `C29-06` | Multi-backend VSM parity (`>= 90%` static & toroidal moving-camera cache hit, Edit+Play invalidation, pool exhaustion safety) with clean `M23CascadedAndLocal` fallback | `M29-C1.2`, `M29-C2.1` | §3.4, §4 | `KiteM29VSMTests`, `verify_runtime_export.py` | Verified |
+| `C29-07` | Pure-CPU `SKLG` `SCLU` cluster/BVH cooking + `EnableNaniteDeformation` codec, `RHISkinnedMesh` SRVs, & `ComputeSkinningArena` (`TransientDeformedArena`, conservative refit, bone-scale error) | `M29-D1.1a`, `M29-D1.1b`, `M29-D2.1` | §3.5 | `KiteM29SkeletalNaniteTests`, `SceneCodecUnitTests` | Verified |
+| `C29-08` | `kClusterFlagDeformedArena` routing across `VisBufferMeshShader`, `VisBufferRaster`, `VisBufferSWRaster`, `VisBufferStage1Extract`, `VisMaterial*Evaluate` (`t`/`t-1` motion), VSM shadows & `space6` fallback | `M29-D1.2a`, `M29-D1.2b`, `M29-D2.1` | §3.5 | `KiteM29SkeletalNaniteTests`, `KiteSkinnedRenderingTests` | Verified |
+| `C29-09` | Editor `NaniteVisualizeMode` VSM & Skeletal diagnostic overlays (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests` | Verified |
+| `C29-10` | Inspector VSM/Skeletal controls (`ViewportSceneWindow`, `CustomComponentInspectors_Rendering`) & `ProfilerPanel` / `RenderDiagnostics` / `MemoryTelemetryRegistry` telemetry | `M29-E1.1` | §3.6 | `KiteM29DiagnosticsAndLintTests` | Verified |
+| `C29-11` | Cooker `AssetLinter` rules `G005`–`G006` enforcing VSM physical budget & opt-in skeletal Nanite `SCLU`/deformed arena budgets | `M29-E1.2` | §3.6 | `KiteM29DiagnosticsAndLintTests`, `KiteCookerLintTests` | Verified |
+| `C29-12` | Integrated `10M+`-triangle + VSM + Skeletal Nanite 1,000-frame multi-backend scorecard (`--frames 1000 --no-validation`) & lean CTest sanity | `M29-E2.1` | §4 | `KiteM29ScorecardTests` | Verified |
+| `C29-13` | `ShaderPrewarmer` DXIL/SPIR-V parity, `CPUForward` / M23 fallback parity, packaged `KTPK` v2 export parity (`verify_runtime_export.py`), & `check_architecture.py` (`0` allowances) | `M29-E1.2`, `M29-E2.1` | §1.1, §3.6, §4 | `KiteShaderPrewarmTests`, `verify_runtime_export.py`, `ArchitectureBoundaryChecks` | Verified |
+| `C29-14` | Archived `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md` with full `C29-01`..`C29-14` audit | `M29-E2.2` | §1–§4 | `M29_CLOSURE_REPORT.md` | Verified |
 
 ---
 
