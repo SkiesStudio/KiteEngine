@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace Kite {
@@ -121,6 +122,7 @@ namespace Kite {
 
     const char* GetEditorIconFilename(EditorIconId id);
     ImVec4 GetEditorIconSemanticColor(EditorIconId id);
+    EditorIconId ResolveComponentEditorIcon(std::string_view componentName);
 
     /**
      * @brief Runtime DPI-aware SVG icon atlas manager backed by nanosvg and ImGuiLayer GuiTextureLease.

@@ -139,18 +139,22 @@ namespace Kite {
             std::strncpy(buffer, tag.c_str(), sizeof(buffer) - 1);
 
             const char* entityKind = "Actor";
-            ImVec4 kindColor = EditorTheme::AccentBlue;
-            if (entity.HasComponent<CameraComponent>()) { entityKind = "Camera"; kindColor = EditorTheme::CatShader; }
-            else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
-                     entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) { entityKind = "Light"; kindColor = EditorTheme::CatAnimation; }
-            else if (entity.HasComponent<DecalVolumeComponent>()) { entityKind = "Decal"; kindColor = EditorTheme::CatVFX; }
-            else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) { entityKind = "Reflection"; kindColor = EditorTheme::CatMesh; }
-            else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; }
-            else if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
-            else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) { entityKind = "Audio"; kindColor = EditorTheme::CatAudio; }
-            else if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) { entityKind = "Skeletal Mesh"; kindColor = EditorTheme::CatAnimation; }
-            else if (entity.HasComponent<MeshInstance3D>()) { entityKind = "Static Mesh"; kindColor = EditorTheme::CatMesh; }
-            else if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) { entityKind = "Physics"; kindColor = EditorTheme::CatMaterial; }
+            ImVec4 kindColor = EditorTheme::TextSecondary;
+            EditorIconId primaryIcon = EditorIconId::Entity;
+            if (entity.HasComponent<CameraComponent>()) { entityKind = "Camera"; kindColor = EditorTheme::CatShader; primaryIcon = EditorIconId::Camera; }
+            else if (entity.HasComponent<DirectionalLightComponent>()) { entityKind = "Dir Light"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::DirectionalLight; }
+            else if (entity.HasComponent<PointLightComponent>()) { entityKind = "Point Light"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::PointLight; }
+            else if (entity.HasComponent<SpotLightComponent>()) { entityKind = "Spot Light"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::SpotLight; }
+            else if (entity.HasComponent<RectLightComponent>()) { entityKind = "Area Light"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::AreaLight; }
+            else if (entity.HasComponent<SkyboxComponent>()) { entityKind = "Sky"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::SkyLight; }
+            else if (entity.HasComponent<DecalVolumeComponent>()) { entityKind = "Decal"; kindColor = EditorTheme::CatVFX; primaryIcon = EditorIconId::Decal; }
+            else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) { entityKind = "Reflection"; kindColor = EditorTheme::CatMesh; primaryIcon = EditorIconId::ReflectionProbe; }
+            else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; primaryIcon = EditorIconId::UICanvas; }
+            else if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; primaryIcon = EditorIconId::VFX; }
+            else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) { entityKind = "Audio"; kindColor = EditorTheme::CatAudio; primaryIcon = EditorIconId::Audio; }
+            else if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) { entityKind = "Skeletal Mesh"; kindColor = EditorTheme::CatAnimation; primaryIcon = EditorIconId::Animation; }
+            else if (entity.HasComponent<MeshInstance3D>()) { entityKind = "Static Mesh"; kindColor = EditorTheme::CatMesh; primaryIcon = EditorIconId::Mesh; }
+            else if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) { entityKind = "Physics"; kindColor = EditorTheme::CatMaterial; primaryIcon = EditorIconId::BoxCollider; }
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
@@ -163,7 +167,8 @@ namespace Kite {
                 ImGui::SameLine(0.0f, 6.0f);
                 const ImVec2 iconPos = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(22.0f, 22.0f));
-                UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f, entity);
+                EditorIconAtlas::Get().Draw(ImGui::GetWindowDrawList(), ImVec2(iconPos.x + 2.0f, iconPos.y + 2.0f),
+                                            18.0f, primaryIcon, EditorTheme::ToU32(GetEditorIconSemanticColor(primaryIcon)));
 
                 ImGui::SameLine(0.0f, 6.0f);
                 ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 86.0f));

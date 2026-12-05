@@ -6,6 +6,7 @@
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/JointComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/CameraComponents.hpp>
@@ -31,6 +32,7 @@
 #include <Kite/UIVectorIcons.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorWidgets.hpp>
 #include <Kite/EditorAssetSpawnHelper.hpp>
 #include <Kite/ImGuiLayer.hpp>
@@ -61,26 +63,78 @@ namespace Kite {
     }
 
     namespace {
-        const char* ClassifyEntityTypeTag(Entity entity) {
-            if (!entity) return "Actor";
-            if (entity.HasComponent<CameraComponent>()) return "Camera";
-            if (entity.HasComponent<DirectionalLightComponent>()) return "DirLight";
-            if (entity.HasComponent<PointLightComponent>()) return "PtLight";
-            if (entity.HasComponent<SpotLightComponent>()) return "SpotLight";
-            if (entity.HasComponent<RectLightComponent>()) return "AreaLight";
-            if (entity.HasComponent<DecalVolumeComponent>()) return "Decal";
-            if (entity.HasComponent<ReflectionProbeComponent>()) return "Probe";
-            if (entity.HasComponent<PlanarReflectionComponent>()) return "Reflector";
-            if (entity.HasComponent<SkyboxComponent>()) return "Sky";
-            if (entity.HasComponent<VolumetricFogComponent>() || entity.HasComponent<DDGIProbeGridComponent>()) return "Env";
-            if (entity.HasComponent<UICanvasComponent>()) return "Canvas";
-            if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) return "Audio";
-            if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) return "VFX";
-            if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) return "Anim";
-            if (entity.HasComponent<MeshInstance3D>()) return "Mesh";
-            if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) return "Physics";
-            if (entity.HasComponent<ScriptStackComponent>()) return "Script";
-            return "Actor";
+        EditorIconId ResolveEntityPrimaryIcon(Entity entity) {
+            if (!entity) return EditorIconId::Entity;
+            if (entity.HasComponent<CameraComponent>()) return EditorIconId::Camera;
+            if (entity.HasComponent<DirectionalLightComponent>()) return EditorIconId::DirectionalLight;
+            if (entity.HasComponent<PointLightComponent>()) return EditorIconId::PointLight;
+            if (entity.HasComponent<SpotLightComponent>()) return EditorIconId::SpotLight;
+            if (entity.HasComponent<RectLightComponent>()) return EditorIconId::AreaLight;
+            if (entity.HasComponent<SkyboxComponent>() ||
+                entity.HasComponent<VolumetricFogComponent>() ||
+                entity.HasComponent<DDGIProbeGridComponent>()) return EditorIconId::SkyLight;
+            if (entity.HasComponent<DecalVolumeComponent>()) return EditorIconId::Decal;
+            if (entity.HasComponent<ReflectionProbeComponent>() ||
+                entity.HasComponent<PlanarReflectionComponent>()) return EditorIconId::ReflectionProbe;
+            if (entity.HasComponent<UICanvasComponent>()) return EditorIconId::UICanvas;
+            if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) return EditorIconId::VFX;
+            if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) return EditorIconId::Audio;
+            if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) return EditorIconId::Animation;
+            if (entity.HasComponent<MeshInstance3D>()) return EditorIconId::Mesh;
+            if (entity.HasComponent<CollisionShape3D>()) {
+                const auto& shape = entity.GetComponent<CollisionShape3D>();
+                if (shape.IsTrigger) return EditorIconId::Trigger;
+                if (shape.ShapeType == CollisionShapeType::Sphere) return EditorIconId::SphereCollider;
+                return EditorIconId::BoxCollider;
+            }
+            if (entity.HasComponent<RigidBody3D>()) return EditorIconId::RigidBody;
+            if (entity.HasComponent<ScriptStackComponent>()) return EditorIconId::Script;
+            if (entity.HasComponent<PrefabInstanceComponent>()) return EditorIconId::Prefab;
+            return EditorIconId::Entity;
+        }
+
+        void CollectEntityComponentIcons(Entity entity, std::vector<std::pair<EditorIconId, const char*>>& out) {
+            out.clear();
+            if (!entity) return;
+            if (entity.HasComponent<TransformComponent>()) out.emplace_back(EditorIconId::Transform, "Transform");
+            if (entity.HasComponent<MeshInstance3D>()) out.emplace_back(EditorIconId::Mesh, "Static Mesh");
+            if (entity.HasComponent<MaterialComponent>()) out.emplace_back(EditorIconId::Material, "Material");
+            if (entity.HasComponent<CameraComponent>()) out.emplace_back(EditorIconId::Camera, "Camera");
+            if (entity.HasComponent<DirectionalLightComponent>()) out.emplace_back(EditorIconId::DirectionalLight, "Directional Light");
+            if (entity.HasComponent<PointLightComponent>()) out.emplace_back(EditorIconId::PointLight, "Point Light");
+            if (entity.HasComponent<SpotLightComponent>()) out.emplace_back(EditorIconId::SpotLight, "Spot Light");
+            if (entity.HasComponent<RectLightComponent>()) out.emplace_back(EditorIconId::AreaLight, "Area Light");
+            if (entity.HasComponent<SkyboxComponent>()) out.emplace_back(EditorIconId::SkyLight, "Atmospheric Skybox");
+            if (entity.HasComponent<RigidBody3D>()) out.emplace_back(EditorIconId::RigidBody, "RigidBody 3D");
+            if (entity.HasComponent<CollisionShape3D>()) {
+                const auto& cs = entity.GetComponent<CollisionShape3D>();
+                if (cs.IsTrigger) out.emplace_back(EditorIconId::Trigger, "Trigger Volume");
+                else if (cs.ShapeType == CollisionShapeType::Sphere) out.emplace_back(EditorIconId::SphereCollider, "Sphere Collider");
+                else out.emplace_back(EditorIconId::BoxCollider, "Collision Shape");
+            } else if (entity.HasComponent<CompoundCollider3D>()) {
+                out.emplace_back(EditorIconId::BoxCollider, "Compound Collider");
+            }
+            if (entity.HasComponent<FixedJoint3D>() || entity.HasComponent<HingeJoint3D>() ||
+                entity.HasComponent<SliderJoint3D>() || entity.HasComponent<DistanceJoint3D>() ||
+                entity.HasComponent<ConeTwistJoint3D>() || entity.HasComponent<SixDOFJoint3D>()) {
+                out.emplace_back(EditorIconId::Joint, "Physics Joint");
+            }
+            if (entity.HasComponent<ScriptStackComponent>()) out.emplace_back(EditorIconId::Script, "Script");
+            if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) {
+                out.emplace_back(EditorIconId::Audio, "Audio");
+            }
+            if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) {
+                out.emplace_back(EditorIconId::VFX, "VFX Emitter");
+            }
+            if (entity.HasComponent<DecalVolumeComponent>()) out.emplace_back(EditorIconId::Decal, "Decal Volume");
+            if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) {
+                out.emplace_back(EditorIconId::Animation, "Animation / Skeletal");
+            }
+            if (entity.HasComponent<UICanvasComponent>()) out.emplace_back(EditorIconId::UICanvas, "UI Canvas");
+            if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) {
+                out.emplace_back(EditorIconId::ReflectionProbe, "Reflection");
+            }
+            if (entity.HasComponent<PrefabInstanceComponent>()) out.emplace_back(EditorIconId::Prefab, "Prefab Instance");
         }
     } // namespace
 
@@ -452,13 +506,12 @@ namespace Kite {
         if (!p_hierarchyOpen || *p_hierarchyOpen) {
             ImGui::SetNextWindowSize(ImVec2(280.0f, 400.0f), ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Hierarchy", nullptr)) {
-                // Header Bar: UE5 Outliner Create Dropdown & Search Input
-                if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Add " KITE_ICON_CHEVRON_DOWN "##OutlinerAdd",
-                                                EditorTheme::AccentBlue, ImVec2(72.0f, 24.0f))) {
+                // Header Bar: Matte Add button + Recessed Search Input + Muted Entity Count
+                const bool createPopupOpen = ImGui::IsPopupOpen("CreateEntityPopup");
+                if (EditorWidgets::HudSvgButton("##OutlinerAdd", EditorIconId::Plus, createPopupOpen,
+                        "Create New Actor / Primitive / Light / UI Component",
+                        ImVec2(26.0f, ImGui::GetFrameHeight()))) {
                     ImGui::OpenPopup("CreateEntityPopup");
-                }
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                    ImGui::SetTooltip("Create New Actor / Primitive / Light / UI Component");
                 }
 
                 if (ImGui::BeginPopup("CreateEntityPopup")) {
@@ -467,22 +520,26 @@ namespace Kite {
                 }
 
                 ImGui::SameLine(0.0f, 6.0f);
-                EditorWidgets::SearchInput("##HierarchySearch", m_SearchFilter, sizeof(m_SearchFilter), "Search Outliner...");
+                EditorWidgets::SearchInput("##HierarchySearch", m_SearchFilter, sizeof(m_SearchFilter), "Search...");
 
-                ImGui::Spacing();
+                auto view = m_Scene->GetRegistry().view<TagComponent>();
+                const size_t entityCount = view.size();
+                ImGui::PushFont(ImGuiLayer::GetSmallFont() ? ImGuiLayer::GetSmallFont() : ImGui::GetFont());
+                ImGui::TextColored(EditorTheme::TextMuted, " %zu %s", entityCount, entityCount == 1 ? "entity" : "entities");
+                ImGui::PopFont();
 
                 const ImGuiTableFlags outlinerFlags =
                     ImGuiTableFlags_RowBg |
-                    ImGuiTableFlags_BordersInnerV |
                     ImGuiTableFlags_Resizable |
-                    ImGuiTableFlags_SizingStretchProp;
+                    ImGuiTableFlags_SizingStretchProp |
+                    ImGuiTableFlags_NoBordersInBodyUntilResize;
 
-                if (ImGui::BeginTable("OutlinerTreeTable", 2, outlinerFlags)) {
-                    ImGui::TableSetupColumn("Item Label", ImGuiTableColumnFlags_WidthStretch, 0.74f);
-                    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.26f);
+                if (ImGui::BeginTable("OutlinerTreeTable", 3, outlinerFlags)) {
+                    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 0.56f);
+                    ImGui::TableSetupColumn("Components", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                    ImGui::TableSetupColumn("##Visibility", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, 28.0f);
                     ImGui::TableHeadersRow();
 
-                    auto view = m_Scene->GetRegistry().view<TagComponent>();
                     for (auto entityID : view) {
                         Entity entity{ entityID, m_Scene };
 
@@ -623,6 +680,7 @@ namespace Kite {
         ImGuiTreeNodeFlags flags = ((m_SelectedEntity == entity) ? ImGuiTreeNodeFlags_Selected : 0)
                                  | ImGuiTreeNodeFlags_OpenOnArrow
                                  | ImGuiTreeNodeFlags_SpanAllColumns
+                                 | ImGuiTreeNodeFlags_AllowOverlap
                                  | ImGuiTreeNodeFlags_FramePadding;
 
         if (!hasChildren) {
@@ -631,7 +689,7 @@ namespace Kite {
             flags |= ImGuiTreeNodeFlags_DefaultOpen;
         }
 
-        // UE5 Outliner Tree Node: chevron well + spaced crisp vector icon + name
+        // Column 0 (Label): chevron well + 14px EditorIconAtlas glyph + name
         const bool nodeActive = IsEntityActive(m_Scene->GetRegistry(), entity, false);
         const bool nodeVisible = IsEntityVisible(m_Scene->GetRegistry(), entity, false);
         const bool dimNode = !nodeActive || !nodeVisible;
@@ -644,10 +702,12 @@ namespace Kite {
             ImGui::PopStyleColor();
         }
 
-        const float iconSize = 13.0f;
+        const float iconSize = 14.0f;
         const float textOffsetX = ImGui::GetTreeNodeToLabelSpacing();
         const ImVec2 iconPos(rowStart.x + textOffsetX, rowStart.y + (ImGui::GetFrameHeight() - iconSize) * 0.5f);
-        UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, iconSize, entity);
+        const EditorIconId primaryIcon = ResolveEntityPrimaryIcon(entity);
+        const ImVec4 primaryTint = dimNode ? EditorTheme::TextMuted : GetEditorIconSemanticColor(primaryIcon);
+        EditorIconAtlas::Get().Draw(ImGui::GetWindowDrawList(), iconPos, iconSize, primaryIcon, EditorTheme::ToU32(primaryTint));
 
         if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
             m_SelectedEntity = entity;
@@ -895,10 +955,62 @@ namespace Kite {
             ImGui::EndPopup();
         }
 
+        // Column 1 (Components): inline 14px EditorIconAtlas strip with semantic colors & tooltips
         ImGui::TableSetColumnIndex(1);
-        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
-        ImGui::TextUnformatted(ClassifyEntityTypeTag(entity));
-        ImGui::PopStyleColor();
+        {
+            std::vector<std::pair<EditorIconId, const char*>> compIcons;
+            CollectEntityComponentIcons(entity, compIcons);
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 colStart = ImGui::GetCursorScreenPos();
+            const float availCompW = ImGui::GetContentRegionAvail().x;
+            const float compIconSize = 14.0f;
+            const float compGap = 3.0f;
+            const float colMidY = colStart.y + (ImGui::GetFrameHeight() - compIconSize) * 0.5f;
+            float curCompX = colStart.x;
+
+            for (const auto& [cid, cname] : compIcons) {
+                if (curCompX + compIconSize > colStart.x + availCompW) {
+                    break;
+                }
+                const ImVec2 iMin(curCompX, colMidY);
+                const ImVec2 iMax(curCompX + compIconSize, colMidY + compIconSize);
+                const ImVec4 cTint = dimNode ? EditorTheme::TextMuted : GetEditorIconSemanticColor(cid);
+                EditorIconAtlas::Get().Draw(dl, iMin, compIconSize, cid, EditorTheme::ToU32(cTint));
+                if (ImGui::IsMouseHoveringRect(iMin, iMax, false)) {
+                    ImGui::SetTooltip("%s", cname);
+                }
+                curCompX += compIconSize + compGap;
+            }
+        }
+
+        // Column 2 (Visibility): clickable eye toggle
+        ImGui::TableSetColumnIndex(2);
+        {
+            const bool selfVisible = entity.IsVisibleSelf();
+            const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+            const float rowH = ImGui::GetFrameHeight();
+            const float btnW = 22.0f;
+            ImGui::PushID(static_cast<int>(static_cast<uint32_t>(entity)));
+            if (ImGui::InvisibleButton("##VisToggle", ImVec2(btnW, rowH))) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Toggle Visibility", "", entity);
+                entity.SetVisible(!selfVisible);
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            }
+            const bool eyeHovered = ImGui::IsItemHovered();
+            const ImVec2 eyePos(cellStart.x + (btnW - 14.0f) * 0.5f, cellStart.y + (rowH - 14.0f) * 0.5f);
+            const ImVec4 eyeTint = eyeHovered
+                ? EditorTheme::IconNeutral
+                : (selfVisible ? EditorTheme::IconMuted : EditorTheme::WithAlpha(EditorTheme::TextMuted, 0.55f));
+            EditorIconAtlas::Get().Draw(
+                ImGui::GetWindowDrawList(), eyePos, 14.0f,
+                selfVisible ? EditorIconId::Visible : EditorIconId::Hidden,
+                EditorTheme::ToU32(eyeTint));
+            if (eyeHovered) {
+                ImGui::SetTooltip("%s", selfVisible ? "Hide Entity in Scene" : "Show Entity in Scene");
+            }
+            ImGui::PopID();
+        }
 
         if (opened) {
             if (hasChildren) {

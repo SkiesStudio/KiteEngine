@@ -60,13 +60,11 @@ namespace Kite {
         auto& component = entity.GetComponent<T>();
 
         bool contextClicked = false;
-        const bool open = EditorWidgets::BeginComponentCard(
+        const bool open = EditorWidgets::BeginComponentCardSvg(
             name.c_str(),
             name,
+            ResolveComponentEditorIcon(name),
             true,
-            [&](ImDrawList* dl, ImVec2 iconPos, float iconSize) {
-                UIIcons::DrawComponentVectorIcon(dl, iconPos, iconSize, name);
-            },
             &contextClicked);
 
         const std::string settingsPopupId = "ComponentSettings##" + name;

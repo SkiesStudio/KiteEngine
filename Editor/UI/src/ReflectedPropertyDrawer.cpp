@@ -743,13 +743,11 @@ namespace Kite {
 
         const std::string title = desc.DisplayName.empty() ? desc.TypeName : desc.DisplayName;
         bool contextClicked = false;
-        const bool open = EditorWidgets::BeginComponentCard(
+        const bool open = EditorWidgets::BeginComponentCardSvg(
             desc.TypeName.c_str(),
             title,
+            ResolveComponentEditorIcon(desc.TypeName),
             true,
-            [&](ImDrawList* dl, ImVec2 iconPos, float iconSize) {
-                UIIcons::DrawComponentVectorIcon(dl, iconPos, iconSize, desc.TypeName);
-            },
             &contextClicked);
 
         const std::string popupId = "ComponentSettings##" + desc.TypeName;

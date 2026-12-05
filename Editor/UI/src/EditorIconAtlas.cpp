@@ -171,6 +171,40 @@ namespace Kite {
         return kIconTable[idx].SemanticColor;
     }
 
+    EditorIconId ResolveComponentEditorIcon(std::string_view componentName) {
+        std::string lower(componentName);
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        auto has = [&](const char* needle) { return lower.find(needle) != std::string::npos; };
+
+        if (has("directional")) return EditorIconId::DirectionalLight;
+        if (has("point") && has("light")) return EditorIconId::PointLight;
+        if (has("spot")) return EditorIconId::SpotLight;
+        if ((has("rect") || has("area")) && has("light")) return EditorIconId::AreaLight;
+        if (has("sky") || has("fog") || has("ddgi")) return EditorIconId::SkyLight;
+        if (has("camera")) return EditorIconId::Camera;
+        if (has("skeletal") || has("animator") || has("animation")) return EditorIconId::Animation;
+        if (has("mesh")) return EditorIconId::Mesh;
+        if (has("transform") && !has("recttransform")) return EditorIconId::Transform;
+        if (has("recttransform")) return EditorIconId::RectTool;
+        if (has("material")) return EditorIconId::Material;
+        if (has("rigidbody")) return EditorIconId::RigidBody;
+        if (has("trigger")) return EditorIconId::Trigger;
+        if (has("sphere") && (has("collider") || has("shape") || has("collision"))) return EditorIconId::SphereCollider;
+        if (has("collider") || has("collision") || has("compound")) return EditorIconId::BoxCollider;
+        if (has("joint") || has("ragdoll") || has("constraint")) return EditorIconId::Joint;
+        if (has("script")) return EditorIconId::Script;
+        if (has("audio")) return EditorIconId::Audio;
+        if (has("vfx") || has("particle")) return EditorIconId::VFX;
+        if (has("decal")) return EditorIconId::Decal;
+        if (has("canvas") || has("uicanvas")) return EditorIconId::UICanvas;
+        if (has("probe") || has("reflection") || has("planar")) return EditorIconId::ReflectionProbe;
+        if (has("prefab")) return EditorIconId::Prefab;
+        if (has("controller") || has("character")) return EditorIconId::Controller;
+        return EditorIconId::Entity;
+    }
+
     EditorIconAtlas& EditorIconAtlas::Get() {
         static EditorIconAtlas s_Instance;
         return s_Instance;
