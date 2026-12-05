@@ -10,6 +10,10 @@ struct TerrainLayerPanel {
                      std::uint64_t owner,
                      Kite::SDK::EntityRef entity,
                      void* terrainComp);
+
+    static void DrawInPanel(const Kite::SDK::EditorPanelService* panels,
+                            std::uint64_t owner,
+                            void* terrainComp);
 };
 
 } // namespace KiteTerrainEditor

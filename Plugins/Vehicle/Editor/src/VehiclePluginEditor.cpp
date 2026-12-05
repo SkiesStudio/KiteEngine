@@ -1,7 +1,11 @@
 #include <Kite/PluginSDK.hpp>
 #include "KiteVehicle/VehicleComponents.hpp"
-#include <string>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #define KITE_MODULE_IMPORT extern "C" __declspec(dllimport)
@@ -17,6 +21,100 @@ KITE_MODULE_IMPORT KiteVehicle::WheelRuntimeState* kite_vehicle_wheel_runtime(vo
 namespace {
 
 const Kite::SDK::EditorServices* s_Editor = nullptr;
+const Kite::SDK::RuntimeServices* s_Runtime = nullptr;
+const Kite::SDK::EditorPanelService* s_PanelService = nullptr;
+std::uint64_t s_Owner = 0ull;
+constexpr const char* kTelemetryPanelId = "kite.vehicle/TelemetryPanel";
+
+void DrawTelemetryPanel(void*, const Kite::SDK::EditorPanelContextPOD* ctx) {
+    if (!s_PanelService || s_Owner == 0ull || !ctx) return;
+
+    const std::uint64_t sceneId = ctx->ActiveSceneId;
+    const std::uint64_t targetUUID = ctx->PrimaryTargetEntityUUID;
+
+    if (s_PanelService->TextColored) {
+        s_PanelService->TextColored(
+            s_PanelService->User, s_Owner,
+            ctx->IsPlayMode != 0u ? Kite::SDK::EditorPanelTone::Accent : Kite::SDK::EditorPanelTone::Muted,
+            ctx->IsPlayMode != 0u ? "Session: Play Mode (Live Physics)" : "Session: Edit Mode");
+    }
+
+    void* comp = (s_Runtime && s_Runtime->GetComponent && sceneId != 0ull && targetUUID != 0ull)
+        ? s_Runtime->GetComponent(s_Runtime->User, s_Owner, {sceneId, targetUUID}, KiteVehicle::kChassisTypeId)
+        : nullptr;
+    if (!comp) {
+        if (s_PanelService->TextColored) {
+            s_PanelService->TextColored(s_PanelService->User, s_Owner, Kite::SDK::EditorPanelTone::Muted,
+                                      "No Vehicle Chassis component found in the active scene.");
+        }
+        return;
+    }
+
+    if (s_PanelService->FindEntitiesWithComponent && s_PanelService->SelectEntity) {
+        std::array<std::uint64_t, 16> uuids{};
+        std::uint32_t total = 0u;
+        if (s_PanelService->FindEntitiesWithComponent(
+                s_PanelService->User, s_Owner, sceneId, KiteVehicle::kChassisTypeId,
+                uuids.data(), static_cast<std::uint32_t>(uuids.size()), &total) == Kite::SDK::EditorPanelStatus::Ok &&
+            total > 1u) {
+            const std::uint32_t count = std::min<std::uint32_t>(total, static_cast<std::uint32_t>(uuids.size()));
+            std::int32_t currentIdx = 0;
+            std::vector<std::string> labels(count);
+            std::vector<const char*> ptrs(count);
+            for (std::uint32_t i = 0u; i < count; ++i) {
+                char buf[64]{};
+                std::snprintf(buf, sizeof(buf), "Vehicle #%llu", static_cast<unsigned long long>(uuids[i]));
+                labels[i] = buf;
+                ptrs[i] = labels[i].c_str();
+                if (uuids[i] == targetUUID) currentIdx = static_cast<std::int32_t>(i);
+            }
+            if (s_PanelService->Combo &&
+                s_PanelService->Combo(s_PanelService->User, s_Owner, "Target Vehicle", &currentIdx, ptrs.data(), count) &&
+                currentIdx >= 0 && static_cast<std::uint32_t>(currentIdx) < count) {
+                s_PanelService->SelectEntity(s_PanelService->User, s_Owner, sceneId, uuids[static_cast<std::uint32_t>(currentIdx)]);
+            }
+        }
+    }
+
+    auto* runtime = kite_vehicle_chassis_runtime(comp);
+    if (!runtime) {
+        if (s_PanelService->TextColored) {
+            s_PanelService->TextColored(s_PanelService->User, s_Owner, Kite::SDK::EditorPanelTone::Warning,
+                                      "Chassis runtime telemetry state unavailable.");
+        }
+        return;
+    }
+
+    if (s_PanelService->SectionHeader &&
+        s_PanelService->SectionHeader(s_PanelService->User, s_Owner, "Drive Telemetry", true)) {
+        char speedBuf[64]{};
+        char rpmBuf[64]{};
+        char gearBuf[64]{};
+        std::snprintf(speedBuf, sizeof(speedBuf), "Speed: %d km/h", static_cast<int>(runtime->CurrentSpeedKmh));
+        std::snprintf(rpmBuf, sizeof(rpmBuf), "Engine RPM: %d", static_cast<int>(runtime->CurrentRPM));
+        const char* gearStr = runtime->CurrentGear < 0 ? "R" : (runtime->CurrentGear == 0 ? "N" : nullptr);
+        if (gearStr) {
+            std::snprintf(gearBuf, sizeof(gearBuf), "Gear: %s", gearStr);
+        } else {
+            std::snprintf(gearBuf, sizeof(gearBuf), "Gear: %d", runtime->CurrentGear);
+        }
+        if (s_PanelService->Text) {
+            s_PanelService->Text(s_PanelService->User, s_Owner, speedBuf);
+            s_PanelService->Text(s_PanelService->User, s_Owner, rpmBuf);
+            s_PanelService->Text(s_PanelService->User, s_Owner, gearBuf);
+        }
+        if (s_PanelService->TextColored) {
+            s_PanelService->TextColored(
+                s_PanelService->User, s_Owner,
+                runtime->IsOnGround ? Kite::SDK::EditorPanelTone::Success : Kite::SDK::EditorPanelTone::Warning,
+                runtime->IsOnGround ? "Ground Contact: Grounded" : "Ground Contact: Airborne");
+        }
+        if (s_PanelService->Spacing) s_PanelService->Spacing(s_PanelService->User, s_Owner);
+        if (s_PanelService->Button && s_PanelService->Button(s_PanelService->User, s_Owner, "Reset Vehicle Dynamics")) {
+            runtime->Reset();
+        }
+    }
+}
 
 void DrawChassisInspector(void*, Kite::SDK::EntityRef, void* value) {
     if (!s_Editor || !value) return;
@@ -62,6 +160,12 @@ void DrawChassisInspector(void*, Kite::SDK::EntityRef, void* value) {
 
         if (s_Editor->Button && s_Editor->Button(s_Editor->User, "Reset Vehicle Dynamics")) {
             runtime->Reset();
+        }
+    }
+
+    if (s_PanelService && s_PanelService->SetPanelOpen && s_Owner != 0ull) {
+        if (s_Editor->Button && s_Editor->Button(s_Editor->User, "Open Vehicle Telemetry")) {
+            s_PanelService->SetPanelOpen(s_PanelService->User, s_Owner, kTelemetryPanelId, true);
         }
     }
 }
@@ -121,6 +225,7 @@ KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 
 KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
     if (!host) return false;
+    s_Owner = host->owner_id;
     s_Editor = static_cast<const Kite::SDK::EditorServices*>(
         host->get_service(host->user_data, Kite::SDK::EditorService, sizeof(Kite::SDK::EditorServices)));
     if (!s_Editor || s_Editor != KiteEditorHost_GetV1()) {
@@ -133,9 +238,37 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
     if (!s_Editor->RegisterInspector(s_Editor->User, host->owner_id, KiteVehicle::kWheelTypeId, DrawWheelInspector, nullptr)) {
         return false;
     }
+
+    s_Runtime = static_cast<const Kite::SDK::RuntimeServices*>(
+        host->get_service(host->user_data, Kite::SDK::RuntimeService, sizeof(Kite::SDK::RuntimeServices)));
+    s_PanelService = static_cast<const Kite::SDK::EditorPanelService*>(
+        host->get_service(host->user_data, Kite::SDK::EditorPanelServiceId, sizeof(Kite::SDK::EditorPanelService)));
+    if (s_PanelService && s_PanelService->RegisterPanel) {
+        Kite::SDK::EditorPanelDescPOD panel{};
+        panel.StructSize = sizeof(panel);
+        panel.Version = Kite::SDK::Version;
+        panel.PanelId = kTelemetryPanelId;
+        panel.Title = "Vehicle Telemetry";
+        panel.ShortLabel = "Vehicle";
+        panel.IconName = "vehicle";
+        panel.Tooltip = "Live vehicle chassis telemetry & dynamics reset";
+        panel.LinkedViewportToolId = nullptr;
+        panel.TargetComponentTypeId = KiteVehicle::kChassisTypeId;
+        panel.Kind = Kite::SDK::EditorPanelKind::UtilityPanel;
+        panel.DefaultSlot = Kite::SDK::EditorPanelSlot::RightDock;
+        panel.SortOrder = 200;
+        panel.Draw = &DrawTelemetryPanel;
+        (void)s_PanelService->RegisterPanel(s_PanelService->User, s_Owner, &panel);
+    }
     return true;
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (s_PanelService && s_PanelService->UnregisterPanel && s_Owner != 0ull) {
+        s_PanelService->UnregisterPanel(s_PanelService->User, s_Owner, kTelemetryPanelId);
+    }
+    s_PanelService = nullptr;
+    s_Runtime = nullptr;
     s_Editor = nullptr;
+    s_Owner = 0ull;
 }
