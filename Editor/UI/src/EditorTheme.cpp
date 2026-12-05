@@ -44,7 +44,7 @@ namespace Kite::EditorTheme {
         colors[ImGuiCol_TitleBg]                = BgVoid;
         colors[ImGuiCol_TitleBgActive]          = BgElevated;
         colors[ImGuiCol_TitleBgCollapsed]       = BgVoid;
-        colors[ImGuiCol_MenuBarBg]              = BgElevated;
+        colors[ImGuiCol_MenuBarBg]              = BgVoid;
 
         // Scrollbars (pure neutral graphite)
         colors[ImGuiCol_ScrollbarBg]            = ImVec4(BgVoid.x, BgVoid.y, BgVoid.z, 0.60f);

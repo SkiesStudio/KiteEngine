@@ -350,6 +350,7 @@ int EditorMain(int argc, char** argv) {
             .Height = 720,
             .VSync = Kite::EditorPreferences::LoadVSync(),
             .Maximized = true,
+            .CustomTitlebar = true,
             .GraphicsBackend = activeAPI
         };
 

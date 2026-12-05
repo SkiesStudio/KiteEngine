@@ -21,6 +21,7 @@ namespace Kite {
         u32 Height = 720;
         bool VSync = true;
         bool Maximized = true;
+        bool CustomTitlebar = false;
 #ifdef _WIN32
         GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
 #else
@@ -55,9 +56,12 @@ namespace Kite {
         KITE_API void SetVSync(bool enabled);
         bool IsVSync() const { return m_Data.VSync; }
 
+        KITE_API void Minimize();
         KITE_API void Maximize();
         KITE_API void Restore();
         KITE_API bool IsMaximized() const;
+        bool HasCustomTitlebar() const { return m_Data.CustomTitlebar; }
+        KITE_API void SetCustomTitlebarMetrics(u32 heightPx, u32 leftExcludePx, u32 rightExcludePx, bool dragEnabled);
 
         KITE_API void SetTitle(const std::string& title);
         const std::string& GetTitle() const { return m_Data.Title; }
@@ -90,6 +94,7 @@ namespace Kite {
             u32 Width;
             u32 Height;
             bool VSync;
+            bool CustomTitlebar = false;
 #ifdef _WIN32
             GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
 #else
@@ -110,6 +115,7 @@ namespace Kite {
 
         GLFWwindow* m_Window = nullptr;
         WindowData m_Data;
+        void* m_PlatformTitlebarState = nullptr;
     };
 
 }
