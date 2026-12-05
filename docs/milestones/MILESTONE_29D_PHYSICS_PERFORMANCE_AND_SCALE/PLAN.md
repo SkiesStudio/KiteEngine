@@ -1,6 +1,6 @@
 # Milestone 29D — Physics Performance, Concurrency & Open-World Scale Hardening Plan
 
-- **Status:** Proposed — zero dependency on [M28](../MILESTONE_28_SCENE_RENDERING/PLAN.md) or [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md); `100%` file-disjoint from [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md), [M29C](../MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md), and [M29E](../MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/PLAN.md), executing in parallel with `M29B || M29C || M29E` (or earlier alongside `M28`/`M29`) directly ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`(M29B || M29C || M29D || M29E) → M30`). Execution starts only when explicitly released.
+- **Status:** **Completed & Verified** (`48c3af81`..`4a3edd5e`) — zero dependency on [M28](../MILESTONE_28_SCENE_RENDERING/PLAN.md) or [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md); `100%` file-disjoint from [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md), [M29C](../MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md), and [M29E](../MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/PLAN.md). Archive: [`docs/reviews/M29D_CLOSURE_REPORT.md`](../../reviews/M29D_CLOSURE_REPORT.md).
 - **Execution Structure:** **2 Release Waves / 4 Batches (`M29D-A0`..`M29D-B2`) / 8 Atomic Checkpoints (`M29D-A0.1` → `M29D-B2.2`)** across Phases `58D.0`–`58D.1`, covering all **8 canonical requirements (`C29D-01`..`C29D-08`)**.
 - **Baseline:** Post-M22 (dirty transforms, simulation dormancy), [M24](../MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/PLAN.md) (`TrackedTempAllocator` & `MemoryTelemetryRegistry`), [M25](../MILESTONE_25_REFLECTION_EDITOR_PLUGIN_REFACTOR/PLAN.md) (file decomposition discipline), M27 (`ScenePhysicsBridge`, `PhysicsHandles.hpp`, `KTDC` `PHYS`, Joints, Ragdoll, `RVec3`/`StateRecorder` determinism), and [M32](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) (`ApplyWindForces` relative aerodynamic drag).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -47,14 +47,14 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C29D-01` | Mechanical split of `PhysicsScene.cpp` (`4,131` lines -> 6 TUs `<= 1,000` lines each) | `M29D-A0.1`, `M29D-A1.2` | §1.1, §4.1 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | Pending |
-| `C29D-02` | Lock-free per-worker/thread-local `PhysicsContactCollector` with deterministic merge | `M29D-A0.2`, `M29D-A1.2` | §1.2, §4.2 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | Pending |
-| `C29D-03` | Coalesced `MarkBroadPhaseDirty()` flushed `<= 1×/tick` inside `PhysicsScene::Step()` | `M29D-A1.1`, `M29D-A1.2` | §1.3, §4.3 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | Pending |
-| `C29D-04` | Zero-alloc steady-state `DispatchContactEvents()` + single-lock `ApplyWindForcesBatch()` | `M29D-A1.1`, `M29D-A1.2` | §1.4, §4.3 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | Pending |
-| `C29D-05` | 4-layer BroadPhase (`NON_MOVING`, `MOVING`, `STATIC_SENSOR`, `DEBRIS`; `128` `ObjectLayer`s) | `M29D-B1.1` | §1.5, §4.4 | `KiteM29DPhysicsScaleBenchmarkTests` | Pending |
-| `C29D-06` | `PhysicsWorldScalePreset` (`OpenWorld`: `65,536` bodies / `64 MB` temp) & `--stress` benchmark | `M29D-B1.2` | §1.5, §4.4 | `KiteM29DPhysicsScaleBenchmarkTests` | Pending |
-| `C29D-07` | Clean `KITE_PHYSICS_DOUBLE_PRECISION=ON` build & `>= 10 km` far-origin stability/determinism gate | `M29D-B2.1` | §1.5, §4.5 | `KiteM29DDoublePrecisionTests` | Pending |
-| `C29D-08` | Debug/Release parity, `check_architecture.py` (`0` violations), `verify_runtime_export.py` (`5/5`) & closure report | `M29D-B2.2` | §2, §4.6 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
+| `C29D-01` | Mechanical split of `PhysicsScene.cpp` (`4,131` lines -> 6+ TUs `<= 1,000` lines each) | `M29D-A0.1`, `M29D-A1.2` | §1.1, §4.1 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | PASS (`48c3af81`) |
+| `C29D-02` | Lock-free per-worker/thread-local `PhysicsContactCollector` with deterministic merge | `M29D-A0.2`, `M29D-A1.2` | §1.2, §4.2 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | PASS (`464d0ced`) |
+| `C29D-03` | Coalesced `MarkBroadPhaseDirty()` flushed `<= 1×/tick` inside `PhysicsScene::Step()` | `M29D-A1.1`, `M29D-A1.2` | §1.3, §4.3 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | PASS (`7778c1ed`) |
+| `C29D-04` | Zero-alloc steady-state `DispatchContactEvents()` + single-lock `ApplyWindForcesBatch()` | `M29D-A1.1`, `M29D-A1.2` | §1.4, §4.3 | `KiteM29DPhysicsHotPathAndConcurrencyTests` | PASS (`7778c1ed`, `4008da99`) |
+| `C29D-05` | 4-layer BroadPhase (`NON_MOVING`, `MOVING`, `STATIC_SENSOR`, `DEBRIS`; `128` `ObjectLayer`s) | `M29D-B1.1` | §1.5, §4.4 | `KiteM29DPhysicsScaleBenchmarkTests` | PASS (`54082bcb`) |
+| `C29D-06` | `PhysicsWorldScalePreset` (`OpenWorld`: `65,536` bodies / `96 MB` temp) & `--stress` benchmark | `M29D-B1.2` | §1.5, §4.4 | `KiteM29DPhysicsScaleBenchmarkTests` | PASS (`20cd0eab`) |
+| `C29D-07` | Clean `KITE_PHYSICS_DOUBLE_PRECISION=ON` build & `>= 10 km` far-origin stability/determinism gate | `M29D-B2.1` | §1.5, §4.5 | `KiteM29DDoublePrecisionTests` | PASS (`15e12efe`) |
+| `C29D-08` | Debug/Release parity, `check_architecture.py` (`0` violations), `verify_runtime_export.py` (`5/5`) & closure report | `M29D-B2.2` | §2, §4.6 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | PASS (`M29D_CLOSURE_REPORT.md`) |
 
 ---
 
