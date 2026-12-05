@@ -86,7 +86,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 - [x] **M29-A0.2 (`C29-01`, `C29-02`) — Decoupled Forward Depth Pre-Pass, Multi-View Isolation & MaterialGraph Whitelisting:**
   - Add depth-only `ForwardDepthPrepassStage` when `useVSM && !useDecals` (with `DepthFunc::Equal` / `DepthWrite::Off` on `ForwardOpaquePass`); restrict VSM to `Main` (and isolated `ViewContext` `SecondaryCamera`), routing previews/PiP/sub-captures to M23 CSM/Local; whitelist VSM `space2` bindings in `MaterialSurfaceShader.cpp` & `MaterialGraphLayout.cpp`.
   - **Acceptance:** Material Graph layout validation passes (`< 64` DWORDs, `<= 7` descriptor sets) and secondary views never mutate main VSM tables.
-- [ ] **M29-A1.1 (`C29-02`) — `16K × 16K` Toroidal Clipmaps, Tiered Local Tables & `4K × 4K` Physical Pool:**
+- [x] **M29-A1.1 (`C29-02`) — `16K × 16K` Toroidal Clipmaps, Tiered Local Tables & `4K × 4K` Physical Pool:**
   - Allocate `128 × 128` virtual page tables per directional clipmap, tiered local spot/point virtual tables (`<= 32 × 32` pages per spot/face), and bounded `4,096 × 4,096` `R32_UINT` physical page pool (`1,024` tiles); implement page-aligned light snapping and toroidal wraparound offsets.
   - **Acceptance:** Unit tests verify deterministic toroidal coordinate wrapping and bounded page-table sizing across multi-kilometer camera translations.
 - [ ] **M29-A1.2 (`C29-02`) — Depth-Driven `VSMMarkPages` & Priority Allocation:**

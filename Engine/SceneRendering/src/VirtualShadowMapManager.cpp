@@ -1,0 +1,384 @@
+#include <Kite/VirtualShadowMapManager.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
+
+#include <algorithm>
+#include <cstring>
+
+namespace Kite {
+
+    VirtualShadowMapManager::~VirtualShadowMapManager() {
+        Shutdown();
+    }
+
+    void VirtualShadowMapManager::ReleaseTelemetryAllocation() {
+        if (m_RegisteredPoolBytes > 0ull) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VSMPhysicalPagePool, m_RegisteredPoolBytes);
+            m_RegisteredPoolBytes = 0ull;
+        }
+    }
+
+    bool VirtualShadowMapManager::AllocatePoolResources(RHI::RHIDevice& device, uint32_t budgetMB) {
+        const auto cfg = ComputeVSMPhysicalPoolConfig(budgetMB, device.GetCapabilities().MaxTextureDimension2D);
+        if (m_Initialized && m_PoolConfig.PoolDim == cfg.PoolDim && m_PhysicalPagePool.IsValid()) {
+            return true;
+        }
+
+        ReleaseTelemetryAllocation();
+        m_PhysicalPagePool.Shutdown();
+
+        auto poolDesc = RHI::RHITextureDesc::StorageTexture2D(
+            cfg.PoolDim, cfg.PoolDim, RHI::RHITextureFormat::R32_UINT, "VSMPhysicalPagePool");
+        poolDesc.Usage = RHI::RHITextureUsage::ShaderResource |
+                         RHI::RHITextureUsage::Storage |
+                         RHI::RHITextureUsage::HostTransfer;
+        if (!m_PhysicalPagePool.Init(poolDesc)) {
+            KITE_CORE_ERROR("VirtualShadowMapManager: failed to allocate {}x{} R32_UINT physical pool.",
+                            cfg.PoolDim, cfg.PoolDim);
+            return false;
+        }
+
+        m_PoolConfig = cfg;
+        m_RegisteredPoolBytes = cfg.PoolBytes;
+        MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VSMPhysicalPagePool, m_RegisteredPoolBytes);
+        m_PhysicalTiles.assign(m_PoolConfig.MaxPhysicalPages, VSMPhysicalTileMeta{});
+        std::fill(m_PageTable.begin(), m_PageTable.end(), 0u);
+        for (auto& prev : m_PrevClipmaps) {
+            prev = {};
+        }
+        m_PageTableUploadPending = true;
+        return true;
+    }
+
+    bool VirtualShadowMapManager::Init(RHI::RHIDevice& device, uint32_t physicalPoolBudgetMB) {
+        if (m_Initialized && m_Device == &device && m_DeviceEpoch == device.GetEpoch()) {
+            return AllocatePoolResources(device, physicalPoolBudgetMB);
+        }
+        Shutdown();
+
+        m_Device = &device;
+        m_DeviceEpoch = device.GetEpoch();
+        m_PageTable.assign(kVSMPageTableMaxEntries, 0u);
+
+        if (!AllocatePoolResources(device, physicalPoolBudgetMB)) {
+            Shutdown();
+            return false;
+        }
+
+        if (!m_VirtualPageTableBuffer.Init(RHI::RHIBufferDesc::Structured(
+                kVSMPageTableMaxEntries, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "VSMVirtualPageTable")) ||
+            !m_PageRequestBuffer.Init(RHI::RHIBufferDesc::Structured(
+                kVSMPageTableMaxEntries, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMPageRequests")) ||
+            !m_MarkStatsBuffer.Init(RHI::RHIBufferDesc::Structured(
+                4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMMarkStats"))) {
+            KITE_CORE_ERROR("VirtualShadowMapManager: failed to allocate GPU page-table/request buffers.");
+            Shutdown();
+            return false;
+        }
+
+        for (size_t i = 0; i < FrameSlotCount; ++i) {
+            auto& slot = m_Slots[i];
+            RHI::RHIBufferDesc reqRb{};
+            reqRb.Size = static_cast<uint64_t>(kVSMPageTableMaxEntries) * sizeof(uint32_t);
+            reqRb.Usage = RHI::RHIBufferUsage::None;
+            reqRb.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+            reqRb.DebugName = "VSMPageRequestReadback_" + std::to_string(i);
+
+            RHI::RHIBufferDesc statsRb{};
+            statsRb.Size = 4ull * sizeof(uint32_t);
+            statsRb.Usage = RHI::RHIBufferUsage::None;
+            statsRb.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+            statsRb.DebugName = "VSMMarkStatsReadback_" + std::to_string(i);
+
+            if (!slot.ViewDescUploadBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    kVSMMaxTotalViews, sizeof(VSMViewDesc), false, RHI::RHIMemoryLocation::HostUpload, "VSMViewsUpload_" + std::to_string(i))) ||
+                !slot.ReceiverConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(VSMReceiverConstants), RHI::RHIMemoryLocation::HostUpload, "VSMReceiverCB_" + std::to_string(i))) ||
+                !slot.MarkConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(VSMMarkPagesConstants), RHI::RHIMemoryLocation::HostUpload, "VSMMarkCB_" + std::to_string(i))) ||
+                !slot.PageTableUploadBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    kVSMPageTableMaxEntries, sizeof(uint32_t), false, RHI::RHIMemoryLocation::HostUpload, "VSMPageTableUpload_" + std::to_string(i))) ||
+                !slot.PageRequestReadbackBuffer.Init(reqRb) ||
+                !slot.MarkStatsReadbackBuffer.Init(statsRb)) {
+                KITE_CORE_ERROR("VirtualShadowMapManager: failed to allocate frame slot {} buffers.", i);
+                Shutdown();
+                return false;
+            }
+            slot.Completion = {};
+            slot.FrameIndex = 0ull;
+            slot.HasSubmittedReadback = false;
+            slot.InFlight = false;
+        }
+
+        m_ActiveSlot = 0u;
+        m_Telemetry = {};
+        m_Telemetry.PhysicalPoolBudgetMB = physicalPoolBudgetMB;
+        m_Telemetry.PhysicalPagesCapacity = m_PoolConfig.MaxPhysicalPages;
+        m_Initialized = true;
+        return true;
+    }
+
+    void VirtualShadowMapManager::Shutdown() {
+        ReleaseTelemetryAllocation();
+        for (auto& slot : m_Slots) {
+            slot.ViewDescUploadBuffer.Shutdown();
+            slot.ReceiverConstantsBuffer.Shutdown();
+            slot.MarkConstantsBuffer.Shutdown();
+            slot.PageTableUploadBuffer.Shutdown();
+            slot.PageRequestReadbackBuffer.Shutdown();
+            slot.MarkStatsReadbackBuffer.Shutdown();
+            slot.Completion = {};
+            slot.FrameIndex = 0ull;
+            slot.HasSubmittedReadback = false;
+            slot.InFlight = false;
+        }
+        m_MarkStatsBuffer.Shutdown();
+        m_PageRequestBuffer.Shutdown();
+        m_VirtualPageTableBuffer.Shutdown();
+        m_PhysicalPagePool.Shutdown();
+        m_Views.clear();
+        m_ViewPriorities.clear();
+        m_PageTable.clear();
+        m_PhysicalTiles.clear();
+        for (auto& prev : m_PrevClipmaps) prev = {};
+        m_PrevDirectionalCount = 0u;
+        m_Telemetry = {};
+        m_PoolConfig = {};
+        m_Device = nullptr;
+        m_DeviceEpoch = 0ull;
+        m_ActiveSlot = 0u;
+        m_Initialized = false;
+    }
+
+    void VirtualShadowMapManager::PollCompletedReadbacks() {
+        if (!m_Initialized || !m_Device) return;
+        for (auto& slot : m_Slots) {
+            if (!slot.HasSubmittedReadback) continue;
+            if (slot.Completion && !m_Device->IsCompleted(slot.Completion)) continue;
+
+            uint32_t markWords[4]{};
+            if (void* mappedStats = slot.MarkStatsReadbackBuffer.Map()) {
+                std::memcpy(markWords, mappedStats, sizeof(markWords));
+                slot.MarkStatsReadbackBuffer.Unmap();
+                m_Telemetry.MarkedDirectionalPagesGPU = markWords[0];
+                m_Telemetry.MarkedLocalPagesGPU = markWords[1];
+            }
+
+            if (void* mappedReqs = slot.PageRequestReadbackBuffer.Map()) {
+                const auto* reqPtr = static_cast<const uint32_t*>(mappedReqs);
+                std::span<const uint32_t> reqSpan(reqPtr, m_PageTable.size());
+                const auto allocStats = AllocatePhysicalPagesPriorityTiered(
+                    m_PoolConfig.MaxPhysicalPages,
+                    m_CurrentFrameIndex,
+                    m_Views,
+                    reqSpan,
+                    m_PageTable,
+                    m_PhysicalTiles);
+                slot.PageRequestReadbackBuffer.Unmap();
+
+                m_Telemetry.PhysicalPagesAllocated = allocStats.AllocatedPages;
+                m_Telemetry.RequestedPagesThisFrame = allocStats.RequestedPages;
+                m_Telemetry.CachedPagesReused = allocStats.ReusedPages;
+                m_Telemetry.DirtyPagesInvalidated = allocStats.DirtyPages;
+                m_Telemetry.OverflowDowngradedPages = allocStats.OverflowPages;
+                m_Telemetry.CacheHitRate = allocStats.RequestedPages > 0u
+                    ? static_cast<float>(allocStats.ReusedPages) / static_cast<float>(allocStats.RequestedPages)
+                    : 0.0f;
+                m_PageTableUploadPending = true;
+            }
+
+            slot.HasSubmittedReadback = false;
+            slot.InFlight = false;
+        }
+    }
+
+    bool VirtualShadowMapManager::BeginFrame(const RenderWorld& world,
+                                           const PerspectiveCamera& camera,
+                                           const SceneRenderSettings& settings,
+                                           uint32_t viewportWidth,
+                                           uint32_t viewportHeight,
+                                           uint64_t frameIndex) {
+        if (!m_Initialized || !m_Device) return false;
+        if (m_DeviceEpoch != m_Device->GetEpoch()) {
+            if (!Init(*m_Device, settings.VSMPhysicalPoolBudgetMB)) {
+                return false;
+            }
+        }
+        AllocatePoolResources(*m_Device, settings.VSMPhysicalPoolBudgetMB);
+
+        m_CurrentFrameIndex = frameIndex;
+        PollCompletedReadbacks();
+
+        // Pick a free frame slot
+        size_t chosen = FrameSlotCount;
+        for (size_t i = 0; i < FrameSlotCount; ++i) {
+            auto& s = m_Slots[i];
+            if (!s.InFlight || !s.Completion || m_Device->IsCompleted(s.Completion)) {
+                if (s.HasSubmittedReadback) {
+                    PollCompletedReadbacks();
+                }
+                s.InFlight = false;
+                chosen = i;
+                break;
+            }
+        }
+        if (chosen == FrameSlotCount) {
+            m_Device->WaitIdle();
+            PollCompletedReadbacks();
+            for (auto& s : m_Slots) s.InFlight = false;
+            chosen = 0u;
+        }
+        m_ActiveSlot = chosen;
+
+        const RenderDirectionalLight defaultDirLight{};
+        const bool hasDirShadowLight = world.DirectionalLight.has_value() && world.DirectionalLight->CastsShadows;
+        const RenderDirectionalLight& dirLight = world.DirectionalLight ? *world.DirectionalLight : defaultDirLight;
+        const uint32_t clipmapCount = hasDirShadowLight
+            ? std::clamp(settings.VSMDirectionalClipmapCount, 1u, kVSMMaxDirectionalClipmaps)
+            : 0u;
+        const float extent0 = std::clamp(settings.VSMClipmap0WorldExtent, 4.0f, 128.0f);
+        const float depthRange = std::max(dirLight.MaxShadowDistance * 2.0f, 128.0f);
+
+        m_Views.clear();
+        m_ViewPriorities.clear();
+        m_Views.reserve(kVSMMaxTotalViews);
+
+        const bool extentOrCountChanged = (clipmapCount != m_PrevDirectionalCount) ||
+                                          (std::abs(extent0 - m_PrevClipmap0Extent) > 1e-4f);
+        if (extentOrCountChanged) {
+            for (auto& prev : m_PrevClipmaps) prev = {};
+        }
+
+        const glm::dvec3 camPosD(camera.GetPosition());
+        for (uint32_t c = 0u; c < clipmapCount; ++c) {
+            VSMClipmapPrevState prevState = m_PrevClipmaps[c];
+            if (extentOrCountChanged) prevState.Valid = false;
+            const auto clip = ComputeToroidalClipmapLevel(
+                camPosD,
+                dirLight.Direction,
+                c,
+                extent0,
+                depthRange,
+                prevState);
+            if (!clip.FullInvalidation && (clip.DeltaPages.x != 0 || clip.DeltaPages.y != 0)) {
+                InvalidateToroidalExposedStrips(
+                    clip.ViewDesc.TableLayoutAndFlags.x,
+                    kVSMDirectionalPageTableDim,
+                    prevState.ToroidalOffset,
+                    clip.DeltaPages,
+                    m_PageTable,
+                    m_PhysicalTiles);
+                m_PageTableUploadPending = true;
+            }
+            m_Views.push_back(clip.ViewDesc);
+            m_ViewPriorities.push_back(c == 0u ? VSMPagePriorityTier::DirectionalNear : VSMPagePriorityTier::DirectionalMidFar);
+
+            m_PrevClipmaps[c].OriginPages = clip.OriginPages;
+            m_PrevClipmaps[c].ToroidalOffset = clip.NewToroidalOffset;
+            m_PrevClipmaps[c].OriginDepthPage = clip.OriginDepthPage;
+            m_PrevClipmaps[c].LightDirection = glm::vec3(clip.ViewDesc.LightPositionOrDir);
+            m_PrevClipmaps[c].Valid = true;
+        }
+        m_PrevDirectionalCount = clipmapCount;
+        m_PrevClipmap0Extent = extent0;
+
+        m_ReceiverConstants = {};
+        m_ReceiverConstants.Config = glm::uvec4(
+            1u,
+            clipmapCount,
+            0u,
+            0u);
+        m_ReceiverConstants.PoolParams = glm::uvec4(
+            m_PoolConfig.PoolDim,
+            m_PoolConfig.PageSizeTexels,
+            m_PoolConfig.TilesPerAxis,
+            m_PoolConfig.MaxPhysicalPages);
+        m_ReceiverConstants.BiasParams = glm::vec4(
+            dirLight.ShadowBias,
+            dirLight.ShadowSlopeBias,
+            dirLight.ShadowNormalBias,
+            dirLight.ShadowFilterRadius);
+        m_ReceiverConstants.ClipmapRangeParams = glm::vec4(
+            extent0,
+            2.0f,
+            dirLight.MaxShadowDistance,
+            clipmapCount > 0u ? static_cast<float>(clipmapCount - 1u) : 0.0f);
+        m_ReceiverConstants.ViewportParams = glm::vec4(
+            static_cast<float>(std::max(viewportWidth, 1u)),
+            static_cast<float>(std::max(viewportHeight, 1u)),
+            1.0f / static_cast<float>(std::max(viewportWidth, 1u)),
+            1.0f / static_cast<float>(std::max(viewportHeight, 1u)));
+        m_ReceiverConstants.SoftShadowParams = glm::vec4(
+            dirLight.SolarAngularRadius,
+            static_cast<float>(std::max(dirLight.ShadowQuality, 1)),
+            0.0f,
+            static_cast<float>(static_cast<uint32_t>(VSMFilterMode::SoftPCF)));
+
+        BuildLocalShadowViews(
+            world,
+            camera,
+            viewportWidth,
+            viewportHeight,
+            clipmapCount,
+            m_Views,
+            m_ReceiverConstants,
+            m_ViewPriorities);
+
+        const uint32_t totalViews = static_cast<uint32_t>(m_Views.size());
+        const uint32_t localViews = totalViews >= clipmapCount ? (totalViews - clipmapCount) : 0u;
+        m_ReceiverConstants.Config.z = localViews;
+        m_ReceiverConstants.Config.w = totalViews;
+
+        const glm::mat4 invVP = glm::inverse(camera.GetViewProjectionMatrixZO());
+        m_MarkPagesConstants = {};
+        m_MarkPagesConstants.InvViewProjectionZO = invVP;
+        const glm::vec3& camPos = camera.GetPosition();
+        m_MarkPagesConstants.CameraPositionAndMaxDist = glm::vec4(
+            camPos.x, camPos.y, camPos.z, dirLight.MaxShadowDistance);
+        m_MarkPagesConstants.ViewportAndCounts = glm::uvec4(
+            std::max(viewportWidth, 1u),
+            std::max(viewportHeight, 1u),
+            clipmapCount,
+            totalViews);
+        m_MarkPagesConstants.ClipmapParams = glm::vec4(
+            extent0, 2.0f, camera.GetNearClip(), camera.GetFarClip());
+        m_MarkPagesConstants.PoolBudgetParams = glm::uvec4(
+            m_PoolConfig.MaxPhysicalPages,
+            clipmapCount,
+            static_cast<uint32_t>(m_PageTable.size()),
+            0u);
+
+        auto& slot = m_Slots[m_ActiveSlot];
+        slot.FrameIndex = frameIndex;
+        if (totalViews > 0u) {
+            if (!slot.ViewDescUploadBuffer.UpdateData(m_Views.data(), static_cast<size_t>(totalViews) * sizeof(VSMViewDesc))) {
+                return false;
+            }
+        }
+        if (!slot.ReceiverConstantsBuffer.UpdateData(&m_ReceiverConstants, sizeof(VSMReceiverConstants)) ||
+            !slot.MarkConstantsBuffer.UpdateData(&m_MarkPagesConstants, sizeof(VSMMarkPagesConstants))) {
+            return false;
+        }
+        if (m_PageTableUploadPending && !m_PageTable.empty()) {
+            if (!slot.PageTableUploadBuffer.UpdateData(m_PageTable.data(), m_PageTable.size() * sizeof(uint32_t))) {
+                return false;
+            }
+        }
+
+        m_Telemetry.Active = true;
+        m_Telemetry.PhysicalPoolBudgetMB = settings.VSMPhysicalPoolBudgetMB;
+        m_Telemetry.PhysicalPagesCapacity = m_PoolConfig.MaxPhysicalPages;
+        m_Telemetry.ActiveDirectionalClipmaps = clipmapCount;
+        m_Telemetry.ActiveLocalVSMViews = localViews;
+        return true;
+    }
+
+    void VirtualShadowMapManager::MarkSlotSubmitted(RHI::RHICompletionToken completion) {
+        if (!m_Initialized) return;
+        auto& slot = m_Slots[m_ActiveSlot];
+        slot.Completion = completion;
+        slot.InFlight = true;
+        slot.HasSubmittedReadback = true;
+    }
+
+} // namespace Kite

@@ -3,6 +3,7 @@
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MemoryTelemetry.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
@@ -10,6 +11,7 @@
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -554,6 +556,148 @@ namespace {
         return ok;
     }
 
+    bool TestToroidalClipmapAndTieredLocalLayout() {
+        using namespace Kite;
+        bool ok = true;
+
+        // 1. Toroidal wraparound including negative coordinates
+        ok &= Check(WrapToroidalPageCoord({ 0, 0 }, { 0, 0 }, 128u) == glm::ivec2(0, 0) &&
+                    WrapToroidalPageCoord({ -1, -1 }, { 0, 0 }, 128u) == glm::ivec2(127, 127) &&
+                    WrapToroidalPageCoord({ 130, -2 }, { 5, 4 }, 128u) == glm::ivec2(7, 2),
+                    "WrapToroidalPageCoord must handle positive & negative coordinates cleanly");
+
+        // 2. Sub-page camera invariance + single-page scroll + exposed strip invalidation
+        const glm::vec3 lightDir{ 0.45f, 1.0f, 0.65f };
+        const float extent0 = 16.0f; // 16m / 128 pages = 0.125m per page
+        const float depthRange = 300.0f;
+        const auto frame0 = ComputeToroidalClipmapLevel(
+            glm::dvec3(0.05, 0.02, 0.03), lightDir, 0u, extent0, depthRange, VSMClipmapPrevState{});
+        ok &= Check(frame0.FullInvalidation &&
+                    frame0.NewToroidalOffset == glm::ivec2(0, 0) &&
+                    frame0.ViewDesc.TableLayoutAndFlags.y == kVSMDirectionalPageTableDim,
+                    "Initial clipmap computation must trigger initial full invalidation with 128x128 table");
+
+        VSMClipmapPrevState prevState{};
+        prevState.OriginPages = frame0.OriginPages;
+        prevState.ToroidalOffset = frame0.NewToroidalOffset;
+        prevState.OriginDepthPage = frame0.OriginDepthPage;
+        prevState.LightDirection = glm::vec3(frame0.ViewDesc.LightPositionOrDir);
+        prevState.Valid = true;
+
+        // Tiny sub-page translation (< 0.125m) must leave matrices & toroidal offset bit-identical
+        const auto frameSubPage = ComputeToroidalClipmapLevel(
+            glm::dvec3(0.051, 0.021, 0.031), lightDir, 0u, extent0, depthRange, prevState);
+        ok &= Check(!frameSubPage.FullInvalidation &&
+                    frameSubPage.DeltaPages == glm::ivec2(0, 0) &&
+                    frameSubPage.OriginPages == frame0.OriginPages &&
+                    frameSubPage.NewToroidalOffset == frame0.NewToroidalOffset &&
+                    frameSubPage.ViewDesc.LightViewProjection == frame0.ViewDesc.LightViewProjection,
+                    "Sub-page camera movement must leave LightViewProjection & toroidal offset unchanged");
+
+        // Multi-meter jump (e.g., 2m along X, still < 16m clipmap) scrolls modularly without full invalidation
+        const auto frameScroll = ComputeToroidalClipmapLevel(
+            glm::dvec3(2.05, 0.02, 0.03), lightDir, 0u, extent0, depthRange, prevState);
+        ok &= Check(!frameScroll.FullInvalidation &&
+                    (frameScroll.DeltaPages.x != 0 || frameScroll.DeltaPages.y != 0) &&
+                    frameScroll.NewToroidalOffset.x >= 0 && frameScroll.NewToroidalOffset.x < 128 &&
+                    frameScroll.NewToroidalOffset.y >= 0 && frameScroll.NewToroidalOffset.y < 128,
+                    "In-window camera scroll must shift toroidal page offset modularly without full invalidation");
+
+        // Light direction rotation forces full invalidation and resets toroidal offset
+        const auto frameDirFlip = ComputeToroidalClipmapLevel(
+            glm::dvec3(2.05, 0.02, 0.03), glm::vec3(-0.6f, 0.8f, 0.1f), 0u, extent0, depthRange, prevState);
+        ok &= Check(frameDirFlip.FullInvalidation && frameDirFlip.NewToroidalOffset == glm::ivec2(0, 0),
+                    "Directional light rotation must force full invalidation");
+
+        // 3. Tiered local light page tables (4096..512px -> 32, 16, 8, 4)
+        ok &= Check(SelectLocalLightPageTableDim(700.0f) == 32u &&
+                    SelectLocalLightPageTableDim(300.0f) == 16u &&
+                    SelectLocalLightPageTableDim(140.0f) == 8u &&
+                    SelectLocalLightPageTableDim(40.0f) == 4u &&
+                    SelectLocalLightPageTableDim(700.0f, 16u) == 16u,
+                    "SelectLocalLightPageTableDim must map pixel thresholds to 32/16/8/4 tiers");
+
+        RenderWorld world{};
+        RenderSpotLight nearSpot{};
+        nearSpot.Position = { 0.0f, 4.0f, 0.0f };
+        nearSpot.Direction = { 0.0f, -1.0f, 0.0f };
+        nearSpot.Range = 24.0f;
+        nearSpot.OuterAngle = 35.0f;
+        nearSpot.Shadows.CastShadows = true;
+        world.SpotLights.push_back(nearSpot);
+
+        RenderPointLight farPoint{};
+        farPoint.Position = { 0.0f, 2.0f, -80.0f };
+        farPoint.Radius = 6.0f;
+        farPoint.Shadows.CastShadows = true;
+        world.PointLights.push_back(farPoint);
+
+        PerspectiveCamera cam(45.0f, 16.0f / 9.0f, 0.1f, 500.0f);
+        cam.SetPosition({ 0.0f, 2.0f, 5.0f });
+
+        std::vector<VSMViewDesc> views;
+        std::vector<VSMPagePriorityTier> priorities;
+        VSMReceiverConstants recCB{};
+        views.resize(4u);
+        priorities.resize(4u, VSMPagePriorityTier::DirectionalMidFar);
+        priorities[0] = VSMPagePriorityTier::DirectionalNear;
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            const auto clip = ComputeToroidalClipmapLevel(
+                glm::dvec3(cam.GetPosition()), lightDir, i, extent0, depthRange, VSMClipmapPrevState{});
+            views[i] = clip.ViewDesc;
+        }
+        BuildLocalShadowViews(world, cam, 1920u, 1080u, 4u, views, recCB, priorities);
+        ok &= Check(views.size() == 11u &&
+                    recCB.SpotLightViewIndex[0].x == 4u &&
+                    recCB.PointLightBaseViewIndex[0].x == 5u &&
+                    views[4].TableLayoutAndFlags.y == 32u &&
+                    views[5].TableLayoutAndFlags.y <= 16u,
+                    "BuildLocalShadowViews must populate spot (1 view) and point (6 face views) with tiered tables");
+
+        // 4. Priority-tiered physical allocation under 1,024-page saturation + LRU cache hit preservation
+        std::vector<uint32_t> pageTable(kVSMPageTableMaxEntries, 0u);
+        std::vector<uint32_t> reqBits(kVSMPageTableMaxEntries, 0u);
+        std::vector<VSMPhysicalTileMeta> tiles(kVSMMaxPhysicalPages);
+
+        // Pin 16 coarse fallback pages in clipmap 3 + request 20 pages in DirectionalNear clipmap 0
+        views[3].TableLayoutAndFlags.w |= kVSMViewFlagPinnedFallback;
+        for (uint32_t v = 0u; v < 4u; ++v) views[v].TableLayoutAndFlags.w &= ~kVSMViewFlagFullInvalidation;
+        for (uint32_t k = 0u; k < 16u; ++k) {
+            reqBits[views[3].TableLayoutAndFlags.x + k] = kVSMPageFlagRequested;
+        }
+        for (uint32_t k = 0u; k < 20u; ++k) {
+            reqBits[views[0].TableLayoutAndFlags.x + k] = kVSMPageFlagRequested;
+        }
+        const auto s1 = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 1ull, views, reqBits, pageTable, tiles);
+        ok &= Check(s1.OverflowPages == 0u && s1.NewlyAllocatedPages == 36u &&
+                    VSMIsPageMapped(pageTable[views[0].TableLayoutAndFlags.x]) &&
+                    VSMIsPagePinned(pageTable[views[3].TableLayoutAndFlags.x]),
+                    "Initial directional + pinned pages must allocate cleanly within 1,024 pool");
+
+        for (uint32_t idx = 0u; idx < kVSMPageTableMaxEntries; ++idx) {
+            if (VSMIsPageMapped(pageTable[idx])) {
+                pageTable[idx] = (pageTable[idx] & ~kVSMPageFlagDirty) | kVSMPageFlagValid;
+            }
+        }
+
+        for (size_t vi = 4u; vi < views.size(); ++vi) {
+            const uint32_t base = views[vi].TableLayoutAndFlags.x;
+            const uint32_t cnt = views[vi].TableLayoutAndFlags.y * views[vi].TableLayoutAndFlags.y;
+            for (uint32_t k = 0u; k < cnt; ++k) {
+                if (base + k < reqBits.size()) reqBits[base + k] = kVSMPageFlagRequested;
+            }
+        }
+        const auto s2 = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 2ull, views, reqBits, pageTable, tiles);
+        ok &= Check(s2.AllocatedPages == kVSMMaxPhysicalPages &&
+                    s2.ReusedPages >= 20u &&
+                    s2.OverflowPages > 0u &&
+                    VSMIsPageMapped(pageTable[views[0].TableLayoutAndFlags.x]) &&
+                    VSMIsPageValid(pageTable[views[0].TableLayoutAndFlags.x]),
+                    "Pool saturation must preserve higher-priority/pinned LRU pages and report overflow safely");
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -564,6 +708,7 @@ int main() {
     ok &= TestRootSignaturesAndM29PassOrder();
     ok &= TestProjectBudgetsAndMemoryTelemetry();
     ok &= TestMaterialGraphSpace2VSMWhitelisting();
+    ok &= TestToroidalClipmapAndTieredLocalLayout();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

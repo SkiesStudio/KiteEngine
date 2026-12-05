@@ -38,6 +38,8 @@ add_library(KiteSceneRendering OBJECT
     src/RHILocalShadows.cpp
     src/RHIShadowDepthAtlas.cpp
     src/RHICascadedShadows.cpp
+    src/VSMClipmapLayout.cpp
+    src/VirtualShadowMapManager.cpp
     src/RHIEnvironment.cpp
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
