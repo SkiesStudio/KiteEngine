@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/EditorIconAtlas.hpp>
 #include <imgui.h>
 #include <cstddef>
 #include <functional>
@@ -11,7 +12,55 @@ namespace Kite::EditorWidgets {
     using ColoredVectorIconFn = std::function<void(ImDrawList*, ImVec2, float, ImU32)>;
 
     /**
-     * @brief Renders a UE5-styled search input pill with embedded search icon, non-overlapping hint,
+     * @brief Draws a matte elevated surface with optional soft drop shadow, subtle top-edge
+     *        highlight bevel, and clean hairline border.
+     */
+    void DrawElevatedSurface(ImDrawList* dl,
+                             ImVec2 min,
+                             ImVec2 max,
+                             const ImVec4& bg,
+                             float rounding = 4.0f,
+                             bool drawShadow = true,
+                             bool drawTopHighlight = true,
+                             const ImVec4* borderOverride = nullptr);
+
+    /**
+     * @brief Draws a recessed input/search well with subtle inner top shadow and state-aware rim.
+     */
+    void DrawRecessedWell(ImDrawList* dl,
+                          ImVec2 min,
+                          ImVec2 max,
+                          float rounding = 4.0f,
+                          bool active = false,
+                          bool hovered = false);
+
+    /**
+     * @brief Cohesive segmented pill container (replaces scattered standalone toolbar buttons).
+     */
+    void BeginSegmentedGroup(ImDrawListSplitter& splitter, ImVec2 padding = ImVec2(2.0f, 2.0f));
+    void EndSegmentedGroup(ImDrawListSplitter& splitter,
+                           ImVec2 padding = ImVec2(2.0f, 2.0f),
+                           float rounding = 5.0f);
+
+    /**
+     * @brief Compact segmented icon button rendered from EditorIconAtlas with Warm Amber active highlight.
+     */
+    bool SegmentedIconButton(const char* id,
+                             EditorIconId iconId,
+                             bool active,
+                             const char* tooltip = nullptr,
+                             ImVec2 size = ImVec2(26.0f, 22.0f),
+                             const ImVec4* customIconTint = nullptr);
+
+    /**
+     * @brief Minimal centered empty-state placeholder (muted SVG icon + title + optional subtitle).
+     */
+    void DrawEmptyState(EditorIconId iconId,
+                        const char* title,
+                        const char* subtitle = nullptr);
+
+    /**
+     * @brief Renders a recessed search input pill with embedded SVG search icon, non-overlapping hint,
      *        and a right-side clear ('X') button when non-empty.
      */
     bool SearchInput(const char* id, char* buf, size_t bufSize, const char* hint = "Search...", float width = -1.0f);
@@ -19,9 +68,8 @@ namespace Kite::EditorWidgets {
     bool SearchFilterInput(const char* id, ImGuiTextFilter& filter, const char* hint = "Search...", float width = -1.0f);
 
     /**
-     * @brief Renders a UE5 collapsible component card header with chevron, optional crisp vector icon
-     *        with zero glyph overlap, bold title, optional right-aligned context ('...') button,
-     *        and optional active toggle checkbox.
+     * @brief Renders a collapsible component card header with chevron, optional crisp vector icon,
+     *        bold title, optional right-aligned context ('...') button, and optional active toggle checkbox.
      *        Always pair a true return value with EndComponentCard().
      */
     bool BeginComponentCard(const char* id,
@@ -30,10 +78,16 @@ namespace Kite::EditorWidgets {
                             const VectorIconFn& iconDrawer = {},
                             bool* outContextMenuClicked = nullptr,
                             bool* inOutEnabledToggle = nullptr);
+    bool BeginComponentCardSvg(const char* id,
+                               const std::string& title,
+                               EditorIconId iconId,
+                               bool defaultOpen = true,
+                               bool* outContextMenuClicked = nullptr,
+                               bool* inOutEnabledToggle = nullptr);
     void EndComponentCard();
 
     /**
-     * @brief 2-column UE5 Details property grid (left label, right control + optional reset arrow).
+     * @brief 2-column Details property grid (left label, right control + optional reset arrow).
      */
     bool BeginPropertyGrid(const char* id, float labelRatio = 0.38f);
     void PropertyRow(const char* label,
@@ -43,9 +97,8 @@ namespace Kite::EditorWidgets {
     void EndPropertyGrid();
 
     /**
-     * @brief Draws a UE5 RGB color-coded Vec3 editor (X red pill, Y green pill, Z blue pill)
+     * @brief Draws an RGB color-coded Vec3 editor (X red pill, Y green pill, Z blue pill)
      *        with optional uniform scale lock and Reset-to-Default arrow.
-     *        Returns true if any component was edited.
      */
     bool DrawVec3Control(const char* id,
                          float values[3],
@@ -81,8 +134,8 @@ namespace Kite::EditorWidgets {
                             float rounding = 6.0f);
 
     /**
-     * @brief Compact square/pill button with centered icon font glyph or vector drawer and
-     *        UE5 Azure active state.
+     * @brief Compact square/pill button with centered icon font glyph, vector drawer, or SVG icon
+     *        and Warm Amber active state.
      */
     bool HudIconButton(const char* id,
                        const char* iconGlyphOrLabel,
@@ -90,9 +143,15 @@ namespace Kite::EditorWidgets {
                        const char* tooltip = nullptr,
                        const ColoredVectorIconFn& vectorIcon = {},
                        ImVec2 size = ImVec2(26.0f, 24.0f));
+    bool HudSvgButton(const char* id,
+                      EditorIconId iconId,
+                      bool active,
+                      const char* tooltip = nullptr,
+                      ImVec2 size = ImVec2(26.0f, 24.0f),
+                      const ImVec4* customIconTint = nullptr);
 
     /**
-     * @brief Crisp small colored category/status badge pill (e.g. RHI backend, Entity tag, Asset type).
+     * @brief Crisp small colored category/status badge pill.
      */
     void CategoryBadge(const char* label, const ImVec4& accentColor, bool filled = false);
 
@@ -102,7 +161,7 @@ namespace Kite::EditorWidgets {
     void ToolbarSeparator(float height = 18.0f);
 
     /**
-     * @brief Helper to render an underlined header-tab look or colored accent button cleanly.
+     * @brief Helper to render a subdued tinted accent button cleanly.
      */
     bool AccentButton(const char* label, const ImVec4& accentColor, ImVec2 size = ImVec2(0.0f, 0.0f));
 

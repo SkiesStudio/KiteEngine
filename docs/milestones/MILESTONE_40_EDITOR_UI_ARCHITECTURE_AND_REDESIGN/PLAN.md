@@ -75,8 +75,8 @@
 | `C40-02` | Split Editor-only fonts/icons into `Editor/Resources/` (excluded from `KiteRuntime`) | `M40-A0.2`, `M40-A1.2` | §1.1, §4.1 | `verify_runtime_export.py`, `KiteRuntime` inspect | Completed (Wave 0) |
 | `C40-03` | Strip `Engine/UI/include` from Script SDK & forbid `nanosvg` outside `EditorUI` | `M40-A0.1`, `M40-A1.1`, `M40-A1.2` | §1.1, §2, §4.1 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Completed (Wave 0) |
 | `C40-04` | Vendor `ThirdParty/nanosvg`, build `EditorIconAtlas` (61 SVGs, zero PNGs, `currentColor`, DPI buckets) | `M40-A1.1`, `M40-B0.1`, `M40-D1.2` | §1.2, §3, §4.2 | `KiteM40EditorIconRasterTests` | Completed (Wave 1) |
-| `C40-05` | 5-tier Neutral Matte Graphite + Warm Amber `EditorTheme` & Win32 Dark Titlebar | `M40-B0.2`, `M40-B1.1` | §1.3, §4.3 | Visual inspection + `KiteEditor` build | Proposed |
-| `C40-06` | Depth primitives in `EditorWidgets` (bevel, shadow, segmented pill, recessed input, empty state) | `M40-B1.2` | §1.4, §4.4 | Visual inspection + `KiteEditor` build | Proposed |
+| `C40-05` | 5-tier Neutral Matte Graphite + Warm Amber `EditorTheme` & Win32 Dark Titlebar | `M40-B0.2`, `M40-B1.1` | §1.3, §4.3 | Visual inspection + `KiteEditor` build | Completed (Wave 1) |
+| `C40-06` | Depth primitives in `EditorWidgets` (bevel, shadow, segmented pill, recessed input, empty state) | `M40-B1.2` | §1.4, §4.4 | Visual inspection + `KiteEditor` build | Completed (Wave 1) |
 | `C40-07` | Surgical split of `ContentBrowserPanel` & `SceneHierarchyPanel`/Inspector + `EditorAssetSpawnHelper` | `M40-C0.1`, `M40-C0.2`, `M40-C2.2` | §1.5, §4.5 | `KiteEditor` build + CPU CTests | Proposed |
 | `C40-08` | Option-B Top Chrome & Viewport Header Bar segmented `EditorIconAtlas` pills | `M40-C1.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Proposed |
 | `C40-09` | 3-column Hierarchy (`Label \| Components [14px SVG] \| Visibility`) & minimal Inspector | `M40-C1.2`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + Undo/Visibility check | Proposed |
