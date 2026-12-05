@@ -594,6 +594,7 @@ add_executable(KiteM29ContractAndPolicyTests
 )
 target_link_libraries(KiteM29ContractAndPolicyTests PRIVATE
     Kite::Engine
+    Kite::Cooker
 )
 if(KITE_BUILD_SHARED_ENGINE)
     kite_stage_runtime_dlls(KiteM29ContractAndPolicyTests)

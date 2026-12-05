@@ -10,6 +10,7 @@
 namespace Kite {
 
     struct SkeletalMeshLODChain;
+    struct SkeletalClusterData;
     struct ResolvedSkeletalLODView;
 
     enum class SkeletalDeformationSupport : uint8_t {
@@ -58,6 +59,8 @@ namespace Kite {
         std::string DeformationDiagnostic;
         std::shared_ptr<SkeletalMeshLODChain> LODChain;
         std::string LODDiagnostic;
+        std::shared_ptr<SkeletalClusterData> ClusterData;
+        std::string ClusterDiagnostic;
         KITE_API bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
@@ -109,6 +112,9 @@ namespace Kite {
         uint32_t GetLODCount() const;
         const SkeletalMeshLODChain* GetLODChain() const { return m_Data.LODChain.get(); }
         const std::string& GetLODDiagnostic() const { return m_Data.LODDiagnostic; }
+        const SkeletalClusterData* GetClusterData() const { return m_Data.ClusterData.get(); }
+        bool HasClusterData() const { return m_Data.ClusterData != nullptr; }
+        const std::string& GetClusterDiagnostic() const { return m_Data.ClusterDiagnostic; }
         SkeletalDeformationSupport GetDeformationSupport() const { return m_Data.DeformationSupport; }
         const std::string& GetDeformationDiagnostic() const { return m_Data.DeformationDiagnostic; }
         ResolvedSkeletalLODView ResolveLODLevel(uint32_t requestedLOD, const BoneLODPlan* activeBoneLODPlan = nullptr) const;

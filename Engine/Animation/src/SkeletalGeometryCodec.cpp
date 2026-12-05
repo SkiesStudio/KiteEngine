@@ -158,7 +158,9 @@ bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
                                                  bool generateLODs,
                                                  std::vector<uint8_t>& outBytes,
                                                  std::string* diagnostic,
-                                                 SkeletalMeshLODChain* outChain) {
+                                                 SkeletalMeshLODChain* outChain,
+                                                 bool generateClusters,
+                                                 SkeletalClusterData* outClusters) {
     outBytes.clear();
     std::vector<uint8_t> baseBytes;
     if (!EncodeGeometry(data, signature, baseBytes, diagnostic)) {
@@ -201,6 +203,31 @@ bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
         sections.push_back(std::move(lodSection));
         if (outChain) {
             *outChain = std::move(chainToStore);
+        }
+    }
+
+    SkeletalClusterData clustersToStore;
+    bool hasClusters = false;
+    if (data.ClusterData && SkeletalClusterBuilder::Validate(*data.ClusterData, data)) {
+        clustersToStore = *data.ClusterData;
+        hasClusters = true;
+    } else if (generateClusters) {
+        SkeletalClusterBuildResult clusterRes = SkeletalClusterBuilder::Build(data);
+        if (!clusterRes.Success) {
+            if (diagnostic) *diagnostic = clusterRes.ErrorMessage;
+            return false;
+        }
+        clustersToStore = std::move(clusterRes.Data);
+        hasClusters = true;
+    }
+    if (hasClusters) {
+        SectionedBinaryWriter::SectionInput clusterSection;
+        if (!SkeletalClusterBuilder::MakeSCLUSectionInput(clustersToStore, clusterSection, diagnostic)) {
+            return false;
+        }
+        sections.push_back(std::move(clusterSection));
+        if (outClusters) {
+            *outClusters = std::move(clustersToStore);
         }
     }
 
@@ -261,6 +288,25 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
             candidate.LODDiagnostic = "SKELETAL_LODS_FALLBACK_TO_LOD0: " + recoveryReason;
         }
 
+        std::span<const uint8_t> scluSpan;
+        std::string scluDiag;
+        const auto scluStatus = reader.ReadSection(
+            kSkeletalClusterSectionFourCC, kSkeletalClusterSchemaVersion, scluSpan, &scluDiag);
+        if (scluStatus == SectionedBinaryReader::SectionReadStatus::Ok) {
+            SkeletalClusterData decodedClusters;
+            std::string scluValErr;
+            if (SkeletalClusterBuilder::DeserializeSCLUSection(scluSpan, decodedClusters, &scluValErr) &&
+                SkeletalClusterBuilder::Validate(decodedClusters, candidate, &scluValErr)) {
+                candidate.ClusterData = std::make_shared<SkeletalClusterData>(std::move(decodedClusters));
+            } else {
+                candidate.ClusterDiagnostic = "SKELETAL_SCLU_IGNORED: " +
+                    (scluValErr.empty() ? std::string("Skeletal SCLU validation failed") : scluValErr);
+            }
+        } else if (scluStatus != SectionedBinaryReader::SectionReadStatus::NotFound) {
+            candidate.ClusterDiagnostic = "SKELETAL_SCLU_IGNORED: " +
+                (scluDiag.empty() ? std::string("Corrupt or incompatible SCLU section") : scluDiag);
+        }
+
         data = std::move(candidate);
         if (signature) *signature = rigSig;
         return true;
@@ -282,10 +328,13 @@ bool AnimationAssetCodec::BakeSkeletalMeshGeometryWithLODs(const std::string& pa
                                                          const SkeletalMeshLODProfile& lodProfile,
                                                          bool generateLODs,
                                                          std::string* outError,
-                                                         SkeletalMeshLODChain* outChain) {
+                                                         SkeletalMeshLODChain* outChain,
+                                                         bool generateClusters,
+                                                         SkeletalClusterData* outClusters) {
     std::vector<uint8_t> bytes;
     return EncodeGeometryWithLODs(
-               data, skeletonSignature, productKey, lodProfile, generateLODs, bytes, outError, outChain) &&
+               data, skeletonSignature, productKey, lodProfile, generateLODs,
+               bytes, outError, outChain, generateClusters, outClusters) &&
            WriteBinaryFileAtomically(path, bytes.data(), bytes.size(), outError);
 }
 

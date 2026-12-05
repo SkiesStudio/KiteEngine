@@ -4,6 +4,7 @@
 #include <Kite/AnimationDefinition.hpp>
 #include <Kite/AnimationResources.hpp>
 #include <Kite/CryptoHash.hpp>
+#include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/AssetDSL.hpp>
@@ -72,7 +73,9 @@ namespace Kite {
                                            bool generateLODs,
                                            std::vector<uint8_t>& outBytes,
                                            std::string* diagnostic = nullptr,
-                                           SkeletalMeshLODChain* outChain = nullptr);
+                                           SkeletalMeshLODChain* outChain = nullptr,
+                                           bool generateClusters = false,
+                                           SkeletalClusterData* outClusters = nullptr);
         KITE_API static bool DecodeGeometry(std::span<const uint8_t> bytes, SkeletalMeshData& data,
                                    std::string* signature = nullptr, std::string* diagnostic = nullptr,
                                    const std::string& expectedSignature = "");
@@ -86,7 +89,9 @@ namespace Kite {
                                                      const SkeletalMeshLODProfile& lodProfile,
                                                      bool generateLODs = true,
                                                      std::string* outError = nullptr,
-                                                     SkeletalMeshLODChain* outChain = nullptr);
+                                                     SkeletalMeshLODChain* outChain = nullptr,
+                                                     bool generateClusters = false,
+                                                     SkeletalClusterData* outClusters = nullptr);
         KITE_API static bool LoadSkeletalMeshGeometry(const std::string& binaryPath, SkeletalMeshData& outData, std::string* outSignature = nullptr, std::string* outError = nullptr);
 
         // --- Dependency Graph Enumeration (M21-A1.3) ---

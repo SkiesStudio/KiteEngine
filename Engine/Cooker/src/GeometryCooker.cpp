@@ -145,11 +145,17 @@ namespace Kite {
                                                                const SHA256Digest& skeletonContentHash,
                                                                const SHA256Digest& cookProfileHash,
                                                                const SkeletalMeshLODProfile& lodProfile,
-                                                               bool generateLODs) {
+                                                               bool generateLODs,
+                                                               bool generateClusters) {
         SHA256Hasher depsHasher;
         depsHasher.Update("KITE_SKELGEOM_DEPS_V1");
         depsHasher.Update(skeletonContentHash.Bytes.data(), 32u);
         depsHasher.Update(SkeletalMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
+        if (generateClusters) {
+            const uint32_t scluVer = kSkeletalClusterSchemaVersion;
+            depsHasher.Update("SCLU_V1");
+            depsHasher.Update(&scluVer, sizeof(scluVer));
+        }
 
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalUUID;
@@ -157,7 +163,15 @@ namespace Kite {
         keyInput.SourceContentHash = sourceContentHash;
         keyInput.TransitiveDepsHash = depsHasher.Finalize();
         keyInput.CookProfileHash = cookProfileHash;
-        keyInput.ProducerTag = generateLODs ? "SkeletalGeom_LODS" : "SkeletalGeom_BASE";
+        if (generateLODs && generateClusters) {
+            keyInput.ProducerTag = "SkeletalGeom_LODS_SCLU";
+        } else if (generateLODs) {
+            keyInput.ProducerTag = "SkeletalGeom_LODS";
+        } else if (generateClusters) {
+            keyInput.ProducerTag = "SkeletalGeom_BASE_SCLU";
+        } else {
+            keyInput.ProducerTag = "SkeletalGeom_BASE";
+        }
         keyInput.ProducerSchemaVersion = (3u << 16u) | kSkeletalMeshLODSchemaVersion;
         keyInput.ProducerToolVersion = GetMeshOptimizerVersion();
         return DerivedCacheStore::ComputeProductKey(keyInput);
@@ -173,7 +187,21 @@ namespace Kite {
         result.LODChain = std::move(build.Chain);
         result.ErrorMessage = std::move(build.ErrorMessage);
         result.Diagnostics = std::move(build.Diagnostics);
+        if (result.Success && request.GenerateNaniteClusters) {
+            auto clusterBuild = SkeletalClusterBuilder::Build(source, request.ClusterProfile);
+            if (!clusterBuild.Success) {
+                result.Success = false;
+                result.ErrorMessage = clusterBuild.ErrorMessage;
+            } else {
+                result.ClusterData = std::make_shared<SkeletalClusterData>(std::move(clusterBuild.Data));
+            }
+        }
         return result;
+    }
+
+    SkeletalClusterBuildResult SkeletalGeometryCooker::BuildSkeletalClusters(const SkeletalMeshData& source,
+                                                                             const SkeletalClusterBuildProfile& profile) {
+        return SkeletalClusterBuilder::Build(source, profile);
     }
 
     bool SkeletalGeometryCooker::CookSkeletalMeshBinary(const SkeletalMeshData& source,
@@ -183,10 +211,21 @@ namespace Kite {
                                                 bool generateLODs,
                                                 std::vector<uint8_t>& outBytes,
                                                 std::string& outError,
-                                                SkeletalMeshLODChain* outChain) {
+                                                SkeletalMeshLODChain* outChain,
+                                                SkeletalClusterData* outClusters) {
+        SkeletalMeshData prepared = source;
+        if (request.GenerateNaniteClusters && !prepared.ClusterData) {
+            auto clusterBuild = SkeletalClusterBuilder::Build(prepared, request.ClusterProfile);
+            if (!clusterBuild.Success) {
+                outError = clusterBuild.ErrorMessage;
+                return false;
+            }
+            prepared.ClusterData = std::make_shared<SkeletalClusterData>(std::move(clusterBuild.Data));
+        }
         if (!AnimationAssetCodec::EncodeGeometryWithLODs(
-                source, skeletonSignature, productKey, request.LODProfile,
-                generateLODs, outBytes, &outError, outChain)) {
+                prepared, skeletonSignature, productKey, request.LODProfile,
+                generateLODs, outBytes, &outError, outChain,
+                request.GenerateNaniteClusters, outClusters)) {
             if (outError.empty()) {
                 outError = "Failed serializing KTDC v3 skeletal mesh binary for '" + source.Name + "'";
             }

@@ -11,12 +11,16 @@
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/SkeletalClusterData.hpp>
+#include <Kite/SkeletalGeometryCooker.hpp>
+#include <Kite/SkeletalMesh.hpp>
 #include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -955,6 +959,154 @@ namespace {
         return ok;
     }
 
+    bool TestSkeletalClusterBuilderAndCookerSCLU() {
+        using namespace Kite;
+        bool ok = true;
+
+        // Build deterministic multi-submesh, multi-bone procedural SkeletalMeshData (16x16 quads = 512 tris)
+        SkeletalMeshData src{};
+        src.Name = "M29ProcSkel";
+        constexpr uint32_t kGrid = 16u;
+        src.Vertices.reserve((kGrid + 1u) * (kGrid + 1u));
+        for (uint32_t y = 0u; y <= kGrid; ++y) {
+            for (uint32_t x = 0u; x <= kGrid; ++x) {
+                SkeletalVertex v{};
+                v.Position = {
+                    (static_cast<float>(x) / static_cast<float>(kGrid) - 0.5f) * 2.0f,
+                    (static_cast<float>(y) / static_cast<float>(kGrid)) * 2.0f,
+                    0.05f * std::sin(static_cast<float>(x + y))
+                };
+                v.Normal = { 0.0f, 0.0f, 1.0f };
+                v.Tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+                v.TexCoord = {
+                    static_cast<float>(x) / static_cast<float>(kGrid),
+                    static_cast<float>(y) / static_cast<float>(kGrid)
+                };
+                const uint32_t b0 = std::min(3u, y / 4u);
+                const uint32_t b1 = std::min(3u, b0 + 1u);
+                if (b0 != b1) {
+                    v.JointIndices = { b0, b1, 0u, 0u };
+                    v.JointWeights = { 0.75f, 0.25f, 0.0f, 0.0f };
+                } else {
+                    v.JointIndices = { b0, 0u, 0u, 0u };
+                    v.JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+                }
+                src.Vertices.push_back(v);
+            }
+        }
+        for (uint32_t y = 0u; y < kGrid; ++y) {
+            for (uint32_t x = 0u; x < kGrid; ++x) {
+                const uint32_t i0 = y * (kGrid + 1u) + x;
+                const uint32_t i1 = i0 + 1u;
+                const uint32_t i2 = i0 + (kGrid + 1u);
+                const uint32_t i3 = i2 + 1u;
+                src.Indices.push_back(i0); src.Indices.push_back(i1); src.Indices.push_back(i2);
+                src.Indices.push_back(i1); src.Indices.push_back(i3); src.Indices.push_back(i2);
+            }
+        }
+        const uint32_t halfIdx = static_cast<uint32_t>((src.Indices.size() / 6u) * 3u);
+        src.MaterialSlots.push_back({ "slot_0", "Torso", "" });
+        src.MaterialSlots.push_back({ "slot_1", "Limb", "" });
+        src.Submeshes.push_back({ 0u, halfIdx, 0u });
+        src.Submeshes.push_back({ halfIdx, static_cast<uint32_t>(src.Indices.size()) - halfIdx, 1u });
+        for (const auto& v : src.Vertices) {
+            src.BoundsMin = glm::min(src.BoundsMin, v.Position);
+            src.BoundsMax = glm::max(src.BoundsMax, v.Position);
+        }
+
+        const auto clusterBuild = SkeletalGeometryCooker::BuildSkeletalClusters(src);
+        ok &= Check(clusterBuild.Success && clusterBuild.Data.IsValid(),
+                    "SkeletalGeometryCooker::BuildSkeletalClusters must succeed and produce valid SCLU data");
+        ok &= Check(clusterBuild.Data.Clusters.size() >= 5u &&
+                    clusterBuild.Data.BVHNodes.size() >= 1u &&
+                    clusterBuild.Data.SourceVertexCount == src.Vertices.size() &&
+                    clusterBuild.Data.SourceIndexCount == src.Indices.size(),
+                    "Built SCLU must emit >= 5 clusters + 4-way CBVH referencing canonical vertices");
+
+        uint32_t totalTris = 0u;
+        bool clusterBoundsValid = true;
+        for (const auto& c : clusterBuild.Data.Clusters) {
+            if (c.VertexAndTriRange.y < 3u || c.VertexAndTriRange.y > kSkeletalClusterMaxVertices ||
+                c.VertexAndTriRange.w == 0u || c.VertexAndTriRange.w > kSkeletalClusterMaxTriangles ||
+                c.BoneAndMaterialRange.y == 0u) {
+                clusterBoundsValid = false;
+            }
+            totalTris += c.VertexAndTriRange.w;
+        }
+        ok &= Check(clusterBoundsValid && totalTris == (src.Indices.size() / 3u),
+                    "All SCLU clusters must obey <=64v / <=126t, track active bones, and partition all triangles");
+
+        // GPU blob packing must be 100% bit-deterministic & 16-byte aligned
+        std::vector<uint8_t> blobA, blobB;
+        std::string err;
+        ok &= Check(SkeletalClusterBuilder::PackGPUBlob(clusterBuild.Data, blobA, &err) &&
+                    SkeletalClusterBuilder::PackGPUBlob(clusterBuild.Data, blobB, &err) &&
+                    blobA == blobB && blobA.size() >= sizeof(SkeletalClusterGPUHeader),
+                    "PackGPUBlob must be deterministic and cover header + cluster buffers");
+        SkeletalClusterGPUHeader gpuHdr{};
+        std::memcpy(&gpuHdr, blobA.data(), sizeof(gpuHdr));
+        ok &= Check(gpuHdr.Magic == kSkeletalClusterGPUMagic &&
+                    gpuHdr.ClusterCount == clusterBuild.Data.Clusters.size() &&
+                    (gpuHdr.DescriptorsByteOffset % 16u) == 0u &&
+                    (gpuHdr.VertexIndicesByteOffset % 16u) == 0u &&
+                    (gpuHdr.LocalTrianglesByteOffset % 16u) == 0u &&
+                    (gpuHdr.ActiveBonesByteOffset % 16u) == 0u &&
+                    (gpuHdr.BVHNodesByteOffset % 16u) == 0u &&
+                    (gpuHdr.BVHClusterIndicesByteOffset % 16u) == 0u &&
+                    gpuHdr.TotalBlobBytes == blobA.size(),
+                    "SkeletalClusterGPUHeader must expose 'SCLU' magic and 16-byte aligned section offsets");
+
+        // Cooker KTDC v3 serialization + zero vertex duplication decode round-trip
+        SkeletalGeometryCookRequest cookReq{};
+        cookReq.GenerateNaniteClusters = true;
+        const SHA256Digest productKey = SkeletalGeometryCooker::ComputeSkeletalMeshProductKey(
+            42ull, "Characters/M29ProcSkel.ksm", {}, {}, {}, cookReq.LODProfile, false, true);
+        const SHA256Digest noClusterKey = SkeletalGeometryCooker::ComputeSkeletalMeshProductKey(
+            42ull, "Characters/M29ProcSkel.ksm", {}, {}, {}, cookReq.LODProfile, false, false);
+        ok &= Check(productKey != noClusterKey,
+                    "ComputeSkeletalMeshProductKey must distinguish generateClusters=true vs false");
+
+        std::vector<uint8_t> ktdcBytes;
+        SkeletalClusterData cookedClusters{};
+        ok &= Check(SkeletalGeometryCooker::CookSkeletalMeshBinary(
+                        src, "rig_sig_m29", productKey, cookReq, false, ktdcBytes, err, nullptr, &cookedClusters),
+                    "CookSkeletalMeshBinary with GenerateNaniteClusters=true must succeed");
+
+        SkeletalMeshData decoded{};
+        std::string decodedSig;
+        ok &= Check(AnimationAssetCodec::DecodeGeometry(ktdcBytes, decoded, &decodedSig, &err, "rig_sig_m29"),
+                    "AnimationAssetCodec::DecodeGeometry must decode KTDC SKLG container with SCLU");
+        ok &= Check(decoded.Vertices.size() == src.Vertices.size() &&
+                    decoded.ClusterData != nullptr &&
+                    *decoded.ClusterData == clusterBuild.Data,
+                    "Decoded SKLG SCLU must round-trip without duplicating canonical SkeletalVertex storage");
+
+        const auto skelMesh = SkeletalMesh::Create(decoded, &err);
+        ok &= Check(skelMesh != nullptr && skelMesh->HasClusterData() &&
+                    skelMesh->GetClusterData()->Clusters.size() == clusterBuild.Data.Clusters.size(),
+                    "SkeletalMesh::Create must preserve cooked ClusterData");
+
+        // Corrupt SCLU section must recover gracefully without invalidating BASE skeletal mesh load
+        SectionedBinaryReader ktdcReader;
+        ok &= Check(ktdcReader.Parse(ktdcBytes, kSkeletalGeometryKTDCDomain, &err),
+                    "SectionedBinaryReader must parse SKLG KTDC bytes");
+        const auto* scluEntry = ktdcReader.FindSection(kSkeletalClusterSectionFourCC);
+        ok &= Check(scluEntry != nullptr &&
+                    (scluEntry->SectionFlags & KTDC_SECTION_OPTIONAL_FALLBACK) != 0u,
+                    "SCLU section must be marked KTDC_SECTION_OPTIONAL_FALLBACK");
+        if (scluEntry != nullptr && scluEntry->Offset64 + scluEntry->Size64 <= ktdcBytes.size()) {
+            std::vector<uint8_t> corruptKtdc = ktdcBytes;
+            corruptKtdc[static_cast<size_t>(scluEntry->Offset64) + 12u] ^= 0xFFu;
+            SkeletalMeshData recovered{};
+            ok &= Check(AnimationAssetCodec::DecodeGeometry(corruptKtdc, recovered, nullptr, &err, "rig_sig_m29") &&
+                        recovered.ClusterData == nullptr &&
+                        !recovered.ClusterDiagnostic.empty(),
+                        "Corrupt optional SCLU section must gracefully fall back without breaking BASE skeletal mesh");
+        }
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -968,6 +1120,7 @@ int main() {
     ok &= TestToroidalClipmapAndTieredLocalLayout();
     ok &= TestVSMPageCacheEditPlayInvalidationAndCacheHit();
     ok &= TestRenderQualityPresetsAndLocalBudget();
+    ok &= TestSkeletalClusterBuilderAndCookerSCLU();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

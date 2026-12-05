@@ -1926,7 +1926,8 @@ namespace Kite {
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::CastShadows>("CastShadows", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::Visible>("Visible", PropertyType::Bool),
                 MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::ReceiveDecals>("ReceiveDecals", PropertyType::Bool),
-                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask)
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::DecalReceiverMask>("DecalReceiverMask", PropertyType::Bitmask),
+                MakeProperty<SkeletalMeshComponent, &SkeletalMeshComponent::EnableNaniteDeformation>("EnableNaniteDeformation", PropertyType::Bool)
             };
             ReflectedCodecOverrides overrides;
             overrides.CustomWriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) -> bool {
@@ -1995,6 +1996,7 @@ namespace Kite {
                 out << "      Visible: " << (src->Visible ? "true" : "false") << "\n";
                 out << "      ReceiveDecals: " << (src->ReceiveDecals ? "true" : "false") << "\n";
                 out << "      DecalReceiverMask: " << src->DecalReceiverMask << "\n";
+                out << "      EnableNaniteDeformation: " << (src->EnableNaniteDeformation ? "true" : "false") << "\n";
                 return true;
             };
             overrides.CustomReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) -> bool {
