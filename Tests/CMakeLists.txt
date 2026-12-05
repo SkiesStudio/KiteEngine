@@ -482,6 +482,25 @@ add_test(
 )
 set_tests_properties(KiteM29DDoublePrecisionTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
 
+add_executable(KiteM29ECpuVfxConcurrencyTests
+    src/Test_M29ECpuVfxConcurrency.cpp
+)
+target_link_libraries(KiteM29ECpuVfxConcurrencyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ECpuVfxConcurrencyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ECpuVfxConcurrencyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ECpuVfxConcurrencyTests
+    COMMAND KiteM29ECpuVfxConcurrencyTests
+)
+set_tests_properties(KiteM29ECpuVfxConcurrencyTests PROPERTIES LABELS "cpu;vfx;m29e" TIMEOUT 120)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )

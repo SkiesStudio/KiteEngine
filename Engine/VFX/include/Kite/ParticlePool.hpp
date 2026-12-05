@@ -47,10 +47,10 @@ namespace Kite {
         KITE_API void Reset();
 
         // Spawns a particle into the pool. Returns index, or INVALID_INDEX if full.
-        uint32_t Spawn(const ParticleSpawnData& data);
+        KITE_API uint32_t Spawn(const ParticleSpawnData& data);
 
         // Kills particle at index by swapping with the last active particle (O(1)).
-        void Kill(uint32_t index);
+        KITE_API void Kill(uint32_t index);
 
         uint32_t GetActiveCount() const { return m_ActiveCount; }
         uint32_t GetCapacity() const { return m_Capacity; }

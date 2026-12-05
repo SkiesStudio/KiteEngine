@@ -853,11 +853,13 @@ namespace Kite {
         }
 
         // Phase 2 (Parallel): step independent emitters and ribbon builders using per-item local budgets.
+        // Capture workItems.data() explicitly by value: worker threads have distinct thread_local workItems instances.
+        TickWorkItem* const workItemsPtr = workItems.data();
         const WindField* windField = runtimeScene ? &runtimeScene->GetWindField() : nullptr;
         const double windSimTime = runtimeScene ? runtimeScene->GetDeterministicSimTimeSeconds() : 0.0;
 
-        auto stepWorkItem = [&](uint32_t idx) {
-            TickWorkItem& item = workItems[idx];
+        auto stepWorkItem = [&, workItemsPtr](uint32_t idx) {
+            TickWorkItem& item = workItemsPtr[idx];
             VFXRuntimeInstance& inst = *item.Instance;
             for (auto& s : inst.Emitters) {
                 if (s.System) {
