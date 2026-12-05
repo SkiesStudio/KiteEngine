@@ -17,6 +17,8 @@
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/FoliageCooker.hpp>
+#include <Kite/FoliageSpeciesAsset.hpp>
 #include <Kite/SplineCooker.hpp>
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/TerrainCooker.hpp>
@@ -2281,8 +2283,175 @@ namespace Kite {
                                     });
                                 }
                             }
+                        } else if (sec.SectionName == "KitePlugin_6b6974652e666f6c696167652f466f6c69616765566f6c756d65") {
+                            std::string payloadText;
+                            ParsedPassiveFoliageVolume parsed{};
+                            const bool decodedOk = !payloadHex.empty() &&
+                                TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                                FoliageCooker::ParsePassiveFoliageVolumePayload(payloadText, parsed);
+
+                            if (!decodedOk) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "F001",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".kite.foliage/FoliageVolume",
+                                    "",
+                                    "Corrupt or unparseable kite.foliage/FoliageVolume component payload",
+                                    prov
+                                });
+                                continue;
+                            }
+
+                            if (parsed.DataPath.empty()) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "F001",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".DataPath",
+                                    "",
+                                    "kite.foliage/FoliageVolume references empty .kitefoliagecells DataPath",
+                                    prov
+                                });
+                                continue;
+                            }
+
+                            const std::filesystem::path dataDisk = resolveSnapshotOrAssetDisk(parsed.DataPath, sceneFile.AbsolutePath);
+                            if (dataDisk.empty()) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "F001",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".DataPath",
+                                    parsed.DataPath,
+                                    "Missing .kitefoliagecells container '" + parsed.DataPath + "'",
+                                    prov
+                                });
+                            } else {
+                                const auto bytes = FileSystem::ReadBinaryFile(dataDisk);
+                                ParsedFoliageKtdc ktdc{};
+                                std::string ktdcErr;
+                                if (!FoliageCooker::ParseFoliageKtdc(bytes, ktdc, &ktdcErr)) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "F001",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".DataPath",
+                                        parsed.DataPath,
+                                        "Invalid .kitefoliagecells container '" + parsed.DataPath + "': " + ktdcErr,
+                                        prov
+                                    });
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            // Validate .kitefoliage species descriptors (F001-F004)
+            for (const auto& spFile : snapshot.Files) {
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(spFile.RelativePath).extension()));
+                if (extLower != ".kitefoliage") continue;
+
+                const std::vector<std::string> spFallbackProv = { spFile.RelativePath };
+                const std::vector<std::string>& spProv = FindProvenance(graph, spFile.NormalizedPath, spFallbackProv);
+
+                FoliageSpeciesAsset sp{};
+                if (!FoliageSpeciesAsset::Load(spFile.AbsolutePath, sp)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "F001",
+                        spFile.RelativePath,
+                        "FoliageSpeciesAsset",
+                        spFile.RelativePath,
+                        "Failed to parse .kitefoliage species descriptor",
+                        spProv
+                    });
+                    continue;
+                }
+
+                // F001: Missing mesh/material reference
+                if (sp.MaterialPath.empty() || resolveSnapshotOrAssetDisk(sp.MaterialPath, spFile.AbsolutePath).empty()) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "F001",
+                        spFile.RelativePath,
+                        "MaterialPath",
+                        sp.MaterialPath,
+                        "Foliage species references missing MaterialPath '" + sp.MaterialPath + "'",
+                        spProv
+                    });
+                }
+                if (sp.MeshPaths[0].empty() || resolveSnapshotOrAssetDisk(sp.MeshPaths[0], spFile.AbsolutePath).empty()) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "F001",
+                        spFile.RelativePath,
+                        "MeshPaths[0]",
+                        sp.MeshPaths[0],
+                        "Foliage species references missing LOD0 MeshPaths[0] '" + sp.MeshPaths[0] + "'",
+                        spProv
+                    });
+                }
+
+                // F002: Non-monotonic LOD distances or CullDistance <= 0
+                bool invalidLod = (sp.CullDistance <= 0.0f) || (sp.LODCount == 0u) || (sp.LODCount > 4u);
+                if (!invalidLod && sp.LODCount > 1u) {
+                    for (uint32_t li = 1u; li < sp.LODCount; ++li) {
+                        if (!(sp.LODDistances[li] > sp.LODDistances[li - 1u])) {
+                            invalidLod = true;
+                            break;
+                        }
+                    }
+                }
+                if (invalidLod) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "F002",
+                        spFile.RelativePath,
+                        "LODDistances",
+                        sp.Name,
+                        "Foliage species has non-monotonic LOD distances, invalid LODCount, or CullDistance <= 0",
+                        spProv
+                    });
+                }
+
+                // F003 (Warning): High-density grass/shrub species with ShadowPolicy::Full or EnableTrunkCollider
+                if (sp.DensityPerSqM >= 1.0f &&
+                    (sp.ShadowPolicy == FoliageSpeciesShadowPolicy::Full || sp.EnableTrunkCollider)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "F003",
+                        spFile.RelativePath,
+                        "ShadowPolicy",
+                        sp.Name,
+                        "High-density foliage species (DensityPerSqM >= 1.0) enables Full shadows or TrunkCollider",
+                        spProv
+                    });
+                }
+
+                // F004 (Warning): Missing DynamicFellingPrefabPath on destructible species or missing impostor on LODCount >= 3
+                if (sp.Destructible && sp.DynamicFellingPrefabPath.empty()) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "F004",
+                        spFile.RelativePath,
+                        "DynamicFellingPrefabPath",
+                        sp.Name,
+                        "Destructible foliage species has empty DynamicFellingPrefabPath",
+                        spProv
+                    });
+                }
+                if (sp.LODCount >= 3u && sp.ImpostorAlbedoPath.empty()) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "F004",
+                        spFile.RelativePath,
+                        "ImpostorAlbedoPath",
+                        sp.Name,
+                        "Foliage species with LODCount >= 3 has empty ImpostorAlbedoPath",
+                        spProv
+                    });
                 }
             }
         }
