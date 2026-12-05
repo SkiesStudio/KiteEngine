@@ -111,6 +111,10 @@ namespace Kite {
                 profFrame.VRAMCommittedBytes = slot.VRAMCommittedBytes;
                 profFrame.VRAMBudgetBytes = slot.VRAMBudgetBytes;
                 profFrame.TransientAliasingRatio = slot.TransientAliasingRatio;
+                profFrame.TransientUnaliasedBytes = slot.TransientUnaliasedBytes;
+                profFrame.TransientAliasedBytes = slot.TransientAliasedBytes;
+                profFrame.AsyncQueueOverlapRatio = slot.AsyncQueueOverlapRatio;
+                profFrame.CommandRecordMs = slot.CommandRecordMs;
                 profFrame.Passes.reserve(slot.Passes.size());
                 for (size_t index = 0; index < slot.Passes.size(); ++index) {
                     const auto& meta = slot.Passes[index];
@@ -118,6 +122,7 @@ namespace Kite {
                     ProfilerGPUTimingPass profPass{};
                     profPass.Name = meta.Name;
                     profPass.Group = meta.Group;
+                    profPass.Queue = meta.Queue.empty() ? std::string("Graphics") : meta.Queue;
                     profPass.CPUTimeMs = meta.CPUTimeMs;
                     profPass.GPUTimeMs = timing.Milliseconds;
                     profPass.DrawCalls = meta.DrawCalls;
@@ -143,6 +148,10 @@ namespace Kite {
             slot.VRAMCommittedBytes = 0;
             slot.VRAMBudgetBytes = 0;
             slot.TransientAliasingRatio = 1.0f;
+            slot.TransientUnaliasedBytes = 0;
+            slot.TransientAliasedBytes = 0;
+            slot.AsyncQueueOverlapRatio = 0.0;
+            slot.CommandRecordMs = 0.0;
         }
         if (hasNewResult) {
             m_LastGPUTimestampMilliseconds = newest.Validity == DiagnosticValidity::Valid ? newest.Milliseconds : 0.0;
@@ -162,6 +171,10 @@ namespace Kite {
             slot.VRAMCommittedBytes = 0;
             slot.VRAMBudgetBytes = 0;
             slot.TransientAliasingRatio = 1.0f;
+            slot.TransientUnaliasedBytes = 0;
+            slot.TransientAliasedBytes = 0;
+            slot.AsyncQueueOverlapRatio = 0.0;
+            slot.CommandRecordMs = 0.0;
             slot.QueryCount = 2;
             m_Device->GetNRICore().ResetQueries(*slot.Pool, 0, MaxGPUTimestampQueries);
             m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, 0);
@@ -196,6 +209,24 @@ namespace Kite {
             m_Device->GetNRICore().CmdEndQuery(*Commands().GetNative(), *slot.Pool, m_ActivePassEndQuery);
             m_ActivePassEndQuery = UINT32_MAX;
         }
+    }
+
+    void RHISceneRenderer::RecordNonGraphicsPassTiming(std::string_view name,
+                                                       std::string_view queueName,
+                                                       double cpuMs,
+                                                       uint32_t dispatches) {
+        if (m_ActiveGPUTimestampSlot == static_cast<size_t>(-1)) {
+            return;
+        }
+        auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
+        GPUTimestampPassMeta meta{};
+        meta.Name = std::string(name);
+        meta.Group = ClassifyRenderPassGroup(name);
+        meta.Queue = std::string(queueName);
+        meta.CPUTimeMs = cpuMs;
+        meta.Dispatches = dispatches;
+        meta.HasQuery = false;
+        slot.Passes.push_back(std::move(meta));
     }
 
     void RHISceneRenderer::BeginGPUTimestampPass(std::string_view name) {

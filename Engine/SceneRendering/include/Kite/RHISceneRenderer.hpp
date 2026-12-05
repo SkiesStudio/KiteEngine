@@ -614,6 +614,10 @@ namespace Kite {
                                  uint32_t dispatches = 0,
                                  uint64_t trianglesSubmitted = 0,
                                  uint64_t primitivesSubmitted = 0);
+        void RecordNonGraphicsPassTiming(std::string_view name,
+                                         std::string_view queueName,
+                                         double cpuMs = 0.0,
+                                         uint32_t dispatches = 0);
 
         ViewContext& ActiveViewContext();
         const ViewContext& ActiveViewContext() const;
@@ -724,6 +728,7 @@ namespace Kite {
         struct GPUTimestampPassMeta {
             std::string Name;
             std::string Group;
+            std::string Queue = "Graphics";
             double CPUTimeMs = 0.0;
             uint32_t DrawCalls = 0;
             uint32_t IndirectDrawCalls = 0;
@@ -745,6 +750,10 @@ namespace Kite {
             uint64_t VRAMCommittedBytes = 0;
             uint64_t VRAMBudgetBytes = 0;
             float TransientAliasingRatio = 1.0f;
+            uint64_t TransientUnaliasedBytes = 0;
+            uint64_t TransientAliasedBytes = 0;
+            double AsyncQueueOverlapRatio = 0.0;
+            double CommandRecordMs = 0.0;
             uint32_t QueryCount = 0;
             bool Pending = false;
         };

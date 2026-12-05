@@ -59,6 +59,7 @@ namespace Kite {
         public:
             using BeginFn = void(*)(void*, std::string_view);
             using EndFn = void(*)(void*, double, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t);
+            using NonGfxFn = void(*)(void*, std::string_view, std::string_view, double, uint32_t);
 
             RendererGraphPassObserver(void* ctx,
                                       RHI::RHIDevice* device,
@@ -66,14 +67,16 @@ namespace Kite {
                                       uint64_t frameIndex,
                                       bool recordTimestamps,
                                       BeginFn beginFn,
-                                      EndFn endFn)
+                                      EndFn endFn,
+                                      NonGfxFn nonGfxFn)
                 : m_Ctx(ctx),
                   m_Device(device),
                   m_ViewCtx(viewCtx),
                   m_FrameIndex(frameIndex),
                   m_RecordTimestamps(recordTimestamps),
                   m_BeginFn(beginFn),
-                  m_EndFn(endFn) {}
+                  m_EndFn(endFn),
+                  m_NonGfxFn(nonGfxFn) {}
 
             void OnPassBegin(std::string_view passName, const RHI::RHICommandBuffer& commands) override {
                 m_PassStartTime = std::chrono::steady_clock::now();
@@ -107,6 +110,11 @@ namespace Kite {
 
                 if (m_RecordTimestamps && m_EndFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
                     m_EndFn(m_Ctx, cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
+                } else if (m_RecordTimestamps && m_NonGfxFn && commands.GetQueueType() != RHI::RHIQueueType::Graphics) {
+                    const std::string_view queueName = (commands.GetQueueType() == RHI::RHIQueueType::AsyncCompute)
+                        ? std::string_view("AsyncCompute")
+                        : std::string_view("AsyncCopy");
+                    m_NonGfxFn(m_Ctx, passName, queueName, cpuMs, dispatches);
                 }
                 if (m_Device) {
                     m_Device->StampBreadcrumbEnd(commands, passName, m_FrameIndex);
@@ -135,6 +143,7 @@ namespace Kite {
             bool m_RecordTimestamps = false;
             BeginFn m_BeginFn = nullptr;
             EndFn m_EndFn = nullptr;
+            NonGfxFn m_NonGfxFn = nullptr;
             std::chrono::steady_clock::time_point m_PassStartTime{};
             RHI::RHICommandCounters m_StartCounters{};
         };
@@ -320,7 +329,11 @@ namespace Kite {
                uint32_t dispatches, uint64_t trianglesSub, uint64_t primitivesSub) {
                 static_cast<RHISceneRenderer*>(ctx)->EndGPUTimestampPass(
                     cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
+            },
+            [](void* ctx, std::string_view passName, std::string_view queueName, double cpuMs, uint32_t dispatches) {
+                static_cast<RHISceneRenderer*>(ctx)->RecordNonGraphicsPassTiming(passName, queueName, cpuMs, dispatches);
             });
+        const auto cmdRecStart = std::chrono::steady_clock::now();
         const auto frameResult = [&]() {
             graph.SetPassObserver(&graphObserver);
             struct ClearObserverGuard {
@@ -335,6 +348,8 @@ namespace Kite {
             graph.SetQueueCapabilitiesOverride(allowAsyncCompute, m_Device && m_Device->HasHardwareCopyQueue());
             return m_PassScheduler.Execute(passContext, true);
         }();
+        const double cmdRecMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - cmdRecStart).count();
         if (!frameResult) {
             m_ForwardOpaquePass->MarkFrameSubmitted({});
             if (viewCtx.Diagnostics().IsPassActive()) {
@@ -693,12 +708,20 @@ namespace Kite {
                 slot.VRAMCommittedBytes = vram.UsageBytes;
                 slot.VRAMBudgetBytes = vram.BudgetBytes;
                 slot.TransientAliasingRatio = viewCtx.Diagnostics().GetFrame().TransientAliasingRatio;
+                slot.TransientUnaliasedBytes = transientDiag.NativeRequestedBytes;
+                slot.TransientAliasedBytes = transientDiag.AllocatedBackingBytes;
+                slot.CommandRecordMs = cmdRecMs;
+                const uint32_t mqAsyncBatches = viewCtx.Frame().GetAsyncComputeBatchCount();
+                slot.AsyncQueueOverlapRatio = (mqAsyncBatches > 0u && !slot.Passes.empty())
+                    ? std::min(1.0, static_cast<double>(mqAsyncBatches) / static_cast<double>(slot.Passes.size()))
+                    : 0.0;
                 slot.Completion = m_LastCompletion;
                 slot.Context = &viewCtx;
                 slot.Pending = true;
             }
         } else if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
+            slot.CommandRecordMs = cmdRecMs;
             slot.Completion = m_LastCompletion;
             slot.Context = &viewCtx;
             slot.Pending = true;
