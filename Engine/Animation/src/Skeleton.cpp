@@ -39,6 +39,9 @@ namespace Kite {
         newBone.ID = index;
         m_BoneNameToIndex[newBone.Name] = index;
         m_Bones.push_back(newBone);
+        m_FlatParentIds.push_back(static_cast<int32_t>(newBone.ParentID));
+        m_FlatInverseBindMatrices.push_back(newBone.InverseBindMatrix);
+        m_FlatBindLocalMatrices.push_back(newBone.LocalTransform);
 
         if (newBone.ParentID >= 0 && newBone.ParentID < static_cast<int>(m_Bones.size()) - 1) {
             m_Bones[newBone.ParentID].Children.push_back(index);
@@ -213,6 +216,18 @@ namespace Kite {
         return true;
     }
 
+    void Skeleton::SyncFlatCache() {
+        const size_t n = m_Bones.size();
+        m_FlatParentIds.resize(n);
+        m_FlatInverseBindMatrices.resize(n);
+        m_FlatBindLocalMatrices.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            m_FlatParentIds[i] = static_cast<int32_t>(m_Bones[i].ParentID);
+            m_FlatInverseBindMatrices[i] = m_Bones[i].InverseBindMatrix;
+            m_FlatBindLocalMatrices[i] = m_Bones[i].LocalTransform;
+        }
+    }
+
     bool Skeleton::RebuildDerivedData(std::vector<std::string>* errors) {
         std::vector<size_t> order;
         if (!BuildEvaluationOrder(order, errors)) return false;
@@ -227,6 +242,7 @@ namespace Kite {
             if (parent >= 0) m_Bones[parent].Children.push_back(static_cast<int>(i));
             else if (m_RootBoneIndex < 0) m_RootBoneIndex = static_cast<int>(i);
         }
+        SyncFlatCache();
         m_StructureHash = ComputeSkeletonStructureHash(m_Bones);
         return true;
     }
@@ -246,6 +262,7 @@ namespace Kite {
         std::vector<glm::mat4> globals;
         if (!ComputeBindPoseGlobalTransforms(globals)) return false;
         for (size_t i = 0; i < m_Bones.size(); ++i) m_Bones[i].InverseBindMatrix = glm::affineInverse(globals[i]);
+        SyncFlatCache();
         return true;
     }
 

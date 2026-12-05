@@ -59,6 +59,9 @@ namespace Kite {
         uint64_t GetStructureHash() const { return m_StructureHash; }
         const std::vector<Bone>& GetBones() const { return m_Bones; }
         std::vector<Bone>& GetBones() { return m_Bones; }
+        const std::vector<int32_t>& GetFlatParentIndices() const { return m_FlatParentIds; }
+        const std::vector<glm::mat4>& GetFlatInverseBindMatrices() const { return m_FlatInverseBindMatrices; }
+        const std::vector<glm::mat4>& GetFlatBindLocalMatrices() const { return m_FlatBindLocalMatrices; }
 
         int GetRootBoneIndex() const { return m_RootBoneIndex; }
         void SetRootBoneIndex(int index) { m_RootBoneIndex = index; }
@@ -81,9 +84,14 @@ namespace Kite {
                                     BoneLODPlan& outPlan) const;
 
     private:
+        void SyncFlatCache();
+
         std::string m_Name;
         std::vector<Bone> m_Bones;
         std::unordered_map<std::string, int> m_BoneNameToIndex;
+        std::vector<int32_t> m_FlatParentIds;
+        std::vector<glm::mat4> m_FlatInverseBindMatrices;
+        std::vector<glm::mat4> m_FlatBindLocalMatrices;
         uint64_t m_StructureHash = 0;
         int m_RootBoneIndex = -1;
     };

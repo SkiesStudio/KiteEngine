@@ -2,6 +2,8 @@ add_library(KiteAnimation OBJECT
     src/Skeleton.cpp
     src/AnimationClip.cpp
     src/AnimationPose.cpp
+    src/AnimationPoseSIMD.cpp
+    src/AnimationPoseSIMD_AVX2.cpp
     src/QuantizedAnimationClip.cpp
     src/BlendSpace1D.cpp
     src/BlendSpace2D.cpp
@@ -50,6 +52,12 @@ target_link_libraries(KiteAnimation
 )
 
 kite_target_pch(KiteAnimation CORE)
+
+if(MSVC)
+    set_source_files_properties(src/AnimationPoseSIMD_AVX2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
+    set_source_files_properties(src/AnimationPoseSIMD_AVX2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+endif()
 
 if(KITE_BUILD_SHARED_ENGINE)
     target_compile_definitions(KiteAnimation PRIVATE KITE_BUILDING_ENGINE_DLL)

@@ -1,4 +1,5 @@
 #include <Kite/AnimationPose.hpp>
+#include <Kite/AnimationPoseSIMD.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -191,8 +192,8 @@ namespace Kite {
             outPose.Transforms.resize(count);
         }
         outPose.m_SkeletonBinding = a.m_SkeletonBinding;
+        BlendPosesAoS(a.Transforms.data(), b.Transforms.data(), count, weight, outPose.Transforms.data());
         for (size_t i = 0; i < count; ++i) {
-            outPose.Transforms[i] = BoneTransform::Blend(a.Transforms[i], b.Transforms[i], weight);
             if (!outPose.Transforms[i].IsValid()) {
                 return false;
             }
@@ -256,6 +257,21 @@ namespace Kite {
             outGlobalMatrices.resize(count);
         }
 
+        if (skeleton.GetFlatParentIndices().size() == count) {
+            for (size_t i : order) {
+                if (i >= count || !Transforms[i].IsValid()) {
+                    outGlobalMatrices.clear();
+                    return false;
+                }
+            }
+            ComputeGlobalMatricesWithOrderSIMD(Transforms.data(),
+                                               skeleton.GetFlatParentIndices().data(),
+                                               order.data(),
+                                               count,
+                                               outGlobalMatrices.data());
+            return true;
+        }
+
         for (size_t i : order) {
             const Bone& bone = skeleton.GetBones()[i];
             if (!Transforms[i].IsValid()) {
@@ -295,6 +311,22 @@ namespace Kite {
 
         if (outGlobalMatrices.size() != totalCount) {
             outGlobalMatrices.resize(totalCount);
+        }
+        if (skeleton.GetFlatParentIndices().size() == totalCount &&
+            skeleton.GetFlatBindLocalMatrices().size() == totalCount) {
+            for (size_t i = 0; i < evalCount; ++i) {
+                if (!Transforms[i].IsValid()) {
+                    outGlobalMatrices.clear();
+                    return false;
+                }
+            }
+            ComputeLinearGlobalMatricesSIMD(Transforms.data(),
+                                            skeleton.GetFlatParentIndices().data(),
+                                            totalCount,
+                                            evalCount,
+                                            skeleton.GetFlatBindLocalMatrices().data(),
+                                            outGlobalMatrices.data());
+            return true;
         }
         const auto& bones = skeleton.GetBones();
         for (size_t i = 0; i < evalCount; ++i) {
@@ -380,8 +412,15 @@ namespace Kite {
         if (outSkinningMatrices.size() != count) {
             outSkinningMatrices.resize(count);
         }
-        for (size_t i = 0; i < count; ++i) {
-            outSkinningMatrices[i] = scratchGlobals[i] * skeleton.GetBones()[i].InverseBindMatrix;
+        if (skeleton.GetFlatInverseBindMatrices().size() == count) {
+            ComputeSkinningMatricesSIMD(scratchGlobals.data(),
+                                        skeleton.GetFlatInverseBindMatrices().data(),
+                                        count,
+                                        outSkinningMatrices.data());
+        } else {
+            for (size_t i = 0; i < count; ++i) {
+                outSkinningMatrices[i] = scratchGlobals[i] * skeleton.GetBones()[i].InverseBindMatrix;
+            }
         }
         return true;
     }
@@ -389,23 +428,62 @@ namespace Kite {
     bool AnimationPose::ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
                                                       std::vector<glm::mat4>& scratchGlobals,
                                                       std::vector<PackedBoneMatrix3x4>& outPacked) const {
+        const size_t totalCount = skeleton.GetBoneCount();
+        if (Transforms.size() != totalCount || totalCount == 0 || (m_SkeletonBinding && m_SkeletonBinding != &skeleton)) {
+            outPacked.clear();
+            return false;
+        }
+        const size_t packCount = (activeBoneCount == 0 || activeBoneCount > totalCount)
+            ? totalCount
+            : static_cast<size_t>(activeBoneCount);
+
+        if (skeleton.IsTopologicallyOrdered() &&
+            skeleton.GetFlatParentIndices().size() == totalCount &&
+            skeleton.GetFlatInverseBindMatrices().size() == totalCount &&
+            skeleton.GetFlatBindLocalMatrices().size() == totalCount) {
+            for (size_t i = 0; i < packCount; ++i) {
+                if (!Transforms[i].IsValid()) {
+                    outPacked.clear();
+                    return false;
+                }
+            }
+            if (scratchGlobals.size() != totalCount) {
+                scratchGlobals.resize(totalCount);
+            }
+            if (outPacked.size() != packCount) {
+                outPacked.resize(packCount);
+            }
+            ComputeLinearFKAndSkinningPackedSIMD(Transforms.data(),
+                                                 skeleton.GetFlatParentIndices().data(),
+                                                 skeleton.GetFlatInverseBindMatrices().data(),
+                                                 totalCount,
+                                                 packCount,
+                                                 skeleton.GetFlatBindLocalMatrices().data(),
+                                                 scratchGlobals.data(),
+                                                 outPacked.data());
+            return true;
+        }
+
         if (!ComputeLinearGlobalMatrices(skeleton, activeBoneCount, scratchGlobals)) {
             outPacked.clear();
             return false;
         }
-        const size_t totalCount = skeleton.GetBoneCount();
-        const size_t packCount = (activeBoneCount == 0 || activeBoneCount > totalCount)
-            ? totalCount
-            : static_cast<size_t>(activeBoneCount);
         if (outPacked.size() != packCount) {
             outPacked.resize(packCount);
         }
-        const auto& bones = skeleton.GetBones();
-        for (size_t i = 0; i < packCount; ++i) {
-            const glm::mat4 m = scratchGlobals[i] * bones[i].InverseBindMatrix;
-            outPacked[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
-            outPacked[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
-            outPacked[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+        if (skeleton.GetFlatInverseBindMatrices().size() == totalCount) {
+            ComputePackedSkinningMatricesSIMD(scratchGlobals.data(),
+                                              skeleton.GetFlatInverseBindMatrices().data(),
+                                              packCount,
+                                              outPacked.data());
+        } else {
+            const auto& bones = skeleton.GetBones();
+            for (size_t i = 0; i < packCount; ++i) {
+                const glm::mat4 m = scratchGlobals[i] * bones[i].InverseBindMatrix;
+                outPacked[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+                outPacked[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+                outPacked[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+            }
         }
         return true;
     }
@@ -444,6 +522,9 @@ namespace Kite {
                                                              std::vector<glm::mat4>& scratchGlobals,
                                                              std::vector<PackedBoneMatrix3x4>& outPacked,
                                                              bool allowPrefixTruncation) const {
+        if (lodPlan.IsFullSkeleton()) {
+            return ComputePackedSkinningMatrices(skeleton, 0u, scratchGlobals, outPacked);
+        }
         if (!ComputeGlobalMatricesWithLOD(skeleton, lodPlan, scratchGlobals)) {
             outPacked.clear();
             return false;
