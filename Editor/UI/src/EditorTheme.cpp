@@ -53,7 +53,8 @@ namespace Kite::EditorTheme {
         colors[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.40f, 0.40f, 0.40f, 1.00f);
 
         // Accents & interactive states (Warm Amber)
-        colors[ImGuiCol_CheckMark]              = AccentPrimary;
+        colors[ImGuiCol_CheckMark]              = AccentPrimaryHover;
+        colors[ImGuiCol_CheckboxSelectedBg]     = AccentPrimarySoft;
         colors[ImGuiCol_SliderGrab]             = AccentPrimary;
         colors[ImGuiCol_SliderGrabActive]       = AccentPrimaryHover;
 
@@ -96,6 +97,8 @@ namespace Kite::EditorTheme {
         colors[ImGuiCol_TableBorderLight]       = BorderSubtle;
         colors[ImGuiCol_TableRowBg]             = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         colors[ImGuiCol_TableRowBgAlt]          = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
+        colors[ImGuiCol_TextLink]               = AccentPrimaryHover;
+        colors[ImGuiCol_TreeLines]              = BorderSubtle;
 
         // Plots, DragDrop & Keyboard Navigation
         colors[ImGuiCol_PlotLines]              = AccentPrimary;

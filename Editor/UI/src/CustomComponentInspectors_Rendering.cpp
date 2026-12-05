@@ -97,10 +97,13 @@ namespace Kite {
                     ? "[ Built-in Primitive (Drop .obj here) ]"
                     : std::filesystem::path(mc.AssetPath).filename().string();
 
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.24f, 0.32f, 0.85f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.35f, 0.48f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::BgElevated);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BgHover);
+                ImGui::PushStyleColor(ImGuiCol_Border, EditorTheme::BorderStrong);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                 ImGui::Button(assetDisplayName.c_str(), ImVec2(-1.0f, 26.0f));
-                ImGui::PopStyleColor(2);
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(3);
 
                 if (ImGui::BeginDragDropTarget()) {
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
@@ -217,14 +220,30 @@ namespace Kite {
                     else if (!mat.AssetPath.empty()) matName = PathToUtf8(PathFromUtf8(mat.AssetPath).stem());
                     if (matName.empty()) matName = mat.UseMaterialGraph ? "MaterialGraph" : "Material";
                     std::string label = (mat.UseMaterialGraph ? "[Graph] " : "") + matName;
-                    ImVec4 btnCol = mat.UseMaterialGraph ? ImVec4(0.14f, 0.52f, 0.45f, 0.90f) : ImVec4(0.20f, 0.40f, 0.65f, 0.85f);
+                    const ImVec4 btnCol = mat.UseMaterialGraph
+                        ? EditorTheme::WithAlpha(EditorTheme::CatMaterial, 0.24f)
+                        : EditorTheme::AccentPrimarySoft;
+                    const ImVec4 btnHover = mat.UseMaterialGraph
+                        ? EditorTheme::WithAlpha(EditorTheme::CatMaterial, 0.34f)
+                        : EditorTheme::WithAlpha(EditorTheme::AccentPrimary, 0.30f);
+                    const ImVec4 borderCol = mat.UseMaterialGraph
+                        ? EditorTheme::WithAlpha(EditorTheme::CatMaterial, 0.55f)
+                        : EditorTheme::WithAlpha(EditorTheme::AccentPrimary, 0.55f);
                     ImGui::PushStyleColor(ImGuiCol_Button, btnCol);
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, btnHover);
+                    ImGui::PushStyleColor(ImGuiCol_Border, borderCol);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                     ImGui::Button(label.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
-                    ImGui::PopStyleColor();
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(3);
                 } else {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.85f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::BgElevated);
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BgHover);
+                    ImGui::PushStyleColor(ImGuiCol_Border, EditorTheme::BorderStrong);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
                     ImGui::Button("None (Local Instance)", ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
-                    ImGui::PopStyleColor();
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(3);
                 }
 
                 if (ImGui::BeginDragDropTarget()) {
