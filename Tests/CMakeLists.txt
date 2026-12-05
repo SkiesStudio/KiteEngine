@@ -560,6 +560,28 @@ add_test(
 )
 set_tests_properties(KiteM29CSIMDPoseAndCrowdTests PROPERTIES LABELS "cpu;animation;m29c" TIMEOUT 120)
 
+add_executable(KiteM29BFeatureModularityTests
+    src/Test_M29BFeatureModularity.cpp
+)
+target_link_libraries(KiteM29BFeatureModularityTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29BFeatureModularityTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29BFeatureModularityTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29BFeatureModularityTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29BFeatureModularityTests
+    COMMAND KiteM29BFeatureModularityTests
+)
+set_tests_properties(KiteM29BFeatureModularityTests PROPERTIES LABELS "m29b;renderer;gpu;validation" TIMEOUT 240)
+
 add_executable(KiteM29ECpuVfxConcurrencyTests
     src/Test_M29ECpuVfxConcurrency.cpp
 )
