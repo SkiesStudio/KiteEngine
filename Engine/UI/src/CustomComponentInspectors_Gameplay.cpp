@@ -11,6 +11,7 @@
 #include <Kite/Log.hpp>
 #include <Kite/ParticleEmitter.hpp>
 #include <Kite/ParticleSystem.hpp>
+#include <Kite/RenderService.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/ScriptRegistry.hpp>
@@ -415,6 +416,19 @@ namespace Kite {
                 ImGui::Checkbox("Visible##Skm", &skm.Visible);
                 ImGui::SameLine();
                 ImGui::Checkbox("Cast Shadows##Skm", &skm.CastShadows);
+                ImGui::Checkbox("Enable Nanite Deformation (Compute Arena)##SkmNanite", &skm.EnableNaniteDeformation);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                    ImGui::SetTooltip("Opt this skeletal rig into M29 ComputeSkinningArena -> VisibilityBuffer & VSM (requires cooked SCLU clusters).");
+                }
+                if (skm.EnableNaniteDeformation) {
+                    const auto& st = RenderService::Get().GetLastFrameDiagnostics().SkeletalNaniteTelemetry;
+                    ImGui::TextDisabled("  Skeletal Nanite: %s | Skins=%u Clusters=%u Arena=%.2f/%.2f MB",
+                                        st.Active ? "Active" : "Standby / Fallback",
+                                        st.ActiveSkinCount,
+                                        st.DeformedClusterCount,
+                                        static_cast<double>(st.DeformedArenaUsedBytes) / (1024.0 * 1024.0),
+                                        static_cast<double>(st.DeformedArenaBudgetBytes) / (1024.0 * 1024.0));
+                }
                 ImGui::Checkbox("Receive Decals##Skm", &skm.ReceiveDecals);
                 if (skm.ReceiveDecals) {
                     ImGui::SameLine();

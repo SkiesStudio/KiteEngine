@@ -5,6 +5,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -12,6 +13,8 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHITexture.hpp>
+
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <string>
@@ -24,8 +27,10 @@ namespace Kite {
     inline constexpr uint32_t kNaniteVisFlagHasAtomicOverdraw = 1u << 0;
     inline constexpr uint32_t kNaniteVisFlagShowBorders       = 1u << 1;
     inline constexpr uint32_t kNaniteVisFlagLinearOutput      = 1u << 2;
+    inline constexpr uint32_t kNaniteVisFlagHasVSM            = 1u << 3;
+    inline constexpr uint32_t kNaniteVisFlagHasDeformedArena  = 1u << 4;
 
-    /// Byte-locked 48-byte constant buffer (`b0, space0` in `NaniteVisualize.hlsl`).
+    /// Byte-locked 128-byte constant buffer (`b0, space0` in `NaniteVisualize.hlsl`).
     struct alignas(16) NaniteVisualizeConstants {
         uint32_t Width = 0u;
         uint32_t Height = 0u;
@@ -41,8 +46,15 @@ namespace Kite {
         uint32_t ClustersPerPage = 16u;
         float    OverdrawScale = 12.0f;
         float    BackgroundDim = 0.72f;
+
+        glm::mat4 InvViewProjection{ 1.0f };
+
+        uint32_t DeformedArenaTotalBytes = 0u;
+        uint32_t VSMDirectionalViewCount = 0u;
+        uint32_t VSMTotalViewCount = 0u;
+        uint32_t VSMPageTableEntryCount = 0u;
     };
-    static_assert(sizeof(NaniteVisualizeConstants) == 48, "NaniteVisualizeConstants must be 48 bytes");
+    static_assert(sizeof(NaniteVisualizeConstants) == 128, "NaniteVisualizeConstants must be 128 bytes");
 
     struct NaniteVisualizePassDesc {
         uint32_t FrameSlotCount = 3u;
@@ -63,14 +75,23 @@ namespace Kite {
         float    BackgroundDim = 0.72f;
         bool     ShowBorders = true;
         bool     LinearOutput = false;
+        glm::mat4 InvViewProjection{ 1.0f };
+        uint32_t DeformedArenaTotalBytes = 0u;
+        uint32_t VSMDirectionalViewCount = 0u;
+        uint32_t VSMTotalViewCount = 0u;
+        uint32_t VSMPageTableEntryCount = 0u;
 
         const RHI::RHITexture* VisBuffer = nullptr;            // Required R32_UINT SRV
         const RHI::RHITexture* OverdrawTexture = nullptr;      // Optional R32_UINT atomic overdraw SRV
+        const RHI::RHITexture* SceneDepth = nullptr;           // Optional R32_FLOAT / D32_FLOAT SRV (t10, space8)
         const RHI::RHIBuffer*  VisDrawRecords = nullptr;       // Optional StructuredBuffer<VisDrawRecord>
         const RHI::RHIBuffer*  SelectedClusters = nullptr;     // Optional StructuredBuffer<GPUSelectedCluster>
         const RHI::RHIBuffer*  GeometryArena = nullptr;        // Optional ByteAddressBuffer
         const RHI::RHIBuffer*  Instances = nullptr;            // Optional StructuredBuffer<GPUInstanceData>
         const RHI::RHIBuffer*  PageStates = nullptr;           // Optional StructuredBuffer<uint>
+        const RHI::RHIBuffer*  DeformedArena = nullptr;        // Optional ByteAddressBuffer (t7, space8)
+        const RHI::RHIBuffer*  VSMPageTable = nullptr;         // Optional StructuredBuffer<uint> (t8, space8)
+        const RHI::RHIBuffer*  VSMViews = nullptr;             // Optional StructuredBuffer<VSMViewDesc> (t9, space8)
 
         const RHI::RHITexture* TargetColor = nullptr;          // Used when TargetColorRTVOverride is null
         nri::Descriptor*       TargetColorRTVOverride = nullptr;
@@ -147,19 +168,26 @@ namespace Kite {
         std::vector<SlotResources> m_Slots;
 
         RHI::RHITexture m_DummyOverdrawTex;
+        RHI::RHITexture m_DummySceneDepthTex;
         RHI::RHIBuffer  m_DummyVisDrawRecBuf;
         RHI::RHIBuffer  m_DummySelectedClusterBuf;
         RHI::RHIBuffer  m_DummyArenaBuf;
         RHI::RHIBuffer  m_DummyInstanceBuf;
         RHI::RHIBuffer  m_DummyPageStateBuf;
+        RHI::RHIBuffer  m_DummyVSMPageTableBuf;
+        RHI::RHIBuffer  m_DummyVSMViewsBuf;
 
         RHI::RHIResourceLease m_ActiveVisBufferLease;
         RHI::RHIResourceLease m_ActiveOverdrawLease;
+        RHI::RHIResourceLease m_ActiveSceneDepthLease;
         RHI::RHIResourceLease m_ActiveDrawRecLease;
         RHI::RHIResourceLease m_ActiveSelectedClusterLease;
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
         RHI::RHIResourceLease m_ActivePageStatesLease;
+        RHI::RHIResourceLease m_ActiveDeformedArenaLease;
+        RHI::RHIResourceLease m_ActiveVSMPageTableLease;
+        RHI::RHIResourceLease m_ActiveVSMViewsLease;
     };
 
 } // namespace Kite

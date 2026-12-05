@@ -189,6 +189,8 @@ private:
     float m_ViewportHudRightWidth = 270.0f;
     // Advanced Post-Processing & Lighting Features (Group 1)
     bool m_EnableShadows = true;
+    bool m_EnableVirtualShadowMaps = false;
+    int m_VSMFilterMode = static_cast<int>(Kite::VSMFilterMode::SoftPCF);
     bool m_EnableSkybox = true;
     bool m_EnableSSR = true;
     bool m_EnablePlanarReflections = true;

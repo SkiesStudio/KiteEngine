@@ -101,6 +101,8 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
         std::nullopt);
     renderSettings.HiZVisualizationLevel = m_HiZVisualizationLevel;
     renderSettings.NaniteVisualize = m_NaniteVisualizeMode;
+    renderSettings.EnableVirtualShadowMaps = m_EnableVirtualShadowMaps && renderSettings.EnableShadows;
+    renderSettings.VSMFilter = static_cast<Kite::VSMFilterMode>(std::clamp(m_VSMFilterMode, 0, 3));
     renderSettings.ShowPhysicsDebug = m_ShowPhysicsDebug;
     renderSettings.PhysicsDrawSettings = m_PhysicsDrawSettings;
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
@@ -567,6 +569,20 @@ void EditorLayer::RenderNaniteVisualizePopup() {
     ImGui::TextDisabled("PagePool: %.2f MB | VisBuffer: %.2f MB",
                         static_cast<double>(nt.PagePoolUsedBytes) / (1024.0 * 1024.0),
                         static_cast<double>(nt.VisBufferBytes) / (1024.0 * 1024.0));
+    const auto& vt = diag.VSMTelemetry;
+    const auto& st = diag.SkeletalNaniteTelemetry;
+    ImGui::TextDisabled("VSM: %s (%s) | Hit=%.1f%% | Pages=%u/%u | Pool=%.2f MB",
+                        vt.Active ? "Active" : "Off",
+                        vt.EffectiveShadowRoute.c_str(),
+                        vt.CacheHitRate * 100.0f,
+                        vt.PhysicalPagesAllocated,
+                        vt.PhysicalPoolCapacityPages,
+                        static_cast<double>(vt.PhysicalPoolBytes) / (1024.0 * 1024.0));
+    ImGui::TextDisabled("SkelNanite: Skins=%u | Clusters=%u | Verts=%u | Deformed=%.2f MB",
+                        st.ActiveSkinCount,
+                        st.DeformedClusterCount,
+                        st.DeformedVertexCount,
+                        static_cast<double>(st.DeformedArenaUsedBytes) / (1024.0 * 1024.0));
     ImGui::EndPopup();
 }
 
@@ -698,6 +714,19 @@ void EditorLayer::RenderFXPopup() {
     ImGui::Separator();
     fxChanged |= ImGui::Checkbox("Real-Time Shadows", &m_EnableShadows);
     fxTooltip("Enable directional cascaded and local light shadow map passes.");
+    if (m_EnableShadows) {
+        fxChanged |= ImGui::Checkbox("Virtual Shadow Maps (M29)", &m_EnableVirtualShadowMaps);
+        fxTooltip("Use 16K toroidal Cluster-DAG Virtual Shadow Maps with R32_UINT physical page caching.");
+        if (m_EnableVirtualShadowMaps) {
+            static constexpr const char* kVsmFilterLabels[] = { "Hard PCF", "Soft PCF", "PCSS", "SMRT" };
+            int filterIdx = std::clamp(m_VSMFilterMode, 0, 3);
+            if (ImGui::Combo("VSM Filter##FXVSMFilter", &filterIdx, kVsmFilterLabels, 4)) {
+                m_VSMFilterMode = filterIdx;
+                fxChanged = true;
+            }
+            fxTooltip("Shadow sampling filter applied over R32_UINT VSM physical pages.");
+        }
+    }
     fxChanged |= ImGui::Checkbox("Skybox & IBL Environment", &m_EnableSkybox);
     fxTooltip("Enable procedural/HDR skybox rendering and IBL skylight fallback.");
     fxChanged |= ImGui::Checkbox("Screen-Space Reflections (SSR)", &m_EnableSSR);
@@ -804,15 +833,18 @@ void EditorLayer::RenderFXPopup() {
     {
         static constexpr const char* kNaniteVisLabels[] = {
             "None", "Triangles", "Clusters", "DAG Levels",
-            "HW vs SW Raster", "Overdraw Heatmap", "Page Streaming"
+            "HW vs SW Raster", "Overdraw Heatmap", "Page Streaming",
+            "VSM Pages", "VSM Cache Hit", "Skeletal Nanite Clusters"
         };
+        static_assert(std::size(kNaniteVisLabels) == Kite::kNaniteVisualizeModeCount,
+                      "kNaniteVisLabels must stay synchronized with kNaniteVisualizeModeCount");
         int naniteIdx = static_cast<int>(m_NaniteVisualizeMode);
         if (ImGui::Combo("Nanite Debug View", &naniteIdx, kNaniteVisLabels,
                          static_cast<int>(Kite::kNaniteVisualizeModeCount))) {
             m_NaniteVisualizeMode = static_cast<Kite::NaniteVisualizeMode>(
                 std::clamp(naniteIdx, 0, static_cast<int>(Kite::kNaniteVisualizeModeCount) - 1));
         }
-        fxTooltip("Visualize Nanite triangles, clusters, DAG levels, SW vs HW rasterizers, overdraw, or page streaming.");
+        fxTooltip("Visualize Nanite triangles, clusters, DAG levels, SW vs HW rasterizers, overdraw, page streaming, VSM pages/cache, or skeletal clusters.");
     }
     if (ImGui::Button("Reset Render FX Defaults")) {
         ResetRenderFXDefaults();

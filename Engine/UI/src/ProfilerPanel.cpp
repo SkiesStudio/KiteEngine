@@ -534,6 +534,7 @@ namespace Kite {
                     ImGui::Text("Ray Tracing:      %s (%s)", er.EffectiveRayTracingMode.c_str(), er.RayTracingReason.c_str());
                     ImGui::Text("Probe Storage:    %s (%s)", er.EffectiveProbeStorageMode.c_str(), er.ProbeStorageReason.c_str());
                     ImGui::Text("Decal Route:      %s (%s)", er.EffectiveDecalRoute.c_str(), er.DecalRouteReason.c_str());
+                    ImGui::Text("Shadow Route:     %s (%s)", er.EffectiveShadowRoute.c_str(), er.ShadowRouteReason.c_str());
                 }
 
                 {
@@ -562,6 +563,47 @@ namespace Kite {
                                     nt.ResidentPages,
                                     nt.TotalPagesEvicted,
                                     nt.WaitingDependencyPages);
+                    }
+                }
+
+                {
+                    const auto& vt = renderDiag.VSMTelemetry;
+                    const ImGuiTreeNodeFlags vsmFlags = vt.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("Virtual Shadow Maps (M29)", vsmFlags)) {
+                        ImGui::Text("Route: %s | VSM: %s | DirClipmaps: %u | LocalViews: %u",
+                                    vt.EffectiveShadowRoute.c_str(),
+                                    vt.Active ? "Active" : "Off",
+                                    vt.ActiveDirectionalClipmaps,
+                                    vt.ActiveLocalVSMViews);
+                        ImGui::Text("Pages: Req=%u | Reused=%u | Dirty=%u | Alloc=%u/%u | Overflow=%u | HitRate=%.1f%%",
+                                    vt.RequestedPages,
+                                    vt.CachedPagesReused,
+                                    vt.DirtyPagesInvalidated,
+                                    vt.PhysicalPagesAllocated,
+                                    vt.PhysicalPoolCapacityPages,
+                                    vt.OverflowDowngradedPages,
+                                    vt.CacheHitRate * 100.0f);
+                        ImGui::Text("Physical Pool: %.2f / %.2f MB",
+                                    BytesToMB(vt.PhysicalPoolBytes),
+                                    BytesToMB(vt.PhysicalPoolBudgetBytes));
+                    }
+                }
+
+                {
+                    const auto& st = renderDiag.SkeletalNaniteTelemetry;
+                    const ImGuiTreeNodeFlags skelFlags = st.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("Compute Skeletal Nanite (M29)", skelFlags)) {
+                        ImGui::Text("Status: %s | ActiveSkins: %u | Space6 Fallback: %u",
+                                    st.Active ? "Active" : "Standby",
+                                    st.ActiveSkinCount,
+                                    st.FallbackToSpace6Count);
+                        ImGui::Text("Deformed Vertices: %u | Deformed Clusters: %u",
+                                    st.DeformedVertexCount,
+                                    st.DeformedClusterCount);
+                        ImGui::Text("TransientDeformedArena: Used %.2f MB / SlotCap %.2f MB (Budget %.2f MB)",
+                                    BytesToMB(st.DeformedArenaUsedBytes),
+                                    BytesToMB(st.DeformedArenaCapacityBytes),
+                                    BytesToMB(st.DeformedArenaBudgetBytes));
                     }
                 }
 
@@ -731,6 +773,17 @@ namespace Kite {
                                 nt.FallbackForwardDrawCount,
                                 nt.VisualizeMode.c_str(),
                                 BytesToMB(nt.PagePoolUsedBytes));
+                    const auto& vt = renderDiag.VSMTelemetry;
+                    const auto& st = renderDiag.SkeletalNaniteTelemetry;
+                    ImGui::Text("VSM: %s (%s) | Hit=%.1f%% | Pages=%u/%u | Pool=%.2f MB | SkelNanite: Skins=%u Clusters=%u",
+                                vt.Active ? "Active" : "Off",
+                                vt.EffectiveShadowRoute.c_str(),
+                                vt.CacheHitRate * 100.0f,
+                                vt.PhysicalPagesAllocated,
+                                vt.PhysicalPoolCapacityPages,
+                                BytesToMB(vt.PhysicalPoolBytes),
+                                st.ActiveSkinCount,
+                                st.DeformedClusterCount);
                     if (!renderDiag.Fallbacks.empty()) {
                         ImGui::TextColored(EditorTheme::PauseAmber, "Fallbacks (%zu):", renderDiag.Fallbacks.size());
                         for (const auto& fb : renderDiag.Fallbacks) {

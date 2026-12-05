@@ -26,6 +26,7 @@
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
+#include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/DecalData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/Log.hpp>
@@ -3059,6 +3060,43 @@ namespace Kite {
             naniteDiag.PagePoolUsedBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes;
             naniteDiag.StreamingActive = (naniteDiag.PagePoolUsedBytes > 0ull);
             viewCtx.Diagnostics().SetNaniteDiagnostic(std::move(naniteDiag));
+
+            RenderVSMDiagnostic vsmDiag{};
+            vsmDiag.EffectiveShadowRoute = ShadowRouteName(m_LastEffectiveViewRoute.ShadowRoute);
+            vsmDiag.PhysicalPoolBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes;
+            vsmDiag.PhysicalPoolBudgetBytes = static_cast<uint64_t>(settings.VSMPhysicalPoolBudgetMB) * 1024ull * 1024ull;
+            if (useVSM && activeVSMManager && activeVSMManager->IsInitialized()) {
+                const auto& t = activeVSMManager->GetTelemetry();
+                vsmDiag.Active = t.Active;
+                vsmDiag.ActiveDirectionalClipmaps = t.ActiveDirectionalClipmaps;
+                vsmDiag.ActiveLocalVSMViews = t.ActiveLocalVSMViews;
+                vsmDiag.RequestedPages = t.RequestedPagesThisFrame;
+                vsmDiag.CachedPagesReused = t.CachedPagesReused;
+                vsmDiag.DirtyPagesInvalidated = t.DirtyPagesInvalidated;
+                vsmDiag.PhysicalPagesAllocated = t.PhysicalPagesAllocated;
+                vsmDiag.PhysicalPoolCapacityPages = t.PhysicalPagesCapacity;
+                vsmDiag.OverflowDowngradedPages = t.OverflowDowngradedPages;
+                vsmDiag.CacheHitRate = t.CacheHitRate;
+                vsmDiag.PhysicalPoolBudgetBytes = static_cast<uint64_t>(t.PhysicalPoolBudgetMB) * 1024ull * 1024ull;
+            }
+            viewCtx.Diagnostics().SetVSMDiagnostic(std::move(vsmDiag));
+
+            RenderSkeletalNaniteDiagnostic skelDiag{};
+            skelDiag.DeformedArenaBudgetBytes = static_cast<uint64_t>(settings.SkeletalDeformedArenaBudgetMB) * 1024ull * 1024ull;
+            if (m_ComputeSkinningArena && m_ComputeSkinningArena->IsInitialized()) {
+                const auto st = m_ComputeSkinningArena->GetTelemetry();
+                skelDiag.ActiveSkinCount = st.ActiveSkinCount;
+                skelDiag.DeformedVertexCount = st.DeformedVertexCount;
+                skelDiag.DeformedClusterCount = st.DeformedClusterCount;
+                skelDiag.FallbackToSpace6Count = st.FallbackToSpace6Count;
+                skelDiag.DeformedArenaUsedBytes = st.UsedBytes;
+                skelDiag.DeformedArenaCapacityBytes = st.CapacityBytes;
+                if (st.BudgetBytes > 0ull) {
+                    skelDiag.DeformedArenaBudgetBytes = st.BudgetBytes;
+                }
+                skelDiag.Active = (st.ActiveSkinCount > 0u);
+            }
+            viewCtx.Diagnostics().SetSkeletalNaniteDiagnostic(std::move(skelDiag));
         }
         if (clusterCullGuard.Prepared && m_ClusterLightCuller) {
             m_ClusterLightCuller->StampCompletion(frameCompletion);

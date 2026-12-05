@@ -20,11 +20,14 @@ namespace Kite {
                m_DescriptorRing.IsValid() &&
                !m_Slots.empty() &&
                m_DummyOverdrawTex.IsValid() &&
+               m_DummySceneDepthTex.IsValid() &&
                m_DummyVisDrawRecBuf.IsValid() &&
                m_DummySelectedClusterBuf.IsValid() &&
                m_DummyArenaBuf.IsValid() &&
                m_DummyInstanceBuf.IsValid() &&
-               m_DummyPageStateBuf.IsValid();
+               m_DummyPageStateBuf.IsValid() &&
+               m_DummyVSMPageTableBuf.IsValid() &&
+               m_DummyVSMViewsBuf.IsValid();
     }
 
     bool NaniteVisualizePass::Init(const NaniteVisualizePassDesc& desc) {
@@ -58,11 +61,15 @@ namespace Kite {
 
         m_ActiveVisBufferLease.Reset();
         m_ActiveOverdrawLease.Reset();
+        m_ActiveSceneDepthLease.Reset();
         m_ActiveDrawRecLease.Reset();
         m_ActiveSelectedClusterLease.Reset();
         m_ActiveArenaLease.Reset();
         m_ActiveInstancesLease.Reset();
         m_ActivePageStatesLease.Reset();
+        m_ActiveDeformedArenaLease.Reset();
+        m_ActiveVSMPageTableLease.Reset();
+        m_ActiveVSMViewsLease.Reset();
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
@@ -73,11 +80,14 @@ namespace Kite {
         m_LayoutValidation = {};
 
         m_DummyOverdrawTex.Shutdown();
+        m_DummySceneDepthTex.Shutdown();
         m_DummyVisDrawRecBuf.Shutdown();
         m_DummySelectedClusterBuf.Shutdown();
         m_DummyArenaBuf.Shutdown();
         m_DummyInstanceBuf.Shutdown();
         m_DummyPageStateBuf.Shutdown();
+        m_DummyVSMPageTableBuf.Shutdown();
+        m_DummyVSMViewsBuf.Shutdown();
     }
 
     bool NaniteVisualizePass::CreatePipeline() {
@@ -85,9 +95,10 @@ namespace Kite {
         const nri::StageBits gfxStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
 
         nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, ps }; // b0, space0 (2 DWORDs)
-        std::array<nri::DescriptorRangeDesc, 2> s8Ranges{};
+        std::array<nri::DescriptorRangeDesc, 3> s8Ranges{};
         s8Ranges[0] = { 0u, 2u, nri::DescriptorType::TEXTURE, ps, nri::DescriptorRangeBits::NONE };
-        s8Ranges[1] = { 2u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, ps, nri::DescriptorRangeBits::NONE };
+        s8Ranges[1] = { 2u, 8u, nri::DescriptorType::STRUCTURED_BUFFER, ps, nri::DescriptorRangeBits::NONE };
+        s8Ranges[2] = { 10u, 1u, nri::DescriptorType::TEXTURE, ps, nri::DescriptorRangeBits::NONE };
         nri::DescriptorSetDesc s8Set{ 8u, s8Ranges.data(), static_cast<uint32_t>(s8Ranges.size()), nri::DescriptorSetBits::NONE };
 
         nri::PipelineLayoutDesc pl{};
@@ -101,7 +112,7 @@ namespace Kite {
         RHI::RHIAutoPipelineLayout autoCheck;
         autoCheck.ShaderStages = gfxStages;
         autoCheck.RootDescriptors.push_back(rootCB);
-        autoCheck.DescriptorSets.push_back({ 8u, { s8Ranges[0], s8Ranges[1] } });
+        autoCheck.DescriptorSets.push_back({ 8u, { s8Ranges[0], s8Ranges[1], s8Ranges[2] } });
         m_LayoutValidation = ValidateM23PipelineRootSignature(
             autoCheck, M23PipelineFamily::VisibilityRasterIndexed);
         if (!m_LayoutValidation.Valid) {
@@ -186,7 +197,32 @@ namespace Kite {
             return false;
         }
 
-        const std::vector<uint8_t> zeros(std::max<size_t>(sizeof(GPUInstanceData), 256u), 0u);
+        RHI::RHITextureDesc depthDummyDesc = texDesc;
+        depthDummyDesc.Format = RHI::RHITextureFormat::R32_FLOAT;
+        depthDummyDesc.DebugName = m_Desc.DebugName + "_DummySceneDepthTex";
+        if (!m_DummySceneDepthTex.Init(depthDummyDesc)) {
+            m_Diagnostic = "NANITE_VISUALIZE_INIT: failed creating dummy scene depth texture.";
+            return false;
+        }
+        float oneDepth = 1.0f;
+        nri::TextureSubresourceUploadDesc depthSub{};
+        depthSub.slices = &oneDepth;
+        depthSub.sliceNum = 1u;
+        depthSub.rowPitch = sizeof(float);
+        depthSub.slicePitch = sizeof(float);
+        nri::TextureUploadDesc depthUpload{};
+        depthUpload.subresources = &depthSub;
+        depthUpload.texture = m_DummySceneDepthTex.GetNative();
+        depthUpload.planes = nri::PlaneBits::COLOR;
+        depthUpload.after.access = nri::AccessBits::SHADER_RESOURCE;
+        depthUpload.after.layout = nri::Layout::SHADER_RESOURCE;
+        depthUpload.after.stages = nri::StageBits::FRAGMENT_SHADER;
+        if (RHI::RHIDevice::Get().UploadData(&depthUpload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+            m_Diagnostic = "NANITE_VISUALIZE_INIT: failed uploading dummy scene depth texture.";
+            return false;
+        }
+
+        const std::vector<uint8_t> zeros(std::max<size_t>({ sizeof(GPUInstanceData), sizeof(VSMViewDesc), 256u }), 0u);
         RHI::RHIBufferDesc dummyArenaDesc{};
         dummyArenaDesc.Size = 64u;
         dummyArenaDesc.Usage = RHI::RHIBufferUsage::ShaderResource;
@@ -205,7 +241,13 @@ namespace Kite {
                 m_Desc.DebugName + "_DummyInstances"), zeros.data()) ||
             !m_DummyPageStateBuf.Init(RHI::RHIBufferDesc::Structured(
                 1u, sizeof(uint32_t), false, RHI::RHIMemoryLocation::HostUpload,
-                m_Desc.DebugName + "_DummyPageStates"), zeros.data())) {
+                m_Desc.DebugName + "_DummyPageStates"), zeros.data()) ||
+            !m_DummyVSMPageTableBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(uint32_t), false, RHI::RHIMemoryLocation::HostUpload,
+                m_Desc.DebugName + "_DummyVSMPageTable"), zeros.data()) ||
+            !m_DummyVSMViewsBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(VSMViewDesc), false, RHI::RHIMemoryLocation::HostUpload,
+                m_Desc.DebugName + "_DummyVSMViews"), zeros.data())) {
             m_Diagnostic = "NANITE_VISUALIZE_INIT: failed creating dummy fallback buffers.";
             return false;
         }
@@ -218,8 +260,8 @@ namespace Kite {
         ringDesc.MinSlots = slotCount;
         ringDesc.MaxSlots = std::max(slotCount, 6u);
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxTextures = 16u;
-        ringDesc.PoolDesc.MaxBuffers = 16u;
+        ringDesc.PoolDesc.MaxTextures = 24u;
+        ringDesc.PoolDesc.MaxBuffers = 32u;
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "NANITE_VISUALIZE_INIT: failed initializing descriptor ring.";
@@ -313,7 +355,14 @@ namespace Kite {
         }
 
         const bool hasAtomicOverdraw = inputs.OverdrawTexture && inputs.OverdrawTexture->IsValid() && inputs.OverdrawTexture->GetSRV();
+        const bool hasSceneDepth = inputs.SceneDepth && inputs.SceneDepth->IsValid() && inputs.SceneDepth->GetSRV();
+        const bool hasDeformedArena = inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena->GetSRV();
+        const bool hasVSM = hasSceneDepth &&
+                            inputs.VSMPageTable && inputs.VSMPageTable->IsValid() && inputs.VSMPageTable->GetSRV() &&
+                            inputs.VSMViews && inputs.VSMViews->IsValid() && inputs.VSMViews->GetSRV() &&
+                            inputs.VSMTotalViewCount > 0u && inputs.VSMPageTableEntryCount > 0u;
         const RHI::RHITexture* overdrawTex = hasAtomicOverdraw ? inputs.OverdrawTexture : &m_DummyOverdrawTex;
+        const RHI::RHITexture* sceneDepthTex = hasSceneDepth ? inputs.SceneDepth : &m_DummySceneDepthTex;
         const RHI::RHIBuffer* drawRecBuf = (inputs.VisDrawRecords && inputs.VisDrawRecords->IsValid() && inputs.VisDrawRecords->GetSRV())
             ? inputs.VisDrawRecords : &m_DummyVisDrawRecBuf;
         const RHI::RHIBuffer* selClusterBuf = (inputs.SelectedClusters && inputs.SelectedClusters->IsValid() && inputs.SelectedClusters->GetSRV())
@@ -324,6 +373,9 @@ namespace Kite {
             ? inputs.Instances : &m_DummyInstanceBuf;
         const RHI::RHIBuffer* pageStateBuf = (inputs.PageStates && inputs.PageStates->IsValid() && inputs.PageStates->GetSRV())
             ? inputs.PageStates : &m_DummyPageStateBuf;
+        const RHI::RHIBuffer* deformedArenaBuf = hasDeformedArena ? inputs.DeformedArena : &m_DummyArenaBuf;
+        const RHI::RHIBuffer* vsmPageTableBuf = hasVSM ? inputs.VSMPageTable : &m_DummyVSMPageTableBuf;
+        const RHI::RHIBuffer* vsmViewsBuf = hasVSM ? inputs.VSMViews : &m_DummyVSMViewsBuf;
 
         NaniteVisualizeConstants cb{};
         cb.Width = inputs.Width;
@@ -331,7 +383,9 @@ namespace Kite {
         cb.Mode = static_cast<uint32_t>(inputs.Mode);
         cb.Flags = (hasAtomicOverdraw ? kNaniteVisFlagHasAtomicOverdraw : 0u) |
                    (inputs.ShowBorders ? kNaniteVisFlagShowBorders : 0u) |
-                   (inputs.LinearOutput ? kNaniteVisFlagLinearOutput : 0u);
+                   (inputs.LinearOutput ? kNaniteVisFlagLinearOutput : 0u) |
+                   (hasVSM ? kNaniteVisFlagHasVSM : 0u) |
+                   (hasDeformedArena ? kNaniteVisFlagHasDeformedArena : 0u);
         cb.DrawRecordCount = (inputs.VisDrawRecords && inputs.VisDrawRecords->IsValid()) ? inputs.DrawRecordCount : 0u;
         cb.SelectedClusterCount = (inputs.SelectedClusters && inputs.SelectedClusters->IsValid()) ? inputs.SelectedClusterCount : 0u;
         cb.InstanceCount = (inputs.Instances && inputs.Instances->IsValid()) ? inputs.InstanceCount : 0u;
@@ -342,6 +396,13 @@ namespace Kite {
         cb.ClustersPerPage = std::max(inputs.ClustersPerPage, 1u);
         cb.OverdrawScale = std::max(inputs.OverdrawScale, 1.0f);
         cb.BackgroundDim = std::clamp(inputs.BackgroundDim, 0.0f, 1.0f);
+        cb.InvViewProjection = inputs.InvViewProjection;
+        cb.DeformedArenaTotalBytes = hasDeformedArena
+            ? ((inputs.DeformedArenaTotalBytes > 0u) ? inputs.DeformedArenaTotalBytes : static_cast<uint32_t>(inputs.DeformedArena->GetSize()))
+            : 0u;
+        cb.VSMDirectionalViewCount = hasVSM ? inputs.VSMDirectionalViewCount : 0u;
+        cb.VSMTotalViewCount = hasVSM ? inputs.VSMTotalViewCount : 0u;
+        cb.VSMPageTableEntryCount = hasVSM ? inputs.VSMPageTableEntryCount : 0u;
 
         if (!slot.ConstantsBuffer.UpdateData(&cb, sizeof(cb))) {
             m_Diagnostic = "NANITE_VISUALIZE_PREPARE: failed updating NaniteVisualizeConstants.";
@@ -357,21 +418,32 @@ namespace Kite {
             selClusterBuf->GetSRV(),
             arenaBuf->GetSRV(),
             instBuf->GetSRV(),
-            pageStateBuf->GetSRV()
+            pageStateBuf->GetSRV(),
+            deformedArenaBuf->GetSRV(),
+            vsmPageTableBuf->GetSRV(),
+            vsmViewsBuf->GetSRV()
+        };
+        const std::vector<nri::Descriptor*> sceneDepthSRV = {
+            sceneDepthTex->GetSRV()
         };
         if (!pool->UpdateTextureRange(slot.Space8Set, 0u, 0u, texSRVs) ||
-            !pool->UpdateBufferRange(slot.Space8Set, 1u, 0u, bufSRVs)) {
+            !pool->UpdateBufferRange(slot.Space8Set, 1u, 0u, bufSRVs) ||
+            !pool->UpdateTextureRange(slot.Space8Set, 2u, 0u, sceneDepthSRV)) {
             m_Diagnostic = "NANITE_VISUALIZE_PREPARE: failed updating space8 descriptors.";
             return false;
         }
 
         m_ActiveVisBufferLease = inputs.VisBuffer->AcquireLease();
         m_ActiveOverdrawLease = overdrawTex->AcquireLease();
+        m_ActiveSceneDepthLease = sceneDepthTex->AcquireLease();
         m_ActiveDrawRecLease = drawRecBuf->AcquireLease();
         m_ActiveSelectedClusterLease = selClusterBuf->AcquireLease();
         m_ActiveArenaLease = arenaBuf->AcquireLease();
         m_ActiveInstancesLease = instBuf->AcquireLease();
         m_ActivePageStatesLease = pageStateBuf->AcquireLease();
+        m_ActiveDeformedArenaLease = deformedArenaBuf->AcquireLease();
+        m_ActiveVSMPageTableLease = vsmPageTableBuf->AcquireLease();
+        m_ActiveVSMViewsLease = vsmViewsBuf->AcquireLease();
         m_Prepared = true;
         return true;
     }
@@ -391,6 +463,12 @@ namespace Kite {
             ? inputs.Instances : &m_DummyInstanceBuf;
         const RHI::RHIBuffer* pageStateBuf = (inputs.PageStates && inputs.PageStates->IsValid())
             ? inputs.PageStates : &m_DummyPageStateBuf;
+        const RHI::RHIBuffer* deformedArenaBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid())
+            ? inputs.DeformedArena : &m_DummyArenaBuf;
+        const RHI::RHIBuffer* vsmPageTableBuf = (inputs.VSMPageTable && inputs.VSMPageTable->IsValid() && inputs.VSMTotalViewCount > 0u)
+            ? inputs.VSMPageTable : &m_DummyVSMPageTableBuf;
+        const RHI::RHIBuffer* vsmViewsBuf = (inputs.VSMViews && inputs.VSMViews->IsValid() && inputs.VSMTotalViewCount > 0u)
+            ? inputs.VSMViews : &m_DummyVSMViewsBuf;
 
         return graph.DeclareBuffer(passName, slot.ConstantsBuffer.AcquireLease(),
                                    RHI::RHIAccess::ConstantBuffer, RenderGraph::Access::Read, true) &&
@@ -403,6 +481,12 @@ namespace Kite {
                graph.DeclareBuffer(passName, instBuf->AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
                graph.DeclareBuffer(passName, pageStateBuf->AcquireLease(),
+                                   RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+               graph.DeclareBuffer(passName, deformedArenaBuf->AcquireLease(),
+                                   RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+               graph.DeclareBuffer(passName, vsmPageTableBuf->AcquireLease(),
+                                   RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+               graph.DeclareBuffer(passName, vsmViewsBuf->AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
                graph.DeclareRead(passName, slot.Space8Set);
     }
@@ -458,11 +542,15 @@ namespace Kite {
         commands.KeepAlive(slot.ConstantsBuffer.AcquireLease());
         commands.KeepAlive(m_ActiveVisBufferLease);
         commands.KeepAlive(m_ActiveOverdrawLease);
+        commands.KeepAlive(m_ActiveSceneDepthLease);
         commands.KeepAlive(m_ActiveDrawRecLease);
         commands.KeepAlive(m_ActiveSelectedClusterLease);
         commands.KeepAlive(m_ActiveArenaLease);
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActivePageStatesLease);
+        commands.KeepAlive(m_ActiveDeformedArenaLease);
+        commands.KeepAlive(m_ActiveVSMPageTableLease);
+        commands.KeepAlive(m_ActiveVSMViewsLease);
         if (inputs.TargetColor && inputs.TargetColor->IsValid()) {
             commands.KeepAlive(inputs.TargetColor->AcquireLease());
         }

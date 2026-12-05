@@ -3344,6 +3344,7 @@ namespace Kite::Passes {
         const auto& b = *m_Owner->m_Binding;
         graph.AddPass(GetName(), {
             { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.SceneDepth, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { b.VisualizeTargetRes, RHIResourceLayout::ColorAttachment, RenderGraph::Access::ReadWrite, RenderGraph::Load::Load }
         });
     }
@@ -3370,11 +3371,23 @@ namespace Kite::Passes {
         in.ShowBorders = true;
         in.LinearOutput = (b.VisualizeTargetFormat == nri::Format::RGBA16_SFLOAT ||
                            b.VisualizeTargetFormat == nri::Format::RGBA32_SFLOAT);
+        in.InvViewProjection = glm::inverse(b.ViewProjectionZO);
         in.VisBuffer = &viewRes.VisBuffer;
+        in.SceneDepth = b.DepthTextureWrapper;
         in.VisDrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.SelectedClusters = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetSelectedClustersBuffer() : nullptr;
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
+        in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        in.DeformedArenaTotalBytes = (in.DeformedArena && in.DeformedArena->IsValid())
+            ? static_cast<uint32_t>(in.DeformedArena->GetSize()) : 0u;
+        if (fs.UseVSM && fs.ActiveVSMManager && fs.ActiveVSMManager->IsInitialized()) {
+            in.VSMPageTable = &fs.ActiveVSMManager->GetVirtualPageTableBuffer();
+            in.VSMViews = &fs.ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer;
+            in.VSMDirectionalViewCount = fs.ActiveVSMManager->GetTelemetry().ActiveDirectionalClipmaps;
+            in.VSMTotalViewCount = static_cast<uint32_t>(fs.ActiveVSMManager->GetViews().size());
+            in.VSMPageTableEntryCount = static_cast<uint32_t>(fs.ActiveVSMManager->GetCPUPageTable().size());
+        }
         in.TargetColorRTVOverride = b.VisualizeTargetRTV;
         in.TargetColorFormat = b.VisualizeTargetFormat;
         m_PreparedInputs = in;

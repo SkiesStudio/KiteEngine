@@ -116,6 +116,33 @@ namespace Kite {
         uint32_t WaitingDependencyPages = 0;
     };
 
+    struct RenderVSMDiagnostic {
+        bool Active = false;
+        uint32_t ActiveDirectionalClipmaps = 0;
+        uint32_t ActiveLocalVSMViews = 0;
+        uint32_t RequestedPages = 0;
+        uint32_t CachedPagesReused = 0;
+        uint32_t DirtyPagesInvalidated = 0;
+        uint32_t PhysicalPagesAllocated = 0;
+        uint32_t PhysicalPoolCapacityPages = 0;
+        uint32_t OverflowDowngradedPages = 0;
+        float CacheHitRate = 0.0f;
+        uint64_t PhysicalPoolBytes = 0;
+        uint64_t PhysicalPoolBudgetBytes = 0;
+        std::string EffectiveShadowRoute = "M23CascadedAndLocal";
+    };
+
+    struct RenderSkeletalNaniteDiagnostic {
+        bool Active = false;
+        uint32_t ActiveSkinCount = 0;
+        uint32_t DeformedVertexCount = 0;
+        uint32_t DeformedClusterCount = 0;
+        uint32_t FallbackToSpace6Count = 0;
+        uint64_t DeformedArenaUsedBytes = 0;
+        uint64_t DeformedArenaCapacityBytes = 0;
+        uint64_t DeformedArenaBudgetBytes = 0;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -146,6 +173,8 @@ namespace Kite {
         EffectiveRouteReport EffectiveRoute{};
         RenderDecalDiagnostic DecalTelemetry{};
         RenderNaniteDiagnostic NaniteTelemetry{};
+        RenderVSMDiagnostic VSMTelemetry{};
+        RenderSkeletalNaniteDiagnostic SkeletalNaniteTelemetry{};
     };
 
     class RenderDiagnostics {
@@ -190,6 +219,8 @@ namespace Kite {
         void SetEffectiveRoute(EffectiveRouteReport route) { m_Frame.EffectiveRoute = std::move(route); }
         void SetDecalDiagnostic(RenderDecalDiagnostic diag) { m_Frame.DecalTelemetry = std::move(diag); }
         void SetNaniteDiagnostic(RenderNaniteDiagnostic diag) { m_Frame.NaniteTelemetry = std::move(diag); }
+        void SetVSMDiagnostic(RenderVSMDiagnostic diag) { m_Frame.VSMTelemetry = std::move(diag); }
+        void SetSkeletalNaniteDiagnostic(RenderSkeletalNaniteDiagnostic diag) { m_Frame.SkeletalNaniteTelemetry = std::move(diag); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }
