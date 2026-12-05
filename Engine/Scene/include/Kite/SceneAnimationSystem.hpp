@@ -74,6 +74,10 @@ namespace Kite {
                                                        entt::entity socketEntity,
                                                        float alpha,
                                                        glm::mat4& outWorldTransform);
+
+        // Deterministic test hook to compare serial vs enkiTS-parallel Foot IK execution.
+        KITE_API static void SetForceSerialFootIKForTests(bool forceSerial);
+        KITE_API static bool IsForceSerialFootIKForTests();
     };
 
 }

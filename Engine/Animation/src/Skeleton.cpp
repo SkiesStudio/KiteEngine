@@ -8,6 +8,31 @@
 
 namespace Kite {
 
+    namespace {
+        uint64_t ComputeSkeletonStructureHash(const std::vector<Bone>& bones) {
+            uint64_t h = 14695981039346656037ull;
+            auto mixBytes = [&](const void* data, size_t size) {
+                const auto* p = static_cast<const uint8_t*>(data);
+                for (size_t i = 0; i < size; ++i) {
+                    h ^= p[i];
+                    h *= 1099511628211ull;
+                }
+            };
+            const uint64_t count = bones.size();
+            mixBytes(&count, sizeof(count));
+            for (const auto& b : bones) {
+                const uint64_t nameLen = b.Name.size();
+                mixBytes(&nameLen, sizeof(nameLen));
+                if (!b.Name.empty()) {
+                    mixBytes(b.Name.data(), b.Name.size());
+                }
+                mixBytes(&b.ParentID, sizeof(b.ParentID));
+                mixBytes(&b.LocalTransform[0][0], sizeof(b.LocalTransform));
+            }
+            return h != 0ull ? h : 1ull;
+        }
+    }
+
     int Skeleton::AddBone(const Bone& bone) {
         int index = static_cast<int>(m_Bones.size());
         Bone newBone = bone;
@@ -21,6 +46,7 @@ namespace Kite {
             m_RootBoneIndex = index;
         }
 
+        m_StructureHash = ComputeSkeletonStructureHash(m_Bones);
         return index;
     }
 
@@ -201,6 +227,7 @@ namespace Kite {
             if (parent >= 0) m_Bones[parent].Children.push_back(static_cast<int>(i));
             else if (m_RootBoneIndex < 0) m_RootBoneIndex = static_cast<int>(i);
         }
+        m_StructureHash = ComputeSkeletonStructureHash(m_Bones);
         return true;
     }
 

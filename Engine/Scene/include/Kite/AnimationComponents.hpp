@@ -428,6 +428,25 @@ namespace Kite {
         bool HasValidWorldTransform = false;
         std::string BindingDiagnostic;
 
+        // Transient runtime lookup cache (never serialized or reflected).
+        int CachedBoneIndex = -1;
+        uint64_t CachedRigStructureHash = 0;
+        std::uintptr_t CachedSkeletonPtr = 0;
+        uint64_t CachedTargetEntityKey = 0;
+        std::string CachedBoneName;
+        bool HasCachedBindPose = false;
+        glm::mat4 CachedBindPoseObjectFromJoint{ 1.0f };
+
+        void InvalidateBoneCache() noexcept {
+            CachedBoneIndex = -1;
+            CachedRigStructureHash = 0;
+            CachedSkeletonPtr = 0;
+            CachedTargetEntityKey = 0;
+            CachedBoneName.clear();
+            HasCachedBindPose = false;
+            CachedBindPoseObjectFromJoint = glm::mat4(1.0f);
+        }
+
         glm::mat4 GetJointFromSocket() const {
             const float rotLenSq = glm::dot(LocalRotation, LocalRotation);
             const glm::quat q = rotLenSq > 1e-8f ? glm::normalize(LocalRotation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);

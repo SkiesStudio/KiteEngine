@@ -17,6 +17,7 @@
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/AnimationIK.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -24,6 +25,17 @@
 
 namespace Kite {
 namespace {
+
+    std::atomic<bool> s_ForceSerialFootIKForTests{ false };
+
+    struct FootIKWorkItem {
+        FootIKComponent* IK = nullptr;
+        AnimatorComponent* AC = nullptr;
+        glm::mat4 EntityWorld{ 1.0f };
+        std::vector<PhysicsBodyHandle> IgnoredBodies;
+        bool Applied = false;
+        std::string Diag;
+    };
 
     bool IsFiniteVec3(const glm::vec3& v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -134,29 +146,100 @@ namespace {
         return target;
     }
 
+    int ResolveCachedBoneIndexConst(const Skeleton& skeleton,
+                                    entt::entity targetEntity,
+                                    const std::string& boneName,
+                                    const BoneSocketComponent* socketCache) {
+        if (boneName.empty()) return -1;
+        const std::uintptr_t skelPtr = reinterpret_cast<std::uintptr_t>(&skeleton);
+        const uint64_t skelHash = skeleton.GetStructureHash();
+        const uint64_t targetKey = static_cast<uint64_t>(static_cast<uint32_t>(targetEntity)) + 1ull;
+        const auto& bones = skeleton.GetBones();
+        if (socketCache &&
+            socketCache->CachedBoneIndex >= 0 &&
+            static_cast<size_t>(socketCache->CachedBoneIndex) < bones.size() &&
+            socketCache->CachedSkeletonPtr == skelPtr &&
+            socketCache->CachedRigStructureHash == skelHash &&
+            socketCache->CachedTargetEntityKey == targetKey &&
+            socketCache->CachedBoneName == boneName &&
+            bones[static_cast<size_t>(socketCache->CachedBoneIndex)].Name == boneName) {
+            return socketCache->CachedBoneIndex;
+        }
+        return skeleton.FindBoneIndex(boneName);
+    }
+
+    int ResolveAndCacheBoneIndex(const Skeleton& skeleton,
+                                 entt::entity targetEntity,
+                                 const std::string& boneName,
+                                 BoneSocketComponent* socketCache) {
+        if (boneName.empty()) {
+            if (socketCache) socketCache->InvalidateBoneCache();
+            return -1;
+        }
+        const std::uintptr_t skelPtr = reinterpret_cast<std::uintptr_t>(&skeleton);
+        const uint64_t skelHash = skeleton.GetStructureHash();
+        const uint64_t targetKey = static_cast<uint64_t>(static_cast<uint32_t>(targetEntity)) + 1ull;
+        const auto& bones = skeleton.GetBones();
+        if (socketCache &&
+            socketCache->CachedBoneIndex >= 0 &&
+            static_cast<size_t>(socketCache->CachedBoneIndex) < bones.size() &&
+            socketCache->CachedSkeletonPtr == skelPtr &&
+            socketCache->CachedRigStructureHash == skelHash &&
+            socketCache->CachedTargetEntityKey == targetKey &&
+            socketCache->CachedBoneName == boneName &&
+            bones[static_cast<size_t>(socketCache->CachedBoneIndex)].Name == boneName) {
+            return socketCache->CachedBoneIndex;
+        }
+
+        const int resolved = skeleton.FindBoneIndex(boneName);
+        if (socketCache) {
+            if (resolved >= 0) {
+                socketCache->CachedBoneIndex = resolved;
+                socketCache->CachedRigStructureHash = skelHash;
+                socketCache->CachedSkeletonPtr = skelPtr;
+                socketCache->CachedTargetEntityKey = targetKey;
+                socketCache->CachedBoneName = boneName;
+                socketCache->HasCachedBindPose = false;
+            } else {
+                socketCache->InvalidateBoneCache();
+            }
+        }
+        return resolved;
+    }
+
     bool ExtractObjectFromJointMatrix(const entt::registry& registry,
                                       entt::entity targetEntity,
                                       const std::string& boneName,
                                       glm::mat4& outObjectFromJoint,
-                                      std::string& outDiagnostic) {
+                                      std::string& outDiagnostic,
+                                      BoneSocketComponent* socketCache = nullptr) {
         if (boneName.empty()) {
+            if (socketCache) socketCache->InvalidateBoneCache();
             outDiagnostic = "BoneSocket BoneName is empty.";
             return false;
         }
         if (const auto* ac = registry.try_get<AnimatorComponent>(targetEntity);
             ac && ac->AnimatorInstance && ac->AnimatorInstance->GetSkeleton()) {
             const auto& skeleton = *ac->AnimatorInstance->GetSkeleton();
-            const int boneIdx = skeleton.FindBoneIndex(boneName);
+            const int boneIdx = ResolveAndCacheBoneIndex(skeleton, targetEntity, boneName, socketCache);
             const auto& globalMats = ac->AnimatorInstance->GetGlobalMatrices();
             if (boneIdx >= 0 && static_cast<size_t>(boneIdx) < globalMats.size()) {
                 outObjectFromJoint = globalMats[static_cast<size_t>(boneIdx)];
                 return true;
             }
             if (boneIdx >= 0) {
+                if (socketCache && socketCache->HasCachedBindPose) {
+                    outObjectFromJoint = socketCache->CachedBindPoseObjectFromJoint;
+                    return true;
+                }
                 std::vector<glm::mat4> bindMats;
                 if (skeleton.ComputeBindPoseGlobalTransforms(bindMats) &&
                     static_cast<size_t>(boneIdx) < bindMats.size()) {
                     outObjectFromJoint = bindMats[static_cast<size_t>(boneIdx)];
+                    if (socketCache) {
+                        socketCache->CachedBindPoseObjectFromJoint = outObjectFromJoint;
+                        socketCache->HasCachedBindPose = true;
+                    }
                     return true;
                 }
             }
@@ -166,16 +249,27 @@ namespace {
         if (const auto* smc = registry.try_get<SkeletalMeshComponent>(targetEntity);
             smc && smc->Mesh && smc->Mesh->GetSkeleton()) {
             const auto& skeleton = *smc->Mesh->GetSkeleton();
-            const int boneIdx = skeleton.FindBoneIndex(boneName);
-            std::vector<glm::mat4> bindMats;
-            if (boneIdx >= 0 && skeleton.ComputeBindPoseGlobalTransforms(bindMats) &&
-                static_cast<size_t>(boneIdx) < bindMats.size()) {
-                outObjectFromJoint = bindMats[static_cast<size_t>(boneIdx)];
-                return true;
+            const int boneIdx = ResolveAndCacheBoneIndex(skeleton, targetEntity, boneName, socketCache);
+            if (boneIdx >= 0) {
+                if (socketCache && socketCache->HasCachedBindPose) {
+                    outObjectFromJoint = socketCache->CachedBindPoseObjectFromJoint;
+                    return true;
+                }
+                std::vector<glm::mat4> bindMats;
+                if (skeleton.ComputeBindPoseGlobalTransforms(bindMats) &&
+                    static_cast<size_t>(boneIdx) < bindMats.size()) {
+                    outObjectFromJoint = bindMats[static_cast<size_t>(boneIdx)];
+                    if (socketCache) {
+                        socketCache->CachedBindPoseObjectFromJoint = outObjectFromJoint;
+                        socketCache->HasCachedBindPose = true;
+                    }
+                    return true;
+                }
             }
             outDiagnostic = "BoneSocket target SkeletalMesh skeleton does not contain bone '" + boneName + "'.";
             return false;
         }
+        if (socketCache) socketCache->InvalidateBoneCache();
         outDiagnostic = "BoneSocket target entity has neither AnimatorComponent nor SkeletalMeshComponent skeleton.";
         return false;
     }
@@ -283,11 +377,32 @@ namespace {
         if (const auto* ac = registry.try_get<AnimatorComponent>(targetEntity);
             ac && ac->AnimatorInstance && ac->AnimatorInstance->GetSkeleton()) {
             const auto& skel = *ac->AnimatorInstance->GetSkeleton();
-            const int boneIdx = skel.FindBoneIndex(bsc->BoneName);
+            const int boneIdx = ResolveCachedBoneIndexConst(skel, targetEntity, bsc->BoneName, bsc);
             if (boneIdx >= 0) {
                 const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, targetEntity, alpha);
                 if (cached && static_cast<size_t>(boneIdx) < cached->GlobalMatrices.size()) {
                     objectFromJoint = cached->GlobalMatrices[static_cast<size_t>(boneIdx)];
+                    gotJoint = true;
+                }
+            }
+        }
+        if (!gotJoint) {
+            if (bsc->HasCachedBindPose &&
+                bsc->CachedBoneIndex >= 0 &&
+                bsc->CachedTargetEntityKey == static_cast<uint64_t>(static_cast<uint32_t>(targetEntity)) + 1ull &&
+                bsc->CachedBoneName == bsc->BoneName) {
+                const Skeleton* activeSkel = nullptr;
+                if (const auto* ac = registry.try_get<AnimatorComponent>(targetEntity);
+                    ac && ac->AnimatorInstance && ac->AnimatorInstance->GetSkeleton()) {
+                    activeSkel = ac->AnimatorInstance->GetSkeleton().get();
+                } else if (const auto* smc = registry.try_get<SkeletalMeshComponent>(targetEntity);
+                    smc && smc->Mesh && smc->Mesh->GetSkeleton()) {
+                    activeSkel = smc->Mesh->GetSkeleton().get();
+                }
+                if (activeSkel &&
+                    bsc->CachedSkeletonPtr == reinterpret_cast<std::uintptr_t>(activeSkel) &&
+                    bsc->CachedRigStructureHash == activeSkel->GetStructureHash()) {
+                    objectFromJoint = bsc->CachedBindPoseObjectFromJoint;
                     gotJoint = true;
                 }
             }
@@ -453,7 +568,7 @@ namespace {
 
             glm::mat4 objectFromJoint(1.0f);
             std::string diag;
-            if (!ExtractObjectFromJointMatrix(registry, targetEntity, bsc.BoneName, objectFromJoint, diag)) {
+            if (!ExtractObjectFromJointMatrix(registry, targetEntity, bsc.BoneName, objectFromJoint, diag, &bsc)) {
                 bsc.BindingDiagnostic = std::move(diag);
                 bsc.HasValidWorldTransform = false;
                 continue;
@@ -816,8 +931,9 @@ namespace {
             }
         }
 
-        // 2. Two-Bone Foot IK & Bounded Pelvis Offset using filtered PhysicsScene queries
+        // 2. Two-Bone Foot IK & Bounded Pelvis Offset using 3-phase parallel PhysicsScene queries
         thread_local std::vector<entt::entity> ikEntities;
+        thread_local std::vector<FootIKWorkItem> ikWorkItems;
         ikEntities.clear();
         for (auto entityID : registry.view<FootIKComponent, AnimatorComponent>()) {
             ikEntities.push_back(entityID);
@@ -827,7 +943,10 @@ namespace {
                 return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
             });
             scene.UpdateWorldTransformsParallel(64);
-            std::vector<PhysicsBodyHandle> ignoredBodies;
+            ikWorkItems.clear();
+            ikWorkItems.reserve(ikEntities.size());
+
+            // Phase 1 (Main thread): validate eligibility and pre-collect hierarchy ignored bodies.
             for (entt::entity entityID : ikEntities) {
                 auto& ik = registry.get<FootIKComponent>(entityID);
                 auto& ac = registry.get<AnimatorComponent>(entityID);
@@ -848,58 +967,89 @@ namespace {
                     continue;
                 }
 
-                ignoredBodies.clear();
-                ScenePhysicsQueries::CollectHierarchyBodies(scene, entityID, ignoredBodies, false, true);
+                FootIKWorkItem item;
+                item.IK = &ik;
+                item.AC = &ac;
+                item.EntityWorld = scene.GetWorldTransform(entityID);
+                ScenePhysicsQueries::CollectHierarchyBodies(scene, entityID, item.IgnoredBodies, false, true);
                 for (BodyID extra : ik.AdditionalIgnoredBodies) {
                     if (!extra.IsInvalid()) {
                         const PhysicsBodyHandle h = FromJoltBodyID(extra);
-                        if (std::find(ignoredBodies.begin(), ignoredBodies.end(), h) == ignoredBodies.end()) {
-                            ignoredBodies.push_back(h);
+                        if (std::find(item.IgnoredBodies.begin(), item.IgnoredBodies.end(), h) == item.IgnoredBodies.end()) {
+                            item.IgnoredBodies.push_back(h);
                         }
                     }
                 }
+                ikWorkItems.push_back(std::move(item));
+            }
 
-                const glm::mat4 entityWorld = scene.GetWorldTransform(entityID);
-                const auto traceFn = [&](const TwoBoneIKChainConfig& chain,
-                                         const glm::vec3& rayOriginWorld,
-                                         const glm::vec3& rayDirWorld,
-                                         float maxDistance,
-                                         FootContactSample& outSample) -> bool {
-                    SceneQueryFilter footFilter;
-                    footFilter.TriggerMode = SceneQueryTriggerMode::Ignore;
-                    footFilter.IgnoreBodies = ignoredBodies;
-                    SceneHitResult hit{};
-                    const bool hasHit = chain.SphereRadius > 1e-4f
-                        ? ScenePhysicsQueries::SphereCast(scene, physicsScene, rayOriginWorld, chain.SphereRadius, rayDirWorld, maxDistance, hit, footFilter)
-                        : ScenePhysicsQueries::Raycast(scene, physicsScene, rayOriginWorld, rayDirWorld, maxDistance, hit, footFilter);
-                    if (!hasHit) {
-                        return false;
-                    }
-                    outSample.HasHit = true;
-                    outSample.ContactWorldPoint = hit.Position;
-                    outSample.ContactWorldNormal = glm::length(hit.Normal) > 1e-5f
-                        ? glm::normalize(hit.Normal)
-                        : glm::vec3(0.0f, 1.0f, 0.0f);
-                    return true;
+            // Phase 2 (Parallel via enkiTS when > 1 item): pure read-only PhysicsScene traces + SolveFootIK.
+            if (!ikWorkItems.empty()) {
+                auto runFootIKItem = [&](FootIKWorkItem& item) {
+                    const auto traceFn = [&](const TwoBoneIKChainConfig& chain,
+                                             const glm::vec3& rayOriginWorld,
+                                             const glm::vec3& rayDirWorld,
+                                             float maxDistance,
+                                             FootContactSample& outSample) -> bool {
+                        PhysicsQueryFilter footFilter;
+                        footFilter.TriggerMode = QueryTriggerMode::Ignore;
+                        footFilter.IgnoreBodies = item.IgnoredBodies;
+                        RayCastHit hit{};
+                        const bool hasHit = chain.SphereRadius > 1e-4f
+                            ? physicsScene->SphereCast(rayOriginWorld, chain.SphereRadius, rayDirWorld, maxDistance, hit, footFilter)
+                            : physicsScene->CastRay(rayOriginWorld, rayDirWorld, maxDistance, hit, footFilter);
+                        if (!hasHit) {
+                            return false;
+                        }
+                        outSample.HasHit = true;
+                        outSample.ContactWorldPoint = hit.Position;
+                        outSample.ContactWorldNormal = glm::length(hit.Normal) > 1e-5f
+                            ? glm::normalize(hit.Normal)
+                            : glm::vec3(0.0f, 1.0f, 0.0f);
+                        return true;
+                    };
+
+                    item.Applied = item.AC->AnimatorInstance->ApplyPostEvaluationModifier(
+                        [&](AnimationPose& ioPose, const Skeleton& skeleton, const std::vector<size_t>& evalOrder) -> bool {
+                            return AnimationIKSolver::SolveFootIK(
+                                ioPose,
+                                skeleton,
+                                evalOrder,
+                                item.EntityWorld,
+                                traceFn,
+                                item.IK->Config,
+                                dt,
+                                item.IK->RuntimeState,
+                                &item.Diag);
+                        });
                 };
 
-                ik.Diagnostic.clear();
-                std::string ikDiag;
-                const bool applied = ac.AnimatorInstance->ApplyPostEvaluationModifier(
-                    [&](AnimationPose& ioPose, const Skeleton& skeleton, const std::vector<size_t>& evalOrder) -> bool {
-                        return AnimationIKSolver::SolveFootIK(
-                            ioPose,
-                            skeleton,
-                            evalOrder,
-                            entityWorld,
-                            traceFn,
-                            ik.Config,
-                            dt,
-                            ik.RuntimeState,
-                            &ikDiag);
-                    });
-                if (!applied || !ikDiag.empty()) {
-                    ik.Diagnostic = ikDiag.empty() ? "FootIK post-evaluation modifier could not be applied." : ikDiag;
+                const bool runParallel = !s_ForceSerialFootIKForTests.load(std::memory_order_acquire) &&
+                                         ikWorkItems.size() > 1 &&
+                                         JobSystem::IsInitialized() &&
+                                         JobSystem::IsValidSchedulerContext() &&
+                                         JobSystem::GetTotalThreadCount() > 1;
+                if (runParallel) {
+                    FootIKWorkItem* itemsData = ikWorkItems.data();
+                    JobSystem::ParallelFor(static_cast<uint32_t>(ikWorkItems.size()),
+                        [&, itemsData](uint32_t index, uint32_t) {
+                            runFootIKItem(itemsData[index]);
+                        }, 1);
+                } else {
+                    for (auto& item : ikWorkItems) {
+                        runFootIKItem(item);
+                    }
+                }
+
+                // Phase 3 (Main thread): deterministic sorted diagnostic commit.
+                for (auto& item : ikWorkItems) {
+                    if (!item.Applied || !item.Diag.empty()) {
+                        item.IK->Diagnostic = item.Diag.empty()
+                            ? "FootIK post-evaluation modifier could not be applied."
+                            : std::move(item.Diag);
+                    } else {
+                        item.IK->Diagnostic.clear();
+                    }
                 }
             }
         }
@@ -1321,6 +1471,14 @@ namespace {
             stats.EstimatedBytes += scratch.ActiveOps.capacity() * sizeof(uint8_t);
         }
         return stats;
+    }
+
+    void SceneAnimationSystem::SetForceSerialFootIKForTests(bool forceSerial) {
+        s_ForceSerialFootIKForTests.store(forceSerial, std::memory_order_release);
+    }
+
+    bool SceneAnimationSystem::IsForceSerialFootIKForTests() {
+        return s_ForceSerialFootIKForTests.load(std::memory_order_acquire);
     }
 
 }

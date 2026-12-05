@@ -56,6 +56,7 @@ namespace Kite {
         KITE_API Bone* GetBone(const std::string& name);
 
         size_t GetBoneCount() const { return m_Bones.size(); }
+        uint64_t GetStructureHash() const { return m_StructureHash; }
         const std::vector<Bone>& GetBones() const { return m_Bones; }
         std::vector<Bone>& GetBones() { return m_Bones; }
 
@@ -83,6 +84,7 @@ namespace Kite {
         std::string m_Name;
         std::vector<Bone> m_Bones;
         std::unordered_map<std::string, int> m_BoneNameToIndex;
+        uint64_t m_StructureHash = 0;
         int m_RootBoneIndex = -1;
     };
 
