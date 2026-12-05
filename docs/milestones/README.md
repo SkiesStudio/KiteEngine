@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M39`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M40`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M39`)
+## Active Milestones (`M24`–`M40`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -32,6 +32,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
 | M38 Character Animation & Deformation 2.0 *(Era 6 — Post-M29/M29C/M30/M32)* | 67 | [Plan](MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) |
 | M39 Visual FX 2.0 (Full GPU Parity, Depth Collision, Half-Res, Particle Lights & Beams) *(Era 6 — Post-M29B/M29E/M30/M32)* | 68 | [Plan](MILESTONE_39_VFX_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_39_VFX_SYSTEM_2_0/ARCHITECTURE.md) |
+| M40 Editor UI Architecture Extraction, `nanosvg` Icon Pipeline & High-Depth Visual Overhaul *(Post-M24/M25 — Zero Hard M26–M39 Deps)* | 69 | [Plan](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) | [Architecture](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
