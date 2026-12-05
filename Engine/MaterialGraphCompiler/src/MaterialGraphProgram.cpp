@@ -125,6 +125,11 @@ namespace {
         outDescs.push_back(makeDesc("PSParticleNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSReceiverPrepMain", RHI::RHIShaderStage::Fragment,
             {{"KITE_STAGE1_RECEIVER_PREP", "1"}}));
+        const bool isCutout = (candidate.SurfaceType == "Cutout" || candidate.SurfaceType == "AlphaCutout");
+        if (isCutout) {
+            outDescs.push_back(makeDesc("PSDepthOnlyMain", RHI::RHIShaderStage::Fragment,
+                {{"KITE_DEPTH_ONLY_PREPASS", "1"}}));
+        }
         if (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) {
             RHI::RHIShaderCompileDesc bindlessDesc;
             bindlessDesc.Source = candidate.BindlessHLSL;
@@ -137,7 +142,14 @@ namespace {
             RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
             bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
             bindlessPrepDesc.Macros = {{"KITE_STAGE1_RECEIVER_PREP", "1"}};
-            outDescs.push_back(std::move(bindlessPrepDesc));
+            outDescs.push_back(bindlessPrepDesc);
+
+            if (isCutout) {
+                RHI::RHIShaderCompileDesc bindlessDepthDesc = bindlessDesc;
+                bindlessDepthDesc.EntryPoint = "PSDepthOnlyMain";
+                bindlessDepthDesc.Macros = {{"KITE_DEPTH_ONLY_PREPASS", "1"}};
+                outDescs.push_back(std::move(bindlessDepthDesc));
+            }
         }
         if (candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty()) {
             RHI::RHIShaderCompileDesc visEvalDesc;
@@ -202,12 +214,15 @@ namespace {
         if (!Prepare(document, format, candidate, error, definitions, lowerings, MaterialGraphCompilerBackend::DXC, backend)) {
             return false;
         }
+        const bool isCutout = (candidate.SurfaceType == "Cutout" || candidate.SurfaceType == "AlphaCutout");
         const bool hasBindlessFrag = candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty();
         const bool hasVisEvalCS = candidate.VisMaterialEvalEligibility.Eligible && !candidate.VisMaterialEvalHLSL.empty();
         const bool hasVisWPO = hasVisEvalCS && candidate.HasVisWPO &&
                                !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty() &&
                                !candidate.VisStage1ExtractWPOHLSL.empty();
-        const size_t expectedCount = 14u + (hasBindlessFrag ? 2u : 0u) + (hasVisEvalCS ? 1u : 0u) + (hasVisWPO ? 3u : 0u);
+        const size_t expectedCount = 14u + (isCutout ? 1u : 0u) +
+                                     (hasBindlessFrag ? (isCutout ? 3u : 2u) : 0u) +
+                                     (hasVisEvalCS ? 1u : 0u) + (hasVisWPO ? 3u : 0u);
         if (stageReflections.size() != expectedCount) {
             if (error) {
                 *error = CompileError(
@@ -226,19 +241,29 @@ namespace {
         candidate.SkinnedReflection = RHI::RHIShaderReflection::Merge({ stageReflections[1], stageReflections[2] });
         candidate.ReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[13] });
         candidate.SkinnedReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[1], stageReflections[13] });
+        size_t nextIdx = 14u;
+        if (isCutout) {
+            candidate.DepthOnlyFragment.Data = { 1 };
+            candidate.DepthOnlyReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx] });
+            candidate.SkinnedDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ stageReflections[1], stageReflections[nextIdx] });
+            ++nextIdx;
+        }
         candidate.ParticleBillboardReflection = RHI::RHIShaderReflection::Merge({ stageReflections[7], stageReflections[10] });
         candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections[8], stageReflections[10] });
         candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections[9], stageReflections[10] });
         if (hasBindlessFrag) {
             candidate.BindlessFragment.Data = { 1 };
-            candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[14] });
+            candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
             candidate.BindlessReceiverPrepFragment.Data = { 1 };
-            candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[15] });
+            candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
+            if (isCutout) {
+                candidate.BindlessDepthOnlyFragment.Data = { 1 };
+                candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ stageReflections[0], stageReflections[nextIdx++] });
+            }
         }
         if (hasVisEvalCS) {
-            const size_t visIdx = hasBindlessFrag ? 16u : 14u;
             candidate.VisMaterialEvalCS.Data = { 1 };
-            candidate.VisMaterialEvalReflection = stageReflections[visIdx];
+            candidate.VisMaterialEvalReflection = stageReflections[nextIdx++];
             if (hasVisWPO) {
                 candidate.VisWPORasterVS.Data = { 1 };
                 candidate.VisWPOMeshMS.Data = { 1 };
@@ -364,6 +389,15 @@ namespace {
         auto receiverPrepFrag=compile();
         description.Macros.clear();
         if(!receiverPrepFrag.Success || !receiverPrepFrag.Bytecode.IsValid()) return fail("Receiver prep fragment compilation failed: "+receiverPrepFrag.ErrorMessage,slang?"MG_SLANG_RECEIVER_PREP":"MG_DXC_RECEIVER_PREP","ShaderCompile:ReceiverPrep");
+        const bool isCutoutGraph = (candidate.SurfaceType == "Cutout" || candidate.SurfaceType == "AlphaCutout");
+        RHI::RHIShaderCompileResult depthOnlyFrag;
+        if (isCutoutGraph) {
+            description.EntryPoint="PSDepthOnlyMain";
+            description.Macros={{"KITE_DEPTH_ONLY_PREPASS","1"}};
+            depthOnlyFrag=compile();
+            description.Macros.clear();
+            if(!depthOnlyFrag.Success || !depthOnlyFrag.Bytecode.IsValid()) return fail("Depth-only fragment compilation failed: "+depthOnlyFrag.ErrorMessage,slang?"MG_SLANG_DEPTH_ONLY":"MG_DXC_DEPTH_ONLY","ShaderCompile:DepthOnly");
+        }
         description.EntryPoint="PSReflectionMain";
         auto reflectionFrag=compile();
         if(!reflectionFrag.Success || !reflectionFrag.Bytecode.IsValid()) return fail("Reflection fragment compilation failed: "+reflectionFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION":"MG_DXC_REFLECTION","ShaderCompile:Reflection");
@@ -404,6 +438,9 @@ namespace {
         candidate.ParticleMeshVertex=std::move(particleMeshVS.Bytecode);
         candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
         candidate.ReceiverPrepFragment=std::move(receiverPrepFrag.Bytecode);
+        if (isCutoutGraph) {
+            candidate.DepthOnlyFragment=std::move(depthOnlyFrag.Bytecode);
+        }
         candidate.ReflectionFragment=std::move(reflectionFrag.Bytecode);
         candidate.SSSFragment=std::move(sssFrag.Bytecode);
         candidate.ReflectionSSSFragment=std::move(reflectionSSSFrag.Bytecode);
@@ -414,6 +451,10 @@ namespace {
         candidate.SkinnedReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,fragment.Reflection});
         candidate.ReceiverPrepReflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,receiverPrepFrag.Reflection});
         candidate.SkinnedReceiverPrepReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,receiverPrepFrag.Reflection});
+        if (isCutoutGraph) {
+            candidate.DepthOnlyReflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,depthOnlyFrag.Reflection});
+            candidate.SkinnedDepthOnlyReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,depthOnlyFrag.Reflection});
+        }
         candidate.ParticleBillboardReflection=RHI::RHIShaderReflection::Merge({particleBillboardVS.Reflection,particleFrag.Reflection});
         candidate.ParticleRibbonReflection=RHI::RHIShaderReflection::Merge({particleRibbonVS.Reflection,particleFrag.Reflection});
         candidate.ParticleMeshReflection=RHI::RHIShaderReflection::Merge({particleMeshVS.Reflection,particleFrag.Reflection});
@@ -435,6 +476,16 @@ namespace {
                 if (bindlessPrepFrag.Success && bindlessPrepFrag.Bytecode.IsValid()) {
                     candidate.BindlessReceiverPrepFragment = std::move(bindlessPrepFrag.Bytecode);
                     candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessPrepFrag.Reflection });
+                }
+                if (isCutoutGraph) {
+                    RHI::RHIShaderCompileDesc bindlessDepthDesc = bindlessDesc;
+                    bindlessDepthDesc.EntryPoint = "PSDepthOnlyMain";
+                    bindlessDepthDesc.Macros = { { "KITE_DEPTH_ONLY_PREPASS", "1" } };
+                    auto bindlessDepthFrag = compiler.Compile(bindlessDepthDesc);
+                    if (bindlessDepthFrag.Success && bindlessDepthFrag.Bytecode.IsValid()) {
+                        candidate.BindlessDepthOnlyFragment = std::move(bindlessDepthFrag.Bytecode);
+                        candidate.BindlessDepthOnlyReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessDepthFrag.Reflection });
+                    }
                 }
             } else {
                 candidate.BindlessEligibility.Eligible = false;
@@ -530,6 +581,9 @@ namespace {
         sortReflection(candidate.ReceiverPrepReflection);
         sortReflection(candidate.SkinnedReceiverPrepReflection);
         sortReflection(candidate.BindlessReceiverPrepReflection);
+        sortReflection(candidate.DepthOnlyReflection);
+        sortReflection(candidate.SkinnedDepthOnlyReflection);
+        sortReflection(candidate.BindlessDepthOnlyReflection);
         sortReflection(candidate.ParticleBillboardReflection);
         sortReflection(candidate.ParticleRibbonReflection);
         sortReflection(candidate.ParticleMeshReflection);

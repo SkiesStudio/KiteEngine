@@ -114,6 +114,7 @@ namespace Kite::Passes {
         bool UseBindlessMaterialGraph = false;
         bool HandledByVisibilityBuffer = false;
         bool HandledByGPUIndirect = false;
+        bool SkipStage1OrDepthPrepass = false;
         std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
         PackedMaterialResultData PackedConstants;
         std::vector<TextureRequest> TextureRequests;
@@ -203,7 +204,9 @@ namespace Kite::Passes {
         nri::Pipeline* DefaultPipelineHDR = nullptr;
         std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
         std::function<nri::Pipeline*(nri::Format, uint8_t, CullMode, bool, bool)> Stage1CreateBuiltinPipeline;
+        std::function<nri::Pipeline*(nri::Format, uint8_t, CullMode, bool, bool)> DepthOnlyCreateBuiltinPipeline;
         bool Stage1PreOpaqueActive = false;
+        bool DepthPrepassActive = false;
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         uint8_t SampleCount = 1;
@@ -377,6 +380,14 @@ namespace Kite::Passes {
                                     uint32_t& ioDrawCallCount,
                                     uint32_t& ioRenderedEntityCount,
                                     uint64_t& ioStreamedTransformBytes) const;
+
+        bool RenderDepthPrepassBatches(RHI::RHICommandBuffer& commands,
+                                       const SceneDrawList& list,
+                                       const ForwardDrawBindState& state,
+                                       PassRecorder& recorder,
+                                       uint32_t& ioDrawCallCount,
+                                       uint32_t& ioRenderedEntityCount,
+                                       uint64_t& ioStreamedTransformBytes) const;
 
         bool RenderTransparentQueue(RHI::RHICommandBuffer& commands,
                                     const SceneDrawList& list,

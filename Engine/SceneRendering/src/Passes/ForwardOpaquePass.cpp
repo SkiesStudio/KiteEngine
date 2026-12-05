@@ -495,6 +495,7 @@ namespace Kite::Passes {
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_PreOpaqueStage.Finalize({}, {});
+        m_ForwardDepthPrepassStage.Finalize({}, {});
         m_CameraIndirectStage.Finalize({}, {});
         m_CameraIndirectCuller.Shutdown();
         m_IndirectBuckets.clear();
@@ -525,6 +526,8 @@ namespace Kite::Passes {
         m_ReflectionSSSPixelShaderIndirect = {};
         m_ReceiverPrepPixelShader = {};
         m_ReceiverPrepPixelShaderIndirect = {};
+        m_DepthOnlyPixelShader = {};
+        m_DepthOnlyPixelShaderIndirect = {};
         m_DDGICapturePixelShader = {};
 
         m_DefaultInstanceBuffer.Shutdown();
@@ -588,6 +591,8 @@ namespace Kite::Passes {
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionSSSPS", indirectMacros) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShader, "ForwardOpaquePass ReceiverPrepPS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShaderIndirect, "ForwardOpaquePass Indirect ReceiverPrepPS", indirectMacros) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShader, "ForwardOpaquePass DepthOnlyPS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShaderIndirect, "ForwardOpaquePass Indirect DepthOnlyPS", indirectMacros) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDDGICapture", RHIShaderStage::Fragment, m_DDGICapturePixelShader, "ForwardOpaquePass DDGICapturePS");
     }
 
@@ -818,6 +823,36 @@ namespace Kite::Passes {
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    nri::Pipeline* ForwardOpaquePass::GetOrCreateDepthOnlyPipeline(
+        nri::Format depthFormat,
+        uint8_t sampleCount,
+        CullMode cullMode,
+        bool reverseWinding,
+        bool skinned,
+        bool indirectArena) {
+        if (indirectArena) {
+            if (!m_IndirectPipelineLayout.IsValid() || !m_VertexShaderIndirect.IsValid() ||
+                !m_DepthOnlyPixelShaderIndirect.IsValid()) {
+                return nullptr;
+            }
+        } else if (!m_PipelineLayout.IsValid() || !m_DepthOnlyPixelShader.IsValid() ||
+                   (!skinned && !m_VertexShader.IsValid()) ||
+                   (skinned && !m_VertexShaderSkinned.IsValid())) {
+            return nullptr;
+        }
+        RHIGraphicsPipelineDesc gfxDesc;
+        gfxDesc.Layout = indirectArena ? &m_IndirectPipelineLayout : &m_PipelineLayout;
+        gfxDesc.Shaders = {
+            indirectArena ? m_VertexShaderIndirect : (skinned ? m_VertexShaderSkinned : m_VertexShader),
+            indirectArena ? m_DepthOnlyPixelShaderIndirect : m_DepthOnlyPixelShader
+        };
+        ConfigureForwardRasterAndVertexInput(
+            gfxDesc, cullMode, reverseWinding, depthFormat, sampleCount, skinned, indirectArena);
+        gfxDesc.DepthStencil.DepthWriteEnable = true;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
@@ -1496,16 +1531,23 @@ namespace Kite::Passes {
             const auto& g = groups[gi];
             if (g.QueueIndices.empty()) continue;
             const bool useStage1Bucket = fs.UseDecals && g.DepthWrite;
+            const bool useDepthPrepassBucket = !fs.UseDecals && fs.UseForwardDepthPrepass && g.DepthWrite;
+            const bool prepassEqual = useStage1Bucket || useDepthPrepassBucket;
             nri::Pipeline* pipe = m_Owner->CreateGraphicsPipelineInternal(
                 f.SceneTargetFormat, f.DepthFormat, f.SampleCount,
-                g.Surface, g.Cull, useStage1Bucket ? false : g.DepthWrite,
-                reflectionMRT, fs.ReverseWinding, sssMRT, false, true, useStage1Bucket);
+                g.Surface, g.Cull, prepassEqual ? false : g.DepthWrite,
+                reflectionMRT, fs.ReverseWinding, sssMRT, false, true, prepassEqual);
             nri::Pipeline* stage1Pipe = useStage1Bucket
                 ? m_Owner->GetOrCreateStage1Pipeline(
                       f.DepthFormat, f.SampleCount, g.Cull, fs.ReverseWinding, false, true)
                 : nullptr;
+            nri::Pipeline* depthOnlyPipe = useDepthPrepassBucket
+                ? m_Owner->GetOrCreateDepthOnlyPipeline(
+                      f.DepthFormat, f.SampleCount, g.Cull, fs.ReverseWinding, false, true)
+                : nullptr;
             const auto* matRes = m_Owner->m_DrawListBuilder->GetMaterialDraw(g.DrawResourceIndex);
-            if (!pipe || (useStage1Bucket && !stage1Pipe) || !matRes || !matRes->Constants.IsValid() || !matRes->Set) {
+            if (!pipe || (useStage1Bucket && !stage1Pipe) || (useDepthPrepassBucket && !depthOnlyPipe) ||
+                !matRes || !matRes->Constants.IsValid() || !matRes->Set) {
                 continue;
             }
             const uint32_t tag = static_cast<uint32_t>(gi + 1u);
@@ -1533,7 +1575,7 @@ namespace Kite::Passes {
             cv.Reserved0.x = tag;
             cullViews.push_back(cv);
             preparedBuckets.push_back({
-                slotId, argCap, pipe, stage1Pipe, g.DepthWrite, matRes->Constants.GetCBV(), matRes->Set, g.PushConsts
+                slotId, argCap, pipe, stage1Pipe, depthOnlyPipe, g.DepthWrite, matRes->Constants.GetCBV(), matRes->Set, g.PushConsts
             });
             argCursor += argCap;
             decCursor += candCount;
@@ -1590,7 +1632,10 @@ namespace Kite::Passes {
             !graph.DeclareRead("OpaqueAndSky", activeSlot.IndirectSpace8Set) ||
             (fs.UseDecals &&
              (!m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "PreOpaqueReceiverPrep") ||
-              !graph.DeclareRead("PreOpaqueReceiverPrep", activeSlot.IndirectSpace8Set)))) {
+              !graph.DeclareRead("PreOpaqueReceiverPrep", activeSlot.IndirectSpace8Set))) ||
+            (fs.UseForwardDepthPrepass &&
+             (!m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "ForwardDepthPrepass") ||
+              !graph.DeclareRead("ForwardDepthPrepass", activeSlot.IndirectSpace8Set)))) {
             m_Owner->m_CameraIndirectCuller.StampCompletion({});
             return RenderPassResult::Failed("CameraIndirectCull: RenderGraph declaration failed");
         }
@@ -1648,7 +1693,8 @@ namespace Kite::Passes {
 
     bool ForwardOpaquePass::DeclareForwardSceneReads(RenderGraph& graph, const char* passName, const SceneFrameState& fs) {
         auto& activeSlot = m_Slots[m_ActiveSlot];
-        const bool isPreOpaque = std::string_view(passName) == "PreOpaqueReceiverPrep";
+        const bool isPreOpaque = (std::string_view(passName) == "PreOpaqueReceiverPrep") ||
+                                 (std::string_view(passName) == "ForwardDepthPrepass");
         const bool batchesOk = isPreOpaque
             ? m_DrawListBuilder->DeclarePreOpaqueBatches(graph, passName, fs.DrawList)
             : m_DrawListBuilder->DeclareOpaqueBatches(graph, passName, fs.DrawList);
@@ -1664,6 +1710,7 @@ namespace Kite::Passes {
                                                       PassRecorder& recorder,
                                                       const SceneFrameState& fs,
                                                       bool stage1PreOpaque,
+                                                      bool depthOnlyPrepass,
                                                       uint32_t& drawRef,
                                                       uint32_t& entityRef,
                                                       uint64_t& byteRef,
@@ -1673,9 +1720,12 @@ namespace Kite::Passes {
             !fs.GeometryArena || !fs.GeometryArena->IsValid() || !activeSlot.IndirectSpace8Set) {
             return true;
         }
+        const bool prepassMode = stage1PreOpaque || depthOnlyPrepass;
         bool anyBucket = false;
         for (const auto& bucket : m_IndirectBuckets) {
-            if (stage1PreOpaque ? (bucket.DepthWrite && bucket.Stage1Pipeline != nullptr) : (bucket.Pipeline != nullptr)) {
+            nri::Pipeline* targetPipe = depthOnlyPrepass ? bucket.DepthOnlyPipeline
+                                                         : (stage1PreOpaque ? bucket.Stage1Pipeline : bucket.Pipeline);
+            if (prepassMode ? (bucket.DepthWrite && targetPipe != nullptr) : (targetPipe != nullptr)) {
                 anyBucket = true;
                 break;
             }
@@ -1696,7 +1746,7 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
-        if (!recorder.BindDescriptor(1, stage1PreOpaque ? activeSlot.DDGICaptureOcclusionSet : activeSlot.ForwardOcclusionDescriptorSet) ||
+        if (!recorder.BindDescriptor(1, prepassMode ? activeSlot.DDGICaptureOcclusionSet : activeSlot.ForwardOcclusionDescriptorSet) ||
             !recorder.BindDescriptor(2, activeSlot.ForwardFogFallbackDescriptorSet) ||
             ((fs.ActiveClusteredLightSet || activeSlot.ClusteredLightFallbackDescriptorSet) &&
              !recorder.BindDescriptor(4, fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet)) ||
@@ -1710,8 +1760,9 @@ namespace Kite::Passes {
             return false;
         }
         for (const auto& bucket : m_IndirectBuckets) {
-            nri::Pipeline* bucketPipe = stage1PreOpaque ? bucket.Stage1Pipeline : bucket.Pipeline;
-            if (!bucketPipe || (stage1PreOpaque && !bucket.DepthWrite)) continue;
+            nri::Pipeline* bucketPipe = depthOnlyPrepass ? bucket.DepthOnlyPipeline
+                                                         : (stage1PreOpaque ? bucket.Stage1Pipeline : bucket.Pipeline);
+            if (!bucketPipe || (prepassMode && !bucket.DepthWrite)) continue;
             commands.SetPipeline(bucketPipe);
             commands.SetRootDescriptor(2, bucket.MaterialCBV);
             if (!recorder.BindDescriptor(0, bucket.MaterialSet)) {
@@ -1928,7 +1979,7 @@ namespace Kite::Passes {
         uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
         uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
         std::string indirectErr;
-        if (!m_Owner->BindCameraIndirectAndDraw(commands, m_Recorder, fs, true, drawRef, entityRef, byteRef, indirectErr)) {
+        if (!m_Owner->BindCameraIndirectAndDraw(commands, m_Recorder, fs, true, false, drawRef, entityRef, byteRef, indirectErr)) {
             m_Recorder.EndRendering();
             return RenderPassResult::Failed("PreOpaqueReceiverPrep: " + indirectErr);
         }
@@ -1971,6 +2022,179 @@ namespace Kite::Passes {
         m_Recorder.Reset();
     }
 
+    RenderPassResult ForwardOpaquePass::ForwardDepthPrepassStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: missing frame binding");
+        }
+        const auto& fs = *m_Owner->m_Frame->FrameState;
+        if (!fs.UseForwardDepthPrepass) {
+            return { RenderPassStatus::Disabled, "ForwardDepthPrepass: disabled" };
+        }
+        if (!m_Owner->IsInitialized() || !m_Owner->m_ShadowPass || !m_Owner->m_Environment ||
+            !m_Owner->m_DrawListBuilder || !m_Owner->m_Frame->SceneDepthDSV) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: missing depth target or pass dependencies");
+        }
+        return {};
+    }
+
+    void ForwardOpaquePass::ForwardDepthPrepassStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState) return;
+        const auto& f = *m_Owner->m_Frame;
+        const auto& fs = *f.FrameState;
+        if (!fs.UseForwardDepthPrepass || !f.SceneDepthDSV) return;
+        using Layout = RHIResourceLayout;
+        using Access = RenderGraph::Access;
+        using Load = RenderGraph::Load;
+
+        const Load depthLoad = f.PreserveDepth ? Load::Load : Load::Clear;
+        std::vector<RenderGraph::Use> uses{
+            { f.SceneDepth, Layout::DepthStencilWrite, Access::Write, depthLoad }
+        };
+        if (fs.Shadows.SampledLocalAtlas) uses.push_back({ fs.Shadows.LocalShadowAtlas, Layout::ShaderResource });
+        if (fs.Shadows.SampledCascadeAtlas) uses.push_back({ fs.Shadows.CascadeAtlas, Layout::ShaderResource });
+        graph.AddPass("ForwardDepthPrepass", std::move(uses));
+    }
+
+    RenderPassResult ForwardOpaquePass::ForwardDepthPrepassStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: missing frame binding");
+        }
+        m_Recorder.Reset(&context);
+        auto& fs = *m_Owner->m_Frame->FrameState;
+        if (!fs.UseForwardDepthPrepass) return {};
+        if (!fs.PrepareSceneQueues(*context.Graph)) {
+            return RenderPassResult::Failed(fs.QueuesPrepareError.empty()
+                ? "ForwardDepthPrepass: scene queue preparation failed"
+                : fs.QueuesPrepareError);
+        }
+        if (!fs.OpaqueBatchesPrepared && fs.DrawListBuilder && context.View) {
+            SceneDrawListBuilder::SortOpaqueQueue(fs.DrawList);
+            if (!fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
+                return RenderPassResult::Failed("ForwardDepthPrepass: opaque batch preparation failed");
+            }
+            fs.OpaqueBatchesPrepared = true;
+            ++fs.OpaqueBatchPrepCount;
+        }
+        if (!m_Owner->DeclareForwardSceneReads(*context.Graph, "ForwardDepthPrepass", fs)) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: forward resource declaration failed");
+        }
+        return {};
+    }
+
+    RenderPassResult ForwardOpaquePass::ForwardDepthPrepassStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState || !context.Commands) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: missing record inputs");
+        }
+        const auto& f = *m_Owner->m_Frame;
+        auto& fs = *f.FrameState;
+        if (!fs.UseForwardDepthPrepass || !f.SceneDepthDSV) return {};
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass("ForwardDepthPrepass")) {
+            return RenderPassResult::Failed("ForwardDepthPrepass: begin pass failed");
+        }
+        auto& commands = *context.Commands;
+
+        nri::AttachmentDesc depthAttachment{};
+        depthAttachment.descriptor = f.SceneDepthDSV;
+        depthAttachment.loadOp = f.PreserveDepth ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
+        depthAttachment.storeOp = nri::StoreOp::STORE;
+        depthAttachment.clearValue.depthStencil.depth = 1.0f;
+        depthAttachment.clearValue.depthStencil.stencil = 0;
+
+        nri::RenderingDesc rendering{};
+        rendering.colors = nullptr;
+        rendering.colorNum = 0u;
+        rendering.depth = depthAttachment;
+
+        const ViewPixelRect vpRect = f.ViewportPixelRect.IsEmpty()
+            ? ViewPixelRect{ 0u, 0u, f.Width, f.Height }
+            : f.ViewportPixelRect;
+        const nri::Rect scissorRect{
+            static_cast<int16_t>(vpRect.X),
+            static_cast<int16_t>(vpRect.Y),
+            static_cast<nri::Dim_t>(vpRect.Width),
+            static_cast<nri::Dim_t>(vpRect.Height)
+        };
+        m_Recorder.BeginRendering(rendering);
+        if (f.ClearDepthSubRect) {
+            nri::ClearAttachmentDesc clearDepth{};
+            clearDepth.planes = nri::PlaneBits::DEPTH;
+            clearDepth.value.depthStencil.depth = 1.0f;
+            clearDepth.value.depthStencil.stencil = 0;
+            commands.ClearAttachments(&clearDepth, 1u, &scissorRect, 1u);
+        }
+        commands.SetViewport({
+            static_cast<float>(vpRect.X),
+            static_cast<float>(vpRect.Y),
+            static_cast<float>(vpRect.Width),
+            static_cast<float>(vpRect.Height),
+            0.0f, 1.0f });
+        commands.SetScissor(scissorRect);
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_Owner->m_PipelineLayout);
+
+        auto& activeSlot = m_Owner->m_Slots[m_Owner->m_ActiveSlot];
+        if (activeSlot.SceneConstantBuffer.IsValid() && activeSlot.SceneConstantBuffer.GetCBV()) {
+            commands.SetRootDescriptor(0, activeSlot.SceneConstantBuffer.GetCBV());
+        }
+        if (activeSlot.LightBuffer.IsValid() && activeSlot.LightBuffer.GetCBV()) {
+            commands.SetRootDescriptor(1, activeSlot.LightBuffer.GetCBV());
+        }
+        commands.SetRootDescriptor(3, m_Owner->m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
+        commands.SetRootDescriptor(4, m_Owner->m_ShadowPass->GetLocalShadows().GetConstantsCBV());
+        commands.SetRootDescriptor(5, m_Owner->m_Environment->GetReflectionProbeBuffer().GetCBV());
+        commands.SetRootDescriptor(6, m_Owner->m_DisabledFogConstantBuffer.GetCBV());
+        commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+        commands.SetRootDescriptor(8, m_Owner->m_DefaultInstanceBuffer.GetCBV());
+        if (activeSlot.DescriptorPool.IsValid()) {
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            if (activeSlot.DefaultDescriptorSet && !m_Recorder.BindDescriptor(0, activeSlot.DefaultDescriptorSet)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("ForwardDepthPrepass: default descriptor set bind failed");
+            }
+        }
+
+        uint32_t localDraws = 0, localEntities = 0;
+        uint64_t localBytes = 0;
+        uint32_t& drawRef = fs.DrawCallCount ? *fs.DrawCallCount : localDraws;
+        uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
+        uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
+        std::string indirectErr;
+        if (!m_Owner->BindCameraIndirectAndDraw(commands, m_Recorder, fs, false, true, drawRef, entityRef, byteRef, indirectErr)) {
+            m_Recorder.EndRendering();
+            return RenderPassResult::Failed("ForwardDepthPrepass: " + indirectErr);
+        }
+
+        const ForwardDrawBindState drawBindState{
+            &m_Owner->m_PipelineLayout,
+            &activeSlot.DescriptorPool,
+            activeSlot.SceneConstantBuffer.GetCBV(),
+            activeSlot.LightBuffer.GetCBV(),
+            m_Owner->m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
+            m_Owner->m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
+            m_Owner->m_Environment->GetReflectionProbeBuffer().GetCBV(),
+            m_Owner->m_DisabledFogConstantBuffer.GetCBV(),
+            fs.ActiveForwardDDGICBV,
+            m_Owner->m_DefaultInstanceBuffer.GetCBV(),
+            activeSlot.DDGICaptureOcclusionSet,
+            activeSlot.ForwardFogFallbackDescriptorSet,
+            fs.Skinning.ForwardSkinningSet,
+            fs.Skinning.DrawConstantsCBV,
+            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
+
+        if (!m_Owner->m_DrawListBuilder->RenderDepthPrepassBatches(
+                commands, fs.DrawList, drawBindState, m_Recorder, drawRef, entityRef, byteRef)) {
+            m_Recorder.EndRendering();
+            return RenderPassResult::Failed("ForwardDepthPrepass: draw recording failed");
+        }
+        m_Recorder.EndRendering();
+        return {};
+    }
+
+    void ForwardOpaquePass::ForwardDepthPrepassStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
     void ForwardOpaquePass::Declare(RenderGraph& graph) {
         if (!m_Frame.has_value() || !m_Frame->FrameState) return;
         const auto& f = *m_Frame;
@@ -1980,7 +2204,8 @@ namespace Kite::Passes {
         using Load = RenderGraph::Load;
 
         const Load colorLoad = f.PreserveColor ? Load::Load : Load::Clear;
-        const Load depthLoad = (f.PreserveDepth || f.Stage1PreOpaqueRan) ? Load::Load : Load::Clear;
+        const bool preDepthRan = f.Stage1PreOpaqueRan || f.ForwardDepthPrepassRan;
+        const Load depthLoad = (f.PreserveDepth || preDepthRan) ? Load::Load : Load::Clear;
         std::vector<RenderGraph::Use> opaqueUses{{f.SceneColor, Layout::ColorAttachment, Access::Write, colorLoad}};
         if (f.SceneDepthDSV) {
             opaqueUses.push_back({f.SceneDepth, Layout::DepthStencilWrite, Access::Write, depthLoad});
@@ -2076,10 +2301,11 @@ namespace Kite::Passes {
             context.Settings->ClearColor.b,
             context.Settings->ClearColor.a};
 
+        const bool preDepthRan = f.Stage1PreOpaqueRan || f.ForwardDepthPrepassRan;
         nri::AttachmentDesc depthAttachment{};
         if (f.SceneDepthDSV) {
             depthAttachment.descriptor = f.SceneDepthDSV;
-            depthAttachment.loadOp = (f.PreserveDepth || f.Stage1PreOpaqueRan) ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
+            depthAttachment.loadOp = (f.PreserveDepth || preDepthRan) ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
             depthAttachment.storeOp = nri::StoreOp::STORE;
             depthAttachment.clearValue.depthStencil.depth = 1.0f;
             depthAttachment.clearValue.depthStencil.stencil = 0;
@@ -2130,7 +2356,7 @@ namespace Kite::Passes {
         };
 
         m_Recorder.BeginRendering(opaqueRendering);
-        if (!f.Stage1PreOpaqueRan && f.ClearDepthSubRect && f.SceneDepthDSV) {
+        if (!preDepthRan && f.ClearDepthSubRect && f.SceneDepthDSV) {
             nri::ClearAttachmentDesc clearDepth{};
             clearDepth.planes = nri::PlaneBits::DEPTH;
             clearDepth.value.depthStencil.depth = 1.0f;
@@ -2144,7 +2370,7 @@ namespace Kite::Passes {
             static_cast<float>(vpRect.Height),
             0.0f, 1.0f});
         commands.SetScissor(scissorRect);
-        if (!reflectionMRT && !sssMRT && !f.Stage1PreOpaqueRan) commands.SetPipeline(f.ActivePipeline);
+        if (!reflectionMRT && !sssMRT && !preDepthRan) commands.SetPipeline(f.ActivePipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
 
         auto& activeSlot = m_Slots[m_ActiveSlot];
@@ -2176,7 +2402,7 @@ namespace Kite::Passes {
         uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
 
         std::string indirectErr;
-        if (!BindCameraIndirectAndDraw(commands, m_Recorder, fs, false, drawRef, entityRef, byteRef, indirectErr)) {
+        if (!BindCameraIndirectAndDraw(commands, m_Recorder, fs, false, false, drawRef, entityRef, byteRef, indirectErr)) {
             m_Recorder.EndRendering();
             return RenderPassResult::Failed("OpaqueAndSky: " + indirectErr);
         }

@@ -21,9 +21,9 @@ namespace Kite {
     KITE_API std::string AssembleVisBufferStage1ExtractWPOShader(std::string_view declarations, std::string_view wpoFunction);
     // Reserved lighting/visibility inputs are supplied by the renderer, never
     // exposed as editable material properties. Keep physical reflection intact.
-    bool IsMaterialSurfaceEngineResource(const RHI::RHIShaderResourceBinding& resource);
-    bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer);
-    bool ValidateMaterialSurfaceEngineBuffers(const RHI::RHIShaderReflection& reflection, std::string& diagnostic);
-    void StripMaterialSurfaceEngineBindings(RHI::RHIShaderReflection& editableReflection);
-    uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout);
+    KITE_API bool IsMaterialSurfaceEngineResource(const RHI::RHIShaderResourceBinding& resource);
+    KITE_API bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer);
+    KITE_API bool ValidateMaterialSurfaceEngineBuffers(const RHI::RHIShaderReflection& reflection, std::string& diagnostic);
+    KITE_API void StripMaterialSurfaceEngineBindings(RHI::RHIShaderReflection& editableReflection);
+    KITE_API uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout);
 }

@@ -29,6 +29,7 @@ namespace Kite {
         RHI::RHIShaderBytecode SSSFragment;
         RHI::RHIShaderBytecode ReflectionSSSFragment;
         RHI::RHIShaderBytecode ReceiverPrepFragment;
+        RHI::RHIShaderBytecode DepthOnlyFragment;
         RHI::RHIShaderBytecode ParticleFragment;
         RHI::RHIShaderBytecode ParticleReactiveFragment;
         RHI::RHIShaderBytecode ParticleNormalFragment;
@@ -36,6 +37,8 @@ namespace Kite {
         RHI::RHIShaderReflection SkinnedReflection;
         RHI::RHIShaderReflection ReceiverPrepReflection;
         RHI::RHIShaderReflection SkinnedReceiverPrepReflection;
+        RHI::RHIShaderReflection DepthOnlyReflection;
+        RHI::RHIShaderReflection SkinnedDepthOnlyReflection;
         RHI::RHIShaderReflection ParticleBillboardReflection;
         RHI::RHIShaderReflection ParticleRibbonReflection;
         RHI::RHIShaderReflection ParticleMeshReflection;
@@ -57,6 +60,8 @@ namespace Kite {
         std::string BindlessLayoutKey;
         RHI::RHIShaderBytecode BindlessReceiverPrepFragment;
         RHI::RHIShaderReflection BindlessReceiverPrepReflection;
+        RHI::RHIShaderBytecode BindlessDepthOnlyFragment;
+        RHI::RHIShaderReflection BindlessDepthOnlyReflection;
 
         // M26-B1.2: Bindless Compute VisBuffer Material Evaluation variant
         MaterialGraphBindlessEligibility VisMaterialEvalEligibility;

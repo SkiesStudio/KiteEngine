@@ -110,6 +110,20 @@ namespace Kite {
         std::shared_ptr<RHI::RHIPipelineLayout> SkinnedReceiverPrepPipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> BindlessReceiverPrepPipelineLayout;
 
+        // M29-A0.2: Decoupled depth-only pre-pass variants (Cutout alpha-test / VS-only Opaque)
+        RHI::RHIShaderBytecode DepthOnlyPSBytecode;
+        RHI::RHIShaderBytecode BindlessDepthOnlyPSBytecode;
+        bool HasDepthOnlyPass = false;
+        bool HasBindlessDepthOnlyPass = false;
+        RHI::RHIShaderReflection DepthOnlyReflection;
+        RHI::RHIShaderReflection BindlessDepthOnlyReflection;
+        RHI::RHIAutoPipelineLayout DepthOnlyLayoutDescription;
+        RHI::RHIAutoPipelineLayout SkinnedDepthOnlyLayoutDescription;
+        RHI::RHIAutoPipelineLayout BindlessDepthOnlyLayoutDescription;
+        std::shared_ptr<RHI::RHIPipelineLayout> DepthOnlyPipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> SkinnedDepthOnlyPipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> BindlessDepthOnlyPipelineLayout;
+
         // M26-B1.2: Compute VisBuffer MaterialGraph evaluation variant
         RHI::RHIShaderBytecode VisMaterialEvalCSBytecode;
         bool HasVisMaterialEvalPass = false;
@@ -160,6 +174,10 @@ namespace Kite {
 
     nri::Pipeline* CreateCustomReceiverPrepPipeline(const CustomReadyGeneration& generation,
         nri::Format depthFormat, uint8_t samples, CullMode cull,
+        bool reverseWinding = false, bool skinned = false, bool bindless = false);
+
+    nri::Pipeline* CreateCustomDepthOnlyPipeline(const CustomReadyGeneration& generation,
+        nri::Format depthFormat, uint8_t samples, SurfaceType surface, CullMode cull,
         bool reverseWinding = false, bool skinned = false, bool bindless = false);
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,

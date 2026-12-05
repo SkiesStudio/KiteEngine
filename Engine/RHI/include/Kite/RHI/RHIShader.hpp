@@ -183,17 +183,17 @@ namespace Kite::RHI {
 #undef FindResource
 #endif
 
-        const RHIShaderResourceBinding* FindResource(const std::string& name) const;
-        const RHIShaderConstantBuffer* FindConstantBuffer(const std::string& name) const;
+        KITE_API const RHIShaderResourceBinding* FindResource(const std::string& name) const;
+        KITE_API const RHIShaderConstantBuffer* FindConstantBuffer(const std::string& name) const;
 
         const RHIShaderResourceBinding* GetResource(const std::string& name) const { return FindResource(name); }
         const RHIShaderConstantBuffer* GetConstantBuffer(const std::string& name) const { return FindConstantBuffer(name); }
 
         // Build unified NRI PipelineLayoutDesc layout data (Root Signatures for D3D12 & Descriptor Set Layouts for Vulkan)
-        RHIAutoPipelineLayout BuildPipelineLayoutDesc(uint32_t rootRegisterSpace = 0) const;
+        KITE_API RHIAutoPipelineLayout BuildPipelineLayoutDesc(uint32_t rootRegisterSpace = 0) const;
 
         // Merge multiple shader reflections (e.g. VS + PS) into a unified cross-stage reflection
-        static RHIShaderReflection Merge(const std::vector<RHIShaderReflection>& reflections);
+        KITE_API static RHIShaderReflection Merge(const std::vector<RHIShaderReflection>& reflections);
     };
 
     struct RHIShaderCompileResult {

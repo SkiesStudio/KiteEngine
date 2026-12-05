@@ -157,6 +157,49 @@ namespace Kite {
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
+    nri::Pipeline* CreateCustomDepthOnlyPipeline(const CustomReadyGeneration& generation,
+        nri::Format depthFormat, uint8_t sampleCount, SurfaceType surface, CullMode cullMode,
+        bool reverseWinding, bool skinned, bool bindless) {
+        using namespace RHI;
+        if (skinned && !generation.HasSkinnedPass) return nullptr;
+        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        if (!vsBytecode.IsValid()) return nullptr;
+
+        RHIGraphicsPipelineDesc gfxDesc;
+        if (surface == SurfaceType::Cutout) {
+            if (bindless && (skinned || !generation.HasBindlessDepthOnlyPass ||
+                             !generation.BindlessDepthOnlyPSBytecode.IsValid())) {
+                return nullptr;
+            }
+            if (!bindless && (!generation.HasDepthOnlyPass || !generation.DepthOnlyPSBytecode.IsValid())) {
+                return nullptr;
+            }
+            const auto& layout = bindless
+                ? generation.BindlessDepthOnlyPipelineLayout
+                : (skinned ? generation.SkinnedDepthOnlyPipelineLayout : generation.DepthOnlyPipelineLayout);
+            if (!layout || !layout->IsValid()) return nullptr;
+            gfxDesc.Layout = layout.get();
+            gfxDesc.Shaders = {
+                vsBytecode,
+                bindless ? generation.BindlessDepthOnlyPSBytecode : generation.DepthOnlyPSBytecode
+            };
+        } else {
+            const auto& layout = bindless
+                ? generation.BindlessPipelineLayout
+                : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
+            if (!layout || !layout->IsValid()) return nullptr;
+            gfxDesc.Layout = layout.get();
+            gfxDesc.Shaders = { vsBytecode };
+        }
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
+        gfxDesc.DepthStencil.DepthTestEnable = true;
+        gfxDesc.DepthStencil.DepthWriteEnable = true;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
+        gfxDesc.SampleCount = sampleCount;
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
         VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,
         uint8_t sampleCount, bool reactivePass,
@@ -849,6 +892,19 @@ namespace Kite {
                 return result;
             }
         }
+        RHI::RHIShaderCompileResult depthOnlyResult;
+        static const std::regex depthOnlyRegex(R"(\bPSDepthOnlyMain\s*\()");
+        const bool hasDepthOnlyPass = std::regex_search(inspectSource, depthOnlyRegex);
+        if (hasDepthOnlyPass) {
+            auto depthDesc = psDesc;
+            depthDesc.EntryPoint = "PSDepthOnlyMain";
+            depthDesc.Macros.push_back({ "KITE_DEPTH_ONLY_PREPASS", "1" });
+            depthOnlyResult = compiler.Compile(depthDesc);
+            if (!depthOnlyResult.Success) {
+                result.Diagnostic = "Depth-only companion compilation failed: " + depthOnlyResult.ErrorMessage;
+                return result;
+            }
+        }
         static const std::regex reflectionMainRegex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()");
         const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(inspectSource, reflectionMainRegex);
         RHI::RHIShaderCompileResult reflectionResult;
@@ -968,6 +1024,22 @@ namespace Kite {
                 if (prepLayout->Init(generation->ReceiverPrepLayoutDescription)) {
                     generation->ReceiverPrepPipelineLayout = std::move(prepLayout);
                     generation->HasReceiverPrepPass = true;
+                }
+            }
+        }
+        if (hasDepthOnlyPass && depthOnlyResult.Bytecode.IsValid()) {
+            generation->DepthOnlyPSBytecode = depthOnlyResult.Bytecode;
+            generation->DepthOnlyReflection = RHI::RHIShaderReflection::Merge({ vsResult.Reflection, depthOnlyResult.Reflection });
+            uint32_t depthRootSpace = 0;
+            for (const auto& resource : generation->DepthOnlyReflection.Resources) {
+                depthRootSpace = std::max(depthRootSpace, resource.Space + 1);
+            }
+            generation->DepthOnlyLayoutDescription = generation->DepthOnlyReflection.BuildPipelineLayoutDesc(depthRootSpace);
+            if (generation->DepthOnlyLayoutDescription.RootConstants.empty()) {
+                auto depthLayout = std::make_shared<RHI::RHIPipelineLayout>();
+                if (depthLayout->Init(generation->DepthOnlyLayoutDescription)) {
+                    generation->DepthOnlyPipelineLayout = std::move(depthLayout);
+                    generation->HasDepthOnlyPass = true;
                 }
             }
         }

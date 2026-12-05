@@ -439,6 +439,16 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
 }
 #endif
 
+#ifdef KITE_DEPTH_ONLY_PREPASS
+void PSDepthOnlyMain(PSInput input) {
+    KiteSetGraphSurfaceContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
+    if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
+        discard;
+    }
+}
+#endif
+
 #ifdef KITE_PARTICLE_VERTEX
 static const float2 c_VFXQuadCornerPos[4] = {
     float2(-0.5, -0.5),

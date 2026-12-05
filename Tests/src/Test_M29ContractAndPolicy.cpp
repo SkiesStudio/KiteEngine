@@ -1,4 +1,7 @@
+#include <Kite/CustomShaderInterface.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
@@ -370,6 +373,187 @@ namespace {
         return ok;
     }
 
+    bool TestMaterialGraphSpace2VSMWhitelisting() {
+        using namespace Kite;
+        using namespace Kite::RHI;
+        bool ok = true;
+
+        RHIShaderConstantBuffer vsmCB{};
+        vsmCB.Name = "VSMReceiverConstants";
+        vsmCB.Space = 2u;
+        vsmCB.BindPoint = 13u;
+        vsmCB.Size = 256u;
+        ok &= Check(IsMaterialSurfaceEngineBuffer(vsmCB),
+                    "IsMaterialSurfaceEngineBuffer must accept VSMReceiverConstants at b13, space2");
+
+        RHIShaderResourceBinding vsmCBRes{};
+        vsmCBRes.Name = "VSMReceiverConstants";
+        vsmCBRes.Type = RHIResourceType::ConstantBuffer;
+        vsmCBRes.Space = 2u;
+        vsmCBRes.BindPoint = 13u;
+        vsmCBRes.BindCount = 1u;
+        vsmCBRes.Stage = RHIShaderStage::Fragment;
+
+        RHIShaderResourceBinding vsmPagesRes{};
+        vsmPagesRes.Name = "u_VSMPhysicalShadowPages";
+        vsmPagesRes.Type = RHIResourceType::Texture;
+        vsmPagesRes.Space = 2u;
+        vsmPagesRes.BindPoint = 14u;
+        vsmPagesRes.BindCount = 1u;
+        vsmPagesRes.TextureDimension = kRHITextureDimension2D;
+        vsmPagesRes.Stage = RHIShaderStage::Fragment;
+
+        RHIShaderResourceBinding vsmTableRes{};
+        vsmTableRes.Name = "g_VSMPageTable";
+        vsmTableRes.Type = RHIResourceType::StructuredBuffer;
+        vsmTableRes.Space = 2u;
+        vsmTableRes.BindPoint = 15u;
+        vsmTableRes.BindCount = 1u;
+        vsmTableRes.Stage = RHIShaderStage::Fragment;
+
+        RHIShaderResourceBinding vsmViewsRes{};
+        vsmViewsRes.Name = "g_VSMViews";
+        vsmViewsRes.Type = RHIResourceType::StructuredBuffer;
+        vsmViewsRes.Space = 2u;
+        vsmViewsRes.BindPoint = 16u;
+        vsmViewsRes.BindCount = 1u;
+        vsmViewsRes.Stage = RHIShaderStage::Fragment;
+
+        ok &= Check(IsMaterialSurfaceEngineResource(vsmCBRes) &&
+                    IsMaterialSurfaceEngineResource(vsmPagesRes) &&
+                    IsMaterialSurfaceEngineResource(vsmTableRes) &&
+                    IsMaterialSurfaceEngineResource(vsmViewsRes),
+                    "IsMaterialSurfaceEngineResource must accept VSM space2 bindings (b13, t14, t15, t16)");
+
+        RHIShaderReflection refl{};
+        refl.Format = RHIShaderFormat::SPIRV;
+        refl.Stage = RHIShaderStage::Vertex;
+        refl.AdditionalStages = nri::StageBits::FRAGMENT_SHADER;
+        refl.VertexInputs.push_back({"POSITION", 0u, 3u});
+
+        auto addCB = [&](const char* name, uint32_t space, uint32_t bp, uint32_t size, RHIShaderStage stage, nri::StageBits extra) {
+            RHIShaderConstantBuffer cb{};
+            cb.Name = name;
+            cb.Space = space;
+            cb.BindPoint = bp;
+            cb.Size = size;
+            if (std::string_view(name) == "EngineObject") {
+                cb.Variables.push_back({"u_Model", 0u, 64u, RHIShaderScalarType::Float, 4u, 4u, 0u, false});
+            } else if (std::string_view(name) == "EngineScene") {
+                cb.Variables.push_back({"u_ViewProjection", 0u, 64u, RHIShaderScalarType::Float, 4u, 4u, 0u, false});
+                cb.Variables.push_back({"u_CameraPosition", 64u, 16u, RHIShaderScalarType::Float, 1u, 4u, 0u, false});
+                cb.Variables.push_back({"u_SunDirection", 80u, 16u, RHIShaderScalarType::Float, 1u, 4u, 0u, false});
+                cb.Variables.push_back({"u_SunColor", 96u, 16u, RHIShaderScalarType::Float, 1u, 4u, 0u, false});
+                cb.Variables.push_back({"u_Projection", 112u, 64u, RHIShaderScalarType::Float, 4u, 4u, 0u, false});
+                cb.Variables.push_back({"u_SubsurfaceObjectKey", 176u, 4u, RHIShaderScalarType::Float, 1u, 1u, 0u, false});
+                cb.Variables.push_back({"u_Time", 180u, 4u, RHIShaderScalarType::Float, 1u, 1u, 0u, false});
+                cb.Variables.push_back({"u_PrevTime", 184u, 4u, RHIShaderScalarType::Float, 1u, 1u, 0u, false});
+                cb.Variables.push_back({"u_DeltaTime", 188u, 4u, RHIShaderScalarType::Float, 1u, 1u, 0u, false});
+            }
+            refl.ConstantBuffers.push_back(std::move(cb));
+
+            RHIShaderResourceBinding res{};
+            res.Name = name;
+            res.Type = RHIResourceType::ConstantBuffer;
+            res.Space = space;
+            res.BindPoint = bp;
+            res.BindCount = 1u;
+            res.Stage = stage;
+            res.AdditionalStages = extra;
+            refl.Resources.push_back(std::move(res));
+        };
+        auto addRes = [&](const char* name, RHIResourceType type, uint32_t space, uint32_t bp, uint32_t dim, RHIShaderStage stage) {
+            RHIShaderResourceBinding res{};
+            res.Name = name;
+            res.Type = type;
+            res.Space = space;
+            res.BindPoint = bp;
+            res.BindCount = 1u;
+            res.TextureDimension = dim;
+            res.Stage = stage;
+            refl.Resources.push_back(std::move(res));
+        };
+
+        addCB("EngineObject", 0u, 0u, 64u, RHIShaderStage::Vertex, nri::StageBits{});
+        addCB("EngineScene", 0u, 1u, 256u, RHIShaderStage::Vertex, nri::StageBits::FRAGMENT_SHADER);
+        addCB("CascadeReceiver", 0u, 4u, 304u, RHIShaderStage::Fragment, nri::StageBits{});
+        addCB("LocalShadowReceiver", 0u, 5u, 1680u, RHIShaderStage::Fragment, nri::StageBits{});
+        addCB("VSMReceiverConstants", 2u, 13u, 256u, RHIShaderStage::Fragment, nri::StageBits{});
+
+        addRes("u_BRDFLUT", RHIResourceType::Texture, 2u, 2u, kRHITextureDimension2D, RHIShaderStage::Fragment);
+        addRes("u_CascadeDepth", RHIResourceType::Texture, 2u, 3u, kRHITextureDimension2DArray, RHIShaderStage::Fragment);
+        addRes("u_LocalShadowDepth", RHIResourceType::Texture, 2u, 4u, kRHITextureDimension2D, RHIShaderStage::Fragment);
+        addRes("u_VSMPhysicalShadowPages", RHIResourceType::Texture, 2u, 14u, kRHITextureDimension2D, RHIShaderStage::Fragment);
+        addRes("g_VSMPageTable", RHIResourceType::StructuredBuffer, 2u, 15u, 0u, RHIShaderStage::Fragment);
+        addRes("g_VSMViews", RHIResourceType::StructuredBuffer, 2u, 16u, 0u, RHIShaderStage::Fragment);
+        addRes("u_EnvironmentSampler", RHIResourceType::Sampler, 2u, 0u, 0u, RHIShaderStage::Fragment);
+        addRes("u_ShadowSampler", RHIResourceType::Sampler, 2u, 1u, 0u, RHIShaderStage::Fragment);
+
+        std::string diag;
+        ok &= Check(ValidateMaterialSurfaceEngineBuffers(refl, diag),
+                    "ValidateMaterialSurfaceEngineBuffers must accept valid VSM space2 layout");
+        ok &= Check(!CustomShaderInterface::HasVulkanBindingCollision(refl, diag),
+                    "HasVulkanBindingCollision must report no collisions for b13 / t14..t16 in space2");
+
+        MaterialHLSLSource src{};
+        MaterialBindingPlan plan{};
+        std::string key;
+        MaterialGraphDiagnostic mgErr{};
+        const bool buildOk = MaterialGraphProgram::BuildLayout(src, refl, plan, key, &mgErr);
+        ok &= Check(buildOk,
+                    ("MaterialGraphProgram::BuildLayout failed with VSM space2 bindings: " + mgErr.Message).c_str());
+
+        auto bindlessRefl = refl;
+        RHIShaderResourceBinding bindlessTex{};
+        bindlessTex.Name = "g_BindlessTextures2D";
+        bindlessTex.Type = RHIResourceType::Texture;
+        bindlessTex.Space = 9u;
+        bindlessTex.BindPoint = 2048u;
+        bindlessTex.BindCount = 4096u;
+        bindlessTex.TextureDimension = kRHITextureDimension2D;
+        bindlessTex.Stage = RHIShaderStage::Fragment;
+        bindlessRefl.Resources.push_back(bindlessTex);
+
+        MaterialHLSLSource bindlessSrc{};
+        bindlessSrc.UsesBindlessSpace9 = true;
+        std::string bindlessKey;
+        MaterialGraphDiagnostic bindlessErr{};
+        const bool bindlessOk = MaterialGraphProgram::ValidateBindlessLayout(bindlessSrc, bindlessRefl, bindlessKey, &bindlessErr);
+        ok &= Check(bindlessOk,
+                    ("ValidateBindlessLayout failed with VSM space2 bindings: " + bindlessErr.Message).c_str());
+
+        const auto autoLayout = bindlessRefl.BuildPipelineLayoutDesc(10u);
+        const uint32_t rootDwords = ComputeAutoPipelineLayoutRootDwords(autoLayout);
+        ok &= Check(rootDwords < 64u && autoLayout.DescriptorSets.size() <= 7u,
+                    "MaterialGraph auto layout must remain < 64 DWORDs and <= 7 descriptor sets");
+
+        // Negative tests: wrong CB size and Vulkan binding collision on b15 + t15 in space2
+        auto badSizeRefl = refl;
+        badSizeRefl.ConstantBuffers.back().Size = 128u;
+        ok &= Check(!ValidateMaterialSurfaceEngineBuffers(badSizeRefl, diag),
+                    "ValidateMaterialSurfaceEngineBuffers must reject incompatible VSMReceiverConstants size");
+
+        auto collidingRefl = refl;
+        RHIShaderConstantBuffer badCBCB{};
+        badCBCB.Name = "BadCollisionCB";
+        badCBCB.Space = 2u;
+        badCBCB.BindPoint = 15u; // Collides with g_VSMPageTable at t15, space2 in Vulkan!
+        badCBCB.Size = 64u;
+        collidingRefl.ConstantBuffers.push_back(badCBCB);
+        RHIShaderResourceBinding badCB{};
+        badCB.Name = "BadCollisionCB";
+        badCB.Type = RHIResourceType::ConstantBuffer;
+        badCB.Space = 2u;
+        badCB.BindPoint = 15u;
+        badCB.BindCount = 1u;
+        badCB.Stage = RHIShaderStage::Fragment;
+        collidingRefl.Resources.push_back(badCB);
+        ok &= Check(CustomShaderInterface::HasVulkanBindingCollision(collidingRefl, diag),
+                    "HasVulkanBindingCollision must detect cbuffer/StructuredBuffer register collision in space2");
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -379,6 +563,7 @@ int main() {
     ok &= TestMultiViewIsolationAndPerInstanceOptIn();
     ok &= TestRootSignaturesAndM29PassOrder();
     ok &= TestProjectBudgetsAndMemoryTelemetry();
+    ok &= TestMaterialGraphSpace2VSMWhitelisting();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

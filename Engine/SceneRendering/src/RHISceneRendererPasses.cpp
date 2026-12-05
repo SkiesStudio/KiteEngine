@@ -348,6 +348,10 @@ namespace Kite {
                     return budget.Supported ? static_cast<uint32_t>(budget.Tier) : 0u;
                 }());
         const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        const bool hasIsolatedVSMState =
+            (view.Kind == RenderViewKind::Main) ||
+            (view.Kind == RenderViewKind::SecondaryCamera &&
+             m_ActiveViewOverrides && m_ActiveViewOverrides->ViewInstanceKey != 0u);
         ViewRoutePolicyInput earlyRouteInput{};
         earlyRouteInput.ViewKind = view.Kind;
         earlyRouteInput.EffectiveMSAASamples = activeSampleCount;
@@ -355,6 +359,7 @@ namespace Kite {
         earlyRouteInput.IsSubCapture = captureActive || planarActive;
         earlyRouteInput.HasAdmittedMeshletProducts = explicitVisRequested || earlyHasAdmittedMeshlets;
         earlyRouteInput.HasSkeletalMeshes = !world.Skins.empty();
+        earlyRouteInput.HasIsolatedVSMState = hasIsolatedVSMState;
         earlyRouteInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         earlyRouteInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
         earlyRouteInput.RequestRayTracing = requestRayTracing;
@@ -1909,6 +1914,7 @@ namespace Kite {
         routeInput.IsSubCapture = captureActive || planarActive;
         routeInput.HasAdmittedMeshletProducts = explicitVisRequested || worldHasAdmittedMeshlets;
         routeInput.HasSkeletalMeshes = !world.Skins.empty();
+        routeInput.HasIsolatedVSMState = hasIsolatedVSMState;
         routeInput.HasDeformedVertexArena = false;
         routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         routeInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
@@ -1916,6 +1922,22 @@ namespace Kite {
         routeInput.ActiveDecalCount = static_cast<uint32_t>(activeDecalIndices.size());
         routeInput.BindlessTier = activeBindlessTier;
         m_LastEffectiveViewRoute = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
+        const bool useVSM =
+            m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps &&
+            !captureActive && !planarActive && activeSampleCount == 1 &&
+            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV;
+        if (!useVSM && m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps) {
+            m_LastEffectiveViewRoute.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
+            m_LastEffectiveViewRoute.ForwardDepthPrepassRequired = false;
+            m_LastEffectiveViewRoute.ShadowRouteReason = !sceneDepthHasSRV
+                ? "vsm_depth_srv_unavailable"
+                : "vsm_route_prerequisites_unavailable";
+            viewCtx.Diagnostics().AddFallback(
+                "VirtualShadowMaps fell back to M23CascadedAndLocal: " + m_LastEffectiveViewRoute.ShadowRouteReason);
+        }
+        const bool useForwardDepthPrepass = useVSM && !useDecals;
+        fs.UseVSM = useVSM;
+        fs.UseForwardDepthPrepass = useForwardDepthPrepass;
         if (!useDecals && m_LastEffectiveViewRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
             m_LastEffectiveViewRoute.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;
             m_LastEffectiveViewRoute.DecalRouteReason = !sceneDepthHasSRV
@@ -2259,7 +2281,8 @@ namespace Kite {
             useSSR, usePlanarResolve, useSSS, useDDGI, useSurfaceNormal,
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady,
             !useVisibilityBuffer && m_LastEffectiveViewRoute.GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD,
-            useDecals
+            useDecals,
+            useForwardDepthPrepass
         });
 
         {
@@ -2519,8 +2542,13 @@ namespace Kite {
                 m_PassScheduler.AddBorrowed(m_DecalBufferPass->TileCullStage());
                 m_PassScheduler.AddBorrowed(m_DecalBufferPass->ProjectStage());
             }
-        } else if (needDecalZeroClear && m_DecalBufferPass) {
-            m_PassScheduler.AddBorrowed(m_DecalBufferPass->ClearCorrespondenceStage());
+        } else {
+            if (useForwardDepthPrepass) {
+                m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->ForwardDepthPrepassStage());
+            }
+            if (needDecalZeroClear && m_DecalBufferPass) {
+                m_PassScheduler.AddBorrowed(m_DecalBufferPass->ClearCorrespondenceStage());
+            }
         }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {

@@ -121,6 +121,8 @@ namespace Kite::Passes {
         bool UseDDGI = false;
         bool UseTAA = false;
         bool UseDecals = false;
+        bool UseVSM = false;
+        bool UseForwardDepthPrepass = false;
         bool ClearStage1Targets = false;
         bool DeferOpaqueBatchPrep = false;
         bool OpaqueBatchesPrepared = false;

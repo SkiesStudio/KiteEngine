@@ -173,7 +173,11 @@ namespace Kite {
         outDetails.clear();
         for (const auto& cb : reflection.ConstantBuffers) {
             for (const auto& res : reflection.Resources) {
-                if (res.Type == RHI::RHIResourceType::Texture || res.Type == RHI::RHIResourceType::Sampler) {
+                if (res.Type == RHI::RHIResourceType::Texture ||
+                    res.Type == RHI::RHIResourceType::Sampler ||
+                    res.Type == RHI::RHIResourceType::StructuredBuffer ||
+                    res.Type == RHI::RHIResourceType::StorageBuffer ||
+                    res.Type == RHI::RHIResourceType::StorageTexture) {
                     uint32_t effectiveRegister=res.BindPoint+(res.Type==RHI::RHIResourceType::Sampler?128u:0u);
                     if (cb.Space == res.Space && cb.BindPoint == effectiveRegister) {
                         outDetails = "Collision in space " + std::to_string(cb.Space) + " at register " +

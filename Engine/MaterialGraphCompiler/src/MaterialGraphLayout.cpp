@@ -44,19 +44,21 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
             return fail("Duplicate, array or unsupported-stage descriptor: "+resource.Name);
         bool expected=false;
         if(resource.Type==RHIResourceType::ConstantBuffer) {
-            expected=resource.Space==0 && ((resource.Name=="EngineObject"&&resource.BindPoint==0)||
-                (resource.Name=="EngineScene"&&resource.BindPoint==1)||(resource.Name=="MaterialParameters"&&resource.BindPoint==2));
-            expected = expected || IsMaterialSurfaceEngineResource(resource);
+            expected=(resource.Space==0 && ((resource.Name=="EngineObject"&&resource.BindPoint==0)||
+                (resource.Name=="EngineScene"&&resource.BindPoint==1)||(resource.Name=="MaterialParameters"&&resource.BindPoint==2))) ||
+                IsMaterialSurfaceEngineResource(resource);
             if(!reflection.FindConstantBuffer(resource.Name))return fail("Missing reflected cbuffer storage: "+resource.Name);
-        } else for(const auto& texture:graph.Textures) {
-            const uint32_t expectedDim = texture.IsTextureArray ? kRHITextureDimension2DArray : kRHITextureDimension2D;
-            if(resource.Type==RHIResourceType::Texture && resource.Name==texture.TextureSymbol)
-                expected=resource.Space==1 && resource.BindPoint==texture.Binding && resource.TextureDimension==expectedDim;
-            if(resource.Type==RHIResourceType::Sampler && resource.Name==texture.SamplerSymbol)
-                expected=resource.Space==1 && resource.BindPoint==texture.Binding;
-        }
+        } else {
+            for(const auto& texture:graph.Textures) {
+                const uint32_t expectedDim = texture.IsTextureArray ? kRHITextureDimension2DArray : kRHITextureDimension2D;
+                if(resource.Type==RHIResourceType::Texture && resource.Name==texture.TextureSymbol)
+                    expected=resource.Space==1 && resource.BindPoint==texture.Binding && resource.TextureDimension==expectedDim;
+                if(resource.Type==RHIResourceType::Sampler && resource.Name==texture.SamplerSymbol)
+                    expected=resource.Space==1 && resource.BindPoint==texture.Binding;
+            }
             expected = expected || IsMaterialSurfaceEngineResource(resource);
-            if(!expected)return fail("Descriptor differs from the graph interface: "+resource.Name);
+        }
+        if(!expected)return fail("Descriptor differs from the graph interface: "+resource.Name);
         std::string record="resource";Field(record,resource.Name);Number(record,resource.Type);Number(record,resource.Space);
         Number(record,resource.BindPoint);Number(record,resource.BindCount);Number(record,resource.TextureDimension);
         // Merge represents one stage in Stage and remaining stages in AdditionalStages.
@@ -154,6 +156,16 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
         outPlan.SupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Refraction) |
                                      static_cast<uint32_t>(SurfaceFeature::Absorption) |
                                      static_cast<uint32_t>(SurfaceFeature::Dispersion);
+    }
+    uint32_t maxSpace = 0u;
+    for (const auto& r : reflection.Resources) maxSpace = std::max(maxSpace, r.Space + 1u);
+    const auto autoLayout = reflection.BuildPipelineLayoutDesc(maxSpace);
+    const uint32_t rootDwords = ComputeAutoPipelineLayoutRootDwords(autoLayout);
+    if (rootDwords >= 64u) {
+        return fail("MaterialGraph Root Signature exceeds 64 DWORD D3D12 limit (" + std::to_string(rootDwords) + ")");
+    }
+    if (autoLayout.DescriptorSets.size() > 7u) {
+        return fail("MaterialGraph descriptor set count exceeds limit (" + std::to_string(autoLayout.DescriptorSets.size()) + ")");
     }
     outKey=std::move(key);return true;
 }

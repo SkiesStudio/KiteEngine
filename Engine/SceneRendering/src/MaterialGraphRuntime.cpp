@@ -207,6 +207,71 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             }
         }
     }
+    if (candidate.Program.DepthOnlyFragment.IsValid() &&
+        !candidate.Program.DepthOnlyReflection.Resources.empty()) {
+        native->DepthOnlyPSBytecode = candidate.Program.DepthOnlyFragment;
+        native->DepthOnlyReflection = candidate.Program.DepthOnlyReflection;
+        uint32_t depthRootSpace = 0u;
+        for (const auto& r : native->DepthOnlyReflection.Resources) {
+            depthRootSpace = std::max(depthRootSpace, r.Space + 1u);
+        }
+        native->DepthOnlyLayoutDescription = native->DepthOnlyReflection.BuildPipelineLayoutDesc(depthRootSpace);
+        if (native->DepthOnlyLayoutDescription.RootConstants.empty()) {
+            auto depthLayout = std::make_shared<RHI::RHIPipelineLayout>();
+            if (depthLayout->Init(native->DepthOnlyLayoutDescription)) {
+                native->DepthOnlyPipelineLayout = std::move(depthLayout);
+                native->HasDepthOnlyPass = true;
+            }
+        }
+        if (native->HasDepthOnlyPass && native->HasSkinnedPass &&
+            !candidate.Program.SkinnedDepthOnlyReflection.Resources.empty()) {
+            uint32_t skinDepthSpace = 0u;
+            for (const auto& r : candidate.Program.SkinnedDepthOnlyReflection.Resources) {
+                skinDepthSpace = std::max(skinDepthSpace, r.Space + 1u);
+            }
+            native->SkinnedDepthOnlyLayoutDescription =
+                candidate.Program.SkinnedDepthOnlyReflection.BuildPipelineLayoutDesc(skinDepthSpace);
+            auto skinDepthLayout = std::make_shared<RHI::RHIPipelineLayout>();
+            if (skinDepthLayout->Init(native->SkinnedDepthOnlyLayoutDescription)) {
+                native->SkinnedDepthOnlyPipelineLayout = std::move(skinDepthLayout);
+            } else {
+                native->HasDepthOnlyPass = false;
+            }
+        }
+        if (native->HasBindlessPass && candidate.Program.BindlessDepthOnlyFragment.IsValid() &&
+            !candidate.Program.BindlessDepthOnlyReflection.Resources.empty()) {
+            native->BindlessDepthOnlyPSBytecode = candidate.Program.BindlessDepthOnlyFragment;
+            native->BindlessDepthOnlyReflection = candidate.Program.BindlessDepthOnlyReflection;
+            uint32_t blDepthSpace = 0u;
+            for (const auto& r : native->BindlessDepthOnlyReflection.Resources) {
+                blDepthSpace = std::max(blDepthSpace, r.Space + 1u);
+            }
+            native->BindlessDepthOnlyLayoutDescription =
+                native->BindlessDepthOnlyReflection.BuildPipelineLayoutDesc(blDepthSpace);
+            auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+            const RHI::BindlessTierBudget depthBudget = bindlessReg.IsInitialized()
+                ? bindlessReg.GetTierBudget()
+                : RHI::RHIBindlessRegistry::EvaluateTierBudget(device.GetCapabilities());
+            if (depthBudget.Supported) {
+                for (auto& set : native->BindlessDepthOnlyLayoutDescription.DescriptorSets) {
+                    if (set.RegisterSpace == 9u) {
+                        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                        RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
+                            depthBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                        set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
+                    }
+                }
+                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessDepthOnlyLayoutDescription) < 64u &&
+                    native->BindlessDepthOnlyLayoutDescription.DescriptorSets.size() <= 7u) {
+                    auto blDepthLayout = std::make_shared<RHI::RHIPipelineLayout>();
+                    if (blDepthLayout->Init(native->BindlessDepthOnlyLayoutDescription)) {
+                        native->BindlessDepthOnlyPipelineLayout = std::move(blDepthLayout);
+                        native->HasBindlessDepthOnlyPass = true;
+                    }
+                }
+            }
+        }
+    }
     if(candidate.Program.ParticleBillboardVertex.IsValid() && candidate.Program.ParticleFragment.IsValid()) {
         native->ParticleBillboardVSBytecode=candidate.Program.ParticleBillboardVertex;
         native->ParticleRibbonVSBytecode=candidate.Program.ParticleRibbonVertex;

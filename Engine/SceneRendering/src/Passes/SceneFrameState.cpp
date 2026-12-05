@@ -51,6 +51,11 @@ namespace Kite::Passes {
                                                 CullMode cull, bool reverseWind, bool skinned) {
             return fwd->GetOrCreateStage1Pipeline(depthFmt, samples, cull, reverseWind, skinned);
         };
+        ctx.DepthPrepassActive = UseForwardDepthPrepass;
+        ctx.DepthOnlyCreateBuiltinPipeline = [fwd](nri::Format depthFmt, uint8_t samples,
+                                                   CullMode cull, bool reverseWind, bool skinned) {
+            return fwd->GetOrCreateDepthOnlyPipeline(depthFmt, samples, cull, reverseWind, skinned);
+        };
         ctx.SceneTargetFormat = SceneTargetFormat;
         ctx.DepthFormat = DepthFormat;
         ctx.SampleCount = SampleCount;
@@ -171,7 +176,8 @@ namespace Kite::Passes {
     }
 
     bool SceneFrameState::DeclareForwardPassReads(RenderGraph& graph, const char* passName) const {
-        const bool isPreOpaque = (std::string_view(passName) == "PreOpaqueReceiverPrep");
+        const bool isPreOpaque = (std::string_view(passName) == "PreOpaqueReceiverPrep") ||
+                                 (std::string_view(passName) == "ForwardDepthPrepass");
         nri::DescriptorSet* occlusionSet = isPreOpaque
             ? ForwardPass->GetDDGICaptureOcclusionSet()
             : ForwardPass->GetForwardOcclusionDescriptorSet();

@@ -83,7 +83,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 - [x] **M29-A0.1 (`C29-01`) — Freeze VSM ABI, Capabilities, Budgets & Root Signature Contract:**
   - Probe `SupportsR32UIntStorageAtomics` via `GetFormatSupport(R32_UINT)` (`STORAGE_TEXTURE | STORAGE_TEXTURE_ATOMICS`); define byte-locked `VirtualShadowMapData.hpp`; add `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}` (without int64 atomic gating), `EffectiveShadowRoute`, per-instance `isNaniteDeformationOptIn`, `ProjectCookProfileConfig::{VSMPhysicalPoolBudgetMB, SkeletalDeformedArenaBudgetMB}`, and `MemoryTelemetryRegistry` domains.
   - **Acceptance:** `KiteM29ContractAndPolicyTests` (`ValidateM23PipelineRootSignature`) verifies `< 64`-DWORD Root Signatures and zero collision with M28/M26 register spaces.
-- [ ] **M29-A0.2 (`C29-01`, `C29-02`) — Decoupled Forward Depth Pre-Pass, Multi-View Isolation & MaterialGraph Whitelisting:**
+- [x] **M29-A0.2 (`C29-01`, `C29-02`) — Decoupled Forward Depth Pre-Pass, Multi-View Isolation & MaterialGraph Whitelisting:**
   - Add depth-only `ForwardDepthPrepassStage` when `useVSM && !useDecals` (with `DepthFunc::Equal` / `DepthWrite::Off` on `ForwardOpaquePass`); restrict VSM to `Main` (and isolated `ViewContext` `SecondaryCamera`), routing previews/PiP/sub-captures to M23 CSM/Local; whitelist VSM `space2` bindings in `MaterialSurfaceShader.cpp` & `MaterialGraphLayout.cpp`.
   - **Acceptance:** Material Graph layout validation passes (`< 64` DWORDs, `<= 7` descriptor sets) and secondary views never mutate main VSM tables.
 - [ ] **M29-A1.1 (`C29-02`) — `16K × 16K` Toroidal Clipmaps, Tiered Local Tables & `4K × 4K` Physical Pool:**

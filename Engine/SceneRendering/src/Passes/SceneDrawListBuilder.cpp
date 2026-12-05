@@ -1124,14 +1124,17 @@ namespace Kite::Passes {
 
         const bool reflectionMRT = ctx.UseSSR || ctx.UsePlanarResolve;
         const bool transparent = (passName == "Transparent");
-        const bool stage1PassActive = ctx.Stage1PreOpaqueActive && !transparent;
-        constexpr std::string_view kStage1PassName = "PreOpaqueReceiverPrep";
+        const bool stage1PassActive = (ctx.Stage1PreOpaqueActive || ctx.DepthPrepassActive) && !transparent;
+        const std::string_view kStage1PassName = ctx.Stage1PreOpaqueActive
+            ? std::string_view("PreOpaqueReceiverPrep")
+            : std::string_view("ForwardDepthPrepass");
         std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
 
         for (auto& item : queue) {
             item.Stage1PreparedPipeline = nullptr;
             item.Stage1PipelineLease = {};
             item.Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
+            item.SkipStage1OrDepthPrepass = false;
             const bool useStage1Item = stage1PassActive && item.DepthWrite;
 
             if (item.IsSkinned) {
@@ -1230,32 +1233,83 @@ namespace Kite::Passes {
                     const RHI::RHIAutoPipelineLayout* prepLayoutDesc = nullptr;
                     bool prepUseBindless = false;
                     if (useStage1Item) {
-                        if (tryBindless && generation.HasBindlessReceiverPrepPass &&
-                            generation.BindlessReceiverPrepPipelineLayout &&
-                            generation.BindlessReceiverPrepPipelineLayout->IsValid()) {
-                            prepPipeline = CreateCustomReceiverPrepPipeline(
-                                generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
-                                ctx.ReverseWinding, false, true);
-                            if (prepPipeline) {
-                                prepLayout = generation.BindlessReceiverPrepPipelineLayout;
-                                prepLayoutDesc = &generation.BindlessReceiverPrepLayoutDescription;
-                                prepUseBindless = true;
-                            }
-                        }
-                        if (!prepPipeline && generation.HasReceiverPrepPass) {
-                            const auto& candidatePrepLayout = item.IsSkinned
-                                ? generation.SkinnedReceiverPrepPipelineLayout
-                                : generation.ReceiverPrepPipelineLayout;
-                            if (candidatePrepLayout && candidatePrepLayout->IsValid()) {
+                        if (ctx.Stage1PreOpaqueActive) {
+                            if (tryBindless && generation.HasBindlessReceiverPrepPass &&
+                                generation.BindlessReceiverPrepPipelineLayout &&
+                                generation.BindlessReceiverPrepPipelineLayout->IsValid()) {
                                 prepPipeline = CreateCustomReceiverPrepPipeline(
                                     generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
-                                    ctx.ReverseWinding, item.IsSkinned, false);
+                                    ctx.ReverseWinding, false, true);
                                 if (prepPipeline) {
-                                    prepLayout = candidatePrepLayout;
-                                    prepLayoutDesc = item.IsSkinned
-                                        ? &generation.SkinnedReceiverPrepLayoutDescription
-                                        : &generation.ReceiverPrepLayoutDescription;
-                                    prepUseBindless = false;
+                                    prepLayout = generation.BindlessReceiverPrepPipelineLayout;
+                                    prepLayoutDesc = &generation.BindlessReceiverPrepLayoutDescription;
+                                    prepUseBindless = true;
+                                }
+                            }
+                            if (!prepPipeline && generation.HasReceiverPrepPass) {
+                                const auto& candidatePrepLayout = item.IsSkinned
+                                    ? generation.SkinnedReceiverPrepPipelineLayout
+                                    : generation.ReceiverPrepPipelineLayout;
+                                if (candidatePrepLayout && candidatePrepLayout->IsValid()) {
+                                    prepPipeline = CreateCustomReceiverPrepPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
+                                        ctx.ReverseWinding, item.IsSkinned, false);
+                                    if (prepPipeline) {
+                                        prepLayout = candidatePrepLayout;
+                                        prepLayoutDesc = item.IsSkinned
+                                            ? &generation.SkinnedReceiverPrepLayoutDescription
+                                            : &generation.ReceiverPrepLayoutDescription;
+                                        prepUseBindless = false;
+                                    }
+                                }
+                            }
+                        } else if (ctx.DepthPrepassActive) {
+                            const bool isCutout = (item.SurfaceType == SurfaceType::Cutout);
+                            if (tryBindless) {
+                                const bool hasBindlessDepth = !isCutout
+                                    ? (generation.HasBindlessPass &&
+                                       generation.BindlessPipelineLayout &&
+                                       generation.BindlessPipelineLayout->IsValid())
+                                    : (generation.HasBindlessDepthOnlyPass &&
+                                       generation.BindlessDepthOnlyPipelineLayout &&
+                                       generation.BindlessDepthOnlyPipelineLayout->IsValid());
+                                if (hasBindlessDepth) {
+                                    prepPipeline = CreateCustomDepthOnlyPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.SurfaceType,
+                                        item.CullMode, ctx.ReverseWinding, false, true);
+                                    if (prepPipeline) {
+                                        prepLayout = isCutout
+                                            ? generation.BindlessDepthOnlyPipelineLayout
+                                            : generation.BindlessPipelineLayout;
+                                        prepLayoutDesc = isCutout
+                                            ? &generation.BindlessDepthOnlyLayoutDescription
+                                            : &generation.BindlessLayoutDescription;
+                                        prepUseBindless = true;
+                                    }
+                                }
+                            }
+                            if (!prepPipeline) {
+                                const bool hasNonBindlessDepth = !isCutout
+                                    ? (!item.IsSkinned || generation.HasSkinnedPass)
+                                    : generation.HasDepthOnlyPass;
+                                const auto& candidatePrepLayout = isCutout
+                                    ? (item.IsSkinned ? generation.SkinnedDepthOnlyPipelineLayout : generation.DepthOnlyPipelineLayout)
+                                    : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
+                                if (hasNonBindlessDepth && candidatePrepLayout && candidatePrepLayout->IsValid()) {
+                                    prepPipeline = CreateCustomDepthOnlyPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.SurfaceType,
+                                        item.CullMode, ctx.ReverseWinding, item.IsSkinned, false);
+                                    if (prepPipeline) {
+                                        prepLayout = candidatePrepLayout;
+                                        prepLayoutDesc = isCutout
+                                            ? (item.IsSkinned
+                                                ? &generation.SkinnedDepthOnlyLayoutDescription
+                                                : &generation.DepthOnlyLayoutDescription)
+                                            : (item.IsSkinned
+                                                ? &generation.SkinnedLayoutDescription
+                                                : &generation.LayoutDescription);
+                                        prepUseBindless = false;
+                                    }
                                 }
                             }
                         }
@@ -1354,7 +1408,7 @@ namespace Kite::Passes {
                         }
                         if (!resource.BindlessIndicesCB.UpdateData(&bindlessIndices, sizeof(bindlessIndices))) return false;
                     }
-                    if (useStage1Item && prepPipeline) {
+                    if (ctx.Stage1PreOpaqueActive && useStage1Item && prepPipeline) {
                         if ((!resource.DecalReceiverCB.IsValid() || resource.DecalReceiverCB.GetDesc().Size < 256u) &&
                             !resource.DecalReceiverCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "CustomDecalReceiverCB"))) {
                             return false;
@@ -1519,14 +1573,21 @@ namespace Kite::Passes {
                     }
                     if (useStage1Item) {
                         if (prepPipeline && prepLayout && prepLayoutDesc) {
-                            if (!populateSets(*prepLayout, *prepLayoutDesc, resource.Stage1Sets, prepUseBindless, true, true)) {
+                            const bool reuseMainSets = !ctx.Stage1PreOpaqueActive &&
+                                prepLayout.get() == customLayout.get() &&
+                                prepUseBindless == useBindlessGraph;
+                            if (!populateSets(*prepLayout, *prepLayoutDesc, resource.Stage1Sets, prepUseBindless,
+                                    ctx.Stage1PreOpaqueActive, true, reuseMainSets ? &resource.Sets : nullptr)) {
                                 return false;
                             }
                             resource.Stage1Pipeline = prepPipeline;
                             resource.Stage1Layout = prepLayout.get();
                             resource.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(prepPipeline);
                             if (!resource.Stage1PipelineLease.IsLive()) return false;
-                            if (!graph.DeclareRead(kStage1PassName, resource.DecalReceiverCB.GetCBV())) return false;
+                            if (ctx.Stage1PreOpaqueActive &&
+                                !graph.DeclareRead(kStage1PassName, resource.DecalReceiverCB.GetCBV())) {
+                                return false;
+                            }
                             if (prepUseBindless && resource.BindlessIndicesCB.IsValid() &&
                                 !graph.DeclareRead(kStage1PassName, resource.BindlessIndicesCB.GetCBV())) {
                                 return false;
@@ -1537,6 +1598,8 @@ namespace Kite::Passes {
                             for (auto* set : resource.Stage1Sets) {
                                 if (!graph.DeclareRead(kStage1PassName, set)) return false;
                             }
+                        } else if (!ctx.Stage1PreOpaqueActive) {
+                            item.SkipStage1OrDepthPrepass = true;
                         } else {
                             if (!ctx.Stage1CreateBuiltinPipeline) return false;
                             nri::Pipeline* stage1FallbackPipe = ctx.Stage1CreateBuiltinPipeline(
@@ -1651,11 +1714,20 @@ namespace Kite::Passes {
             }
             nri::Pipeline* neededStage1 = nullptr;
             if (useStage1Item) {
-                if (!ctx.Stage1CreateBuiltinPipeline ||
-                    !(neededStage1 = ctx.Stage1CreateBuiltinPipeline(
-                          ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned))) {
-                    if (outError) *outError = "built-in Stage 1 receiver prep pipeline creation failed";
-                    return false;
+                if (ctx.Stage1PreOpaqueActive) {
+                    if (!ctx.Stage1CreateBuiltinPipeline ||
+                        !(neededStage1 = ctx.Stage1CreateBuiltinPipeline(
+                              ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned))) {
+                        if (outError) *outError = "built-in Stage 1 receiver prep pipeline creation failed";
+                        return false;
+                    }
+                } else if (ctx.DepthPrepassActive) {
+                    if (!ctx.DepthOnlyCreateBuiltinPipeline ||
+                        !(neededStage1 = ctx.DepthOnlyCreateBuiltinPipeline(
+                              ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned))) {
+                        if (outError) *outError = "built-in depth prepass pipeline creation failed";
+                        return false;
+                    }
                 }
             }
             const MaterialDedupeKey dedupeKey = MakeMaterialDedupeKey(item, refractionReady);
@@ -1912,7 +1984,7 @@ namespace Kite::Passes {
         bool ShouldSkipOpaqueItem(const DrawItem& item, bool stage1PreOpaque) {
             return item.HandledByVisibilityBuffer ||
                    item.HandledByGPUIndirect ||
-                   (stage1PreOpaque && !item.DepthWrite);
+                   (stage1PreOpaque && (!item.DepthWrite || item.SkipStage1OrDepthPrepass));
         }
     }
 
@@ -1933,6 +2005,16 @@ namespace Kite::Passes {
                                                       uint32_t& ioDrawCallCount,
                                                       uint32_t& ioRenderedEntityCount,
                                                       uint64_t& ioStreamedTransformBytes) const {
+        return RenderOpaqueBatchesInternal(commands, list, state, recorder, true, ioDrawCallCount, ioRenderedEntityCount, ioStreamedTransformBytes);
+    }
+
+    bool SceneDrawListBuilder::RenderDepthPrepassBatches(RHICommandBuffer& commands,
+                                                         const SceneDrawList& list,
+                                                         const ForwardDrawBindState& state,
+                                                         PassRecorder& recorder,
+                                                         uint32_t& ioDrawCallCount,
+                                                         uint32_t& ioRenderedEntityCount,
+                                                         uint64_t& ioStreamedTransformBytes) const {
         return RenderOpaqueBatchesInternal(commands, list, state, recorder, true, ioDrawCallCount, ioRenderedEntityCount, ioStreamedTransformBytes);
     }
 

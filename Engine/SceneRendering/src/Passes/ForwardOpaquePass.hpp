@@ -82,6 +82,7 @@ namespace Kite::Passes {
         bool OpaqueNormalValid = false;
         bool EnableCameraGPUIndirect = false;
         bool Stage1PreOpaqueRan = false;
+        bool ForwardDepthPrepassRan = false;
     };
 
     class ForwardOpaquePass final : public IRenderPass {
@@ -90,6 +91,21 @@ namespace Kite::Passes {
         public:
             explicit PreOpaqueStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
             const char* GetName() const override { return "PreOpaqueReceiverPrep"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            ForwardOpaquePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class ForwardDepthPrepassStagePass final : public IRenderPass {
+        public:
+            explicit ForwardDepthPrepassStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "ForwardDepthPrepass"; }
             RenderPassResult Configure(const RenderPassContext& context) override;
             void Declare(RenderGraph& graph) override;
             RenderPassResult Prepare(const RenderPassContext& context) override;
@@ -159,6 +175,7 @@ namespace Kite::Passes {
 
         LightingAndShadowsStagePass& LightingAndShadowsStage() { return m_LightingStage; }
         PreOpaqueStagePass& PreOpaqueStage() { return m_PreOpaqueStage; }
+        ForwardDepthPrepassStagePass& ForwardDepthPrepassStage() { return m_ForwardDepthPrepassStage; }
         CameraIndirectCullStagePass& CameraIndirectCullStage() { return m_CameraIndirectStage; }
         uint32_t GetCameraIndirectBatchCount() const { return m_CameraIndirectActive ? static_cast<uint32_t>(m_IndirectBuckets.size()) : 0u; }
         uint32_t GetCameraIndirectCandidateCount() const { return m_CameraIndirectCandidateCount; }
@@ -198,6 +215,12 @@ namespace Kite::Passes {
                                                  bool reverseWinding = false,
                                                  bool skinned = false,
                                                  bool indirectArena = false);
+        nri::Pipeline* GetOrCreateDepthOnlyPipeline(nri::Format depthFormat = nri::Format::D32_SFLOAT,
+                                                    uint8_t sampleCount = 1,
+                                                    Kite::CullMode cullMode = Kite::CullMode::None,
+                                                    bool reverseWinding = false,
+                                                    bool skinned = false,
+                                                    bool indirectArena = false);
         nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
 
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
@@ -274,6 +297,7 @@ namespace Kite::Passes {
             uint32_t CandidateCount = 0u;
             nri::Pipeline* Pipeline = nullptr;
             nri::Pipeline* Stage1Pipeline = nullptr;
+            nri::Pipeline* DepthOnlyPipeline = nullptr;
             bool DepthWrite = true;
             nri::Descriptor* MaterialCBV = nullptr;
             nri::DescriptorSet* MaterialSet = nullptr;
@@ -312,6 +336,7 @@ namespace Kite::Passes {
                                        PassRecorder& recorder,
                                        const SceneFrameState& fs,
                                        bool stage1PreOpaque,
+                                       bool depthOnlyPrepass,
                                        uint32_t& drawRef,
                                        uint32_t& entityRef,
                                        uint64_t& byteRef,
@@ -352,6 +377,8 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReflectionSSSPixelShaderIndirect;
         RHI::RHIShaderBytecode m_ReceiverPrepPixelShader;
         RHI::RHIShaderBytecode m_ReceiverPrepPixelShaderIndirect;
+        RHI::RHIShaderBytecode m_DepthOnlyPixelShader;
+        RHI::RHIShaderBytecode m_DepthOnlyPixelShaderIndirect;
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
         GPUIndirectCuller m_CameraIndirectCuller;
@@ -365,6 +392,7 @@ namespace Kite::Passes {
         PassRecorder m_Recorder;
         LightingAndShadowsStagePass m_LightingStage{*this};
         PreOpaqueStagePass m_PreOpaqueStage{*this};
+        ForwardDepthPrepassStagePass m_ForwardDepthPrepassStage{*this};
         CameraIndirectCullStagePass m_CameraIndirectStage{*this};
     };
 }

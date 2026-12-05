@@ -639,3 +639,31 @@ Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
     outPrep.LayerMask = receiverMask;
     return outPrep;
 }
+
+void PSDepthOnlyMain(PSInput input) {
+    KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+
+#ifdef KITE_INDIRECT_ARENA_FORWARD
+    const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
+    const float4 colorPrimary   = fwdMat.ColorPrimary;
+    const float4 colorSecondary = fwdMat.ColorSecondary;
+    const float4 matExtra       = fwdMat.MaterialExtra;
+    const float tileScale = max(0.01, fwdMat.Params.x);
+    const int shadingMode = (int)fwdMat.Params.y;
+#else
+    const float4 colorPrimary   = u_ColorPrimary;
+    const float4 colorSecondary = u_ColorSecondary;
+    const float4 matExtra       = u_MaterialExtra;
+    const float tileScale = max(0.01, u_Params.x);
+    const int shadingMode = (int)u_Params.y;
+#endif
+
+    const int surfaceType = (int)(matExtra.w + 0.5);
+    if (surfaceType == 1) {
+        float2 uv = float2(0.0, 0.0);
+        float4 albedo = EvaluateForwardBaseAlbedo(input, colorPrimary, colorSecondary, tileScale, shadingMode, matExtra, uv);
+        if (albedo.a < saturate(matExtra.z)) {
+            discard;
+        }
+    }
+}
