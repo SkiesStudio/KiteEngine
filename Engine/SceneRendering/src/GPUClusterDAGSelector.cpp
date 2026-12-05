@@ -182,9 +182,10 @@ namespace Kite {
             space2Ranges[0] = { 0u, space2UavCount, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             space2Ranges[1] = { 14u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t14..t15
 
-            std::array<nri::DescriptorRangeDesc, 2> space8Ranges{};
+            std::array<nri::DescriptorRangeDesc, 3> space8Ranges{};
             space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t0..t1
             space8Ranges[1] = { 2u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::ARRAY };        // t2..t17 Hi-Z levels
+            space8Ranges[2] = { 18u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t18 DeformedArena
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, space2Ranges.data(), static_cast<uint32_t>(space2Ranges.size()) };
@@ -300,7 +301,7 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 16u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
         ringDesc.PoolDesc.MaxStorageBuffers = 12u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 32u;
         ringDesc.PoolDesc.MaxTextures = 64u;
@@ -410,7 +411,8 @@ namespace Kite {
                                         std::span<const DAGInstanceInput> inputs,
                                         const RHI::RHIBuffer& geometryArena,
                                         const RHI::RHIBuffer& instancesBuffer,
-                                        const ConservativeHiZPyramid* hiZPyramid) {
+                                        const ConservativeHiZPyramid* hiZPyramid,
+                                        const RHI::RHIBuffer* deformedArena) {
         if (!IsValid()) return false;
         if (!geometryArena.IsValid() || !instancesBuffer.IsValid()) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: invalid arena or instances buffer.";
@@ -478,7 +480,10 @@ namespace Kite {
             slot.CutConstantsBuffer.GetSRV(),
             slot.InputsBuffer.GetSRV()
         };
+        const RHI::RHIBuffer& activeDeformedArena =
+            (deformedArena && deformedArena->IsValid()) ? *deformedArena : geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
+        std::vector<nri::Descriptor*> space8DefSRVs = { activeDeformedArena.GetSRV() };
 
         nri::Descriptor* failSRV = m_FailOpenHiZTex.GetSRV();
         std::vector<nri::Descriptor*> histTexSRVs(16u, failSRV);
@@ -520,20 +525,30 @@ namespace Kite {
             !pool->UpdateBufferRange(slot.Space2TraverseSet, 1u, 0u, space2SRVs) ||
             !pool->UpdateBufferRange(slot.Space8Set, 0u, 0u, space8SRVs) ||
             !pool->UpdateTextureRange(slot.Space8Set, 1u, 0u, histTexSRVs) ||
+            !pool->UpdateBufferRange(slot.Space8Set, 2u, 0u, space8DefSRVs) ||
             !pool->UpdateBufferRange(slot.Space8TraverseSet, 0u, 0u, space8SRVs) ||
             !pool->UpdateTextureRange(slot.Space8TraverseSet, 1u, 0u, histTexSRVs) ||
+            !pool->UpdateBufferRange(slot.Space8TraverseSet, 2u, 0u, space8DefSRVs) ||
             !pool->UpdateBufferRange(slot.Space8Phase2Set, 0u, 0u, space8SRVs) ||
             !pool->UpdateTextureRange(slot.Space8Phase2Set, 1u, 0u, curTexSRVs) ||
+            !pool->UpdateBufferRange(slot.Space8Phase2Set, 2u, 0u, space8DefSRVs) ||
             !pool->UpdateBufferRange(slot.Space8Phase2TraverseSet, 0u, 0u, space8SRVs) ||
-            !pool->UpdateTextureRange(slot.Space8Phase2TraverseSet, 1u, 0u, curTexSRVs)) {
+            !pool->UpdateTextureRange(slot.Space8Phase2TraverseSet, 1u, 0u, curTexSRVs) ||
+            !pool->UpdateBufferRange(slot.Space8Phase2TraverseSet, 2u, 0u, space8DefSRVs)) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: failed updating descriptor sets.";
             return false;
         }
 
         m_PreparedInstanceCount = static_cast<uint32_t>(inputs.size());
         m_ActiveArenaLease = geometryArena.AcquireLease();
+        m_ActiveDeformedArenaLease = (deformedArena && deformedArena->IsValid())
+            ? deformedArena->AcquireLease()
+            : RHI::RHIResourceLease{};
         m_ActiveInstancesLease = instancesBuffer.AcquireLease();
         m_ActiveArenaNative = geometryArena.GetNative();
+        m_ActiveDeformedArenaNative = (deformedArena && deformedArena->IsValid() && deformedArena != &geometryArena)
+            ? deformedArena->GetNative()
+            : nullptr;
         m_ActiveInstancesNative = instancesBuffer.GetNative();
         m_Prepared = true;
         return true;
@@ -562,26 +577,29 @@ namespace Kite {
     bool GPUClusterDAGSelector::DeclareSelectPass(RenderGraph& graph,
                                                   std::string_view passName,
                                                   const RHI::RHIBuffer& geometryArena,
-                                                  const RHI::RHIBuffer& instancesBuffer) const {
+                                                  const RHI::RHIBuffer& instancesBuffer,
+                                                  const RHI::RHIBuffer* deformedArena) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         graph.AddPass(std::string(passName), {});
-        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer);
+        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena);
     }
 
     bool GPUClusterDAGSelector::DeclareSelectReads(RenderGraph& graph,
                                                    std::string_view passName,
                                                    const RHI::RHIBuffer& geometryArena,
-                                                   const RHI::RHIBuffer& instancesBuffer) const {
+                                                   const RHI::RHIBuffer& instancesBuffer,
+                                                   const RHI::RHIBuffer* deformedArena) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         const uint32_t batchSlot = static_cast<uint32_t>(m_ActiveSlot);
-        return graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterCutAndPhase1Cull)) &&
-               M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
-                                                   geometryArena.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
-                                                   RenderGraph::Access::Read, true) &&
-               M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
-                                                   instancesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
-                                                   RenderGraph::Access::Read, true) &&
+        bool ok =
+            graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterCutAndPhase1Cull)) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
+                                                geometryArena.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                                RenderGraph::Access::Read, true) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
+                                                instancesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                                RenderGraph::Access::Read, true) &&
                graph.DeclareBuffer(passName, slot.CutConstantsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
                graph.DeclareBuffer(passName, slot.InputsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
                graph.DeclareRead(passName, m_FailOpenHiZTex.GetSRV()) &&
@@ -616,6 +634,12 @@ namespace Kite {
                graph.DeclareBuffer(passName, slot.BVHDispatchArgsBuffer.AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::ArgumentBuffer,
                                    RenderGraph::Access::Write, false);
+        if (ok && deformedArena && deformedArena->IsValid() && deformedArena != &geometryArena) {
+            ok = graph.DeclareBuffer(
+                passName, deformedArena->AcquireLease(),
+                RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+        }
+        return ok;
     }
 
     bool GPUClusterDAGSelector::DeclarePhase2SelectPass(RenderGraph& graph,
@@ -624,17 +648,19 @@ namespace Kite {
                                                         const RHI::RHIBuffer& instancesBuffer,
                                                         std::span<const RenderGraph::Resource> currentHiZResources,
                                                         RenderGraph::Resource failOpenHiZResource,
-                                                        bool useCurrentPyramidLevels) const {
+                                                        bool useCurrentPyramidLevels,
+                                                        const RHI::RHIBuffer* deformedArena) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         return DeclareSelectTextures(graph, passName, currentHiZResources, failOpenHiZResource, useCurrentPyramidLevels) &&
-               DeclarePhase2SelectReads(graph, passName, geometryArena, instancesBuffer);
+               DeclarePhase2SelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena);
     }
 
     bool GPUClusterDAGSelector::DeclarePhase2SelectReads(RenderGraph& graph,
                                                          std::string_view passName,
                                                          const RHI::RHIBuffer& geometryArena,
-                                                         const RHI::RHIBuffer& instancesBuffer) const {
-        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer);
+                                                         const RHI::RHIBuffer& instancesBuffer,
+                                                         const RHI::RHIBuffer* deformedArena) const {
+        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena);
     }
 
     bool GPUClusterDAGSelector::RecordBVHTraversalPasses(RHI::RHICommandBuffer& commands, uint32_t phase) {
@@ -705,6 +731,9 @@ namespace Kite {
         const auto* lkpBuf = m_IndirectBatch.GetInstanceLookupBuffer(batchSlot);
 
         commands.KeepAlive(m_ActiveArenaLease);
+        if (m_ActiveDeformedArenaNative) {
+            commands.KeepAlive(m_ActiveDeformedArenaLease);
+        }
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_FailOpenHiZTex.AcquireLease());
         for (const auto& lease : m_ActiveHistoryHiZLeases) {
@@ -744,6 +773,13 @@ namespace Kite {
 
         if (m_ActiveArenaNative) {
             commands.TransitionBuffer(m_ActiveArenaNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceRead,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
+        if (m_ActiveDeformedArenaNative) {
+            commands.TransitionBuffer(m_ActiveDeformedArenaNative,
                                       RHI::RHIAccess::None,
                                       RHI::RHIAccess::ShaderResourceRead,
                                       RHI::RHIPipelineStage::None,
@@ -852,6 +888,9 @@ namespace Kite {
         const auto* lkpBuf = m_IndirectBatch.GetInstanceLookupBuffer(batchSlot);
 
         commands.KeepAlive(m_ActiveArenaLease);
+        if (m_ActiveDeformedArenaNative) {
+            commands.KeepAlive(m_ActiveDeformedArenaLease);
+        }
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_FailOpenHiZTex.AcquireLease());
         for (const auto& lease : m_ActiveCurrentHiZLeases) {
@@ -891,6 +930,13 @@ namespace Kite {
 
         if (m_ActiveArenaNative) {
             commands.TransitionBuffer(m_ActiveArenaNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceRead,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
+        if (m_ActiveDeformedArenaNative) {
+            commands.TransitionBuffer(m_ActiveDeformedArenaNative,
                                       RHI::RHIAccess::None,
                                       RHI::RHIAccess::ShaderResourceRead,
                                       RHI::RHIPipelineStage::None,

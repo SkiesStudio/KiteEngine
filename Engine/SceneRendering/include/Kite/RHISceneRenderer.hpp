@@ -420,6 +420,7 @@ namespace Kite {
         KITE_API VSMRenderTelemetry GetVSMTelemetryForView(uint64_t viewKey = 0ull) const;
         KITE_API VSMCullTelemetry GetVSMCullTelemetry() const;
         KITE_API bool ReadbackLastVSMCullTelemetryForTest(VSMCullTelemetry& outTelemetry) const;
+        KITE_API struct ComputeSkinningTelemetry GetComputeSkinningTelemetry() const;
         KITE_API VirtualShadowMapManager* GetVSMManagerForTest(uint64_t viewKey = 0ull);
         KITE_API size_t GetVSMViewManagerCountForTest() const;
         KITE_API bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
@@ -685,6 +686,7 @@ namespace Kite {
         std::unique_ptr<Passes::VSMClusterCull> m_VSMClusterCull;
         std::unique_ptr<Passes::VSMShadowRaster> m_VSMShadowRaster;
         std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
+        std::unique_ptr<class ComputeSkinningArena> m_ComputeSkinningArena;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};

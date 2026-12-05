@@ -28,6 +28,7 @@ StructuredBuffer<GPUSelectedCluster>   g_SelectedClusters      : register(t1, sp
 ByteAddressBuffer                      g_GeometryArena         : register(t2, space8);
 StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, space8);
 StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
+ByteAddressBuffer                      g_DeformedArena         : register(t5, space8);
 
 #ifdef KITE_VIS_CUTOUT
 struct GPUBindlessMaterialRecord {
@@ -225,12 +226,13 @@ void MSMain(
 
     uint selectedIdx = (gid.x < p.ClusterCount) ? p.OrigClusterIdx[gid.x] : 0u;
     GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
+    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
     uint triCount = (gid.x < p.ClusterCount) ? min(sc.IndexCount / 3u, KITE_MESH_MAX_TRIS) : 0u;
 
     uint3 triGlobalVerts = uint3(0u, 0u, 0u);
     if (gtid < triCount) {
         uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-        uint3 triIdx = g_GeometryArena.Load3(idxByte);
+        uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
         triGlobalVerts = uint3(
             uint(max(0, sc.BaseVertex + int(triIdx.x))),
             uint(max(0, sc.BaseVertex + int(triIdx.y))),
@@ -265,11 +267,15 @@ void MSMain(
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
     if (gtid < uniqueVertCount) {
         uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
-        float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
+        float3 localPos = isDeformed
+            ? asfloat(g_DeformedArena.Load3(posByte))
+            : asfloat(g_GeometryArena.Load3(posByte));
         float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
         gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
 #ifdef KITE_VIS_CUTOUT
-        gs_TexCoord[gtid] = asfloat(g_GeometryArena.Load2(posByte + 40u)); // TexCoord at offset 40
+        gs_TexCoord[gtid] = isDeformed
+            ? asfloat(g_DeformedArena.Load2(posByte + 40u))
+            : asfloat(g_GeometryArena.Load2(posByte + 40u)); // TexCoord at offset 40
 #endif
     }
     GroupMemoryBarrierWithGroupSync();

@@ -25,6 +25,7 @@
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VisibilityBufferScenePass.hpp"
+#include <Kite/ComputeSkinningArena.hpp>
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
@@ -156,6 +157,7 @@ namespace Kite {
           m_VSMRenderPass(std::make_unique<Passes::VSMRenderPass>()),
           m_VSMClusterCull(std::make_unique<Passes::VSMClusterCull>()),
           m_VSMShadowRaster(std::make_unique<Passes::VSMShadowRaster>()),
+          m_ComputeSkinningArena(std::make_unique<ComputeSkinningArena>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -345,6 +347,10 @@ namespace Kite {
                 return false;
             }
         }
+        if (m_ComputeSkinningArena && !m_ComputeSkinningArena->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: ComputeSkinningArena init failed ({0})",
+                           m_ComputeSkinningArena->GetDiagnostic());
+        }
 
         m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
         if (!m_VFXSimulationPass->Init(device)) {
@@ -471,6 +477,7 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
+        if (m_ComputeSkinningArena) m_ComputeSkinningArena->Shutdown();
         if (m_ForwardOpaquePass) m_ForwardOpaquePass->Shutdown();
         if (m_ShadowPass) m_ShadowPass->Shutdown();
         if (m_EnvironmentCoordinator) m_EnvironmentCoordinator->Shutdown();
@@ -651,7 +658,7 @@ namespace Kite {
             matchIf(contains("decal"), flags.Decal);
             matchIf(contains("vsm"), flags.VSM);
             matchIf(contains("clusterlightcull"), flags.ClusterLightCull);
-            matchIf(contains("visbuffer") || contains("gpucluster") || contains("clusterdag") || contains("gpufrustum"), flags.VisibilityBuffer);
+            matchIf(contains("visbuffer") || contains("gpucluster") || contains("clusterdag") || contains("gpufrustum") || contains("skinningcommon"), flags.VisibilityBuffer);
             matchIf(contains("hiz"), flags.HiZ);
             matchIf(contains("gtao"), flags.GTAO);
             matchIf(contains("ssr") || contains("screenspacereflection"), flags.SSR);
@@ -739,6 +746,9 @@ namespace Kite {
         }
         if (flags.VSM && m_VSMShadowRaster) {
             (void)m_VSMShadowRaster->ReloadShaders(*m_Device);
+        }
+        if (flags.VisibilityBuffer && m_ComputeSkinningArena) {
+            (void)m_ComputeSkinningArena->ReloadShaders(*m_Device);
         }
         if (flags.VisibilityBuffer && m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->Shutdown();
@@ -2390,6 +2400,10 @@ namespace Kite {
             }
         }
         return pick.EntityID;
+    }
+
+    ComputeSkinningTelemetry RHISceneRenderer::GetComputeSkinningTelemetry() const {
+        return m_ComputeSkinningArena ? m_ComputeSkinningArena->GetTelemetry() : ComputeSkinningTelemetry{};
     }
 
     const RHI::RHIPipelineLayout* RHISceneRenderer::GetVFXSimulationPipelineLayout() const {

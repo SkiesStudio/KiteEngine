@@ -363,7 +363,7 @@ namespace Kite {
                 nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
             nri::RootConstantDesc rootConst{ 0u, 16u, meshStages };
             nri::RootDescriptorDesc rootCamCB{ 1u, nri::DescriptorType::CONSTANT_BUFFER, meshStages };
-            nri::DescriptorRangeDesc space8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc space8Range{ 0u, 6u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
             nri::DescriptorSetDesc space8Set{ 8u, &space8Range, 1u };
 
             nri::PipelineLayoutDesc pl{};
@@ -679,7 +679,7 @@ namespace Kite {
             nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
             nri::DescriptorRangeDesc s8Ranges[2]{};
             s8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
-            s8Ranges[1] = { 3u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[1] = { 3u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s2Range{ 0u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorSetDesc sets[2]{};
             sets[0] = { 8u, s8Ranges, 2u };
@@ -872,7 +872,7 @@ namespace Kite {
             5u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
             128u);
         ringDesc.PoolDesc.MaxStorageTextures = 48u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 320u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 512u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
         ringDesc.PoolDesc.MaxSamplers = std::max(160u, 6u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
@@ -1982,7 +1982,8 @@ namespace Kite {
                                                     const RHI::RHIBuffer* geometryArena,
                                                     const RHI::RHIBuffer* instancesBuffer,
                                                     std::span<const VisDrawRecord> records,
-                                                    std::span<const GPUSelectedCluster> selectedClusters) {
+                                                    std::span<const GPUSelectedCluster> selectedClusters,
+                                                    const RHI::RHIBuffer* deformedArena) {
         if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid()) {
             m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
             return false;
@@ -2006,18 +2007,21 @@ namespace Kite {
                 return false;
             }
         }
+        const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = {
             instancesBuffer->GetSRV(),
             slot.MeshClustersBuffer.GetSRV(),
             geometryArena->GetSRV(),
             m_FallbackMeshArgBuf.GetSRV(),
-            m_FallbackZeroUIntBuf.GetSRV()
+            m_FallbackZeroUIntBuf.GetSRV(),
+            deformBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_MESH_PREPARE: failed updating MeshRasterSpace8Set.";
             return false;
         }
         m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshDeformedArenaLease = deformBuf.AcquireLease();
         m_ActiveMeshClustersLease = slot.MeshClustersBuffer.AcquireLease();
         m_ActiveMeshTaskArgLease.Reset();
         return true;
@@ -2028,7 +2032,8 @@ namespace Kite {
                                                             const RHI::RHIBuffer* geometryArena,
                                                             const RHI::RHIBuffer* instancesBuffer,
                                                             const RHI::RHIBuffer* selectedClustersBuffer,
-                                                            const RHI::RHIBuffer* meshTaskArgBuffer) {
+                                                            const RHI::RHIBuffer* meshTaskArgBuffer,
+                                                            const RHI::RHIBuffer* deformedArena) {
         if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid()) {
             m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
             return false;
@@ -2055,12 +2060,14 @@ namespace Kite {
             m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: failed updating RasterCameraCB.";
             return false;
         }
+        const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
             meshTaskArgBuffer->GetSRV(),
-            m_FallbackZeroUIntBuf.GetSRV()
+            m_FallbackZeroUIntBuf.GetSRV(),
+            deformBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: failed updating MeshRasterSpace8Set.";
@@ -2068,6 +2075,7 @@ namespace Kite {
         }
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
         m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshDeformedArenaLease = deformBuf.AcquireLease();
         m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
         m_ActiveMeshTaskArgLease = meshTaskArgBuffer->AcquireLease();
         m_ActiveInstancesSRV = instancesBuffer->GetSRV();
@@ -2081,8 +2089,9 @@ namespace Kite {
                                                        const RHI::RHIBuffer* instancesBuffer,
                                                        const RHI::RHIBuffer* selectedClustersBuffer,
                                                        const RHI::RHIBuffer* meshTaskArgBuffer,
-                                                       const RHI::RHIBuffer* visibleClusterIndicesBuffer) {
-        if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid() || variantSlot >= 6u) {
+                                                       const RHI::RHIBuffer* visibleClusterIndicesBuffer,
+                                                       const RHI::RHIBuffer* deformedArena) {
+        if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid() || variantSlot >= 12u) {
             m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
             return false;
         }
@@ -2110,12 +2119,14 @@ namespace Kite {
             m_Diagnostic = "VIS_MESH_PREPARE_SLOT: failed updating RasterCameraCB.";
             return false;
         }
+        const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
             meshTaskArgBuffer->GetSRV(),
-            visibleClusterIndicesBuffer->GetSRV()
+            visibleClusterIndicesBuffer->GetSRV(),
+            deformBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(targetSet, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_MESH_PREPARE_SLOT: failed updating MeshRasterIndirectSpace8Set.";
@@ -2123,6 +2134,7 @@ namespace Kite {
         }
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
         m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshDeformedArenaLease = deformBuf.AcquireLease();
         m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
         m_ActiveMeshVariantArgLeases[variantSlot] = meshTaskArgBuffer->AcquireLease();
         m_ActiveMeshVariantVisibleIndicesLeases[variantSlot] = visibleClusterIndicesBuffer->AcquireLease();
@@ -2138,7 +2150,8 @@ namespace Kite {
                                                              const RHI::RHIBuffer* selectedClustersBuffer,
                                                              const RHI::RHIBuffer* meshTaskArgBuffer,
                                                              const RHI::RHIBuffer* visibleClusterIndicesBuffer,
-                                                             const glm::vec4& timeParams) {
+                                                             const glm::vec4& timeParams,
+                                                             const RHI::RHIBuffer* deformedArena) {
         if (!m_CutoutMeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || cutoutVariantSlot >= 6u) {
             m_Diagnostic = "VIS_CUTOUT_MESH_UNAVAILABLE";
             return false;
@@ -2168,12 +2181,14 @@ namespace Kite {
             m_Diagnostic = "VIS_CUTOUT_MESH_PREPARE_SLOT: failed updating RasterCameraCB.";
             return false;
         }
+        const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
             meshTaskArgBuffer->GetSRV(),
-            visibleClusterIndicesBuffer->GetSRV()
+            visibleClusterIndicesBuffer->GetSRV(),
+            deformBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(targetSet, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_CUTOUT_MESH_PREPARE_SLOT: failed updating CutoutMeshRasterIndirectSpace8Set.";
@@ -2181,6 +2196,7 @@ namespace Kite {
         }
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
         m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshDeformedArenaLease = deformBuf.AcquireLease();
         m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
         m_ActiveCutoutMeshVariantArgLeases[cutoutVariantSlot] = meshTaskArgBuffer->AcquireLease();
         m_ActiveCutoutMeshVariantVisibleIndicesLeases[cutoutVariantSlot] = visibleClusterIndicesBuffer->AcquireLease();
@@ -2196,7 +2212,8 @@ namespace Kite {
                                                           const RHI::RHIBuffer* selectedClustersBuffer,
                                                           const RHI::RHIBuffer* meshTaskArgBuffer,
                                                           const RHI::RHIBuffer* visibleClusterIndicesBuffer,
-                                                          const glm::vec4& timeParams) {
+                                                          const glm::vec4& timeParams,
+                                                          const RHI::RHIBuffer* deformedArena) {
         if (!m_MeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || wpoVariantSlot >= 8u) {
             m_Diagnostic = "VIS_WPO_MESH_UNAVAILABLE";
             return false;
@@ -2226,12 +2243,14 @@ namespace Kite {
             m_Diagnostic = "VIS_WPO_MESH_PREPARE_SLOT: failed updating RasterCameraCB.";
             return false;
         }
+        const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
         std::vector<nri::Descriptor*> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
             meshTaskArgBuffer->GetSRV(),
-            visibleClusterIndicesBuffer->GetSRV()
+            visibleClusterIndicesBuffer->GetSRV(),
+            deformBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(targetSet, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_WPO_MESH_PREPARE_SLOT: failed updating WPOMeshRasterIndirectSpace8Set.";
@@ -2239,6 +2258,7 @@ namespace Kite {
         }
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
         m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshDeformedArenaLease = deformBuf.AcquireLease();
         m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
         m_ActiveWPOMeshVariantArgLeases[wpoVariantSlot] = meshTaskArgBuffer->AcquireLease();
         m_ActiveWPOMeshVariantVisibleIndicesLeases[wpoVariantSlot] = visibleClusterIndicesBuffer->AcquireLease();
@@ -2281,7 +2301,8 @@ namespace Kite {
                                                       const RHI::RHIBuffer& instancesBuffer,
                                                       const RHI::RHIBuffer* selectedClustersBuffer,
                                                       const RHI::RHIBuffer* meshTaskArgBuffer,
-                                                      const RHI::RHIBuffer* visibleClusterIndicesBuffer) const {
+                                                      const RHI::RHIBuffer* visibleClusterIndicesBuffer,
+                                                      const RHI::RHIBuffer* deformedArena) const {
         if (!IsValid() || !m_MeshRasterAvailable || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         bool ok =
@@ -2293,6 +2314,10 @@ namespace Kite {
                                                 instancesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
                                                 RenderGraph::Access::Read, true) &&
             graph.DeclareBuffer(passName, slot.RasterCameraCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+
+        if (deformedArena && deformedArena->IsValid() && deformedArena != &geometryArena) {
+            ok = ok && graph.DeclareBuffer(passName, deformedArena->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
 
         if (selectedClustersBuffer && selectedClustersBuffer->IsValid()) {
             ok = ok && graph.DeclareBuffer(passName, selectedClustersBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
@@ -2332,6 +2357,7 @@ namespace Kite {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveDrawRecordsLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         if (m_FallbackMeshArgBuf.IsValid()) {
             commands.KeepAlive(m_FallbackMeshArgBuf.AcquireLease());
@@ -2386,7 +2412,7 @@ namespace Kite {
                                                         bool useIndirectList,
                                                         uint32_t space8VariantSlot) {
         if (!IsValid() || !m_MeshRasterAvailable || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
-        if (useIndirectList && space8VariantSlot >= 6u) return false;
+        if (useIndirectList && space8VariantSlot >= 12u) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         auto* pool = m_DescriptorRing.GetActivePool();
         nri::DescriptorSet* space8Set = useIndirectList
@@ -2399,6 +2425,7 @@ namespace Kite {
 
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         if (useIndirectList) {
             commands.KeepAlive(m_ActiveMeshVariantArgLeases[space8VariantSlot]);
@@ -2456,6 +2483,7 @@ namespace Kite {
 
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         commands.KeepAlive(m_ActiveCutoutMeshVariantArgLeases[cutoutSpace8VariantSlot]);
         commands.KeepAlive(m_ActiveCutoutMeshVariantVisibleIndicesLeases[cutoutSpace8VariantSlot]);
@@ -2518,6 +2546,7 @@ namespace Kite {
 
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         commands.KeepAlive(m_ActiveWPOMeshVariantArgLeases[wpoSpace8VariantSlot]);
         commands.KeepAlive(m_ActiveWPOMeshVariantVisibleIndicesLeases[wpoSpace8VariantSlot]);
@@ -3945,9 +3974,11 @@ namespace Kite {
         const auto& slot = m_Slots[m_ActiveSlot];
         const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
         const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
+        const auto& deformBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? *inputs.DeformedArena : m_FallbackZeroUIntBuf;
         const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
         bool ok = graph.DeclareBuffer(passName, slot.Stage1ExtractCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
         if (arenaBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, arenaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (deformBuf.IsValid() && &deformBuf != &arenaBuf) ok = ok && graph.DeclareBuffer(passName, deformBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (instBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, instBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (recBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (!inputs.WPOExtractDispatches.empty()) {
@@ -3997,9 +4028,10 @@ namespace Kite {
 
         const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
         const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
+        const auto& deformBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? *inputs.DeformedArena : m_FallbackZeroUIntBuf;
         const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
         const std::vector<nri::Descriptor*> space8TexSRVs = { inputs.VisBuffer->GetSRV() };
-        const std::vector<nri::Descriptor*> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV() };
+        const std::vector<nri::Descriptor*> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV(), deformBuf.GetSRV() };
         const std::vector<nri::Descriptor*> space2UAVs = {
             inputs.OutReceiverGeometricNormal->GetUAV(),
             inputs.OutReceiverLayerMask->GetUAV()
@@ -4012,6 +4044,7 @@ namespace Kite {
 
         commands.KeepAlive(slot.Stage1ExtractCB.AcquireLease());
         commands.KeepAlive(arenaBuf.AcquireLease());
+        commands.KeepAlive(deformBuf.AcquireLease());
         commands.KeepAlive(instBuf.AcquireLease());
         commands.KeepAlive(recBuf.AcquireLease());
 

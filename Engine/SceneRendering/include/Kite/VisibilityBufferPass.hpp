@@ -134,6 +134,7 @@ namespace Kite {
         float     TimeSeconds = 0.0f;
         const RHI::RHITexture* VisBuffer = nullptr;
         const RHI::RHIBuffer*  GeometryArena = nullptr;
+        const RHI::RHIBuffer*  DeformedArena = nullptr;
         const RHI::RHIBuffer*  Instances = nullptr;
         const RHI::RHIBuffer*  DrawRecords = nullptr;
         nri::Descriptor* WindCBV = nullptr;
@@ -201,7 +202,8 @@ namespace Kite {
                                  const RHI::RHIBuffer* geometryArena,
                                  const RHI::RHIBuffer* instancesBuffer,
                                  std::span<const VisDrawRecord> records,
-                                 std::span<const GPUSelectedCluster> selectedClusters);
+                                 std::span<const GPUSelectedCluster> selectedClusters,
+                                 const RHI::RHIBuffer* deformedArena = nullptr);
 
         /// Zero-readback Task/Mesh indirect preparation (`M23-H2.2`) consuming `GPUClusterDAGSelector` outputs.
         bool PrepareMeshIndirectDrawData(const glm::mat4& viewProjection,
@@ -209,7 +211,8 @@ namespace Kite {
                                          const RHI::RHIBuffer* geometryArena,
                                          const RHI::RHIBuffer* instancesBuffer,
                                          const RHI::RHIBuffer* selectedClustersBuffer,
-                                         const RHI::RHIBuffer* meshTaskArgBuffer);
+                                         const RHI::RHIBuffer* meshTaskArgBuffer,
+                                         const RHI::RHIBuffer* deformedArena = nullptr);
 
         bool PrepareMeshIndirectSlot(uint32_t variantSlot,
                                      const glm::mat4& viewProjection,
@@ -218,7 +221,8 @@ namespace Kite {
                                      const RHI::RHIBuffer* instancesBuffer,
                                      const RHI::RHIBuffer* selectedClustersBuffer,
                                      const RHI::RHIBuffer* meshTaskArgBuffer,
-                                     const RHI::RHIBuffer* visibleClusterIndicesBuffer);
+                                     const RHI::RHIBuffer* visibleClusterIndicesBuffer,
+                                     const RHI::RHIBuffer* deformedArena = nullptr);
 
         bool PrepareCutoutMeshIndirectSlot(uint32_t cutoutVariantSlot,
                                            const glm::mat4& viewProjection,
@@ -228,7 +232,8 @@ namespace Kite {
                                            const RHI::RHIBuffer* selectedClustersBuffer,
                                            const RHI::RHIBuffer* meshTaskArgBuffer,
                                            const RHI::RHIBuffer* visibleClusterIndicesBuffer,
-                                           const glm::vec4& timeParams = glm::vec4(0.0f));
+                                           const glm::vec4& timeParams = glm::vec4(0.0f),
+                                           const RHI::RHIBuffer* deformedArena = nullptr);
 
         bool PrepareWPOMeshIndirectSlot(uint32_t wpoVariantSlot,
                                         const glm::mat4& viewProjection,
@@ -238,7 +243,8 @@ namespace Kite {
                                         const RHI::RHIBuffer* selectedClustersBuffer,
                                         const RHI::RHIBuffer* meshTaskArgBuffer,
                                         const RHI::RHIBuffer* visibleClusterIndicesBuffer,
-                                        const glm::vec4& timeParams = glm::vec4(0.0f));
+                                        const glm::vec4& timeParams = glm::vec4(0.0f),
+                                        const RHI::RHIBuffer* deformedArena = nullptr);
 
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
@@ -347,7 +353,8 @@ namespace Kite {
                                     const RHI::RHIBuffer& instancesBuffer,
                                     const RHI::RHIBuffer* selectedClustersBuffer = nullptr,
                                     const RHI::RHIBuffer* meshTaskArgBuffer = nullptr,
-                                    const RHI::RHIBuffer* visibleClusterIndicesBuffer = nullptr) const;
+                                    const RHI::RHIBuffer* visibleClusterIndicesBuffer = nullptr,
+                                    const RHI::RHIBuffer* deformedArena = nullptr) const;
 
         bool RecordMeshShaderDraws(RHI::RHICommandBuffer& commands,
                                    nri::Format depthFormat,
@@ -522,7 +529,7 @@ namespace Kite {
             nri::DescriptorSet* CutoutRasterSpace8Set = nullptr;
             nri::DescriptorSet* CutoutRasterSpace9Set = nullptr;
             nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
-            std::array<nri::DescriptorSet*, 6> MeshRasterIndirectSpace8Sets{};
+            std::array<nri::DescriptorSet*, 12> MeshRasterIndirectSpace8Sets{};
             nri::DescriptorSet* CutoutMeshRasterSpace9Set = nullptr;
             std::array<nri::DescriptorSet*, 6> CutoutMeshRasterIndirectSpace8Sets{};
             std::array<nri::DescriptorSet*, 8> WPOMeshRasterIndirectSpace8Sets{};
@@ -692,10 +699,11 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveInstancesLease;
         RHI::RHIResourceLease m_ActiveDrawRecordsLease;
         RHI::RHIResourceLease m_ActiveMeshArenaLease;
+        RHI::RHIResourceLease m_ActiveMeshDeformedArenaLease;
         RHI::RHIResourceLease m_ActiveMeshClustersLease;
         RHI::RHIResourceLease m_ActiveMeshTaskArgLease;
-        std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantArgLeases;
-        std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantVisibleIndicesLeases;
+        std::array<RHI::RHIResourceLease, 12> m_ActiveMeshVariantArgLeases;
+        std::array<RHI::RHIResourceLease, 12> m_ActiveMeshVariantVisibleIndicesLeases;
         std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantArgLeases;
         std::array<RHI::RHIResourceLease, 6> m_ActiveCutoutMeshVariantVisibleIndicesLeases;
         std::array<RHI::RHIResourceLease, 8> m_ActiveWPOMeshVariantArgLeases;

@@ -65,6 +65,7 @@ StructuredBuffer<DAGInstanceInput>       g_DAGInputs           : register(t15, s
 StructuredBuffer<GPUInstanceData>        g_Instances           : register(t0, space8);
 ByteAddressBuffer                        g_GeometryArena       : register(t1, space8);
 Texture2D<float>                         g_HiZLevels[16]       : register(t2, space8);
+ByteAddressBuffer                        g_DeformedArena       : register(t18, space8);
 
 float KiteLoadHiZMip(uint mip, uint2 coord) {
     int3 p = int3(int2(coord), 0);
@@ -300,6 +301,7 @@ void EmitSelectedCluster(
     g_OutVisDrawRecords[slot] = vr;
 
     uint qKind = KiteClassifyClusterQueue(node, inst, inp, cut);
+    bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
 
     GPUSelectedCluster sc;
     sc.InstanceIndex = inp.InstanceIndex;
@@ -308,9 +310,9 @@ void EmitSelectedCluster(
     sc.IndexCount = idxCount;
     sc.BaseVertex = baseVertex;
     sc.MaterialIndex = inp.MaterialIndex;
-    sc.Flags = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW)
+    sc.Flags = (((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW)
         ? KITE_SELECTED_CLUSTER_SW_RASTER
-        : 0u;
+        : 0u) | (isDeformed ? KITE_SELECTED_CLUSTER_DEFORMED_ARENA : 0u);
     sc.GeometryGeneration = gen;
     g_OutSelectedClusters[slot] = sc;
 
@@ -378,14 +380,21 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
 
     uint hierOff = inst.ClusterAndReserved.y;
     uint hierSize = inst.ClusterAndReserved.z;
+    bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
     bool hasHierFlag = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u;
     bool forceDiscrete = (inp.ForceDiscreteLOD != 0u);
     bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
+    bool inArenaBounds = isDeformed ? true : (hierOff + hierSize <= cut.FlagsAndArena.y);
 
-    if (!forceDiscrete && hasHierFlag && hierSize >= 64u && hierOff + hierSize <= cut.FlagsAndArena.y) {
-        uint magic = g_GeometryArena.Load(hierOff + 0u);
+    if (!forceDiscrete && hasHierFlag && hierSize >= 64u && inArenaBounds) {
+        uint magic = isDeformed ? g_DeformedArena.Load(hierOff + 0u) : g_GeometryArena.Load(hierOff + 0u);
         if (magic == KITE_CBVH_MAGIC) {
-            KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+            KiteClusterBVHHeader bh;
+            if (isDeformed) {
+                bh = KiteLoadClusterBVHHeader(g_DeformedArena, hierOff);
+            } else {
+                bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+            }
             bool validBVH =
                 (bh.Magic == KITE_CBVH_MAGIC) &&
                 (bh.Version == KITE_CBVH_VERSION) &&
@@ -624,11 +633,17 @@ void CSSeedPhase2Queue(uint3 tid : SV_DispatchThreadID) {
     DAGInstanceInput inp = g_DAGInputs[item.InputIndex];
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
     uint hierOff = inst.ClusterAndReserved.y;
+    bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
     bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
 
     uint tagBits = item.BVHNodeOrTag & KITE_BVH_QUEUE_TAG_MASK;
     if (tagBits == 0u) {
-        KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+        KiteClusterBVHHeader bh;
+        if (isDeformed) {
+            bh = KiteLoadClusterBVHHeader(g_DeformedArena, hierOff);
+        } else {
+            bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+        }
         if (item.BVHNodeOrTag >= bh.BVHNodeCount) {
             return;
         }
@@ -642,15 +657,24 @@ void CSSeedPhase2Queue(uint3 tid : SV_DispatchThreadID) {
     }
 
     if ((tagBits & KITE_BVH_QUEUE_LEAF_SLOT_BIT) != 0u) {
-        KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+        KiteClusterBVHHeader bh;
+        if (isDeformed) {
+            bh = KiteLoadClusterBVHHeader(g_DeformedArena, hierOff);
+        } else {
+            bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+        }
         uint packed = item.BVHNodeOrTag & (~KITE_BVH_QUEUE_TAG_MASK);
         uint bvhNodeIndex = packed >> 2u;
         uint si = packed & 3u;
         if (bvhNodeIndex >= bh.BVHNodeCount) {
             return;
         }
-        KiteClusterBVHChildSlot slot = KiteLoadClusterBVHChildSlot(
-            g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        KiteClusterBVHChildSlot slot;
+        if (isDeformed) {
+            slot = KiteLoadClusterBVHChildSlot(g_DeformedArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        } else {
+            slot = KiteLoadClusterBVHChildSlot(g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        }
         if ((slot.Flags & KITE_CBVH_SLOT_FLAG_VALID) == 0u || slot.ChildCount == 0u) {
             return;
         }
@@ -681,17 +705,24 @@ void ProcessLeafCluster(
     bool filterSubmesh,
     uint filterSlot,
     bool enableNormalCone,
-    bool enableHiZ)
+    bool enableHiZ,
+    bool isDeformed)
 {
     if (dagNodeIdx >= bh.TotalDAGNodeCount) {
         return;
     }
-    GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+    GPUClusterDAGNode node;
+    if (isDeformed) {
+        node = KiteLoadDAGNode(g_DeformedArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+    } else {
+        node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+    }
     if (filterSubmesh && node.IndexRangeAndMeta.w != filterSlot) {
         return;
     }
-    float parentErr = KiteLoadClusterParentError(
-        g_GeometryArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx);
+    float parentErr = isDeformed
+        ? KiteLoadClusterParentError(g_DeformedArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx)
+        : KiteLoadClusterParentError(g_GeometryArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx);
     if (!KiteClusterMatchesExactCut(node, parentErr, inst, cut)) {
         return;
     }
@@ -742,6 +773,7 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
     DAGInstanceInput inp = g_DAGInputs[item.InputIndex];
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
     uint hierOff = inst.ClusterAndReserved.y;
+    bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
 
     bool filterSubmesh = (inp.Reserved1 & 0x80000000u) != 0u;
     uint filterSlot = inp.Reserved1 & 0x7FFFFFFFu;
@@ -779,12 +811,22 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+    KiteClusterBVHHeader bh;
+    if (isDeformed) {
+        bh = KiteLoadClusterBVHHeader(g_DeformedArena, hierOff);
+    } else {
+        bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+    }
 
     if ((item.BVHNodeOrTag & KITE_BVH_QUEUE_SINGLE_CLUSTER_BIT) != 0u) {
         uint dagNodeIdx = item.BVHNodeOrTag & (~KITE_BVH_QUEUE_TAG_MASK);
         if (dagNodeIdx < bh.TotalDAGNodeCount) {
-            GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+            GPUClusterDAGNode node;
+            if (isDeformed) {
+                node = KiteLoadDAGNode(g_DeformedArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+            } else {
+                node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagNodeIdx);
+            }
             float3 sMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
             float3 sMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
             if (enableHiZ && KiteBVHIsOccludedByHiZ(cut, inst, sMin, sMax, false)) {
@@ -804,17 +846,23 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
         if (bvhNodeIndex >= bh.BVHNodeCount) {
             return;
         }
-        KiteClusterBVHChildSlot slot = KiteLoadClusterBVHChildSlot(
-            g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        KiteClusterBVHChildSlot slot;
+        if (isDeformed) {
+            slot = KiteLoadClusterBVHChildSlot(g_DeformedArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        } else {
+            slot = KiteLoadClusterBVHChildSlot(g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        }
         if ((slot.Flags & KITE_CBVH_SLOT_FLAG_VALID) == 0u || slot.ChildCount == 0u) {
             return;
         }
         if ((slot.Flags & KITE_CBVH_SLOT_FLAG_LEAF) != 0u) {
             for (uint ci = 0u; ci < slot.ChildCount; ++ci) {
                 uint idxOffset = bh.ClusterIndicesByteOffset + (slot.ChildOffset + ci) * 4u;
-                uint dagNodeIdx = g_GeometryArena.Load(hierOff + idxOffset);
+                uint dagNodeIdx = isDeformed
+                    ? g_DeformedArena.Load(hierOff + idxOffset)
+                    : g_GeometryArena.Load(hierOff + idxOffset);
                 ProcessLeafCluster(
-                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ);
+                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed);
             }
         }
         return;
@@ -828,8 +876,12 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
     InterlockedAdd(g_QueueCounts[9], 1u);
 
     for (uint si = 0u; si < KITE_CBVH_FANOUT; ++si) {
-        KiteClusterBVHChildSlot slot = KiteLoadClusterBVHChildSlot(
-            g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        KiteClusterBVHChildSlot slot;
+        if (isDeformed) {
+            slot = KiteLoadClusterBVHChildSlot(g_DeformedArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        } else {
+            slot = KiteLoadClusterBVHChildSlot(g_GeometryArena, hierOff, bh.BVHNodesByteOffset, bvhNodeIndex, si);
+        }
         if ((slot.Flags & KITE_CBVH_SLOT_FLAG_VALID) == 0u || slot.ChildCount == 0u) {
             continue;
         }
@@ -863,9 +915,11 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
         if ((slot.Flags & KITE_CBVH_SLOT_FLAG_LEAF) != 0u) {
             for (uint ci = 0u; ci < slot.ChildCount; ++ci) {
                 uint idxOffset = bh.ClusterIndicesByteOffset + (slot.ChildOffset + ci) * 4u;
-                uint dagNodeIdx = g_GeometryArena.Load(hierOff + idxOffset);
+                uint dagNodeIdx = isDeformed
+                    ? g_DeformedArena.Load(hierOff + idxOffset)
+                    : g_GeometryArena.Load(hierOff + idxOffset);
                 ProcessLeafCluster(
-                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ);
+                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed);
             }
         } else if (u_LevelPass + 1u < KITE_CBVH_MAX_DEPTH) {
             PushQueueNode(u_DstQueue, item.InputIndex, slot.ChildOffset, u_MaxQueueNodes);

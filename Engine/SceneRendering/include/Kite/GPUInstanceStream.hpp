@@ -27,6 +27,7 @@ namespace Kite {
     };
 
     class ViewContext;
+    struct ComputeSkinningFrameSlice;
 
     struct GPUInstanceStreamDesc {
         uint32_t InitialInstanceCapacity = 256u;
@@ -44,6 +45,7 @@ namespace Kite {
         RHI::RHIResourceLease BufferLease;
         std::vector<uint32_t> WorldMeshToInstanceIndex;
         std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
+        std::vector<uint32_t> WorldSkinToInstanceIndex;
         bool     Valid           = false;
         std::string Diagnostic;
     };
@@ -83,7 +85,8 @@ namespace Kite {
         KITE_API GPUInstanceStreamSlice BeginUploadSlice(const RenderWorld& world,
                                                          UnifiedGeometryArena* arena = nullptr,
                                                          const ViewContext* viewCtx = nullptr,
-                                                         RHI::RHICommandBuffer* uploadCmd = nullptr);
+                                                         RHI::RHICommandBuffer* uploadCmd = nullptr,
+                                                         const ComputeSkinningFrameSlice* deformedSkins = nullptr);
 
         KITE_API bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
                                         std::span<const uint32_t> reservedTagsByInstance);
@@ -111,6 +114,7 @@ namespace Kite {
             uint32_t InstanceCount = 0u;
             bool Recording = false;
             std::vector<std::shared_ptr<const RHI::RHIMeshView>> RetainedMeshViews;
+            std::vector<std::shared_ptr<const RHI::RHISkinnedMeshView>> RetainedSkinnedViews;
             std::vector<std::shared_ptr<const RHI::RHIMaterial>> RetainedMaterials;
             std::vector<RHI::RHIResourceLease> RetainedArenaLeases;
         };

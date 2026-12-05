@@ -332,6 +332,14 @@ namespace Kite {
                 }
             }
         }
+        bool earlyHasNaniteDeformOptIn = false;
+        for (const auto& skin : world.Skins) {
+            if (!skin.Visible || !skin.EnableNaniteDeformation || !skin.NativeView || !skin.NativeView->IsValid()) continue;
+            earlyHasNaniteDeformOptIn = true;
+            if (skin.NativeView->HasClusterMetadata()) {
+                earlyHasAdmittedMeshlets = true;
+            }
+        }
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||
              decalsRequestedForView ||
@@ -363,6 +371,7 @@ namespace Kite {
         earlyRouteInput.IsSubCapture = captureActive || planarActive;
         earlyRouteInput.HasAdmittedMeshletProducts = explicitVisRequested || earlyHasAdmittedMeshlets;
         earlyRouteInput.HasSkeletalMeshes = !world.Skins.empty();
+        earlyRouteInput.HasNaniteDeformationOptInSkins = earlyHasNaniteDeformOptIn;
         earlyRouteInput.HasIsolatedVSMState = hasIsolatedVSMState;
         earlyRouteInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         earlyRouteInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
@@ -1754,10 +1763,14 @@ namespace Kite {
                                                 skin.InstanceGeneration, skin.ContinuityEpoch,
                                                 requiredJointCount, true)
                 : nullptr;
+            const bool useWorldPrevPalette = (!cachedPrev && skin.HasMotionHistory &&
+                                              skin.PrevPalette.size() >= static_cast<size_t>(requiredJointCount));
             const std::span<const glm::vec4> prevRows = (cachedPrev && cachedPrev->Palette.size() >= requiredJointCount)
                 ? std::span<const glm::vec4>(&cachedPrev->Palette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u)
-                : std::span<const glm::vec4>{};
-            const bool hasPrevHistory = (cachedPrev != nullptr && !prevRows.empty());
+                : (useWorldPrevPalette
+                    ? std::span<const glm::vec4>(&skin.PrevPalette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u)
+                    : std::span<const glm::vec4>{});
+            const bool hasPrevHistory = !prevRows.empty();
             std::string skinDiag;
             const auto alloc = m_SkinningPalettePool.AppendActorPalette(
                 currRows, prevRows,
@@ -1771,7 +1784,9 @@ namespace Kite {
             }
             fs.Skinning.SkinAllocations[skinIdx] = alloc;
             fs.Skinning.MotionHistory[skinIdx] = hasPrevHistory
-                ? Passes::ResolvedSkinMotionHistory{ cachedPrev->WorldTransform, true }
+                ? Passes::ResolvedSkinMotionHistory{
+                    cachedPrev ? cachedPrev->WorldTransform : skin.PrevWorldTransform,
+                    true }
                 : Passes::ResolvedSkinMotionHistory{ glm::mat4(0.0f), false };
             fs.Skinning.HasActiveSkins = true;
         }
@@ -1792,6 +1807,41 @@ namespace Kite {
             }
         } else if (m_SkinningPalettePool.IsValid()) {
             m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
+        }
+
+        struct ComputeSkinScopeGuard {
+            ComputeSkinningArena* Arena = nullptr;
+            bool Submitted = false;
+            ~ComputeSkinScopeGuard() {
+                if (Arena && !Submitted) {
+                    Arena->ClearPreparedFrame();
+                }
+            }
+        } computeSkinGuard{ m_ComputeSkinningArena.get(), false };
+
+        if (fs.Skinning.HasActiveSkins && m_ComputeSkinningArena && m_ComputeSkinningArena->IsInitialized()) {
+            std::vector<glm::mat4> prevWorlds(world.Skins.size(), glm::mat4(1.0f));
+            std::vector<uint8_t> hasMotions(world.Skins.size(), 0u);
+            for (size_t si = 0u; si < world.Skins.size() && si < fs.Skinning.MotionHistory.size(); ++si) {
+                if (fs.Skinning.MotionHistory[si].Valid) {
+                    prevWorlds[si] = fs.Skinning.MotionHistory[si].PrevWorldTransform;
+                    hasMotions[si] = 1u;
+                }
+            }
+            if (!m_ComputeSkinningArena->PrepareFrame(
+                    world,
+                    fs.Skinning.SkinAllocations,
+                    fs.Skinning.PaletteSRV,
+                    fs.Skinning.DrawConstantsCBV,
+                    settings.SkeletalDeformedArenaBudgetMB,
+                    fs.DeformedSkinSlice,
+                    nullptr,
+                    prevWorlds,
+                    hasMotions)) {
+                viewCtx.Diagnostics().AddFallback(
+                    "COMPUTE_SKINNING_ARENA_PREP_FAILED: " + m_ComputeSkinningArena->GetDiagnostic());
+                fs.DeformedSkinSlice = {};
+            }
         }
 
         struct ClusterCullScopeGuard {
@@ -1867,7 +1917,7 @@ namespace Kite {
         GPUInstanceStreamSlice instanceSlice{};
         if (m_InstanceStream && m_InstanceStream->IsValid()) {
             instanceSlice = m_InstanceStream->BeginUploadSlice(
-                world, m_GeometryArena.get(), &viewCtx, viewCtx.Commands());
+                world, m_GeometryArena.get(), &viewCtx, viewCtx.Commands(), &fs.DeformedSkinSlice);
             if (!instanceSlice.Valid && !instanceSlice.Diagnostic.empty()) {
                 viewCtx.Diagnostics().AddFallback(instanceSlice.Diagnostic);
             }
@@ -1886,8 +1936,8 @@ namespace Kite {
             }
         } instanceSliceGuard{ m_InstanceStream.get(), instanceSlice, false };
 
-        bool worldHasAdmittedMeshlets = false;
-        if (m_GeometryArena && m_GeometryArena->IsValid() && fs.InstanceSlice.Valid) {
+        bool worldHasAdmittedMeshlets = (fs.DeformedSkinSlice.ActiveSkinCount > 0u);
+        if (!worldHasAdmittedMeshlets && m_GeometryArena && m_GeometryArena->IsValid() && fs.InstanceSlice.Valid) {
             for (const auto& geo : fs.InstanceSlice.WorldMeshArenaHandles) {
                 if (geo.Valid &&
                     ((geo.HasMeshlets && geo.MeshletCount > 0u) ||
@@ -1920,8 +1970,9 @@ namespace Kite {
         routeInput.IsSubCapture = captureActive || planarActive;
         routeInput.HasAdmittedMeshletProducts = explicitVisRequested || worldHasAdmittedMeshlets;
         routeInput.HasSkeletalMeshes = !world.Skins.empty();
+        routeInput.HasNaniteDeformationOptInSkins = earlyHasNaniteDeformOptIn;
         routeInput.HasIsolatedVSMState = hasIsolatedVSMState;
-        routeInput.HasDeformedVertexArena = false;
+        routeInput.HasDeformedVertexArena = (fs.DeformedSkinSlice.ActiveSkinCount > 0u);
         routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         routeInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
         routeInput.RequestRayTracing = requestRayTracing;
@@ -1944,14 +1995,26 @@ namespace Kite {
             if (!mgrSlotPtr) {
                 mgrSlotPtr = std::make_unique<VirtualShadowMapManager>();
             }
-            if (!mgrSlotPtr->Init(*m_Device, settings.VSMPhysicalPoolBudgetMB) ||
-                !mgrSlotPtr->BeginFrame(world, camera, settings, width, height, viewCtx.Diagnostics().GetFrame().FrameIndex)) {
+            if (!mgrSlotPtr->Init(*m_Device, settings.VSMPhysicalPoolBudgetMB)) {
                 useVSM = false;
-            } else if (settings.VSMAllowM23ExhaustionFallback && mgrSlotPtr->IsExhaustionM23FallbackRecommended()) {
-                useVSM = false;
-                vsmExhaustionFallback = true;
             } else {
-                activeVSMManager = mgrSlotPtr.get();
+                mgrSlotPtr->ClearDeformedCasterBounds();
+                for (const auto& alloc : fs.DeformedSkinSlice.SkinAllocations) {
+                    if (alloc.Valid && alloc.SkinIndex < world.Skins.size()) {
+                        mgrSlotPtr->SetDeformedCasterBounds(
+                            VSMPageCache::MakeSkinCasterKey(world.Skins[alloc.SkinIndex], alloc.SkinIndex),
+                            alloc.ConservativeWorldMin,
+                            alloc.ConservativeWorldMax);
+                    }
+                }
+                if (!mgrSlotPtr->BeginFrame(world, camera, settings, width, height, viewCtx.Diagnostics().GetFrame().FrameIndex)) {
+                    useVSM = false;
+                } else if (settings.VSMAllowM23ExhaustionFallback && mgrSlotPtr->IsExhaustionM23FallbackRecommended()) {
+                    useVSM = false;
+                    vsmExhaustionFallback = true;
+                } else {
+                    activeVSMManager = mgrSlotPtr.get();
+                }
             }
         }
         if (!useVSM && m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps) {
@@ -2627,6 +2690,9 @@ namespace Kite {
             m_PassScheduler.AddBorrowed(*m_GTAOPass);
         }
         m_PassScheduler.AddBorrowed(*m_DDGIPass);
+        if (m_ComputeSkinningArena && m_ComputeSkinningArena->HasActiveDispatches()) {
+            m_PassScheduler.AddBorrowed(m_ComputeSkinningArena->StagePass());
+        }
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DAGSelectStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase1CullStage());
@@ -2929,6 +2995,10 @@ namespace Kite {
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
         if (m_DecalBufferPass && (useDecals || needDecalZeroClear)) {
             m_DecalBufferPass->StampCompletion(frameCompletion);
+        }
+        if (m_ComputeSkinningArena && m_ComputeSkinningArena->HasActiveDispatches()) {
+            m_ComputeSkinningArena->MarkSlotSubmitted(frameCompletion);
+            computeSkinGuard.Submitted = true;
         }
         if (useVSM && activeVSMManager && m_VSMRenderPass) {
             activeVSMManager->MarkSlotSubmitted(frameCompletion);

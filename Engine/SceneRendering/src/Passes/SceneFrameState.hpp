@@ -4,6 +4,7 @@
 #include "SceneDrawListBuilder.hpp"
 #include "ShadowPass.hpp"
 #include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/GIService.hpp>
@@ -159,6 +160,7 @@ namespace Kite::Passes {
         const UnifiedGeometryArena* GeometryArena = nullptr;
         GPUInstanceStream* InstanceStream = nullptr;
         GPUInstanceStreamSlice InstanceSlice{};
+        ComputeSkinningFrameSlice DeformedSkinSlice{};
 
         BuiltinMaterialBindContext BuildBuiltinBindContext() const;
         SceneDrawPrepareContext BuildDrawPrepareContext() const;
