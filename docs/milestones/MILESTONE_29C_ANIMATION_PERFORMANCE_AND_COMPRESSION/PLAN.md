@@ -1,6 +1,6 @@
 # Milestone 29C — Animation Performance, Compression & Modularity Plan
 
-- **Status:** Proposed — executes strictly after [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) and **in parallel with [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md), [M29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md), and [M29E](../MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/PLAN.md)** directly ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`M29 → (M29B || M29C || M29D || M29E) → M30`); execution starts only when explicitly released.
+- **Status:** **Completed & Verified** (`C29C-01`..`C29C-10`; [`M29C_CLOSURE_REPORT.md`](../../reviews/M29C_CLOSURE_REPORT.md)) — executed strictly after [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) and file-disjoint from [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md), [M29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md), and [M29E](../MILESTONE_29E_VFX_PERFORMANCE_AND_HARDENING/PLAN.md) directly ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`M29 → (M29B || M29C || M29D || M29E) → M30`).
 - **Execution Structure:** **3 Release Waves / 6 Batches (`M29C-A0`..`M29C-C2`) / 12 Atomic Checkpoints (`M29C-A0.1` → `M29C-C2.2`)** across Phases `58C.0`–`58C.2`, covering all **10 canonical requirements (`C29C-01`..`C29C-10`)**.
 - **Baseline:** Post-M19 (Pose Graph VM & `space6` skinning), M22 (`enkiTS` actor ticks, URO, Bone LOD), M25 (file decomposition standards), M27 (Foot IK & Jolt Ragdoll), and [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) (`ComputeDeformedArenaVisBuffer` seam).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -57,16 +57,16 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C29C-01` | Mechanical split of `CompiledControllerProgram.cpp` (`3,246` lines -> `<= 1,000`-line TUs) | `M29C-A0.1` | §1.1 | `KiteM29CAnimationModularityAndIKTests` | Pending |
-| `C29C-02` | Cached `BoneSocket` bone index/bind-pose lookup & 3-phase `enkiTS`-parallel Two-Bone Foot IK | `M29C-A0.2`, `M29C-A1.1`, `M29C-A1.2` | §1.1, §4.3 | `KiteM29CAnimationModularityAndIKTests` | Pending |
-| `C29C-03` | `KTDC ANIM` quantized clip container (`48-bit` quat, `16-bit` trans/scale, zero-tangent linear) | `M29C-B1.1`, `M29C-B1.2` | §1.2, §4.1 | `KiteM29CCompressionAndVertex48BTests` | Pending |
-| `C29C-04` | Headless `AnimationClipCooker` (`6×–10×` compression, `<= 0.5 mm`/`0.05°` error, lossless Editor assets, M24 `"AnimationClips"` telemetry) | `M29C-B1.2`, `M29C-C2.1` | §1.2, §4.1 | `KiteM29CCompressionAndVertex48BTests`, `verify_runtime_export.py` | Pending |
-| `C29C-05` | `48 B` `SkeletalVertex` / `RHISkinnedVertex3D` layout (`Octahedral N/T`, `half2` UV, `u16x4` joints, `u8x4` weights/color, `8 B` M38 headroom) | `M29C-B2.1` | §1.3, §4.2 | `KiteM29CCompressionAndVertex48BTests` | Pending |
-| `C29C-06` | End-to-end `.skelgeom` v4 / `SKLG` v4 (`LODS` v2) + `SkinningCommon.hlsli` + all Forward+/Shadow/Velocity/ObjectID/MaterialGraph & M29 `VisBufferSkeletalSkin.hlsl` decode parity (`PSNR >= 40 dB`) | `M29C-B2.1`, `M29C-B2.2` | §1.3, §4.2 | `KiteM29CCompressionAndVertex48BTests`, `KiteM29SkeletalNaniteTests` | Pending |
-| `C29C-07` | 4-wide SIMD (`SSE2`/`AVX2` + scalar fallback) SoA pose sampling, blending, inertialization & direct TRS FK | `M29C-C1.1`, `M29C-C1.2` | §1.4, §4.3 | `KiteM29CSIMDPoseAndCrowdTests` | Pending |
-| `C29C-08` | `>= 3×` CPU pose evaluation speedup verified at `128` & `500` active actors (`< 1e-5` differential drift) | `M29C-C1.2` | §1.4, §4.3 | `KiteM29CSIMDPoseAndCrowdTests` | Pending |
-| `C29C-09` | D3D12/Vulkan Debug+Release parity, `check_architecture.py` (`0` violations) & Strict VFS export (`5/5`) | `M29C-C2.1` | §1.5, §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
-| `C29C-10` | Published `docs/reviews/M29C_CLOSURE_REPORT.md` & crowd/compression baseline handoff to M30 & M38 | `M29C-C2.2` | §1.5, §4.4 | `M29C_CLOSURE_REPORT.md` | Pending |
+| `C29C-01` | Mechanical split of `CompiledControllerProgram.cpp` (`3,246` lines -> `<= 1,000`-line TUs) | `M29C-A0.1` | §1.1 | `KiteM29CAnimationModularityAndIKTests` | Verified (`b8e2d25c`) |
+| `C29C-02` | Cached `BoneSocket` bone index/bind-pose lookup & 3-phase `enkiTS`-parallel Two-Bone Foot IK | `M29C-A0.2`, `M29C-A1.1`, `M29C-A1.2` | §1.1, §4.3 | `KiteM29CAnimationModularityAndIKTests` | Verified (`3071981f`, `88129e04`) |
+| `C29C-03` | `KTDC ANIM` quantized clip container (`48-bit` quat, `16-bit` trans/scale, zero-tangent linear) | `M29C-B1.1`, `M29C-B1.2` | §1.2, §4.1 | `KiteM29CCompressionAndVertex48BTests` | Verified (`505883fb`, `22.54×`) |
+| `C29C-04` | Headless `AnimationClipCooker` (`6×–10×` compression, `<= 0.5 mm`/`0.05°` error, lossless Editor assets, M24 `"AnimationClips"` telemetry) | `M29C-B1.2`, `M29C-C2.1` | §1.2, §4.1 | `KiteM29CCompressionAndVertex48BTests`, `verify_runtime_export.py` | Verified (`784d53fc`, `5/5` Export) |
+| `C29C-05` | `48 B` `SkeletalVertex` / `RHISkinnedVertex3D` layout (`Octahedral N/T`, `half2` UV, `u16x4` joints, `u8x4` weights/color, `8 B` M38 headroom) | `M29C-B2.1` | §1.3, §4.2 | `KiteM29CCompressionAndVertex48BTests` | Verified (`38eca0cc`) |
+| `C29C-06` | End-to-end `.skelgeom` v4 / `SKLG` v4 (`LODS` v2) + `SkinningCommon.hlsli` + all Forward+/Shadow/Velocity/ObjectID/MaterialGraph & M29 `VisBufferSkeletalSkin.hlsl` decode parity (`PSNR >= 40 dB`) | `M29C-B2.1`, `M29C-B2.2` | §1.3, §4.2 | `KiteM29CCompressionAndVertex48BTests`, `KiteM29SkeletalNaniteTests` | Verified (`c9873bc3`, `44.28 dB`) |
+| `C29C-07` | 4-wide SIMD (`SSE2`/`AVX2` + scalar fallback) SoA pose sampling, blending, inertialization & direct TRS FK | `M29C-C1.1`, `M29C-C1.2` | §1.4, §4.3 | `KiteM29CSIMDPoseAndCrowdTests` | Verified (`a11e2108`, `< 2.8e-6`) |
+| `C29C-08` | `>= 3×` CPU pose evaluation speedup verified at `128` & `500` active actors (`< 1e-5` differential drift) | `M29C-C1.2` | §1.4, §4.3 | `KiteM29CSIMDPoseAndCrowdTests` | Verified (`4f0cf550`, `7.67×–13.21×`) |
+| `C29C-09` | D3D12/Vulkan Debug+Release parity, `check_architecture.py` (`0` violations) & Strict VFS export (`5/5`) | `M29C-C2.1` | §1.5, §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Verified (`0` viol, `5/5`) |
+| `C29C-10` | Published `docs/reviews/M29C_CLOSURE_REPORT.md` & crowd/compression baseline handoff to M30 & M38 | `M29C-C2.2` | §1.5, §4.4 | `M29C_CLOSURE_REPORT.md` | Verified |
 
 ---
 
