@@ -113,13 +113,24 @@ namespace Kite {
             m_InspectorWidgetTxOpen = false;
         }
 
+        const bool inspectorHovered = ImGui::IsWindowHovered(
+            ImGuiHoveredFlags_RootAndChildWindows |
+            ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+        const bool inspectorHoveredAllowActive = ImGui::IsWindowHovered(
+            ImGuiHoveredFlags_RootAndChildWindows |
+            ImGuiHoveredFlags_AllowWhenBlockedByPopup |
+            ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        const bool inspectorFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+
         if (!m_InspectorWidgetTxOpen && m_OnBeginSceneTransaction) {
-            const bool interacting = ImGui::IsMouseClicked(0) ||
-                                     ImGui::IsMouseDown(0) ||
-                                     ImGui::IsMouseReleased(0) ||
-                                     ImGui::IsAnyItemActive() ||
-                                     ImGui::GetIO().WantTextInput;
-            if (interacting) {
+            const bool mouseStartInInspector = inspectorHovered && ImGui::IsMouseClicked(0);
+            const bool dropOnInspector = inspectorHoveredAllowActive &&
+                                         ImGui::IsMouseReleased(0) &&
+                                         (ImGui::GetDragDropPayload() != nullptr);
+            const bool activeEditInInspector = inspectorFocused &&
+                                               (ImGui::IsAnyItemActive() || ImGui::GetIO().WantTextInput);
+            const bool popupOpenInInspector = ImGui::IsPopupOpen("AddComponentPopup");
+            if (mouseStartInInspector || dropOnInspector || activeEditInInspector || popupOpenInInspector) {
                 Entity txScope = entity.HasComponent<PrefabInstanceComponent>() ? Entity{} : entity;
                 m_OnBeginSceneTransaction(
                     "Inspector Edit",
@@ -385,8 +396,16 @@ namespace Kite {
 
         DrawAddComponentPopup(entity);
 
-        if (m_InspectorWidgetTxOpen && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0) &&
-            !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("AddComponentPopup")) {
+        const bool inspectorHoveredEnd = ImGui::IsWindowHovered(
+            ImGuiHoveredFlags_RootAndChildWindows |
+            ImGuiHoveredFlags_AllowWhenBlockedByPopup |
+            ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        const bool inspectorFocusedEnd = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        const bool keepTxOpen =
+            ImGui::IsPopupOpen("AddComponentPopup") ||
+            (inspectorFocusedEnd && ImGui::IsAnyItemActive()) ||
+            (inspectorHoveredEnd && ImGui::IsMouseDown(0));
+        if (m_InspectorWidgetTxOpen && !keepTxOpen) {
             if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             m_InspectorWidgetTxOpen = false;
         }

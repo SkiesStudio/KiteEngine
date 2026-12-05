@@ -907,6 +907,7 @@ void EditorLayer::OnImGuiRender() {
         if (resolvedBottom == 0) {
             if (ImGuiWindow* w = ImGui::FindWindowByName("Project")) resolvedBottom = w->DockId;
         }
+        const Kite::u64 revBeforePanels = m_SceneHistory.GetWorkingRevision();
         m_PluginActivityRail.RenderOpenPanels(
             m_PluginSession->RuntimeServices(),
             resolvedLeft,
@@ -915,6 +916,9 @@ void EditorLayer::OnImGuiRender() {
             activeSceneId,
             selUUID,
             isPlay);
+        if (m_SceneHistory.GetWorkingRevision() != revBeforePanels) {
+            UpdateWindowTitle();
+        }
     }
 
     } // !materialWorkspaceActive

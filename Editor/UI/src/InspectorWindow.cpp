@@ -10,9 +10,14 @@ namespace Kite {
 
     void SceneHierarchyPanel::RenderInspectorWindow(bool* p_propertiesOpen) {
         if (p_propertiesOpen && !*p_propertiesOpen) {
+            if (m_InspectorWidgetTxOpen) {
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+                m_InspectorWidgetTxOpen = false;
+            }
             return;
         }
 
+        bool drewEntityComponents = false;
         ImGui::SetNextWindowSize(ImVec2(340.0f, 500.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Inspector", nullptr)) {
             const bool hasEntity = (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid(static_cast<entt::entity>(m_SelectedEntity)));
@@ -57,10 +62,12 @@ namespace Kite {
 
             if (m_InspectorMode == InspectorMode::Entity && hasEntity) {
                 DrawComponents(m_SelectedEntity);
+                drewEntityComponents = true;
             } else if (m_InspectorMode == InspectorMode::Asset && hasAsset) {
                 DrawAssetProperties(m_SelectedAsset);
             } else if (hasEntity) {
                 DrawComponents(m_SelectedEntity);
+                drewEntityComponents = true;
             } else if (hasAsset) {
                 DrawAssetProperties(m_SelectedAsset);
             } else {
@@ -88,6 +95,10 @@ namespace Kite {
             }
         }
         ImGui::End();
+        if (!drewEntityComponents && m_InspectorWidgetTxOpen) {
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            m_InspectorWidgetTxOpen = false;
+        }
     }
 
 } // namespace Kite

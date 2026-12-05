@@ -1710,4 +1710,25 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(KiteM41ActivityRailLifecycleTests PROPERTIES LABELS "m41;plugins;editor-ui;cpu" TIMEOUT 60)
+
+    add_executable(KiteInspectorTransactionScopingTests
+        src/Test_InspectorTransactionScoping.cpp
+    )
+    target_link_libraries(KiteInspectorTransactionScopingTests PRIVATE
+        Kite::Engine
+        Kite::EditorUI
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteInspectorTransactionScopingTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteInspectorTransactionScopingTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteInspectorTransactionScopingTests
+        COMMAND KiteInspectorTransactionScopingTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteInspectorTransactionScopingTests PROPERTIES LABELS "editor-ui;cpu" TIMEOUT 60)
 endif()

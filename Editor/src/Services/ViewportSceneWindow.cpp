@@ -110,7 +110,11 @@ void EditorLayer::RenderSceneViewportWindow() {
             const bool cameraNavActive = (mouseState.AltHeld != 0u) || (mouseState.RightDown != 0u) || (mouseState.MiddleDown != 0u);
             const bool allowToolInput = toolWantsCapture || (m_ViewportHovered && !m_PlayUIConsumedMouse && !cameraNavActive);
             bool toolConsumedInput = false;
+            const Kite::u64 revBeforeTool = m_SceneHistory.GetWorkingRevision();
             m_PluginSession->RuntimeServices().DispatchViewportToolFrame(sceneId, selectedUUID, mouseState, allowToolInput, &toolConsumedInput);
+            if (m_SceneHistory.GetWorkingRevision() != revBeforeTool) {
+                UpdateWindowTitle();
+            }
             m_ActivePluginToolCapturedViewport = toolWantsCapture || toolConsumedInput;
         }
     }

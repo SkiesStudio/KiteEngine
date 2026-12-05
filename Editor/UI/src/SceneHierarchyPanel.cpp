@@ -175,6 +175,8 @@ namespace Kite {
         m_PhysicsScene = physicsScene;
         m_SelectedEntity = {};
         m_SelectedAsset.clear();
+        m_InspectorWidgetTxOpen = false;
+        m_InspectorWidgetEntityUUID = UUID{ 0 };
         if (m_AssetPreviewPanel) m_AssetPreviewPanel->SetAsset({});
     }
 

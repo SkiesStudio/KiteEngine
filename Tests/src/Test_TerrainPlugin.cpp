@@ -781,6 +781,21 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
             ok &= Check(fnGetHeight(compPtr, 10u, 10u, &redoneH) && std::abs(redoneH - postRaiseH) < 1e-4f,
                         "Redo RaiseLower must re-apply exact post-stroke height");
 
+            // Regression: sculpting RaiseLower while a SceneTransactionHistory transaction is open
+            // triggers PushPluginUndoCommand -> NotAvailable; verify no double-free heap corruption occurs.
+            ok &= Check(history.BeginTransaction(scene, "Simulated Open Tx"),
+                        "BeginTransaction before RaiseLower regression check");
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 20.0f, 20.0f, 0.25f, false),
+                        "Apply RaiseLower dab during open transaction");
+            ok &= Check(fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "EndStroke during open transaction must clean up rejected undo payload without double-free");
+            history.CancelTransaction();
+            ok &= Check(fnApplyDab(sceneId, terrainUuid, 20.0f, 20.0f, 0.25f, false) &&
+                            fnEndStroke(sceneId, terrainUuid) > 0u,
+                        "RaiseLower stroke after canceling open transaction must succeed");
+            ok &= Check(history.Undo(scene) && history.Redo(scene),
+                        "RaiseLower undo/redo must still work cleanly after rejected undo recovery");
+
             // Mode 1: Smooth & Mode 2: Flatten
             fnSetMode(1);
             fnSetParams(6.0f, 2.0f, 0.5f, 0.0f, 1, 0.08f, 0.0f);

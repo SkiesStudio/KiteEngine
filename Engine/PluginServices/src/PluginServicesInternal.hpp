@@ -296,6 +296,15 @@ struct PluginUndoEntry {
         CodeLease.reset();
     }
 
+    void AbandonWithoutDestroy() noexcept {
+        Disarmed = true;
+        Data = nullptr;
+        Undo = nullptr;
+        Redo = nullptr;
+        Destroy = nullptr;
+        CodeLease.reset();
+    }
+
     ~PluginUndoEntry() { DisarmAndDestroy(); }
 };
 

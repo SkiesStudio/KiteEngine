@@ -539,6 +539,9 @@ SDK::EditorViewportToolStatus PushPluginUndoCommandImpl(void* user,
         return SDK::EditorViewportToolStatus::NotAvailable;
     }
     SceneTransactionHistory* history = histIt->second;
+    if (history->IsRecordingSuspended() || history->IsTransactionOpen()) {
+        return SDK::EditorViewportToolStatus::NotAvailable;
+    }
 
     auto codeLease = Registry::LeaseFor(state->Registrations, owner);
     if (!codeLease) return SDK::EditorViewportToolStatus::InactiveScope;
@@ -553,10 +556,6 @@ SDK::EditorViewportToolStatus PushPluginUndoCommandImpl(void* user,
     entry->Destroy = callbacks->Destroy;
     entry->Disarmed = false;
 
-    auto& weakList = state->OwnerUndoEntries[owner];
-    std::erase_if(weakList, [](const auto& wp) { return wp.expired(); });
-    weakList.push_back(entry);
-
     auto undoFn = [entry]() -> bool {
         auto st = entry->State.lock();
         if (entry->Disarmed || !st || !st->Access(entry->Owner) || !entry->Undo) return false;
@@ -570,9 +569,13 @@ SDK::EditorViewportToolStatus PushPluginUndoCommandImpl(void* user,
 
     const std::size_t estimated = std::max<std::size_t>(callbacks->EstimatedBytes, 64u);
     if (!history->PushCustomCommand(label, std::move(undoFn), std::move(redoFn), estimated)) {
-        entry->DisarmAndDestroy();
+        entry->AbandonWithoutDestroy();
         return SDK::EditorViewportToolStatus::NotAvailable;
     }
+
+    auto& weakList = state->OwnerUndoEntries[owner];
+    std::erase_if(weakList, [](const auto& wp) { return wp.expired(); });
+    weakList.push_back(entry);
     return SDK::EditorViewportToolStatus::Ok;
 }
 

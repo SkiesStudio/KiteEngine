@@ -997,6 +997,55 @@ bool Test_EditorViewportToolAndUndoBarrier(Kite::PluginServiceSession& session,
     ok &= Check(history.Undo(scene) && undoData.HeightValue == 2, "Undo must run plugin Undo callback");
     ok &= Check(history.Redo(scene) && undoData.HeightValue == 9, "Redo must run plugin Redo callback");
 
+    // Regression: when PushPluginUndoCommand fails (open transaction or suspended recording),
+    // host must NOT invoke callbacks->Destroy (caller retains ownership and deletes once).
+    {
+        struct RejectedPayload {
+            int* DestroyCount = nullptr;
+            bool DeletedByCaller = false;
+        };
+        int rejectedDestroyCalls = 0;
+
+        auto makeRejectedCallbacks = [&](RejectedPayload* p) {
+            Kite::SDK::PluginUndoCallbacksPOD cb{};
+            cb.StructSize = sizeof(cb);
+            cb.Version = Kite::SDK::Version;
+            cb.Data = p;
+            cb.EstimatedBytes = 128u;
+            cb.Undo = [](void*) -> bool { return true; };
+            cb.Redo = [](void*) -> bool { return true; };
+            cb.Destroy = [](void* d) {
+                auto* rp = static_cast<RejectedPayload*>(d);
+                if (rp && rp->DestroyCount) ++(*rp->DestroyCount);
+                delete rp;
+            };
+            return cb;
+        };
+
+        ok &= Check(history.BeginTransaction(scene, "Simulated Open Inspector Tx"),
+                    "BeginTransaction must open history transaction");
+        auto* pOpen = new RejectedPayload{&rejectedDestroyCalls};
+        auto cbOpen = makeRejectedCallbacks(pOpen);
+        ok &= Check(vt->PushPluginUndoCommand(vt->User, owner, sceneId, "Rejected During Open Tx", &cbOpen) ==
+                        Kite::SDK::EditorViewportToolStatus::NotAvailable,
+                    "PushPluginUndoCommand must return NotAvailable when transaction is open");
+        ok &= Check(rejectedDestroyCalls == 0,
+                    "PushPluginUndoCommand must not call Destroy when returning NotAvailable");
+        delete pOpen;
+        history.CancelTransaction();
+
+        history.SetRecordingSuspended(true);
+        auto* pSuspended = new RejectedPayload{&rejectedDestroyCalls};
+        auto cbSuspended = makeRejectedCallbacks(pSuspended);
+        ok &= Check(vt->PushPluginUndoCommand(vt->User, owner, sceneId, "Rejected While Suspended", &cbSuspended) ==
+                        Kite::SDK::EditorViewportToolStatus::NotAvailable,
+                    "PushPluginUndoCommand must return NotAvailable when recording is suspended");
+        ok &= Check(rejectedDestroyCalls == 0,
+                    "PushPluginUndoCommand must not call Destroy while recording is suspended");
+        delete pSuspended;
+        history.SetRecordingSuspended(false);
+    }
+
     // Push a second command, then unload plugin BEFORE Undo runs
     Kite::SDK::PluginUndoCallbacksPOD undoCb2 = undoCb;
     struct UnloadedGuardPayload {
