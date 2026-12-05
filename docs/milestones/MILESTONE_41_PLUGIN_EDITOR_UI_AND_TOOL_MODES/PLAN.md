@@ -1,6 +1,6 @@
 # Milestone 41 — Plugin Editor UI Platform, Activity Rail, Exclusive Viewport Modes & Authoring Tool Drawers Plan
 
-- **Status:** Proposed — runs cleanly in **Era 7** atop completed [M40](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) and [M33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md)–[M35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) with **zero hard dependencies** on `M29`–`M30` or `M36`–`M39`; execution starts only at the explicitly released wave, batch, or checkpoint range.
+- **Status:** **Completed & Verified** (`b7974420`..`daea9012`, `M41-A0.1`..`M41-C2.2`; closure archived in [`M41_CLOSURE_REPORT.md`](../../reviews/M41_CLOSURE_REPORT.md)) — runs cleanly in **Era 7** atop completed [M40](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) and [M33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md)–[M35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) with **zero hard dependencies** on `M29`–`M30` or `M36`–`M39`.
 - **Execution Structure:** **3 Release Waves / 6 Batches (`M41-A0`..`M41-C2`) / 12 Atomic Checkpoints (`M41-A0.1` → `M41-C2.2`)** across Phases `70.0`–`70.2`, covering all **10 canonical requirements (`C41-01`..`C41-10`)**.
 - **Baseline:** Post-[M40](../MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) (`KiteEditorUI`, `EditorIconAtlas`, Graphite/Amber `EditorTheme`, `EditorWidgets`, `KiteMainDockspace`), [M33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) (`EditorViewportToolServiceId = 8`, `Plugins/Terrain`, `Plugins/Spline`), [M34](../MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md) (`TerrainLayerPanel`, `Junction`, `WaterRibbon`), and [M35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md) (`Plugins/Foliage`).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -60,16 +60,16 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C41-01` | `SDK::EditorPanelServiceId = 12` C-ABI POD descriptors, `<plugin-id>/` guard, `RegistrationRegistry` unload safety, SHA-256 fingerprint coverage | `M41-A0.1`, `M41-A0.2`, `M41-A1.2` | §1.1, §4.1 | `KiteM41PluginPanelContractTests` | Pending |
-| `C41-02` | `TypeBucket` `FindEntitiesWithComponent` auto-discovery & Undo-wrapped `CreateEntityWithComponent` / `SelectEntity` | `M41-A0.2`, `M41-A1.1`, `M41-A1.2` | §1.4, §4.1 | `KiteM41PluginPanelContractTests` | Pending |
-| `C41-03` | Host-drawn M40-themed widgets (`SectionHeader`, `SegmentedButtons`, `TabBar`, `Int`, `ColorEdit4`, `AssetDropPicker` w/ `CONTENT_BROWSER_ITEM`) | `M41-A1.1`, `M41-A1.2` | §1.3, §4.1 | `KiteM41PluginPanelContractTests` | Pending |
-| `C41-04` | `PluginActivityRail` (`38px` / `0px` auto-hide), Warm Amber `#D89A3C` active state, `65`-SVG `EditorIconAtlas`, `Window -> Plugin Tools` sync | `M41-B1.1`, `M41-B1.2`, `M41-B2.2` | §1.2, §4.3 | `KiteM40EditorIconRasterTests`, `KiteM41ActivityRailLifecycleTests` | Pending |
-| `C41-05` | Exclusive `ViewportMode` arbitration (`Select` <-> Mode A <-> Mode B, `LinkedViewportToolId`, orthogonal `UtilityPanel`, `OnDeactivated`/`OnActivated`) | `M41-A0.2`, `M41-B1.2`, `M41-B2.1`, `M41-B2.2` | §1.2, §4.2 | `KiteM41ActivityRailLifecycleTests` | Pending |
-| `C41-06` | Decoupled `PrimaryTargetEntity` viewport dispatch, Viewport HUD `Mode` pill, `Esc` exit, and Play-Mode tool suspension | `M41-B2.1`, `M41-B2.2` | §1.2, §4.2 | `KiteM41ActivityRailLifecycleTests` | Pending |
-| `C41-07` | Zero-friction empty-scene onboarding (`+ Create <Type> Entity` inside Tool Drawers with automatic Undo + selection) | `M41-A1.1`, `M41-C1.1`, `M41-C1.2` | §1.4 | `KiteM41PluginPanelContractTests` | Pending |
-| `C41-08` | First-party adoption: `Terrain` 3-tab `SculptMode`, `Spline` `EditMode`, `Vehicle` `TelemetryPanel` + slimmed Inspectors | `M41-C1.1`, `M41-C1.2` | §1.5, §4.4 | `KiteTerrainPluginTests`, `KiteSplinePluginTests` | Pending |
-| `C41-09` | Interactive `Plugins/Foliage` `"kite.foliage/PaintMode"` + `"kite.foliage/PaintTool"` viewport raycast brush & Undo strokes | `M41-C1.2` | §1.5, §4.4 | `KiteFoliageScatterTests`, `KiteFoliageSDKTests` | Pending |
-| `C41-10` | Zero `imgui.h`/`nanosvg` leakage (`check_architecture.py = 0`), Shipping `KiteRuntime` exclusion (`verify_runtime_export.py = 5/5`), & `M41_CLOSURE_REPORT.md` | `M41-C2.1`, `M41-C2.2` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
+| `C41-01` | `SDK::EditorPanelServiceId = 12` C-ABI POD descriptors, `<plugin-id>/` guard, `RegistrationRegistry` unload safety, SHA-256 fingerprint coverage | `M41-A0.1`, `M41-A0.2`, `M41-A1.2` | §1.1, §4.1 | `KiteM41PluginPanelContractTests` | Verified |
+| `C41-02` | `TypeBucket` `FindEntitiesWithComponent` auto-discovery & Undo-wrapped `CreateEntityWithComponent` / `SelectEntity` | `M41-A0.2`, `M41-A1.1`, `M41-A1.2` | §1.4, §4.1 | `KiteM41PluginPanelContractTests` | Verified |
+| `C41-03` | Host-drawn M40-themed widgets (`SectionHeader`, `SegmentedButtons`, `TabBar`, `Int`, `ColorEdit4`, `AssetDropPicker` w/ `CONTENT_BROWSER_ITEM`) | `M41-A1.1`, `M41-A1.2` | §1.3, §4.1 | `KiteM41PluginPanelContractTests` | Verified |
+| `C41-04` | `PluginActivityRail` (`38px` / `0px` auto-hide), Warm Amber `#D89A3C` active state, `65`-SVG `EditorIconAtlas`, `Window -> Plugin Tools` sync | `M41-B1.1`, `M41-B1.2`, `M41-B2.2` | §1.2, §4.3 | `KiteM40EditorIconRasterTests`, `KiteM41ActivityRailLifecycleTests` | Verified |
+| `C41-05` | Exclusive `ViewportMode` arbitration (`Select` <-> Mode A <-> Mode B, `LinkedViewportToolId`, orthogonal `UtilityPanel`, `OnDeactivated`/`OnActivated`) | `M41-A0.2`, `M41-B1.2`, `M41-B2.1`, `M41-B2.2` | §1.2, §4.2 | `KiteM41ActivityRailLifecycleTests` | Verified |
+| `C41-06` | Decoupled `PrimaryTargetEntity` viewport dispatch, Viewport HUD `Mode` pill, `Esc` exit, and Play-Mode tool suspension | `M41-B2.1`, `M41-B2.2` | §1.2, §4.2 | `KiteM41ActivityRailLifecycleTests` | Verified |
+| `C41-07` | Zero-friction empty-scene onboarding (`+ Create <Type> Entity` inside Tool Drawers with automatic Undo + selection) | `M41-A1.1`, `M41-C1.1`, `M41-C1.2` | §1.4 | `KiteM41PluginPanelContractTests` | Verified |
+| `C41-08` | First-party adoption: `Terrain` 3-tab `SculptMode`, `Spline` `EditMode`, `Vehicle` `TelemetryPanel` + slimmed Inspectors | `M41-C1.1`, `M41-C1.2` | §1.5, §4.4 | `KiteTerrainPluginTests`, `KiteSplinePluginTests` | Verified |
+| `C41-09` | Interactive `Plugins/Foliage` `"kite.foliage/PaintMode"` + `"kite.foliage/PaintTool"` viewport raycast brush & Undo strokes | `M41-C1.2` | §1.5, §4.4 | `KiteFoliageScatterTests`, `KiteFoliageSDKTests` | Verified |
+| `C41-10` | Zero `imgui.h`/`nanosvg` leakage (`check_architecture.py = 0`), Shipping `KiteRuntime` exclusion (`verify_runtime_export.py = 5/5`), & `M41_CLOSURE_REPORT.md` | `M41-C2.1`, `M41-C2.2` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Verified |
 
 ---
 
