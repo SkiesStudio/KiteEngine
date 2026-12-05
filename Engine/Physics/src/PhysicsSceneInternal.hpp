@@ -205,7 +205,8 @@ namespace Kite {
                                    bool startInSimulation,
                                    bool isSensor,
                                    u64 userData,
-                                   const char* shapeLabel);
+                                   const char* shapeLabel,
+                                   bool isDebris = false);
 
         bool BuildCompoundLeafPoseAndShape(PhysicsShapeCache& cache,
                                            const CompoundSubShapeDesc& sub,

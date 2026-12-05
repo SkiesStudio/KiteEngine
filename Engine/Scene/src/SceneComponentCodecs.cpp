@@ -1529,6 +1529,8 @@ namespace Kite {
                     .WithDisplayName("Max Angular Velocity").WithRange(0.0f, 1000.0f, 0.5f),
                 MakeProperty<RigidBody3D, &RigidBody3D::AllowSleeping>("AllowSleeping", PropertyType::Bool)
                     .WithDisplayName("Allow Sleeping"),
+                MakeProperty<RigidBody3D, &RigidBody3D::IsDebris>("IsDebris", PropertyType::Bool)
+                    .WithDisplayName("Is Debris"),
                 MakeProperty<RigidBody3D, &RigidBody3D::WindDragCoefficient>("WindDragCoefficient", PropertyType::Float)
                     .WithDisplayName("Wind Drag Coefficient").WithRange(0.0f, 100.0f, 0.05f),
             };

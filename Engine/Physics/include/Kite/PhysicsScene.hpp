@@ -291,6 +291,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -311,6 +312,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -332,6 +334,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -353,6 +356,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -389,6 +393,7 @@ namespace Kite {
         f32 AngularDamping = 0.05f;
         f32 GravityFactor = 1.0f;
         bool IsSensor = false;
+        bool IsDebris = false;
         bool AllowSleeping = true;
         CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
         u8 AllowedDOFs = PhysicsDOFFlags::DOF_All;
@@ -428,6 +433,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         std::string SurfaceTag;
         std::span<const glm::vec3> MeshVertices;

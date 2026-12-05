@@ -932,6 +932,7 @@ namespace Kite {
         bodyDesc.Rotation = rotation;
         bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+        bodyDesc.IsDebris = rb.IsDebris;
         bodyDesc.ApplyMaterial(collected[0].ResolvedMaterial, collected[0].ResolvedMaterialAssetID);
         bodyDesc.Mass = (hasPlaneShape || hasMeshShape)
             ? 0.0f
@@ -1067,6 +1068,7 @@ namespace Kite {
         desc.IsSensor = physicsScene->IsCompoundBody(rb.RuntimeBodyID)
             ? physicsScene->IsBodyValid(rb.RuntimeBodyID) && rootIsSensor
             : rootIsSensor;
+        desc.IsDebris = rb.IsDebris;
 
         if (!physicsScene->UpdateBodyProperties(rb.RuntimeBodyID, desc)) {
             RebuildBodyForEntity(scene, entityID, physicsScene);

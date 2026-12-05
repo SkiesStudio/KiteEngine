@@ -7,18 +7,51 @@
 
 namespace Kite {
 
+    enum class BroadPhaseCategory : u8 {
+        NonMoving = 0,
+        Moving = 1,
+        StaticSensor = 2,
+        Debris = 3
+    };
+
     namespace Layers {
         static constexpr u32 NUM_GAME_LAYERS = 32;
         static constexpr JPH::ObjectLayer NON_MOVING = 0;
         static constexpr JPH::ObjectLayer MOVING = 32;
-        static constexpr JPH::ObjectLayer NUM_LAYERS = 64;
+        static constexpr JPH::ObjectLayer STATIC_SENSOR = 64;
+        static constexpr JPH::ObjectLayer DEBRIS = 96;
+        static constexpr JPH::ObjectLayer NUM_LAYERS = 128;
+
+        constexpr JPH::ObjectLayer Make(BroadPhaseCategory category, u8 gameLayer = 0) {
+            return static_cast<JPH::ObjectLayer>((static_cast<u32>(category) << 5u) | (static_cast<u32>(gameLayer) & 31u));
+        }
+
+        constexpr JPH::ObjectLayer Make(bool isMoving, bool isSensor, bool isDebris, u8 gameLayer = 0) {
+            if (!isMoving) {
+                return Make(isSensor ? BroadPhaseCategory::StaticSensor : BroadPhaseCategory::NonMoving, gameLayer);
+            }
+            return Make((isDebris && !isSensor) ? BroadPhaseCategory::Debris : BroadPhaseCategory::Moving, gameLayer);
+        }
 
         constexpr JPH::ObjectLayer Make(bool isMoving, u8 gameLayer = 0) {
-            return static_cast<JPH::ObjectLayer>((isMoving ? 32u : 0u) | (static_cast<u32>(gameLayer) & 31u));
+            return Make(isMoving ? BroadPhaseCategory::Moving : BroadPhaseCategory::NonMoving, gameLayer);
+        }
+
+        constexpr BroadPhaseCategory GetBroadPhaseCategory(JPH::ObjectLayer layer) {
+            return static_cast<BroadPhaseCategory>((layer >> 5u) & 3u);
         }
 
         constexpr bool IsMoving(JPH::ObjectLayer layer) {
-            return (layer & 32u) != 0;
+            const BroadPhaseCategory cat = GetBroadPhaseCategory(layer);
+            return cat == BroadPhaseCategory::Moving || cat == BroadPhaseCategory::Debris;
+        }
+
+        constexpr bool IsStaticSensor(JPH::ObjectLayer layer) {
+            return GetBroadPhaseCategory(layer) == BroadPhaseCategory::StaticSensor;
+        }
+
+        constexpr bool IsDebris(JPH::ObjectLayer layer) {
+            return GetBroadPhaseCategory(layer) == BroadPhaseCategory::Debris;
         }
 
         constexpr u8 GetGameLayer(JPH::ObjectLayer layer) {
@@ -29,7 +62,9 @@ namespace Kite {
     namespace BroadPhaseLayers {
         static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
         static constexpr JPH::BroadPhaseLayer MOVING(1);
-        static constexpr JPH::uint NUM_LAYERS = 2;
+        static constexpr JPH::BroadPhaseLayer STATIC_SENSOR(2);
+        static constexpr JPH::BroadPhaseLayer DEBRIS(3);
+        static constexpr JPH::uint NUM_LAYERS = 4;
     }
 
     /**
@@ -74,7 +109,18 @@ namespace Kite {
                 JPH_ASSERT(false);
                 return false;
             }
-            if (!Layers::IsMoving(inObject1) && !Layers::IsMoving(inObject2)) {
+            const BroadPhaseCategory cat1 = Layers::GetBroadPhaseCategory(inObject1);
+            const BroadPhaseCategory cat2 = Layers::GetBroadPhaseCategory(inObject2);
+            const bool isStatic1 = (cat1 == BroadPhaseCategory::NonMoving || cat1 == BroadPhaseCategory::StaticSensor);
+            const bool isStatic2 = (cat2 == BroadPhaseCategory::NonMoving || cat2 == BroadPhaseCategory::StaticSensor);
+            if (isStatic1 && isStatic2) {
+                return false;
+            }
+            if ((cat1 == BroadPhaseCategory::StaticSensor && cat2 == BroadPhaseCategory::Debris) ||
+                (cat2 == BroadPhaseCategory::StaticSensor && cat1 == BroadPhaseCategory::Debris)) {
+                return false;
+            }
+            if (cat1 == BroadPhaseCategory::Debris && cat2 == BroadPhaseCategory::Debris) {
                 return false;
             }
             if (!m_Matrix) return true;
@@ -90,7 +136,12 @@ namespace Kite {
     public:
         BPLayerInterfaceImpl() {
             for (JPH::ObjectLayer i = 0; i < Layers::NUM_LAYERS; ++i) {
-                mObjectToBroadPhase[i] = Layers::IsMoving(i) ? BroadPhaseLayers::MOVING : BroadPhaseLayers::NON_MOVING;
+                switch (Layers::GetBroadPhaseCategory(i)) {
+                    case BroadPhaseCategory::NonMoving:    mObjectToBroadPhase[i] = BroadPhaseLayers::NON_MOVING; break;
+                    case BroadPhaseCategory::Moving:       mObjectToBroadPhase[i] = BroadPhaseLayers::MOVING; break;
+                    case BroadPhaseCategory::StaticSensor: mObjectToBroadPhase[i] = BroadPhaseLayers::STATIC_SENSOR; break;
+                    case BroadPhaseCategory::Debris:       mObjectToBroadPhase[i] = BroadPhaseLayers::DEBRIS; break;
+                }
             }
         }
 
@@ -106,8 +157,10 @@ namespace Kite {
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
         virtual const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override {
             switch ((JPH::BroadPhaseLayer::Type)inLayer) {
-                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::NON_MOVING: return "NON_MOVING";
-                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::MOVING:     return "MOVING";
+                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::NON_MOVING:    return "NON_MOVING";
+                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::MOVING:        return "MOVING";
+                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::STATIC_SENSOR: return "STATIC_SENSOR";
+                case (JPH::BroadPhaseLayer::Type)BroadPhaseLayers::DEBRIS:        return "DEBRIS";
                 default: JPH_ASSERT(false); return "INVALID";
             }
         }
@@ -125,10 +178,18 @@ namespace Kite {
                 JPH_ASSERT(false);
                 return false;
             }
-            if (!Layers::IsMoving(inLayer1)) {
-                return inLayer2 == BroadPhaseLayers::MOVING;
+            switch (Layers::GetBroadPhaseCategory(inLayer1)) {
+                case BroadPhaseCategory::NonMoving:
+                    return inLayer2 == BroadPhaseLayers::MOVING || inLayer2 == BroadPhaseLayers::DEBRIS;
+                case BroadPhaseCategory::Moving:
+                    return true;
+                case BroadPhaseCategory::StaticSensor:
+                    return inLayer2 == BroadPhaseLayers::MOVING;
+                case BroadPhaseCategory::Debris:
+                    return inLayer2 == BroadPhaseLayers::NON_MOVING || inLayer2 == BroadPhaseLayers::MOVING;
+                default:
+                    return false;
             }
-            return true;
         }
     };
 

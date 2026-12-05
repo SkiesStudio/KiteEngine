@@ -73,6 +73,28 @@ namespace Kite {
             return IsLeafShapeTriggerMaterial(cur, JPH::SubShapeID());
         }
 
+        class QueryBroadPhaseLayerFilter final : public JPH::BroadPhaseLayerFilter {
+        public:
+            explicit QueryBroadPhaseLayerFilter(const PhysicsQueryFilter& filter) : m_Filter(filter) {}
+
+            bool ShouldCollide(JPH::BroadPhaseLayer inLayer) const override {
+                if (inLayer == BroadPhaseLayers::STATIC_SENSOR &&
+                    m_Filter.TriggerMode == QueryTriggerMode::Ignore) {
+                    return false;
+                }
+                if (inLayer == BroadPhaseLayers::NON_MOVING || inLayer == BroadPhaseLayers::STATIC_SENSOR) {
+                    return (m_Filter.MotionTypeMask & PhysicsMotionTypeMask::Static) != 0u;
+                }
+                if (inLayer == BroadPhaseLayers::MOVING || inLayer == BroadPhaseLayers::DEBRIS) {
+                    return (m_Filter.MotionTypeMask & (PhysicsMotionTypeMask::Dynamic | PhysicsMotionTypeMask::Kinematic)) != 0u;
+                }
+                return true;
+            }
+
+        private:
+            const PhysicsQueryFilter& m_Filter;
+        };
+
         class GameLayerMaskFilter final : public JPH::ObjectLayerFilter {
         public:
             explicit GameLayerMaskFilter(u32 layerMask) : m_LayerMask(layerMask) {}
@@ -322,11 +344,12 @@ namespace Kite {
                 ToJolt(SanitizeQuatLocal(orientation)), baseOffset);
             const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
                 shape, JPH::Vec3::sReplicate(1.0f), startTransform, ToJolt(displacement));
+            const QueryBroadPhaseLayerFilter bpFilter(filter);
             const GameLayerMaskFilter layerFilter(filter.LayerMask);
             const QueryBodyFilter bodyFilter(filter);
             const QueryShapeFilter shapeFilter(filter.TriggerMode);
             system.GetNarrowPhaseQuery().CastShape(
-                shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter, shapeFilter);
+                shapeCast, settings, baseOffset, collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         }
 
         bool CollectOverlapShapeHits(const JPH::PhysicsSystem& system,
@@ -348,13 +371,14 @@ namespace Kite {
 
             TriggerModeQueryCollector<JPH::AllHitCollisionCollector<JPH::CollideShapeCollector>> collector(
                 system.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+            const QueryBroadPhaseLayerFilter bpFilter(filter);
             const GameLayerMaskFilter layerFilter(filter.LayerMask);
             const QueryBodyFilter bodyFilter(filter);
             const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
             system.GetNarrowPhaseQuery().CollideShape(
                 shape, JPH::Vec3::sReplicate(1.0f), transform, settings, baseOffset,
-                collector, {}, layerFilter, bodyFilter, shapeFilter);
+                collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
 
             if (!collector.HadHit()) return false;
             outHits.reserve(collector.mHits.size());
@@ -423,12 +447,13 @@ namespace Kite {
         }
         TriggerModeQueryCollector<JPH::ClosestHitCollisionCollector<JPH::CastRayCollector>> collector(
             m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
         const GameLayerMaskFilter layerFilter(filter.LayerMask);
         const QueryBodyFilter bodyFilter(filter);
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
-            ray, raySettings, collector, {}, layerFilter, bodyFilter, shapeFilter);
+            ray, raySettings, collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         if (!collector.HadHit()) return false;
         outHit = BuildRayHitFromJolt(m_PhysicsSystem, ray, origin, normDir, maxDistance, collector.mHit);
         return true;
@@ -449,12 +474,13 @@ namespace Kite {
         }
         TriggerModeQueryCollector<JPH::AllHitCollisionCollector<JPH::CastRayCollector>> collector(
             m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
         const GameLayerMaskFilter layerFilter(filter.LayerMask);
         const QueryBodyFilter bodyFilter(filter);
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
-            ray, raySettings, collector, {}, layerFilter, bodyFilter, shapeFilter);
+            ray, raySettings, collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         if (!collector.HadHit()) return false;
         collector.Sort();
         outHits.reserve(collector.mHits.size());
@@ -477,12 +503,13 @@ namespace Kite {
         }
         TriggerModeQueryCollector<JPH::AnyHitCollisionCollector<JPH::CastRayCollector>> collector(
             m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
         const GameLayerMaskFilter layerFilter(filter.LayerMask);
         const QueryBodyFilter bodyFilter(filter);
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
-            ray, raySettings, collector, {}, layerFilter, bodyFilter, shapeFilter);
+            ray, raySettings, collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         return collector.HadHit();
     }
 
@@ -712,12 +739,13 @@ namespace Kite {
 
         TriggerModeQueryCollector<JPH::AllHitCollisionCollector<JPH::CollidePointCollector>> collector(
             m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
         const GameLayerMaskFilter layerFilter(filter.LayerMask);
         const QueryBodyFilter bodyFilter(filter);
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CollidePoint(
-            ToJoltRVec3(point), collector, {}, layerFilter, bodyFilter, shapeFilter);
+            ToJoltRVec3(point), collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         if (!collector.HadHit()) return false;
 
         outHits.reserve(collector.mHits.size());
@@ -760,13 +788,14 @@ namespace Kite {
 
         TriggerModeQueryCollector<JPH::ClosestHitCollisionCollector<JPH::CollideShapeCollector>> collector(
             m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
         const GameLayerMaskFilter layerFilter(filter.LayerMask);
         const QueryBodyFilter bodyFilter(filter);
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CollideShape(
             &probe, JPH::Vec3::sReplicate(1.0f), transform, settings, baseOffset,
-            collector, {}, layerFilter, bodyFilter, shapeFilter);
+            collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
         if (!collector.HadHit()) return false;
 
         const JPH::CollideShapeResult& raw = collector.mHit;

@@ -49,7 +49,17 @@ namespace Kite {
     void PhysicsScene::SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic) {
         if (bodyID.IsInvalid())
             return;
-        m_PhysicsSystem.GetBodyInterface().SetObjectLayer(bodyID, Layers::Make(isDynamic, layerIndex));
+        bool isSensor = false;
+        bool isDebris = false;
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded())
+                return;
+            const JPH::Body& body = lock.GetBody();
+            isSensor = body.IsSensor();
+            isDebris = Layers::IsDebris(body.GetObjectLayer());
+        }
+        m_PhysicsSystem.GetBodyInterface().SetObjectLayer(bodyID, Layers::Make(isDynamic, isSensor, isDebris, layerIndex));
         MarkBroadPhaseDirty();
     }
 
@@ -103,7 +113,7 @@ namespace Kite {
             bi.SetMotionType(bodyID, targetMotion, act);
         }
 
-        bi.SetObjectLayer(bodyID, Layers::Make(isMoving, desc.LayerIndex));
+        bi.SetObjectLayer(bodyID, Layers::Make(isMoving, desc.IsSensor, desc.IsDebris, desc.LayerIndex));
         if (isMoving) {
             const JPH::EMotionQuality targetQuality = (desc.CollisionDetection == CollisionDetectionMode::LinearCast)
                 ? JPH::EMotionQuality::LinearCast
@@ -229,7 +239,7 @@ namespace Kite {
             const JPH::Body& body = lock.GetBody();
             if (isMoving && !body.CanBeKinematicOrDynamic())
                 return false;
-            layer = Layers::Make(isMoving, Layers::GetGameLayer(body.GetObjectLayer()));
+            layer = Layers::Make(isMoving, body.IsSensor(), Layers::IsDebris(body.GetObjectLayer()), Layers::GetGameLayer(body.GetObjectLayer()));
         }
 
         auto& bi = m_PhysicsSystem.GetBodyInterface();

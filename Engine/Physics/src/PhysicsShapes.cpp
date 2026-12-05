@@ -278,7 +278,8 @@ namespace Kite {
                                    bool startInSimulation,
                                    bool isSensor,
                                    u64 userData,
-                                   const char* shapeLabel) {
+                                   const char* shapeLabel,
+                                   bool isDebris) {
             if (!shape || !IsFiniteVec3Local(position)) {
                 KITE_CORE_ERROR("Cannot create {0} body with invalid shape or non-finite position!", shapeLabel);
                 return BodyID();
@@ -299,7 +300,7 @@ namespace Kite {
                 return BodyID();
             }
             const bool isMoving = (motionType != JPH::EMotionType::Static);
-            const JPH::ObjectLayer layer = Layers::Make(isMoving, layerIndex);
+            const JPH::ObjectLayer layer = Layers::Make(isMoving, isSensor, isDebris, layerIndex);
 
             JPH::BodyCreationSettings bodySettings(finalShape.GetPtr(), ToJoltRVec3(position),
                                                    ToJolt(SanitizeQuatLocal(rotation)), motionType, layer);
@@ -502,7 +503,8 @@ namespace Kite {
                 desc.StartInSimulation,
                 desc.IsSensor,
                 desc.UserData,
-                ShapeKindLabel(desc.Shape.Kind));
+                ShapeKindLabel(desc.Shape.Kind),
+                desc.IsDebris);
             if (!id.IsInvalid()) {
                 MarkBroadPhaseDirty();
             }
@@ -572,7 +574,8 @@ namespace Kite {
             desc.StartInSimulation,
             desc.IsSensor || allSubShapesTrigger,
             desc.UserData,
-            "Compound");
+            "Compound",
+            desc.IsDebris);
         if (!id.IsInvalid()) {
             MarkBroadPhaseDirty();
         }
@@ -624,6 +627,7 @@ namespace Kite {
         desc.LayerIndex = props.LayerIndex;
         desc.StartInSimulation = props.StartInSimulation;
         desc.IsSensor = props.IsSensor;
+        desc.IsDebris = props.IsDebris;
         desc.UserData = props.UserData;
         return BodyID(CreateBody(desc).Raw);
     }
@@ -659,6 +663,7 @@ namespace Kite {
         desc.LayerIndex = props.LayerIndex;
         desc.StartInSimulation = props.StartInSimulation;
         desc.IsSensor = props.IsSensor;
+        desc.IsDebris = props.IsDebris;
         desc.UserData = props.UserData;
         return BodyID(CreateBody(desc).Raw);
     }
@@ -695,6 +700,7 @@ namespace Kite {
         desc.LayerIndex = props.LayerIndex;
         desc.StartInSimulation = props.StartInSimulation;
         desc.IsSensor = props.IsSensor;
+        desc.IsDebris = props.IsDebris;
         desc.UserData = props.UserData;
         return BodyID(CreateBody(desc).Raw);
     }
@@ -732,6 +738,7 @@ namespace Kite {
         desc.LayerIndex = props.LayerIndex;
         desc.StartInSimulation = props.StartInSimulation;
         desc.IsSensor = props.IsSensor;
+        desc.IsDebris = props.IsDebris;
         desc.UserData = props.UserData;
         return BodyID(CreateBody(desc).Raw);
     }
