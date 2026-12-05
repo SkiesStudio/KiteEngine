@@ -694,6 +694,7 @@ namespace Kite {
             }
 
             motionResolver.ResolveMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+            rmi.TransformEpoch = meshView.get<TransformComponent>(entity).TransformEpoch;
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (deduplicated once per unique material per snapshot)

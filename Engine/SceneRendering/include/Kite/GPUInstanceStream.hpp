@@ -14,9 +14,14 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
+
+    namespace Detail {
+        struct InstanceStreamViewMirror;
+    }
 
     struct GPUInstanceBucketPatch {
         uint32_t BucketKey = UINT32_MAX;
@@ -59,6 +64,16 @@ namespace Kite {
         uint64_t ExhaustionCount         = 0ull;
         uint32_t DeviceResetCount        = 0u;
         uint64_t TotalRetainedGenerations = 0ull;
+        uint64_t FullUploadCount         = 0ull;
+        uint64_t DeltaUploadCount        = 0ull;
+        uint64_t LastUploadedInstanceCount = 0ull;
+        uint64_t LastTotalInstanceCount  = 0ull;
+        uint64_t LastUploadedBytes       = 0ull;
+        uint64_t LastTotalBytes          = 0ull;
+        uint64_t FoliageBatchCacheHits   = 0ull;
+        uint64_t FoliageBatchCacheMisses = 0ull;
+        uint64_t PatchMapCalls           = 0ull;
+        uint64_t PatchUploadedBytes      = 0ull;
         std::string LastDiagnostic;
     };
 
@@ -68,7 +83,7 @@ namespace Kite {
      */
     class GPUInstanceStream {
     public:
-        GPUInstanceStream() = default;
+        KITE_API GPUInstanceStream();
         KITE_API ~GPUInstanceStream();
 
         GPUInstanceStream(const GPUInstanceStream&) = delete;
@@ -96,6 +111,7 @@ namespace Kite {
 
         KITE_API void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
         KITE_API void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
+        KITE_API void RetireView(uint64_t viewKey);
 
         KITE_API GPUInstanceStreamStats GetStats() const;
 
@@ -113,6 +129,14 @@ namespace Kite {
             uint32_t InstanceCapacity = 0u;
             uint32_t InstanceCount = 0u;
             bool Recording = false;
+            uint64_t LastSyncedViewKey = UINT64_MAX;
+            uint64_t LastSyncedLayoutEpoch = 0ull;
+            uint32_t LastSyncedInstanceCount = 0u;
+            uint64_t LastSyncedEpoch = 0ull;
+            std::vector<uint32_t> BaseReservedTags;
+            std::vector<uint32_t> CachedReservedTags;
+            std::vector<uint32_t> CachedBucketKeys;
+            std::vector<uint32_t> CachedBucketFlags;
             std::vector<std::shared_ptr<const RHI::RHIMeshView>> RetainedMeshViews;
             std::vector<std::shared_ptr<const RHI::RHISkinnedMeshView>> RetainedSkinnedViews;
             std::vector<std::shared_ptr<const RHI::RHIMaterial>> RetainedMaterials;
@@ -125,12 +149,23 @@ namespace Kite {
 
         GPUInstanceStreamDesc m_Desc{};
         std::vector<Slot> m_Slots;
+        std::unordered_map<uint64_t, std::shared_ptr<Detail::InstanceStreamViewMirror>> m_ViewMirrors;
         uint64_t m_DeviceEpoch = 0ull;
         uint64_t m_NextSliceGeneration = 1ull;
         uint64_t m_ReclaimedSliceCount = 0ull;
         uint64_t m_AbandonedSliceCount = 0ull;
         uint64_t m_ExhaustionCount = 0ull;
         uint32_t m_DeviceResetCount = 0u;
+        uint64_t m_FullUploadCount = 0ull;
+        uint64_t m_DeltaUploadCount = 0ull;
+        uint64_t m_LastUploadedInstanceCount = 0ull;
+        uint64_t m_LastTotalInstanceCount = 0ull;
+        uint64_t m_LastUploadedBytes = 0ull;
+        uint64_t m_LastTotalBytes = 0ull;
+        uint64_t m_FoliageBatchCacheHits = 0ull;
+        uint64_t m_FoliageBatchCacheMisses = 0ull;
+        uint64_t m_PatchMapCalls = 0ull;
+        uint64_t m_PatchUploadedBytes = 0ull;
         bool m_Initialized = false;
         std::string m_LastDiagnostic;
     };

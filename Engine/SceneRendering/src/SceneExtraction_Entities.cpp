@@ -139,6 +139,7 @@ namespace Kite::Detail::SceneExtract {
 
                     if (pm.UseEntityTransform && hasLinkedEntity && registry.all_of<TransformComponent>(linkedEntity)) {
                         motionResolver.ResolveMotion(linkedEntity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+                        rmi.TransformEpoch = registry.get<TransformComponent>(linkedEntity).TransformEpoch;
                     } else {
                         glm::quat q(pm.RotationWxyz[0], pm.RotationWxyz[1], pm.RotationWxyz[2], pm.RotationWxyz[3]);
                         if (glm::dot(q, q) > 1e-8f) {

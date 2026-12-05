@@ -1,0 +1,116 @@
+#pragma once
+
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/ComputeSkinningArena.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/ViewContext.hpp>
+
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace Kite::Detail {
+
+    struct StaticSlotMeta {
+        uint32_t EntityID = 0u;
+        UUID StableUUID = 0ull;
+        uint64_t LastTransformEpoch = 0ull;
+        bool HasMotionHistory = false;
+        bool CastsShadows = true;
+        bool UseCustomShader = false;
+        uint32_t DecalMask = 0u;
+        uint32_t MaxWPOBits = 0u;
+        uint8_t SelectedLOD = 0u;
+        uint32_t MatGen = 0u;
+        uint32_t GeomGen = 0u;
+        uintptr_t NativeViewPtr = 0u;
+        uintptr_t MaterialPtr = 0u;
+        uint32_t SurfaceAndCullPacked = 0u;
+        ArenaGeometryHandle ArenaHandle{};
+        glm::mat4 LastWorldTransform{ 1.0f };
+        glm::mat4 LastPrevWorldTransform{ 1.0f };
+    };
+
+    struct FoliageBatchKey {
+        uint64_t OwnerId = 0ull;
+        uint64_t BatchId = 0ull;
+        bool operator==(const FoliageBatchKey&) const = default;
+    };
+
+    struct FoliageBatchKeyHasher {
+        size_t operator()(const FoliageBatchKey& k) const noexcept {
+            size_t h = std::hash<uint64_t>{}(k.OwnerId);
+            h ^= std::hash<uint64_t>{}(k.BatchId) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+
+    struct CachedFoliageBatch {
+        uint64_t ContentRevision = 0ull;
+        uint64_t VisibilityBitmaskHash = 0ull;
+        uint64_t NativeViewGeomGen = 0ull;
+        uint32_t MatGen = 0u;
+        uint32_t ShadowPolicy = 0u;
+        uint32_t ScaleStartBits = 0u;
+        uint32_t CullDistBits = 0u;
+        ArenaGeometryHandle ArenaHandle{};
+        uint64_t LastUsedFrame = 0ull;
+        size_t LastShadowOffset = SIZE_MAX;
+        size_t LastShadowSize = 0u;
+        std::vector<GPUInstanceData> Instances;
+    };
+
+    struct InstanceStreamViewMirror {
+        std::vector<GPUInstanceData> ShadowInstances;
+        std::vector<uint64_t> SlotChangedEpoch;
+        std::vector<StaticSlotMeta> StaticMeta;
+        std::vector<uint32_t> WorldToInst;
+        std::vector<ArenaGeometryHandle> WorldArena;
+        std::vector<uint32_t> WorldSkinToInst;
+        std::unordered_map<FoliageBatchKey, CachedFoliageBatch, FoliageBatchKeyHasher> FoliageBatches;
+        uint64_t MutationEpoch = 1ull;
+        uint64_t LayoutEpoch = 1ull;
+        uint64_t LastTotalInstances = 0ull;
+        uint64_t FrameSeq = 0ull;
+    };
+
+    void BuildSingleInstancedBatchGPUData(const RenderInstancedBatch& batch,
+                                          std::vector<GPUInstanceData>& outInstances,
+                                          ArenaGeometryHandle& outArenaHandle,
+                                          UnifiedGeometryArena* arena,
+                                          RHI::RHICommandBuffer* uploadCmd);
+
+    uint64_t ComputeFoliageBatchVisibilityHash(const RenderInstancedBatch& batch);
+
+    bool UploadDirtyRuns(RHI::RHIBuffer& buffer,
+                         const std::vector<GPUInstanceData>& shadow,
+                         const std::vector<uint64_t>& slotChangedEpoch,
+                         uint64_t slotLastSyncedEpoch,
+                         std::vector<uint32_t>& baseReservedTags,
+                         std::vector<uint32_t>& cachedReservedTags,
+                         std::vector<uint32_t>& cachedBucketKeys,
+                         std::vector<uint32_t>& cachedBucketFlags,
+                         uint64_t& outUploadedInstances,
+                         uint64_t& outUploadedBytes,
+                         uint32_t maxGap = 16u);
+
+    bool PatchReservedTagsDelta(RHI::RHIBuffer& buffer,
+                                uint32_t instanceCount,
+                                const std::vector<uint32_t>& baseReservedTags,
+                                std::vector<uint32_t>& cachedReservedTags,
+                                std::span<const uint32_t> reservedTagsByInstance,
+                                uint64_t& outMapCalls,
+                                uint64_t& outUploadedBytes,
+                                uint32_t maxGap = 16u);
+
+    bool PatchMaterialBucketsDelta(RHI::RHIBuffer& buffer,
+                                   uint32_t instanceCount,
+                                   std::vector<uint32_t>& cachedBucketKeys,
+                                   std::vector<uint32_t>& cachedBucketFlags,
+                                   std::span<const GPUInstanceBucketPatch> patchesByInstance,
+                                   uint64_t& outMapCalls,
+                                   uint64_t& outUploadedBytes,
+                                   uint32_t maxGap = 16u);
+
+} // namespace Kite::Detail

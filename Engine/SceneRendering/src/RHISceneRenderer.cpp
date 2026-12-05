@@ -606,6 +606,9 @@ namespace Kite {
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->RetireView(viewKey);
         }
+        if (m_InstanceStream) {
+            m_InstanceStream->RetireView(viewKey);
+        }
         if (auto it = m_KeyedViewContexts.find(viewKey); it != m_KeyedViewContexts.end()) {
             if (it->second) {
                 const uint64_t ctxPtrKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->second.get()));
@@ -615,6 +618,9 @@ namespace Kite {
                 m_VSMManagersByView.erase(ctxPtrKey);
                 if (m_VisibilityBufferScenePass) {
                     m_VisibilityBufferScenePass->RetireView(ctxPtrKey);
+                }
+                if (m_InstanceStream) {
+                    m_InstanceStream->RetireView(ctxPtrKey);
                 }
                 it->second->Shutdown();
             }

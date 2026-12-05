@@ -186,6 +186,7 @@ namespace Kite {
                     if (!(nextLocal == transform.LocalMatrix && nextLocal == transform.WorldMatrix)) {
                         transform.LocalMatrix = nextLocal;
                         transform.WorldMatrix = nextLocal;
+                        ++transform.TransformEpoch;
                         if (changes) (*changes)[worker].push_back(entityID);
                         return true;
                     }
@@ -418,6 +419,7 @@ namespace Kite {
                 if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
                     transform.LocalMatrix = nextLocal;
                     transform.WorldMatrix = nextWorld;
+                    ++transform.TransformEpoch;
                     if (changes) changes->push_back(current);
                     anyChanged = true;
                 }

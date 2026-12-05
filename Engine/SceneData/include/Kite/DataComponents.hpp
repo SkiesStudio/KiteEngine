@@ -35,6 +35,7 @@ namespace Kite {
 
         glm::mat4 LocalMatrix{ 1.0f };
         glm::mat4 WorldMatrix{ 1.0f };
+        uint64_t TransformEpoch = 1ull;
 
         TransformComponent() = default;
         TransformComponent(const glm::vec3& translation)

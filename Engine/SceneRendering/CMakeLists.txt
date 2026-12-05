@@ -75,6 +75,7 @@ add_library(KiteSceneRendering OBJECT
     src/VirtualGeometryStreamer_Streaming.cpp
     src/VirtualGeometryStreamer_QueriesAndTest.cpp
     src/GPUInstanceStream.cpp
+    src/GPUInstanceStream_Delta.cpp
     src/GPUIndirectCuller.cpp
     src/PersistentGrassBendMap.cpp
     src/GPUClusterCuller.cpp

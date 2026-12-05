@@ -283,6 +283,7 @@ namespace Kite {
             if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
                 transform.LocalMatrix = nextLocal;
                 transform.WorldMatrix = nextWorld;
+                ++transform.TransformEpoch;
                 auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
                 if (!propagation.Changes.empty() && !propagation.PublishedChanges.contains(*it)) {
                     propagation.PublishedChanges.push(*it);
