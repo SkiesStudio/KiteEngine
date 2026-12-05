@@ -4,6 +4,7 @@
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMClusterCull.hpp"
+#include "Passes/VSMShadowRaster.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -2324,14 +2325,33 @@ namespace Kite {
             }
             m_VSMClusterCull->SetFrameInputs(cullBind);
         }
+        if (m_VSMShadowRaster) {
+            Passes::VSMShadowRasterBinding rastBind{};
+            rastBind.Enabled = useVSM && (activeVSMManager != nullptr) &&
+                               m_VSMClusterCull && m_VSMClusterCull->IsComputeReady() &&
+                               m_VSMShadowRaster->IsRasterReady();
+            if (rastBind.Enabled) {
+                rastBind.Manager = activeVSMManager;
+                rastBind.ClusterCull = m_VSMClusterCull.get();
+                rastBind.GeometryArenaBuffer = (fs.GeometryArena && fs.GeometryArena->IsValid())
+                    ? fs.GeometryArena->GetBuffer()
+                    : nullptr;
+                rastBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
+                rastBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
+                rastBind.DispatchCount = &fs.DispatchCount;
+            }
+            m_VSMShadowRaster->SetFrameInputs(rastBind);
+        }
         struct VSMScopeGuard {
             Passes::VSMRenderPass* Pass = nullptr;
             Passes::VSMClusterCull* CullPass = nullptr;
+            Passes::VSMShadowRaster* RasterPass = nullptr;
             ~VSMScopeGuard() {
                 if (Pass) Pass->ClearFrameInputs();
                 if (CullPass) CullPass->ClearFrameInputs();
+                if (RasterPass) RasterPass->ClearFrameInputs();
             }
-        } vsmScopeGuard{ m_VSMRenderPass.get(), m_VSMClusterCull.get() };
+        } vsmScopeGuard{ m_VSMRenderPass.get(), m_VSMClusterCull.get(), m_VSMShadowRaster.get() };
 
         m_DDGIPass->SetFrameInputs({
             useDDGI, &fs.DDGIPlanData,
@@ -2624,6 +2644,9 @@ namespace Kite {
             m_PassScheduler.AddBorrowed(m_VSMRenderPass->DirtyPyramidStage());
             if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
                 m_PassScheduler.AddBorrowed(m_VSMClusterCull->StagePass());
+                if (m_VSMShadowRaster && m_VSMShadowRaster->IsRasterReady()) {
+                    m_PassScheduler.AddBorrowed(m_VSMShadowRaster->StagePass());
+                }
             }
         }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
@@ -2757,6 +2780,9 @@ namespace Kite {
             m29Order.push_back(P9::VSMDirtyPyramid);
             if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
                 m29Order.push_back(P9::VSMClusterCull);
+                if (m_VSMShadowRaster && m_VSMShadowRaster->IsRasterReady()) {
+                    m29Order.push_back(P9::VSMShadowRaster);
+                }
             }
             m29Order.push_back(P9::ForwardOpaque);
             if (useVisibilityBuffer && m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
@@ -2892,6 +2918,9 @@ namespace Kite {
             m_VSMRenderPass->MarkSubmitted(frameCompletion);
             if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
                 m_VSMClusterCull->MarkSubmitted(frameCompletion);
+                if (m_VSMShadowRaster && m_VSMShadowRaster->IsRasterReady()) {
+                    m_VSMShadowRaster->MarkSubmitted(frameCompletion);
+                }
             }
         }
         if (m_VisibilityBufferScenePass) {

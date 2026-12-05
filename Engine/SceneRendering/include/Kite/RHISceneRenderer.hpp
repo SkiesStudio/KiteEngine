@@ -75,6 +75,7 @@ namespace Kite {
         class DecalBufferPass;
         class VSMRenderPass;
         class VSMClusterCull;
+        class VSMShadowRaster;
         class VisibilityBufferScenePass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
@@ -681,6 +682,7 @@ namespace Kite {
         std::unique_ptr<Passes::DecalBufferPass> m_DecalBufferPass;
         std::unique_ptr<Passes::VSMRenderPass> m_VSMRenderPass;
         std::unique_ptr<Passes::VSMClusterCull> m_VSMClusterCull;
+        std::unique_ptr<Passes::VSMShadowRaster> m_VSMShadowRaster;
         std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};

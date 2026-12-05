@@ -331,6 +331,42 @@ namespace {
                             vpagPyrOk && anyVpagDirty && vpagCullOk &&
                             (vpagCull.SWBinnedTiles + vpagCull.HWBinnedTiles) > 0u,
                             std::string(tag) + ": NotifyVPAGPageUpgraded must invalidate overlapping VSM pages and bin dirty shadow tiles");
+
+                // 1c. Verify 32-bit InterlockedMin compute SW raster writes valid Standard-Z depths into dirty physical tiles
+                const float prevSWThresh = settings.NaniteSWThresholdPx;
+                settings.NaniteSWThresholdPx = 32.0f;
+                world.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 1.5f, 0.0f, -3.0f });
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                VSMCullTelemetry swCull{};
+                const bool swCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(swCull);
+                bool foundRasterizedTexel = false;
+                uint32_t rasterizedTexelCount = 0u;
+                const auto& dirtyTiles = vsmMgr->GetDirtyPhysicalTiles();
+                std::vector<uint32_t> tileTexels;
+                for (uint32_t tileIdx : dirtyTiles) {
+                    if (vsmMgr->ReadbackPhysicalTileForTest(tileIdx, tileTexels)) {
+                        for (uint32_t d : tileTexels) {
+                            if (d > 0u && d < kVSMStandardZClearUInt) {
+                                foundRasterizedTexel = true;
+                                ++rasterizedTexelCount;
+                            }
+                        }
+                    }
+                    if (foundRasterizedTexel) break;
+                }
+                settings.NaniteSWThresholdPx = prevSWThresh;
+                const bool swOk = device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                                  swCullOk && swCull.SWBinnedTiles > 0u && foundRasterizedTexel;
+                if (!swOk) {
+                    std::cout << "[DIAG-SW] " << tag
+                              << " SWBins=" << swCull.SWBinnedTiles
+                              << " HWBins=" << swCull.HWBinnedTiles
+                              << " Survived=" << swCull.SurvivedClusters
+                              << " DirtyTiles=" << dirtyTiles.size()
+                              << " RasterizedTexels=" << rasterizedTexelCount << "\n";
+                }
+                ok &= Check(swOk,
+                            std::string(tag) + ": VSMClusterRasterSW must write Standard-Z depths (0 < d < 1.0) into dirty physical tiles");
             } else {
                 ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
             }

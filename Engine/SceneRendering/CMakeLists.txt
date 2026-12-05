@@ -60,6 +60,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/DecalBufferPass.cpp
     src/Passes/VSMRenderPass.cpp
     src/Passes/VSMClusterCull.cpp
+    src/Passes/VSMShadowRaster.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

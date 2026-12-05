@@ -322,13 +322,15 @@ void EmitDiscreteChunks(uint instIdx,
                         int minPX,
                         int minPY,
                         int maxPX,
-                        int maxPY) {
+                        int maxPY,
+                        float extPages) {
     uint baseIndex = inst.PrimaryGeometryAndMatGen.x;
     uint indexCount = inst.PrimaryGeometryAndMatGen.y;
     int baseVertex = asint(inst.PrimaryGeometryAndMatGen.z);
     if (indexCount < 3u) {
         return;
     }
+    bool useSW = IsSWClusterCandidate(inst, extPages);
     // 21 triangles = 63 indices <= 64 unique vertices per emitted chunk
     uint chunkCount = min((indexCount + 62u) / 63u, 64u);
     for (uint ci = 0u; ci < chunkCount; ++ci) {
@@ -347,7 +349,7 @@ void EmitDiscreteChunks(uint instIdx,
         sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;
         sc.GeometryGeneration = inst.IdentityAndGeneration.w;
         uint selIdx = AllocateSelectedCluster(sc);
-        BinClusterToDirtyTiles(selIdx, viewIdx, view, minPX, minPY, maxPX, maxPY, false);
+        BinClusterToDirtyTiles(selIdx, viewIdx, view, minPX, minPY, maxPX, maxPY, useSW);
     }
 }
 
@@ -459,7 +461,7 @@ void CSSeedRoots(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
-    EmitDiscreteChunks(instIdx, inst, viewIdx, view, minPX, minPY, maxPX, maxPY);
+    EmitDiscreteChunks(instIdx, inst, viewIdx, view, minPX, minPY, maxPX, maxPY, extPages);
 }
 
 [numthreads(1, 1, 1)]

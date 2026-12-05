@@ -601,6 +601,12 @@ namespace Kite::Passes {
             cmd.Dispatch(1u, 1u, 1u);
             uavBarrier();
         }
+        cmd.TransitionBuffer(
+            m_Owner->m_IndirectArgsBuffer.GetNative(),
+            RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIAccess::ArgumentBuffer,
+            RHI::RHIPipelineStage::ComputeShader,
+            RHI::RHIPipelineStage::Indirect);
 
         const uint64_t cntBytes = 8ull * sizeof(uint32_t);
         cmd.TransitionBuffer(m_Owner->m_CullCountersBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);

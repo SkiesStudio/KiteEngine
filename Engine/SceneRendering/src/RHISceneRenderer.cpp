@@ -5,6 +5,7 @@
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/VSMRenderPass.hpp"
 #include "Passes/VSMClusterCull.hpp"
+#include "Passes/VSMShadowRaster.hpp"
 #include <Kite/VirtualShadowMapManager.hpp>
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
@@ -154,6 +155,7 @@ namespace Kite {
           m_DecalBufferPass(std::make_unique<Passes::DecalBufferPass>()),
           m_VSMRenderPass(std::make_unique<Passes::VSMRenderPass>()),
           m_VSMClusterCull(std::make_unique<Passes::VSMClusterCull>()),
+          m_VSMShadowRaster(std::make_unique<Passes::VSMShadowRaster>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -332,6 +334,9 @@ namespace Kite {
         if (m_VSMClusterCull && !m_VSMClusterCull->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: VSMClusterCull init failed ({0})", m_VSMClusterCull->GetDiagnostic());
         }
+        if (m_VSMShadowRaster && !m_VSMShadowRaster->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: VSMShadowRaster init failed ({0})", m_VSMShadowRaster->GetDiagnostic());
+        }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
             skinPoolDesc.DebugName = "SceneRendererSkinningPool";
@@ -462,6 +467,7 @@ namespace Kite {
         m_VSMManagersByView.clear();
         if (m_VSMRenderPass) m_VSMRenderPass->Shutdown();
         if (m_VSMClusterCull) m_VSMClusterCull->Shutdown();
+        if (m_VSMShadowRaster) m_VSMShadowRaster->Shutdown();
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
@@ -729,6 +735,9 @@ namespace Kite {
         }
         if (flags.VSM && m_VSMClusterCull) {
             (void)m_VSMClusterCull->ReloadShaders(*m_Device);
+        }
+        if (flags.VSM && m_VSMShadowRaster) {
+            (void)m_VSMShadowRaster->ReloadShaders(*m_Device);
         }
         if (flags.VisibilityBuffer && m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->Shutdown();
