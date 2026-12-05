@@ -1,5 +1,6 @@
 #include "VFXViewPreparePass.hpp"
 #include <Kite/Log.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIMesh.hpp>
@@ -12,17 +13,11 @@ namespace Kite::Passes {
     namespace {
         constexpr uint32_t kFrameSlotCount = 3u;
         constexpr uint32_t kCullThreadGroupSize = 256u;
-        constexpr uint32_t kLocalSortBlockSize = 512u;
-        constexpr uint32_t kMaxViewSortCapacity = 131072u; // 128K M20-C2.2 requirement
-
-        struct alignas(16) VFXViewPrepareParamsCB {
-            glm::mat4 LocalToWorld{1.0f};
-            glm::vec4 CameraPosAndFlags{0.0f};
-            glm::vec4 FrustumPlanes[6]{};
-            glm::uvec4 SortParams{512u, 6u, 0u, 0u};
-            glm::uvec4 Reserved[4]{};
-        };
-        static_assert(sizeof(VFXViewPrepareParamsCB) == 256, "VFXViewPrepareParamsCB must be 256 bytes");
+        constexpr uint32_t kRadixBlockSize = 256u;
+        constexpr uint32_t kRadixBucketCount = 256u;
+        constexpr uint32_t kRadixPassCount = 4u;
+        constexpr uint32_t kMinViewSortCapacity = 512u;
+        constexpr uint32_t kMaxViewSortCapacity = 131072u; // 128K M20-C2.2 / M29E-C1.1 requirement
 
         uint32_t NextPow2(uint32_t v, uint32_t minCap) {
             uint32_t cap = std::max(minCap, 1u);
@@ -52,12 +47,15 @@ namespace Kite::Passes {
         }
         m_ViewPools.clear();
         m_PreparedSteps.clear();
+        m_ScratchCBSlices.clear();
 
         for (auto& slot : m_Slots) {
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
-            slot.UavSets.clear();
-            slot.SrvSets.clear();
+            slot.WriteArgsUavSets.clear();
+            slot.WriteArgsSrvSets.clear();
+            slot.IndirectUavSets.clear();
+            slot.IndirectSrvSets.clear();
             slot.ParamsSliceCapacity = 0u;
             slot.SetPairCapacity = 0u;
         }
@@ -65,17 +63,20 @@ namespace Kite::Passes {
 
         m_ResetCountersPipeline = nullptr;
         m_ViewCullAndKeyPipeline = nullptr;
-        m_BitonicLocalPipeline = nullptr;
-        m_BitonicGlobalStepPipeline = nullptr;
-        m_BitonicLocalMergePipeline = nullptr;
+        m_BuildRadixArgsPipeline = nullptr;
+        m_RadixHistogramPipeline = nullptr;
+        m_RadixPrefixScanPipeline = nullptr;
+        m_RadixScatterPipeline = nullptr;
         m_EmitIndirectPipeline = nullptr;
-        m_PipelineLayout.Shutdown();
+        m_LayoutWriteArgs.Shutdown();
+        m_LayoutIndirectDispatch.Shutdown();
 
         m_ResetCountersCS = {};
         m_ViewCullAndKeyCS = {};
-        m_BitonicLocalCS = {};
-        m_BitonicGlobalStepCS = {};
-        m_BitonicLocalMergeCS = {};
+        m_BuildRadixArgsCS = {};
+        m_RadixHistogramCS = {};
+        m_RadixPrefixScanCS = {};
+        m_RadixScatterCS = {};
         m_EmitIndirectCS = {};
 
         m_PendingInputs = {};
@@ -93,9 +94,10 @@ namespace Kite::Passes {
 
         if (!CompileSceneShaderEntry(device, shaderSource, shaderPath, "ResetViewCountersCS", RHIShaderStage::Compute, m_ResetCountersCS, "VFXViewPrepare ResetViewCountersCS") ||
             !CompileSceneShaderEntry(device, shaderSource, shaderPath, "ViewCullAndKeyCS", RHIShaderStage::Compute, m_ViewCullAndKeyCS, "VFXViewPrepare ViewCullAndKeyCS") ||
-            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "BitonicSortLocalCS", RHIShaderStage::Compute, m_BitonicLocalCS, "VFXViewPrepare BitonicSortLocalCS") ||
-            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "BitonicSortGlobalStepCS", RHIShaderStage::Compute, m_BitonicGlobalStepCS, "VFXViewPrepare BitonicSortGlobalStepCS") ||
-            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "BitonicSortLocalMergeCS", RHIShaderStage::Compute, m_BitonicLocalMergeCS, "VFXViewPrepare BitonicSortLocalMergeCS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "BuildRadixArgsCS", RHIShaderStage::Compute, m_BuildRadixArgsCS, "VFXViewPrepare BuildRadixArgsCS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "RadixHistogramCS", RHIShaderStage::Compute, m_RadixHistogramCS, "VFXViewPrepare RadixHistogramCS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "RadixPrefixScanCS", RHIShaderStage::Compute, m_RadixPrefixScanCS, "VFXViewPrepare RadixPrefixScanCS") ||
+            !CompileSceneShaderEntry(device, shaderSource, shaderPath, "RadixScatterCS", RHIShaderStage::Compute, m_RadixScatterCS, "VFXViewPrepare RadixScatterCS") ||
             !CompileSceneShaderEntry(device, shaderSource, shaderPath, "EmitSortedIndirectCS", RHIShaderStage::Compute, m_EmitIndirectCS, "VFXViewPrepare EmitSortedIndirectCS")) {
             return false;
         }
@@ -105,54 +107,61 @@ namespace Kite::Passes {
         rootCBV.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         rootCBV.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        nri::DescriptorRangeDesc uavRange{};
-        uavRange.baseRegisterIndex = 0u;
-        uavRange.descriptorNum = 4u;
-        uavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
-        uavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        auto makeLayout = [&](uint32_t uavCount, RHIPipelineLayout& outLayout) -> bool {
+            nri::DescriptorRangeDesc uavRange{};
+            uavRange.baseRegisterIndex = 0u;
+            uavRange.descriptorNum = uavCount;
+            uavRange.descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
+            uavRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        nri::DescriptorRangeDesc srvRange{};
-        srvRange.baseRegisterIndex = 0u;
-        srvRange.descriptorNum = 3u;
-        srvRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
-        srvRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            nri::DescriptorRangeDesc srvRange{};
+            srvRange.baseRegisterIndex = 0u;
+            srvRange.descriptorNum = 3u;
+            srvRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+            srvRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
 
-        nri::DescriptorSetDesc sets[2]{};
-        sets[0].registerSpace = 1u;
-        sets[0].ranges = &uavRange;
-        sets[0].rangeNum = 1u;
-        sets[1].registerSpace = 2u;
-        sets[1].ranges = &srvRange;
-        sets[1].rangeNum = 1u;
+            nri::DescriptorSetDesc sets[2]{};
+            sets[0].registerSpace = 1u;
+            sets[0].ranges = &uavRange;
+            sets[0].rangeNum = 1u;
+            sets[1].registerSpace = 2u;
+            sets[1].ranges = &srvRange;
+            sets[1].rangeNum = 1u;
 
-        nri::PipelineLayoutDesc layoutDesc{};
-        layoutDesc.rootRegisterSpace = 0u;
-        layoutDesc.rootDescriptors = &rootCBV;
-        layoutDesc.rootDescriptorNum = 1u;
-        layoutDesc.descriptorSets = sets;
-        layoutDesc.descriptorSetNum = 2u;
-        layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        if (!m_PipelineLayout.Init(layoutDesc)) {
+            nri::PipelineLayoutDesc layoutDesc{};
+            layoutDesc.rootRegisterSpace = 0u;
+            layoutDesc.rootDescriptors = &rootCBV;
+            layoutDesc.rootDescriptorNum = 1u;
+            layoutDesc.descriptorSets = sets;
+            layoutDesc.descriptorSetNum = 2u;
+            layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            return outLayout.Init(layoutDesc);
+        };
+
+        if (!makeLayout(8u, m_LayoutWriteArgs) ||
+            !makeLayout(7u, m_LayoutIndirectDispatch)) {
             return false;
         }
 
         auto& cache = RHIPipelineCache::Get();
-        auto makeComp = [&](const RHIShaderBytecode& cs) -> nri::Pipeline* {
+        auto makeComp = [&](const RHIPipelineLayout& layout, const RHIShaderBytecode& cs) -> nri::Pipeline* {
             RHIComputePipelineDesc desc{};
-            desc.Layout = &m_PipelineLayout;
+            desc.Layout = &layout;
             desc.ComputeShader = cs;
             return cache.GetOrCreateComputePipeline(desc);
         };
 
-        m_ResetCountersPipeline = makeComp(m_ResetCountersCS);
-        m_ViewCullAndKeyPipeline = makeComp(m_ViewCullAndKeyCS);
-        m_BitonicLocalPipeline = makeComp(m_BitonicLocalCS);
-        m_BitonicGlobalStepPipeline = makeComp(m_BitonicGlobalStepCS);
-        m_BitonicLocalMergePipeline = makeComp(m_BitonicLocalMergeCS);
-        m_EmitIndirectPipeline = makeComp(m_EmitIndirectCS);
+        m_ResetCountersPipeline = makeComp(m_LayoutWriteArgs, m_ResetCountersCS);
+        m_BuildRadixArgsPipeline = makeComp(m_LayoutWriteArgs, m_BuildRadixArgsCS);
+        m_ViewCullAndKeyPipeline = makeComp(m_LayoutIndirectDispatch, m_ViewCullAndKeyCS);
+        m_RadixHistogramPipeline = makeComp(m_LayoutIndirectDispatch, m_RadixHistogramCS);
+        m_RadixPrefixScanPipeline = makeComp(m_LayoutIndirectDispatch, m_RadixPrefixScanCS);
+        m_RadixScatterPipeline = makeComp(m_LayoutIndirectDispatch, m_RadixScatterCS);
+        m_EmitIndirectPipeline = makeComp(m_LayoutIndirectDispatch, m_EmitIndirectCS);
 
-        return m_ResetCountersPipeline && m_ViewCullAndKeyPipeline && m_BitonicLocalPipeline &&
-               m_BitonicGlobalStepPipeline && m_BitonicLocalMergePipeline && m_EmitIndirectPipeline;
+        return m_ResetCountersPipeline && m_BuildRadixArgsPipeline && m_ViewCullAndKeyPipeline &&
+               m_RadixHistogramPipeline && m_RadixPrefixScanPipeline && m_RadixScatterPipeline &&
+               m_EmitIndirectPipeline;
     }
 
     bool VFXViewPreparePass::CreateFrameResources() {
@@ -187,30 +196,38 @@ namespace Kite::Passes {
         }
         const uint32_t newCap = NextPow2(emitterCount, 16u);
         slot.DescriptorPool.Shutdown();
-        slot.UavSets.clear();
-        slot.SrvSets.clear();
+        slot.WriteArgsUavSets.clear();
+        slot.WriteArgsSrvSets.clear();
+        slot.IndirectUavSets.clear();
+        slot.IndirectSrvSets.clear();
         slot.SetPairCapacity = 0u;
 
         RHIDescriptorPoolDesc poolDesc{};
-        poolDesc.MaxDescriptorSets = newCap * 2u + 4u;
-        poolDesc.MaxStorageStructuredBuffers = newCap * 4u;
-        poolDesc.MaxStructuredBuffers = newCap * 3u;
+        poolDesc.MaxDescriptorSets = newCap * 4u + 8u;
+        poolDesc.MaxStorageStructuredBuffers = newCap * 15u + 16u;
+        poolDesc.MaxStructuredBuffers = newCap * 6u + 8u;
         poolDesc.DebugName = "VFXViewPrepareDescriptorPool";
         if (!slot.DescriptorPool.Init(poolDesc)) {
             return false;
         }
 
         for (uint32_t i = 0u; i < newCap; ++i) {
-            nri::DescriptorSet* uavSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0u);
-            nri::DescriptorSet* srvSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1u);
-            if (!uavSet || !srvSet) {
+            nri::DescriptorSet* writeUav = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 0u);
+            nri::DescriptorSet* writeSrv = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutWriteArgs, 1u);
+            nri::DescriptorSet* indUav = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 0u);
+            nri::DescriptorSet* indSrv = slot.DescriptorPool.AllocateDescriptorSet(m_LayoutIndirectDispatch, 1u);
+            if (!writeUav || !writeSrv || !indUav || !indSrv) {
                 slot.DescriptorPool.Shutdown();
-                slot.UavSets.clear();
-                slot.SrvSets.clear();
+                slot.WriteArgsUavSets.clear();
+                slot.WriteArgsSrvSets.clear();
+                slot.IndirectUavSets.clear();
+                slot.IndirectSrvSets.clear();
                 return false;
             }
-            slot.UavSets.push_back(uavSet);
-            slot.SrvSets.push_back(srvSet);
+            slot.WriteArgsUavSets.push_back(writeUav);
+            slot.WriteArgsSrvSets.push_back(writeSrv);
+            slot.IndirectUavSets.push_back(indUav);
+            slot.IndirectSrvSets.push_back(indSrv);
         }
         slot.SetPairCapacity = newCap;
         return true;
@@ -233,34 +250,68 @@ namespace Kite::Passes {
         vp.SortCapacity = sortCapacity;
         vp.LastTouchedFrame = m_FrameCounter;
 
+        const uint32_t maxBlocks = std::max(1u, (sortCapacity + kRadixBlockSize - 1u) / kRadixBlockSize);
         const std::string tag = std::to_string(key.ViewKey) + "_" + std::to_string(key.PoolKey);
-        if (!vp.SortBuffer.Init(RHIBufferDesc::Structured(
-                sortCapacity, sizeof(glm::uvec2), true, RHIMemoryLocation::Device, "VFXView_Sort_" + tag)) ||
+        if (!vp.SortBufferA.Init(RHIBufferDesc::Structured(
+                sortCapacity, sizeof(glm::uvec2), true, RHIMemoryLocation::Device, "VFXView_SortA_" + tag)) ||
+            !vp.SortBufferB.Init(RHIBufferDesc::Structured(
+                sortCapacity, sizeof(glm::uvec2), true, RHIMemoryLocation::Device, "VFXView_SortB_" + tag)) ||
             !vp.ViewCountersBuffer.Init(RHIBufferDesc::Structured(
                 4u, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXView_Cnt_" + tag)) ||
             !vp.SortedIndicesBuffer.Init(RHIBufferDesc::Structured(
-                sortCapacity, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXView_SortedIdx_" + tag))) {
+                sortCapacity, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXView_SortedIdx_" + tag)) ||
+            !vp.BlockHistBuffer.Init(RHIBufferDesc::Structured(
+                kRadixBucketCount * maxBlocks, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXView_RadixHist_" + tag)) ||
+            !vp.BucketTotalsBuffer.Init(RHIBufferDesc::Structured(
+                kRadixBucketCount, sizeof(uint32_t), true, RHIMemoryLocation::Device, "VFXView_RadixTotals_" + tag))) {
             DestroyViewPool(vp);
             return nullptr;
         }
 
-        RHIBufferDesc argDesc = RHIBufferDesc::Structured(
+        RHIBufferDesc viewArgDesc = RHIBufferDesc::Structured(
             1u, sizeof(nri::DrawIndexedDesc), true, RHIMemoryLocation::Device, "VFXView_IndirectArgs_" + tag);
-        argDesc.Usage = argDesc.Usage | RHIBufferUsage::Argument;
-        if (!vp.ViewIndirectArgsBuffer.Init(argDesc)) {
+        viewArgDesc.Usage = viewArgDesc.Usage | RHIBufferUsage::Argument;
+        if (!vp.ViewIndirectArgsBuffer.Init(viewArgDesc)) {
             DestroyViewPool(vp);
             return nullptr;
         }
+
+        RHIBufferDesc radixArgDesc = RHIBufferDesc::Structured(
+            4u, sizeof(glm::uvec4), true, RHIMemoryLocation::Device, "VFXView_RadixArgs_" + tag);
+        radixArgDesc.Usage = radixArgDesc.Usage | RHIBufferUsage::Argument;
+        if (!vp.RadixDispatchArgsBuffer.Init(radixArgDesc)) {
+            DestroyViewPool(vp);
+            return nullptr;
+        }
+
+        vp.TrackedTelemetryBytes =
+            vp.SortBufferA.GetSize() +
+            vp.SortBufferB.GetSize() +
+            vp.ViewCountersBuffer.GetSize() +
+            vp.SortedIndicesBuffer.GetSize() +
+            vp.ViewIndirectArgsBuffer.GetSize() +
+            vp.BlockHistBuffer.GetSize() +
+            vp.BucketTotalsBuffer.GetSize() +
+            vp.RadixDispatchArgsBuffer.GetSize();
+        MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, vp.TrackedTelemetryBytes);
 
         auto [inserted, ok] = m_ViewPools.emplace(key, std::move(vp));
         return ok ? &inserted->second : nullptr;
     }
 
     void VFXViewPreparePass::DestroyViewPool(ViewPoolResources& vp) {
-        vp.SortBuffer.Shutdown();
+        if (vp.TrackedTelemetryBytes > 0ull) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, vp.TrackedTelemetryBytes);
+            vp.TrackedTelemetryBytes = 0ull;
+        }
+        vp.SortBufferA.Shutdown();
+        vp.SortBufferB.Shutdown();
         vp.ViewCountersBuffer.Shutdown();
         vp.SortedIndicesBuffer.Shutdown();
         vp.ViewIndirectArgsBuffer.Shutdown();
+        vp.BlockHistBuffer.Shutdown();
+        vp.BucketTotalsBuffer.Shutdown();
+        vp.RadixDispatchArgsBuffer.Shutdown();
     }
 
     bool VFXViewPreparePass::PrepareView(const RenderWorld& world,
@@ -304,8 +355,8 @@ namespace Kite::Passes {
         const VFXFrustumPlanes frustum = VFXFrustumPlanes::FromViewProjection(camera.GetViewProjectionMatrixZO(), true);
         const glm::vec3 camPos = camera.GetPosition();
 
-        std::vector<VFXViewPrepareParamsCB> cbSlices;
-        cbSlices.reserve(static_cast<size_t>(sortedEmitterCount) * 48u);
+        m_ScratchCBSlices.clear();
+        m_ScratchCBSlices.reserve(static_cast<size_t>(sortedEmitterCount) * kRadixPassCount);
 
         uint32_t setCursor = 0u;
         for (const auto& step : world.VFX.GpuEmitters) {
@@ -318,7 +369,7 @@ namespace Kite::Passes {
             }
 
             const uint32_t clampedCap = std::min(step.PoolCapacity, kMaxViewSortCapacity);
-            const uint32_t sortCap = std::min(NextPow2(clampedCap, kLocalSortBlockSize), kMaxViewSortCapacity);
+            const uint32_t sortCap = std::min(NextPow2(clampedCap, kMinViewSortCapacity), kMaxViewSortCapacity);
             const ViewPoolKey vpKey{viewKey, step.PersistentPoolKey};
             ViewPoolResources* vp = AcquireOrResizeViewPool(vpKey, sortCap);
             if (!vp) return false;
@@ -327,13 +378,31 @@ namespace Kite::Passes {
             vp->SimAliveIndicesBuffer = simView.AliveIndicesBuffer;
             vp->SimCountersBuffer = simView.CountersBuffer;
 
-            if (!slot.DescriptorPool.UpdateBufferRange(slot.UavSets[setCursor], 0u, 0u, {
-                    vp->SortBuffer.GetUAV(),
+            if (!slot.DescriptorPool.UpdateBufferRange(slot.WriteArgsUavSets[setCursor], 0u, 0u, {
+                    vp->SortBufferA.GetUAV(),
+                    vp->SortBufferB.GetUAV(),
                     vp->ViewCountersBuffer.GetUAV(),
                     vp->SortedIndicesBuffer.GetUAV(),
-                    vp->ViewIndirectArgsBuffer.GetUAV()
+                    vp->ViewIndirectArgsBuffer.GetUAV(),
+                    vp->BlockHistBuffer.GetUAV(),
+                    vp->BucketTotalsBuffer.GetUAV(),
+                    vp->RadixDispatchArgsBuffer.GetUAV()
                 }) ||
-                !slot.DescriptorPool.UpdateBufferRange(slot.SrvSets[setCursor], 0u, 0u, {
+                !slot.DescriptorPool.UpdateBufferRange(slot.IndirectUavSets[setCursor], 0u, 0u, {
+                    vp->SortBufferA.GetUAV(),
+                    vp->SortBufferB.GetUAV(),
+                    vp->ViewCountersBuffer.GetUAV(),
+                    vp->SortedIndicesBuffer.GetUAV(),
+                    vp->ViewIndirectArgsBuffer.GetUAV(),
+                    vp->BlockHistBuffer.GetUAV(),
+                    vp->BucketTotalsBuffer.GetUAV()
+                }) ||
+                !slot.DescriptorPool.UpdateBufferRange(slot.WriteArgsSrvSets[setCursor], 0u, 0u, {
+                    simView.RenderParticlesBuffer->GetSRV(),
+                    simView.AliveIndicesBuffer->GetSRV(),
+                    simView.CountersBuffer->GetSRV()
+                }) ||
+                !slot.DescriptorPool.UpdateBufferRange(slot.IndirectSrvSets[setCursor], 0u, 0u, {
                     simView.RenderParticlesBuffer->GetSRV(),
                     simView.AliveIndicesBuffer->GetSRV(),
                     simView.CountersBuffer->GetSRV()
@@ -356,25 +425,18 @@ namespace Kite::Passes {
             float flagsBits = 0.0f;
             std::memcpy(&flagsBits, &viewFlags, sizeof(uint32_t));
 
-            const uint32_t baseSliceIndex = static_cast<uint32_t>(cbSlices.size());
+            const uint32_t baseSliceIndex = static_cast<uint32_t>(m_ScratchCBSlices.size());
             VFXViewPrepareParamsCB baseCB{};
             baseCB.LocalToWorld = step.Params.LocalToWorld;
             baseCB.CameraPosAndFlags = glm::vec4(camPos, flagsBits);
             for (int pi = 0; pi < 6; ++pi) {
                 baseCB.FrustumPlanes[pi] = frustum.Planes[pi];
             }
-            baseCB.SortParams = glm::uvec4(sortCap, drawIndexCount, 0u, 0u);
-            cbSlices.push_back(baseCB);
 
-            for (uint32_t k = 1024u; k <= sortCap; k <<= 1u) {
-                for (uint32_t j = k >> 1u; j >= 512u; j >>= 1u) {
-                    VFXViewPrepareParamsCB stepCB = baseCB;
-                    stepCB.SortParams = glm::uvec4(sortCap, drawIndexCount, k, j);
-                    cbSlices.push_back(stepCB);
-                }
-                VFXViewPrepareParamsCB mergeCB = baseCB;
-                mergeCB.SortParams = glm::uvec4(sortCap, drawIndexCount, k, 256u);
-                cbSlices.push_back(mergeCB);
+            for (uint32_t pass = 0u; pass < kRadixPassCount; ++pass) {
+                VFXViewPrepareParamsCB passCB = baseCB;
+                passCB.SortParams = glm::uvec4(sortCap, drawIndexCount, pass * 8u, pass & 1u);
+                m_ScratchCBSlices.push_back(passCB);
             }
 
             PreparedViewStep pStep{};
@@ -382,7 +444,7 @@ namespace Kite::Passes {
             pStep.SortCapacity = sortCap;
             pStep.DrawIndexCount = drawIndexCount;
             pStep.BaseCBSliceOffsetBytes = baseSliceIndex * static_cast<uint32_t>(sizeof(VFXViewPrepareParamsCB));
-            pStep.TotalCBSlices = static_cast<uint32_t>(cbSlices.size()) - baseSliceIndex;
+            pStep.TotalCBSlices = kRadixPassCount;
             pStep.SimRenderParticlesBuffer = simView.RenderParticlesBuffer;
             pStep.SimAliveIndicesBuffer = simView.AliveIndicesBuffer;
             pStep.SimCountersBuffer = simView.CountersBuffer;
@@ -391,12 +453,12 @@ namespace Kite::Passes {
             ++setCursor;
         }
 
-        if (!cbSlices.empty()) {
-            if (!EnsureSlotParamsCapacity(slot, static_cast<uint32_t>(cbSlices.size()))) {
+        if (!m_ScratchCBSlices.empty()) {
+            if (!EnsureSlotParamsCapacity(slot, static_cast<uint32_t>(m_ScratchCBSlices.size()))) {
                 return false;
             }
             if (!slot.ParamsCBVBuffer.UpdateData(
-                    cbSlices.data(), cbSlices.size() * sizeof(VFXViewPrepareParamsCB))) {
+                    m_ScratchCBSlices.data(), m_ScratchCBSlices.size() * sizeof(VFXViewPrepareParamsCB))) {
                 return false;
             }
         }
@@ -459,10 +521,14 @@ namespace Kite::Passes {
             if (it == m_ViewPools.end()) continue;
             auto& vp = it->second;
 
-            (void)graph.DeclareBuffer(GetName(), vp.SortBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.SortBufferA.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.SortBufferB.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), vp.ViewCountersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), vp.SortedIndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), vp.ViewIndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.BlockHistBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.BucketTotalsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.RadixDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
 
             if (step.SimRenderParticlesBuffer) {
                 (void)graph.DeclareBuffer(GetName(), step.SimRenderParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead);
@@ -502,66 +568,149 @@ namespace Kite::Passes {
 
         auto& cmd = *context.Commands;
         auto& slot = m_Slots[m_ActiveSlot];
-        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
         slot.DescriptorPool.Bind(cmd.GetNative());
 
+        std::vector<ViewPoolResources*> stepPools(m_PreparedSteps.size(), nullptr);
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto vpIt = m_ViewPools.find(m_PreparedSteps[i].Key);
+            if (vpIt == m_ViewPools.end() || i >= slot.WriteArgsUavSets.size() || i >= slot.IndirectUavSets.size()) {
+                return RenderPassResult::Failed("VFXViewPrepare: missing view pool or descriptor sets");
+            }
+            stepPools[i] = &vpIt->second;
+        }
+
         constexpr uint32_t kCbStride = static_cast<uint32_t>(sizeof(VFXViewPrepareParamsCB));
+
+        // Wave 0: ResetViewCountersCS (direct 1x1x1)
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutWriteArgs);
+        cmd.SetPipeline(m_ResetCountersPipeline);
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
             const auto& step = m_PreparedSteps[i];
-            if (i >= slot.UavSets.size() || i >= slot.SrvSets.size()) {
-                return RenderPassResult::Failed("VFXViewPrepare: missing descriptor sets");
+            if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[i], nri::BindPoint::COMPUTE) ||
+                !m_Recorder.BindDescriptor(1u, slot.WriteArgsSrvSets[i], nri::BindPoint::COMPUTE)) {
+                return RenderPassResult::Failed("VFXViewPrepare: failed to bind WriteArgs sets (reset)");
             }
-            if (!m_Recorder.BindDescriptor(0u, slot.UavSets[i], nri::BindPoint::COMPUTE) ||
-                !m_Recorder.BindDescriptor(1u, slot.SrvSets[i], nri::BindPoint::COMPUTE)) {
-                return RenderPassResult::Failed("VFXViewPrepare: failed to bind descriptor sets");
-            }
-
-            uint32_t sliceOffset = step.BaseCBSliceOffsetBytes;
-            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), sliceOffset, nri::BindPoint::COMPUTE);
-
-            const uint32_t cullGroups = (step.SortCapacity + kCullThreadGroupSize - 1u) / kCullThreadGroupSize;
-            const uint32_t blockGroups = step.SortCapacity / kLocalSortBlockSize;
-            const uint32_t globalStepGroups = (step.SortCapacity / 2u + kCullThreadGroupSize - 1u) / kCullThreadGroupSize;
-
-            cmd.SetPipeline(m_ResetCountersPipeline);
+            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes, nri::BindPoint::COMPUTE);
             cmd.Dispatch(1u, 1u, 1u);
             if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-            DispatchGlobalComputeBarrier(cmd);
+        }
+        DispatchGlobalComputeBarrier(cmd);
 
-            cmd.SetPipeline(m_ViewCullAndKeyPipeline);
-            cmd.Dispatch(cullGroups, 1u, 1u);
-            if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-            DispatchGlobalComputeBarrier(cmd);
-
-            cmd.SetPipeline(m_BitonicLocalPipeline);
-            cmd.Dispatch(blockGroups, 1u, 1u);
-            if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-            DispatchGlobalComputeBarrier(cmd);
-
-            uint32_t sliceCursor = 1u;
-            for (uint32_t k = 1024u; k <= step.SortCapacity; k <<= 1u) {
-                for (uint32_t j = k >> 1u; j >= 512u; j >>= 1u) {
-                    const uint32_t curOffset = sliceOffset + sliceCursor * kCbStride;
-                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), curOffset, nri::BindPoint::COMPUTE);
-                    cmd.SetPipeline(m_BitonicGlobalStepPipeline);
-                    cmd.Dispatch(globalStepGroups, 1u, 1u);
-                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                    DispatchGlobalComputeBarrier(cmd);
-                    ++sliceCursor;
-                }
-                const uint32_t mergeOffset = sliceOffset + sliceCursor * kCbStride;
-                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), mergeOffset, nri::BindPoint::COMPUTE);
-                cmd.SetPipeline(m_BitonicLocalMergePipeline);
-                cmd.Dispatch(blockGroups, 1u, 1u);
-                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
-                DispatchGlobalComputeBarrier(cmd);
-                ++sliceCursor;
+        // Wave 1: ViewCullAndKeyCS with compact-before-sort stream compaction
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutIndirectDispatch);
+        cmd.SetPipeline(m_ViewCullAndKeyPipeline);
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto& step = m_PreparedSteps[i];
+            if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[i], nri::BindPoint::COMPUTE) ||
+                !m_Recorder.BindDescriptor(1u, slot.IndirectSrvSets[i], nri::BindPoint::COMPUTE)) {
+                return RenderPassResult::Failed("VFXViewPrepare: failed to bind Indirect sets (cull)");
             }
-
-            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), sliceOffset, nri::BindPoint::COMPUTE);
-            cmd.SetPipeline(m_EmitIndirectPipeline);
+            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes, nri::BindPoint::COMPUTE);
+            const uint32_t cullGroups = (step.SortCapacity + kCullThreadGroupSize - 1u) / kCullThreadGroupSize;
             cmd.Dispatch(cullGroups, 1u, 1u);
             if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+        }
+        DispatchGlobalComputeBarrier(cmd);
+
+        // Wave 2: BuildRadixArgsCS (computes clamped visible count, numBlocks, and indirect dispatch args)
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutWriteArgs);
+        cmd.SetPipeline(m_BuildRadixArgsPipeline);
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto& step = m_PreparedSteps[i];
+            if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[i], nri::BindPoint::COMPUTE) ||
+                !m_Recorder.BindDescriptor(1u, slot.WriteArgsSrvSets[i], nri::BindPoint::COMPUTE)) {
+                return RenderPassResult::Failed("VFXViewPrepare: failed to bind WriteArgs sets (radix args)");
+            }
+            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes, nri::BindPoint::COMPUTE);
+            cmd.Dispatch(1u, 1u, 1u);
+            if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+        }
+        {
+            RHIBarrierGroup argsBarrier;
+            argsBarrier.AddGlobal(
+                RHIAccess::ShaderResourceStorage,
+                RHIAccess::ShaderResourceStorage,
+                RHIPipelineStage::ComputeShader,
+                RHIPipelineStage::ComputeShader);
+            for (ViewPoolResources* vp : stepPools) {
+                argsBarrier.AddBuffer(
+                    vp->RadixDispatchArgsBuffer.GetNative(),
+                    RHIAccess::ShaderResourceStorage,
+                    RHIAccess::ArgumentBuffer,
+                    RHIPipelineStage::ComputeShader,
+                    RHIPipelineStage::Indirect);
+            }
+            cmd.PipelineBarrier(argsBarrier);
+        }
+
+        // Wave 3: 4-Pass 8-Bit GPU Radix Sort via Indirect Dispatch (12 dispatches per emitter)
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutIndirectDispatch);
+        for (uint32_t pass = 0u; pass < kRadixPassCount; ++pass) {
+            cmd.SetPipeline(m_RadixHistogramPipeline);
+            for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[i], nri::BindPoint::COMPUTE) ||
+                    !m_Recorder.BindDescriptor(1u, slot.IndirectSrvSets[i], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXViewPrepare: failed to bind Indirect sets (hist)");
+                }
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes + pass * kCbStride, nri::BindPoint::COMPUTE);
+                cmd.DispatchIndirect(stepPools[i]->RadixDispatchArgsBuffer, 0ull);
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+            DispatchGlobalComputeBarrier(cmd);
+
+            cmd.SetPipeline(m_RadixPrefixScanPipeline);
+            for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[i], nri::BindPoint::COMPUTE) ||
+                    !m_Recorder.BindDescriptor(1u, slot.IndirectSrvSets[i], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXViewPrepare: failed to bind Indirect sets (scan)");
+                }
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes + pass * kCbStride, nri::BindPoint::COMPUTE);
+                cmd.DispatchIndirect(stepPools[i]->RadixDispatchArgsBuffer, 16ull);
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+            DispatchGlobalComputeBarrier(cmd);
+
+            cmd.SetPipeline(m_RadixScatterPipeline);
+            for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[i], nri::BindPoint::COMPUTE) ||
+                    !m_Recorder.BindDescriptor(1u, slot.IndirectSrvSets[i], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXViewPrepare: failed to bind Indirect sets (scatter)");
+                }
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes + pass * kCbStride, nri::BindPoint::COMPUTE);
+                cmd.DispatchIndirect(stepPools[i]->RadixDispatchArgsBuffer, 0ull);
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+            DispatchGlobalComputeBarrier(cmd);
+        }
+
+        // Wave 4: EmitSortedIndirectCS via Indirect Dispatch
+        cmd.SetPipeline(m_EmitIndirectPipeline);
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto& step = m_PreparedSteps[i];
+            if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[i], nri::BindPoint::COMPUTE) ||
+                !m_Recorder.BindDescriptor(1u, slot.IndirectSrvSets[i], nri::BindPoint::COMPUTE)) {
+                return RenderPassResult::Failed("VFXViewPrepare: failed to bind Indirect sets (emit)");
+            }
+            cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), step.BaseCBSliceOffsetBytes, nri::BindPoint::COMPUTE);
+            cmd.DispatchIndirect(stepPools[i]->RadixDispatchArgsBuffer, 0ull);
+            if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+        }
+
+        // Restore persistent RadixDispatchArgsBuffer access back to ShaderResourceStorage for next frame
+        {
+            RHIBarrierGroup restoreBarrier;
+            for (ViewPoolResources* vp : stepPools) {
+                restoreBarrier.AddBuffer(
+                    vp->RadixDispatchArgsBuffer.GetNative(),
+                    RHIAccess::ArgumentBuffer,
+                    RHIAccess::ShaderResourceStorage,
+                    RHIPipelineStage::Indirect,
+                    RHIPipelineStage::ComputeShader);
+            }
+            cmd.PipelineBarrier(restoreBarrier);
         }
 
         if (!cmd.IsRecording()) {
@@ -588,7 +737,7 @@ namespace Kite::Passes {
 
         m_Device->WaitIdle();
 
-        const uint64_t sortBytes = vp.SortBuffer.GetSize();
+        const uint64_t sortBytes = vp.SortBufferA.GetSize();
         const uint64_t idxBytes = vp.SortedIndicesBuffer.GetSize();
 
         auto makeRB = [](uint64_t bytes, const char* name, RHIBuffer& buf) -> bool {
@@ -610,7 +759,7 @@ namespace Kite::Passes {
 
         RHICommandBuffer cmd;
         if (!cmd.Init() || !cmd.Reset() || !cmd.Begin()) return false;
-        cmd.CopyBuffer(*rbSort.GetNative(), 0u, *vp.SortBuffer.GetNative(), 0u, sortBytes);
+        cmd.CopyBuffer(*rbSort.GetNative(), 0u, *vp.SortBufferA.GetNative(), 0u, sortBytes);
         cmd.CopyBuffer(*rbCnt.GetNative(), 0u, *vp.ViewCountersBuffer.GetNative(), 0u, 16u);
         cmd.CopyBuffer(*rbIdx.GetNative(), 0u, *vp.SortedIndicesBuffer.GetNative(), 0u, idxBytes);
         cmd.CopyBuffer(*rbArgs.GetNative(), 0u, *vp.ViewIndirectArgsBuffer.GetNative(), 0u, sizeof(nri::DrawIndexedDesc));
@@ -628,12 +777,12 @@ namespace Kite::Passes {
             rbArgs.Unmap();
         }
         out.SortCapacity = vp.SortCapacity;
-        out.VisibleCount = cntWords[0];
+        out.VisibleCount = std::min(cntWords[0], vp.SortCapacity);
         out.IndirectInstanceNum = args.instanceNum;
         out.SortKeys.resize(vp.SortCapacity, 0xFFFFFFFFu);
         if (const void* p = rbSort.Map()) {
             const auto* entries = static_cast<const glm::uvec2*>(p);
-            for (uint32_t i = 0u; i < vp.SortCapacity; ++i) {
+            for (uint32_t i = 0u; i < out.VisibleCount; ++i) {
                 out.SortKeys[i] = entries[i].x;
             }
             rbSort.Unmap();

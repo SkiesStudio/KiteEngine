@@ -23,6 +23,15 @@ namespace Kite {
 
 namespace Kite::Passes {
 
+    struct alignas(16) VFXViewPrepareParamsCB {
+        glm::mat4 LocalToWorld{1.0f};
+        glm::vec4 CameraPosAndFlags{0.0f};
+        glm::vec4 FrustumPlanes[6]{};
+        glm::uvec4 SortParams{512u, 6u, 0u, 0u};
+        glm::uvec4 Reserved[4]{};
+    };
+    static_assert(sizeof(VFXViewPrepareParamsCB) == 256, "VFXViewPrepareParamsCB must be 256 bytes");
+
     class VFXViewPreparePass final : public IRenderPass {
     public:
         struct FrameInputs {
@@ -80,11 +89,16 @@ namespace Kite::Passes {
             ViewPoolKey Key{};
             uint32_t SortCapacity = 0u;
             uint64_t LastTouchedFrame = 0ull;
+            uint64_t TrackedTelemetryBytes = 0ull;
 
-            RHI::RHIBuffer SortBuffer;
+            RHI::RHIBuffer SortBufferA;
+            RHI::RHIBuffer SortBufferB;
             RHI::RHIBuffer ViewCountersBuffer;
             RHI::RHIBuffer SortedIndicesBuffer;
             RHI::RHIBuffer ViewIndirectArgsBuffer;
+            RHI::RHIBuffer BlockHistBuffer;
+            RHI::RHIBuffer BucketTotalsBuffer;
+            RHI::RHIBuffer RadixDispatchArgsBuffer;
 
             const RHI::RHIBuffer* SimRenderParticlesBuffer = nullptr;
             const RHI::RHIBuffer* SimAliveIndicesBuffer = nullptr;
@@ -105,8 +119,10 @@ namespace Kite::Passes {
         struct FrameSlot {
             RHI::RHIBuffer ParamsCBVBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
-            std::vector<nri::DescriptorSet*> UavSets;
-            std::vector<nri::DescriptorSet*> SrvSets;
+            std::vector<nri::DescriptorSet*> WriteArgsUavSets;
+            std::vector<nri::DescriptorSet*> WriteArgsSrvSets;
+            std::vector<nri::DescriptorSet*> IndirectUavSets;
+            std::vector<nri::DescriptorSet*> IndirectSrvSets;
             uint32_t ParamsSliceCapacity = 0u;
             uint32_t SetPairCapacity = 0u;
             RHI::RHICompletionToken LastUsedToken{};
@@ -129,22 +145,26 @@ namespace Kite::Passes {
 
         RHI::RHIShaderBytecode m_ResetCountersCS;
         RHI::RHIShaderBytecode m_ViewCullAndKeyCS;
-        RHI::RHIShaderBytecode m_BitonicLocalCS;
-        RHI::RHIShaderBytecode m_BitonicGlobalStepCS;
-        RHI::RHIShaderBytecode m_BitonicLocalMergeCS;
+        RHI::RHIShaderBytecode m_BuildRadixArgsCS;
+        RHI::RHIShaderBytecode m_RadixHistogramCS;
+        RHI::RHIShaderBytecode m_RadixPrefixScanCS;
+        RHI::RHIShaderBytecode m_RadixScatterCS;
         RHI::RHIShaderBytecode m_EmitIndirectCS;
 
-        RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_LayoutWriteArgs;
+        RHI::RHIPipelineLayout m_LayoutIndirectDispatch;
         nri::Pipeline* m_ResetCountersPipeline = nullptr;
         nri::Pipeline* m_ViewCullAndKeyPipeline = nullptr;
-        nri::Pipeline* m_BitonicLocalPipeline = nullptr;
-        nri::Pipeline* m_BitonicGlobalStepPipeline = nullptr;
-        nri::Pipeline* m_BitonicLocalMergePipeline = nullptr;
+        nri::Pipeline* m_BuildRadixArgsPipeline = nullptr;
+        nri::Pipeline* m_RadixHistogramPipeline = nullptr;
+        nri::Pipeline* m_RadixPrefixScanPipeline = nullptr;
+        nri::Pipeline* m_RadixScatterPipeline = nullptr;
         nri::Pipeline* m_EmitIndirectPipeline = nullptr;
 
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<ViewPoolKey, ViewPoolResources, ViewPoolKeyHash> m_ViewPools;
         std::vector<PreparedViewStep> m_PreparedSteps;
+        std::vector<VFXViewPrepareParamsCB> m_ScratchCBSlices;
         FrameInputs m_PendingInputs{};
     };
 
