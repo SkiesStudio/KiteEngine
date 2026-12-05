@@ -3,6 +3,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransientResources.hpp>
 #include <cstdint>
 #include <string>
 #include <variant>
@@ -22,7 +23,10 @@ namespace Kite {
         enum class Load { None, Load, Clear, Discard };
         enum class Store { Preserve, Discard };
         enum class AllocationKind { UnaliasedTransient, IntervalPacked };
-        struct Options { bool AllowAliasing = false; };
+        struct Options {
+            bool AllowAliasing = false;
+            uint32_t MemoryHeapTier = 0;
+        };
         enum class Usage {
             ShaderResource, Storage, ColorAttachment, DepthAttachment,
             CopySource, CopyDest, ResolveSource, ResolveDest,
@@ -37,6 +41,8 @@ namespace Kite {
             uint64_t Granularity = 1;
             uint32_t MemoryType = 0;
             bool MustBeDedicated = false;
+            RHI::RHITransientHeapCategory HeapCategory = RHI::RHITransientHeapCategory::Default;
+            bool AllowMultisample = false;
         };
         struct ResourceDesc {
             std::string Name;
@@ -70,7 +76,9 @@ namespace Kite {
             uint32_t MipLevels = 0, ArrayLayers = 0, SampleCount = 0;
             uint32_t UsageBits = 0, StructureStride = 0, MemoryType = 0;
             uint64_t SizeBytes = 0, Alignment = 1, Granularity = 1;
+            uint8_t HeapCategory = 0;
             bool IsCubeMap = false, Is3D = false, ByteAddress = false, MustBeDedicated = false;
+            bool AllowMultisample = false;
             bool operator==(const CompatibilityKey&) const = default;
         };
         struct Lifetime {
@@ -84,6 +92,7 @@ namespace Kite {
             Resource Id = UINT32_MAX;
             uint32_t Block = UINT32_MAX;
             uint64_t SizeBytes = 0;
+            uint64_t OffsetBytes = 0;
             bool operator==(const Allocation&) const = default;
         };
         struct AliasEvent {

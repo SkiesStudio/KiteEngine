@@ -12,6 +12,9 @@ namespace Kite::RHI {
             std::vector<uint8_t> Pixels;
             std::vector<uint8_t> HdrStorageBytes;
             std::vector<uint8_t> DepthBytes;
+            std::vector<uint8_t> SubParentBytes;
+            std::vector<uint8_t> SubChildColorBytes;
+            std::vector<uint8_t> SubChildDepthBytes;
             std::vector<uint32_t> Words;
             std::vector<uint32_t> StorageWords;
             uint64_t Bytes = 0;
@@ -54,17 +57,65 @@ namespace Kite::RHI {
             auto depthTex = RHITextureDesc::DepthStencil2D(8, 8, RHITextureFormat::D32_FLOAT);
             depthTex.Usage = depthTex.Usage | RHITextureUsage::CopySource;
             const auto storageBuf = RHIBufferDesc::Structured(64, 4, true);
+            auto subParent = RHITextureDesc::RenderTarget2D(256, 256, RHITextureFormat::RGBA16_FLOAT);
+            subParent.Usage = subParent.Usage | RHITextureUsage::CopySource;
+            auto subChildColor = RHITextureDesc::RenderTarget2D(8, 8, RHITextureFormat::RGBA8_UNORM);
+            subChildColor.Usage = subChildColor.Usage | RHITextureUsage::CopySource;
+            auto subChildDepth = RHITextureDesc::DepthStencil2D(8, 8, RHITextureFormat::D32_FLOAT);
+            subChildDepth.Usage = subChildDepth.Usage | RHITextureUsage::CopySource;
 
             const std::vector<RHITransientDesc> descs{
                 image, image,
                 buffer, buffer,
                 hdrStorage, hdrStorage,
                 depthTex, depthTex,
-                storageBuf, storageBuf
+                storageBuf, storageBuf,
+                subParent, subChildColor, subChildDepth
             };
-            const std::vector<uint32_t> blocks{0, 0, 1, 1, 2, 2, 3, 3, 4, 4};
+
+            auto alignUp = [](uint64_t value, uint64_t alignment) {
+                const uint64_t effective = alignment > 0 ? alignment : 1ull;
+                const uint64_t rem = value % effective;
+                return rem == 0 ? value : value + (effective - rem);
+            };
+            RHITransientRequirements reqParent{}, reqColor{}, reqDepth{};
+            if (!RHITransientResources::QueryRequirements(subParent, reqParent) ||
+                !RHITransientResources::QueryRequirements(subChildColor, reqColor) ||
+                !RHITransientResources::QueryRequirements(subChildDepth, reqDepth)) {
+                return false;
+            }
+            const uint64_t subChildDepthOffset = alignUp(reqColor.SizeBytes, reqDepth.Alignment);
+            const bool canSuballocAlias =
+                device.GetCapabilities().MemoryHeapTier >= 1 &&
+                !reqParent.MustBeDedicated && !reqColor.MustBeDedicated && !reqDepth.MustBeDedicated &&
+                reqParent.MemoryType == reqColor.MemoryType &&
+                reqParent.MemoryType == reqDepth.MemoryType &&
+                subChildDepthOffset <= UINT64_MAX - reqDepth.SizeBytes &&
+                (subChildDepthOffset + reqDepth.SizeBytes) <= reqParent.SizeBytes;
+
+            std::vector<RHITransientPlacement> placements(descs.size());
+            if (alias) {
+                placements[0] = {0, 0}; placements[1] = {0, 0};
+                placements[2] = {1, 0}; placements[3] = {1, 0};
+                placements[4] = {2, 0}; placements[5] = {2, 0};
+                placements[6] = {3, 0}; placements[7] = {3, 0};
+                placements[8] = {4, 0}; placements[9] = {4, 0};
+                if (canSuballocAlias) {
+                    placements[10] = {5, 0};
+                    placements[11] = {5, 0};
+                    placements[12] = {5, subChildDepthOffset};
+                } else {
+                    placements[10] = {5, 0};
+                    placements[11] = {6, 0};
+                    placements[12] = {7, 0};
+                }
+            } else {
+                for (uint32_t idx = 0; idx < static_cast<uint32_t>(descs.size()); ++idx) {
+                    placements[idx] = {idx, 0};
+                }
+            }
             RHITransientResources resources;
-            if (!resources.InitPlaced(descs, alias ? blocks : std::vector<uint32_t>{})) return false;
+            if (!resources.InitPlaced(descs, placements)) return false;
             for (uint32_t idx : {4u, 5u, 8u, 9u}) {
                 const auto* v = resources.Get(idx);
                 if (!v || !v->UAV || !ValidateTransientView(*v)) return false;
@@ -74,6 +125,7 @@ namespace Kite::RHI {
             std::array<uint32_t, 128> pattern{};
             for (uint32_t i = 0; i < pattern.size(); ++i) pattern[i] = 0x12340000 + i * 17;
             RHIBuffer upload, rgbaReadback, hdrReadback, depthReadback, bufferReadback, storageReadback;
+            RHIBuffer subParentReadback, subChildColorReadback, subChildDepthReadback;
             if (!upload.Init(RHIBufferDesc::Vertex(sizeof(pattern), RHIMemoryLocation::HostUpload), pattern.data())) return false;
             const auto alignments = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
             auto align = [](uint32_t n, uint32_t a) { return (n + a - 1) / a * a; };
@@ -95,6 +147,12 @@ namespace Kite::RHI {
             if (!hdrReadback.Init(rbDesc)) return false;
             rbDesc.Size = layoutDepth.slicePitch * 2;
             if (!depthReadback.Init(rbDesc)) return false;
+            rbDesc.Size = layoutHDR.slicePitch;
+            if (!subParentReadback.Init(rbDesc)) return false;
+            rbDesc.Size = layoutRGBA.slicePitch;
+            if (!subChildColorReadback.Init(rbDesc)) return false;
+            rbDesc.Size = layoutDepth.slicePitch;
+            if (!subChildDepthReadback.Init(rbDesc)) return false;
             rbDesc.Size = sizeof(pattern);
             if (!bufferReadback.Init(rbDesc) || !storageReadback.Init(rbDesc)) return false;
 
@@ -202,6 +260,48 @@ namespace Kite::RHI {
                 commands.TransitionBuffer(resources.Get(8 + i)->Buffer, RHIAccess::CopyDest, RHIAccess::CopySource);
                 commands.CopyBuffer(*storageReadback.GetNative(), i * 256, *resources.Get(8 + i)->Buffer, 0, 256);
             }
+
+            // Heterogeneous byte-offset sub-allocation aliasing group (res 10 -> res 11 + res 12 on Heap 5).
+            {
+                const auto* parentTex = resources.Get(10);
+                commands.TransitionTexture(parentTex->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                nri::AttachmentDesc parentColor{}; parentColor.descriptor = parentTex->RTV;
+                parentColor.loadOp = nri::LoadOp::CLEAR; parentColor.storeOp = nri::StoreOp::STORE;
+                parentColor.clearValue.color.f = nri::Color32f{0.25f, 0.5f, 0.75f, 1.0f};
+                nri::RenderingDesc parentRender{}; parentRender.colors = &parentColor; parentRender.colorNum = 1;
+                commands.BeginRendering(parentRender); commands.EndRendering();
+                commands.TransitionTexture(parentTex->Texture, RHIResourceLayout::ColorAttachment, RHIResourceLayout::CopySource);
+                nri::TextureRegionDesc sampleRegion{}; sampleRegion.width = sampleRegion.height = 8; sampleRegion.depth = 1;
+                commands.ReadbackTextureToBuffer(*subParentReadback.GetNative(), layoutHDR, *parentTex->Texture, sampleRegion);
+
+                if (alias && canSuballocAlias) {
+                    if (!resources.RecordAlias(commands, 10, 11, RHIAccess::CopySource, RHIAccess::ColorAttachment) ||
+                        !resources.RecordAlias(commands, 10, 12, RHIAccess::CopySource, RHIAccess::DepthStencilAttachment)) {
+                        return false;
+                    }
+                }
+
+                const auto* childColor = resources.Get(11);
+                commands.TransitionTexture(childColor->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                nri::AttachmentDesc childAttach{}; childAttach.descriptor = childColor->RTV;
+                childAttach.loadOp = nri::LoadOp::CLEAR; childAttach.storeOp = nri::StoreOp::STORE;
+                childAttach.clearValue.color.f = nri::Color32f{0.0f, 0.5f, 1.0f, 1.0f};
+                nri::RenderingDesc childRender{}; childRender.colors = &childAttach; childRender.colorNum = 1;
+                commands.BeginRendering(childRender); commands.EndRendering();
+                commands.TransitionTexture(childColor->Texture, RHIResourceLayout::ColorAttachment, RHIResourceLayout::CopySource);
+                commands.ReadbackTextureToBuffer(*subChildColorReadback.GetNative(), layoutRGBA, *childColor->Texture, sampleRegion);
+
+                const auto* childDepth = resources.Get(12);
+                commands.TransitionTexture(childDepth->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::DepthStencilWrite);
+                nri::AttachmentDesc depthAttach{}; depthAttach.descriptor = childDepth->DSV;
+                depthAttach.loadOp = nri::LoadOp::CLEAR; depthAttach.storeOp = nri::StoreOp::STORE;
+                depthAttach.clearValue.depthStencil.depth = 0.625f;
+                nri::RenderingDesc depthRender{}; depthRender.depth = depthAttach;
+                commands.BeginRendering(depthRender); commands.EndRendering();
+                commands.TransitionTexture(childDepth->Texture, RHIResourceLayout::DepthStencilWrite, RHIResourceLayout::CopySource);
+                nri::TextureRegionDesc depthSample = sampleRegion; depthSample.planes = nri::PlaneBits::DEPTH;
+                commands.ReadbackTextureToBuffer(*subChildDepthReadback.GetNative(), layoutDepth, *childDepth->Texture, depthSample);
+            }
             if (!commands.End() || !commands.Submit() || !device.WaitForCompletion(device.GetLastSubmittedToken())) return false;
             if (!CopyLinearImage(rgbaReadback, rgbaReadback, 0, 8 * 4, 8, 8, layoutRGBA.rowPitch, layoutRGBA.slicePitch, output.Pixels)) return false;
             for (uint32_t i = 0; i < 2; ++i) for (uint32_t y = 0; y < 8; ++y) for (uint32_t x = 0; x < 8; ++x) {
@@ -227,6 +327,28 @@ namespace Kite::RHI {
             if (!storageWords || std::memcmp(storageWords, pattern.data(), sizeof(pattern)) != 0) return false;
             output.StorageWords.assign(storageWords, storageWords + pattern.size());
             storageReadback.Unmap();
+
+            auto readSingleSlice = [](RHIBuffer& rb, uint32_t rowBytes, uint32_t height, uint32_t rowPitch, std::vector<uint8_t>& out) {
+                const auto* mapped = static_cast<const uint8_t*>(rb.Map());
+                if (!mapped) return false;
+                out.reserve(static_cast<size_t>(rowBytes) * height);
+                for (uint32_t y = 0; y < height; ++y) {
+                    const auto* src = mapped + y * rowPitch;
+                    out.insert(out.end(), src, src + rowBytes);
+                }
+                rb.Unmap();
+                return true;
+            };
+            if (!readSingleSlice(subParentReadback, 8 * 8, 8, layoutHDR.rowPitch, output.SubParentBytes) ||
+                !readSingleSlice(subChildColorReadback, 8 * 4, 8, layoutRGBA.rowPitch, output.SubChildColorBytes) ||
+                !readSingleSlice(subChildDepthReadback, 8 * 4, 8, layoutDepth.rowPitch, output.SubChildDepthBytes)) {
+                return false;
+            }
+            for (uint32_t texel = 0; texel < 64; ++texel) {
+                float d = 0.0f;
+                std::memcpy(&d, output.SubChildDepthBytes.data() + texel * 4, 4);
+                if (d != 0.625f) return false;
+            }
             return true;
         }
     }
@@ -251,6 +373,9 @@ namespace Kite::RHI {
             reference.DepthBytes != aliased.DepthBytes ||
             reference.Words != aliased.Words ||
             reference.StorageWords != aliased.StorageWords ||
+            reference.SubParentBytes != aliased.SubParentBytes ||
+            reference.SubChildColorBytes != aliased.SubChildColorBytes ||
+            reference.SubChildDepthBytes != aliased.SubChildDepthBytes ||
             aliased.Bytes >= reference.Bytes || GetRHIValidationErrorCount() != validationErrors) {
             result.Diagnostic = "Aliasing native parity/retirement/validation probe failed; keep unaliased allocation";
             return result;

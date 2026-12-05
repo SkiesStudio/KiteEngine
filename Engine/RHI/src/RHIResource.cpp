@@ -274,15 +274,24 @@ namespace Kite::RHI {
         const auto foundAfter = command.m_Generation->PendingStates.find(next.m_Generation.get());
         if (foundAfter != command.m_Generation->PendingStates.end()) return false;
         const auto& after = next.m_Generation->State;
-        if (!before.Defined || !after.Defined || before.Texture != after.Texture) return false;
-        if (!before.Texture) return before.Buffer.access != nri::AccessBits::NONE && after.Buffer.access == nri::AccessBits::NONE;
-        return !before.Textures.empty() && !after.Textures.empty() &&
-            std::all_of(before.Textures.begin(), before.Textures.end(), [](const auto& s) {
+        if (!before.Defined || !after.Defined) return false;
+        const bool beforeUsed = before.Texture
+            ? (!before.Textures.empty() && std::any_of(before.Textures.begin(), before.Textures.end(), [](const auto& s) {
                 return s.layout != nri::Layout::UNDEFINED || s.access != nri::AccessBits::NONE;
-            }) &&
-            std::all_of(after.Textures.begin(), after.Textures.end(), [](const auto& s) {
+            }))
+            : (before.Buffer.access != nri::AccessBits::NONE);
+        const bool afterUnused = after.Texture
+            ? (!after.Textures.empty() && std::all_of(after.Textures.begin(), after.Textures.end(), [](const auto& s) {
                 return s.layout == nri::Layout::UNDEFINED && s.access == nri::AccessBits::NONE;
-            });
+            }))
+            : (after.Buffer.access == nri::AccessBits::NONE);
+        return beforeUsed && afterUnused;
+    }
+    bool RHIResourceService::HasPendingState(const void* commands, const RHIResourceLease& resource) const {
+        if (!IsOwnerThread() || !IsRecording(commands) || !resource.IsLive() ||
+            resource.GetHandle().Epoch != GetEpoch()) return false;
+        const auto command = AcquireNative(commands);
+        return command.m_Generation->PendingStates.contains(resource.m_Generation.get());
     }
     bool RHIResourceService::IsExecutable(const void* commands) const {
         auto lease = AcquireNative(commands);

@@ -28,6 +28,8 @@ namespace Kite {
             using Usage = RHI::RHITextureUsage;
             uint32_t bytesPerTexel = 0;
             switch (desc.Format) {
+                case Format::R8_UNORM: bytesPerTexel = 1; break;
+                case Format::R16_UNORM: bytesPerTexel = 2; break;
                 case Format::RGBA8_UNORM: case Format::RGBA8_SRGB: case Format::BGRA8_UNORM:
                 case Format::RG16_FLOAT:
                 case Format::R32_FLOAT: case Format::R32_UINT: case Format::D32_FLOAT:
@@ -184,6 +186,9 @@ namespace Kite {
             allocationSizes[r] = padded & ~(alignment - 1);
             key.SizeBytes = mem.SizeBytes; key.Alignment = mem.Alignment; key.Granularity = mem.Granularity;
             key.MemoryType = mem.MemoryType; key.MustBeDedicated = mem.MustBeDedicated;
+            key.HeapCategory = static_cast<uint8_t>(options.MemoryHeapTier >= 1 ?
+                RHI::RHITransientHeapCategory::Default : mem.HeapCategory);
+            key.AllowMultisample = mem.AllowMultisample;
             if (desc.AllowAlias && (!options.AllowAliasing || mem.MustBeDedicated)) ++candidate.IgnoredAliasRequests;
         }
 
@@ -248,41 +253,197 @@ namespace Kite {
             if (m_Resources[r].Type == Kind::Imported) continue;
             if (first[r] == UINT32_MAX) return fail("Unused transient resource: " + m_Resources[r].Name);
             candidate.Lifetimes.push_back({r, first[r], last[r], keys[r]});
-            candidate.Allocations.push_back({r, UINT32_MAX, allocationSizes[r]});
+            candidate.Allocations.push_back({r, UINT32_MAX, allocationSizes[r], 0ull});
             if (!Add(candidate.RequestedBytes, keys[r].SizeBytes, candidate.RequestedBytes) ||
                 !Add(candidate.UnaliasedAllocationBytes, allocationSizes[r], candidate.UnaliasedAllocationBytes))
                 return fail("Transient byte statistics overflow");
         }
+        auto alignUp = [](uint64_t value, uint64_t align) -> uint64_t {
+            const uint64_t effective = std::max<uint64_t>(1ull, align);
+            const uint64_t rem = value % effective;
+            if (rem == 0) return value;
+            const uint64_t add = effective - rem;
+            return value > UINT64_MAX - add ? UINT64_MAX : value + add;
+        };
+        auto alignDown = [](uint64_t value, uint64_t align) -> uint64_t {
+            const uint64_t effective = std::max<uint64_t>(1ull, align);
+            return value - (value % effective);
+        };
+
         std::vector<size_t> order;
         for (size_t i = 0; i < candidate.Lifetimes.size(); ++i) order.push_back(i);
-        if (options.AllowAliasing) std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-            const auto& x = candidate.Lifetimes[a]; const auto& y = candidate.Lifetimes[b];
-            if (x.FirstPass != y.FirstPass) return x.FirstPass < y.FirstPass;
-            if (x.LastPass != y.LastPass) return x.LastPass < y.LastPass;
-            return x.Id < y.Id;
-        });
-        struct Block { Lifetime Occupant; bool Shareable; };
-        std::vector<Block> blocks;
-        for (auto index : order) {
+        if (options.AllowAliasing) {
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                const auto& x = candidate.Lifetimes[a];
+                const auto& y = candidate.Lifetimes[b];
+                if (x.Key.SizeBytes != y.Key.SizeBytes) return x.Key.SizeBytes > y.Key.SizeBytes;
+                if (x.FirstPass != y.FirstPass) return x.FirstPass < y.FirstPass;
+                if (x.LastPass != y.LastPass) return x.LastPass < y.LastPass;
+                return x.Id < y.Id;
+            });
+        }
+
+        struct PlacedOccupant {
+            size_t LifetimeIndex = 0;
+            Resource Id = UINT32_MAX;
+            uint32_t FirstPass = 0;
+            uint32_t LastPass = 0;
+            uint64_t OffsetBytes = 0;
+            uint64_t EndBytes = 0;
+            uint64_t Alignment = 1;
+            uint64_t Granularity = 1;
+            bool IsTexture = false;
+        };
+        struct HeapBlock {
+            bool Shareable = false;
+            uint32_t MemoryType = 0;
+            uint8_t HeapCategory = 0;
+            uint64_t MaxEndBytes = 0;
+            uint64_t MaxAlignment = 1;
+            uint64_t MaxGranularity = 1;
+            std::vector<PlacedOccupant> Occupants;
+        };
+
+        std::vector<HeapBlock> blocks;
+        for (const size_t index : order) {
             const auto& life = candidate.Lifetimes[index];
+            const bool isTexture = m_Resources[life.Id].Type == Kind::TransientTexture;
+            const uint64_t resSize = life.Key.SizeBytes;
+            const uint64_t resAlign = std::max<uint64_t>(1ull, life.Key.Alignment);
+            const uint64_t resGran = std::max<uint64_t>(1ull, life.Key.Granularity);
             const bool shareable = options.AllowAliasing && m_Resources[life.Id].AllowAlias && !life.Key.MustBeDedicated;
+
             uint32_t selected = static_cast<uint32_t>(blocks.size());
-            if (shareable) for (uint32_t b = 0; b < blocks.size(); ++b) {
-                if (blocks[b].Shareable && blocks[b].Occupant.LastPass < life.FirstPass && blocks[b].Occupant.Key == life.Key) {
-                    selected = b; break;
+            uint64_t selectedOffset = 0;
+            uint64_t bestGrowth = UINT64_MAX;
+
+            if (shareable) {
+                for (uint32_t b = 0; b < static_cast<uint32_t>(blocks.size()); ++b) {
+                    const auto& heap = blocks[b];
+                    if (!heap.Shareable || heap.MemoryType != life.Key.MemoryType ||
+                        (options.MemoryHeapTier == 0 && heap.HeapCategory != life.Key.HeapCategory)) {
+                        continue;
+                    }
+                    uint64_t offset = 0;
+                    bool overflowed = false;
+                    for (;;) {
+                        if (offset > UINT64_MAX - resSize) { overflowed = true; break; }
+                        const uint64_t end = offset + resSize;
+                        bool bumped = false;
+                        for (const auto& occ : heap.Occupants) {
+                            // Non-overlapping pass intervals can share bytes; overlapping intervals cannot.
+                            if (occ.LastPass < life.FirstPass || life.LastPass < occ.FirstPass) continue;
+                            uint64_t occStart = occ.OffsetBytes;
+                            uint64_t occEnd = occ.EndBytes;
+                            uint64_t candStart = offset;
+                            uint64_t candEnd = end;
+                            const uint64_t pairGran = std::max(resGran, occ.Granularity);
+                            if (occ.IsTexture != isTexture && pairGran > 1) {
+                                occStart = alignDown(occStart, pairGran);
+                                occEnd = alignUp(occEnd, pairGran);
+                                candStart = alignDown(candStart, pairGran);
+                                candEnd = alignUp(candEnd, pairGran);
+                                if (occEnd == UINT64_MAX || candEnd == UINT64_MAX) {
+                                    overflowed = true;
+                                    break;
+                                }
+                            }
+                            if (candStart < occEnd && occStart < candEnd) {
+                                offset = alignUp(occEnd, resAlign);
+                                if (offset == UINT64_MAX) { overflowed = true; break; }
+                                bumped = true;
+                                break;
+                            }
+                        }
+                        if (overflowed || !bumped) break;
+                    }
+                    if (overflowed || offset > UINT64_MAX - resSize) continue;
+                    const uint64_t newEnd = std::max(heap.MaxEndBytes, offset + resSize);
+                    const uint64_t growth = newEnd > heap.MaxEndBytes ? (newEnd - heap.MaxEndBytes) : 0ull;
+                    if (selected == blocks.size() || growth < bestGrowth ||
+                        (growth == bestGrowth && offset < selectedOffset)) {
+                        selected = b;
+                        selectedOffset = offset;
+                        bestGrowth = growth;
+                        if (growth == 0 && offset == 0) break;
+                    }
                 }
             }
+
             if (selected == blocks.size()) {
-                blocks.push_back({life, shareable});
-                if (!Add(candidate.PlannedAllocationBytes, allocationSizes[life.Id], candidate.PlannedAllocationBytes))
-                    return fail("Packed allocation statistics overflow");
+                HeapBlock newHeap{};
+                newHeap.Shareable = shareable;
+                newHeap.MemoryType = life.Key.MemoryType;
+                newHeap.HeapCategory = life.Key.HeapCategory;
+                newHeap.MaxEndBytes = resSize;
+                newHeap.MaxAlignment = resAlign;
+                newHeap.MaxGranularity = resGran;
+                newHeap.Occupants.push_back({
+                    index, life.Id, life.FirstPass, life.LastPass,
+                    0ull, resSize, resAlign, resGran, isTexture
+                });
+                blocks.push_back(std::move(newHeap));
+                selectedOffset = 0ull;
             } else {
-                const auto& previous = blocks[selected].Occupant;
-                candidate.AliasEvents.push_back({selected, previous.Id, life.Id, previous.LastPass, life.FirstPass});
-                blocks[selected].Occupant = life;
+                auto& heap = blocks[selected];
+                heap.MaxEndBytes = std::max(heap.MaxEndBytes, selectedOffset + resSize);
+                heap.MaxAlignment = std::max(heap.MaxAlignment, resAlign);
+                heap.MaxGranularity = std::max(heap.MaxGranularity, resGran);
+                heap.Occupants.push_back({
+                    index, life.Id, life.FirstPass, life.LastPass,
+                    selectedOffset, selectedOffset + resSize, resAlign, resGran, isTexture
+                });
             }
+
             candidate.Allocations[index].Block = selected;
+            candidate.Allocations[index].OffsetBytes = selectedOffset;
         }
+
+        for (uint32_t b = 0; b < static_cast<uint32_t>(blocks.size()); ++b) {
+            auto& heap = blocks[b];
+            const uint64_t heapAlign = std::max(heap.MaxAlignment, heap.MaxGranularity);
+            const uint64_t heapBytes = alignUp(heap.MaxEndBytes, heapAlign);
+            if (heapBytes == UINT64_MAX || !Add(candidate.PlannedAllocationBytes, heapBytes, candidate.PlannedAllocationBytes))
+                return fail("Packed allocation statistics overflow");
+
+            // Emit exact uncovered-byte dominating alias barriers in execution order.
+            std::sort(heap.Occupants.begin(), heap.Occupants.end(), [](const PlacedOccupant& a, const PlacedOccupant& b) {
+                if (a.FirstPass != b.FirstPass) return a.FirstPass < b.FirstPass;
+                if (a.LastPass != b.LastPass) return a.LastPass < b.LastPass;
+                return a.Id < b.Id;
+            });
+            for (size_t k = 0; k < heap.Occupants.size(); ++k) {
+                const auto& cur = heap.Occupants[k];
+                std::vector<std::pair<uint64_t, uint64_t>> uncovered{{cur.OffsetBytes, cur.EndBytes}};
+                for (size_t j = k; j-- > 0;) {
+                    const auto& prev = heap.Occupants[j];
+                    if (prev.EndBytes <= cur.OffsetBytes || cur.EndBytes <= prev.OffsetBytes) continue;
+                    bool coveredAny = false;
+                    std::vector<std::pair<uint64_t, uint64_t>> remaining;
+                    for (const auto& span : uncovered) {
+                        if (prev.EndBytes <= span.first || span.second <= prev.OffsetBytes) {
+                            remaining.push_back(span);
+                            continue;
+                        }
+                        coveredAny = true;
+                        if (span.first < prev.OffsetBytes) remaining.emplace_back(span.first, prev.OffsetBytes);
+                        if (prev.EndBytes < span.second) remaining.emplace_back(prev.EndBytes, span.second);
+                    }
+                    if (coveredAny) {
+                        candidate.AliasEvents.push_back({b, prev.Id, cur.Id, prev.LastPass, cur.FirstPass});
+                        uncovered = std::move(remaining);
+                        if (uncovered.empty()) break;
+                    }
+                }
+            }
+        }
+        std::sort(candidate.AliasEvents.begin(), candidate.AliasEvents.end(), [](const AliasEvent& a, const AliasEvent& b) {
+            if (a.AfterPass != b.AfterPass) return a.AfterPass < b.AfterPass;
+            if (a.BeforePass != b.BeforePass) return a.BeforePass < b.BeforePass;
+            if (a.Block != b.Block) return a.Block < b.Block;
+            if (a.Next != b.Next) return a.Next < b.Next;
+            return a.Previous < b.Previous;
+        });
         candidate.BlockCount = static_cast<uint32_t>(blocks.size());
         if (!candidate.AliasEvents.empty()) candidate.Mode = AllocationKind::IntervalPacked;
         candidate.PlannedPeakBytes = candidate.PlannedAllocationBytes;

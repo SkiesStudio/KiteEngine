@@ -61,6 +61,8 @@ namespace Kite::RHI {
         bool SupportsTransientResourceAliasing = false; // enabled only after the C11-05 graph/barrier probe
         bool HasPlacedResourcePrimitives = false;
         bool HasResourceAliasingFeature = false;
+        uint32_t MemoryHeapTier = 0; // 0 = D3D12 Tier 1 separate heaps, >= 1 = Tier 2 / Vulkan unified heaps
+        uint64_t BufferTextureGranularity = 1;
 
         // Modern hardware features
         bool IsRayTracingSupported = false;
@@ -126,6 +128,7 @@ namespace Kite::RHI {
         bool EnableNRIValidation = false;
         bool EnableDriverPipelineCache = true;
         std::string DriverPipelineCacheDirectory;
+        bool ProbeTransientAliasingOnInit = true;
     };
 
 }

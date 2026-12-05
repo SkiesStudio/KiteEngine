@@ -554,22 +554,28 @@ namespace Kite {
             maxH = std::max(maxH, rec.Desc.Height);
             uint64_t sizeBytes = EstimateTextureBytes(rec.Desc);
             uint64_t align = 1;
+            uint64_t gran = 1;
             uint32_t memType = 0;
             bool mustDedicated = false;
+            auto heapCat = RHI::RHITransientHeapCategory::Default;
+            bool allowMsaa = rec.Desc.SampleCount > 1;
             if (canSubmit) {
                 RHI::RHITransientRequirements req{};
                 if (RHI::RHITransientResources::QueryRequirements(rec.Desc, req)) {
                     sizeBytes = req.SizeBytes;
                     align = req.Alignment;
+                    gran = req.Granularity;
                     memType = req.MemoryType;
                     mustDedicated = req.MustBeDedicated;
+                    heapCat = req.HeapCategory;
+                    allowMsaa = req.AllowMultisample;
                 }
             }
             ts.TextureToTGraph[i] = tgraph.AddResource({
                 m_Textures[rec.GraphResource].Name,
                 RenderTransientGraph::Kind::TransientTexture,
                 rec.Desc,
-                {sizeBytes, align, 1, memType, mustDedicated},
+                {sizeBytes, align, gran, memType, mustDedicated, heapCat, allowMsaa},
                 false,
                 rec.AllowAlias
             });
@@ -584,22 +590,26 @@ namespace Kite {
             ++liveTransients;
             uint64_t sizeBytes = rec.Desc.Size;
             uint64_t align = 1;
+            uint64_t gran = 1;
             uint32_t memType = 0;
             bool mustDedicated = false;
+            auto heapCat = RHI::RHITransientHeapCategory::Default;
             if (canSubmit) {
                 RHI::RHITransientRequirements req{};
                 if (RHI::RHITransientResources::QueryRequirements(rec.Desc, req)) {
                     sizeBytes = req.SizeBytes;
                     align = req.Alignment;
+                    gran = req.Granularity;
                     memType = req.MemoryType;
                     mustDedicated = req.MustBeDedicated;
+                    heapCat = req.HeapCategory;
                 }
             }
             ts.BufferToTGraph[i] = tgraph.AddResource({
                 rec.Name,
                 RenderTransientGraph::Kind::TransientBuffer,
                 rec.Desc,
-                {sizeBytes, align, 1, memType, mustDedicated},
+                {sizeBytes, align, gran, memType, mustDedicated, heapCat, false},
                 false,
                 rec.AllowAlias
             });
@@ -654,7 +664,8 @@ namespace Kite {
 
         RenderTransientGraph::Plan tplan{};
         std::string tErr;
-        if (!tgraph.Compile(tplan, RenderTransientGraph::Options{true}, &tErr)) {
+        const uint32_t heapTier = canSubmit ? device.GetCapabilities().MemoryHeapTier : 1u;
+        if (!tgraph.Compile(tplan, RenderTransientGraph::Options{true, heapTier}, &tErr)) {
             return Fail("Unified RDG transient plan failed: " + tErr);
         }
 

@@ -3,6 +3,7 @@
 #include <Kite/RHI/RHIDiagnostics.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHITransientResources.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Path.hpp>
 
@@ -259,6 +260,14 @@ namespace Kite::RHI {
                 : PathFromUtf8(desc.DriverPipelineCacheDirectory);
             m_DriverPipelineCache.Init(m_Device, m_NRI.Core, desc.EnableDriverPipelineCache, cacheDir);
         }
+        if (desc.ProbeTransientAliasingOnInit &&
+            m_Capabilities.HasPlacedResourcePrimitives &&
+            m_Capabilities.HasResourceAliasingFeature &&
+            CanSubmit()) {
+            const auto probe = RHITransientResources::ProbeAliasing();
+            KITE_CORE_INFO("RHIDevice: Transient Resource Aliasing probe: {0} ({1})",
+                           probe.Supported ? "SUPPORTED" : "FALLBACK", probe.Diagnostic);
+        }
         return true;
     }
 
@@ -401,6 +410,8 @@ namespace Kite::RHI {
         m_Capabilities.HasPlacedResourcePrimitives = m_NRI.Core.CreatePlacedBuffer &&
             m_NRI.Core.CreatePlacedTexture && m_NRI.Core.BindBufferMemory && m_NRI.Core.BindTextureMemory;
         m_Capabilities.HasResourceAliasingFeature = desc.features.resourceAliasing;
+        m_Capabilities.MemoryHeapTier = desc.tiers.memory;
+        m_Capabilities.BufferTextureGranularity = std::max<uint64_t>(1ull, desc.memory.bufferTextureGranularity);
         m_Capabilities.SupportsPlacedResources = false;
         m_Capabilities.SupportsTransientResourceAliasing = false;
 

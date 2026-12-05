@@ -1,4 +1,5 @@
 #include <Kite/RenderTransientFrame.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
 #include <cstring>
 #include <unordered_set>
@@ -70,7 +71,10 @@ namespace Kite {
             Graph graph;
             for (const auto& resource : resources) graph.AddResource(resource);
             for (const auto& pass : passes) graph.AddPass(pass);
-            return graph.Compile(plan, {allowAliasing}, &error);
+            const uint32_t heapTier = RHI::RHIDevice::Get().IsNativeReady()
+                ? RHI::RHIDevice::Get().GetCapabilities().MemoryHeapTier
+                : 0u;
+            return graph.Compile(plan, {allowAliasing, heapTier}, &error);
         }
 
         RHI::RHIAccess AccessForUse(const Graph::Use& use) {
@@ -126,9 +130,19 @@ namespace Kite {
                     (texture->Usage & RHI::RHITextureUsage::HostTransfer)) {
                     return false;
                 }
-                const bool colorOrStorageFormat = texture->Format == RHI::RHITextureFormat::RGBA8_UNORM ||
+                const bool colorOrStorageFormat =
+                    texture->Format == RHI::RHITextureFormat::R8_UNORM ||
+                    texture->Format == RHI::RHITextureFormat::R16_UNORM ||
+                    texture->Format == RHI::RHITextureFormat::RGBA8_UNORM ||
+                    texture->Format == RHI::RHITextureFormat::RGBA8_SRGB ||
+                    texture->Format == RHI::RHITextureFormat::BGRA8_UNORM ||
+                    texture->Format == RHI::RHITextureFormat::RG16_FLOAT ||
+                    texture->Format == RHI::RHITextureFormat::R32_FLOAT ||
+                    texture->Format == RHI::RHITextureFormat::R32_UINT ||
                     texture->Format == RHI::RHITextureFormat::RGBA16_FLOAT ||
-                    texture->Format == RHI::RHITextureFormat::R64_UINT;
+                    texture->Format == RHI::RHITextureFormat::RG32_UINT ||
+                    texture->Format == RHI::RHITextureFormat::R64_UINT ||
+                    texture->Format == RHI::RHITextureFormat::RGBA32_FLOAT;
                 const bool depthFormat = texture->Format == RHI::RHITextureFormat::D32_FLOAT ||
                     texture->Format == RHI::RHITextureFormat::D24_UNORM_S8_UINT;
                 if (colorOrStorageFormat) {
@@ -241,7 +255,7 @@ namespace Kite {
             std::vector<RHI::RHITransientDesc> Descriptions;
             std::vector<Graph::Resource> TransientIds;
             std::vector<uint32_t> ResourceSlots;
-            std::vector<uint32_t> Blocks;
+            std::vector<RHI::RHITransientPlacement> Placements;
             bool Committed = false;
             bool Packed = false;
             std::vector<std::shared_ptr<CachedSlot>> Slots;
@@ -327,14 +341,14 @@ namespace Kite {
 
             std::vector<RHI::RHITransientDesc> descriptions;
             std::vector<Graph::Resource> transientIds;
-            std::vector<uint32_t> blocks;
+            std::vector<RHI::RHITransientPlacement> placements;
 
             if (cachedEntry) {
                 outPlan = cachedEntry->Plan;
                 outSlots = cachedEntry->ResourceSlots;
                 descriptions = cachedEntry->Descriptions;
                 transientIds = cachedEntry->TransientIds;
-                blocks = cachedEntry->Blocks;
+                placements = cachedEntry->Placements;
             } else {
                 if (!CompileDeclarations(declarations.Resources, declarations.Passes, outPlan, outError)) return false;
                 outSlots.assign(outPlan.Resources.size(), UINT32_MAX);
@@ -354,12 +368,18 @@ namespace Kite {
                             outError = "Transient placement requirements unavailable";
                             return false;
                         }
-                        actual[transientIds[i]].Memory = {req.SizeBytes, req.Alignment, 1, req.MemoryType, req.MustBeDedicated};
+                        actual[transientIds[i]].Memory = {
+                            req.SizeBytes, req.Alignment, req.Granularity,
+                            req.MemoryType, req.MustBeDedicated,
+                            req.HeapCategory, req.AllowMultisample
+                        };
                     }
                     for (const auto& life : outPlan.Lifetimes)
                         if (!AliasClassSupported(outPlan, life)) actual[life.Id].AllowAlias = false;
                     if (!CompileDeclarations(actual, outPlan.Passes, outPlan, outError, true)) return false;
-                    for (const auto& allocation : outPlan.Allocations) blocks.push_back(allocation.Block);
+                    for (const auto& allocation : outPlan.Allocations) {
+                        placements.push_back({allocation.Block, allocation.OffsetBytes});
+                    }
                 }
             }
 
@@ -417,7 +437,9 @@ namespace Kite {
                 selectedSlot = std::make_shared<CachedSlot>();
                 const bool allocated = committed
                     ? selectedSlot->Resources.InitCommitted(descriptions)
-                    : selectedSlot->Resources.InitPlaced(descriptions, blocks);
+                    : (placements.empty()
+                        ? selectedSlot->Resources.InitPlaced(descriptions, std::vector<uint32_t>{})
+                        : selectedSlot->Resources.InitPlaced(descriptions, placements));
                 if (!allocated) {
                     outError = "Transient cached native allocation failed";
                     return false;
@@ -449,12 +471,17 @@ namespace Kite {
                         outError = "Transient generation invalid after allocation";
                         return false;
                     }
-                    actual[id].Memory = {req->SizeBytes, req->Alignment, 1, req->MemoryType, req->MustBeDedicated};
+                    actual[id].Memory = {
+                        req->SizeBytes, req->Alignment, req->Granularity,
+                        req->MemoryType, req->MustBeDedicated,
+                        req->HeapCategory, req->AllowMultisample
+                    };
                 }
                 if (!CompileDeclarations(actual, outPlan.Passes, outPlan, outError, pack)) return false;
                 if (pack) {
-                    for (uint32_t i = 0; i < blocks.size(); ++i) {
-                        if (outPlan.Allocations[i].Block != blocks[i]) {
+                    for (uint32_t i = 0; i < placements.size(); ++i) {
+                        if (outPlan.Allocations[i].Block != placements[i].HeapIndex ||
+                            outPlan.Allocations[i].OffsetBytes != placements[i].OffsetBytes) {
                             outError = "Native alias requirements changed during preparation";
                             return false;
                         }
@@ -471,7 +498,7 @@ namespace Kite {
                 cachedEntry->Descriptions = std::move(descriptions);
                 cachedEntry->TransientIds = std::move(transientIds);
                 cachedEntry->ResourceSlots = outSlots;
-                cachedEntry->Blocks = std::move(blocks);
+                cachedEntry->Placements = std::move(placements);
                 cachedEntry->Committed = committed;
                 cachedEntry->Packed = pack;
 
@@ -601,6 +628,8 @@ namespace Kite {
         info.BlockCount = candidate->Plan.BlockCount;
         info.AliasEventCount = static_cast<uint32_t>(candidate->Plan.AliasEvents.size());
         info.Diagnostic = candidate->Plan.Diagnostic;
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::RHITransientUnaliased, candidate->Plan.UnaliasedAllocationBytes);
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::RHITransientAliased, info.AllocatedBackingBytes);
         m_Pending = std::move(candidate);
         m_Error.clear();
         return true;
@@ -638,6 +667,56 @@ namespace Kite {
         }
         auto& frame = *m_Pending;
         auto& resources = frame.CachedAllocationSlot->Resources;
+        auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
+            const uint32_t targetSlot = frame.Slots[targetRes];
+            const auto* targetReq = resources.GetRequirements(targetSlot);
+            const uint64_t targetOffset = resources.GetByteOffset(targetSlot);
+            const uint32_t targetHeap = resources.GetHeapIndex(targetSlot);
+            if (!targetReq || targetHeap == UINT32_MAX) {
+                m_Error = "Transient alias destination requirements missing";
+                return false;
+            }
+            const uint64_t targetEnd = targetOffset + targetReq->SizeBytes;
+            std::vector<Graph::Resource> worklist{targetRes};
+            std::vector<bool> visited(frame.Plan.Resources.size(), false);
+            visited[targetRes] = true;
+            while (!worklist.empty()) {
+                const Graph::Resource curNext = worklist.back();
+                worklist.pop_back();
+                for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
+                    if (curNext == targetRes && frame.AliasEmitted[eventIndex]) continue;
+                    const auto& event = frame.Plan.AliasEvents[eventIndex];
+                    if (event.Next != curNext) continue;
+                    const uint32_t prevSlot = frame.Slots[event.Previous];
+                    const auto* prevView = resources.Get(prevSlot);
+                    const auto* prevReq = resources.GetRequirements(prevSlot);
+                    if (!prevView || !prevReq) {
+                        m_Error = "Transient alias previous view missing";
+                        return false;
+                    }
+                    const uint64_t prevOffset = resources.GetByteOffset(prevSlot);
+                    const uint32_t prevHeap = resources.GetHeapIndex(prevSlot);
+                    const bool overlapsTarget = prevHeap == targetHeap &&
+                        prevOffset < targetEnd && targetOffset < (prevOffset + prevReq->SizeBytes);
+                    if (overlapsTarget) {
+                        if (device.GetResources().HasPendingState(commands.GetNative(), prevView->Lease)) {
+                            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
+                            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
+                            if (!resources.RecordAlias(commands, prevSlot, targetSlot, prevAccess, nextAccess)) {
+                                m_Error = "Transient borrow scope alias barrier failed";
+                                return false;
+                            }
+                        } else if (event.Previous < visited.size() && !visited[event.Previous]) {
+                            visited[event.Previous] = true;
+                            worklist.push_back(event.Previous);
+                        }
+                    }
+                    if (curNext == targetRes) frame.AliasEmitted[eventIndex] = true;
+                }
+            }
+            return true;
+        };
+
         for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
             if (frame.AliasEmitted[eventIndex]) continue;
             const auto& event = frame.Plan.AliasEvents[eventIndex];
@@ -661,8 +740,6 @@ namespace Kite {
             }
             if (matchIndex == SIZE_MAX) continue;
 
-            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
-            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
             RHI::RHIAccess nextAccess = RHI::RHIAccess::None;
             if (matchIndex < layouts.size() && layouts[matchIndex] != RHI::RHIResourceLayout::Undefined) {
                 nextAccess = AccessForLayout(layouts[matchIndex]);
@@ -672,15 +749,7 @@ namespace Kite {
                 m_Error = "Transient alias initial access metadata missing";
                 return false;
             }
-            const bool recorded = (prevAccess == RHI::RHIAccess::CopySource &&
-                (nextAccess == RHI::RHIAccess::CopyDest || nextAccess == RHI::RHIAccess::ColorAttachment))
-                ? resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, nextAccess)
-                : resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, prevAccess, nextAccess);
-            if (!recorded) {
-                m_Error = "Transient borrow scope alias barrier failed";
-                return false;
-            }
-            frame.AliasEmitted[eventIndex] = true;
+            if (!emitRecursive(event.Next, nextAccess)) return false;
         }
         return true;
     }
@@ -695,6 +764,56 @@ namespace Kite {
         }
         auto& frame = *m_Pending;
         auto& resources = frame.CachedAllocationSlot->Resources;
+        auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
+            const uint32_t targetSlot = frame.Slots[targetRes];
+            const auto* targetReq = resources.GetRequirements(targetSlot);
+            const uint64_t targetOffset = resources.GetByteOffset(targetSlot);
+            const uint32_t targetHeap = resources.GetHeapIndex(targetSlot);
+            if (!targetReq || targetHeap == UINT32_MAX) {
+                m_Error = "Transient alias destination buffer requirements missing";
+                return false;
+            }
+            const uint64_t targetEnd = targetOffset + targetReq->SizeBytes;
+            std::vector<Graph::Resource> worklist{targetRes};
+            std::vector<bool> visited(frame.Plan.Resources.size(), false);
+            visited[targetRes] = true;
+            while (!worklist.empty()) {
+                const Graph::Resource curNext = worklist.back();
+                worklist.pop_back();
+                for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
+                    if (curNext == targetRes && frame.AliasEmitted[eventIndex]) continue;
+                    const auto& event = frame.Plan.AliasEvents[eventIndex];
+                    if (event.Next != curNext) continue;
+                    const uint32_t prevSlot = frame.Slots[event.Previous];
+                    const auto* prevView = resources.Get(prevSlot);
+                    const auto* prevReq = resources.GetRequirements(prevSlot);
+                    if (!prevView || !prevReq) {
+                        m_Error = "Transient alias previous buffer view missing";
+                        return false;
+                    }
+                    const uint64_t prevOffset = resources.GetByteOffset(prevSlot);
+                    const uint32_t prevHeap = resources.GetHeapIndex(prevSlot);
+                    const bool overlapsTarget = prevHeap == targetHeap &&
+                        prevOffset < targetEnd && targetOffset < (prevOffset + prevReq->SizeBytes);
+                    if (overlapsTarget) {
+                        if (device.GetResources().HasPendingState(commands.GetNative(), prevView->Lease)) {
+                            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
+                            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
+                            if (!resources.RecordAlias(commands, prevSlot, targetSlot, prevAccess, nextAccess)) {
+                                m_Error = "Transient borrow scope buffer alias barrier failed";
+                                return false;
+                            }
+                        } else if (event.Previous < visited.size() && !visited[event.Previous]) {
+                            visited[event.Previous] = true;
+                            worklist.push_back(event.Previous);
+                        }
+                    }
+                    if (curNext == targetRes) frame.AliasEmitted[eventIndex] = true;
+                }
+            }
+            return true;
+        };
+
         for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
             if (frame.AliasEmitted[eventIndex]) continue;
             const auto& event = frame.Plan.AliasEvents[eventIndex];
@@ -718,19 +837,13 @@ namespace Kite {
             }
             if (matchIndex == SIZE_MAX) continue;
 
-            RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
-            if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
             RHI::RHIAccess nextAccess = (matchIndex < accesses.size()) ? accesses[matchIndex] : RHI::RHIAccess::None;
             if (nextAccess == RHI::RHIAccess::None) nextAccess = InferAliasNextAccess(frame.Plan, event);
             if (nextAccess == RHI::RHIAccess::None) {
                 m_Error = "Transient alias initial buffer access metadata missing";
                 return false;
             }
-            if (!resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, prevAccess, nextAccess)) {
-                m_Error = "Transient borrow scope buffer alias barrier failed";
-                return false;
-            }
-            frame.AliasEmitted[eventIndex] = true;
+            if (!emitRecursive(event.Next, nextAccess)) return false;
         }
         return true;
     }
@@ -849,7 +962,7 @@ namespace Kite {
         auto candidate = std::make_unique<Storage>(); candidate->Epoch = device.GetEpoch();
         std::vector<RHI::RHITransientDesc> descriptions;
         std::vector<Graph::Resource> transientIds;
-        std::vector<uint32_t> blocks;
+        std::vector<RHI::RHITransientPlacement> placements;
         bool fromPlanCache = false;
         bool fromAllocationCache = false;
 
@@ -878,12 +991,18 @@ namespace Kite {
                     RHI::RHITransientRequirements req;
                     if (!RHI::RHITransientResources::QueryRequirements(descriptions[i], req))
                         return Fail("Transient placement requirements unavailable");
-                    actual[transientIds[i]].Memory = {req.SizeBytes, req.Alignment, 1, req.MemoryType, req.MustBeDedicated};
+                    actual[transientIds[i]].Memory = {
+                        req.SizeBytes, req.Alignment, req.Granularity,
+                        req.MemoryType, req.MustBeDedicated,
+                        req.HeapCategory, req.AllowMultisample
+                    };
                 }
                 for (const auto& life : candidate->Plan.Lifetimes)
                     if (!AliasClassSupported(candidate->Plan, life)) actual[life.Id].AllowAlias = false;
                 if (!CompileDeclarations(actual, candidate->Plan.Passes, candidate->Plan, m_Error, true)) return false;
-                for (const auto& allocation : candidate->Plan.Allocations) blocks.push_back(allocation.Block);
+                for (const auto& allocation : candidate->Plan.Allocations) {
+                    placements.push_back({allocation.Block, allocation.OffsetBytes});
+                }
             }
         }
 
@@ -916,7 +1035,9 @@ namespace Kite {
         } else {
             const bool allocated = committed
                 ? candidate->OwnedResources.InitCommitted(descriptions)
-                : candidate->OwnedResources.InitPlaced(descriptions, blocks);
+                : (placements.empty()
+                    ? candidate->OwnedResources.InitPlaced(descriptions, std::vector<uint32_t>{})
+                    : candidate->OwnedResources.InitPlaced(descriptions, placements));
             if (!allocated) return Fail("Transient native allocation failed");
             auto actual = candidate->Plan.Resources;
             for (uint32_t index = 0; index < transientIds.size(); ++index) {
@@ -925,15 +1046,20 @@ namespace Kite {
                 const auto* req = candidate->OwnedResources.GetRequirements(index);
                 if (!view || !req) return Fail("Transient generation invalid after allocation");
                 candidate->Views[id] = *view;
-                actual[id].Memory = {req->SizeBytes, req->Alignment, 1, req->MemoryType, req->MustBeDedicated};
+                actual[id].Memory = {
+                    req->SizeBytes, req->Alignment, req->Granularity,
+                    req->MemoryType, req->MustBeDedicated,
+                    req->HeapCategory, req->AllowMultisample
+                };
                 if (candidate->Info.NativeRequestedBytes > UINT64_MAX - req->SizeBytes)
                     return Fail("Native request statistics overflow");
                 candidate->Info.NativeRequestedBytes += req->SizeBytes;
             }
             if (!CompileDeclarations(actual, candidate->Plan.Passes, candidate->Plan, m_Error, pack) || !candidate->OwnedCommands.Init())
                 return Fail("Transient native plan/command creation failed");
-            if (pack) for (uint32_t i = 0; i < blocks.size(); ++i)
-                if (candidate->Plan.Allocations[i].Block != blocks[i])
+            if (pack) for (uint32_t i = 0; i < placements.size(); ++i)
+                if (candidate->Plan.Allocations[i].Block != placements[i].HeapIndex ||
+                    candidate->Plan.Allocations[i].OffsetBytes != placements[i].OffsetBytes)
                     return Fail("Native alias requirements changed during preparation");
             candidate->Plan.Diagnostic = committed ? "CommittedTransient: native candidates; aliasing disabled" :
                 candidate->Plan.AliasEvents.empty() ? "PlacedUnaliased: distinct native blocks" : "AliasedTransient: validated copy/clear/HDR/storage/depth class; owner alias barriers";
@@ -950,6 +1076,8 @@ namespace Kite {
         info.TransientCount = static_cast<uint32_t>(candidate->CachedPlanEntry ? candidate->CachedPlanEntry->TransientIds.size() : transientIds.size());
         info.BlockCount = candidate->Plan.BlockCount;
         info.AliasEventCount = static_cast<uint32_t>(candidate->Plan.AliasEvents.size()); info.Diagnostic = candidate->Plan.Diagnostic;
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::RHITransientUnaliased, candidate->Plan.UnaliasedAllocationBytes);
+        MemoryTelemetryRegistry::Get().SetGauge(MemoryDomain::RHITransientAliased, info.AllocatedBackingBytes);
         m_Pending = std::move(candidate); m_Error.clear();
         return true;
     }
@@ -983,7 +1111,8 @@ namespace Kite {
             }
             const auto prevAccess = AccessForUse(*finalUse);
             const auto nextAccess = AccessForUse(*initial);
-            const bool recorded = (prevAccess == RHI::RHIAccess::CopySource &&
+            const bool sameKind = bool(frame.Views[event.Previous].Texture) == bool(frame.Views[event.Next].Texture);
+            const bool recorded = (sameKind && prevAccess == RHI::RHIAccess::CopySource &&
                 (nextAccess == RHI::RHIAccess::CopyDest || (frame.Views[event.Next].Texture && nextAccess == RHI::RHIAccess::ColorAttachment)))
                 ? frame.ActiveResources().RecordAlias(commands, frame.Slots[event.Previous], frame.Slots[event.Next], nextAccess)
                 : frame.ActiveResources().RecordAlias(commands, frame.Slots[event.Previous], frame.Slots[event.Next], prevAccess, nextAccess);

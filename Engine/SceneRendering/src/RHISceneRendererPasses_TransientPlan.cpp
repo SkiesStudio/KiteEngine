@@ -214,7 +214,7 @@ namespace Kite {
                         std::move(bufDesc),
                         { estBytes, 1, 1, 0, false },
                         false,
-                        false
+                        true
                     });
                 } else {
                     auto imgDesc = VisBufferSWRasterizer::MakeTransientImageDesc(
@@ -598,6 +598,7 @@ namespace Kite {
             }
 
             const bool anyTransientResource = (resOpaqueColor != kInvalidTRes || resOpaqueDepth != kInvalidTRes ||
+                resVisGBuffers[0] != kInvalidTRes || resVisBuffer64 != kInvalidTRes ||
                 resStage1GeomNormal != kInvalidTRes || resStage1LayerMask != kInvalidTRes ||
                 resDBufferBaseColor != kInvalidTRes || resDBufferNormal != kInvalidTRes ||
                 resDBufferRoughMetal != kInvalidTRes ||
@@ -606,7 +607,7 @@ namespace Kite {
             if (anyTransientResource) {
                 TGraph::Plan transientPlan;
                 std::string transientCompileError;
-                if (!tgraph.Compile(transientPlan, TGraph::Options{true}, &transientCompileError)) {
+                if (!tgraph.Compile(transientPlan, TGraph::Options{true, m_Device->GetCapabilities().MemoryHeapTier}, &transientCompileError)) {
                     KITE_CORE_ERROR("Transient frame graph compile failed: {0}", transientCompileError);
                     return false;
                 }
@@ -666,6 +667,12 @@ namespace Kite {
                                                  const std::vector<RHIResourceLayout>& layouts,
                                                  RHICommandBuffer& cmds) {
                     return m_TransientScope.EmitAliasesForTextures(cmds, textures, layouts);
+                });
+                graph.SetPrePassBufferAliasHook([this](std::string_view,
+                                                       const std::vector<nri::Buffer*>& buffers,
+                                                       const std::vector<RHIAccess>& accesses,
+                                                       RHICommandBuffer& cmds) {
+                    return m_TransientScope.EmitAliasesForBuffers(cmds, buffers, accesses);
                 });
             }
         }

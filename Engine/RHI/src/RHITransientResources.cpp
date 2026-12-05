@@ -2,8 +2,53 @@
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/MemoryTelemetry.hpp>
+#include <algorithm>
 
 namespace Kite::RHI {
+    namespace {
+        uint64_t AlignUpBytes(uint64_t value, uint64_t alignment) {
+            const uint64_t effective = std::max<uint64_t>(1ull, alignment);
+            const uint64_t rem = value % effective;
+            if (rem == 0) return value;
+            const uint64_t add = effective - rem;
+            return value > UINT64_MAX - add ? UINT64_MAX : value + add;
+        }
+
+        bool ByteRangesOverlap(uint64_t offsetA, uint64_t sizeA, uint64_t offsetB, uint64_t sizeB) {
+            if (sizeA == 0 || sizeB == 0) return false;
+            const uint64_t endA = offsetA > UINT64_MAX - sizeA ? UINT64_MAX : offsetA + sizeA;
+            const uint64_t endB = offsetB > UINT64_MAX - sizeB ? UINT64_MAX : offsetB + sizeB;
+            return offsetA < endB && offsetB < endA;
+        }
+
+        RHITransientHeapCategory ClassifyHeapCategory(const RHIDevice& device, const RHITransientDesc& description) {
+            if (device.GetCapabilities().MemoryHeapTier >= 1) return RHITransientHeapCategory::Default;
+            if (const auto* texture = std::get_if<RHITextureDesc>(&description)) {
+                const uint32_t attachmentMask = static_cast<uint32_t>(RHITextureUsage::ColorAttachment) |
+                                                static_cast<uint32_t>(RHITextureUsage::DepthStencil);
+                return (static_cast<uint32_t>(texture->Usage) & attachmentMask) != 0u
+                    ? RHITransientHeapCategory::RenderTargetOrDepth
+                    : RHITransientHeapCategory::Texture;
+            }
+            return RHITransientHeapCategory::Buffer;
+        }
+
+        RHITransientRequirements BuildTransientRequirements(const RHIDevice& device,
+                                                            const RHITransientDesc& description,
+                                                            const nri::MemoryDesc& memDesc) {
+            RHITransientRequirements req{};
+            req.SizeBytes = memDesc.size;
+            req.Alignment = std::max<uint64_t>(1ull, memDesc.alignment);
+            req.MemoryType = memDesc.type;
+            req.MustBeDedicated = memDesc.mustBeDedicated;
+            req.Granularity = std::max<uint64_t>(1ull, device.GetCapabilities().BufferTextureGranularity);
+            req.HeapCategory = ClassifyHeapCategory(device, description);
+            if (const auto* texture = std::get_if<RHITextureDesc>(&description)) {
+                req.AllowMultisample = texture->SampleCount > 1;
+            }
+            return req;
+        }
+    }
     RHITransientView MakeTransientView(const RHITexture& texture) {
         return {texture.GetDesc(), texture.AcquireLease(), texture.GetNative(), nullptr,
             texture.GetSRV(), texture.GetRTV(), texture.GetDSV(), nullptr, texture.GetUAV()};
@@ -54,10 +99,10 @@ namespace Kite::RHI {
             RHIBuffer Buffer;
             RHITransientView View;
             RHITransientRequirements Requirements;
+            RHITransientPlacement Placement;
         };
         uint64_t Epoch = 0, AllocatedBytes = 0;
         std::vector<RHIResourceLease> MemoryBlocks;
-        std::vector<uint32_t> BlockIds;
         std::vector<Entry> Entries;
     };
     RHITransientResources::RHITransientResources() = default;
@@ -85,7 +130,7 @@ namespace Kite::RHI {
             }
             if (!requirements.size || !requirements.alignment ||
                 candidate->AllocatedBytes > UINT64_MAX - requirements.size) return false;
-            entry.Requirements = {requirements.size, requirements.alignment, requirements.type, requirements.mustBeDedicated};
+            entry.Requirements = BuildTransientRequirements(device, descriptions[i], requirements);
             candidate->AllocatedBytes += requirements.size;
         }
         m_Storage = std::move(candidate);
@@ -97,54 +142,111 @@ namespace Kite::RHI {
         const bool ok = texture ? RHITexture::QueryMemoryRequirements(*texture, queried) :
             RHIBuffer::QueryMemoryRequirements(std::get<RHIBufferDesc>(description), queried);
         if (!ok || !queried.size || !queried.alignment) return false;
-        requirements = {queried.size, queried.alignment, queried.type, queried.mustBeDedicated};
+        requirements = BuildTransientRequirements(RHIDevice::Get(), description, queried);
         return true;
     }
     bool RHITransientResources::InitPlaced(const std::vector<RHITransientDesc>& descriptions, const std::vector<uint32_t>& blocks) {
+        if (!blocks.empty() && blocks.size() != descriptions.size()) return false;
+        std::vector<RHITransientPlacement> placements(descriptions.size());
+        std::vector<uint32_t> firstPerBlock(descriptions.size(), UINT32_MAX);
+        for (uint32_t i = 0; i < descriptions.size(); ++i) {
+            const uint32_t block = blocks.empty() ? i : blocks[i];
+            if (block >= descriptions.size()) return false;
+            if (!blocks.empty()) {
+                if (firstPerBlock[block] == UINT32_MAX) {
+                    firstPerBlock[block] = i;
+                } else if (!SameTransientDescription(descriptions[i], descriptions[firstPerBlock[block]])) {
+                    return false;
+                }
+            }
+            placements[i] = {block, 0ull};
+        }
+        return InitPlaced(descriptions, placements);
+    }
+    bool RHITransientResources::InitPlaced(const std::vector<RHITransientDesc>& descriptions,
+                                           const std::vector<RHITransientPlacement>& placements) {
         auto& device = RHIDevice::Get();
         if (!device.CanCreateResources() || !device.GetCapabilities().HasPlacedResourcePrimitives ||
-            descriptions.size() >= UINT32_MAX || (!blocks.empty() && blocks.size() != descriptions.size())) return false;
+            descriptions.size() >= UINT32_MAX || placements.size() != descriptions.size()) return false;
         auto candidate = std::make_unique<Storage>(); candidate->Epoch = device.GetEpoch();
         candidate->Entries.resize(descriptions.size());
-        struct Block { uint32_t First = UINT32_MAX; nri::Memory* Native = nullptr; };
-        std::vector<Block> memory(descriptions.size());
-        std::vector<uint32_t> assignments;
+        struct Heap {
+            bool Used = false;
+            uint32_t MemoryType = 0;
+            RHITransientHeapCategory HeapCategory = RHITransientHeapCategory::Default;
+            bool MustBeDedicated = false;
+            bool AllowMultisample = false;
+            uint64_t SizeBytes = 0;
+            uint64_t MaxAlignment = 1;
+            nri::Memory* Native = nullptr;
+            std::vector<uint32_t> Members;
+        };
+        std::vector<Heap> heaps(descriptions.size());
         for (uint32_t i = 0; i < descriptions.size(); ++i) {
-            const auto block = blocks.empty() ? i : blocks[i];
-            if (block >= descriptions.size()) return false;
-            assignments.push_back(block);
+            const auto& placement = placements[i];
+            if (placement.HeapIndex >= descriptions.size()) return false;
             const auto* buffer = std::get_if<RHIBufferDesc>(&descriptions[i]);
             if (buffer && buffer->MemoryLocation != RHIMemoryLocation::Device) return false;
             auto& requirements = candidate->Entries[i].Requirements;
             if (!QueryRequirements(descriptions[i], requirements)) return false;
-            auto& backing = memory[block];
-            if (backing.First == UINT32_MAX) backing.First = i;
-            else {
-                const auto& previous = candidate->Entries[backing.First].Requirements;
-                if (!device.GetCapabilities().HasResourceAliasingFeature || requirements.MustBeDedicated || previous.MustBeDedicated ||
-                    !SameTransientDescription(descriptions[i], descriptions[backing.First]) ||
-                    requirements.SizeBytes != previous.SizeBytes || requirements.Alignment != previous.Alignment ||
-                    requirements.MemoryType != previous.MemoryType) return false;
+            if ((placement.OffsetBytes % requirements.Alignment) != 0 ||
+                placement.OffsetBytes > UINT64_MAX - requirements.SizeBytes) return false;
+            candidate->Entries[i].Placement = placement;
+
+            auto& heap = heaps[placement.HeapIndex];
+            if (!heap.Used) {
+                heap.Used = true;
+                heap.MemoryType = requirements.MemoryType;
+                heap.HeapCategory = requirements.HeapCategory;
+                heap.MustBeDedicated = requirements.MustBeDedicated;
+                heap.AllowMultisample = requirements.AllowMultisample;
+                heap.SizeBytes = placement.OffsetBytes + requirements.SizeBytes;
+                heap.MaxAlignment = requirements.Alignment;
+                if (heap.MustBeDedicated && placement.OffsetBytes != 0) return false;
+                heap.Members.push_back(i);
+            } else {
+                if (requirements.MustBeDedicated || heap.MustBeDedicated ||
+                    requirements.MemoryType != heap.MemoryType ||
+                    (device.GetCapabilities().MemoryHeapTier == 0 && requirements.HeapCategory != heap.HeapCategory)) {
+                    return false;
+                }
+                for (uint32_t existingIdx : heap.Members) {
+                    const auto& existing = candidate->Entries[existingIdx];
+                    if (ByteRangesOverlap(placement.OffsetBytes, requirements.SizeBytes,
+                                          existing.Placement.OffsetBytes, existing.Requirements.SizeBytes) &&
+                        !device.GetCapabilities().HasResourceAliasingFeature) {
+                        return false;
+                    }
+                }
+                heap.AllowMultisample = heap.AllowMultisample || requirements.AllowMultisample;
+                heap.MaxAlignment = std::max(heap.MaxAlignment, requirements.Alignment);
+                heap.SizeBytes = std::max(heap.SizeBytes, placement.OffsetBytes + requirements.SizeBytes);
+                heap.Members.push_back(i);
             }
         }
         const auto core = device.GetNRICore();
         bool gap = false;
-        for (auto& block : memory) {
-            if (block.First == UINT32_MAX) { gap = true; continue; }
+        for (auto& heap : heaps) {
+            if (!heap.Used) { gap = true; continue; }
             if (gap) return false;
-            const auto& requirements = candidate->Entries[block.First].Requirements;
+            uint64_t allocAlignment = heap.MaxAlignment;
+            if (device.GetBackend() == RHIType::Direct3D12) {
+                const uint64_t d3dMinHeapAlign = heap.AllowMultisample ? (4ull * 1024ull * 1024ull) : 65536ull;
+                allocAlignment = std::max(allocAlignment, d3dMinHeapAlign);
+            }
+            const uint64_t alignedSize = AlignUpBytes(heap.SizeBytes, allocAlignment);
+            if (alignedSize == UINT64_MAX || candidate->AllocatedBytes > UINT64_MAX - alignedSize) return false;
             nri::AllocateMemoryDesc allocation{};
-            allocation.size = requirements.SizeBytes; allocation.type = requirements.MemoryType;
-            if (const auto* texture = std::get_if<RHITextureDesc>(&descriptions[block.First]))
-                allocation.allowMultisampleTextures = texture->SampleCount > 1;
-            if (candidate->AllocatedBytes > UINT64_MAX - allocation.size) return false;
+            allocation.size = alignedSize;
+            allocation.type = heap.MemoryType;
+            allocation.allowMultisampleTextures = heap.AllowMultisample;
             if (ScopedRHIFault::Invoke("AllocateTransientMemory", [&] {
-                return core.AllocateMemory(*device.GetNRIDevice(), allocation, block.Native);
-            }) != nri::Result::SUCCESS || !block.Native) return false;
+                return core.AllocateMemory(*device.GetNRIDevice(), allocation, heap.Native);
+            }) != nri::Result::SUCCESS || !heap.Native) return false;
             const uint64_t allocSize = allocation.size;
             MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::RHI_MemoryBlocks, allocSize);
-            auto* native = block.Native;
-            auto lease = device.GetResources().Publish(RHIResourceKind::Memory, "Transient block", {native},
+            auto* native = heap.Native;
+            auto lease = device.GetResources().Publish(RHIResourceKind::Memory, "Transient heap", {native},
                 [core, native, allocSize] {
                     core.FreeMemory(native);
                     if (allocSize > 0) {
@@ -152,7 +254,7 @@ namespace Kite::RHI {
                     }
                 });
             if (!lease.IsLive()) {
-                core.FreeMemory(block.Native);
+                core.FreeMemory(heap.Native);
                 if (allocSize > 0) {
                     MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::RHI_MemoryBlocks, allocSize);
                 }
@@ -163,17 +265,17 @@ namespace Kite::RHI {
         }
         for (uint32_t i = 0; i < descriptions.size(); ++i) {
             auto& entry = candidate->Entries[i];
-            auto* backing = memory[assignments[i]].Native;
+            auto* backing = heaps[entry.Placement.HeapIndex].Native;
             if (const auto* texture = std::get_if<RHITextureDesc>(&descriptions[i])) {
-                if (!entry.Texture.InitPlaced(*texture, backing)) return false;
+                if (!entry.Texture.InitPlaced(*texture, backing, entry.Placement.OffsetBytes)) return false;
                 entry.View = MakeTransientView(entry.Texture);
             } else {
-                if (!entry.Buffer.InitPlaced(std::get<RHIBufferDesc>(descriptions[i]), backing, 0)) return false;
+                if (!entry.Buffer.InitPlaced(std::get<RHIBufferDesc>(descriptions[i]), backing, entry.Placement.OffsetBytes)) return false;
                 entry.View = MakeTransientView(entry.Buffer);
             }
         }
-        candidate->BlockIds = std::move(assignments);
-        m_Storage = std::move(candidate); return true;
+        m_Storage = std::move(candidate);
+        return true;
     }
     bool RHITransientResources::RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next, RHIAccess nextAccess) {
         auto& device = RHIDevice::Get();
@@ -182,8 +284,13 @@ namespace Kite::RHI {
             !device.CanSubmit() || !device.GetCapabilities().HasResourceAliasingFeature ||
             (device.GetBackend() != RHIType::Vulkan &&
                 !(device.GetBackend() == RHIType::Direct3D12 && device.GetCapabilities().IsEnhancedBarriersSupported)) ||
-            m_Storage->BlockIds.size() != m_Storage->Entries.size() ||
-            m_Storage->BlockIds[previous] != m_Storage->BlockIds[next] ||
+            !m_Storage || previous >= m_Storage->Entries.size() || next >= m_Storage->Entries.size()) return false;
+        const auto& prevEntry = m_Storage->Entries[previous];
+        const auto& nextEntry = m_Storage->Entries[next];
+        if (prevEntry.Placement.HeapIndex == UINT32_MAX ||
+            prevEntry.Placement.HeapIndex != nextEntry.Placement.HeapIndex ||
+            !ByteRangesOverlap(prevEntry.Placement.OffsetBytes, prevEntry.Requirements.SizeBytes,
+                               nextEntry.Placement.OffsetBytes, nextEntry.Requirements.SizeBytes) ||
             !device.GetResources().CanAliasAfterCopySource(commands.GetNative(), before->Lease, after->Lease) ||
             (nextAccess != RHIAccess::CopyDest && !(after->Texture && nextAccess == RHIAccess::ColorAttachment)) ||
             !commands.KeepAlive(before->Lease) || !commands.KeepAlive(after->Lease)) return false;
@@ -206,8 +313,13 @@ namespace Kite::RHI {
             !device.CanSubmit() || !device.GetCapabilities().HasResourceAliasingFeature ||
             (device.GetBackend() != RHIType::Vulkan &&
                 !(device.GetBackend() == RHIType::Direct3D12 && device.GetCapabilities().IsEnhancedBarriersSupported)) ||
-            m_Storage->BlockIds.size() != m_Storage->Entries.size() ||
-            m_Storage->BlockIds[previous] != m_Storage->BlockIds[next] ||
+            !m_Storage || previous >= m_Storage->Entries.size() || next >= m_Storage->Entries.size()) return false;
+        const auto& prevEntry = m_Storage->Entries[previous];
+        const auto& nextEntry = m_Storage->Entries[next];
+        if (prevEntry.Placement.HeapIndex == UINT32_MAX ||
+            prevEntry.Placement.HeapIndex != nextEntry.Placement.HeapIndex ||
+            !ByteRangesOverlap(prevEntry.Placement.OffsetBytes, prevEntry.Requirements.SizeBytes,
+                               nextEntry.Placement.OffsetBytes, nextEntry.Requirements.SizeBytes) ||
             previousAccess == RHIAccess::None || nextAccess == RHIAccess::None ||
             !device.GetResources().CanAliasAfterUse(commands.GetNative(), before->Lease, after->Lease) ||
             !commands.KeepAlive(before->Lease) || !commands.KeepAlive(after->Lease)) return false;
@@ -280,6 +392,15 @@ namespace Kite::RHI {
     }
     const RHITransientRequirements* RHITransientResources::GetRequirements(uint32_t index) const {
         return Get(index) ? &m_Storage->Entries[index].Requirements : nullptr;
+    }
+    uint64_t RHITransientResources::GetByteOffset(uint32_t index) const {
+        return Get(index) ? m_Storage->Entries[index].Placement.OffsetBytes : 0;
+    }
+    uint32_t RHITransientResources::GetHeapIndex(uint32_t index) const {
+        return Get(index) ? m_Storage->Entries[index].Placement.HeapIndex : UINT32_MAX;
+    }
+    uint32_t RHITransientResources::GetHeapCount() const {
+        return m_Storage ? static_cast<uint32_t>(m_Storage->MemoryBlocks.size()) : 0u;
     }
     uint64_t RHITransientResources::GetAllocatedBytes() const { return m_Storage ? m_Storage->AllocatedBytes : 0; }
 }

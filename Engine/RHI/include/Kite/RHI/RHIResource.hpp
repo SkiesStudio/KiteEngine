@@ -100,6 +100,7 @@ namespace Kite::RHI {
         // previous must have recorded work in commands, next must remain uninitialized/unused
         // in Undefined/None state, and neither may run inside active rendering.
         KITE_API bool CanAliasAfterUse(const void* commands, const RHIResourceLease& previous, const RHIResourceLease& next) const;
+        KITE_API bool HasPendingState(const void* commands, const RHIResourceLease& resource) const;
         KITE_API bool SetRendering(const void* commands, bool rendering);
         KITE_API bool IsExecutable(const void* commands) const;
         KITE_API bool RecordUse(const void* commands, const RHIResourceLease& resource);
