@@ -1,6 +1,6 @@
 # Milestone 40 — Editor UI Architecture Extraction, `nanosvg` Icon Pipeline & High-Depth Visual Overhaul Plan
 
-- **Status:** Proposed — zero hard dependencies on **M26–M39**; cleanly file-disjoint from rendering/world-system tracks (`Engine/UI/*` -> `Editor/UI/*`, `Editor/*`, `Editor/Resources/*`, `Engine/Platform/src/Window.cpp`, `ThirdParty/nanosvg/*`, and governance scripts). Execution starts only when explicitly released.
+- **Status:** Completed on branch `refactor/editor-ui` (`06a48fd5..HEAD`, see [`M40_CLOSURE_REPORT.md`](../../reviews/M40_CLOSURE_REPORT.md)) — zero hard dependencies on **M26–M39**; cleanly file-disjoint from rendering/world-system tracks (`Engine/UI/*` -> `Editor/UI/*`, `Editor/*`, `Editor/Resources/*`, `Engine/Platform/src/Window.cpp`, `Engine/Platform/src/Application.cpp`, `ThirdParty/nanosvg/*`, and governance scripts). Note: `verify_runtime_export.py` passed `empty-export` (ninja/linkmap/`KiteEditorUI`/resource isolation), `empty-packaged-preflight`, and `empty-imports`, while `empty-dx12` hit a pre-existing base-branch `PSDepthOnlyMain` prewarm omission in `Engine/Cooker/src/ShaderPrewarmer.cpp`.
 - **Execution Structure:** **4 Release Waves / 8 Batches (`M40-A0`..`M40-D2`) / 16 Atomic Checkpoints (`M40-A0.1` → `M40-D2.2`)** across Phases `69.0`–`69.3`, covering all **12 canonical requirements (`C40-01`..`C40-12`)**.
 - **Baseline:** Post-[M24](../MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/PLAN.md) (`Engine/UI2D` separation, `Kite::Engine` boundary) and Post-[M25](../MILESTONE_25_REFLECTION_EDITOR_PLUGIN_REFACTOR/PLAN.md) (`ReflectedPropertyDrawer`, `ComponentInspectorRegistry`, Editor/Studio file splits).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -81,8 +81,8 @@
 | `C40-08` | Option-B Top Chrome & Viewport Header Bar segmented `EditorIconAtlas` pills | `M40-C1.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Completed (Wave 2) |
 | `C40-09` | 3-column Hierarchy (`Label \| Components [14px SVG] \| Visibility`) & minimal Inspector | `M40-C1.2`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + Undo/Visibility check | Completed (Wave 2) |
 | `C40-10` | Matte Content Browser cards/folders & calm Console filter/severity hierarchy | `M40-C2.1`, `M40-C2.2` | §1.4, §4.5 | Visual inspection + `KiteEditor` runtime | Completed (Wave 2) |
-| `C40-11` | Purge prominent purple/neon hardcodes in secondary panels/studios & retire old `UIVectorIcons` | `M40-D1.1`, `M40-D1.2` | §1.5, §4.2 | Code audit + `KiteEditor` visual inspection | Proposed |
-| `C40-12` | D3D12/Vulkan visual verification, `check_architecture.py`, `verify_runtime_export.py` & closure | `M40-D2.1`, `M40-D2.2` | §2, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Proposed |
+| `C40-11` | Purge prominent purple/neon hardcodes in secondary panels/studios & retire old `UIVectorIcons` | `M40-D1.1`, `M40-D1.2` | §1.5, §4.2 | Code audit + `KiteEditor` visual inspection | Completed (Wave 3) |
+| `C40-12` | D3D12/Vulkan visual verification, `check_architecture.py`, `verify_runtime_export.py` & closure | `M40-D2.1`, `M40-D2.2` | §2, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Completed (Wave 3 — `M40_CLOSURE_REPORT.md`) |
 
 ---
 
