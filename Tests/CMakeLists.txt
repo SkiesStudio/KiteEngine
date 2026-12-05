@@ -1654,4 +1654,32 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(KiteM40EditorIconRasterTests PROPERTIES LABELS "editor-ui;cpu;m40" TIMEOUT 60)
+
+    add_executable(KiteM41PluginPanelContractTests
+        src/Test_M41PluginPanelContract.cpp
+    )
+    target_link_libraries(KiteM41PluginPanelContractTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM41PluginPanelContractTests)
+        add_custom_command(TARGET KiteM41PluginPanelContractTests POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:KiteRuntimeHost>"
+                "$<TARGET_FILE_DIR:KiteM41PluginPanelContractTests>"
+            VERBATIM
+        )
+    endif()
+    if(MSVC)
+        target_compile_options(KiteM41PluginPanelContractTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteM41PluginPanelContractTests
+        COMMAND KiteM41PluginPanelContractTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM41PluginPanelContractTests PROPERTIES LABELS "m41;plugins;editor-ui;cpu" TIMEOUT 60)
 endif()

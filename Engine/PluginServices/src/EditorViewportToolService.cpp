@@ -664,11 +664,49 @@ bool PluginServiceSession::QueryViewportToolCapture(std::uint64_t sceneId,
         return false;
     }
     const auto toolsSnapshot = m_State->ViewportTools;
+    std::uint64_t effectiveUUID = selectedEntityUUID;
+    if (!m_State->ActiveViewportModePanelId.empty()) {
+        if (m_State->ViewportModeSuspendedForPlay) {
+            return false;
+        }
+        const auto pIt = m_State->EditorPanels.find(m_State->ActiveViewportModePanelId);
+        if (pIt != m_State->EditorPanels.end() && pIt->second && pIt->second->Active) {
+            const std::uint64_t resolved = ResolveEditorPanelTargetEntity(
+                *m_State, *pIt->second, sceneId, selectedEntityUUID);
+            if (resolved != 0ull) {
+                effectiveUUID = resolved;
+            }
+            if (!pIt->second->LinkedViewportToolId.empty()) {
+                const auto tIt = toolsSnapshot.find(pIt->second->LinkedViewportToolId);
+                if (tIt == toolsSnapshot.end() || !tIt->second || !tIt->second->Active ||
+                    !m_State->Access(tIt->second->Owner)) {
+                    return false;
+                }
+                if (tIt->second->Callbacks.IsActive) {
+                    const bool active = Checked([&] {
+                        return tIt->second->Callbacks.IsActive(
+                            tIt->second->Callbacks.User, sceneId, effectiveUUID);
+                    });
+                    if (!active) return false;
+                }
+                if (tIt->second->Callbacks.WantsCapture) {
+                    return Checked([&] {
+                        return tIt->second->Callbacks.WantsCapture(
+                            tIt->second->Callbacks.User, sceneId, &mouse);
+                    });
+                }
+                return false;
+            }
+            // Active ViewportMode with no LinkedViewportToolId still owns viewport mode exclusively
+            return false;
+        }
+    }
+
     auto checkTool = [&](const std::shared_ptr<RegisteredViewportTool>& tool) -> bool {
         if (!tool || !tool->Active || !m_State->Access(tool->Owner)) return false;
         if (tool->Callbacks.IsActive) {
             const bool active = Checked([&] {
-                return tool->Callbacks.IsActive(tool->Callbacks.User, sceneId, selectedEntityUUID);
+                return tool->Callbacks.IsActive(tool->Callbacks.User, sceneId, effectiveUUID);
             });
             if (!active) return false;
         }
@@ -708,28 +746,51 @@ bool PluginServiceSession::DispatchViewportToolFrame(std::uint64_t sceneId,
     const auto toolsSnapshot = m_State->ViewportTools;
     bool dispatchedAny = false;
     bool consumed = false;
+    std::uint64_t effectiveUUID = selectedEntityUUID;
 
     auto dispatchTool = [&](const std::shared_ptr<RegisteredViewportTool>& tool) {
         if (!tool || !tool->Active || !m_State->Access(tool->Owner)) return;
         if (tool->Callbacks.IsActive) {
             const bool active = Checked([&] {
-                return tool->Callbacks.IsActive(tool->Callbacks.User, sceneId, selectedEntityUUID);
+                return tool->Callbacks.IsActive(tool->Callbacks.User, sceneId, effectiveUUID);
             });
             if (!active) return;
         }
         dispatchedAny = true;
         if (allowInput && !consumed && tool->Callbacks.OnViewportEvent) {
             consumed = Checked([&] {
-                return tool->Callbacks.OnViewportEvent(tool->Callbacks.User, sceneId, selectedEntityUUID, &mouse);
+                return tool->Callbacks.OnViewportEvent(tool->Callbacks.User, sceneId, effectiveUUID, &mouse);
             });
         }
         if (tool->Active && m_State->Access(tool->Owner) && tool->Callbacks.OnDrawOverlay) {
             Checked([&] {
-                tool->Callbacks.OnDrawOverlay(tool->Callbacks.User, sceneId, selectedEntityUUID, &mouse);
+                tool->Callbacks.OnDrawOverlay(tool->Callbacks.User, sceneId, effectiveUUID, &mouse);
                 return true;
             });
         }
     };
+
+    if (!m_State->ActiveViewportModePanelId.empty()) {
+        if (m_State->ViewportModeSuspendedForPlay) {
+            return false;
+        }
+        const auto pIt = m_State->EditorPanels.find(m_State->ActiveViewportModePanelId);
+        if (pIt != m_State->EditorPanels.end() && pIt->second && pIt->second->Active) {
+            const std::uint64_t resolved = ResolveEditorPanelTargetEntity(
+                *m_State, *pIt->second, sceneId, selectedEntityUUID);
+            if (resolved != 0ull) {
+                effectiveUUID = resolved;
+            }
+            if (!pIt->second->LinkedViewportToolId.empty()) {
+                if (const auto tIt = toolsSnapshot.find(pIt->second->LinkedViewportToolId);
+                    tIt != toolsSnapshot.end()) {
+                    dispatchTool(tIt->second);
+                }
+            }
+            if (outConsumedInput) *outConsumedInput = consumed;
+            return dispatchedAny;
+        }
+    }
 
     if (!m_State->ExplicitActiveViewportToolId.empty()) {
         if (const auto it = toolsSnapshot.find(m_State->ExplicitActiveViewportToolId); it != toolsSnapshot.end()) {

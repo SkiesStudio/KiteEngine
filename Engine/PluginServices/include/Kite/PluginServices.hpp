@@ -29,6 +29,58 @@ struct EditorViewportToolHostCallbacks {
     bool (*AssetPicker)(void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
 };
 
+struct EditorPanelHostCallbacks {
+    void* User = nullptr;
+    bool (*CanDraw)(void* user) = nullptr;
+    void (*BeginPanelDrawScope)(void* user, std::uint64_t owner) = nullptr;
+    void (*EndPanelDrawScope)(void* user) = nullptr;
+    bool (*SelectEntity)(void* user, std::uint64_t sceneId, std::uint64_t entityUUID) = nullptr;
+    bool (*CreateEntityWithComponent)(void* user, std::uint64_t sceneId, const char* displayName,
+                                      const char* typeId, std::uint64_t* outEntityUUID) = nullptr;
+    bool (*SectionHeader)(void* user, const char* label, bool defaultOpen) = nullptr;
+    void (*Separator)(void* user) = nullptr;
+    void (*SameLine)(void* user, float spacing) = nullptr;
+    void (*Spacing)(void* user) = nullptr;
+    void (*BeginDisabled)(void* user, bool disabled) = nullptr;
+    void (*EndDisabled)(void* user) = nullptr;
+    bool (*BeginTabBar)(void* user, const char* id) = nullptr;
+    bool (*BeginTabItem)(void* user, const char* label) = nullptr;
+    void (*EndTabItem)(void* user) = nullptr;
+    void (*EndTabBar)(void* user) = nullptr;
+    void (*Text)(void* user, const char* text) = nullptr;
+    void (*TextColored)(void* user, SDK::EditorPanelTone tone, const char* text) = nullptr;
+    void (*Tooltip)(void* user, const char* text) = nullptr;
+    bool (*Button)(void* user, const char* label) = nullptr;
+    bool (*ToggleButton)(void* user, const char* label, std::uint8_t* inOutActive) = nullptr;
+    bool (*Checkbox)(void* user, const char* label, std::uint8_t* inOutValue) = nullptr;
+    bool (*DragFloat)(void* user, const char* label, float* value, float speed) = nullptr;
+    bool (*DragInt)(void* user, const char* label, std::int32_t* value, float speed, std::int32_t minVal, std::int32_t maxVal) = nullptr;
+    bool (*SliderFloat)(void* user, const char* label, float* value, float minVal, float maxVal) = nullptr;
+    bool (*SliderInt)(void* user, const char* label, std::int32_t* value, std::int32_t minVal, std::int32_t maxVal) = nullptr;
+    bool (*Combo)(void* user, const char* label, std::int32_t* currentItem, const char* const* items, std::uint32_t itemCount) = nullptr;
+    bool (*SegmentedButtons)(void* user, const char* id, std::int32_t* inOutCurrentIndex,
+                             const char* const* labels, std::uint32_t count, std::uint32_t columns) = nullptr;
+    bool (*ColorEdit4)(void* user, const char* label, float* rgba4) = nullptr;
+    bool (*InputText)(void* user, const char* label, char* buffer, std::uint32_t bufferBytes) = nullptr;
+    bool (*AssetDropPicker)(void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
+};
+
+struct RegisteredEditorPanelInfo {
+    std::string PanelId;
+    std::string Title;
+    std::string ShortLabel;
+    std::string IconName;
+    std::string Tooltip;
+    std::string LinkedViewportToolId;
+    std::string TargetComponentTypeId;
+    SDK::EditorPanelKind Kind = SDK::EditorPanelKind::UtilityPanel;
+    SDK::EditorPanelSlot DefaultSlot = SDK::EditorPanelSlot::LeftToolDrawer;
+    std::int32_t SortOrder = 0;
+    std::uint64_t Owner = 0;
+    bool Open = false;
+    bool ActiveMode = false;
+};
+
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error);
 class PluginServiceSession final {
 public:
@@ -47,10 +99,21 @@ public:
     const SDK::RuntimeServices& Services() const;
     void SetEditorServices(const SDK::EditorServices* services, std::shared_ptr<void> lifetime);
     void SetEditorViewportToolHost(const EditorViewportToolHostCallbacks* host, std::shared_ptr<void> lifetime);
+    void SetEditorPanelHost(const EditorPanelHostCallbacks* host, std::shared_ptr<void> lifetime);
     void SetSceneTransactionHistory(std::uint64_t sceneId, SceneTransactionHistory* history);
     bool QueryViewportToolCapture(std::uint64_t sceneId, std::uint64_t selectedEntityUUID, const SDK::ViewportMouseStatePOD& mouse) const;
     bool DispatchViewportToolFrame(std::uint64_t sceneId, std::uint64_t selectedEntityUUID, const SDK::ViewportMouseStatePOD& mouse, bool allowInput, bool* outConsumedInput = nullptr);
     void ExtractViewportToolOverlayLines(std::uint64_t sceneId, std::vector<PluginViewportOverlayLine>& outLines) const;
+    void GetRegisteredEditorPanels(std::vector<RegisteredEditorPanelInfo>& outPanels) const;
+    std::string GetActiveViewportModePanelId() const;
+    std::string GetActiveViewportModeTitle() const;
+    bool SetActiveViewportModePanel(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
+    bool SetEditorPanelOpen(const char* panelId, bool open);
+    bool IsEditorPanelOpen(const char* panelId) const;
+    void SetViewportModeSuspendedForPlay(bool suspended, std::uint64_t sceneId, std::uint64_t selectedEntityUUID);
+    bool IsViewportModeSuspendedForPlay() const;
+    std::uint64_t ResolveActiveModeTargetEntity(std::uint64_t sceneId, std::uint64_t selectedEntityUUID) const;
+    bool DrawRegisteredEditorPanel(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
 private:
     std::shared_ptr<State> m_State;
 };

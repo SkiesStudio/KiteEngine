@@ -1,8 +1,18 @@
 #pragma once
 #include <Kite/PluginServices.hpp>
 #include <Kite/Entity.hpp>
+#include <functional>
 #include <memory>
+#include <string>
+
 namespace Kite {
+
+struct PluginSceneHostCallbacks {
+    std::function<bool(std::uint64_t sceneId, std::uint64_t entityUUID)> SelectEntity;
+    std::function<bool(std::uint64_t sceneId, const char* displayName, const char* typeId, std::uint64_t* outEntityUUID)>
+        CreateEntityWithComponent;
+};
+
 class PluginEditorServices final {
 public:
     struct State;
@@ -10,10 +20,12 @@ public:
     ~PluginEditorServices();
     bool Bind(std::string& error);
     void Stop();
+    void SetSceneHostCallbacks(PluginSceneHostCallbacks callbacks);
     bool DrawComponents(Entity entity);
     bool DrawAddComponents(Entity entity);
 private:
     PluginServiceSession& m_Runtime;
     std::shared_ptr<State> m_State;
 };
-}
+
+} // namespace Kite

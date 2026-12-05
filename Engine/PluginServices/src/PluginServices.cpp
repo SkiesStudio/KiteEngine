@@ -41,6 +41,7 @@ void PluginServiceSession::State::StopOwner(std::uint64_t owner) {
     DestroyOwnerPluginPhysicsBodies(*this, owner);
     ClearOwnerPluginBus(*this, owner);
     ClearOwnerEditorViewportTools(*this, owner);
+    ClearOwnerEditorPanels(*this, owner);
     if (const auto mgIt = OwnerMemoryGauges.find(owner); mgIt != OwnerMemoryGauges.end()) {
         auto& telemetry = MemoryTelemetryRegistry::Get();
         for (const auto& [name, domainId] : mgIt->second) {
@@ -1442,6 +1443,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     InitPluginBusService(*m_State);
     InitWorldQueryService(*m_State);
     InitEditorViewportToolService(*m_State);
+    InitEditorPanelService(*m_State);
     if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKeyString(), [state = m_State](SceneData& scene) {
@@ -1471,6 +1473,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         if (service == SDK::PluginBusServiceId && size <= sizeof(SDK::PluginBusService)) return &state->PluginBusApi;
         if (service == SDK::WorldQueryServiceId && size <= sizeof(SDK::WorldQueryService)) return &state->WorldQueryApi;
         if (service == SDK::EditorViewportToolServiceId && size <= sizeof(SDK::EditorViewportToolService)) return &state->ViewportToolApi;
+        if (service == SDK::EditorPanelServiceId && size <= sizeof(SDK::EditorPanelService)) return &state->EditorPanelApi;
         return nullptr;
     };
 }
@@ -1523,6 +1526,13 @@ void PluginServiceSession::Stop() {
     m_State->ViewportToolApi = {};
     m_State->ViewportToolHost = {};
     m_State->ViewportToolHostLifetime.reset();
+    m_State->EditorPanelApi = {};
+    m_State->EditorPanelHost = {};
+    m_State->EditorPanelHostLifetime.reset();
+    m_State->EditorPanels.clear();
+    m_State->ActiveViewportModePanelId.clear();
+    m_State->ViewportModeSuspendedForPlay = false;
+    m_State->ActivePanelDrawingOwner = 0;
     m_State->SceneTransactionHistories.clear();
     m_State->SceneViewportOverlayLines.clear();
     SceneExtensionRegistry::Unregister(ExtensionKeyString());

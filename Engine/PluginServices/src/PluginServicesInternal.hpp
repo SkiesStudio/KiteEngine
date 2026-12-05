@@ -248,6 +248,31 @@ struct RegisteredViewportTool {
     }
 };
 
+struct RegisteredEditorPanel {
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    std::string PanelId;
+    std::string Title;
+    std::string ShortLabel;
+    std::string IconName;
+    std::string Tooltip;
+    std::string LinkedViewportToolId;
+    std::string TargetComponentTypeId;
+    SDK::EditorPanelDescPOD Desc{};
+    bool Open = false;
+    mutable std::uint64_t LastTargetEntityUUID = 0;
+    bool Active = true;
+    ~RegisteredEditorPanel() {
+        Active = false;
+        if (Desc.User && Desc.DestroyUser) {
+            Checked([&] { Desc.DestroyUser(Desc.User); return true; });
+        }
+        Desc.User = nullptr;
+        Desc.DestroyUser = nullptr;
+        CodeLease.reset();
+    }
+};
+
 struct PluginUndoEntry {
     std::weak_ptr<PluginServiceSession::State> State;
     std::uint64_t Owner = 0;
@@ -303,6 +328,9 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     SDK::EditorViewportToolService ViewportToolApi{};
     EditorViewportToolHostCallbacks ViewportToolHost{};
     std::shared_ptr<void> ViewportToolHostLifetime;
+    SDK::EditorPanelService EditorPanelApi{};
+    EditorPanelHostCallbacks EditorPanelHost{};
+    std::shared_ptr<void> EditorPanelHostLifetime;
     std::map<std::uint64_t, std::vector<std::uint64_t>> WeatherWindOverrideScenes;
     std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, PluginServicesDetail::PluginOwnedPhysicsBody>> PluginPhysicsBodies;
     std::uint64_t NextPluginPhysicsBodyId = 1;
@@ -312,6 +340,10 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::unordered_map<std::uint64_t, SceneTransactionHistory*> SceneTransactionHistories;
     std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredViewportTool>> ViewportTools;
     std::string ExplicitActiveViewportToolId;
+    std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredEditorPanel>> EditorPanels;
+    std::string ActiveViewportModePanelId;
+    bool ViewportModeSuspendedForPlay = false;
+    std::uint64_t ActivePanelDrawingOwner = 0;
     std::unordered_map<std::uint64_t, std::vector<std::pair<std::uint64_t, PluginViewportOverlayLine>>> SceneViewportOverlayLines;
     std::unordered_map<std::uint64_t, std::vector<std::weak_ptr<PluginServicesDetail::PluginUndoEntry>>> OwnerUndoEntries;
     std::unordered_map<std::uint64_t, std::unordered_map<std::string, std::uint32_t>> OwnerMemoryGauges;
@@ -999,5 +1031,11 @@ void ClearOwnerPluginBus(PluginServiceSession::State& state, std::uint64_t owner
 void InitWorldQueryService(PluginServiceSession::State& state);
 void InitEditorViewportToolService(PluginServiceSession::State& state);
 void ClearOwnerEditorViewportTools(PluginServiceSession::State& state, std::uint64_t owner);
+void InitEditorPanelService(PluginServiceSession::State& state);
+void ClearOwnerEditorPanels(PluginServiceSession::State& state, std::uint64_t owner);
+std::uint64_t ResolveEditorPanelTargetEntity(const PluginServiceSession::State& state,
+                                             const PluginServicesDetail::RegisteredEditorPanel& panel,
+                                             std::uint64_t sceneId,
+                                             std::uint64_t selectedEntityUUID);
 
 } // namespace Kite::PluginServicesDetail

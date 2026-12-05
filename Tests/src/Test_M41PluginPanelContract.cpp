@@ -1,0 +1,370 @@
+#include <Kite/Components.hpp>
+#include <Kite/EngineSubsystem.hpp>
+#include <Kite/EngineSubsystems.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/PluginRuntime.hpp>
+#include <Kite/PluginSDK.hpp>
+#include <Kite/PluginServices.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+bool Check(bool condition, const char* message) {
+    if (!condition) {
+        std::cerr << "[FAIL] " << message << "\n";
+        return false;
+    }
+    return true;
+}
+
+const char* CurrentBuildConfig() noexcept {
+#ifdef NDEBUG
+    return "Release";
+#else
+    return "Debug";
+#endif
+}
+
+template <class ModuleTraits>
+bool LoadMockStaticPlugin(Kite::PluginServiceSession& session,
+                          Kite::PluginRuntime::RegistrationRegistry& registry,
+                          Kite::PluginRuntime::NativePlugin& outPlugin) {
+    Kite::PluginRuntime::StaticModule mod{};
+    mod.Descriptor = []() noexcept -> const Kite::PluginRuntime::PluginDescriptor* {
+        static const Kite::PluginRuntime::PluginDescriptor desc{
+            sizeof(Kite::PluginRuntime::PluginDescriptor),
+            Kite::PluginRuntime::kPluginAbiVersion,
+            ModuleTraits::kPluginId,
+            ModuleTraits::kModuleId,
+            CurrentBuildConfig(),
+            KiteRuntimeHost_SdkFingerprint(),
+            KiteRuntimeHost_ToolchainFingerprint()
+        };
+        return &desc;
+    };
+    mod.Start = &ModuleTraits::StartPlugin;
+    mod.Stop = &ModuleTraits::StopPlugin;
+
+    Kite::PluginRuntime::LoadRequest req{};
+    req.Expected.PluginId = ModuleTraits::kPluginId;
+    req.Expected.ModuleName = ModuleTraits::kModuleId;
+    req.Expected.Kind = Kite::Plugin::ModuleKind::Runtime;
+    req.Expected.Product = Kite::Plugin::ProductKind::Runtime;
+    req.Expected.Configuration = CurrentBuildConfig();
+    req.Expected.SdkFingerprint = KiteRuntimeHost_SdkFingerprint();
+    req.Expected.ToolchainFingerprint = KiteRuntimeHost_ToolchainFingerprint();
+    session.Attach(req);
+
+    std::string diagnostic;
+    if (!outPlugin.LoadStatic(req, mod, registry, diagnostic)) {
+        std::cerr << "[FAIL] LoadStatic(" << ModuleTraits::kPluginId << "): " << diagnostic << "\n";
+        return false;
+    }
+    return true;
+}
+
+struct MockPanelPlugin {
+    static constexpr const char* kPluginId = "kite.test.panel";
+    static constexpr const char* kModuleId = "TestPanelEditor";
+    static constexpr const char* kCompType = "kite.test.panel/MockVolume";
+    inline static std::uint64_t s_Owner = 0ull;
+    inline static const Kite::SDK::RuntimeServices* s_Runtime = nullptr;
+    inline static const Kite::SDK::EditorPanelService* s_Panel = nullptr;
+
+    static bool StartPlugin(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
+        s_Owner = host->owner_id;
+        s_Runtime = static_cast<const Kite::SDK::RuntimeServices*>(
+            host->get_service(host->user_data, Kite::SDK::RuntimeService, Kite::SDK::kRuntimeServicesV1Size));
+        s_Panel = static_cast<const Kite::SDK::EditorPanelService*>(
+            host->get_service(host->user_data, Kite::SDK::EditorPanelServiceId, sizeof(Kite::SDK::EditorPanelService)));
+        if (!s_Runtime || !s_Panel) return false;
+
+        Kite::SDK::ComponentType ct{};
+        ct.StructSize = sizeof(ct);
+        ct.TypeId = kCompType;
+        ct.Schema = 1u;
+        ct.Create = [](void*, Kite::SDK::EntityRef, const char*, std::uint32_t) -> void* { return new int(42); };
+        ct.Destroy = [](void*, void* p) { delete static_cast<int*>(p); };
+        ct.Serialize = [](void*, const void*, Kite::SDK::TextSink sink, void* sinkUser) -> bool {
+            return sink ? sink(sinkUser, "42", 2u) : true;
+        };
+        ct.Clone = [](void*, const void* src, Kite::SDK::EntityRef, const Kite::SDK::EntityRemap*, std::uint32_t) -> void* {
+            return new int(src ? *static_cast<const int*>(src) : 42);
+        };
+        return s_Runtime->RegisterComponent(s_Runtime->User, s_Owner, &ct);
+    }
+
+    static void StopPlugin() noexcept {
+        s_Owner = 0ull;
+        s_Runtime = nullptr;
+        s_Panel = nullptr;
+    }
+};
+
+struct MockHostState {
+    Kite::Scene* Scene = nullptr;
+    Kite::SceneTransactionHistory* History = nullptr;
+    std::uint64_t LastSelectedUUID = 0ull;
+    bool CanDraw = false;
+    int SectionHeaderCalls = 0;
+    int SegmentedCalls = 0;
+    int AssetDropCalls = 0;
+    int TabCalls = 0;
+    int TextColoredCalls = 0;
+};
+
+} // namespace
+
+int main() {
+    Kite::RegisterCoreEngineSubsystems();
+    auto& subsystems = Kite::EngineSubsystemRegistry::Get();
+    std::string dagErr;
+    if (!subsystems.InitAll(&dagErr)) {
+        std::cerr << "[FAIL] EngineSubsystemRegistry::InitAll: " << dagErr << "\n";
+        return 1;
+    }
+
+    bool ok = true;
+    {
+        Kite::PluginRuntime::RegistrationRegistry registry;
+        Kite::PluginServiceSession session(registry);
+        std::string err;
+        ok &= Check(session.Bind(err), "PluginServiceSession::Bind must succeed");
+
+        Kite::Scene scene;
+        Kite::SceneTransactionHistory history;
+        const std::uint64_t sceneId = scene.GetInstanceId();
+
+        MockHostState hostState{};
+        hostState.Scene = &scene;
+        hostState.History = &history;
+
+        Kite::EditorPanelHostCallbacks host{};
+        host.User = &hostState;
+        host.CanDraw = [](void* u) -> bool { return static_cast<MockHostState*>(u)->CanDraw; };
+        host.BeginPanelDrawScope = [](void* u, std::uint64_t) { static_cast<MockHostState*>(u)->CanDraw = true; };
+        host.EndPanelDrawScope = [](void* u) { static_cast<MockHostState*>(u)->CanDraw = false; };
+        host.SelectEntity = [](void* u, std::uint64_t sId, std::uint64_t uuid) -> bool {
+            auto* h = static_cast<MockHostState*>(u);
+            if (!h->Scene || h->Scene->GetInstanceId() != sId) return false;
+            h->LastSelectedUUID = uuid;
+            return true;
+        };
+        host.CreateEntityWithComponent = [](void* u,
+                                            std::uint64_t sId,
+                                            const char* name,
+                                            const char* typeId,
+                                            std::uint64_t* outEntityUUID) -> bool {
+            auto* h = static_cast<MockHostState*>(u);
+            if (!h->Scene || h->Scene->GetInstanceId() != sId || !typeId) return false;
+            if (h->History) h->History->BeginTransaction(*h->Scene, "Create Plugin Entity", {});
+            Kite::Entity ent = h->Scene->CreateEntity(name ? name : "PluginEntity");
+            const std::uint64_t uuid = static_cast<std::uint64_t>(ent.GetUUID());
+            const bool added = MockPanelPlugin::s_Runtime->SetComponent(
+                MockPanelPlugin::s_Runtime->User, MockPanelPlugin::s_Owner, {sId, uuid}, typeId, nullptr, 0u);
+            if (!added) {
+                h->Scene->DestroyEntity(ent);
+                if (h->History) h->History->CancelTransaction();
+                return false;
+            }
+            if (h->History) h->History->CommitTransaction(*h->Scene);
+            h->LastSelectedUUID = uuid;
+            if (outEntityUUID) *outEntityUUID = uuid;
+            return true;
+        };
+        host.SectionHeader = [](void* u, const char*, bool) -> bool {
+            ++static_cast<MockHostState*>(u)->SectionHeaderCalls;
+            return true;
+        };
+        host.BeginTabBar = [](void* u, const char*) -> bool {
+            ++static_cast<MockHostState*>(u)->TabCalls;
+            return true;
+        };
+        host.BeginTabItem = [](void* u, const char*) -> bool {
+            ++static_cast<MockHostState*>(u)->TabCalls;
+            return true;
+        };
+        host.EndTabItem = [](void*) {};
+        host.EndTabBar = [](void*) {};
+        host.TextColored = [](void* u, Kite::SDK::EditorPanelTone, const char*) {
+            ++static_cast<MockHostState*>(u)->TextColoredCalls;
+        };
+        host.SegmentedButtons = [](void* u, const char*, std::int32_t* idx, const char* const*, std::uint32_t, std::uint32_t) -> bool {
+            ++static_cast<MockHostState*>(u)->SegmentedCalls;
+            if (idx) *idx = 2;
+            return true;
+        };
+        host.AssetDropPicker = [](void* u, const char*, char* buf, std::uint32_t cap, const char*) -> bool {
+            ++static_cast<MockHostState*>(u)->AssetDropCalls;
+            if (buf && cap > 16u) std::strcpy(buf, "assets/stamp.png");
+            return true;
+        };
+        session.SetEditorPanelHost(&host, {});
+
+        {
+            Kite::PluginRuntime::NativePlugin plugin;
+            ok &= Check(LoadMockStaticPlugin<MockPanelPlugin>(session, registry, plugin),
+                        "LoadMockStaticPlugin must succeed");
+            if (!ok) return 1;
+
+            const auto* svc = MockPanelPlugin::s_Panel;
+            const std::uint64_t owner = MockPanelPlugin::s_Owner;
+            ok &= Check(svc && svc->StructSize == sizeof(Kite::SDK::EditorPanelService) && svc->Version == Kite::SDK::Version,
+                        "EditorPanelService metadata must match SDK v1");
+
+            // 1. StructSize/version & <plugin-id>/ prefix enforcement
+            Kite::SDK::EditorPanelDescPOD badDesc{};
+            badDesc.StructSize = 8u;
+            badDesc.Version = Kite::SDK::Version;
+            badDesc.PanelId = "kite.test.panel/bad";
+            badDesc.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD*) {};
+            ok &= Check(svc->RegisterPanel(svc->User, owner, &badDesc) == Kite::SDK::EditorPanelStatus::UnsupportedVersion,
+                        "RegisterPanel must reject invalid StructSize");
+
+            Kite::SDK::EditorPanelDescPOD badPrefix{};
+            badPrefix.StructSize = sizeof(badPrefix);
+            badPrefix.Version = Kite::SDK::Version;
+            badPrefix.PanelId = "other.plugin/hijack";
+            badPrefix.Draw = [](void*, const Kite::SDK::EditorPanelContextPOD*) {};
+            ok &= Check(svc->RegisterPanel(svc->User, owner, &badPrefix) == Kite::SDK::EditorPanelStatus::InvalidArgument,
+                        "RegisterPanel must enforce <plugin-id>/ prefix");
+
+            struct PanelUserData {
+                const Kite::SDK::EditorPanelService* Svc = nullptr;
+                std::uint64_t Owner = 0ull;
+                int DrawCalls = 0;
+                int ActivatedCalls = 0;
+                int DeactivatedCalls = 0;
+                std::uint64_t LastPrimaryTarget = 0ull;
+                std::int32_t ModeIdx = 0;
+                char StampPath[64]{};
+            };
+            auto* userData = new PanelUserData{svc, owner};
+
+            Kite::SDK::EditorPanelDescPOD desc{};
+            desc.StructSize = sizeof(desc);
+            desc.Version = Kite::SDK::Version;
+            desc.PanelId = "kite.test.panel/MockMode";
+            desc.Title = "Mock Tool Mode";
+            desc.ShortLabel = "MT";
+            desc.IconName = "terrain";
+            desc.TargetComponentTypeId = MockPanelPlugin::kCompType;
+            desc.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
+            desc.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+            desc.User = userData;
+            desc.Draw = [](void* u, const Kite::SDK::EditorPanelContextPOD* ctx) {
+                auto* d = static_cast<PanelUserData*>(u);
+                ++d->DrawCalls;
+                d->LastPrimaryTarget = ctx ? ctx->PrimaryTargetEntityUUID : 0ull;
+                d->Svc->SectionHeader(d->Svc->User, d->Owner, "Brush", true);
+                if (d->Svc->BeginTabBar(d->Svc->User, d->Owner, "Tabs")) {
+                    if (d->Svc->BeginTabItem(d->Svc->User, d->Owner, "Sculpt")) {
+                        static const char* const kLabels[] = {"Raise", "Smooth", "Flatten"};
+                        d->Svc->SegmentedButtons(d->Svc->User, d->Owner, "Mode", &d->ModeIdx, kLabels, 3u, 3u);
+                        d->Svc->AssetDropPicker(d->Svc->User, d->Owner, "Stamp", d->StampPath, sizeof(d->StampPath), ".png");
+                        d->Svc->EndTabItem(d->Svc->User, d->Owner);
+                    }
+                    d->Svc->EndTabBar(d->Svc->User, d->Owner);
+                }
+                d->Svc->TextColored(d->Svc->User, d->Owner, Kite::SDK::EditorPanelTone::Accent, "Ready");
+            };
+            desc.OnActivated = [](void* u, const Kite::SDK::EditorPanelContextPOD*) {
+                ++static_cast<PanelUserData*>(u)->ActivatedCalls;
+            };
+            desc.OnDeactivated = [](void* u, const Kite::SDK::EditorPanelContextPOD*) {
+                ++static_cast<PanelUserData*>(u)->DeactivatedCalls;
+            };
+            desc.DestroyUser = [](void* u) {
+                delete static_cast<PanelUserData*>(u);
+            };
+
+            ok &= Check(svc->RegisterPanel(svc->User, owner, &desc) == Kite::SDK::EditorPanelStatus::Ok,
+                        "RegisterPanel valid ViewportMode must succeed");
+            ok &= Check(svc->RegisterPanel(svc->User, owner, &desc) == Kite::SDK::EditorPanelStatus::AlreadyRegistered,
+                        "Duplicate RegisterPanel must return AlreadyRegistered");
+
+            // 2. Auto-discovery across 0 -> 1 -> 2 entities + Undo/Redo CreateEntityWithComponent
+            std::array<std::uint64_t, 4> foundUUIDs{};
+            std::uint32_t totalFound = 99u;
+            ok &= Check(svc->FindEntitiesWithComponent(svc->User, owner, sceneId, MockPanelPlugin::kCompType,
+                                                       foundUUIDs.data(), 4u, &totalFound) == Kite::SDK::EditorPanelStatus::Ok &&
+                            totalFound == 0u,
+                        "FindEntitiesWithComponent must return 0 on empty scene");
+
+            std::uint64_t ent1 = 0ull, ent2 = 0ull;
+            ok &= Check(svc->CreateEntityWithComponent(svc->User, owner, sceneId, "TerrainA",
+                                                       MockPanelPlugin::kCompType, &ent1) == Kite::SDK::EditorPanelStatus::Ok &&
+                            ent1 != 0ull && hostState.LastSelectedUUID == ent1,
+                        "CreateEntityWithComponent must create entity, attach component, and select it");
+            ok &= Check(svc->CreateEntityWithComponent(svc->User, owner, sceneId, "TerrainB",
+                                                       MockPanelPlugin::kCompType, &ent2) == Kite::SDK::EditorPanelStatus::Ok &&
+                            ent2 != 0ull && ent2 != ent1,
+                        "Second CreateEntityWithComponent must succeed");
+
+            ok &= Check(svc->FindEntitiesWithComponent(svc->User, owner, sceneId, MockPanelPlugin::kCompType,
+                                                       foundUUIDs.data(), 4u, &totalFound) == Kite::SDK::EditorPanelStatus::Ok &&
+                            totalFound == 2u && foundUUIDs[0] == ent1 && foundUUIDs[1] == ent2,
+                        "FindEntitiesWithComponent must list both entities in TypeBucket");
+
+            // Undo second creation and verify bucket drops back to 1 entity
+            ok &= Check(history.Undo(scene), "SceneTransactionHistory Undo must remove second created entity");
+            ok &= Check(svc->FindEntitiesWithComponent(svc->User, owner, sceneId, MockPanelPlugin::kCompType,
+                                                       foundUUIDs.data(), 4u, &totalFound) == Kite::SDK::EditorPanelStatus::Ok &&
+                            totalFound == 1u && foundUUIDs[0] == ent1,
+                        "FindEntitiesWithComponent must reflect Undo cleanly");
+            ok &= Check(history.Redo(scene), "SceneTransactionHistory Redo must restore second entity");
+
+            // 3. Activate mode + DrawRegisteredEditorPanel widget forwarding + PrimaryTargetEntity resolution
+            ok &= Check(svc->SetActiveMode(svc->User, owner, "kite.test.panel/MockMode") == Kite::SDK::EditorPanelStatus::Ok &&
+                            userData->ActivatedCalls == 1,
+                        "SetActiveMode must activate panel and invoke OnActivated");
+
+            char activeBuf[64]{};
+            const std::uint32_t activeLen = svc->GetActiveMode(svc->User, owner, activeBuf, sizeof(activeBuf));
+            ok &= Check(activeLen > 0u && std::string(activeBuf) == "kite.test.panel/MockMode",
+                        "GetActiveMode must return active panel ID");
+
+            ok &= Check(session.DrawRegisteredEditorPanel("kite.test.panel/MockMode", sceneId, 0ull, false) &&
+                            userData->DrawCalls == 1 &&
+                            userData->LastPrimaryTarget == ent1 &&
+                            userData->ModeIdx == 2 &&
+                            std::string(userData->StampPath) == "assets/stamp.png" &&
+                            hostState.SectionHeaderCalls == 1 &&
+                            hostState.SegmentedCalls == 1 &&
+                            hostState.AssetDropCalls == 1 &&
+                            hostState.TabCalls == 2 &&
+                            hostState.TextColoredCalls == 1 &&
+                            !hostState.CanDraw,
+                        "DrawRegisteredEditorPanel must resolve PrimaryTargetEntity and forward all host widgets safely");
+
+            ok &= Check(svc->SelectEntity(svc->User, owner, sceneId, ent2) == Kite::SDK::EditorPanelStatus::Ok &&
+                            hostState.LastSelectedUUID == ent2,
+                        "SelectEntity must forward to Editor host");
+
+            // Unload/stop plugin and verify automatic cleanup
+            plugin.Stop();
+            session.Drain();
+
+            std::vector<Kite::RegisteredEditorPanelInfo> remaining;
+            session.GetRegisteredEditorPanels(remaining);
+            ok &= Check(remaining.empty() && session.GetActiveViewportModePanelId().empty(),
+                        "Plugin stop must cleanly unregister all EditorPanels and clear active mode");
+        }
+
+        session.Stop();
+    }
+
+    subsystems.ShutdownAll();
+    if (!ok) return 1;
+    std::cout << "KiteM41PluginPanelContractTests: PASS\n";
+    return 0;
+}
