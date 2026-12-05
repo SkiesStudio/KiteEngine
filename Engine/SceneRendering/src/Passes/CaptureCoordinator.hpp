@@ -2,6 +2,7 @@
 
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/RenderGraph.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/ReflectionService.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -294,6 +295,7 @@ namespace Kite::Passes {
         bool CreateOctahedralPrefilterPipelines();
         bool RecordDownsampleCubeMips(
             RHI::RHICommandBuffer& commands,
+            RenderGraph& graph,
             RHI::RHIDescriptorPool& pool,
             const std::vector<nri::DescriptorSet*>& sets,
             std::array<RHI::RHIBuffer, 5u * 2>& slotConstants,

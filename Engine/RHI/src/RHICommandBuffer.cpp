@@ -231,12 +231,30 @@ namespace Kite::RHI {
                 if (texture.before.layout == nri::Layout::UNDEFINED &&
                     (texture.after.layout == nri::Layout::COLOR_ATTACHMENT || texture.after.layout == nri::Layout::DEPTH_STENCIL_ATTACHMENT)) {
                     const auto& info = core.GetTextureDesc(*texture.texture);
-                    D3D12_DISCARD_REGION discard{};
-                    discard.FirstSubresource = texture.mipOffset + texture.layerOffset * info.mipNum;
-                    if (texture.planes == nri::PlaneBits::STENCIL) discard.FirstSubresource += info.mipNum * info.layerNum;
-                    discard.NumSubresources = 1;
+                    const uint16_t mipCount = texture.mipNum == nri::REMAINING
+                        ? static_cast<uint16_t>(info.mipNum - texture.mipOffset)
+                        : texture.mipNum;
+                    const uint16_t layerCount = texture.layerNum == nri::REMAINING
+                        ? static_cast<uint16_t>(info.layerNum - texture.layerOffset)
+                        : texture.layerNum;
                     auto* native = static_cast<ID3D12GraphicsCommandList*>(core.GetCommandBufferNativeObject(m_CommandBuffer));
-                    native->DiscardResource(reinterpret_cast<ID3D12Resource*>(core.GetTextureNativeObject(texture.texture)), &discard);
+                    auto* d3dRes = reinterpret_cast<ID3D12Resource*>(core.GetTextureNativeObject(texture.texture));
+                    const uint8_t reqPlanes = static_cast<uint8_t>(texture.planes);
+                    const bool hasDepthPlane = info.format == nri::Format::D32_SFLOAT || info.format == nri::Format::D24_UNORM_S8_UINT;
+                    const bool doColorOrDepth = !hasDepthPlane || texture.planes == nri::PlaneBits::ALL || (reqPlanes & static_cast<uint8_t>(nri::PlaneBits::DEPTH));
+                    const bool doStencil = info.format == nri::Format::D24_UNORM_S8_UINT && (texture.planes == nri::PlaneBits::ALL || (reqPlanes & static_cast<uint8_t>(nri::PlaneBits::STENCIL)));
+                    for (uint16_t l = 0; l < layerCount; ++l) {
+                        D3D12_DISCARD_REGION discard{};
+                        discard.FirstSubresource = texture.mipOffset + static_cast<uint32_t>(texture.layerOffset + l) * info.mipNum;
+                        discard.NumSubresources = mipCount;
+                        if (doColorOrDepth) {
+                            native->DiscardResource(d3dRes, &discard);
+                        }
+                        if (doStencil) {
+                            discard.FirstSubresource += info.mipNum * info.layerNum;
+                            native->DiscardResource(d3dRes, &discard);
+                        }
+                    }
                 }
             }
             return;

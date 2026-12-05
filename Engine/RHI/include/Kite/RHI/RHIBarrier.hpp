@@ -1,10 +1,12 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/RHI/RHICommon.hpp>
 #include <NRI.h>
 
-#include <vector>
-#include <unordered_map>
+#include <algorithm>
 #include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 #ifdef _WIN32
 #undef min
@@ -123,6 +125,67 @@ namespace Kite::RHI {
     RHIPipelineStage GetDefaultStageForBufferAccess(RHIAccess access);
 
     // =========================================================================
+    // Subresource Range (Mip / Array Slice / Plane)
+    // =========================================================================
+
+    struct RHISubresourceRange {
+        uint16_t MipOffset = 0;
+        uint16_t MipNum = nri::REMAINING;
+        uint16_t LayerOffset = 0;
+        uint16_t LayerNum = nri::REMAINING;
+        nri::PlaneBits Planes = nri::PlaneBits::ALL;
+
+        bool operator==(const RHISubresourceRange&) const = default;
+
+        bool IsWholeResource() const {
+            return MipOffset == 0 && MipNum == nri::REMAINING &&
+                   LayerOffset == 0 && LayerNum == nri::REMAINING &&
+                   Planes == nri::PlaneBits::ALL;
+        }
+
+        static RHISubresourceRange Whole(nri::PlaneBits planes = nri::PlaneBits::ALL) {
+            return { 0, nri::REMAINING, 0, nri::REMAINING, planes };
+        }
+
+        static RHISubresourceRange Mip(uint16_t mip,
+                                       uint16_t layerOffset = 0,
+                                       uint16_t layerNum = nri::REMAINING,
+                                       nri::PlaneBits planes = nri::PlaneBits::ALL) {
+            return { mip, 1, layerOffset, layerNum, planes };
+        }
+
+        static RHISubresourceRange MipRange(uint16_t mipOffset,
+                                            uint16_t mipNum,
+                                            uint16_t layerOffset = 0,
+                                            uint16_t layerNum = nri::REMAINING,
+                                            nri::PlaneBits planes = nri::PlaneBits::ALL) {
+            return { mipOffset, mipNum, layerOffset, layerNum, planes };
+        }
+
+        static RHISubresourceRange Layer(uint16_t layer,
+                                         uint16_t mipOffset = 0,
+                                         uint16_t mipNum = nri::REMAINING,
+                                         nri::PlaneBits planes = nri::PlaneBits::ALL) {
+            return { mipOffset, mipNum, layer, 1, planes };
+        }
+    };
+
+    inline bool SubresourceRangesOverlap(const RHISubresourceRange& a, const RHISubresourceRange& b) {
+        const uint32_t aMipEnd = (a.MipNum == nri::REMAINING) ? UINT32_MAX : (static_cast<uint32_t>(a.MipOffset) + a.MipNum);
+        const uint32_t bMipEnd = (b.MipNum == nri::REMAINING) ? UINT32_MAX : (static_cast<uint32_t>(b.MipOffset) + b.MipNum);
+        if (static_cast<uint32_t>(a.MipOffset) >= aMipEnd || static_cast<uint32_t>(b.MipOffset) >= bMipEnd) return false;
+        if (aMipEnd <= b.MipOffset || bMipEnd <= a.MipOffset) return false;
+
+        const uint32_t aLayerEnd = (a.LayerNum == nri::REMAINING) ? UINT32_MAX : (static_cast<uint32_t>(a.LayerOffset) + a.LayerNum);
+        const uint32_t bLayerEnd = (b.LayerNum == nri::REMAINING) ? UINT32_MAX : (static_cast<uint32_t>(b.LayerOffset) + b.LayerNum);
+        if (static_cast<uint32_t>(a.LayerOffset) >= aLayerEnd || static_cast<uint32_t>(b.LayerOffset) >= bLayerEnd) return false;
+        if (aLayerEnd <= b.LayerOffset || bLayerEnd <= a.LayerOffset) return false;
+
+        if (a.Planes == nri::PlaneBits::ALL || b.Planes == nri::PlaneBits::ALL) return true;
+        return (static_cast<uint32_t>(a.Planes) & static_cast<uint32_t>(b.Planes)) != 0u;
+    }
+
+    // =========================================================================
     // Texture, Buffer, and Global Barriers
     // =========================================================================
 
@@ -151,6 +214,22 @@ namespace Kite::RHI {
             , AfterAccess(GetDefaultAccessForLayout(after))
             , BeforeStage(GetDefaultStageForLayout(before))
             , AfterStage(GetDefaultStageForLayout(after))
+        {}
+
+        RHITextureBarrier(nri::Texture* texture, RHIResourceLayout before, RHIResourceLayout after,
+                          const RHISubresourceRange& range)
+            : Texture(texture)
+            , BeforeLayout(before)
+            , AfterLayout(after)
+            , BeforeAccess(GetDefaultAccessForLayout(before))
+            , AfterAccess(GetDefaultAccessForLayout(after))
+            , BeforeStage(GetDefaultStageForLayout(before))
+            , AfterStage(GetDefaultStageForLayout(after))
+            , MipOffset(range.MipOffset)
+            , MipNum(range.MipNum)
+            , LayerOffset(range.LayerOffset)
+            , LayerNum(range.LayerNum)
+            , Planes(range.Planes)
         {}
 
         // Fully explicit constructor
@@ -237,6 +316,12 @@ namespace Kite::RHI {
             return *this;
         }
 
+        RHIBarrierGroup& AddTexture(nri::Texture* texture, RHIResourceLayout before, RHIResourceLayout after,
+                                    const RHISubresourceRange& range) {
+            m_Textures.emplace_back(texture, before, after, range);
+            return *this;
+        }
+
         RHIBarrierGroup& AddBuffer(const RHIBufferBarrier& barrier) {
             m_Buffers.push_back(barrier);
             return *this;
@@ -298,33 +383,44 @@ namespace Kite::RHI {
         RHIResourceStateTracker() = default;
 
         // Register initial known state of a texture
-        void TrackTexture(nri::Texture* texture, RHIResourceLayout initialLayout = RHIResourceLayout::Undefined);
+        KITE_API void TrackTexture(nri::Texture* texture, RHIResourceLayout initialLayout = RHIResourceLayout::Undefined);
+        KITE_API void TrackTextureSubresources(nri::Texture* texture, uint16_t mipCount, uint16_t layerCount,
+                                               RHIResourceLayout initialLayout = RHIResourceLayout::Undefined);
 
         // Query current tracked layout of a texture
-        RHIResourceLayout GetTextureState(nri::Texture* texture) const;
+        KITE_API RHIResourceLayout GetTextureState(nri::Texture* texture) const;
+        KITE_API RHIResourceLayout GetTextureSubresourceState(nri::Texture* texture, uint16_t mip, uint16_t layer = 0) const;
 
         // Transition a texture to target layout:
         // Automatically elides redundant transitions if the texture is already in targetLayout.
         // Returns true if a barrier was generated and added to outBarriers, false if elided.
-        bool TransitionTexture(nri::Texture* texture, RHIResourceLayout targetLayout, RHIBarrierGroup& outBarriers);
+        KITE_API bool TransitionTexture(nri::Texture* texture, RHIResourceLayout targetLayout, RHIBarrierGroup& outBarriers);
+        KITE_API bool TransitionTextureSubresource(nri::Texture* texture, const RHISubresourceRange& range,
+                                                   RHIResourceLayout targetLayout, RHIBarrierGroup& outBarriers);
 
         // Register initial known state of a buffer
-        void TrackBuffer(nri::Buffer* buffer, RHIAccess initialAccess = RHIAccess::None, RHIPipelineStage initialStage = RHIPipelineStage::None);
+        KITE_API void TrackBuffer(nri::Buffer* buffer, RHIAccess initialAccess = RHIAccess::None, RHIPipelineStage initialStage = RHIPipelineStage::None);
 
         // Query current tracked access and stage of a buffer
-        RHIAccess GetBufferAccess(nri::Buffer* buffer) const;
-        RHIPipelineStage GetBufferStage(nri::Buffer* buffer) const;
+        KITE_API RHIAccess GetBufferAccess(nri::Buffer* buffer) const;
+        KITE_API RHIPipelineStage GetBufferStage(nri::Buffer* buffer) const;
 
         // Transition a buffer to target access & stage:
         // Automatically elides redundant transitions if the buffer is already in targetAccess & targetStage.
         // Returns true if a barrier was generated and added to outBarriers, false if elided.
-        bool TransitionBuffer(nri::Buffer* buffer, RHIAccess targetAccess, RHIPipelineStage targetStage, RHIBarrierGroup& outBarriers);
+        KITE_API bool TransitionBuffer(nri::Buffer* buffer, RHIAccess targetAccess, RHIPipelineStage targetStage, RHIBarrierGroup& outBarriers);
 
         // Reset all tracked states
-        void Reset();
+        KITE_API void Reset();
 
     private:
+        struct TextureSubresourceState {
+            uint16_t MipCount = 1;
+            uint16_t LayerCount = 1;
+            std::vector<RHIResourceLayout> Layouts;
+        };
         std::unordered_map<nri::Texture*, RHIResourceLayout> m_TextureStates;
+        std::unordered_map<nri::Texture*, TextureSubresourceState> m_SubresourceStates;
         std::unordered_map<nri::Buffer*, RHIBufferState> m_BufferStates;
     };
 

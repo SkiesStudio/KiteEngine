@@ -674,7 +674,9 @@ namespace Kite::Passes {
         nri::Pipeline* activePipeline = GetOrCreateToneMappingPipeline(outFormat);
         if (!activePipeline) return false;
 
-        cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
+        if (!RHIDevice::Get().GetResources().HasAccessValidator(cmd.GetNative())) {
+            cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
+        }
 
         nri::AttachmentDesc colorAttachment{};
         colorAttachment.descriptor = outputRTV;
@@ -737,7 +739,9 @@ namespace Kite::Passes {
         nri::Pipeline* activePipeline = GetOrCreateFXAAPipeline(outFormat);
         if (!activePipeline) return false;
 
-        cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
+        if (!RHIDevice::Get().GetResources().HasAccessValidator(cmd.GetNative())) {
+            cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
+        }
 
         nri::AttachmentDesc colorAttachment{};
         colorAttachment.descriptor = outputRTV;

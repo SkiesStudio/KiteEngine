@@ -151,6 +151,7 @@ namespace Kite::Passes {
 
     bool CaptureCoordinator::RecordDownsampleCubeMips(
         RHICommandBuffer& commands,
+        RenderGraph& graph,
         RHIDescriptorPool& pool,
         const std::vector<nri::DescriptorSet*>& sets,
         std::array<RHIBuffer, MaxCapturePrefilterMips * 2>& slotConstants,
@@ -180,16 +181,10 @@ namespace Kite::Passes {
                 return false;
             }
 
-            RHITextureBarrier toStorage(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
-            toStorage.AfterStage = RHIPipelineStage::ComputeShader;
-            toStorage.MipOffset = static_cast<uint16_t>(mip);
-            toStorage.MipNum = 1u;
-            toStorage.LayerOffset = 0u;
-            toStorage.LayerNum = ReflectionCaptureContract::FaceCount;
-            toStorage.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup beginGroup;
-            beginGroup.AddTexture(toStorage);
-            commands.PipelineBarrier(beginGroup);
+            if (!graph.BeginPass("DownsampleCube_Mip" + std::to_string(mip), commands)) {
+                if (outDiagnostic) *outDiagnostic = "downsample RDG BeginPass failed: " + graph.GetError();
+                return false;
+            }
 
             commands.KeepAlive(cb.AcquireLease());
             commands.SetPipeline(m_CaptureDownsamplePipeline);
@@ -201,17 +196,6 @@ namespace Kite::Passes {
             const uint32_t groups = (dstSize + 7u) / 8u;
             commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
 
-            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
-            toSRV.BeforeStage = RHIPipelineStage::ComputeShader;
-            toSRV.AfterStage = RHIPipelineStage::ComputeShader | RHIPipelineStage::FragmentShader;
-            toSRV.MipOffset = static_cast<uint16_t>(mip);
-            toSRV.MipNum = 1u;
-            toSRV.LayerOffset = 0u;
-            toSRV.LayerNum = ReflectionCaptureContract::FaceCount;
-            toSRV.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup endGroup;
-            endGroup.AddTexture(toSRV);
-            commands.PipelineBarrier(endGroup);
             if (!commands.IsRecording()) {
                 if (outDiagnostic) *outDiagnostic = "downsample command recording failed";
                 return false;
@@ -313,6 +297,31 @@ namespace Kite::Passes {
             return false;
         }
 
+        RenderGraph graph;
+        const auto rawRes = graph.Import("RawCaptureCube", rawCubemap.GetNative(), true);
+        const auto preRes = graph.Import("PrefilteredCube", prefilteredCubemap.GetNative(), false);
+        for (uint32_t mip = 1u; mip < mipCount; ++mip) {
+            graph.AddPass("DownsampleCube_Mip" + std::to_string(mip), {
+                { rawRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+                  RHISubresourceRange::Mip(static_cast<uint16_t>(mip - 1u), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) },
+                { rawRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+                  RHISubresourceRange::Mip(static_cast<uint16_t>(mip), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) }
+            });
+        }
+        graph.AddPass("PrefilterCubemap", {
+            { rawRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read },
+            { preRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+              RHISubresourceRange::MipRange(0u, static_cast<uint16_t>(mipCount), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) }
+        });
+        graph.AddPass("FinalizePrefilteredCubemap", {
+            { preRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+              RHISubresourceRange::MipRange(0u, static_cast<uint16_t>(mipCount), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) }
+        });
+        if (!graph.Compile(true, false)) {
+            if (outDiagnostic) *outDiagnostic = "cubemap prefilter RDG compile failed: " + graph.GetError();
+            return false;
+        }
+
         RHICommandBuffer commands;
         if (!commands.Init(m_Device->GetGraphicsQueue()) || !commands.Begin()) {
             if (outDiagnostic) *outDiagnostic = "failed to begin cubemap prefilter command buffer";
@@ -326,27 +335,22 @@ namespace Kite::Passes {
         commands.KeepAlive(m_CapturePrefilterSampler.AcquireLease());
         commands.KeepAlive(prefilterPool->AcquireLease());
 
-        if (!RecordDownsampleCubeMips(commands, *prefilterPool, prefilterSets, slotConstants,
+        if (!RecordDownsampleCubeMips(commands, graph, *prefilterPool, prefilterSets, slotConstants,
                                       rawCubemap, resolution, mipCount, outDiagnostic)) {
+            graph.EndRecording();
             return false;
         }
 
-        {
-            RHITextureBarrier prefilterWrite(prefilteredCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
-            prefilterWrite.AfterStage = RHIPipelineStage::ComputeShader;
-            prefilterWrite.MipOffset = 0u;
-            prefilterWrite.MipNum = static_cast<uint16_t>(mipCount);
-            prefilterWrite.LayerOffset = 0u;
-            prefilterWrite.LayerNum = ReflectionCaptureContract::FaceCount;
-            prefilterWrite.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup writeGroup;
-            writeGroup.AddTexture(prefilterWrite);
-            commands.PipelineBarrier(writeGroup);
+        if (!graph.BeginPass("PrefilterCubemap", commands)) {
+            if (outDiagnostic) *outDiagnostic = "prefilter RDG BeginPass failed: " + graph.GetError();
+            graph.EndRecording();
+            return false;
         }
 
         nri::Descriptor* rawCubeSRV = rawCubemap.GetSRV();
         if (!rawCubeSRV) {
             if (outDiagnostic) *outDiagnostic = "source cubemap SRV missing";
+            graph.EndRecording();
             return false;
         }
         for (uint32_t mip = 0u; mip < mipCount; ++mip) {
@@ -358,6 +362,7 @@ namespace Kite::Passes {
             auto& cb = slotConstants[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
             if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing prefilter per-mip UAV or descriptor set";
+                graph.EndRecording();
                 return false;
             }
 
@@ -372,6 +377,7 @@ namespace Kite::Passes {
                 !prefilterPool->UpdateTexture(texSet, 0, 0, rawCubeSRV) ||
                 !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
                 if (outDiagnostic) *outDiagnostic = "failed to update prefilter descriptor or constants";
+                graph.EndRecording();
                 return false;
             }
 
@@ -386,23 +392,17 @@ namespace Kite::Passes {
             commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
             if (!commands.IsRecording()) {
                 if (outDiagnostic) *outDiagnostic = "prefilter dispatch recording failed";
+                graph.EndRecording();
                 return false;
             }
         }
 
-        {
-            RHITextureBarrier prefilterRead(prefilteredCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
-            prefilterRead.BeforeStage = RHIPipelineStage::ComputeShader;
-            prefilterRead.AfterStage = RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
-            prefilterRead.MipOffset = 0u;
-            prefilterRead.MipNum = static_cast<uint16_t>(mipCount);
-            prefilterRead.LayerOffset = 0u;
-            prefilterRead.LayerNum = ReflectionCaptureContract::FaceCount;
-            prefilterRead.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup readGroup;
-            readGroup.AddTexture(prefilterRead);
-            commands.PipelineBarrier(readGroup);
+        if (!graph.BeginPass("FinalizePrefilteredCubemap", commands)) {
+            if (outDiagnostic) *outDiagnostic = "finalize prefilter RDG BeginPass failed: " + graph.GetError();
+            graph.EndRecording();
+            return false;
         }
+        graph.EndRecording();
 
         RecordPrefilterTimestampEnd(commands, 0u);
         if (!commands.End() || !commands.Submit()) {
@@ -464,6 +464,38 @@ namespace Kite::Passes {
             return false;
         }
 
+        RenderGraph graph;
+        const auto srcRes = graph.Import("SrcCaptureCube", sourceCubemap.GetNative(), true);
+        const auto dstRes = graph.Import("DstOctahedral", dstOctahedral.GetNative(), false);
+        if (!isAlreadyPrefiltered) {
+            for (uint32_t mip = 1u; mip < srcMipCount; ++mip) {
+                graph.AddPass("DownsampleCube_Mip" + std::to_string(mip), {
+                    { srcRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+                      RHISubresourceRange::Mip(static_cast<uint16_t>(mip - 1u), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) },
+                    { srcRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+                      RHISubresourceRange::Mip(static_cast<uint16_t>(mip), 0u, ReflectionCaptureContract::FaceCount, nri::PlaneBits::COLOR) }
+                });
+            }
+        }
+        for (uint32_t mip = 0u; mip < octMipCount; ++mip) {
+            const auto mipRange = RHISubresourceRange::Mip(static_cast<uint16_t>(mip), 0u, 1u, nri::PlaneBits::COLOR);
+            graph.AddPass("OctPrefilter_Mip" + std::to_string(mip), {
+                { srcRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read },
+                { dstRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve, mipRange }
+            });
+            graph.AddPass("OctBorder_Mip" + std::to_string(mip), {
+                { dstRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None, RenderGraph::Store::Preserve, mipRange }
+            });
+        }
+        graph.AddPass("FinalizeOctahedral", {
+            { dstRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None, RenderGraph::Store::Preserve,
+              RHISubresourceRange::MipRange(0u, static_cast<uint16_t>(octMipCount), 0u, 1u, nri::PlaneBits::COLOR) }
+        });
+        if (!graph.Compile(true, false)) {
+            if (outDiagnostic) *outDiagnostic = "octahedral prefilter RDG compile failed: " + graph.GetError();
+            return false;
+        }
+
         RHICommandBuffer commands;
         if (!commands.Init(m_Device->GetGraphicsQueue()) || !commands.Begin()) {
             if (outDiagnostic) *outDiagnostic = "failed to begin octahedral prefilter command buffer";
@@ -478,27 +510,16 @@ namespace Kite::Passes {
         commands.KeepAlive(prefilterPool->AcquireLease());
 
         if (!isAlreadyPrefiltered &&
-            !RecordDownsampleCubeMips(commands, *prefilterPool, prefilterSets, slotConstants,
+            !RecordDownsampleCubeMips(commands, graph, *prefilterPool, prefilterSets, slotConstants,
                                        sourceCubemap, srcResolution, srcMipCount, outDiagnostic)) {
+            graph.EndRecording();
             return false;
-        }
-
-        {
-            RHITextureBarrier octWrite(dstOctahedral.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
-            octWrite.AfterStage = RHIPipelineStage::ComputeShader;
-            octWrite.MipOffset = 0u;
-            octWrite.MipNum = static_cast<uint16_t>(octMipCount);
-            octWrite.LayerOffset = 0u;
-            octWrite.LayerNum = 1u;
-            octWrite.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup writeGroup;
-            writeGroup.AddTexture(octWrite);
-            commands.PipelineBarrier(writeGroup);
         }
 
         nri::Descriptor* srcCubeSRV = sourceCubemap.GetSRV();
         if (!srcCubeSRV) {
             if (outDiagnostic) *outDiagnostic = "source cubemap SRV missing for octahedral prefilter";
+            graph.EndRecording();
             return false;
         }
 
@@ -514,6 +535,7 @@ namespace Kite::Passes {
             auto& cb = slotConstants[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
             if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing octahedral per-mip UAV or descriptor set";
+                graph.EndRecording();
                 return false;
             }
 
@@ -528,6 +550,13 @@ namespace Kite::Passes {
                 !prefilterPool->UpdateTexture(texSet, 0, 0, srcCubeSRV) ||
                 !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
                 if (outDiagnostic) *outDiagnostic = "failed to update octahedral prefilter descriptors or constants";
+                graph.EndRecording();
+                return false;
+            }
+
+            if (!graph.BeginPass("OctPrefilter_Mip" + std::to_string(mip), commands)) {
+                if (outDiagnostic) *outDiagnostic = "octahedral prefilter RDG BeginPass failed: " + graph.GetError();
+                graph.EndRecording();
                 return false;
             }
 
@@ -541,20 +570,12 @@ namespace Kite::Passes {
             const uint32_t innerGroups = (dstInnerSize + 7u) / 8u;
             commands.Dispatch(innerGroups, innerGroups, 1u);
 
-            // Synchronize interior writes before mirrored 1-texel border fill reads interior texels.
-            RHITextureBarrier uavSync(dstOctahedral.GetNative(),
-                                      RHIResourceLayout::ShaderResourceStorage,
-                                      RHIResourceLayout::ShaderResourceStorage);
-            uavSync.BeforeStage = RHIPipelineStage::ComputeShader;
-            uavSync.AfterStage = RHIPipelineStage::ComputeShader;
-            uavSync.MipOffset = static_cast<uint16_t>(mip);
-            uavSync.MipNum = 1u;
-            uavSync.LayerOffset = 0u;
-            uavSync.LayerNum = 1u;
-            uavSync.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup syncGroup;
-            syncGroup.AddTexture(uavSync);
-            commands.PipelineBarrier(syncGroup);
+            // Synchronize interior writes before mirrored 1-texel border fill reads interior texels via RDG.
+            if (!graph.BeginPass("OctBorder_Mip" + std::to_string(mip), commands)) {
+                if (outDiagnostic) *outDiagnostic = "octahedral border RDG BeginPass failed: " + graph.GetError();
+                graph.EndRecording();
+                return false;
+            }
 
             commands.SetPipeline(m_OctahedralBorderPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
@@ -567,23 +588,17 @@ namespace Kite::Passes {
 
             if (!commands.IsRecording()) {
                 if (outDiagnostic) *outDiagnostic = "octahedral prefilter dispatch recording failed";
+                graph.EndRecording();
                 return false;
             }
         }
 
-        {
-            RHITextureBarrier octRead(dstOctahedral.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
-            octRead.BeforeStage = RHIPipelineStage::ComputeShader;
-            octRead.AfterStage = RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
-            octRead.MipOffset = 0u;
-            octRead.MipNum = static_cast<uint16_t>(octMipCount);
-            octRead.LayerOffset = 0u;
-            octRead.LayerNum = 1u;
-            octRead.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup readGroup;
-            readGroup.AddTexture(octRead);
-            commands.PipelineBarrier(readGroup);
+        if (!graph.BeginPass("FinalizeOctahedral", commands)) {
+            if (outDiagnostic) *outDiagnostic = "finalize octahedral RDG BeginPass failed: " + graph.GetError();
+            graph.EndRecording();
+            return false;
         }
+        graph.EndRecording();
 
         RecordPrefilterTimestampEnd(commands, 1u);
         if (!commands.End() || !commands.Submit()) {

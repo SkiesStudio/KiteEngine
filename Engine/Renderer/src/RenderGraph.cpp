@@ -344,12 +344,24 @@ namespace Kite {
         for (const auto& input : resources.GetAccesses(lease)) {
             if (input.Texture) {
                 const auto id = Import("ExternalInput", input.Texture, true);
-                const auto existing = std::find_if(pass->Uses.begin(), pass->Uses.end(), [&](const auto& use) { return use.Texture == id; });
-                if (existing == pass->Uses.end()) pass->Uses.push_back({id, RHI::RHIResourceLayout::ShaderResource});
-                else if (existing->Layout != RHI::RHIResourceLayout::ShaderResource)
-                    return Fail(std::string(name) + ": sampled input conflicts with declared texture use " +
-                        m_Textures[id].Name + " layout=" + std::to_string(static_cast<int>(existing->Layout)) +
-                        " handle=" + std::to_string(lease.GetHandle().Slot));
+                bool hasShaderRead = false;
+                const Use* wholeConflict = nullptr;
+                for (const auto& use : pass->Uses) {
+                    if (use.Texture != id) continue;
+                    if (use.Layout == RHI::RHIResourceLayout::ShaderResource) {
+                        hasShaderRead = true;
+                    } else if (use.Subresource.IsWholeResource()) {
+                        wholeConflict = &use;
+                    }
+                }
+                if (!hasShaderRead) {
+                    if (wholeConflict) {
+                        return Fail(std::string(name) + ": sampled input conflicts with declared texture use " +
+                            m_Textures[id].Name + " layout=" + std::to_string(static_cast<int>(wholeConflict->Layout)) +
+                            " handle=" + std::to_string(lease.GetHandle().Slot));
+                    }
+                    pass->Uses.push_back({id, RHI::RHIResourceLayout::ShaderResource});
+                }
             } else if (input.Buffer) {
                 RHI::RHIAccess access = RHI::RHIAccess::None;
                 if ((input.Access & nri::AccessBits::CONSTANT_BUFFER) != 0) {
@@ -388,15 +400,28 @@ namespace Kite {
         if (!m_Compiled || m_ActivePass >= m_Passes.size()) return Fail("Resource access outside a compiled pass");
         const auto& pass = m_Passes[m_ActivePass];
         if (input.Texture) {
+            bool sawTexture = false;
+            bool layoutMismatch = false;
+            std::string mismatchName;
             for (const auto& use : pass.Uses) {
                 const auto& texture = m_Textures[use.Texture];
                 if (texture.Lease.GetHandle() != input.Resource.GetHandle()) continue;
-                if (input.Layout != nri::Layout::UNDEFINED && input.Layout != RHI::ToNRILayout(use.Layout))
-                    return Fail(pass.Name + ": texture layout differs from declaration: " + texture.Name);
+                sawTexture = true;
+                mismatchName = texture.Name;
+                if (input.Layout != nri::Layout::UNDEFINED && input.Layout != RHI::ToNRILayout(use.Layout)) {
+                    layoutMismatch = true;
+                    continue;
+                }
                 const auto allowed = RHI::ToNRIAccessBits(RHI::GetDefaultAccessForLayout(use.Layout));
-                if ((static_cast<uint32_t>(input.Access) & ~static_cast<uint32_t>(allowed)) != 0)
-                    return Fail(pass.Name + ": texture access differs from declaration: " + texture.Name);
+                if ((static_cast<uint32_t>(input.Access) & ~static_cast<uint32_t>(allowed)) != 0) {
+                    continue;
+                }
                 return true;
+            }
+            if (sawTexture) {
+                return Fail(pass.Name +
+                    (layoutMismatch ? ": texture layout differs from declaration: " : ": texture access differs from declaration: ") +
+                    mismatchName);
             }
         } else if (input.Buffer) {
             for (const auto& use : pass.Buffers) if (use.Lease.GetHandle() == input.Resource.GetHandle()) {
@@ -597,7 +622,20 @@ namespace Kite {
                 if (!MapTextureUsage(use.Layout, tUsage)) {
                     return Fail(pass.Name + ": unsupported transient texture layout for " + tex.Name);
                 }
-                uses.push_back({tgId, tUsage, MapAccess(use.Mode), MapLoad(use.LoadOp), MapStore(use.StoreOp)});
+                auto existing = std::find_if(uses.begin(), uses.end(), [&](const auto& u) { return u.Id == tgId; });
+                if (existing != uses.end()) {
+                    const auto nextAcc = MapAccess(use.Mode);
+                    if (existing->Mode != nextAcc) {
+                        existing->Mode = RenderTransientGraph::Access::ReadWrite;
+                    }
+                    if (use.Mode != Access::Read) {
+                        existing->State = tUsage;
+                        existing->LoadOp = MapLoad(use.LoadOp);
+                        existing->StoreOp = MapStore(use.StoreOp);
+                    }
+                } else {
+                    uses.push_back({tgId, tUsage, MapAccess(use.Mode), MapLoad(use.LoadOp), MapStore(use.StoreOp)});
+                }
             }
             for (const auto& buse : pass.Buffers) {
                 if (buse.TransientBuffer >= ts.Buffers.size() || !ts.Buffers[buse.TransientBuffer].IsTransient) continue;
@@ -722,11 +760,59 @@ namespace Kite {
             int64_t Writer = -1;
             std::vector<uint32_t> Readers;
         };
+        struct SubresourceTracker {
+            uint16_t Mips = 1;
+            uint16_t Layers = 1;
+            std::vector<bool> Defined;
+            std::vector<int64_t> Writers;
+            std::vector<std::vector<uint32_t>> Readers;
+        };
         std::vector<BufferState> buffers;
-        std::vector<bool> defined;
-        std::vector<std::vector<uint32_t>> users(m_Textures.size());
-        std::vector<int64_t> writers(m_Textures.size(), -1);
-        for (const auto& texture : m_Textures) defined.push_back(texture.Defined);
+        std::vector<SubresourceTracker> texTrackers(m_Textures.size());
+        {
+            std::vector<bool> hasSubresourceUse(m_Textures.size(), false);
+            std::vector<uint16_t> inferredMips(m_Textures.size(), 1);
+            std::vector<uint16_t> inferredLayers(m_Textures.size(), 1);
+            for (const auto& pass : m_Passes) {
+                for (const auto& use : pass.Uses) {
+                    if (use.Texture >= m_Textures.size()) continue;
+                    if (!use.Subresource.IsWholeResource()) {
+                        hasSubresourceUse[use.Texture] = true;
+                    }
+                    const uint16_t mEnd = use.Subresource.MipNum == nri::REMAINING
+                        ? static_cast<uint16_t>(use.Subresource.MipOffset + 1u)
+                        : static_cast<uint16_t>(use.Subresource.MipOffset + use.Subresource.MipNum);
+                    const uint16_t lEnd = use.Subresource.LayerNum == nri::REMAINING
+                        ? static_cast<uint16_t>(use.Subresource.LayerOffset + 1u)
+                        : static_cast<uint16_t>(use.Subresource.LayerOffset + use.Subresource.LayerNum);
+                    inferredMips[use.Texture] = std::max(inferredMips[use.Texture], mEnd);
+                    inferredLayers[use.Texture] = std::max(inferredLayers[use.Texture], lEnd);
+                }
+            }
+            const bool canQueryNative = RHI::RHIDevice::Get().IsNativeReady();
+            for (size_t t = 0; t < m_Textures.size(); ++t) {
+                auto& tr = texTrackers[t];
+                if (hasSubresourceUse[t]) {
+                    uint16_t mips = inferredMips[t];
+                    uint16_t layers = inferredLayers[t];
+                    if (m_Textures[t].IsTransient && m_Transient && m_Textures[t].TransientSlot < m_Transient->Textures.size()) {
+                        const auto& td = m_Transient->Textures[m_Textures[t].TransientSlot].Desc;
+                        mips = std::max<uint16_t>(mips, static_cast<uint16_t>(std::max(1u, td.MipLevels)));
+                        layers = std::max<uint16_t>(layers, static_cast<uint16_t>(std::max(1u, td.ArrayLayers)));
+                    } else if (canQueryNative && m_Textures[t].Native) {
+                        const auto& nd = RHI::RHIDevice::Get().GetNRICore().GetTextureDesc(*m_Textures[t].Native);
+                        mips = std::max<uint16_t>(mips, std::max<uint16_t>(1u, nd.mipNum));
+                        layers = std::max<uint16_t>(layers, std::max<uint16_t>(1u, nd.layerNum));
+                    }
+                    tr.Mips = mips;
+                    tr.Layers = layers;
+                }
+                const size_t totalSub = static_cast<size_t>(tr.Mips) * tr.Layers;
+                tr.Defined.assign(totalSub, m_Textures[t].Defined);
+                tr.Writers.assign(totalSub, -1);
+                tr.Readers.resize(totalSub);
+            }
+        }
         std::unordered_map<std::string, uint32_t> names;
 
         for (uint32_t p = 0; p < m_Passes.size(); ++p) {
@@ -765,10 +851,16 @@ namespace Kite {
                 dataDepend(found->second);
             }
 
-            std::unordered_set<Resource> used;
+            std::unordered_map<Resource, std::vector<RHI::RHISubresourceRange>> usedRanges;
             for (const auto& use : pass.Uses) {
                 if (use.Texture >= m_Textures.size()) return Fail(pass.Name + ": undefined resource");
-                if (!used.insert(use.Texture).second) return Fail(pass.Name + ": aliased or duplicate resource use");
+                auto& ranges = usedRanges[use.Texture];
+                for (const auto& prevRange : ranges) {
+                    if (RHI::SubresourceRangesOverlap(prevRange, use.Subresource)) {
+                        return Fail(pass.Name + ": aliased or duplicate resource use");
+                    }
+                }
+                ranges.push_back(use.Subresource);
                 const auto& texture = m_Textures[use.Texture];
 
                 const bool reads = use.Mode != Access::Write || use.LoadOp == Load::Load;
@@ -788,19 +880,40 @@ namespace Kite {
                     (writes && attachment && use.LoadOp == Load::None))
                     return Fail(pass.Name + ": invalid attachment load declaration: " + texture.Name);
                 if (!writes && use.StoreOp == Store::Discard) return Fail(pass.Name + ": read cannot discard contents");
-                if (reads && !defined[use.Texture]) return Fail(pass.Name + ": read/LOAD before stored write: " + texture.Name);
 
-                if (writers[use.Texture] >= 0) {
-                    depend(static_cast<uint32_t>(writers[use.Texture]));
-                    if (reads) dataDepend(static_cast<uint32_t>(writers[use.Texture]));
+                auto& tr = texTrackers[use.Texture];
+                const uint16_t mipBegin = use.Subresource.MipOffset;
+                const uint16_t mipCount = use.Subresource.MipNum == nri::REMAINING
+                    ? (mipBegin < tr.Mips ? static_cast<uint16_t>(tr.Mips - mipBegin) : 0u)
+                    : use.Subresource.MipNum;
+                const uint16_t layerBegin = use.Subresource.LayerOffset;
+                const uint16_t layerCount = use.Subresource.LayerNum == nri::REMAINING
+                    ? (layerBegin < tr.Layers ? static_cast<uint16_t>(tr.Layers - layerBegin) : 0u)
+                    : use.Subresource.LayerNum;
+                if (mipCount == 0 || layerCount == 0 ||
+                    mipBegin + mipCount > tr.Mips || layerBegin + layerCount > tr.Layers) {
+                    return Fail(pass.Name + ": subresource range out of bounds: " + texture.Name);
                 }
-                if (writes) {
-                    for (auto prior : users[use.Texture]) depend(prior); // WAR as well as RAW/WAW.
-                    users[use.Texture].clear();
-                    writers[use.Texture] = p;
-                    defined[use.Texture] = use.StoreOp == Store::Preserve;
-                } else {
-                    users[use.Texture].push_back(p);
+
+                for (uint16_t l = layerBegin; l < layerBegin + layerCount; ++l) {
+                    for (uint16_t m = mipBegin; m < mipBegin + mipCount; ++m) {
+                        const size_t subIdx = static_cast<size_t>(l) * tr.Mips + m;
+                        if (reads && !tr.Defined[subIdx]) {
+                            return Fail(pass.Name + ": read/LOAD before stored write: " + texture.Name);
+                        }
+                        if (tr.Writers[subIdx] >= 0) {
+                            depend(static_cast<uint32_t>(tr.Writers[subIdx]));
+                            if (reads) dataDepend(static_cast<uint32_t>(tr.Writers[subIdx]));
+                        }
+                        if (writes) {
+                            for (auto prior : tr.Readers[subIdx]) depend(prior); // WAR as well as RAW/WAW.
+                            tr.Readers[subIdx].clear();
+                            tr.Writers[subIdx] = p;
+                            tr.Defined[subIdx] = use.StoreOp == Store::Preserve;
+                        } else {
+                            tr.Readers[subIdx].push_back(p);
+                        }
+                    }
                 }
             }
 
@@ -1049,7 +1162,7 @@ namespace Kite {
                 return Fail(std::string(name) + ": dead texture generation: " + texture.Name);
             // Undefined is a request to consult the device's transactional state
             // journal, not an instruction to discard an already written image.
-            barrierGroup.AddTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout);
+            barrierGroup.AddTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout, use.Subresource);
         }
         std::vector<nri::Buffer*> seenBuffers;
         for (const auto& use : m_Passes[passIndex].Buffers) {

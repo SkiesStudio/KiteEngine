@@ -701,6 +701,24 @@ bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::T
     const bool wholeVolume = currentDevice && device.GetBackend() == RHIType::Vulkan &&
         device.GetNRICore().GetTextureDesc(*request.texture).type == nri::TextureType::TEXTURE_3D;
     bool changed = false;
+    std::vector<nri::TextureBarrierDesc> initBarriers;
+    std::vector<nri::TextureBarrierDesc> mainBarriers;
+    initBarriers.reserve(indices.size());
+    mainBarriers.reserve(indices.size());
+
+    nri::AccessLayoutStage d3d12InitState{};
+    bool canSplitD3D12Init = false;
+    if (currentDevice && device.GetBackend() == RHIType::Direct3D12 &&
+        request.after.layout != nri::Layout::UNDEFINED &&
+        request.after.layout != nri::Layout::COPY_DESTINATION) {
+        const auto& desc = device.GetNRICore().GetTextureDesc(*request.texture);
+        if (desc.usage & nri::TextureUsageBits::COLOR_ATTACHMENT)
+            d3d12InitState = {nri::AccessBits::COLOR_ATTACHMENT, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT};
+        else if (desc.usage & nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT)
+            d3d12InitState = {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
+        canSplitD3D12Init = (d3d12InitState.access != nri::AccessBits::NONE && request.after.layout != d3d12InitState.layout);
+    }
+
     for (auto index : indices) {
         const auto before = state.Textures[index];
         auto after = request.after;
@@ -716,30 +734,83 @@ bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::T
             auto barrier = request;
             barrier.before = before;
             barrier.after = after;
-            barrier.mipOffset = static_cast<uint16_t>(index % state.Mips); barrier.mipNum = 1;
+            barrier.mipOffset = static_cast<uint16_t>(index % state.Mips);
+            barrier.mipNum = 1;
             barrier.layerOffset = static_cast<uint16_t>((index / state.Mips) % state.Layers);
             barrier.layerNum = wholeVolume ? nri::REMAINING : 1;
             barrier.planes = state.Planes[index / (static_cast<size_t>(state.Mips) * state.Layers)];
-            if (before.layout == nri::Layout::UNDEFINED && after.layout != nri::Layout::UNDEFINED &&
-                after.layout != nri::Layout::COPY_DESTINATION && currentDevice && device.GetBackend() == RHIType::Direct3D12) {
-                const auto& desc = device.GetNRICore().GetTextureDesc(*request.texture);
-                nri::AccessLayoutStage initialization{};
-                if (desc.usage & nri::TextureUsageBits::COLOR_ATTACHMENT)
-                    initialization = {nri::AccessBits::COLOR_ATTACHMENT, nri::Layout::COLOR_ATTACHMENT, nri::StageBits::COLOR_ATTACHMENT};
-                else if (desc.usage & nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT)
-                    initialization = {nri::AccessBits::DEPTH_STENCIL_ATTACHMENT_WRITE, nri::Layout::DEPTH_STENCIL_ATTACHMENT, nri::StageBits::DEPTH_STENCIL_ATTACHMENT};
-                // Only compressed attachment layouts initialize placed-resource metadata
-                // through an enhanced discard barrier. Resolve layouts alone do not.
-                if (initialization.access != nri::AccessBits::NONE && after.layout != initialization.layout) {
-                    auto initialize = barrier; initialize.after = initialization;
-                    barriers.push_back(initialize); barrier.before = initialization;
-                }
+            if (canSplitD3D12Init && before.layout == nri::Layout::UNDEFINED) {
+                auto initialize = barrier;
+                initialize.after = d3d12InitState;
+                initBarriers.push_back(initialize);
+                barrier.before = d3d12InitState;
             }
-            barriers.push_back(barrier);
+            mainBarriers.push_back(barrier);
         }
         changed = changed || !SameState(before, after);
         state.Textures[index] = after;
     }
+
+    auto coalesceAndAppend = [&](std::vector<nri::TextureBarrierDesc>& src) {
+        if (src.empty()) return;
+        auto sameTransition = [](const nri::TextureBarrierDesc& a, const nri::TextureBarrierDesc& b) {
+            return a.planes == b.planes &&
+                   SameState(a.before, b.before) &&
+                   SameState(a.after, b.after) &&
+                   a.srcQueue == b.srcQueue && a.dstQueue == b.dstQueue;
+        };
+        // First merge contiguous mips per (plane, layer).
+        std::vector<nri::TextureBarrierDesc> mipMerged;
+        mipMerged.reserve(src.size());
+        for (const auto& b : src) {
+            if (!mipMerged.empty()) {
+                auto& prev = mipMerged.back();
+                if (sameTransition(prev, b) &&
+                    prev.layerOffset == b.layerOffset && prev.layerNum == b.layerNum &&
+                    static_cast<uint32_t>(prev.mipOffset) + prev.mipNum == b.mipOffset) {
+                    prev.mipNum = static_cast<uint16_t>(prev.mipNum + b.mipNum);
+                    continue;
+                }
+            }
+            mipMerged.push_back(b);
+        }
+        // Then merge contiguous layers with identical (plane, mip span, before, after).
+        std::vector<nri::TextureBarrierDesc> layerMerged;
+        layerMerged.reserve(mipMerged.size());
+        for (const auto& b : mipMerged) {
+            if (!layerMerged.empty() && !wholeVolume) {
+                auto& prev = layerMerged.back();
+                if (sameTransition(prev, b) &&
+                    prev.mipOffset == b.mipOffset && prev.mipNum == b.mipNum &&
+                    prev.layerNum != nri::REMAINING && b.layerNum != nri::REMAINING &&
+                    static_cast<uint32_t>(prev.layerOffset) + prev.layerNum == b.layerOffset) {
+                    prev.layerNum = static_cast<uint16_t>(prev.layerNum + b.layerNum);
+                    continue;
+                }
+            }
+            layerMerged.push_back(b);
+        }
+        // Also merge identical plane transitions when mip/layer spans match and planes differ.
+        std::vector<nri::TextureBarrierDesc> planeMerged;
+        planeMerged.reserve(layerMerged.size());
+        for (const auto& b : layerMerged) {
+            auto found = std::find_if(planeMerged.begin(), planeMerged.end(), [&](const nri::TextureBarrierDesc& prev) {
+                return SameState(prev.before, b.before) && SameState(prev.after, b.after) &&
+                       prev.srcQueue == b.srcQueue && prev.dstQueue == b.dstQueue &&
+                       prev.mipOffset == b.mipOffset && prev.mipNum == b.mipNum &&
+                       prev.layerOffset == b.layerOffset && prev.layerNum == b.layerNum;
+            });
+            if (found != planeMerged.end()) {
+                found->planes = static_cast<nri::PlaneBits>(static_cast<uint8_t>(found->planes) | static_cast<uint8_t>(b.planes));
+            } else {
+                planeMerged.push_back(b);
+            }
+        }
+        barriers.insert(barriers.end(), planeMerged.begin(), planeMerged.end());
+    };
+
+    coalesceAndAppend(initBarriers);
+    coalesceAndAppend(mainBarriers);
     if (changed) ++state.Version;
     return true;
 }

@@ -52,6 +52,7 @@ namespace Kite {
             Access Mode = Access::Read;
             Load LoadOp = Load::None;
             Store StoreOp = Store::Preserve;
+            RHI::RHISubresourceRange Subresource = RHI::RHISubresourceRange::Whole();
         };
         struct CompileStats {
             uint32_t TotalPasses = 0;

@@ -195,8 +195,35 @@ namespace Kite::RHI {
         return RHIResourceLayout::Undefined;
     }
 
+    void RHIResourceStateTracker::TrackTextureSubresources(nri::Texture* texture, uint16_t mipCount, uint16_t layerCount,
+                                                           RHIResourceLayout initialLayout) {
+        if (!texture) return;
+        const uint16_t mips = std::max<uint16_t>(1u, mipCount);
+        const uint16_t layers = std::max<uint16_t>(1u, layerCount);
+        auto& sub = m_SubresourceStates[texture];
+        sub.MipCount = mips;
+        sub.LayerCount = layers;
+        sub.Layouts.assign(static_cast<size_t>(mips) * layers, initialLayout);
+        m_TextureStates[texture] = initialLayout;
+    }
+
+    RHIResourceLayout RHIResourceStateTracker::GetTextureSubresourceState(nri::Texture* texture, uint16_t mip, uint16_t layer) const {
+        auto it = m_SubresourceStates.find(texture);
+        if (it != m_SubresourceStates.end()) {
+            const auto& sub = it->second;
+            if (mip < sub.MipCount && layer < sub.LayerCount) {
+                return sub.Layouts[static_cast<size_t>(layer) * sub.MipCount + mip];
+            }
+            return RHIResourceLayout::Undefined;
+        }
+        return GetTextureState(texture);
+    }
+
     bool RHIResourceStateTracker::TransitionTexture(nri::Texture* texture, RHIResourceLayout targetLayout, RHIBarrierGroup& outBarriers) {
         if (!texture) return false;
+        if (m_SubresourceStates.find(texture) != m_SubresourceStates.end()) {
+            return TransitionTextureSubresource(texture, RHISubresourceRange::Whole(), targetLayout, outBarriers);
+        }
 
         RHIResourceLayout currentLayout = RHIResourceLayout::Undefined;
         auto it = m_TextureStates.find(texture);
@@ -212,6 +239,98 @@ namespace Kite::RHI {
         // Add barrier
         outBarriers.AddTexture(texture, currentLayout, targetLayout);
         m_TextureStates[texture] = targetLayout;
+        return true;
+    }
+
+    bool RHIResourceStateTracker::TransitionTextureSubresource(nri::Texture* texture,
+                                                               const RHISubresourceRange& range,
+                                                               RHIResourceLayout targetLayout,
+                                                               RHIBarrierGroup& outBarriers) {
+        if (!texture) return false;
+        auto subIt = m_SubresourceStates.find(texture);
+        if (subIt == m_SubresourceStates.end()) {
+            if (range.IsWholeResource()) {
+                return TransitionTexture(texture, targetLayout, outBarriers);
+            }
+            const uint16_t initMips = range.MipNum == nri::REMAINING
+                ? std::max<uint16_t>(1u, range.MipOffset + 1u)
+                : std::max<uint16_t>(1u, static_cast<uint16_t>(range.MipOffset + range.MipNum));
+            const uint16_t initLayers = range.LayerNum == nri::REMAINING
+                ? std::max<uint16_t>(1u, range.LayerOffset + 1u)
+                : std::max<uint16_t>(1u, static_cast<uint16_t>(range.LayerOffset + range.LayerNum));
+            const RHIResourceLayout baseLayout = GetTextureState(texture);
+            TrackTextureSubresources(texture, initMips, initLayers, baseLayout);
+            subIt = m_SubresourceStates.find(texture);
+        }
+
+        auto& sub = subIt->second;
+        if (range.MipOffset >= sub.MipCount || range.LayerOffset >= sub.LayerCount) return false;
+        const uint16_t mips = range.MipNum == nri::REMAINING
+            ? static_cast<uint16_t>(sub.MipCount - range.MipOffset)
+            : std::min<uint16_t>(range.MipNum, static_cast<uint16_t>(sub.MipCount - range.MipOffset));
+        const uint16_t layers = range.LayerNum == nri::REMAINING
+            ? static_cast<uint16_t>(sub.LayerCount - range.LayerOffset)
+            : std::min<uint16_t>(range.LayerNum, static_cast<uint16_t>(sub.LayerCount - range.LayerOffset));
+        if (mips == 0 || layers == 0) return false;
+
+        std::vector<RHITextureBarrier> emitted;
+        for (uint16_t layer = range.LayerOffset; layer < range.LayerOffset + layers; ++layer) {
+            uint16_t runStart = 0;
+            uint16_t runCount = 0;
+            RHIResourceLayout runBefore = RHIResourceLayout::Undefined;
+            auto flushRun = [&]() {
+                if (runCount == 0) return;
+                const RHISubresourceRange subRange = RHISubresourceRange::MipRange(
+                    runStart, runCount, layer, 1, range.Planes);
+                emitted.emplace_back(texture, runBefore, targetLayout, subRange);
+                runCount = 0;
+            };
+            for (uint16_t mip = range.MipOffset; mip < range.MipOffset + mips; ++mip) {
+                const size_t idx = static_cast<size_t>(layer) * sub.MipCount + mip;
+                const RHIResourceLayout currentLayout = sub.Layouts[idx];
+                const bool needsBarrier = !(currentLayout == targetLayout && currentLayout != RHIResourceLayout::Undefined);
+                if (!needsBarrier) {
+                    flushRun();
+                    continue;
+                }
+                if (runCount == 0 || runBefore != currentLayout) {
+                    flushRun();
+                    runStart = mip;
+                    runCount = 1;
+                    runBefore = currentLayout;
+                } else {
+                    ++runCount;
+                }
+                sub.Layouts[idx] = targetLayout;
+            }
+            flushRun();
+        }
+        if (emitted.empty()) return false;
+
+        // Coalesce contiguous layers that share identical before/after layout and mip span.
+        std::vector<RHITextureBarrier> coalesced;
+        coalesced.reserve(emitted.size());
+        for (const auto& b : emitted) {
+            if (!coalesced.empty()) {
+                auto& prev = coalesced.back();
+                if (prev.BeforeLayout == b.BeforeLayout && prev.AfterLayout == b.AfterLayout &&
+                    prev.MipOffset == b.MipOffset && prev.MipNum == b.MipNum &&
+                    prev.Planes == b.Planes &&
+                    static_cast<uint32_t>(prev.LayerOffset) + prev.LayerNum == b.LayerOffset) {
+                    prev.LayerNum = static_cast<uint16_t>(prev.LayerNum + b.LayerNum);
+                    continue;
+                }
+            }
+            coalesced.push_back(b);
+        }
+        for (auto& b : coalesced) {
+            if (b.MipOffset == 0 && b.MipNum == sub.MipCount &&
+                b.LayerOffset == 0 && b.LayerNum == sub.LayerCount) {
+                b.MipNum = nri::REMAINING;
+                b.LayerNum = nri::REMAINING;
+            }
+            outBarriers.AddTexture(b);
+        }
         return true;
     }
 
@@ -259,6 +378,7 @@ namespace Kite::RHI {
 
     void RHIResourceStateTracker::Reset() {
         m_TextureStates.clear();
+        m_SubresourceStates.clear();
         m_BufferStates.clear();
     }
 

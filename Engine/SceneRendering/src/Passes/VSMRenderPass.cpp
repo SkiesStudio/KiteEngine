@@ -513,11 +513,14 @@ namespace Kite::Passes {
         cmd.Dispatch(clearGroups, 1u, 1u);
 
         RHI::RHIBarrierGroup uavBarrier;
-        uavBarrier.AddGlobal({
-            RHI::RHIAccess::ShaderResourceStorage,
-            RHI::RHIAccess::ShaderResourceStorage,
-            RHI::RHIPipelineStage::ComputeShader,
-            RHI::RHIPipelineStage::ComputeShader });
+        uavBarrier.AddBuffer(
+            mgr->GetPageRequestBuffer().GetNative(),
+            RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+        uavBarrier.AddBuffer(
+            mgr->GetMarkStatsBuffer().GetNative(),
+            RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
         cmd.PipelineBarrier(uavBarrier);
 
         if (!mgr->GetViews().empty()) {
@@ -527,12 +530,32 @@ namespace Kite::Passes {
 
         const uint64_t reqBytes = static_cast<uint64_t>(kVSMPageTableMaxEntries) * sizeof(uint32_t);
         const uint64_t statsBytes = 4ull * sizeof(uint32_t);
-        cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
-        cmd.TransitionBuffer(mgr->GetMarkStatsBuffer().GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
+        {
+            RHI::RHIBarrierGroup toCopySrc;
+            toCopySrc.AddBuffer(
+                mgr->GetPageRequestBuffer().GetNative(),
+                RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource,
+                RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Copy);
+            toCopySrc.AddBuffer(
+                mgr->GetMarkStatsBuffer().GetNative(),
+                RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource,
+                RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::Copy);
+            cmd.PipelineBarrier(toCopySrc);
+        }
         cmd.CopyBuffer(*mgrSlot.PageRequestReadbackBuffer.GetNative(), 0ull, *mgr->GetPageRequestBuffer().GetNative(), 0ull, reqBytes);
         cmd.CopyBuffer(*mgrSlot.MarkStatsReadbackBuffer.GetNative(), 0ull, *mgr->GetMarkStatsBuffer().GetNative(), 0ull, statsBytes);
-        cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
-        cmd.TransitionBuffer(mgr->GetMarkStatsBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+        {
+            RHI::RHIBarrierGroup toUav;
+            toUav.AddBuffer(
+                mgr->GetPageRequestBuffer().GetNative(),
+                RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIPipelineStage::Copy, RHI::RHIPipelineStage::ComputeShader);
+            toUav.AddBuffer(
+                mgr->GetMarkStatsBuffer().GetNative(),
+                RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIPipelineStage::Copy, RHI::RHIPipelineStage::ComputeShader);
+            cmd.PipelineBarrier(toUav);
+        }
 
         const uint32_t dirtyTileCount = std::min<uint32_t>(
             mgr->GetDirtyTileCount(), kVSMMaxSupportedPhysicalPages);
@@ -677,11 +700,10 @@ namespace Kite::Passes {
             cmd.Dispatch(16u, 16u, viewCount);
 
             RHI::RHIBarrierGroup uavBarrier;
-            uavBarrier.AddGlobal({
-                RHI::RHIAccess::ShaderResourceStorage,
-                RHI::RHIAccess::ShaderResourceStorage,
-                RHI::RHIPipelineStage::ComputeShader,
-                RHI::RHIPipelineStage::ComputeShader });
+            uavBarrier.AddBuffer(
+                mgr->GetDirtyPyramidBuffer().GetNative(),
+                RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
 
             cmd.SetPipeline(m_Owner->m_DirtyPyramidReducePSO);
             uint32_t dstDim = 64u;
