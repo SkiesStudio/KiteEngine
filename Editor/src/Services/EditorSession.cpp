@@ -576,6 +576,7 @@ Kite::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.GTAOStepCount = m_GTAOStepCount;
     ps.ContactShadowSteps = m_ContactShadowSteps;
     ps.SSRMaxSteps = m_SSRMaxSteps;
+    ps.RenderScale = m_RenderScale;
     ps.FogTemporalWeight = m_FogTemporalWeight;
     ps.DDGIOverride = m_ViewportDDGIOverride.has_value() ? (*m_ViewportDDGIOverride ? 1 : 0) : -1;
     ps.EnableToneMapping = m_EnableToneMapping;
@@ -626,6 +627,7 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_GTAOStepCount = std::clamp(ps.GTAOStepCount, 2, 8);
     m_ContactShadowSteps = std::clamp(ps.ContactShadowSteps, 8, 32);
     m_SSRMaxSteps = std::clamp(ps.SSRMaxSteps, 16, 96);
+    m_RenderScale = std::isfinite(ps.RenderScale) ? std::clamp(ps.RenderScale, 0.50f, 1.00f) : 1.0f;
     m_FogTemporalWeight = ps.FogTemporalWeight;
     if (ps.DDGIOverride < 0) m_ViewportDDGIOverride.reset();
     else m_ViewportDDGIOverride = (ps.DDGIOverride != 0);
@@ -739,6 +741,7 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_GTAOStepCount = defaults.GTAOStepCount;
     m_ContactShadowSteps = defaults.ContactShadowSteps;
     m_SSRMaxSteps = defaults.SSRMaxSteps;
+    m_RenderScale = defaults.RenderScale;
     m_FogTemporalWeight = defaults.FogTemporalWeight;
     m_ViewportDDGIOverride.reset();
     m_EnableToneMapping = defaults.EnableToneMapping;

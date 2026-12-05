@@ -78,6 +78,11 @@ namespace Kite {
         mix(settings.AutoExposureMax);
         mix(settings.AutoExposureKeyValue);
         mix(settings.AutoExposureSpeed);
+        mix(settings.EnableAsyncCompute);
+        const int32_t quantizedScale = static_cast<int32_t>(std::lround(
+            std::clamp(std::isfinite(settings.RenderScale) ? settings.RenderScale : 1.0f,
+                       RHI::RHIViewTargets::MinRenderScale, RHI::RHIViewTargets::MaxRenderScale) * 1000.0f));
+        mix(quantizedScale);
         return hash;
     }
 
@@ -146,18 +151,25 @@ namespace Kite {
 
     ViewResetReason ViewContext::Observe(const ViewContextInput& input, uint64_t deviceEpoch) {
         const uint64_t targetGeneration=input.Targets ? input.Targets->GetGeneration() : 0;
+        ViewContextInput normalized = input;
+        if (normalized.OutputWidth == 0u) normalized.OutputWidth = normalized.Width;
+        if (normalized.OutputHeight == 0u) normalized.OutputHeight = normalized.Height;
         ViewResetReason reasons = m_HasInput ? ViewResetReason::None : ViewResetReason::Initial;
         if (m_HasInput) {
-            if (input.Width != m_Input.Width || input.Height != m_Input.Height) reasons |= ViewResetReason::Resize;
-            if (input.Kind != m_Input.Kind || input.ViewInstanceKey != m_Input.ViewInstanceKey) reasons |= ViewResetReason::ViewSwitch;
-            if (input.SceneRevision != m_Input.SceneRevision || input.SceneInstanceID != m_Input.SceneInstanceID)
+            if (normalized.Width != m_Input.Width || normalized.Height != m_Input.Height ||
+                normalized.OutputWidth != m_Input.OutputWidth || normalized.OutputHeight != m_Input.OutputHeight ||
+                std::abs(normalized.RenderScale - m_Input.RenderScale) > 1e-4f) {
+                reasons |= ViewResetReason::Resize;
+            }
+            if (normalized.Kind != m_Input.Kind || normalized.ViewInstanceKey != m_Input.ViewInstanceKey) reasons |= ViewResetReason::ViewSwitch;
+            if (normalized.SceneRevision != m_Input.SceneRevision || normalized.SceneInstanceID != m_Input.SceneInstanceID)
                 reasons |= ViewResetReason::SceneRevision;
-            if (input.MaterialGeneration != m_Input.MaterialGeneration) reasons |= ViewResetReason::MaterialGeneration;
-            if (input.FeatureGeneration != m_Input.FeatureGeneration) reasons |= ViewResetReason::FeaturePolicy;
+            if (normalized.MaterialGeneration != m_Input.MaterialGeneration) reasons |= ViewResetReason::MaterialGeneration;
+            if (normalized.FeatureGeneration != m_Input.FeatureGeneration) reasons |= ViewResetReason::FeaturePolicy;
             const auto priorTargets = m_TargetIdentity.lock();
-            if (priorTargets.get() != input.Targets.get() || targetGeneration != m_TargetGeneration) reasons |= ViewResetReason::TargetGeneration;
+            if (priorTargets.get() != normalized.Targets.get() || targetGeneration != m_TargetGeneration) reasons |= ViewResetReason::TargetGeneration;
         }
-        if (input.CameraCut) reasons |= ViewResetReason::CameraCut;
+        if (normalized.CameraCut) reasons |= ViewResetReason::CameraCut;
         if (m_HasInput && deviceEpoch != m_DeviceEpoch) reasons |= ViewResetReason::DeviceEpoch;
 
         LODResetReason lodResets = LODResetReason::None;
@@ -167,12 +179,12 @@ namespace Kite {
         if (Any(reasons & ViewResetReason::CameraCut)) lodResets |= LODResetReason::CameraCut;
         if (Any(reasons & ViewResetReason::TargetGeneration)) lodResets |= LODResetReason::TargetGeneration;
         if (Any(reasons & ViewResetReason::DeviceEpoch)) lodResets |= LODResetReason::DeviceEpoch;
-        if (m_HasInput && input.SceneInstanceID != m_Input.SceneInstanceID) lodResets |= LODResetReason::ViewSwitch;
+        if (m_HasInput && normalized.SceneInstanceID != m_Input.SceneInstanceID) lodResets |= LODResetReason::ViewSwitch;
         m_PendingLODResetReasons = lodResets;
         m_LODFrameBegun = false;
 
-        m_Input = input;
-        m_TargetIdentity = input.Targets;
+        m_Input = normalized;
+        m_TargetIdentity = normalized.Targets;
         m_TargetGeneration = targetGeneration;
         m_DeviceEpoch = deviceEpoch;
         m_HasInput = true;

@@ -522,6 +522,9 @@ namespace Kite {
         m_LastPresentedPickCamera = PerspectiveCamera{};
         m_LastPresentedPickWidth = 0;
         m_LastPresentedPickHeight = 0;
+        m_LastPresentedOutputWidth = 0;
+        m_LastPresentedOutputHeight = 0;
+        m_LastPresentedRenderScale = 1.0f;
         m_LastPresentedPickDeviceEpoch = 0;
         m_HasLastPresentedPickWorld = false;
         m_LastLoggedSkinningRTEpoch = 0;

@@ -53,8 +53,11 @@ namespace Kite {
     // owns the resulting per-view state and never reads ECS state itself.
     struct ViewContextInput {
         RenderViewKind Kind = RenderViewKind::Main;
-        uint32_t Width = 1;
-        uint32_t Height = 1;
+        uint32_t Width = 1;  // InternalRenderExtent width
+        uint32_t Height = 1; // InternalRenderExtent height
+        uint32_t OutputWidth = 0;  // OutputDisplayExtent width (0 = matches Width)
+        uint32_t OutputHeight = 0; // OutputDisplayExtent height (0 = matches Height)
+        float RenderScale = 1.0f;
         PerspectiveCamera Camera;
         SceneRenderSettings Settings;
         std::shared_ptr<RHI::RHIViewTargets> Targets;
@@ -66,6 +69,14 @@ namespace Kite {
         uint64_t SceneInstanceID = 0;
         uint64_t ViewInstanceKey = 0;
         float DeltaTime = 1.0f / 60.0f;
+
+        glm::uvec2 InternalRenderExtent() const { return { Width, Height }; }
+        glm::uvec2 OutputDisplayExtent() const {
+            return { OutputWidth ? OutputWidth : Width, OutputHeight ? OutputHeight : Height };
+        }
+        bool IsDynamicResolutionScaled() const {
+            return InternalRenderExtent() != OutputDisplayExtent();
+        }
     };
 
     struct FroxelHistoryFrame {

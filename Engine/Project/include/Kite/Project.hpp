@@ -57,6 +57,7 @@ namespace Kite {
         int GTAOStepCount = 7;
         int ContactShadowSteps = 16;
         int SSRMaxSteps = 64;
+        float RenderScale = 1.0f; // [0.50, 1.00] Dynamic internal resolution scale
     };
 
     struct ProjectPhysicsSettings {

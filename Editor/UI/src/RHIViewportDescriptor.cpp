@@ -10,6 +10,8 @@ namespace Kite {
 
     namespace {
         void ApplyViewTargetDesc(RHIViewportDesc& desc, const RHI::RHIViewTargetDesc& targets) {
+            desc.InternalWidth = targets.InternalWidth;
+            desc.InternalHeight = targets.InternalHeight;
             desc.MSAASamples = targets.Samples;
             desc.HistoryCount = targets.HistoryCount;
             desc.IntermediateHDR = targets.HDR;
@@ -54,6 +56,7 @@ namespace Kite {
     bool RHIViewportDescriptor::Build(const RHIViewportDesc& desc) {
         m_Desc = desc; m_OwnsColorTexture = true;
         RHI::RHIViewTargetDesc targets; targets.Width = desc.Width; targets.Height = desc.Height;
+        targets.InternalWidth = desc.InternalWidth; targets.InternalHeight = desc.InternalHeight;
         targets.ColorFormat = desc.ColorFormat; targets.DepthFormat = desc.DepthFormat; targets.EnableDepth = desc.EnableDepth;
         targets.Samples = desc.MSAASamples; targets.HDR = desc.IntermediateHDR; targets.FXAA = desc.FXAA; targets.HistoryCount = desc.HistoryCount;
         targets.EnableNormal = desc.EnableNormal || desc.EnableSubsurface;
@@ -151,6 +154,7 @@ namespace Kite {
         if (m_Desc.Width == width && m_Desc.Height == height && IsValid()) return true;
         auto desc = m_Desc;
         desc.Width = width; desc.Height = height;
+        desc.InternalWidth = 0; desc.InternalHeight = 0;
         return Recreate(desc);
     }
 

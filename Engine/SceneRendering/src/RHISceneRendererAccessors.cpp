@@ -837,6 +837,10 @@ namespace Kite {
 
         const RenderWorld* targetWorld = nullptr;
         RenderWorld fallbackWorld;
+        uint32_t pickWidth = width;
+        uint32_t pickHeight = height;
+        uint32_t pickX = x;
+        uint32_t pickY = y;
         if (m_HasLastPresentedPickWorld &&
             m_LastPresentedPickDeviceEpoch == deviceEpoch &&
             m_LastPresentedPickWorld.SceneInstanceID == scene->GetInstanceId() &&
@@ -844,11 +848,16 @@ namespace Kite {
             m_LastPresentedPickWorld.ViewSceneRevision.has_value() &&
             *m_LastPresentedPickWorld.ViewSceneRevision == sceneGen &&
             m_LastPresentedPickWorld.SceneRevision == transformRev &&
-            m_LastPresentedPickWidth == width &&
-            m_LastPresentedPickHeight == height &&
+            ((m_LastPresentedPickWidth == width && m_LastPresentedPickHeight == height) ||
+             (m_LastPresentedOutputWidth == width && m_LastPresentedOutputHeight == height)) &&
             matNear(m_LastPresentedPickCamera.GetViewMatrix(), camera.GetViewMatrix()) &&
             matNear(m_LastPresentedPickCamera.GetProjectionMatrix(), camera.GetProjectionMatrix())) {
             targetWorld = &m_LastPresentedPickWorld;
+            if (m_LastPresentedPickWidth != width || m_LastPresentedPickHeight != height) {
+                pickWidth = m_LastPresentedPickWidth;
+                pickHeight = m_LastPresentedPickHeight;
+                RHIObjectPicker::MapDisplayToInternalPixel(x, y, width, height, pickWidth, pickHeight, pickX, pickY);
+            }
         } else {
             SceneExtractionOptions opts;
             opts.CameraOverride = &camera;
@@ -866,10 +875,10 @@ namespace Kite {
         const ObjectPickResult pick = m_ObjectPicker->PickDetailed(
             *targetWorld,
             camera,
-            width,
-            height,
-            x,
-            y,
+            pickWidth,
+            pickHeight,
+            pickX,
+            pickY,
             &m_MaterialTextures,
             (targetWorld == &m_LastPresentedPickWorld) ? &m_LastPresentedPickLODs : nullptr);
         if (!pick.Valid || pick.EntityID == RHIObjectPicker::InvalidEntityID) {

@@ -40,6 +40,7 @@
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/SceneLighting.hpp>
@@ -628,6 +629,9 @@ namespace Kite {
             m_LastPresentedPickLODs = viewCtx.CaptureLODPickSnapshot();
             m_LastPresentedPickWidth = width;
             m_LastPresentedPickHeight = height;
+            m_LastPresentedOutputWidth = view.OutputDisplayExtent().x;
+            m_LastPresentedOutputHeight = view.OutputDisplayExtent().y;
+            m_LastPresentedRenderScale = settings.RenderScale;
             m_LastPresentedPickDeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
             m_HasLastPresentedPickWorld = true;
         }
@@ -691,6 +695,27 @@ namespace Kite {
             cmdCounters.TrianglesSubmitted,
             cmdCounters.PrimitivesSubmitted,
             0ull);
+        {
+            RenderMultiQueueDiagnostic mqDiag{};
+            mqDiag.AsyncComputeSupported = m_Device && m_Device->HasHardwareComputeQueue();
+            mqDiag.AsyncCopySupported = m_Device && m_Device->HasHardwareCopyQueue();
+            mqDiag.AsyncComputeBatchCount = viewCtx.Frame().GetAsyncComputeBatchCount();
+            mqDiag.CrossQueueFenceWaits = viewCtx.Frame().GetCrossQueueFenceWaits();
+            mqDiag.AsyncComputeUsed = (mqDiag.AsyncComputeBatchCount > 0u);
+            mqDiag.AsyncCopySubmissionCount = (m_Device && m_Device->HasHardwareCopyQueue())
+                ? static_cast<uint32_t>(m_Device->GetQueueSubmittedValue(RHI::RHIQueueType::AsyncCopy))
+                : 0u;
+            const auto asyncPSO = RHI::RHIPipelineCache::Get().GetAsyncStats();
+            mqDiag.AsyncPSOSubmitted = asyncPSO.Submitted;
+            mqDiag.AsyncPSOCompleted = asyncPSO.Completed;
+            mqDiag.AsyncPSOPending = asyncPSO.InFlight;
+            mqDiag.InternalRenderWidth = view.InternalRenderExtent().x;
+            mqDiag.InternalRenderHeight = view.InternalRenderExtent().y;
+            mqDiag.OutputDisplayWidth = view.OutputDisplayExtent().x;
+            mqDiag.OutputDisplayHeight = view.OutputDisplayExtent().y;
+            mqDiag.RenderScale = settings.RenderScale;
+            viewCtx.Diagnostics().SetMultiQueueDiagnostic(std::move(mqDiag));
+        }
         m_FeatureRegistry.PublishAllDiagnostics(featureCtx);
         return m_LastRenderSucceeded;
     }

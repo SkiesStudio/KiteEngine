@@ -1,4 +1,5 @@
 #include "RHIObjectPickerInternal.hpp"
+#include <Kite/RHI/RHIViewTargets.hpp>
 
 namespace Kite {
     using namespace Kite::Detail;
@@ -478,6 +479,21 @@ namespace Kite {
         return result;
     }
 
+    void RHIObjectPicker::MapDisplayToInternalPixel(uint32_t displayX, uint32_t displayY,
+                                                    uint32_t displayWidth, uint32_t displayHeight,
+                                                    uint32_t internalWidth, uint32_t internalHeight,
+                                                    uint32_t& outInternalX, uint32_t& outInternalY) {
+        if (displayWidth == 0u || displayHeight == 0u || internalWidth == 0u || internalHeight == 0u) {
+            outInternalX = 0u;
+            outInternalY = 0u;
+            return;
+        }
+        const uint64_t scaledX = (static_cast<uint64_t>(std::min(displayX, displayWidth - 1u)) * internalWidth) / displayWidth;
+        const uint64_t scaledY = (static_cast<uint64_t>(std::min(displayY, displayHeight - 1u)) * internalHeight) / displayHeight;
+        outInternalX = static_cast<uint32_t>(std::min<uint64_t>(scaledX, internalWidth - 1u));
+        outInternalY = static_cast<uint32_t>(std::min<uint64_t>(scaledY, internalHeight - 1u));
+    }
+
     uint32_t RHIObjectPicker::Pick(const RenderWorld& world,
                                    const PerspectiveCamera& camera,
                                    uint32_t width, uint32_t height,
@@ -486,6 +502,25 @@ namespace Kite {
                                    const LODPickSnapshot* lodSnapshot) {
         RenderPickingPass(world, camera, width, height, textures, lodSnapshot);
         return ReadPixel(x, y);
+    }
+
+    uint32_t RHIObjectPicker::PickScaled(const RenderWorld& world,
+                                         const PerspectiveCamera& camera,
+                                         uint32_t displayWidth, uint32_t displayHeight,
+                                         uint32_t displayX, uint32_t displayY,
+                                         float renderScale,
+                                         MaterialTextureCache* textures,
+                                         const LODPickSnapshot* lodSnapshot) {
+        uint32_t internalWidth = displayWidth;
+        uint32_t internalHeight = displayHeight;
+        RHI::RHIViewTargets::ComputeInternalRenderExtent(displayWidth, displayHeight, renderScale, internalWidth, internalHeight);
+        if (internalWidth == 0u || internalHeight == 0u) {
+            return InvalidEntityID;
+        }
+        uint32_t ix = 0u, iy = 0u;
+        MapDisplayToInternalPixel(displayX, displayY, displayWidth, displayHeight, internalWidth, internalHeight, ix, iy);
+        RenderPickingPass(world, camera, internalWidth, internalHeight, textures, lodSnapshot);
+        return ReadPixel(ix, iy);
     }
 
     ObjectPickResult RHIObjectPicker::PickDetailed(const RenderWorld& world,

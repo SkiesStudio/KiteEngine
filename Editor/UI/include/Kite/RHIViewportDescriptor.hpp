@@ -17,6 +17,8 @@ namespace Kite {
     struct RHIViewportDesc {
         uint32_t Width = 1280;
         uint32_t Height = 720;
+        uint32_t InternalWidth = 0;
+        uint32_t InternalHeight = 0;
         RHI::RHITextureFormat ColorFormat = RHI::RHITextureFormat::RGBA16_FLOAT;
         bool EnableDepth = true;
         RHI::RHITextureFormat DepthFormat = RHI::RHITextureFormat::D32_FLOAT;

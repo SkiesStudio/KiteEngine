@@ -820,6 +820,9 @@ namespace Kite {
         LODPickSnapshot m_LastPresentedPickLODs;
         uint32_t m_LastPresentedPickWidth = 0;
         uint32_t m_LastPresentedPickHeight = 0;
+        uint32_t m_LastPresentedOutputWidth = 0;
+        uint32_t m_LastPresentedOutputHeight = 0;
+        float m_LastPresentedRenderScale = 1.0f;
         uint64_t m_LastPresentedPickDeviceEpoch = 0;
         bool m_HasLastPresentedPickWorld = false;
 

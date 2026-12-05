@@ -185,8 +185,9 @@ namespace Kite {
         bool VSMAllowM23ExhaustionFallback = true;
         uint32_t SkeletalDeformedArenaBudgetMB = 32u;
 
-        // M29B Multi-Queue Scheduling Controls
+        // M29B Multi-Queue & Dynamic Resolution Scaling Controls
         bool EnableAsyncCompute = true;
+        float RenderScale = 1.0f; // Dynamic internal render scale [0.50f, 1.00f] (OutputDisplayExtent stays native)
     };
 
 }

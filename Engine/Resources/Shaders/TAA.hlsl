@@ -126,8 +126,12 @@ bool MatchesHistoryDepth(float2 uv, float2 velocity, float previousDepth) {
 
 float4 PSMain(VSOutput input) : SV_Target {
     float2 uv = input.TexCoord;
-    float2 texelSize = u_ScreenSize.zw;
-    float4 currentSample = u_CurrentColor.SampleLevel(u_PointSampler, uv, 0);
+    float4 inputSize = (u_Reserved[0].x > 0.5 && u_Reserved[0].y > 0.5) ? u_Reserved[0] : u_ScreenSize;
+    float2 texelSize = inputSize.zw;
+    bool isUpscaling = (inputSize.x + 0.5 < u_ScreenSize.x) || (inputSize.y + 0.5 < u_ScreenSize.y);
+    float4 currentSample = isUpscaling
+        ? u_CurrentColor.SampleLevel(u_LinearSampler, uv, 0)
+        : u_CurrentColor.SampleLevel(u_PointSampler, uv, 0);
     float3 currentCenter = SanitizeHDR(currentSample.rgb);
     float4 current = float4(currentCenter, currentSample.a);
 

@@ -6,6 +6,7 @@
 #include <Kite/Log.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RHIObjectPicker.hpp>
 #include <Kite/RHISceneRenderer.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/RenderWorker.hpp>
@@ -27,6 +28,7 @@
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -866,6 +868,210 @@ namespace {
         return ok;
     }
 
+    // Subtest 6: Dynamic Resolution Scaling (InternalRenderExtent vs OutputDisplayExtent) & DRS Picker (C29B-11)
+    bool TestSubtest6_DynamicResolutionScalingAndPicker(RHI::RHIDevice& device, const char* label) {
+        bool ok = true;
+        const uint64_t errBefore = RHI::GetRHIValidationErrorCount();
+
+        // Validate clamping contract [0.50, 1.00]
+        {
+            uint32_t iw = 0u, ih = 0u;
+            bool clampedLow = false, clampedHigh = false, clampedMid = false;
+            RHI::RHIViewTargets::ComputeInternalRenderExtent(512u, 288u, 0.20f, iw, ih, &clampedLow);
+            ok &= Check(clampedLow && iw == 256u && ih == 144u,
+                        std::string(label) + " Subtest6 RenderScale=0.20 must clamp to 256x144");
+            RHI::RHIViewTargets::ComputeInternalRenderExtent(512u, 288u, 1.50f, iw, ih, &clampedHigh);
+            ok &= Check(clampedHigh && iw == 512u && ih == 288u,
+                        std::string(label) + " Subtest6 RenderScale=1.50 must clamp to 512x288");
+            RHI::RHIViewTargets::ComputeInternalRenderExtent(512u, 288u, 0.75f, iw, ih, &clampedMid);
+            ok &= Check(!clampedMid && iw == 384u && ih == 216u,
+                        std::string(label) + " Subtest6 RenderScale=0.75 must resolve to 384x216");
+        }
+
+        auto& svc = RenderService::Get();
+        ok &= Check(svc.Init(), std::string(label) + ": RenderService::Init must succeed for Subtest6");
+        if (!ok) return false;
+        struct SvcGuard {
+            RenderService& S; RHI::RHIDevice& D;
+            ~SvcGuard() { D.WaitIdle(); S.Shutdown(); }
+        } svcGuard{ svc, device };
+
+        auto scene = std::make_shared<Scene>();
+        auto plane = BuildPlaneMesh();
+        auto box = BuildBoxMesh();
+        RHI::RHIMaterialDesc mdFloor{}, mdBox{};
+        mdFloor.Name = "M29B_DRSFloorMat";
+        mdFloor.ShadingModel = RHI::RHIShadingModel::SolidColor;
+        mdFloor.BaseColor = { 0.45f, 0.50f, 0.58f, 1.0f };
+        mdFloor.Roughness = 0.5f;
+        mdBox.Name = "M29B_DRSBoxMat";
+        mdBox.ShadingModel = RHI::RHIShadingModel::SolidColor;
+        mdBox.BaseColor = { 0.90f, 0.35f, 0.25f, 1.0f };
+        mdBox.Roughness = 0.35f;
+        auto matFloor = std::make_shared<RHI::RHIMaterial>(mdFloor);
+        auto matBox = std::make_shared<RHI::RHIMaterial>(mdBox);
+
+        {
+            Entity eFloor = scene->CreateEntity("DRSFloor");
+            auto& mc = scene->GetRegistry().emplace<MeshInstance3D>(static_cast<entt::entity>(eFloor));
+            mc.RHIMeshAsset = plane;
+            mc.RHIMaterialAsset = matFloor;
+        }
+        uint32_t boxEntityID = 0u;
+        {
+            Entity eBox = scene->CreateEntity("DRSBox");
+            const entt::entity ent = static_cast<entt::entity>(eBox);
+            boxEntityID = static_cast<uint32_t>(ent);
+            auto& mc = scene->GetRegistry().emplace<MeshInstance3D>(ent);
+            mc.RHIMeshAsset = box;
+            mc.RHIMaterialAsset = matBox;
+            scene->GetRegistry().get<TransformComponent>(ent).Translation = { 0.0f, 0.2f, -2.5f };
+            scene->GetRegistry().get<TransformComponent>(ent).Scale = { 1.6f, 1.6f, 1.6f };
+            scene->MarkTransformDirty(ent);
+        }
+        Entity sun = scene->CreateEntity("Sun");
+        auto& dl = scene->GetRegistry().emplace<DirectionalLightComponent>(static_cast<entt::entity>(sun));
+        dl.Intensity = 2.8f;
+        dl.CastShadows = true;
+        scene->UpdateWorldTransforms();
+
+        PerspectiveCamera cam;
+        cam.SetPerspective(60.0f, 512.0f / 288.0f, 0.1f, 80.0f);
+        cam.SetViewMatrix(glm::lookAt(glm::vec3{ 0.0f, 0.6f, 2.2f },
+                                      glm::vec3{ 0.0f, 0.2f, -2.5f },
+                                      glm::vec3{ 0.0f, 1.0f, 0.0f }),
+                          { 0.0f, 0.6f, 2.2f });
+
+        RenderWorld world{};
+        ExtractRenderWorldInto(*scene, world, {});
+
+        constexpr uint32_t W = 512u, H = 288u;
+        RHI::RHITexture col100, dep100, col075, dep075, col050, dep050;
+        auto colDesc = RHI::RHITextureDesc::RenderTarget2D(W, H, RHI::RHITextureFormat::RGBA8_UNORM, "M29B_DRSCol");
+        colDesc.Usage = colDesc.Usage | RHI::RHITextureUsage::CopySource | RHI::RHITextureUsage::ShaderResource;
+        auto depDesc = RHI::RHITextureDesc::DepthStencil2D(W, H, RHI::RHITextureFormat::D32_FLOAT, "M29B_DRSDep");
+        ok &= Check(col100.Init(colDesc) && dep100.Init(depDesc) &&
+                    col075.Init(colDesc) && dep075.Init(depDesc) &&
+                    col050.Init(colDesc) && dep050.Init(depDesc),
+                    std::string(label) + " Subtest6 target init failed");
+        if (!ok) return false;
+
+        ViewRequest req{};
+        req.Kind = RenderViewKind::Main;
+        req.Width = W;
+        req.Height = H;
+        req.Camera = cam;
+        req.Settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+        req.Settings.EnableClusteredLighting = true;
+        req.Settings.EnableGTAO = true;
+        req.Settings.EnableVolumetricFog = true;
+        req.Settings.FogTemporalWeight = 0.0f;
+        req.Settings.EnableShadows = true;
+        req.Settings.EnableVirtualShadowMaps = false;
+        req.Settings.EnableToneMapping = true;
+        req.Settings.EnableTAA = true;
+        req.Settings.EnableAsyncCompute = true;
+        req.Settings.EnableSkybox = false;
+
+        // 1. Native 100% baseline (RenderScale = 1.00f)
+        req.Settings.RenderScale = 1.00f;
+        req.ColorTarget = &col100;
+        req.DepthTarget = &dep100;
+        for (uint32_t f = 0; f < 3u; ++f) {
+            req.CameraCut = (f == 0u);
+            ok &= Check(svc.RenderView(world, req).Success, std::string(label) + " Subtest6 100% render failed");
+        }
+        const auto diag100 = svc.GetLastFrameDiagnostics();
+        ok &= Check(diag100.MultiQueueTelemetry.InternalRenderWidth == 512u &&
+                    diag100.MultiQueueTelemetry.InternalRenderHeight == 288u &&
+                    diag100.MultiQueueTelemetry.OutputDisplayWidth == 512u &&
+                    diag100.MultiQueueTelemetry.OutputDisplayHeight == 288u,
+                    std::string(label) + " Subtest6 100% extent diagnostic mismatch");
+
+        // 2. DRS 75% (Internal 384x216 -> TAA temporal upscale -> Output 512x288)
+        req.Settings.RenderScale = 0.75f;
+        req.ColorTarget = &col075;
+        req.DepthTarget = &dep075;
+        for (uint32_t f = 0; f < 4u; ++f) {
+            req.CameraCut = (f == 0u);
+            ok &= Check(svc.RenderView(world, req).Success, std::string(label) + " Subtest6 75% render failed");
+        }
+        const auto diag075 = svc.GetLastFrameDiagnostics();
+        ok &= Check(diag075.MultiQueueTelemetry.InternalRenderWidth == 384u &&
+                    diag075.MultiQueueTelemetry.InternalRenderHeight == 216u &&
+                    diag075.MultiQueueTelemetry.OutputDisplayWidth == 512u &&
+                    diag075.MultiQueueTelemetry.OutputDisplayHeight == 288u,
+                    std::string(label) + " Subtest6 75% extent diagnostic mismatch");
+
+        // 3. DRS 50% (Internal 256x144 -> TAA temporal upscale -> Output 512x288)
+        req.Settings.RenderScale = 0.50f;
+        req.ColorTarget = &col050;
+        req.DepthTarget = &dep050;
+        for (uint32_t f = 0; f < 3u; ++f) {
+            req.CameraCut = (f == 0u);
+            ok &= Check(svc.RenderView(*scene, req).Success, std::string(label) + " Subtest6 50% scene render failed");
+        }
+        const auto diag050 = svc.GetLastFrameDiagnostics();
+        ok &= Check(diag050.MultiQueueTelemetry.InternalRenderWidth == 256u &&
+                    diag050.MultiQueueTelemetry.InternalRenderHeight == 144u &&
+                    diag050.MultiQueueTelemetry.OutputDisplayWidth == 512u &&
+                    diag050.MultiQueueTelemetry.OutputDisplayHeight == 288u,
+                    std::string(label) + " Subtest6 50% extent diagnostic mismatch");
+
+        // 4. Out-of-range clamp check (0.20f -> 0.50f with diagnostic)
+        req.Settings.RenderScale = 0.20f;
+        req.CameraCut = true;
+        const RenderResult resClamped = svc.RenderView(world, req);
+        ok &= Check(resClamped.Success, std::string(label) + " Subtest6 clamped render failed");
+        ok &= Check(std::abs(resClamped.ResolvedSettings.RenderScale - 0.50f) < 1e-4f,
+                    std::string(label) + " Subtest6 expected ResolvedSettings.RenderScale==0.50");
+        const auto diagClamped = svc.GetLastFrameDiagnostics();
+        const bool hasClampFallback = std::find(diagClamped.Fallbacks.begin(), diagClamped.Fallbacks.end(),
+                                                std::string("render_scale_clamped:[0.50,1.00]")) != diagClamped.Fallbacks.end();
+        ok &= Check(hasClampFallback && diagClamped.MultiQueueTelemetry.InternalRenderWidth == 256u &&
+                    diagClamped.MultiQueueTelemetry.InternalRenderHeight == 144u,
+                    std::string(label) + " Subtest6 clamped fallback or internal extent missing");
+
+        std::vector<uint8_t> px100, px075, px050;
+        ok &= Check(ReadbackTextureRGBA8(device, col100, RHI::RHIResourceLayout::ShaderResource, W, H, px100) &&
+                    ReadbackTextureRGBA8(device, col075, RHI::RHIResourceLayout::ShaderResource, W, H, px075) &&
+                    ReadbackTextureRGBA8(device, col050, RHI::RHIResourceLayout::ShaderResource, W, H, px050),
+                    std::string(label) + " Subtest6 readback failed");
+        const double psnr075 = ComputePSNRRGBA8(px100, px075);
+        ok &= Check(HasNonBlackPixels(px075) && HasNonBlackPixels(px050),
+                    std::string(label) + " Subtest6 DRS output must be non-black");
+        ok &= Check(psnr075 >= 24.0,
+                    std::string(label) + " Subtest6 DRS 75% vs 100% PSNR=" + std::to_string(psnr075) + " dB < 24 dB");
+
+        // 5. RHIObjectPicker scaled coordinate mapping + RenderService::PickEntity verification
+        const auto* picker = svc.GetSceneRendererForTest()->GetObjectPicker();
+        ok &= Check(picker && picker->IsInitialized(), "Subtest6 ObjectPicker must be initialized");
+        if (picker && picker->IsInitialized()) {
+            RHIObjectPicker localPicker;
+            ok &= Check(localPicker.Init(device), "Subtest6 local RHIObjectPicker::Init");
+            if (localPicker.IsInitialized()) {
+                const uint32_t p100 = localPicker.PickScaled(world, cam, W, H, W / 2u, H / 2u, 1.00f);
+                const uint32_t p075 = localPicker.PickScaled(world, cam, W, H, W / 2u, H / 2u, 0.75f);
+                const uint32_t p050 = localPicker.PickScaled(world, cam, W, H, W / 2u, H / 2u, 0.50f);
+                ok &= Check(p100 == boxEntityID && p075 == boxEntityID && p050 == boxEntityID,
+                            std::string(label) + " Subtest6 PickScaled mismatch (p100=" + std::to_string(p100) +
+                            ", p075=" + std::to_string(p075) + ", p050=" + std::to_string(p050) +
+                            ", expected=" + std::to_string(boxEntityID) + ")");
+                localPicker.Shutdown();
+            }
+            const uint32_t pSvc = svc.PickEntity(scene, cam, W, H, W / 2u, H / 2u);
+            ok &= Check(pSvc == boxEntityID,
+                        std::string(label) + " Subtest6 RenderService::PickEntity mismatch under DRS");
+        }
+
+        ok &= Check(RHI::GetRHIValidationErrorCount() == errBefore,
+                    std::string(label) + " Subtest6 must record 0 NRI errors");
+        std::cout << (ok ? "[PASS] " : "[FAIL] ") << label
+                  << " Subtest 6 (DRS 0.75=384x216->512x288 PSNR=" << psnr075
+                  << " dB, PickerEntity=" << boxEntityID << ")\n";
+        return ok;
+    }
+
     bool RunBackendTests(RHI::RHIType backend, const char* label, uint32_t stressFrames) {
         MemoryTelemetryRegistry::Get().ResetForTests();
 
@@ -906,6 +1112,7 @@ namespace {
             ok &= Check(TestSubtest2_ClusteredFogAndPoissonCSMParity(device, label, stressFrames), "TestSubtest2_ClusteredFogAndPoissonCSMParity");
             ok &= Check(TestSubtest3_AsyncCopyStreamingParity(device, label), "TestSubtest3_AsyncCopyStreamingParity");
             ok &= Check(TestSubtest5_AsyncPSOFallbackAndSwap(device, label), "TestSubtest5_AsyncPSOFallbackAndSwap");
+            ok &= Check(TestSubtest6_DynamicResolutionScalingAndPicker(device, label), "TestSubtest6_DynamicResolutionScalingAndPicker");
         }
 
         // Subtest 4 initializes and owns RHIDevice strictly on RenderWorker's dedicated thread.

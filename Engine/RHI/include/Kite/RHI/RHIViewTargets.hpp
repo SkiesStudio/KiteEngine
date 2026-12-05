@@ -14,7 +14,7 @@ namespace Kite::RHI {
         SubsurfaceDiffuse, SubsurfaceControl, SubsurfaceTemp,
         SSRColor0, SSRColor1, SSRColor2, SSRColor3, PlanarColor, PlanarDepth,
         FroxelScattering, FroxelIntegrated, FroxelHistory0, FroxelHistory1,
-        TAAHistoryDepth, MotionPreviousDepth, SubsurfaceCrisp, Count
+        TAAHistoryDepth, MotionPreviousDepth, SubsurfaceCrisp, InternalDepth, Count
     };
     struct RHIDDGIAtlasExtent {
         uint32_t ProbeCount = 0;
@@ -42,6 +42,7 @@ namespace Kite::RHI {
 
     struct RHIViewTargetDesc {
         uint32_t Width = 1, Height = 1;
+        uint32_t InternalWidth = 0, InternalHeight = 0; // 0 = same as Width/Height (RenderScale == 1.0)
         RHITextureFormat ColorFormat = RHITextureFormat::RGBA8_UNORM;
         RHITextureFormat DepthFormat = RHITextureFormat::D32_FLOAT;
         RHITextureFormat NormalFormat = RHITextureFormat::RGBA16_FLOAT;
@@ -56,12 +57,20 @@ namespace Kite::RHI {
         bool EnableVolumetricFog = false;
         uint8_t FroxelQuality = 2; // 0: Low, 1: Medium, 2: High (160x90x64 reference), 3: Ultra
         uint32_t DDGIGridX = 0, DDGIGridY = 0, DDGIGridZ = 0;
+
+        uint32_t EffectiveInternalWidth() const { return InternalWidth ? InternalWidth : Width; }
+        uint32_t EffectiveInternalHeight() const { return InternalHeight ? InternalHeight : Height; }
+        bool IsScaled() const { return EffectiveInternalWidth() != Width || EffectiveInternalHeight() != Height; }
+
         bool operator==(const RHIViewTargetDesc&) const = default;
     };
     // One view owns its complete target generation. Reconfiguration constructs
     // every required native texture/view before publishing any replacement.
     class RHIViewTargets {
     public:
+        static constexpr float MinRenderScale = 0.50f;
+        static constexpr float MaxRenderScale = 1.00f;
+        static constexpr uint32_t MinInternalRenderDimension = 64u;
         static constexpr uint32_t MaxHiZLevels = 16;
         static constexpr uint32_t MinSSRHiZLevels = 8;
         static constexpr float MinPlanarResolutionScale = 0.25f;
@@ -85,6 +94,11 @@ namespace Kite::RHI {
         KITE_API static uint32_t ComputeAllocatedHiZLevelCount(uint32_t width, uint32_t height);
         // Scaled single-dimension extent for planar reflection targets.
         KITE_API static uint32_t ComputePlanarTargetDimension(uint32_t extent, float scale);
+        // Computes clamped InternalRenderExtent from OutputDisplayExtent and RenderScale [0.50, 1.00].
+        KITE_API static void ComputeInternalRenderExtent(uint32_t outputWidth, uint32_t outputHeight,
+                                                         float renderScale,
+                                                         uint32_t& outWidth, uint32_t& outHeight,
+                                                         bool* outClamped = nullptr);
         // Bounded 3D froxel grid dimensions for a view extent and quality tier [0..3].
         // Tier 2 (High) resolves to 160x90x64 at 720p/1080p/1440p; invalid inputs return {0, 0, 0}.
         KITE_API static RHIFroxelGridExtent ComputeFroxelGridExtent(uint32_t width, uint32_t height, uint8_t qualityTier);

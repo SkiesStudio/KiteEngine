@@ -53,6 +53,7 @@ namespace Kite {
         constexpr uint64_t kMinBudget = 8ull * 1024ull * 1024ull;
         constexpr uint64_t kMaxBudget = 512ull * 1024ull * 1024ull;
         cfg.ReflectionCaptureCacheBudgetBytes = std::clamp(cfg.ReflectionCaptureCacheBudgetBytes, kMinBudget, kMaxBudget);
+        cfg.RenderScale = ClampFiniteFloat(cfg.RenderScale, 0.50f, 1.00f, 1.0f);
     }
 
     void ProjectSerializer::AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& raw) {
@@ -97,6 +98,7 @@ namespace Kite {
         out << "    GTAOStepCount: " << rs.GTAOStepCount << "\n";
         out << "    ContactShadowSteps: " << rs.ContactShadowSteps << "\n";
         out << "    SSRMaxSteps: " << rs.SSRMaxSteps << "\n";
+        out << "    RenderScale: " << rs.RenderScale << "\n";
     }
 
     static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
@@ -534,6 +536,7 @@ namespace Kite {
                         else if (key == "GTAOStepCount") rs.GTAOStepCount = std::stoi(val);
                         else if (key == "ContactShadowSteps") rs.ContactShadowSteps = std::stoi(val);
                         else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
+                        else if (key == "RenderScale") rs.RenderScale = std::stof(val);
                     } catch (...) {}
                 }
             } else if (section == Section::PhysicsSettings) {

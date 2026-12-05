@@ -143,6 +143,24 @@ namespace Kite {
         uint64_t DeformedArenaBudgetBytes = 0;
     };
 
+    struct RenderMultiQueueDiagnostic {
+        bool AsyncComputeSupported = false;
+        bool AsyncCopySupported = false;
+        bool AsyncComputeUsed = false;
+        uint32_t AsyncComputeBatchCount = 0;
+        uint32_t CrossQueueFenceWaits = 0;
+        uint32_t AsyncCopySubmissionCount = 0;
+        uint64_t AsyncPSOSubmitted = 0;
+        uint64_t AsyncPSOCompleted = 0;
+        uint64_t AsyncPSOPending = 0;
+        uint32_t InternalRenderWidth = 0;
+        uint32_t InternalRenderHeight = 0;
+        uint32_t OutputDisplayWidth = 0;
+        uint32_t OutputDisplayHeight = 0;
+        float RenderScale = 1.0f;
+        std::string LastBreadcrumbSummary;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -175,6 +193,7 @@ namespace Kite {
         RenderNaniteDiagnostic NaniteTelemetry{};
         RenderVSMDiagnostic VSMTelemetry{};
         RenderSkeletalNaniteDiagnostic SkeletalNaniteTelemetry{};
+        RenderMultiQueueDiagnostic MultiQueueTelemetry{};
     };
 
     class RenderDiagnostics {
@@ -221,6 +240,7 @@ namespace Kite {
         void SetNaniteDiagnostic(RenderNaniteDiagnostic diag) { m_Frame.NaniteTelemetry = std::move(diag); }
         void SetVSMDiagnostic(RenderVSMDiagnostic diag) { m_Frame.VSMTelemetry = std::move(diag); }
         void SetSkeletalNaniteDiagnostic(RenderSkeletalNaniteDiagnostic diag) { m_Frame.SkeletalNaniteTelemetry = std::move(diag); }
+        void SetMultiQueueDiagnostic(RenderMultiQueueDiagnostic diag) { m_Frame.MultiQueueTelemetry = std::move(diag); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

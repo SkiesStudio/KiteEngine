@@ -62,53 +62,69 @@ namespace Kite {
     public:
         static constexpr uint32_t InvalidEntityID = std::numeric_limits<uint32_t>::max();
 
-        RHIObjectPicker();
-        ~RHIObjectPicker();
+        KITE_API RHIObjectPicker();
+        KITE_API ~RHIObjectPicker();
 
         RHIObjectPicker(const RHIObjectPicker&) = delete;
         RHIObjectPicker& operator=(const RHIObjectPicker&) = delete;
 
         // Initialize shader compilation, pipeline layout, and graphics pipelines
-        bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get());
+        KITE_API bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get());
 
         // Release GPU resources
-        void Shutdown();
+        KITE_API void Shutdown();
 
         bool IsInitialized() const { return m_Initialized; }
 
         // Resize picking targets (clears prior rendered pick buffer validity)
-        void Resize(uint32_t width, uint32_t height);
+        KITE_API void Resize(uint32_t width, uint32_t height);
 
         // Render presented RenderWorld Meshes + Skins into R32_UINT picking texture
-        void RenderPickingPass(const RenderWorld& world,
-                               const PerspectiveCamera& camera,
-                               uint32_t width, uint32_t height,
-                               MaterialTextureCache* textures = nullptr,
-                               const LODPickSnapshot* lodSnapshot = nullptr);
+        KITE_API void RenderPickingPass(const RenderWorld& world,
+                                        const PerspectiveCamera& camera,
+                                        uint32_t width, uint32_t height,
+                                        MaterialTextureCache* textures = nullptr,
+                                        const LODPickSnapshot* lodSnapshot = nullptr);
 
         // Read back the entity ID at pixel coordinate (x, y)
         // Returns InvalidEntityID (0xFFFFFFFF) if background, out of bounds, or stale
-        uint32_t ReadPixel(uint32_t x, uint32_t y) const;
+        KITE_API uint32_t ReadPixel(uint32_t x, uint32_t y) const;
 
         // Read back with explicit extent/scene/epoch/UUID validation
-        ObjectPickResult ReadPixelValidated(uint32_t x, uint32_t y,
-                                            const ObjectPickContext& expectedContext,
-                                            const RenderEntityUUIDTable* liveEntityUUIDs = nullptr) const;
+        KITE_API ObjectPickResult ReadPixelValidated(uint32_t x, uint32_t y,
+                                                     const ObjectPickContext& expectedContext,
+                                                     const RenderEntityUUIDTable* liveEntityUUIDs = nullptr) const;
+
+        // Map OutputDisplayExtent pixel coordinate (displayX, displayY) onto InternalRenderExtent pixel coordinate.
+        KITE_API static void MapDisplayToInternalPixel(uint32_t displayX, uint32_t displayY,
+                                                       uint32_t displayWidth, uint32_t displayHeight,
+                                                       uint32_t internalWidth, uint32_t internalHeight,
+                                                       uint32_t& outInternalX, uint32_t& outInternalY);
 
         // Render picking pass and immediately query pixel at (x, y)
-        uint32_t Pick(const RenderWorld& world,
-                      const PerspectiveCamera& camera,
-                      uint32_t width, uint32_t height,
-                      uint32_t x, uint32_t y,
-                      MaterialTextureCache* textures = nullptr,
-                      const LODPickSnapshot* lodSnapshot = nullptr);
+        KITE_API uint32_t Pick(const RenderWorld& world,
+                               const PerspectiveCamera& camera,
+                               uint32_t width, uint32_t height,
+                               uint32_t x, uint32_t y,
+                               MaterialTextureCache* textures = nullptr,
+                               const LODPickSnapshot* lodSnapshot = nullptr);
 
-        ObjectPickResult PickDetailed(const RenderWorld& world,
-                                      const PerspectiveCamera& camera,
-                                      uint32_t width, uint32_t height,
-                                      uint32_t x, uint32_t y,
-                                      MaterialTextureCache* textures = nullptr,
-                                      const LODPickSnapshot* lodSnapshot = nullptr);
+        // DRS-aware picking helper: computes InternalRenderExtent from displayWidth/Height + renderScale,
+        // maps (displayX, displayY) into internal picking pixel space, and picks at internal resolution.
+        KITE_API uint32_t PickScaled(const RenderWorld& world,
+                                     const PerspectiveCamera& camera,
+                                     uint32_t displayWidth, uint32_t displayHeight,
+                                     uint32_t displayX, uint32_t displayY,
+                                     float renderScale,
+                                     MaterialTextureCache* textures = nullptr,
+                                     const LODPickSnapshot* lodSnapshot = nullptr);
+
+        KITE_API ObjectPickResult PickDetailed(const RenderWorld& world,
+                                               const PerspectiveCamera& camera,
+                                               uint32_t width, uint32_t height,
+                                               uint32_t x, uint32_t y,
+                                               MaterialTextureCache* textures = nullptr,
+                                               const LODPickSnapshot* lodSnapshot = nullptr);
 
         const ObjectPickContext& GetLastPickContext() const { return m_LastContext; }
 

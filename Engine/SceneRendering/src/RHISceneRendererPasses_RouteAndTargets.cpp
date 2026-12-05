@@ -139,8 +139,11 @@ namespace Kite {
             !captureActive && !planarActive && activeSampleCount == 1;
         RHITexture* sceneDepthWrapper = nullptr;
         if (sceneDepthTexture) {
-            if (auto* vtDepth = viewTargets->Get(RHIViewTarget::Depth);
-                vtDepth && vtDepth->IsValid() && vtDepth->GetNative() == sceneDepthTexture) {
+            if (auto* vtInternalDepth = viewTargets->Get(RHIViewTarget::InternalDepth);
+                vtInternalDepth && vtInternalDepth->IsValid() && vtInternalDepth->GetNative() == sceneDepthTexture) {
+                sceneDepthWrapper = vtInternalDepth;
+            } else if (auto* vtDepth = viewTargets->Get(RHIViewTarget::Depth);
+                       vtDepth && vtDepth->IsValid() && vtDepth->GetNative() == sceneDepthTexture) {
                 sceneDepthWrapper = vtDepth;
             } else if (m_ExternalDepthTarget && m_ExternalDepthTarget->IsValid() &&
                        m_ExternalDepthTarget->GetNative() == sceneDepthTexture) {

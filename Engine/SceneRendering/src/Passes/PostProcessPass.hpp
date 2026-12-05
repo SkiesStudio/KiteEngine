@@ -57,6 +57,7 @@ namespace Kite::Passes {
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format ColorOutputFormat = nri::Format::RGBA8_UNORM;
         uint32_t Width = 0, Height = 0;
+        uint32_t OutputWidth = 0, OutputHeight = 0;
         float JitterX = 0.0f, JitterY = 0.0f, DeltaTime = 0.0f;
         bool ResetAutoExposure = false;
         bool UseBloom = false, UseAutoExposure = false, UseTAA = false, UseVelocity = false, UseReactive = false;
@@ -99,6 +100,7 @@ namespace Kite::Passes {
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format ColorOutputFormat = nri::Format::RGBA8_UNORM;
         uint32_t Width = 0, Height = 0;
+        uint32_t OutputWidth = 0, OutputHeight = 0;
         float JitterX = 0.0f, JitterY = 0.0f, DeltaTime = 0.0f;
         bool ResetAutoExposure = false;
         bool UseBloom = false, UseAutoExposure = false, UseTAA = false, UseVelocity = false, UseReactive = false;

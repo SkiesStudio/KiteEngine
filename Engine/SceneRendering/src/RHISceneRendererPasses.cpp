@@ -304,7 +304,7 @@ namespace Kite {
         const bool showPhysicsOverlay = settings.ShowPhysicsDebug ||
             (settings.DebugDraw.Enabled && settings.DebugDraw.ShowPhysicsDebug);
         const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((showPhysicsOverlay && physicsScene) || HasAnyDebugLines(world));
-        const bool deferPhysicsDebugOverlay = hasPhysicsDebug && (useTAA || useAutoExposure || useBloom);
+        const bool deferPhysicsDebugOverlay = hasPhysicsDebug && !view.IsDynamicResolutionScaled() && (useTAA || useAutoExposure || useBloom);
 
         if (m_VFXTranslucentPass) {
             m_VFXTranslucentPass->PreTransparentStage().SetFrameInputs({
@@ -355,6 +355,7 @@ namespace Kite {
         const auto exposureOutput = (useAutoExposure && viewTargets && viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid())
             ? graph.Import("ExposureOutput", viewTargets->GetExposure()->GetNative(), !resetAutoExposure) : output;
 
+        const auto outputExtent = view.OutputDisplayExtent();
         m_PostProcessPass->SetFrameInputs({
             {baseSceneColorRes, sceneDepth, output, hdr, fxaa,
              bloomInputRes, aeInputRes, exposureHistogram, exposureOutput,
@@ -366,7 +367,7 @@ namespace Kite {
             &settings, viewTargets, temporalSelection, viewProjZO, unjitteredViewProjZO,
             viewCtx.Temporal().GetPreviousUnjitteredViewProjection(),
             baseSceneTargetTexture, baseSceneTargetRTV, colorTarget, colorRTV,
-            sceneTargetFormat, m_CurrentColorFormat, width, height,
+            sceneTargetFormat, m_CurrentColorFormat, width, height, outputExtent.x, outputExtent.y,
             jitterX, jitterY, view.DeltaTime, resetAutoExposure,
             useBloom, useAutoExposure, useTAA, useVelocity, useReactive, useToneMap, useFXAA && !useTAA,
             historyRead, historyWrite, velocityTex, reactiveTex, historyDepth, motionPreviousDepth,

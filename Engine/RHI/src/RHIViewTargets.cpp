@@ -30,6 +30,39 @@ namespace Kite::RHI {
         return std::clamp(scaled, 1u, extent);
     }
 
+    void RHIViewTargets::ComputeInternalRenderExtent(uint32_t outputWidth, uint32_t outputHeight,
+                                                     float renderScale,
+                                                     uint32_t& outWidth, uint32_t& outHeight,
+                                                     bool* outClamped) {
+        if (outClamped) *outClamped = false;
+        if (outputWidth == 0u || outputHeight == 0u) {
+            outWidth = 0u;
+            outHeight = 0u;
+            return;
+        }
+        float clamped = 1.0f;
+        if (!std::isfinite(renderScale)) {
+            clamped = 1.0f;
+            if (outClamped) *outClamped = true;
+        } else if (renderScale < MinRenderScale || renderScale > MaxRenderScale) {
+            clamped = std::clamp(renderScale, MinRenderScale, MaxRenderScale);
+            if (outClamped) *outClamped = true;
+        } else {
+            clamped = renderScale;
+        }
+        if (clamped >= 0.9999f) {
+            outWidth = outputWidth;
+            outHeight = outputHeight;
+            return;
+        }
+        const uint32_t minW = std::min(MinInternalRenderDimension, outputWidth);
+        const uint32_t minH = std::min(MinInternalRenderDimension, outputHeight);
+        const auto scaledW = static_cast<uint32_t>(std::lround(static_cast<double>(outputWidth) * static_cast<double>(clamped)));
+        const auto scaledH = static_cast<uint32_t>(std::lround(static_cast<double>(outputHeight) * static_cast<double>(clamped)));
+        outWidth = std::clamp(scaledW, minW, outputWidth);
+        outHeight = std::clamp(scaledH, minH, outputHeight);
+    }
+
     uint32_t RHIViewTargets::ComputeUsefulHiZLevelCount(uint32_t width, uint32_t height) {
         if (width == 0 || height == 0) return 0;
         uint32_t levels = 1;
@@ -110,32 +143,42 @@ namespace Kite::RHI {
     }
     bool RHIViewTargets::Validate() const {
         if (!IsValid()) return false;
-        const auto require = [&](RHIViewTarget slot) { auto* texture = Get(slot); return texture && texture->IsValid(); };
+        const uint32_t outW = m_Desc.Width;
+        const uint32_t outH = m_Desc.Height;
+        const uint32_t inW = m_Desc.EffectiveInternalWidth();
+        const uint32_t inH = m_Desc.EffectiveInternalHeight();
+        const bool isScaled = m_Desc.IsScaled();
+        if (!outW || !outH || !inW || !inH || inW > outW || inH > outH) return false;
         const auto check2D = [&](RHIViewTarget slot, uint32_t width, uint32_t height, RHITextureFormat format, uint8_t samples = 1) {
             auto* texture = Get(slot);
             return texture && texture->IsValid() && texture->GetWidth() == width && texture->GetHeight() == height &&
                    !texture->GetDesc().Is3D() && texture->GetFormat() == format && texture->GetDesc().SampleCount == samples;
         };
-        if (m_Desc.OwnPrimary && !check2D(RHIViewTarget::Color, m_Desc.Width, m_Desc.Height, m_Desc.ColorFormat)) return false;
-        if (m_Desc.EnableDepth && m_Desc.OwnPrimary && !check2D(RHIViewTarget::Depth, m_Desc.Width, m_Desc.Height, m_Desc.DepthFormat)) return false;
-        if (!m_Desc.RenderAuxiliary) return true;
+        if (m_Desc.OwnPrimary && !check2D(RHIViewTarget::Color, outW, outH, m_Desc.ColorFormat)) return false;
+        if (m_Desc.EnableDepth && m_Desc.OwnPrimary && !check2D(RHIViewTarget::Depth, outW, outH, m_Desc.DepthFormat)) return false;
+        if (!m_Desc.RenderAuxiliary) return Get(RHIViewTarget::InternalDepth) == nullptr;
+        if (m_Desc.EnableDepth && isScaled) {
+            if (!check2D(RHIViewTarget::InternalDepth, inW, inH, m_Desc.DepthFormat) || !Get(RHIViewTarget::InternalDepth)->GetSRV()) return false;
+        } else if (Get(RHIViewTarget::InternalDepth) != nullptr) {
+            return false;
+        }
         const auto sceneFormat = m_Desc.HDR ? RHITextureFormat::RGBA16_FLOAT : m_Desc.ColorFormat;
         const bool committedIntermediates = !(m_Desc.UseTransientIntermediates && m_Desc.Samples == 1u);
-        if (committedIntermediates && !check2D(RHIViewTarget::OpaqueColor, m_Desc.Width, m_Desc.Height, sceneFormat)) return false;
+        if (committedIntermediates && !check2D(RHIViewTarget::OpaqueColor, inW, inH, sceneFormat)) return false;
         if (!committedIntermediates && Get(RHIViewTarget::OpaqueColor) != nullptr) return false;
         if (m_Desc.EnableDepth &&
-            ((committedIntermediates && !check2D(RHIViewTarget::OpaqueDepth, m_Desc.Width, m_Desc.Height, m_Desc.DepthFormat)) ||
+            ((committedIntermediates && !check2D(RHIViewTarget::OpaqueDepth, inW, inH, m_Desc.DepthFormat)) ||
              (!committedIntermediates && Get(RHIViewTarget::OpaqueDepth) != nullptr) ||
-             !check2D(RHIViewTarget::ParticleDepth, m_Desc.Width, m_Desc.Height, m_Desc.DepthFormat))) return false;
-        if (m_Desc.Samples > 1 && (!check2D(RHIViewTarget::MSAAColor, m_Desc.Width, m_Desc.Height, sceneFormat, m_Desc.Samples) ||
-            (m_Desc.EnableDepth && !check2D(RHIViewTarget::MSAADepth, m_Desc.Width, m_Desc.Height, m_Desc.DepthFormat, m_Desc.Samples)))) return false;
-        if (m_Desc.HDR && !check2D(RHIViewTarget::HDR, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT)) return false;
-        if (committedIntermediates && m_Desc.FXAA && !check2D(RHIViewTarget::FXAA, m_Desc.Width, m_Desc.Height, m_Desc.ColorFormat)) return false;
+             !check2D(RHIViewTarget::ParticleDepth, inW, inH, m_Desc.DepthFormat))) return false;
+        if (m_Desc.Samples > 1 && (!check2D(RHIViewTarget::MSAAColor, inW, inH, sceneFormat, m_Desc.Samples) ||
+            (m_Desc.EnableDepth && !check2D(RHIViewTarget::MSAADepth, inW, inH, m_Desc.DepthFormat, m_Desc.Samples)))) return false;
+        if (m_Desc.HDR && !check2D(RHIViewTarget::HDR, inW, inH, RHITextureFormat::RGBA16_FLOAT)) return false;
+        if (committedIntermediates && m_Desc.FXAA && !check2D(RHIViewTarget::FXAA, outW, outH, m_Desc.ColorFormat)) return false;
         if (!committedIntermediates && Get(RHIViewTarget::FXAA) != nullptr) return false;
-        if (m_Desc.EnableNormal && !check2D(RHIViewTarget::ScreenNormal, m_Desc.Width, m_Desc.Height, m_Desc.NormalFormat)) return false;
+        if (m_Desc.EnableNormal && !check2D(RHIViewTarget::ScreenNormal, inW, inH, m_Desc.NormalFormat)) return false;
         if (m_Desc.EnableReflectionTerms) {
-            if (!check2D(RHIViewTarget::ReflectionEnvironment, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
-                !check2D(RHIViewTarget::ReflectionResponse, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT)) {
+            if (!check2D(RHIViewTarget::ReflectionEnvironment, inW, inH, RHITextureFormat::RGBA16_FLOAT) ||
+                !check2D(RHIViewTarget::ReflectionResponse, inW, inH, RHITextureFormat::RGBA16_FLOAT)) {
                 return false;
             }
             if (RHIDevice::Get().GetCapabilities().SupportsStorageTextures &&
@@ -145,10 +188,10 @@ namespace Kite::RHI {
         }
         if (m_Desc.EnableSubsurface &&
             (m_Desc.Samples != 1 || !m_Desc.EnableNormal ||
-             !check2D(RHIViewTarget::SubsurfaceDiffuse, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
-             !check2D(RHIViewTarget::SubsurfaceControl, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
-             !check2D(RHIViewTarget::SubsurfaceCrisp, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
-             (committedIntermediates && !check2D(RHIViewTarget::SubsurfaceTemp, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT)) ||
+             !check2D(RHIViewTarget::SubsurfaceDiffuse, inW, inH, RHITextureFormat::RGBA16_FLOAT) ||
+             !check2D(RHIViewTarget::SubsurfaceControl, inW, inH, RHITextureFormat::RGBA16_FLOAT) ||
+             !check2D(RHIViewTarget::SubsurfaceCrisp, inW, inH, RHITextureFormat::RGBA16_FLOAT) ||
+             (committedIntermediates && !check2D(RHIViewTarget::SubsurfaceTemp, inW, inH, RHITextureFormat::RGBA16_FLOAT)) ||
              (!committedIntermediates && Get(RHIViewTarget::SubsurfaceTemp) != nullptr))) return false;
         for (uint32_t level = 0; m_Desc.EnableReflectionTerms && level < 4; ++level) {
             auto* ssrColor = GetSSRColor(level);
@@ -156,8 +199,8 @@ namespace Kite::RHI {
                 if (ssrColor != nullptr) return false;
                 continue;
             }
-            const uint32_t expectedW = std::max(1u, m_Desc.Width >> (level + 1u));
-            const uint32_t expectedH = std::max(1u, m_Desc.Height >> (level + 1u));
+            const uint32_t expectedW = std::max(1u, inW >> (level + 1u));
+            const uint32_t expectedH = std::max(1u, inH >> (level + 1u));
             if (!check2D(static_cast<RHIViewTarget>(static_cast<uint8_t>(RHIViewTarget::SSRColor0) + level),
                          expectedW, expectedH, RHITextureFormat::RGBA16_FLOAT) ||
                 !ssrColor || !ssrColor->GetUAV()) return false;
@@ -165,14 +208,14 @@ namespace Kite::RHI {
         if (m_Desc.EnableScreenStorage) {
             if (!committedIntermediates) {
                 if (Get(RHIViewTarget::ScreenStorage) != nullptr) return false;
-            } else if (!check2D(RHIViewTarget::ScreenStorage, m_Desc.Width, m_Desc.Height,
+            } else if (!check2D(RHIViewTarget::ScreenStorage, inW, inH,
                                 m_Desc.HDR ? RHITextureFormat::RGBA16_FLOAT : m_Desc.ColorFormat) ||
                        !Get(RHIViewTarget::ScreenStorage)->GetUAV()) {
                 return false;
             }
         }
-        if (m_Desc.EnableGTAO && (!check2D(RHIViewTarget::GTAO, std::max(1u, m_Desc.Width >> 1), std::max(1u, m_Desc.Height >> 1), RHITextureFormat::RGBA16_FLOAT) || !Get(RHIViewTarget::GTAO)->GetUAV() ||
-            !check2D(RHIViewTarget::GTAOResolved, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) || !Get(RHIViewTarget::GTAOResolved)->GetUAV())) return false;
+        if (m_Desc.EnableGTAO && (!check2D(RHIViewTarget::GTAO, std::max(1u, inW >> 1), std::max(1u, inH >> 1), RHITextureFormat::RGBA16_FLOAT) || !Get(RHIViewTarget::GTAO)->GetUAV() ||
+            !check2D(RHIViewTarget::GTAOResolved, inW, inH, RHITextureFormat::RGBA16_FLOAT) || !Get(RHIViewTarget::GTAOResolved)->GetUAV())) return false;
         for (uint32_t level = 0; m_Desc.EnableBloom && level < 6; ++level) {
             auto* bloomTex = GetBloom(level);
             if (!committedIntermediates) {
@@ -180,7 +223,7 @@ namespace Kite::RHI {
                 continue;
             }
             uint32_t width = 0u, height = 0u;
-            if (!ComputeBloomExtent(m_Desc.Width, m_Desc.Height, level, width, height)) return false;
+            if (!ComputeBloomExtent(inW, inH, level, width, height)) return false;
             if (!check2D(static_cast<RHIViewTarget>(static_cast<uint8_t>(RHIViewTarget::Bloom0) + level), width, height,
                          RHITextureFormat::RGBA16_FLOAT) ||
                 !bloomTex || !bloomTex->GetSRV() || !bloomTex->GetUAV() || !bloomTex->GetRTV()) return false;
@@ -200,15 +243,15 @@ namespace Kite::RHI {
             }
         }
         if (m_Desc.EnableHiZ) {
-            const uint32_t expectedUseful = ComputeUsefulHiZLevelCount(m_Desc.Width, m_Desc.Height);
-            const uint32_t expectedAllocated = ComputeAllocatedHiZLevelCount(m_Desc.Width, m_Desc.Height);
+            const uint32_t expectedUseful = ComputeUsefulHiZLevelCount(inW, inH);
+            const uint32_t expectedAllocated = ComputeAllocatedHiZLevelCount(inW, inH);
             if (m_HiZUsefulLevels != expectedUseful || m_HiZAllocatedLevels != expectedAllocated || expectedAllocated == 0)
                 return false;
             for (uint32_t level = 0; level < MaxHiZLevels; ++level) {
                 auto* texture = GetHiZ(level);
                 if (level < expectedAllocated) {
-                    const uint32_t expectedW = std::max(1u, m_Desc.Width >> level);
-                    const uint32_t expectedH = std::max(1u, m_Desc.Height >> level);
+                    const uint32_t expectedW = std::max(1u, inW >> level);
+                    const uint32_t expectedH = std::max(1u, inH >> level);
                     if (!texture || !texture->IsValid() || texture->GetWidth() != expectedW ||
                         texture->GetHeight() != expectedH || texture->GetFormat() != RHITextureFormat::R32_FLOAT ||
                         texture->GetDesc().SampleCount != 1 || !texture->GetUAV()) return false;
@@ -219,24 +262,24 @@ namespace Kite::RHI {
         } else if (m_HiZUsefulLevels != 0 || m_HiZAllocatedLevels != 0) {
             return false;
         }
-        if (m_Desc.HistoryCount > 0 && !check2D(RHIViewTarget::History0, m_Desc.Width, m_Desc.Height, sceneFormat)) return false;
-        if (m_Desc.HistoryCount > 1 && !check2D(RHIViewTarget::History1, m_Desc.Width, m_Desc.Height, sceneFormat)) return false;
+        if (m_Desc.HistoryCount > 0 && !check2D(RHIViewTarget::History0, outW, outH, sceneFormat)) return false;
+        if (m_Desc.HistoryCount > 1 && !check2D(RHIViewTarget::History1, outW, outH, sceneFormat)) return false;
         if (m_Desc.HistoryCount > 1 && m_Desc.EnableDepth && m_Desc.Samples == 1 &&
-            (!check2D(RHIViewTarget::TAAHistoryDepth, m_Desc.Width, m_Desc.Height, m_Desc.DepthFormat) ||
+            (!check2D(RHIViewTarget::TAAHistoryDepth, inW, inH, m_Desc.DepthFormat) ||
              !Get(RHIViewTarget::TAAHistoryDepth)->GetSRV())) return false;
         if (m_Desc.EnableVelocity &&
-            (!check2D(RHIViewTarget::MotionPreviousDepth, m_Desc.Width, m_Desc.Height, RHITextureFormat::R32_FLOAT) ||
+            (!check2D(RHIViewTarget::MotionPreviousDepth, inW, inH, RHITextureFormat::R32_FLOAT) ||
              !Get(RHIViewTarget::MotionPreviousDepth)->GetSRV() || !Get(RHIViewTarget::MotionPreviousDepth)->GetRTV())) return false;
-        if (m_Desc.EnableVelocity && (!check2D(RHIViewTarget::Velocity, m_Desc.Width, m_Desc.Height, RHITextureFormat::RG16_FLOAT) || !Get(RHIViewTarget::Velocity)->GetSRV() || !Get(RHIViewTarget::Velocity)->GetRTV())) return false;
-        if (m_Desc.EnableReactive && (!check2D(RHIViewTarget::Reactive, m_Desc.Width, m_Desc.Height, RHITextureFormat::R8_UNORM) || !Get(RHIViewTarget::Reactive)->GetSRV() || !Get(RHIViewTarget::Reactive)->GetRTV())) return false;
+        if (m_Desc.EnableVelocity && (!check2D(RHIViewTarget::Velocity, inW, inH, RHITextureFormat::RG16_FLOAT) || !Get(RHIViewTarget::Velocity)->GetSRV() || !Get(RHIViewTarget::Velocity)->GetRTV())) return false;
+        if (m_Desc.EnableReactive && (!check2D(RHIViewTarget::Reactive, inW, inH, RHITextureFormat::R8_UNORM) || !Get(RHIViewTarget::Reactive)->GetSRV() || !Get(RHIViewTarget::Reactive)->GetRTV())) return false;
         if (m_Desc.EnablePlanarReflection) {
             if (!std::isfinite(m_Desc.PlanarResolutionScale) ||
                 m_Desc.PlanarResolutionScale < MinPlanarResolutionScale ||
                 m_Desc.PlanarResolutionScale > MaxPlanarResolutionScale) {
                 return false;
             }
-            const uint32_t planarW = ComputePlanarTargetDimension(m_Desc.Width, m_Desc.PlanarResolutionScale);
-            const uint32_t planarH = ComputePlanarTargetDimension(m_Desc.Height, m_Desc.PlanarResolutionScale);
+            const uint32_t planarW = ComputePlanarTargetDimension(inW, m_Desc.PlanarResolutionScale);
+            const uint32_t planarH = ComputePlanarTargetDimension(inH, m_Desc.PlanarResolutionScale);
             if (planarW == 0u || planarH == 0u ||
                 !check2D(RHIViewTarget::PlanarColor, planarW, planarH, RHITextureFormat::RGBA16_FLOAT) ||
                 (m_Desc.EnableDepth && !check2D(RHIViewTarget::PlanarDepth, planarW, planarH, m_Desc.DepthFormat))) {
@@ -264,7 +307,7 @@ namespace Kite::RHI {
         if (m_Desc.FroxelQuality > MaxFroxelQualityTier) return false;
         if (m_Desc.EnableVolumetricFog) {
             if (!m_Desc.EnableDepth || m_Desc.Samples != 1u) return false;
-            const auto froxelExtent = ComputeFroxelGridExtent(m_Desc.Width, m_Desc.Height, m_Desc.FroxelQuality);
+            const auto froxelExtent = ComputeFroxelGridExtent(inW, inH, m_Desc.FroxelQuality);
             if (!froxelExtent.Width || !froxelExtent.Height || !froxelExtent.Depth) return false;
             const auto validFroxel = [&](RHIViewTarget slot) {
                 return check3D(slot, froxelExtent, RHITextureFormat::RGBA16_FLOAT);
@@ -283,7 +326,12 @@ namespace Kite::RHI {
     }
     bool RHIViewTargets::Configure(const RHIViewTargetDesc& desc, const RHITexture* externalColor,
                                    const RHITexture* externalDepth, FroxelHistoryPolicy fogHistory) {
-        if (!desc.Width || !desc.Height || desc.HistoryCount > 2 ||
+        const uint32_t outW = desc.Width;
+        const uint32_t outH = desc.Height;
+        const uint32_t inW = desc.EffectiveInternalWidth();
+        const uint32_t inH = desc.EffectiveInternalHeight();
+        const bool isScaled = desc.IsScaled();
+        if (!outW || !outH || !inW || !inH || inW > outW || inH > outH || desc.HistoryCount > 2 ||
             (desc.Samples != 1 && desc.Samples != 2 && desc.Samples != 4 && desc.Samples != 8)) return false;
         if (desc.FroxelQuality > MaxFroxelQualityTier) return false;
         if (desc.EnableVolumetricFog && (!desc.RenderAuxiliary || !desc.EnableDepth || desc.Samples != 1)) return false;
@@ -316,19 +364,22 @@ namespace Kite::RHI {
             if (!texture->Init(native)) return false;
             candidate.m_Textures[static_cast<size_t>(slot)] = std::move(texture); return true;
         };
+        auto createOutput = [&](RHIViewTarget slot, RHITextureFormat format, uint8_t samples, bool depth) {
+            return createSized(slot, outW, outH, format, samples, depth);
+        };
         auto create = [&](RHIViewTarget slot, RHITextureFormat format, uint8_t samples, bool depth) {
-            return createSized(slot, desc.Width, desc.Height, format, samples, depth);
+            return createSized(slot, inW, inH, format, samples, depth);
         };
         auto import = [&](RHIViewTarget slot, const RHITexture& texture, RHITextureFormat format) {
-            if (!texture.IsValid() || texture.GetWidth() != desc.Width || texture.GetHeight() != desc.Height ||
+            if (!texture.IsValid() || texture.GetWidth() != outW || texture.GetHeight() != outH ||
                 texture.GetFormat() != format || texture.GetDesc().Is3D() || texture.GetDesc().SampleCount != 1 ||
                 texture.GetHandle().Epoch != RHIDevice::Get().GetEpoch()) return false;
             candidate.m_Textures[static_cast<size_t>(slot)] = std::make_unique<RHITexture>(texture.RetainGeneration()); return true;
         };
         if (externalColor) { if (!import(RHIViewTarget::Color, *externalColor, desc.ColorFormat)) return false; }
-        else if (desc.OwnPrimary && !create(RHIViewTarget::Color, desc.ColorFormat, 1, false)) return false;
+        else if (desc.OwnPrimary && !createOutput(RHIViewTarget::Color, desc.ColorFormat, 1, false)) return false;
         if (externalDepth) { if (!desc.EnableDepth || !import(RHIViewTarget::Depth, *externalDepth, desc.DepthFormat)) return false; }
-        else if (desc.OwnPrimary && desc.EnableDepth && !create(RHIViewTarget::Depth, desc.DepthFormat, 1, true)) return false;
+        else if (desc.OwnPrimary && desc.EnableDepth && !createOutput(RHIViewTarget::Depth, desc.DepthFormat, 1, true)) return false;
         if (!desc.RenderAuxiliary) {
             if (desc.Samples != 1 || desc.HistoryCount || desc.HDR || desc.FXAA ||
                 desc.EnablePlanarReflection) return false;
@@ -337,12 +388,13 @@ namespace Kite::RHI {
             if (!candidate.Validate()) return false;
             *this = std::move(candidate); return true;
         }
+        if (desc.EnableDepth && isScaled && !create(RHIViewTarget::InternalDepth, desc.DepthFormat, 1, true)) return false;
         const auto sceneColor = desc.HDR ? RHITextureFormat::RGBA16_FLOAT : desc.ColorFormat;
         const bool committedIntermediates = !(desc.UseTransientIntermediates && desc.Samples == 1u);
         if (desc.Samples > 1 && (!create(RHIViewTarget::MSAAColor, sceneColor, desc.Samples, false) ||
             (desc.EnableDepth && !create(RHIViewTarget::MSAADepth, desc.DepthFormat, desc.Samples, true)))) return false;
         if (desc.HDR && !create(RHIViewTarget::HDR, RHITextureFormat::RGBA16_FLOAT, 1, false)) return false;
-        if (committedIntermediates && desc.FXAA && !create(RHIViewTarget::FXAA, desc.ColorFormat, 1, false)) return false;
+        if (committedIntermediates && desc.FXAA && !createOutput(RHIViewTarget::FXAA, desc.ColorFormat, 1, false)) return false;
         if (committedIntermediates && !create(RHIViewTarget::OpaqueColor, sceneColor, 1, false)) return false;
         if (desc.EnableDepth &&
             ((committedIntermediates && !create(RHIViewTarget::OpaqueDepth, desc.DepthFormat, 1, true)) ||
@@ -357,8 +409,8 @@ namespace Kite::RHI {
              !create(RHIViewTarget::SubsurfaceCrisp, RHITextureFormat::RGBA16_FLOAT, 1, false) ||
              (committedIntermediates && !create(RHIViewTarget::SubsurfaceTemp, RHITextureFormat::RGBA16_FLOAT, 1, false)))) return false;
         if (desc.EnablePlanarReflection) {
-            const uint32_t planarW = ComputePlanarTargetDimension(desc.Width, desc.PlanarResolutionScale);
-            const uint32_t planarH = ComputePlanarTargetDimension(desc.Height, desc.PlanarResolutionScale);
+            const uint32_t planarW = ComputePlanarTargetDimension(inW, desc.PlanarResolutionScale);
+            const uint32_t planarH = ComputePlanarTargetDimension(inH, desc.PlanarResolutionScale);
             if (!createSized(RHIViewTarget::PlanarColor, planarW, planarH, RHITextureFormat::RGBA16_FLOAT, 1, false) ||
                 (desc.EnableDepth && !createSized(RHIViewTarget::PlanarDepth, planarW, planarH, desc.DepthFormat, 1, true))) {
                 return false;
@@ -366,8 +418,8 @@ namespace Kite::RHI {
         }
         if (committedIntermediates && desc.EnableReflectionTerms) {
             for (uint32_t level = 0; level < 4; ++level) {
-                const uint32_t colorWidth = std::max(1u, desc.Width >> (level + 1u));
-                const uint32_t colorHeight = std::max(1u, desc.Height >> (level + 1u));
+                const uint32_t colorWidth = std::max(1u, inW >> (level + 1u));
+                const uint32_t colorHeight = std::max(1u, inH >> (level + 1u));
                 auto texture = std::make_unique<RHITexture>();
                 auto native = RHITextureDesc::StorageTexture2D(
                     colorWidth, colorHeight, RHITextureFormat::RGBA16_FLOAT, "ViewTarget_SSRColor" + std::to_string(level));
@@ -377,21 +429,21 @@ namespace Kite::RHI {
         }
         if (committedIntermediates && desc.EnableScreenStorage) {
             auto texture = std::make_unique<RHITexture>();
-            auto native = RHITextureDesc::StorageTexture2D(desc.Width, desc.Height, desc.HDR ? RHITextureFormat::RGBA16_FLOAT : desc.ColorFormat, "ViewTarget_ScreenStorage");
+            auto native = RHITextureDesc::StorageTexture2D(inW, inH, desc.HDR ? RHITextureFormat::RGBA16_FLOAT : desc.ColorFormat, "ViewTarget_ScreenStorage");
             if (!texture->Init(native)) return false;
             candidate.m_Textures[static_cast<size_t>(RHIViewTarget::ScreenStorage)] = std::move(texture);
         }
         if (desc.EnableGTAO) {
             auto texture = std::make_unique<RHITexture>();
             auto native = RHITextureDesc::StorageTexture2D(
-                std::max(1u, desc.Width >> 1), std::max(1u, desc.Height >> 1), RHITextureFormat::RGBA16_FLOAT,
+                std::max(1u, inW >> 1), std::max(1u, inH >> 1), RHITextureFormat::RGBA16_FLOAT,
                 "ViewTarget_GTAO_HalfRes");
             if (!texture->Init(native)) return false;
             candidate.m_Textures[static_cast<size_t>(RHIViewTarget::GTAO)] = std::move(texture);
 
             auto resolvedTexture = std::make_unique<RHITexture>();
             auto resolvedNative = RHITextureDesc::StorageTexture2D(
-                desc.Width, desc.Height, RHITextureFormat::RGBA16_FLOAT,
+                inW, inH, RHITextureFormat::RGBA16_FLOAT,
                 "ViewTarget_GTAO_Resolved");
             if (!resolvedTexture->Init(resolvedNative)) return false;
             candidate.m_Textures[static_cast<size_t>(RHIViewTarget::GTAOResolved)] = std::move(resolvedTexture);
@@ -399,7 +451,7 @@ namespace Kite::RHI {
         if (committedIntermediates && desc.EnableBloom) {
             for (uint32_t level = 0; level < 6; ++level) {
                 uint32_t bloomWidth = 0u, bloomHeight = 0u;
-                if (!ComputeBloomExtent(desc.Width, desc.Height, level, bloomWidth, bloomHeight)) return false;
+                if (!ComputeBloomExtent(inW, inH, level, bloomWidth, bloomHeight)) return false;
                 auto texture = std::make_unique<RHITexture>();
                 auto native = RHITextureDesc::StorageTexture2D(
                     bloomWidth, bloomHeight, RHITextureFormat::RGBA16_FLOAT, "ViewTarget_Bloom" + std::to_string(level));
@@ -435,10 +487,10 @@ namespace Kite::RHI {
             candidate.m_Textures[static_cast<size_t>(RHIViewTarget::DDGIDistance)] = std::move(distTex);
         }
         if (desc.EnableHiZ) {
-            candidate.m_HiZUsefulLevels = ComputeUsefulHiZLevelCount(desc.Width, desc.Height);
-            candidate.m_HiZAllocatedLevels = ComputeAllocatedHiZLevelCount(desc.Width, desc.Height);
-            uint32_t mipWidth = desc.Width;
-            uint32_t mipHeight = desc.Height;
+            candidate.m_HiZUsefulLevels = ComputeUsefulHiZLevelCount(inW, inH);
+            candidate.m_HiZAllocatedLevels = ComputeAllocatedHiZLevelCount(inW, inH);
+            uint32_t mipWidth = inW;
+            uint32_t mipHeight = inH;
             for (uint32_t level = 0; level < candidate.m_HiZAllocatedLevels; ++level) {
                 auto texture = std::make_unique<RHITexture>();
                 auto native = RHITextureDesc::StorageTexture2D(
@@ -455,7 +507,7 @@ namespace Kite::RHI {
             }
         }
         for (uint8_t i = 0; i < desc.HistoryCount; ++i)
-            if (!create(i ? RHIViewTarget::History1 : RHIViewTarget::History0, sceneColor, 1, false)) return false;
+            if (!createOutput(i ? RHIViewTarget::History1 : RHIViewTarget::History0, sceneColor, 1, false)) return false;
         if (desc.HistoryCount > 1 && desc.EnableDepth && desc.Samples == 1 &&
             !create(RHIViewTarget::TAAHistoryDepth, desc.DepthFormat, 1, true)) return false;
         if (desc.EnableVelocity &&
@@ -463,7 +515,7 @@ namespace Kite::RHI {
              !create(RHIViewTarget::MotionPreviousDepth, RHITextureFormat::R32_FLOAT, 1, false))) return false;
         if (desc.EnableReactive && !create(RHIViewTarget::Reactive, RHITextureFormat::R8_UNORM, 1, false)) return false;
         if (desc.EnableVolumetricFog) {
-            const auto froxelExtent = ComputeFroxelGridExtent(desc.Width, desc.Height, desc.FroxelQuality);
+            const auto froxelExtent = ComputeFroxelGridExtent(inW, inH, desc.FroxelQuality);
             if (!froxelExtent.Width || !froxelExtent.Height || !froxelExtent.Depth) return false;
             const auto createFroxel = [&](RHIViewTarget slot) {
                 auto texture = std::make_unique<RHITexture>();

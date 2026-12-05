@@ -57,6 +57,7 @@ namespace Kite::RenderSettingsSync {
         cfg.GTAOStepCount = std::clamp(cfg.GTAOStepCount, 2, 8);
         cfg.ContactShadowSteps = std::clamp(cfg.ContactShadowSteps, 8, 32);
         cfg.SSRMaxSteps = std::clamp(cfg.SSRMaxSteps, 16, 96);
+        cfg.RenderScale = ClampFinite(cfg.RenderScale, RHI::RHIViewTargets::MinRenderScale, RHI::RHIViewTargets::MaxRenderScale, 1.0f);
     }
 
     template<typename TProjectRenderSettings>
@@ -119,6 +120,7 @@ namespace Kite::RenderSettingsSync {
         dst.GTAOStepCount = static_cast<uint32_t>(clamped.GTAOStepCount);
         dst.ContactShadowSteps = static_cast<uint32_t>(clamped.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<uint32_t>(clamped.SSRMaxSteps);
+        dst.RenderScale = clamped.RenderScale;
     }
 
     template<typename TProjectRenderSettings>
@@ -164,6 +166,7 @@ namespace Kite::RenderSettingsSync {
         dst.GTAOStepCount = static_cast<int>(src.GTAOStepCount);
         dst.ContactShadowSteps = static_cast<int>(src.ContactShadowSteps);
         dst.SSRMaxSteps = static_cast<int>(src.SSRMaxSteps);
+        dst.RenderScale = src.RenderScale;
 
         ClampProjectRenderSettings(dst);
     }

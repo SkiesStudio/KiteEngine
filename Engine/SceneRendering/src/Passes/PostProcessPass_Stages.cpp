@@ -118,7 +118,7 @@ namespace Kite::Passes {
             *f.Settings, f.Targets, activeTemporal,
             f.ViewProjectionZO, f.UnjitteredViewProjectionZO, prevUnjitteredVP,
             f.SceneTarget, f.SceneTargetRTV, f.ColorTarget, f.ColorRTV,
-            f.SceneTargetFormat, f.ColorOutputFormat, f.Width, f.Height,
+            f.SceneTargetFormat, f.ColorOutputFormat, f.Width, f.Height, f.OutputWidth, f.OutputHeight,
             f.JitterX, f.JitterY, f.DeltaTime, f.ResetAutoExposure,
             f.UseBloom, f.UseAutoExposure, f.UseTAA, f.UseVelocity, f.UseReactive,
             f.UseToneMap, f.UseFXAA && !f.UseTAA,
@@ -247,6 +247,8 @@ namespace Kite::Passes {
         auto* colorRTV = i.ColorRTV;
         const auto sceneTargetFormat = i.SceneTargetFormat;
         const auto width = i.Width, height = i.Height;
+        const uint32_t outW = i.OutputWidth ? i.OutputWidth : width;
+        const uint32_t outH = i.OutputHeight ? i.OutputHeight : height;
         const auto jitterX = i.JitterX, jitterY = i.JitterY;
         const bool useBloom = i.UseBloom, useAutoExposure = i.UseAutoExposure;
         const bool useTAA = i.UseTAA, useVelocity = i.UseVelocity, useReactive = i.UseReactive, useToneMap = i.UseToneMap;
@@ -529,13 +531,15 @@ namespace Kite::Passes {
             }
 
             if (!beginPass("TAAResolve")) return false;
+            const uint32_t taaOutW = std::max(1u, historyWrite->GetWidth());
+            const uint32_t taaOutH = std::max(1u, historyWrite->GetHeight());
             RHITAAConstants taaConstants{};
             taaConstants.InvViewProj = glm::inverse(i.UnjitteredViewProjectionZO);
             taaConstants.PrevViewProj = temporalSelection.HistoryValid
                 ? i.PreviousUnjitteredViewProjectionZO
                 : i.UnjitteredViewProjectionZO;
-            taaConstants.ScreenSize = glm::vec4(static_cast<float>(width), static_cast<float>(height),
-                                                1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+            taaConstants.ScreenSize = glm::vec4(static_cast<float>(taaOutW), static_cast<float>(taaOutH),
+                                                1.0f / static_cast<float>(taaOutW), 1.0f / static_cast<float>(taaOutH));
             taaConstants.TAAParams = glm::vec4(jitterX, jitterY, settings.TAAFeedbackMin, settings.TAAFeedbackMax);
             const bool hasVelocitySRV = useVelocity && i.VelocityTexture && i.VelocityTexture->IsValid() && i.VelocityTexture->GetSRV() != nullptr;
             const bool hasReactiveSRV = useReactive && i.ReactiveTexture && i.ReactiveTexture->IsValid() && i.ReactiveTexture->GetSRV() != nullptr;
@@ -545,6 +549,10 @@ namespace Kite::Passes {
                 hasReactiveSRV ? 1.0f : 0.0f,
                 0.02f);
             taaConstants.Reserved[1] = glm::vec4(temporalSelection.PreviousJitter, 0.0f, 0.0f);
+            taaConstants.Reserved[2] = glm::vec4(
+                static_cast<float>(width), static_cast<float>(height),
+                1.0f / static_cast<float>(std::max(width, 1u)),
+                1.0f / static_cast<float>(std::max(height, 1u)));
             if (!passUniform().UpdateData(&taaConstants, sizeof(RHITAAConstants))) return false;
 
             nri::Descriptor* currentSRV = taaInputTex->GetSRV();
@@ -583,8 +591,8 @@ namespace Kite::Passes {
             taaRenderingDesc.colorNum = 1;
 
             beginRendering(taaRenderingDesc);
-            commands.SetViewport({0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f});
-            commands.SetScissor({0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height)});
+            commands.SetViewport({0.0f, 0.0f, static_cast<float>(taaOutW), static_cast<float>(taaOutH), 0.0f, 1.0f});
+            commands.SetScissor({0, 0, static_cast<nri::Dim_t>(taaOutW), static_cast<nri::Dim_t>(taaOutH)});
             commands.SetPipeline(taaPipeline);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_TAAPipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
@@ -623,7 +631,7 @@ namespace Kite::Passes {
                                    toneMapInputTex->GetSRV(),
                                    toneOutTexture,
                                    toneOutRTV,
-                                   width, height,
+                                   outW, outH,
                                    i.ColorOutputFormat,
                                    toneConstants, &passUniform(),
                                    useAutoExposure && viewTargets ? viewTargets->GetExposure()->GetSRV() : nullptr)) {
@@ -637,10 +645,10 @@ namespace Kite::Passes {
             if (!beginPass("FXAA")) return false;
             RHIFXAAConstants fxaaConstants{};
             fxaaConstants.ScreenSize = glm::vec4(
-                static_cast<float>(width),
-                static_cast<float>(height),
-                1.0f / static_cast<float>(width),
-                1.0f / static_cast<float>(height)
+                static_cast<float>(outW),
+                static_cast<float>(outH),
+                1.0f / static_cast<float>(outW),
+                1.0f / static_cast<float>(outH)
             );
             fxaaConstants.FXAAParams = glm::vec4(settings.FXAASubpixQuality, settings.FXAAEdgeThreshold, settings.FXAAEdgeThresholdMin, 0.0f);
 
@@ -648,7 +656,7 @@ namespace Kite::Passes {
                             i.IntermediateFXAATarget->GetSRV(),
                             colorTarget,
                             colorRTV,
-                            width, height,
+                            outW, outH,
                             i.ColorOutputFormat,
                             fxaaConstants, nullptr, &passUniform())) {
                 return false;

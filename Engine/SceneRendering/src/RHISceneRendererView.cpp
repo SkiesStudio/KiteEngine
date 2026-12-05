@@ -552,6 +552,15 @@ namespace Kite {
         }
 
         SceneRenderSettings effectiveRequestedSettings = requestedSettings;
+        if (isSubCapture || clearMode != ViewClearMode::ClearColorAndDepth) {
+            effectiveRequestedSettings.RenderScale = 1.0f;
+        }
+        bool renderScaleClamped = false;
+        uint32_t internalWidth = width;
+        uint32_t internalHeight = height;
+        RHIViewTargets::ComputeInternalRenderExtent(
+            width, height, effectiveRequestedSettings.RenderScale,
+            internalWidth, internalHeight, &renderScaleClamped);
         if (!isSubCapture && clearMode != ViewClearMode::ClearColorAndDepth) {
             // Non-destructive overlay onto existing color target must bypass MSAA/HDR/post chains
             // so forward and debug passes draw directly into the preserved color target.
@@ -647,8 +656,11 @@ namespace Kite {
         }
         ViewContextInput viewInput;
         viewInput.Kind = viewKind;
-        viewInput.Width = width;
-        viewInput.Height = height;
+        viewInput.Width = internalWidth;
+        viewInput.Height = internalHeight;
+        viewInput.OutputWidth = width;
+        viewInput.OutputHeight = height;
+        viewInput.RenderScale = settings.RenderScale;
         viewInput.Camera = camera;
         viewInput.Settings = settings;
         viewInput.Targets = viewTargets;
@@ -675,6 +687,9 @@ namespace Kite {
         }
         for (const auto& fallback : backendPolicy.CollectFallbacks(requestedSettings)) {
             viewCtx.Diagnostics().AddFallback(fallback);
+        }
+        if (renderScaleClamped) {
+            viewCtx.Diagnostics().AddFallback("render_scale_clamped:[0.50,1.00]");
         }
         if (!isSubCapture && requestedSettings.EnableVolumetricFog && activeSampleCount != 1) {
             viewCtx.Diagnostics().AddFallback("froxel_targets_disabled:multisampled_depth");
@@ -750,6 +765,14 @@ namespace Kite {
         nri::Descriptor* sceneTargetRTV = colorRTV;
         nri::Descriptor* sceneDepthDSV = depthDSV;
         nri::Format sceneTargetFormat = m_CurrentColorFormat;
+        if (viewTargets->GetDesc().IsScaled() && sceneDepthTexture) {
+            if (auto* internalDepth = viewTargets->Get(RHIViewTarget::InternalDepth);
+                internalDepth && internalDepth->IsValid()) {
+                sceneDepthTexture = internalDepth->GetNative();
+                sceneDepthDSV = internalDepth->GetDSV();
+                m_ExternalDepthTarget = internalDepth;
+            }
+        }
 
         m_ActiveViewTargets = viewTargets;
         m_MSAAColorTarget = viewTargets->Get(RHIViewTarget::MSAAColor);
@@ -777,8 +800,8 @@ namespace Kite {
         float jitterX = 0.0f;
         float jitterY = 0.0f;
         if (jitterScene) {
-            jitterX = (s_Halton2[viewCtx.GetFrameIndex() % 8] - 0.5f) / static_cast<float>(width) * settings.TAAJitterSpread;
-            jitterY = (s_Halton3[viewCtx.GetFrameIndex() % 8] - 0.5f) / static_cast<float>(height) * settings.TAAJitterSpread;
+            jitterX = (s_Halton2[viewCtx.GetFrameIndex() % 8] - 0.5f) / static_cast<float>(internalWidth) * settings.TAAJitterSpread;
+            jitterY = (s_Halton3[viewCtx.GetFrameIndex() % 8] - 0.5f) / static_cast<float>(internalHeight) * settings.TAAJitterSpread;
         }
         viewCtx.SetJitter({ jitterX, jitterY });
         const glm::mat4 unjitteredProjZO = camera.GetProjectionMatrixZO();
@@ -816,6 +839,9 @@ namespace Kite {
         }
 
         const auto passCapabilities = backendPolicy.GetPassCapabilities();
+        const ViewPixelRect internalPixelRect = pixelRect.IsFullTarget(width, height)
+            ? ViewPixelRect{0u, 0u, internalWidth, internalHeight}
+            : pixelRect;
         RecordFramePasses({
             world, reflectionFrame, physicsScene,
             colorTarget, colorRTV, useMSAA, useToneMap, useFXAA,
@@ -827,7 +853,7 @@ namespace Kite {
              passCapabilities.IndexedIndirect, passCapabilities.DrawIndirectCount,
              passCapabilities.VisibilityBuffer, passCapabilities.BindlessMaterials,
              passCapabilities.MeshShaders, passCapabilities.ClusteredForwardPlus},
-            clearMode, pixelRect, effectiveRequestedSettings.EnableRayTracing
+            clearMode, internalPixelRect, effectiveRequestedSettings.EnableRayTracing
         });
     }
 }

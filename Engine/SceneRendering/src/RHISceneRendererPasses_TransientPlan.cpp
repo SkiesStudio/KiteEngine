@@ -254,7 +254,8 @@ namespace Kite {
                 }
             }
             if (needsTransientFXAA) {
-                auto desc = RHITextureDesc::RenderTarget2D(width, height, displayColorFmt, "Transient_FXAA");
+                const auto outputExtent = view.OutputDisplayExtent();
+                auto desc = RHITextureDesc::RenderTarget2D(outputExtent.x, outputExtent.y, displayColorFmt, "Transient_FXAA");
                 resFXAA = addTransientTex("FXAA", std::move(desc));
             }
 

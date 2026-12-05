@@ -1947,6 +1947,12 @@ namespace Kite {
                 settings.EnablePlanarReflections = false;
                 settings.EnableSubsurfaceScattering = false;
             }
+            const float requestedScale = isSubCapture
+                ? 1.0f
+                : (std::isfinite(settings.RenderScale)
+                    ? std::clamp(settings.RenderScale, RHI::RHIViewTargets::MinRenderScale, RHI::RHIViewTargets::MaxRenderScale)
+                    : 1.0f);
+            settings.RenderScale = requestedScale;
             bool enableFroxelTargets = false;
             uint8_t froxelQuality = RHI::RHIViewTargets::DefaultFroxelQualityTier;
             FroxelFogContract::ResolveViewTargetOptions(
@@ -1955,12 +1961,13 @@ namespace Kite {
             const bool linearFog = enableFroxelTargets && FroxelFogContract::RequiresLinearColor(settings, fog);
             const bool linearReflections =
                 (settings.EnableSSR || settings.EnablePlanarReflections) && activeSampleCount == 1u;
-            if ((linearReflections || linearFog) && !settings.EnableToneMapping) {
-                // Compose scene radiance in linear space before tone mapping / gamma conversion.
+            const bool drsScaled = !isSubCapture && (requestedScale < 0.9999f);
+            if ((linearReflections || linearFog || drsScaled) && !settings.EnableToneMapping) {
+                // Compose scene radiance cleanly before upscaling / tone mapping / gamma conversion.
                 settings.EnableToneMapping = true;
-                settings.ToneMappingMode = 0;
+                settings.ToneMappingMode = (drsScaled && !linearReflections && !linearFog) ? 3 : 0;
                 settings.Exposure = 1.0f;
-                settings.Gamma = 2.2f;
+                settings.Gamma = (drsScaled && !linearReflections && !linearFog) ? 1.0f : 2.2f;
             }
             return settings;
         }
@@ -1972,6 +1979,14 @@ namespace Kite {
             RHI::RHIViewTargetDesc desc;
             desc.Width = std::max(1u, input.Width);
             desc.Height = std::max(1u, input.Height);
+            uint32_t internalW = desc.Width;
+            uint32_t internalH = desc.Height;
+            RHI::RHIViewTargets::ComputeInternalRenderExtent(
+                desc.Width, desc.Height,
+                input.IsSubCapture ? 1.0f : resolvedSettings.RenderScale,
+                internalW, internalH);
+            desc.InternalWidth = (internalW != desc.Width || internalH != desc.Height) ? internalW : 0u;
+            desc.InternalHeight = (internalW != desc.Width || internalH != desc.Height) ? internalH : 0u;
             desc.ColorFormat = input.ColorFormat;
             desc.DepthFormat = input.DepthFormat;
             desc.NormalFormat = input.NormalFormat;

@@ -116,7 +116,7 @@ public:
         std::optional<int> FogOverride; // -1 = scene default, 0 = off, 1 = on
         std::optional<int> FogQuality;
         std::optional<int> GTAOSliceCount, GTAOStepCount, ContactShadowSteps, SSRMaxSteps;
-        std::optional<float> FogTemporalWeight, Exposure, PlanarScale;
+        std::optional<float> FogTemporalWeight, Exposure, PlanarScale, RenderScale;
         std::optional<int> HiZLevel;
         std::optional<int> NaniteVisualizeMode;
     };
@@ -214,6 +214,7 @@ private:
     int m_GTAOStepCount = 7;
     int m_ContactShadowSteps = 16;
     int m_SSRMaxSteps = 64;
+    float m_RenderScale = 1.0f;
     int m_FogQuality = static_cast<int>(Kite::FroxelFogQuality::High);
     float m_FogTemporalWeight = 0.8f;
     bool m_EnableToneMapping = true;

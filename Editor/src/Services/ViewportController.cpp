@@ -893,6 +893,16 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Fast approximate anti-aliasing at MSAA 1x when TAA is disabled.");
     fxChanged |= ImGui::Checkbox("Temporal Anti-Aliasing (TAA)", &m_EnableTAA);
     fxTooltip("History-reprojected temporal anti-aliasing with reactive/depth rejection; supersedes FXAA at MSAA 1x.");
+    if (ImGui::SliderFloat("Render Scale (DRS)##FXRenderScale", &m_RenderScale,
+        Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale, "%.2f")) {
+        fxChanged = true;
+    }
+    {
+        uint32_t drsInW = m_ViewportWidth, drsInH = m_ViewportHeight;
+        Kite::RHI::RHIViewTargets::ComputeInternalRenderExtent(m_ViewportWidth, m_ViewportHeight, m_RenderScale, drsInW, drsInH);
+        ImGui::TextDisabled("  Internal: %ux%u -> Display: %ux%u", drsInW, drsInH, m_ViewportWidth, m_ViewportHeight);
+    }
+    fxTooltip("Dynamic Resolution Scaling [0.50..1.00]: scene/lighting passes render at Internal extent before TAA/Post upscaling to native Display.");
     static constexpr int kMSAASampleCounts[] = { 1, 2, 4, 8 };
     static constexpr const char* kMSAALabels[] = { "1x (Off)", "2x", "4x", "8x" };
     int msaaIndex = 0;
@@ -1076,6 +1086,11 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
         m_PlanarReflectionResolutionScale = std::isfinite(*state.PlanarScale)
             ? std::clamp(*state.PlanarScale, Kite::RHI::RHIViewTargets::MinPlanarResolutionScale, Kite::RHI::RHIViewTargets::MaxPlanarResolutionScale)
             : 0.5f;
+    }
+    if (state.RenderScale.has_value()) {
+        m_RenderScale = std::isfinite(*state.RenderScale)
+            ? std::clamp(*state.RenderScale, Kite::RHI::RHIViewTargets::MinRenderScale, Kite::RHI::RHIViewTargets::MaxRenderScale)
+            : 1.0f;
     }
     if (state.ProbeMaxProbes.has_value()) m_ReflectionCaptureMaxProbesPerFrame = std::clamp(*state.ProbeMaxProbes, 1, 8);
     if (state.ProbeMaxFaces.has_value()) m_ReflectionCaptureMaxFacesPerFrame = std::clamp(*state.ProbeMaxFaces, 1, 48);
