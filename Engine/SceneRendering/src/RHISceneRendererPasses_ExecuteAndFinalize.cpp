@@ -60,10 +60,17 @@ namespace Kite {
             using BeginFn = void(*)(void*, std::string_view);
             using EndFn = void(*)(void*, double, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t);
 
-            RendererGraphPassObserver(void* ctx, ViewContext* viewCtx, bool recordTimestamps,
-                                      BeginFn beginFn, EndFn endFn)
+            RendererGraphPassObserver(void* ctx,
+                                      RHI::RHIDevice* device,
+                                      ViewContext* viewCtx,
+                                      uint64_t frameIndex,
+                                      bool recordTimestamps,
+                                      BeginFn beginFn,
+                                      EndFn endFn)
                 : m_Ctx(ctx),
+                  m_Device(device),
                   m_ViewCtx(viewCtx),
+                  m_FrameIndex(frameIndex),
                   m_RecordTimestamps(recordTimestamps),
                   m_BeginFn(beginFn),
                   m_EndFn(endFn) {}
@@ -71,6 +78,9 @@ namespace Kite {
             void OnPassBegin(std::string_view passName, const RHI::RHICommandBuffer& commands) override {
                 m_PassStartTime = std::chrono::steady_clock::now();
                 m_StartCounters = commands.GetCounters();
+                if (m_Device) {
+                    m_Device->StampBreadcrumbBegin(commands, passName, m_FrameIndex);
+                }
                 if (m_ViewCtx) {
                     m_ViewCtx->Diagnostics().BeginPass(std::string(passName));
                 }
@@ -79,7 +89,7 @@ namespace Kite {
                 }
             }
 
-            void OnPassEnd(std::string_view /*passName*/, const RHI::RHICommandBuffer& commands) override {
+            void OnPassEnd(std::string_view passName, const RHI::RHICommandBuffer& commands) override {
                 const double cpuMs = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - m_PassStartTime).count();
                 const auto& endCounters = commands.GetCounters();
@@ -97,6 +107,9 @@ namespace Kite {
 
                 if (m_RecordTimestamps && m_EndFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
                     m_EndFn(m_Ctx, cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
+                }
+                if (m_Device) {
+                    m_Device->StampBreadcrumbEnd(commands, passName, m_FrameIndex);
                 }
                 if (m_ViewCtx && m_ViewCtx->Diagnostics().IsPassActive()) {
                     m_ViewCtx->Diagnostics().EndPass(
@@ -116,7 +129,9 @@ namespace Kite {
 
         private:
             void* m_Ctx = nullptr;
+            RHI::RHIDevice* m_Device = nullptr;
             ViewContext* m_ViewCtx = nullptr;
+            uint64_t m_FrameIndex = 0;
             bool m_RecordTimestamps = false;
             BeginFn m_BeginFn = nullptr;
             EndFn m_EndFn = nullptr;
@@ -294,7 +309,9 @@ namespace Kite {
 
         RendererGraphPassObserver graphObserver(
             this,
+            m_Device,
             &viewCtx,
+            viewCtx.GetFrameIndex(),
             m_ActiveGPUTimestampSlot != static_cast<size_t>(-1),
             [](void* ctx, std::string_view passName) {
                 static_cast<RHISceneRenderer*>(ctx)->BeginGPUTimestampPass(passName);
@@ -714,6 +731,7 @@ namespace Kite {
             mqDiag.OutputDisplayWidth = view.OutputDisplayExtent().x;
             mqDiag.OutputDisplayHeight = view.OutputDisplayExtent().y;
             mqDiag.RenderScale = settings.RenderScale;
+            mqDiag.LastBreadcrumbSummary = m_Device ? m_Device->CaptureBreadcrumbReport().FormatSummary() : std::string{};
             viewCtx.Diagnostics().SetMultiQueueDiagnostic(std::move(mqDiag));
         }
         m_FeatureRegistry.PublishAllDiagnostics(featureCtx);

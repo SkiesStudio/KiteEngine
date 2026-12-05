@@ -146,7 +146,9 @@ namespace Kite {
             return true;
         }
 
+        device.StampBreadcrumbBegin(copyCmd, "VirtualGeometryAsyncCopyUpload", m_TotalAsyncCopySubmissions + 1ull);
         m_UploadStreamer.CmdCopyStreamedData(copyCmd, copyBatch);
+        device.StampBreadcrumbEnd(copyCmd, "VirtualGeometryAsyncCopyUpload", m_TotalAsyncCopySubmissions + 1ull);
         if (!copyCmd.End()) {
             for (const auto& up : stagedUploads) {
                 m_PagePool.RetireSlot(up.PhysicalSlot, {});

@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHIDiagnostics.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -259,6 +260,10 @@ namespace Kite::RHI {
                 ? std::filesystem::path{}
                 : PathFromUtf8(desc.DriverPipelineCacheDirectory);
             m_DriverPipelineCache.Init(m_Device, m_NRI.Core, desc.EnableDriverPipelineCache, cacheDir);
+            m_LastCrashBreadcrumbReport = {};
+            if (!m_BreadcrumbTracker.Init(m_Device, m_NRI.Core)) {
+                KITE_CORE_WARN("RHIDevice: GPU crash breadcrumb tracker unavailable on current device");
+            }
         }
         if (desc.ProbeTransientAliasingOnInit &&
             m_Capabilities.HasPlacedResourcePrimitives &&
@@ -606,7 +611,22 @@ namespace Kite::RHI {
         if (result == nri::Result::NOT_READY && !timedOut) return false;
         const bool ambiguous = operation == "QueueSubmit" || operation == "QueueDrain";
         if (ambiguous) m_UnresolvedWork = true;
-        if (!m_FirstError) m_FirstError = RHIGPUError{result, GetBackend() == RHIType::None ? m_Desc.PreferredBackend : GetBackend(), std::string(operation), std::string(resource), ambiguous, timedOut};
+        if (!m_FirstError) m_FirstError = RHIGPUError{result, GetBackend() == RHIType::None ? m_Desc.PreferredBackend : GetBackend(), std::string(operation), std::string(resource), ambiguous, timedOut, {}};
+        if (m_Initialized && m_BreadcrumbTracker.IsInitialized() &&
+            (result == nri::Result::DEVICE_LOST || result == nri::Result::FAILURE || timedOut)) {
+            const auto report = CaptureBreadcrumbReport();
+            const std::string summary = report.FormatSummary();
+            if (m_FirstError && m_FirstError->BreadcrumbSummary.empty()) {
+                m_FirstError->BreadcrumbSummary = summary;
+            }
+            if (result == nri::Result::DEVICE_LOST || !m_LastCrashBreadcrumbReport.Valid) {
+                m_LastCrashBreadcrumbReport = report;
+            }
+            if (result == nri::Result::DEVICE_LOST) {
+                KITE_CORE_ERROR("RHI DEVICE_LOST Breadcrumbs (op={0}, res={1}): {2}",
+                                operation, resource, summary);
+            }
+        }
         if (m_Initialized) {
             if (result == nri::Result::DEVICE_LOST) SetState(RHIDeviceState::Lost);
             else if (GetState() != RHIDeviceState::Lost) {
@@ -915,6 +935,35 @@ namespace Kite::RHI {
         return RHIDriverPipelineCache::GetDefaultDirectory();
     }
 
+    uint32_t RHIDevice::StampBreadcrumbBegin(const RHICommandBuffer& cmd, std::string_view passName, uint64_t frameIndex) {
+        if (!IsNativeReady() || !CanSubmit() || !m_BreadcrumbTracker.IsInitialized() || !cmd.IsRecording()) {
+            return 0u;
+        }
+        nri::CommandBuffer* nativeCmd = cmd.GetNative();
+        if (!nativeCmd) {
+            return 0u;
+        }
+        return m_BreadcrumbTracker.StampPassBegin(m_NRI.Core, nativeCmd, cmd.GetQueueType(), passName, frameIndex);
+    }
+
+    uint32_t RHIDevice::StampBreadcrumbEnd(const RHICommandBuffer& cmd, std::string_view passName, uint64_t frameIndex) {
+        if (!IsNativeReady() || !CanSubmit() || !m_BreadcrumbTracker.IsInitialized() || !cmd.IsRecording()) {
+            return 0u;
+        }
+        nri::CommandBuffer* nativeCmd = cmd.GetNative();
+        if (!nativeCmd) {
+            return 0u;
+        }
+        return m_BreadcrumbTracker.StampPassEnd(m_NRI.Core, nativeCmd, cmd.GetQueueType(), passName, frameIndex);
+    }
+
+    RHIGPUBreadcrumbReport RHIDevice::CaptureBreadcrumbReport() const {
+        if (!m_BreadcrumbTracker.IsInitialized()) {
+            return {};
+        }
+        return m_BreadcrumbTracker.ReadbackReport(GetEpoch());
+    }
+
     void RHIDevice::ReleaseNative(std::function<void()> release) {
         if (m_UnresolvedWork && GetState() == RHIDeviceState::Stopping) m_DeferredCleanup.push_back(std::move(release));
         else release();
@@ -958,6 +1007,7 @@ namespace Kite::RHI {
         if (!WaitIdle() && GetState() != RHIDeviceState::Lost) return false;
 
         m_DriverPipelineCache.Shutdown(m_NRI.Core);
+        m_BreadcrumbTracker.Shutdown(m_NRI.Core);
 
         if (m_IdleFence) { m_NRI.Core.DestroyFence(m_IdleFence); m_IdleFence = nullptr; }
         for (auto& tl : m_QueueTimelines) {

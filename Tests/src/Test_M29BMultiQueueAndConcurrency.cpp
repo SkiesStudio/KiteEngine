@@ -28,6 +28,7 @@
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHITexture.hpp>
 
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -1072,6 +1073,286 @@ namespace {
         return ok;
     }
 
+    // Subtest 7: GPU Crash Breadcrumbs & Multi-Queue DEVICE_LOST Recovery (C29B-12)
+    bool TestSubtest7_GPUBreadcrumbsAndDeviceLostRecovery(RHI::RHIType backend, const char* label) {
+        bool ok = true;
+        const uint64_t errBefore = RHI::GetRHIValidationErrorCount();
+
+        auto& device = RHI::RHIDevice::Get();
+        RHI::RHIDeviceDesc devDesc{};
+        devDesc.PreferredBackend = backend;
+        devDesc.AllowFallback = false;
+        devDesc.Headless = true;
+        devDesc.EnableValidation = true;
+        devDesc.ProbeTransientAliasingOnInit = false;
+        if (!device.Init(devDesc)) {
+            std::cerr << "[WARN] Headless " << label << " unavailable in Subtest7; skipping.\n";
+            return true;
+        }
+
+        uint64_t epoch1 = 0;
+        {
+            epoch1 = device.GetEpoch();
+            auto& svc = RenderService::Get();
+            ok &= Check(svc.Init(), std::string(label) + " Subtest7 Epoch1 RenderService::Init failed");
+            if (!ok) {
+                device.Shutdown();
+                return false;
+            }
+
+            {
+                struct Epoch1Guard {
+                    RHI::RHIDevice& Dev;
+                    ~Epoch1Guard() {
+                        if (Dev.GetState() != RHI::RHIDeviceState::Lost) {
+                            Dev.WaitIdle();
+                        }
+                        RenderService::Get().Shutdown();
+                        RHI::RHIBindlessRegistry::Get().Shutdown();
+                        RHI::RHIPipelineCache::Get().Clear();
+                        Dev.Shutdown();
+                        if (RHI::RHIShaderCompiler::Get().IsInitialized()) {
+                            RHI::RHIShaderCompiler::Get().Shutdown();
+                        }
+                        if (JobSystem::IsInitialized() && JobSystem::IsMainThread()) {
+                            JobSystem::Shutdown();
+                        }
+                    }
+                } epoch1Guard{ device };
+
+                auto scene = std::make_unique<Scene>();
+                auto plane = BuildPlaneMesh();
+                auto box = BuildBoxMesh();
+                RHI::RHIMaterialDesc md{};
+                md.Name = "M29B_BreadcrumbMat";
+                md.ShadingModel = RHI::RHIShadingModel::SolidColor;
+                md.BaseColor = { 0.35f, 0.72f, 0.92f, 1.0f };
+                auto mat = std::make_shared<RHI::RHIMaterial>(md);
+                {
+                    Entity eFloor = scene->CreateEntity("Floor");
+                    auto& mc = scene->GetRegistry().emplace<MeshInstance3D>(static_cast<entt::entity>(eFloor));
+                    mc.RHIMeshAsset = plane;
+                    mc.RHIMaterialAsset = mat;
+                }
+                {
+                    Entity eBox = scene->CreateEntity("Box");
+                    const entt::entity ent = static_cast<entt::entity>(eBox);
+                    auto& mc = scene->GetRegistry().emplace<MeshInstance3D>(ent);
+                    mc.RHIMeshAsset = box;
+                    mc.RHIMaterialAsset = mat;
+                    scene->GetRegistry().get<TransformComponent>(ent).Translation = { 0.0f, 0.25f, -3.0f };
+                    scene->MarkTransformDirty(ent);
+                }
+                Entity sun = scene->CreateEntity("Sun");
+                auto& dl = scene->GetRegistry().emplace<DirectionalLightComponent>(static_cast<entt::entity>(sun));
+                dl.Intensity = 2.6f;
+                dl.CastShadows = true;
+                scene->UpdateWorldTransforms();
+
+                PerspectiveCamera cam;
+                cam.SetPerspective(60.0f, 256.0f / 144.0f, 0.1f, 80.0f);
+                cam.SetViewMatrix(glm::lookAt(glm::vec3{ 0.0f, 0.8f, 2.5f },
+                                              glm::vec3{ 0.0f, 0.25f, -3.0f },
+                                              glm::vec3{ 0.0f, 1.0f, 0.0f }),
+                                  { 0.0f, 0.8f, 2.5f });
+                RenderWorld world{};
+                ExtractRenderWorldInto(*scene, world, {});
+
+                constexpr uint32_t W = 256u, H = 144u;
+                RHI::RHITexture col1, dep1;
+                auto colDesc = RHI::RHITextureDesc::RenderTarget2D(W, H, RHI::RHITextureFormat::RGBA8_UNORM, "M29B_BC_Col1");
+                colDesc.Usage = colDesc.Usage | RHI::RHITextureUsage::CopySource | RHI::RHITextureUsage::ShaderResource;
+                auto depDesc = RHI::RHITextureDesc::DepthStencil2D(W, H, RHI::RHITextureFormat::D32_FLOAT, "M29B_BC_Dep1");
+                ok &= Check(col1.Init(colDesc) && dep1.Init(depDesc),
+                            std::string(label) + " Subtest7 Epoch1 target init failed");
+
+                ViewRequest req{};
+                req.Kind = RenderViewKind::Main;
+                req.Width = W;
+                req.Height = H;
+                req.Camera = cam;
+                req.ColorTarget = &col1;
+                req.DepthTarget = &dep1;
+                req.Settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+                req.Settings.EnableClusteredLighting = true;
+                req.Settings.EnableGTAO = true;
+                req.Settings.EnableVolumetricFog = true;
+                req.Settings.EnableToneMapping = true;
+                req.Settings.EnableTAA = true;
+                req.Settings.EnableAsyncCompute = true;
+                req.Settings.EnableSkybox = false;
+                req.CameraCut = true;
+                ok &= Check(svc.RenderView(world, req).Success, std::string(label) + " Subtest7 Epoch1 render failed");
+                const auto liveDiag = svc.GetLastFrameDiagnostics();
+                ok &= Check(device.WaitIdle(), std::string(label) + " Subtest7 WaitIdle failed");
+
+                // 1. Live multi-queue breadcrumb verification
+                const auto liveReport = device.CaptureBreadcrumbReport();
+                ok &= Check(liveReport.Valid && liveReport.DeviceEpoch == epoch1,
+                            std::string(label) + " Subtest7 live breadcrumb report invalid or epoch mismatch");
+                ok &= Check(liveReport.Queues[0].LastCompletedMarker > 0u &&
+                            !liveReport.Queues[0].LastCompletedPass.empty(),
+                            std::string(label) + " Subtest7 Graphics breadcrumb not completed");
+                if (device.HasHardwareComputeQueue()) {
+                    ok &= Check(liveReport.Queues[1].LastCompletedMarker > 0u,
+                                std::string(label) + " Subtest7 AsyncCompute breadcrumb not completed");
+                }
+                ok &= Check(liveDiag.MultiQueueTelemetry.LastBreadcrumbSummary.find("Graphics[") != std::string::npos,
+                            std::string(label) + " Subtest7 MultiQueueTelemetry.LastBreadcrumbSummary missing Graphics entry");
+
+                // 2. AsyncCopy queue breadcrumb probe
+                {
+                    RHI::RHICommandBuffer copyCmd;
+                    ok &= Check(copyCmd.Init(device.GetCopyQueue()) && copyCmd.Begin(),
+                                std::string(label) + " Subtest7 AsyncCopy probe cmd begin failed");
+                    const uint32_t seqBegin = device.StampBreadcrumbBegin(copyCmd, "M29B_AsyncCopyProbe", 77ull);
+                    const uint32_t seqEnd = device.StampBreadcrumbEnd(copyCmd, "M29B_AsyncCopyProbe", 77ull);
+                    ok &= Check(seqBegin > 0u && seqEnd > seqBegin && copyCmd.End(),
+                                std::string(label) + " Subtest7 AsyncCopy probe stamp/end failed");
+                    ok &= Check(copyCmd.Submit(device.GetCopyQueue()) && device.WaitIdle(),
+                                std::string(label) + " Subtest7 AsyncCopy probe submit/wait failed");
+                    const size_t copySlotIdx = device.HasHardwareCopyQueue() ? 2u : 0u;
+                    const auto copyReport = device.CaptureBreadcrumbReport();
+                    ok &= Check(copyReport.Queues[copySlotIdx].LastCompletedPass == "M29B_AsyncCopyProbe" &&
+                                copyReport.Queues[copySlotIdx].LastFrameIndex == 77ull,
+                                std::string(label) + " Subtest7 AsyncCopy probe readback mismatch");
+                }
+
+                // 3. Simulated TDR / DEVICE_LOST with unfinished pass marker in Graphics ring
+                {
+                    RHI::RHICommandBuffer faultCmd;
+                    ok &= Check(faultCmd.Init(device.GetGraphicsQueue()) && faultCmd.Begin(),
+                                std::string(label) + " Subtest7 faultCmd init/begin failed");
+                    const uint32_t tdrSeq = device.StampBreadcrumbBegin(faultCmd, "M29B_SimulatedTDRPass", 99ull);
+                    ok &= Check(tdrSeq > 0u && faultCmd.End(),
+                                std::string(label) + " Subtest7 faultCmd stamp/end failed");
+                    {
+                        RHI::ScopedRHIFault fault([](std::string_view op) -> std::optional<nri::Result> {
+                            if (op == "QueueSubmit") {
+                                return nri::Result::DEVICE_LOST;
+                            }
+                            return std::nullopt;
+                        });
+                        const bool submitOk = faultCmd.Submit(device.GetGraphicsQueue());
+                        ok &= Check(!submitOk, std::string(label) + " Subtest7 injected DEVICE_LOST submit must fail");
+                    }
+                    ok &= Check(device.GetState() == RHI::RHIDeviceState::Lost,
+                                std::string(label) + " Subtest7 expected RHIDeviceState::Lost");
+                    const auto firstErr = device.GetFirstError();
+                    ok &= Check(firstErr.has_value() &&
+                                firstErr->NativeResult == nri::Result::DEVICE_LOST &&
+                                firstErr->BreadcrumbSummary.find("M29B_SimulatedTDRPass") != std::string::npos,
+                                std::string(label) + " Subtest7 FirstError BreadcrumbSummary missing simulated TDR pass");
+                    const auto& crashReport = device.GetLastCrashBreadcrumbReport();
+                    ok &= Check(crashReport.Valid &&
+                                crashReport.DeviceEpoch == epoch1 &&
+                                crashReport.Queues[0].ActiveIncompletePass == "M29B_SimulatedTDRPass",
+                                std::string(label) + " Subtest7 CrashBreadcrumbReport active pass mismatch");
+                }
+            }
+
+            // 4. Verify Epoch1 shutdown completed cleanly
+            ok &= Check(device.GetState() == RHI::RHIDeviceState::Uninitialized,
+                        std::string(label) + " Subtest7 expected Uninitialized after Lost shutdown");
+        }
+
+        // 5. Full DeviceEpoch recovery and clean post-recovery render + breadcrumbs
+        ok &= Check(device.Init(devDesc), std::string(label) + " Subtest7 Epoch2 recovery RHIDevice::Init failed");
+        const uint64_t epoch2 = device.GetEpoch();
+        ok &= Check(epoch2 > epoch1 && device.GetState() == RHI::RHIDeviceState::Ready,
+                    std::string(label) + " Subtest7 Epoch2 must advance beyond Epoch1 and be Ready");
+
+        {
+            struct Epoch2Guard {
+                RHI::RHIDevice& Dev;
+                ~Epoch2Guard() {
+                    Dev.WaitIdle();
+                    RenderService::Get().Shutdown();
+                    RHI::RHIBindlessRegistry::Get().Shutdown();
+                    RHI::RHIPipelineCache::Get().Clear();
+                    Dev.Shutdown();
+                    if (RHI::RHIShaderCompiler::Get().IsInitialized()) {
+                        RHI::RHIShaderCompiler::Get().Shutdown();
+                    }
+                    if (JobSystem::IsInitialized() && JobSystem::IsMainThread()) {
+                        JobSystem::Shutdown();
+                    }
+                }
+            } epoch2Guard{ device };
+
+            auto& svc2 = RenderService::Get();
+            ok &= Check(svc2.Init(), std::string(label) + " Subtest7 Epoch2 RenderService::Init failed");
+            auto scene2 = std::make_unique<Scene>();
+            auto box2 = BuildBoxMesh();
+            RHI::RHIMaterialDesc md2{};
+            md2.Name = "M29B_BreadcrumbMat2";
+            md2.ShadingModel = RHI::RHIShadingModel::SolidColor;
+            md2.BaseColor = { 0.85f, 0.55f, 0.25f, 1.0f };
+            auto mat2 = std::make_shared<RHI::RHIMaterial>(md2);
+            {
+                Entity eBox = scene2->CreateEntity("RecoveredBox");
+                const entt::entity ent = static_cast<entt::entity>(eBox);
+                auto& mc = scene2->GetRegistry().emplace<MeshInstance3D>(ent);
+                mc.RHIMeshAsset = box2;
+                mc.RHIMaterialAsset = mat2;
+                scene2->GetRegistry().get<TransformComponent>(ent).Translation = { 0.0f, 0.2f, -2.5f };
+                scene2->MarkTransformDirty(ent);
+            }
+            Entity sun2 = scene2->CreateEntity("Sun2");
+            auto& dl2 = scene2->GetRegistry().emplace<DirectionalLightComponent>(static_cast<entt::entity>(sun2));
+            dl2.Intensity = 2.6f;
+            scene2->UpdateWorldTransforms();
+
+            PerspectiveCamera cam2;
+            cam2.SetPerspective(60.0f, 256.0f / 144.0f, 0.1f, 80.0f);
+            cam2.SetViewMatrix(glm::lookAt(glm::vec3{ 0.0f, 0.6f, 2.2f },
+                                           glm::vec3{ 0.0f, 0.2f, -2.5f },
+                                           glm::vec3{ 0.0f, 1.0f, 0.0f }),
+                               { 0.0f, 0.6f, 2.2f });
+            RenderWorld world2{};
+            ExtractRenderWorldInto(*scene2, world2, {});
+
+            constexpr uint32_t W = 256u, H = 144u;
+            RHI::RHITexture col2, dep2;
+            auto colDesc = RHI::RHITextureDesc::RenderTarget2D(W, H, RHI::RHITextureFormat::RGBA8_UNORM, "M29B_BC_Col2");
+            colDesc.Usage = colDesc.Usage | RHI::RHITextureUsage::CopySource | RHI::RHITextureUsage::ShaderResource;
+            auto depDesc = RHI::RHITextureDesc::DepthStencil2D(W, H, RHI::RHITextureFormat::D32_FLOAT, "M29B_BC_Dep2");
+            ok &= Check(col2.Init(colDesc) && dep2.Init(depDesc),
+                        std::string(label) + " Subtest7 Epoch2 target init failed");
+
+            ViewRequest req2{};
+            req2.Kind = RenderViewKind::Main;
+            req2.Width = W;
+            req2.Height = H;
+            req2.Camera = cam2;
+            req2.ColorTarget = &col2;
+            req2.DepthTarget = &dep2;
+            req2.Settings.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+            req2.Settings.EnableClusteredLighting = true;
+            req2.Settings.EnableToneMapping = true;
+            req2.Settings.EnableTAA = false;
+            req2.Settings.EnableSkybox = false;
+            req2.CameraCut = true;
+            ok &= Check(svc2.RenderView(world2, req2).Success, std::string(label) + " Subtest7 Epoch2 render failed");
+            ok &= Check(device.WaitIdle(), std::string(label) + " Subtest7 Epoch2 WaitIdle failed");
+
+            std::vector<uint8_t> px2;
+            ok &= Check(ReadbackTextureRGBA8(device, col2, RHI::RHIResourceLayout::ShaderResource, W, H, px2),
+                        std::string(label) + " Subtest7 Epoch2 readback failed");
+            ok &= Check(HasNonBlackPixels(px2), std::string(label) + " Subtest7 Epoch2 rendered frame is blank");
+
+            const auto recReport = device.CaptureBreadcrumbReport();
+            ok &= Check(recReport.Valid && recReport.DeviceEpoch == epoch2 && recReport.Queues[0].LastCompletedMarker > 0u,
+                        std::string(label) + " Subtest7 Epoch2 breadcrumb recovery mismatch");
+        }
+
+        ok &= Check(RHI::GetRHIValidationErrorCount() == errBefore,
+                    std::string(label) + " Subtest7 must record 0 NRI errors");
+        std::cout << (ok ? "[PASS] " : "[FAIL] ") << label
+                  << " Subtest 7 (Breadcrumbs + Simulated TDR DEVICE_LOST Epoch " << epoch1 << "->" << epoch2 << " recovered)\n";
+        return ok;
+    }
+
     bool RunBackendTests(RHI::RHIType backend, const char* label, uint32_t stressFrames) {
         MemoryTelemetryRegistry::Get().ResetForTests();
 
@@ -1117,6 +1398,7 @@ namespace {
 
         // Subtest 4 initializes and owns RHIDevice strictly on RenderWorker's dedicated thread.
         ok &= Check(TestSubtest4_RenderWorkerOwnershipStress(backend, label, stressFrames), "TestSubtest4_RenderWorkerOwnershipStress");
+        ok &= Check(TestSubtest7_GPUBreadcrumbsAndDeviceLostRecovery(backend, label), "TestSubtest7_GPUBreadcrumbsAndDeviceLostRecovery");
         return ok;
     }
 

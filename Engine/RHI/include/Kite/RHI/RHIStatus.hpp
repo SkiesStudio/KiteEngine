@@ -22,6 +22,7 @@ namespace Kite::RHI {
         std::string Resource;
         bool SubmissionAmbiguous = false;
         bool TimedOut = false;
+        std::string BreadcrumbSummary;
     };
 
     // Operation scopes attach the caller's resource/pass to a native failure.

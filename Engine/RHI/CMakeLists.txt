@@ -33,6 +33,7 @@ add_library(KiteRHI OBJECT
     src/RHIParallelRecording.cpp
     src/RHITransientResources.cpp
     src/RHITransientAliasing.cpp
+    src/RHIGPUBreadcrumbs.cpp
 )
 add_library(Kite::RHI ALIAS KiteRHI)
 

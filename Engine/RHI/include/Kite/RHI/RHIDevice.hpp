@@ -4,6 +4,7 @@
 #include <Kite/RHI/RHIStatus.hpp>
 #include <Kite/RHI/RHIResource.hpp>
 #include <Kite/RHI/RHIDriverPipelineCache.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 
 #include <NRI.h>
 #include <Extensions/NRIDeviceCreation.h>
@@ -19,6 +20,8 @@
 #include <functional>
 
 namespace Kite::RHI {
+
+    class RHICommandBuffer;
 
     struct NRIInterfaces {
         nri::CoreInterface Core = {};
@@ -136,6 +139,12 @@ namespace Kite::RHI {
         KITE_API bool SaveDriverPipelineCache(bool force = false);
         KITE_API static std::filesystem::path GetDefaultDriverPipelineCacheDirectory();
 
+        // GPU Crash Breadcrumbs (C29B-12): ring-buffered per-queue marker copy + recovery attribution
+        KITE_API uint32_t StampBreadcrumbBegin(const RHICommandBuffer& cmd, std::string_view passName, uint64_t frameIndex = 0);
+        KITE_API uint32_t StampBreadcrumbEnd(const RHICommandBuffer& cmd, std::string_view passName, uint64_t frameIndex = 0);
+        KITE_API RHIGPUBreadcrumbReport CaptureBreadcrumbReport() const;
+        const RHIGPUBreadcrumbReport& GetLastCrashBreadcrumbReport() const { return m_LastCrashBreadcrumbReport; }
+
     private:
         friend class RHITransientResources;
         static constexpr uint64_t PackState(RHIDeviceState state, uint64_t epoch) {
@@ -180,6 +189,8 @@ namespace Kite::RHI {
         uint64_t m_QueueDrainCount = 0;
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
         RHIDriverPipelineCache m_DriverPipelineCache;
+        RHIGPUBreadcrumbTracker m_BreadcrumbTracker;
+        RHIGPUBreadcrumbReport m_LastCrashBreadcrumbReport{};
     };
 
     KITE_API uint32_t ConvertNRIFormatToVK(nri::Format format);
