@@ -2392,4 +2392,25 @@ namespace Kite {
             m_VFXSimulationPass->UnregisterCustomGeneration(customKey);
         }
     }
+
+    void RHISceneRenderer::SetClusterLimitsOverrideForTest(std::optional<uint32_t> maxPerCluster,
+                                                           std::optional<uint32_t> maxTotalIndices) {
+        m_TestClusterMaxPerClusterOverride = maxPerCluster;
+        m_TestClusterMaxTotalIndicesOverride = maxTotalIndices;
+    }
+
+    bool RHISceneRenderer::GetVFXRootSignatureAuditForTest(uint32_t& outRootConstants,
+                                                           uint32_t& outRootDescriptors,
+                                                           uint32_t& outDescriptorSets,
+                                                           uint32_t& outTotalDwords) const {
+        if (!m_VFXTranslucentPass || !m_VFXTranslucentPass->IsInitialized()) {
+            return false;
+        }
+        const auto& audit = m_VFXTranslucentPass->GetReflectionAudit();
+        outRootConstants = audit.RootConstantCount;
+        outRootDescriptors = audit.RootDescriptorCount;
+        outDescriptorSets = audit.DescriptorSetCount;
+        outTotalDwords = audit.TotalRootSignatureDwords;
+        return audit.Valid;
+    }
 }

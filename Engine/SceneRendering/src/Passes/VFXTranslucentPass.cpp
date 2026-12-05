@@ -5,6 +5,8 @@
 #include "SceneFrameState.hpp"
 #include "VFXSimulationPass.hpp"
 #include "VFXViewPreparePass.hpp"
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/ClusteredLightData.hpp>
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
@@ -12,6 +14,7 @@
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MaterialTextureCache.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/ViewContext.hpp>
@@ -142,6 +145,12 @@ namespace Kite::Passes {
         m_PreTransparentStage.ClearFrameInputs();
         m_PostTransparentStage.ClearFrameInputs();
         m_PreparedDraws.clear();
+        for (auto& slot : m_Slots) {
+            if (slot.TrackedGpuBytes > 0ull) {
+                MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, slot.TrackedGpuBytes);
+                slot.TrackedGpuBytes = 0ull;
+            }
+        }
         m_Slots.clear();
         m_GraphPolicySamplers.clear();
         m_GraphShadowSampler.Shutdown();
@@ -150,6 +159,10 @@ namespace Kite::Passes {
         m_DisabledProbeCBV.Shutdown();
         m_DisabledDDGICBV.Shutdown();
         m_DisabledFogCBV.Shutdown();
+        m_DummyClusterLightsBuffer.Shutdown();
+        m_DummyClusterIndicesBuffer.Shutdown();
+        m_DummyClusterGridBuffer.Shutdown();
+        m_DummyClusterHeaderBuffer.Shutdown();
         m_DummyCustomDataBuffer.Shutdown();
         m_DummyRibbonBuffer.Shutdown();
         m_QuadIndexBuffer.Shutdown();
@@ -213,7 +226,7 @@ namespace Kite::Passes {
         m_ReflectionAudit = {};
         m_ReflectionAudit.RootConstantCount = 0;
         m_ReflectionAudit.RootDescriptorCount = 6; // b0, b1, b2, b6, b7, b8
-        m_ReflectionAudit.DescriptorSetCount = 4;  // space1, space2, space5, space7
+        m_ReflectionAudit.DescriptorSetCount = 5;  // space1, space2, space5, space7, space3
         m_ReflectionAudit.TotalRootSignatureDwords =
             m_ReflectionAudit.RootConstantCount +
             m_ReflectionAudit.RootDescriptorCount * 2u +
@@ -301,11 +314,20 @@ namespace Kite::Passes {
         space7Range.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         space7Range.flags = nri::DescriptorRangeBits::NONE;
 
-        nri::DescriptorSetDesc sets[4]{};
+        // Set 4 -> space3 (Clustered lighting SRVs t1..t4)
+        nri::DescriptorRangeDesc space3Range{};
+        space3Range.baseRegisterIndex = 1u;
+        space3Range.descriptorNum = 4u;
+        space3Range.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        space3Range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        space3Range.flags = nri::DescriptorRangeBits::NONE;
+
+        nri::DescriptorSetDesc sets[5]{};
         sets[0] = {1u, &space1Range, 1u};
         sets[1] = {2u, space2Ranges, 2u};
         sets[2] = {5u, &space5Range, 1u};
         sets[3] = {7u, &space7Range, 1u};
+        sets[4] = {3u, &space3Range, 1u};
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0u;
@@ -316,7 +338,7 @@ namespace Kite::Passes {
         layoutDesc.rootSamplers = rootSamplers;
         layoutDesc.rootSamplerNum = 2u;
         layoutDesc.descriptorSets = sets;
-        layoutDesc.descriptorSetNum = 4u;
+        layoutDesc.descriptorSetNum = 5u;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         if (!m_PipelineLayout.Init(layoutDesc)) {
             return false;
@@ -374,6 +396,20 @@ namespace Kite::Passes {
         const glm::vec4 dummyCustom{0.0f};
         if (!m_DummyCustomDataBuffer.Init(RHIBufferDesc::Structured(
                 1u, sizeof(glm::vec4), false, RHIMemoryLocation::HostUpload, "VFX_DummyCustomData"), &dummyCustom)) {
+            return false;
+        }
+        const ClusterLightHeader disabledClusterHdr{};
+        const uint32_t disabledClusterCell[4]{ 0u, 0u, kClusterNoOverflow, 0u };
+        const uint32_t disabledClusterIndex = 0u;
+        const ClusteredLightRecord disabledClusterLight{};
+        if (!m_DummyClusterHeaderBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(ClusterLightHeader), false, RHIMemoryLocation::HostUpload, "VFX_DummyClusterHdr"), &disabledClusterHdr) ||
+            !m_DummyClusterGridBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(ClusterGridCell), false, RHIMemoryLocation::HostUpload, "VFX_DummyClusterGrid"), disabledClusterCell) ||
+            !m_DummyClusterIndicesBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "VFX_DummyClusterIdx"), &disabledClusterIndex) ||
+            !m_DummyClusterLightsBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(ClusteredLightRecord), false, RHIMemoryLocation::HostUpload, "VFX_DummyClusterLights"), &disabledClusterLight)) {
             return false;
         }
         const RHIVolumetricFogConstants disabledFog{};
@@ -504,13 +540,86 @@ namespace Kite::Passes {
         slot.Space2Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1u);
         slot.Space5Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2u);
         slot.Space7Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 3u);
+        slot.Space3Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 4u);
         slot.VelocitySpace2Set = slot.DescriptorPool.AllocateDescriptorSet(m_VelocityParticlePipelineLayout, 2u);
-        if (!slot.Space2Set || !slot.Space5Set || !slot.Space7Set || !slot.VelocitySpace2Set ||
+        if (!slot.Space2Set || !slot.Space3Set || !slot.Space5Set || !slot.Space7Set || !slot.VelocitySpace2Set ||
             !slot.DescriptorPool.UpdateTextureRange(slot.VelocitySpace2Set, 0u, 0u,
-                { m_DummyDecalHashTexture.GetSRV(), m_DummyDecalHashTexture.GetSRV() })) {
+                { m_DummyDecalHashTexture.GetSRV(), m_DummyDecalHashTexture.GetSRV() }) ||
+            !slot.DescriptorPool.UpdateBufferRange(slot.Space3Set, 0u, 0u, {
+                m_DummyClusterHeaderBuffer.GetSRV(),
+                m_DummyClusterGridBuffer.GetSRV(),
+                m_DummyClusterIndicesBuffer.GetSRV(),
+                m_DummyClusterLightsBuffer.GetSRV() })) {
             return false;
         }
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
+    }
+
+    void VFXTranslucentPass::UpdateSlotTelemetry(FrameSlot& slot) {
+        const uint64_t newBytes =
+            slot.ParticlesBuffer.GetSize() +
+            slot.IndicesBuffer.GetSize() +
+            slot.HeadersBuffer.GetSize() +
+            slot.CustomDataBuffer.GetSize() +
+            slot.DrawCBVBuffer.GetSize() +
+            slot.RibbonNodesBuffer.GetSize() +
+            slot.RibbonIndexBuffer.GetSize() +
+            slot.VelocityMatBuffer.GetSize();
+        if (newBytes > slot.TrackedGpuBytes) {
+            MemoryTelemetryRegistry::Get().RecordAlloc(MemoryDomain::VFXPools, newBytes - slot.TrackedGpuBytes);
+        } else if (slot.TrackedGpuBytes > newBytes) {
+            MemoryTelemetryRegistry::Get().RecordFree(MemoryDomain::VFXPools, slot.TrackedGpuBytes - newBytes);
+        }
+        slot.TrackedGpuBytes = newBytes;
+    }
+
+    bool VFXTranslucentPass::UpdateSpace3Set(FrameSlot& slot, const SceneFrameState& fs) {
+        if (!m_Device || !slot.Space3Set) {
+            return false;
+        }
+        const bool hasSceneSRVs = fs.ClusterHeaderSRV && fs.ClusterGridSRV &&
+                                  fs.ClusterIndicesSRV && fs.ClusterLightsSRV;
+        nri::Descriptor* hdrSRV = hasSceneSRVs ? fs.ClusterHeaderSRV : m_DummyClusterHeaderBuffer.GetSRV();
+        nri::Descriptor* gridSRV = hasSceneSRVs ? fs.ClusterGridSRV : m_DummyClusterGridBuffer.GetSRV();
+        nri::Descriptor* idxSRV = hasSceneSRVs ? fs.ClusterIndicesSRV : m_DummyClusterIndicesBuffer.GetSRV();
+        nri::Descriptor* lightsSRV = hasSceneSRVs ? fs.ClusterLightsSRV : m_DummyClusterLightsBuffer.GetSRV();
+        if (!hdrSRV || !gridSRV || !idxSRV || !lightsSRV) {
+            return false;
+        }
+
+        const std::array<RHIResourceHandle, 4> handles = {
+            m_Device->GetResources().AcquireNative(hdrSRV).GetHandle(),
+            m_Device->GetResources().AcquireNative(gridSRV).GetHandle(),
+            m_Device->GetResources().AcquireNative(idxSRV).GetHandle(),
+            m_Device->GetResources().AcquireNative(lightsSRV).GetHandle()
+        };
+        if (handles == slot.BoundSpace3SRVs) {
+            return true;
+        }
+        if (!slot.DescriptorPool.UpdateBufferRange(slot.Space3Set, 0u, 0u, {
+                hdrSRV, gridSRV, idxSRV, lightsSRV })) {
+            return false;
+        }
+        slot.BoundSpace3SRVs = handles;
+        return true;
+    }
+
+    bool VFXTranslucentPass::DeclareSpace3Reads(RenderGraph& graph,
+                                                  const char* passName,
+                                                  const SceneFrameState& fs,
+                                                  const FrameSlot& activeSlot) const {
+        if (!activeSlot.Space3Set || !graph.DeclareRead(passName, activeSlot.Space3Set)) {
+            return false;
+        }
+        if (fs.ClusterCuller && fs.ClusterHeaderSRV && fs.ClusterGridSRV &&
+            fs.ClusterIndicesSRV && fs.ClusterLightsSRV) {
+            return fs.ClusterCuller->DeclareConsumerReads(graph, passName, fs.UseClusteredLighting);
+        }
+        return graph.DeclareBuffer(passName, m_DummyClusterHeaderBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) &&
+               graph.DeclareBuffer(passName, m_DummyClusterGridBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) &&
+               graph.DeclareBuffer(passName, m_DummyClusterIndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) &&
+               graph.DeclareBuffer(passName, m_DummyClusterLightsBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
     }
 
     bool VFXTranslucentPass::RefreshSpace7Set(FrameSlot& slot) {
@@ -616,6 +725,7 @@ namespace Kite::Passes {
         }
         slot.ParticlesBuffer = std::move(replacement);
         slot.ParticleCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
     }
 
@@ -633,6 +743,7 @@ namespace Kite::Passes {
         }
         slot.IndicesBuffer = std::move(replacement);
         slot.IndexCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
     }
 
@@ -650,6 +761,7 @@ namespace Kite::Passes {
         }
         slot.HeadersBuffer = std::move(replacement);
         slot.HeaderCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
     }
 
@@ -667,6 +779,7 @@ namespace Kite::Passes {
         }
         slot.CustomDataBuffer = std::move(replacement);
         slot.CustomDataCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
     }
 
@@ -684,6 +797,7 @@ namespace Kite::Passes {
         }
         slot.DrawCBVBuffer = std::move(replacement);
         slot.DrawSliceCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return true;
     }
 
@@ -701,6 +815,7 @@ namespace Kite::Passes {
         }
         slot.RibbonNodesBuffer = std::move(replacement);
         slot.RibbonNodeCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return RefreshSpace7Set(slot);
     }
 
@@ -718,6 +833,7 @@ namespace Kite::Passes {
         }
         slot.RibbonIndexBuffer = std::move(replacement);
         slot.RibbonIndexCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return true;
     }
 
@@ -735,6 +851,7 @@ namespace Kite::Passes {
         }
         slot.VelocityMatBuffer = std::move(replacement);
         slot.VelocityMatSliceCapacity = newCap;
+        UpdateSlotTelemetry(slot);
         return true;
     }
 
@@ -1753,14 +1870,15 @@ namespace Kite::Passes {
                     }
                 }
 
-                // Update space2 and space5 sets for active slot
+                // Update space2, space3, and space5 sets for active slot
                 if (!activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 0u, 0u, {
                         defaultIrr->GetSRV(), defaultPref->GetSRV(), defaultBRDF->GetSRV()}) ||
                     !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 1u, 0u, {
                         opaqueColorSRV, softDepthSRV}) ||
                     !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space5Set, 0u, 0u, {
-                        fogIntSRV, fogMediaSRV})) {
-                    outError = "VFXTranslucentPass: failed to update scene/fog descriptor sets";
+                        fogIntSRV, fogMediaSRV}) ||
+                    !UpdateSpace3Set(activeSlot, fs)) {
+                    outError = "VFXTranslucentPass: failed to update scene/fog/cluster descriptor sets";
                     return false;
                 }
 
@@ -1825,7 +1943,8 @@ namespace Kite::Passes {
         if (!activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 1u, 0u, {
                 opaqueColorSRV, softDepthSRV}) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space5Set, 0u, 0u, {
-                fogIntSRV, fogMediaSRV})) {
+                fogIntSRV, fogMediaSRV}) ||
+            !UpdateSpace3Set(activeSlot, fs)) {
             outError = "VFXTranslucentPass: failed to refresh translucent stage descriptor sets";
             return false;
         }
@@ -1841,6 +1960,7 @@ namespace Kite::Passes {
             !graph.DeclareRead(targetPassName, activeSlot.Space2Set) ||
             !graph.DeclareRead(targetPassName, activeSlot.Space5Set) ||
             !graph.DeclareRead(targetPassName, activeSlot.Space7Set) ||
+            !DeclareSpace3Reads(graph, targetPassName, fs, activeSlot) ||
             !graph.DeclareRead(targetPassName, defaultIrr->GetSRV()) ||
             !graph.DeclareRead(targetPassName, defaultPref->GetSRV()) ||
             !graph.DeclareRead(targetPassName, defaultBRDF->GetSRV()) ||
@@ -1990,7 +2110,8 @@ namespace Kite::Passes {
                 !graph.DeclareRead(passName, m_DisabledFogCBV.GetCBV()) ||
                 !graph.DeclareRead(passName, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV()) ||
                 !graph.DeclareRead(passName, activeSlot.Space2Set) ||
-                !graph.DeclareRead(passName, activeSlot.Space5Set)) {
+                !graph.DeclareRead(passName, activeSlot.Space5Set) ||
+                !DeclareSpace3Reads(graph, passName, fs, activeSlot)) {
                 return false;
             }
         }
@@ -2059,7 +2180,8 @@ namespace Kite::Passes {
             currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
-                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) &&
+                   recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS);
         };
 
         for (const auto& draw : m_PreparedDraws) {
@@ -2160,7 +2282,8 @@ namespace Kite::Passes {
                 commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
                 if (!recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) ||
                     !recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) ||
-                    !recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS)) {
+                    !recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) ||
+                    !recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS)) {
                     return false;
                 }
                 globalsBound = true;
@@ -2221,7 +2344,8 @@ namespace Kite::Passes {
             currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
-                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) &&
+                   recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS);
         };
 
         for (const auto& draw : m_PreparedDraws) {
@@ -2354,6 +2478,7 @@ namespace Kite::Passes {
             !graph.DeclareRead(passName, activeSlot.Space2Set) ||
             !graph.DeclareRead(passName, activeSlot.Space5Set) ||
             !graph.DeclareRead(passName, activeSlot.Space7Set) ||
+            !DeclareSpace3Reads(graph, passName, fs, activeSlot) ||
             !graph.DeclareBuffer(passName, activeSlot.ParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(passName, activeSlot.IndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(passName, m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
@@ -2425,7 +2550,8 @@ namespace Kite::Passes {
 
         if (!recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) ||
             !recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) ||
-            !recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS)) {
+            !recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) ||
+            !recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS)) {
             return false;
         }
         commands.SetIndexBuffer(m_QuadIndexBuffer, 0u, nri::IndexType::UINT16);
@@ -2447,7 +2573,8 @@ namespace Kite::Passes {
             currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
-                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) &&
+                   recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS);
         };
 
         for (const auto& draw : m_PreparedDraws) {
@@ -2658,7 +2785,8 @@ namespace Kite::Passes {
             currentSpace7Set = activeSlot.Space7Set;
             return m_Recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    m_Recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
-                   m_Recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+                   m_Recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) &&
+                   m_Recorder.BindDescriptor(4u, activeSlot.Space3Set, nri::BindPoint::GRAPHICS);
         };
         if (!bindBuiltinStageGlobals()) {
             m_Recorder.EndRendering();

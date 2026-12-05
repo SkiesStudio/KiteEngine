@@ -14,6 +14,8 @@
 #define KITE_DDGI_CBUFFER_REGISTER b8
 #include "DDGICommon.hlsli"
 
+#include "ClusteredLightingCommon.hlsli"
+
 cbuffer SceneConstants : register(b1, space0) {
     float4x4 u_ViewProjection;
     float4x4 u_View;
@@ -369,6 +371,82 @@ float3 DecodeParticleNormal(float2 rg, float strength) {
     return normalize(float3(xy * max(0.0, strength), max(z, 1e-4)));
 }
 
+void AccumulateVFXStandardPBRClusteredLight(
+    ClusteredLightRecord rec,
+    float3 worldPos,
+    float3 N,
+    float3 viewDir,
+    float3 baseColor,
+    float3 F0,
+    float3 kD,
+    float roughness,
+    inout float3 total) {
+    uint lType = rec.Meta.x;
+    if (lType == KITE_CLUSTER_LIGHT_TYPE_POINT) {
+        float3 lvec = rec.PositionAndRange.xyz - worldPos;
+        float dist = length(lvec);
+        float radius = rec.PositionAndRange.w;
+        if (dist < radius && dist > 1e-4) {
+            float3 L = lvec / dist;
+            float atten = saturate(1.0 - dist / radius);
+            atten *= atten;
+            float NdotL = max(dot(N, L), 0.0);
+            float3 H = normalize(viewDir + L);
+            float spec = pow(max(dot(N, H), 0.0), lerp(128.0, 4.0, roughness)) * (1.0 - roughness * 0.7);
+            total += (kD * baseColor / 3.14159265 + F0 * spec) *
+                     (rec.ColorAndParam0.rgb * (rec.DirectionAndIntensity.w * 0.05 * atten * NdotL));
+        }
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_SPOT) {
+        float3 lvec = rec.PositionAndRange.xyz - worldPos;
+        float dist = length(lvec);
+        float range = rec.PositionAndRange.w;
+        if (dist < range && dist > 1e-4) {
+            float3 L = lvec / dist;
+            float spotCos = dot(-L, normalize(rec.DirectionAndIntensity.xyz));
+            float spotFade = smoothstep(rec.AuxAndParam1.w, rec.ColorAndParam0.w, spotCos);
+            float atten = saturate(1.0 - dist / range);
+            atten = atten * atten * spotFade;
+            float NdotL = max(dot(N, L), 0.0);
+            total += (kD * baseColor / 3.14159265) *
+                     (rec.ColorAndParam0.rgb * (rec.DirectionAndIntensity.w * 0.05 * atten * NdotL));
+        }
+    }
+}
+
+void AccumulateVFXVolumetricWrapClusteredLight(
+    ClusteredLightRecord rec,
+    float3 worldPos,
+    float3 N,
+    float wrap,
+    inout float3 totalLight) {
+    uint lType = rec.Meta.x;
+    if (lType == KITE_CLUSTER_LIGHT_TYPE_POINT) {
+        float3 lightVec = rec.PositionAndRange.xyz - worldPos;
+        float dist = length(lightVec);
+        float radius = rec.PositionAndRange.w;
+        if (dist < radius) {
+            float3 L = lightVec / max(0.0001, dist);
+            float atten = saturate(1.0 - (dist / radius));
+            atten *= atten;
+            float pDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+            totalLight += rec.ColorAndParam0.rgb * (pDiff * atten * rec.DirectionAndIntensity.w);
+        }
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_SPOT) {
+        float3 lightVec = rec.PositionAndRange.xyz - worldPos;
+        float dist = length(lightVec);
+        float range = rec.PositionAndRange.w;
+        if (dist < range) {
+            float3 L = lightVec / max(0.0001, dist);
+            float spotCos = dot(-L, normalize(rec.DirectionAndIntensity.xyz));
+            float spotFade = smoothstep(rec.AuxAndParam1.w, rec.ColorAndParam0.w, spotCos);
+            float atten = saturate(1.0 - (dist / range));
+            atten = atten * atten * spotFade;
+            float sDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+            totalLight += rec.ColorAndParam0.rgb * (sDiff * atten * rec.DirectionAndIntensity.w);
+        }
+    }
+}
+
 float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 baseColor) {
     uint shadingModel = (u_VFXRenderFlags >> 7u) & 3u;
     if ((u_VFXRenderFlags & 8u) == 0u || shadingModel == 0u) {
@@ -406,39 +484,62 @@ float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 base
             float spec = pow(max(dot(N, H), 0.0), lerp(128.0, 4.0, roughness)) * (1.0 - roughness * 0.7);
             total += (kD * baseColor / 3.14159265 + F0 * spec) * sunRadiance * NdotL;
         }
-        // Point lights (up to 16)
-        uint pCount = min(u_LightCounts.x, 16u);
-        for (uint i = 0u; i < pCount; ++i) {
-            if (u_PointLights[i].Params.z > 0.5) continue;
-            float3 lvec = u_PointLights[i].PositionAndRadius.xyz - input.WorldPos;
-            float dist = length(lvec);
-            float radius = u_PointLights[i].PositionAndRadius.w;
-            if (dist < radius && dist > 1e-4) {
-                float3 L = lvec / dist;
-                float atten = saturate(1.0 - dist / radius);
-                atten *= atten;
-                float NdotL = max(dot(N, L), 0.0);
-                float3 H = normalize(viewDir + L);
-                float spec = pow(max(dot(N, H), 0.0), lerp(128.0, 4.0, roughness)) * (1.0 - roughness * 0.7);
-                total += (kD * baseColor / 3.14159265 + F0 * spec) *
-                         (u_PointLights[i].ColorAndIntensity.rgb * (u_PointLights[i].ColorAndIntensity.w * 0.05 * atten * NdotL));
+        // Local lights: space3 Clustered Forward+ when enabled; b2 legacy loops otherwise
+        if (KiteClusteredLightingEnabled()) {
+            ClusterLightHeader clHdr = g_ClusterLightHeader[0];
+            uint clusterIdx = KiteComputeClusterIndexFromFragment(input.Position.xy, input.WorldPos);
+            uint4 clCell = g_ClusterGrid[clusterIdx];
+            uint listCount = clCell.y;
+            [loop]
+            for (uint ci = 0u; ci < listCount; ++ci) {
+                uint lightIdx = g_ClusterLightIndices[clCell.x + ci];
+                AccumulateVFXStandardPBRClusteredLight(
+                    g_ClusteredLights[lightIdx], input.WorldPos, N, viewDir, baseColor, F0, kD, roughness, total);
             }
-        }
-        // Spot lights (up to 16)
-        uint sCount = min(u_LightCounts.y, 16u);
-        for (uint j = 0u; j < sCount; ++j) {
-            float3 lvec = u_SpotLights[j].PositionAndRange.xyz - input.WorldPos;
-            float dist = length(lvec);
-            float range = u_SpotLights[j].PositionAndRange.w;
-            if (dist < range && dist > 1e-4) {
-                float3 L = lvec / dist;
-                float spotCos = dot(-L, normalize(u_SpotLights[j].DirectionAndIntensity.xyz));
-                float spotFade = smoothstep(u_SpotLights[j].AngleParams.x, u_SpotLights[j].ColorAndInnerAngle.w, spotCos);
-                float atten = saturate(1.0 - dist / range);
-                atten = atten * atten * spotFade;
-                float NdotL = max(dot(N, L), 0.0);
-                total += (kD * baseColor / 3.14159265) *
-                         (u_SpotLights[j].ColorAndInnerAngle.rgb * (u_SpotLights[j].DirectionAndIntensity.w * 0.05 * atten * NdotL));
+            if (clCell.z != KITE_CLUSTER_NO_OVERFLOW &&
+                (clHdr.LightAndMode.y & KITE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
+                uint tailEnd = min(clHdr.LightAndMode.x, clHdr.CapacityParams.z);
+                [loop]
+                for (uint fi = clCell.z; fi < tailEnd; ++fi) {
+                    AccumulateVFXStandardPBRClusteredLight(
+                        g_ClusteredLights[fi], input.WorldPos, N, viewDir, baseColor, F0, kD, roughness, total);
+                }
+            }
+        } else {
+            // Point lights (up to 16)
+            uint pCount = min(u_LightCounts.x, 16u);
+            for (uint i = 0u; i < pCount; ++i) {
+                if (u_PointLights[i].Params.z > 0.5) continue;
+                float3 lvec = u_PointLights[i].PositionAndRadius.xyz - input.WorldPos;
+                float dist = length(lvec);
+                float radius = u_PointLights[i].PositionAndRadius.w;
+                if (dist < radius && dist > 1e-4) {
+                    float3 L = lvec / dist;
+                    float atten = saturate(1.0 - dist / radius);
+                    atten *= atten;
+                    float NdotL = max(dot(N, L), 0.0);
+                    float3 H = normalize(viewDir + L);
+                    float spec = pow(max(dot(N, H), 0.0), lerp(128.0, 4.0, roughness)) * (1.0 - roughness * 0.7);
+                    total += (kD * baseColor / 3.14159265 + F0 * spec) *
+                             (u_PointLights[i].ColorAndIntensity.rgb * (u_PointLights[i].ColorAndIntensity.w * 0.05 * atten * NdotL));
+                }
+            }
+            // Spot lights (up to 16)
+            uint sCount = min(u_LightCounts.y, 16u);
+            for (uint j = 0u; j < sCount; ++j) {
+                float3 lvec = u_SpotLights[j].PositionAndRange.xyz - input.WorldPos;
+                float dist = length(lvec);
+                float range = u_SpotLights[j].PositionAndRange.w;
+                if (dist < range && dist > 1e-4) {
+                    float3 L = lvec / dist;
+                    float spotCos = dot(-L, normalize(u_SpotLights[j].DirectionAndIntensity.xyz));
+                    float spotFade = smoothstep(u_SpotLights[j].AngleParams.x, u_SpotLights[j].ColorAndInnerAngle.w, spotCos);
+                    float atten = saturate(1.0 - dist / range);
+                    atten = atten * atten * spotFade;
+                    float NdotL = max(dot(N, L), 0.0);
+                    total += (kD * baseColor / 3.14159265) *
+                             (u_SpotLights[j].ColorAndInnerAngle.rgb * (u_SpotLights[j].DirectionAndIntensity.w * 0.05 * atten * NdotL));
+                }
             }
         }
         if (u_LightCounts.w > 0u) {
@@ -457,34 +558,56 @@ float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 base
 
     float3 totalLight = ambientLight + sunRadiance * (wrappedDiff + forwardScatter);
 
-    uint pointLightCount = min(u_LightCounts.x, 16u);
-    for (uint i = 0u; i < pointLightCount; ++i) {
-        if (u_PointLights[i].Params.z > 0.5) continue;
-        float3 lightVec = u_PointLights[i].PositionAndRadius.xyz - input.WorldPos;
-        float dist = length(lightVec);
-        float radius = u_PointLights[i].PositionAndRadius.w;
-        if (dist < radius) {
-            float3 L = lightVec / max(0.0001, dist);
-            float atten = saturate(1.0 - (dist / radius));
-            atten *= atten;
-            float pDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
-            totalLight += u_PointLights[i].ColorAndIntensity.rgb * (pDiff * atten * u_PointLights[i].ColorAndIntensity.w);
+    if (KiteClusteredLightingEnabled()) {
+        ClusterLightHeader clHdr = g_ClusterLightHeader[0];
+        uint clusterIdx = KiteComputeClusterIndexFromFragment(input.Position.xy, input.WorldPos);
+        uint4 clCell = g_ClusterGrid[clusterIdx];
+        uint listCount = clCell.y;
+        [loop]
+        for (uint ci = 0u; ci < listCount; ++ci) {
+            uint lightIdx = g_ClusterLightIndices[clCell.x + ci];
+            AccumulateVFXVolumetricWrapClusteredLight(
+                g_ClusteredLights[lightIdx], input.WorldPos, N, wrap, totalLight);
         }
-    }
+        if (clCell.z != KITE_CLUSTER_NO_OVERFLOW &&
+            (clHdr.LightAndMode.y & KITE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
+            uint tailEnd = min(clHdr.LightAndMode.x, clHdr.CapacityParams.z);
+            [loop]
+            for (uint fi = clCell.z; fi < tailEnd; ++fi) {
+                AccumulateVFXVolumetricWrapClusteredLight(
+                    g_ClusteredLights[fi], input.WorldPos, N, wrap, totalLight);
+            }
+        }
+    } else {
+        uint pointLightCount = min(u_LightCounts.x, 16u);
+        for (uint i = 0u; i < pointLightCount; ++i) {
+            if (u_PointLights[i].Params.z > 0.5) continue;
+            float3 lightVec = u_PointLights[i].PositionAndRadius.xyz - input.WorldPos;
+            float dist = length(lightVec);
+            float radius = u_PointLights[i].PositionAndRadius.w;
+            if (dist < radius) {
+                float3 L = lightVec / max(0.0001, dist);
+                float atten = saturate(1.0 - (dist / radius));
+                atten *= atten;
+                float pDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+                totalLight += u_PointLights[i].ColorAndIntensity.rgb * (pDiff * atten * u_PointLights[i].ColorAndIntensity.w);
+            }
+        }
 
-    uint spotLightCount = min(u_LightCounts.y, 16u);
-    for (uint j = 0u; j < spotLightCount; ++j) {
-        float3 lightVec = u_SpotLights[j].PositionAndRange.xyz - input.WorldPos;
-        float dist = length(lightVec);
-        float range = u_SpotLights[j].PositionAndRange.w;
-        if (dist < range) {
-            float3 L = lightVec / max(0.0001, dist);
-            float spotCos = dot(-L, normalize(u_SpotLights[j].DirectionAndIntensity.xyz));
-            float spotFade = smoothstep(u_SpotLights[j].AngleParams.x, u_SpotLights[j].ColorAndInnerAngle.w, spotCos);
-            float atten = saturate(1.0 - (dist / range));
-            atten = atten * atten * spotFade;
-            float sDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
-            totalLight += u_SpotLights[j].ColorAndInnerAngle.rgb * (sDiff * atten * u_SpotLights[j].DirectionAndIntensity.w);
+        uint spotLightCount = min(u_LightCounts.y, 16u);
+        for (uint j = 0u; j < spotLightCount; ++j) {
+            float3 lightVec = u_SpotLights[j].PositionAndRange.xyz - input.WorldPos;
+            float dist = length(lightVec);
+            float range = u_SpotLights[j].PositionAndRange.w;
+            if (dist < range) {
+                float3 L = lightVec / max(0.0001, dist);
+                float spotCos = dot(-L, normalize(u_SpotLights[j].DirectionAndIntensity.xyz));
+                float spotFade = smoothstep(u_SpotLights[j].AngleParams.x, u_SpotLights[j].ColorAndInnerAngle.w, spotCos);
+                float atten = saturate(1.0 - (dist / range));
+                atten = atten * atten * spotFade;
+                float sDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+                totalLight += u_SpotLights[j].ColorAndInnerAngle.rgb * (sDiff * atten * u_SpotLights[j].DirectionAndIntensity.w);
+            }
         }
     }
 

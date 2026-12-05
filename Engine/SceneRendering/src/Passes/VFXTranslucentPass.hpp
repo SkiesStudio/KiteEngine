@@ -281,9 +281,12 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPool DescriptorPool;
             RHI::RHIDescriptorPool GraphDescriptorPool;
             nri::DescriptorSet* Space2Set = nullptr;
+            nri::DescriptorSet* Space3Set = nullptr;
             nri::DescriptorSet* Space5Set = nullptr;
             nri::DescriptorSet* Space7Set = nullptr;
             nri::DescriptorSet* VelocitySpace2Set = nullptr;
+            std::array<RHI::RHIResourceHandle, 4> BoundSpace3SRVs{};
+            uint64_t TrackedGpuBytes = 0ull;
             std::vector<nri::DescriptorSet*> Space1Sets;
             std::vector<nri::DescriptorSet*> GpuSpace7Sets;
             std::vector<VFXGraphDrawResources> GraphDraws;
@@ -314,6 +317,12 @@ namespace Kite::Passes {
         bool EnsureSlotRibbonIndexCapacity(FrameSlot& slot, uint32_t requiredIndices);
         bool EnsureSlotVelocityMatCapacity(FrameSlot& slot, uint32_t requiredSlices);
         bool RefreshSpace7Set(FrameSlot& slot);
+        bool UpdateSpace3Set(FrameSlot& slot, const SceneFrameState& fs);
+        bool DeclareSpace3Reads(RenderGraph& graph,
+                                const char* passName,
+                                const SceneFrameState& fs,
+                                const FrameSlot& activeSlot) const;
+        void UpdateSlotTelemetry(FrameSlot& slot);
 
         RHI::RHIDevice* m_Device = nullptr;
         bool m_Initialized = false;
@@ -334,6 +343,10 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_QuadIndexBuffer;
         RHI::RHIBuffer m_DummyRibbonBuffer;
         RHI::RHIBuffer m_DummyCustomDataBuffer;
+        RHI::RHIBuffer m_DummyClusterHeaderBuffer;
+        RHI::RHIBuffer m_DummyClusterGridBuffer;
+        RHI::RHIBuffer m_DummyClusterIndicesBuffer;
+        RHI::RHIBuffer m_DummyClusterLightsBuffer;
         RHI::RHIBuffer m_DisabledFogCBV;
         RHI::RHIBuffer m_DisabledDDGICBV;
         RHI::RHIBuffer m_DisabledProbeCBV;

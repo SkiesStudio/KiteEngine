@@ -527,6 +527,12 @@ namespace Kite {
         KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
         KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
         KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);
+        KITE_API void SetClusterLimitsOverrideForTest(std::optional<uint32_t> maxPerCluster,
+                                                      std::optional<uint32_t> maxTotalIndices = std::nullopt);
+        KITE_API bool GetVFXRootSignatureAuditForTest(uint32_t& outRootConstants,
+                                                      uint32_t& outRootDescriptors,
+                                                      uint32_t& outDescriptorSets,
+                                                      uint32_t& outTotalDwords) const;
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
@@ -739,6 +745,8 @@ namespace Kite {
         std::unique_ptr<Passes::VFXViewPreparePass> m_VFXViewPreparePass;
         std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
         uint64_t m_LastVFXViewKey = 0ull;
+        std::optional<uint32_t> m_TestClusterMaxPerClusterOverride;
+        std::optional<uint32_t> m_TestClusterMaxTotalIndicesOverride;
         std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
         std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
