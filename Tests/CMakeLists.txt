@@ -524,6 +524,29 @@ add_test(
 )
 set_tests_properties(KiteM29EGpuSimAndExposedCBVTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
 
+add_executable(KiteM29ERadixSortAndClusteredVFXTests
+    src/Test_M29ERadixSortAndClusteredVFX.cpp
+)
+target_link_libraries(KiteM29ERadixSortAndClusteredVFXTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29ERadixSortAndClusteredVFXTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ERadixSortAndClusteredVFXTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ERadixSortAndClusteredVFXTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ERadixSortAndClusteredVFXTests
+    COMMAND KiteM29ERadixSortAndClusteredVFXTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29ERadixSortAndClusteredVFXTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )

@@ -528,7 +528,7 @@ namespace Kite::Passes {
             (void)graph.DeclareBuffer(GetName(), vp.ViewIndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), vp.BlockHistBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), vp.BucketTotalsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-            (void)graph.DeclareBuffer(GetName(), vp.RadixDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), vp.RadixDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage | RHIAccess::ArgumentBuffer, RenderGraph::Access::ReadWrite, true);
 
             if (step.SimRenderParticlesBuffer) {
                 (void)graph.DeclareBuffer(GetName(), step.SimRenderParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead);
