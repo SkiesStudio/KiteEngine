@@ -517,6 +517,12 @@ namespace Kite {
         RenderTransientCache::CacheStats GetTransientCacheStats() const { return m_TransientCache.GetStats(); }
         RenderTransientBorrowScope::Diagnostics GetTransientDiagnostics() const { return m_TransientScope.GetDiagnostics(); }
         uint32_t GetLastFullResCopyCount() const { return m_LastFullResCopyCount; }
+        uint32_t GetLastAsyncComputeBatchCount() const {
+            return m_ProductViewContext ? m_ProductViewContext->Frame().GetAsyncComputeBatchCount() : 0u;
+        }
+        uint32_t GetLastCrossQueueFenceWaits() const {
+            return m_ProductViewContext ? m_ProductViewContext->Frame().GetCrossQueueFenceWaits() : 0u;
+        }
 
         RHI::RHITexture* GetHiZTarget(uint32_t level) const {
             auto targets = m_ActiveViewTargets.lock(); return targets ? targets->GetHiZ(level) : nullptr;

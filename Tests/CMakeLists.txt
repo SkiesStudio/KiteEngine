@@ -620,6 +620,25 @@ add_test(
 )
 set_tests_properties(KiteM29BUnifiedRDGAndAliasingTests PROPERTIES LABELS "m29b;renderer;gpu;validation" TIMEOUT 240)
 
+add_executable(KiteM29BMultiQueueAndConcurrencyTests
+    src/Test_M29BMultiQueueAndConcurrency.cpp
+)
+target_link_libraries(KiteM29BMultiQueueAndConcurrencyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29BMultiQueueAndConcurrencyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29BMultiQueueAndConcurrencyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29BMultiQueueAndConcurrencyTests
+    COMMAND KiteM29BMultiQueueAndConcurrencyTests
+)
+set_tests_properties(KiteM29BMultiQueueAndConcurrencyTests PROPERTIES LABELS "m29b;renderer;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM29ECpuVfxConcurrencyTests
     src/Test_M29ECpuVfxConcurrency.cpp
 )
