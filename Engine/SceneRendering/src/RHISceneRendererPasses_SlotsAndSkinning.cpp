@@ -275,7 +275,8 @@ namespace Kite {
 
         if (settings.EnableTAA && !useTAA)
             viewCtx.Diagnostics().AddFallback("taa_disabled: single-sample depth and temporal targets required");
-        auto temporalSelection = viewCtx.Temporal().Begin(useTAA ? 2 : 0, { jitterX, jitterY });
+        s.temporalSelection = viewCtx.Temporal().Begin(useTAA ? 2 : 0, { jitterX, jitterY });
+        auto& temporalSelection = s.temporalSelection;
         RHITexture* historyRead = (temporalSelection.ReadSlot == 0) ? history0 : history1;
         RHITexture* historyWrite = (temporalSelection.WriteSlot == 0) ? history0 : history1;
         const auto taaHistoryRead = useTAA ? graph.Import("TAAHistoryRead", historyRead->GetNative(), true) : output;
@@ -529,7 +530,7 @@ namespace Kite {
         fs.VFXPass = m_VFXTranslucentPass.get();
         fs.ActiveVFXViewKey = m_LastVFXViewKey;
         fs.LastGIFrame = &m_LastGIFrame;
-        fs.TemporalSelection = &temporalSelection;
+        fs.TemporalSelection = &s.temporalSelection;
         fs.ViewOverrides = m_ActiveViewOverrides;
         fs.DDGIHash = ddgiHash;
         fs.DDGIStartMatGen = ddgiStartMatGen;
@@ -887,7 +888,6 @@ namespace Kite {
         s.reactiveTex = reactiveTex;
         s.useReactive = useReactive;
         s.reactiveTarget = reactiveTarget;
-        s.temporalSelection = temporalSelection;
         s.historyRead = historyRead;
         s.historyWrite = historyWrite;
         s.taaHistoryRead = taaHistoryRead;
