@@ -28,7 +28,7 @@ namespace {
                     "Atlas pixel buffer size must match RGBA8 layout");
 
         constexpr size_t kCount = static_cast<size_t>(Kite::EditorIconId::Count);
-        ok &= Check(kCount == 61u, "Expected 61 canonical EditorIconId entries");
+        ok &= Check(kCount == 65u, "Expected 65 canonical EditorIconId entries");
 
         for (size_t b = 0; b < atlas.Buckets.size(); ++b) {
             ok &= Check(atlas.Buckets[b].size() == kCount, "Every bucket must contain all icons");
@@ -99,7 +99,7 @@ int main() {
     for (float dpi : { 1.0f, 1.25f, 1.5f, 2.0f }) {
         Kite::EditorIconCpuAtlas atlas;
         ok &= Check(Kite::EditorIconAtlas::BuildCpuAtlas(dpi, svgDir, atlas),
-                    "BuildCpuAtlas must succeed for all 61 SVGs across DPI scales");
+                    "BuildCpuAtlas must succeed for all 65 SVGs across DPI scales");
         ok &= VerifyAtlas(atlas, dpi);
     }
 
@@ -113,10 +113,16 @@ int main() {
                 "ResolveComponentEditorIcon HingeJoint3D");
     ok &= Check(Kite::ResolveComponentEditorIcon("UnknownComponent") == Kite::EditorIconId::Entity,
                 "ResolveComponentEditorIcon fallback Entity");
+    ok &= Check(Kite::ResolveEditorIconByName("terrain") == Kite::EditorIconId::Terrain &&
+                Kite::ResolveEditorIconByName("Foliage") == Kite::EditorIconId::Foliage &&
+                Kite::ResolveEditorIconByName("SPLINE") == Kite::EditorIconId::Spline &&
+                Kite::ResolveEditorIconByName("vehicle") == Kite::EditorIconId::Vehicle &&
+                Kite::ResolveEditorIconByName("unknown_plugin_icon") == Kite::EditorIconId::Plugins,
+                "ResolveEditorIconByName must map plugin icons and fall back to Plugins");
 
     if (!ok) {
         return 1;
     }
-    std::cout << "KiteM40EditorIconRasterTests: PASS (61 SVGs rasterized at 1.0x/1.25x/1.5x/2.0x DPI)\n";
+    std::cout << "KiteM40EditorIconRasterTests: PASS (65 SVGs rasterized at 1.0x/1.25x/1.5x/2.0x DPI)\n";
     return 0;
 }

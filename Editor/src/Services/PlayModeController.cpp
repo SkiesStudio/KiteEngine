@@ -12,6 +12,9 @@ void EditorLayer::OnScenePlay() {
     }
     if (m_SceneState == SceneState::Pause) {
         m_SceneState = SceneState::Play;
+    if (m_PluginSession && m_Scene) {
+        m_PluginSession->RuntimeServices().SetViewportModeSuspendedForPlay(true, m_Scene->GetInstanceId(), 0ull);
+    }
         m_SimulationDriver.Resume();
         return;
     }
@@ -88,6 +91,9 @@ void EditorLayer::OnScenePlay() {
                     OnScenePause();
                 } else if (m_SceneState == SceneState::Pause) {
                     m_SceneState = SceneState::Play;
+    if (m_PluginSession && m_Scene) {
+        m_PluginSession->RuntimeServices().SetViewportModeSuspendedForPlay(true, m_Scene->GetInstanceId(), 0ull);
+    }
                     m_SimulationDriver.Resume();
                 }
             },
@@ -117,6 +123,9 @@ void EditorLayer::OnScenePlay() {
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
     m_SceneState = SceneState::Play;
+    if (m_PluginSession && m_Scene) {
+        m_PluginSession->RuntimeServices().SetViewportModeSuspendedForPlay(true, m_Scene->GetInstanceId(), 0ull);
+    }
     m_SimulationDriver.Reset();
     m_SimulationDriver.SetSpeed(m_SimulationSpeed);
     m_SimulationDriver.Resume();
@@ -155,6 +164,11 @@ void EditorLayer::OnSceneStop() {
 
     // Restore pristine EditorScene (Phase 18.2: Zero Physics Drift)
     m_Scene = m_EditorScene;
+    if (m_PluginSession && m_Scene) {
+        const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+        const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+        m_PluginSession->RuntimeServices().SetViewportModeSuspendedForPlay(false, m_Scene->GetInstanceId(), selUUID);
+    }
 
     // Zero-drift physics restoration to pristine editor transforms
     if (m_Scene && m_PhysicsScene) {

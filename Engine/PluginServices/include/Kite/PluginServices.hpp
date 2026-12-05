@@ -35,7 +35,7 @@ struct EditorPanelHostCallbacks {
     void (*BeginPanelDrawScope)(void* user, std::uint64_t owner) = nullptr;
     void (*EndPanelDrawScope)(void* user) = nullptr;
     bool (*SelectEntity)(void* user, std::uint64_t sceneId, std::uint64_t entityUUID) = nullptr;
-    bool (*CreateEntityWithComponent)(void* user, std::uint64_t sceneId, const char* displayName,
+    bool (*CreateEntityWithComponent)(void* user, std::uint64_t owner, std::uint64_t sceneId, const char* displayName,
                                       const char* typeId, std::uint64_t* outEntityUUID) = nullptr;
     bool (*SectionHeader)(void* user, const char* label, bool defaultOpen) = nullptr;
     void (*Separator)(void* user) = nullptr;

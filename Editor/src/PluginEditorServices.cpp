@@ -294,6 +294,7 @@ bool PluginEditorServices::Bind(std::string& error) {
         });
     };
     panelHost.CreateEntityWithComponent = [](void* user,
+                                             std::uint64_t owner,
                                              std::uint64_t sceneId,
                                              const char* displayName,
                                              const char* typeId,
@@ -301,7 +302,7 @@ bool PluginEditorServices::Bind(std::string& error) {
         return Checked([&] {
             auto* state = static_cast<State*>(user);
             if (!state || !state->Access() || !state->SceneHostCallbacks.CreateEntityWithComponent) return false;
-            return state->SceneHostCallbacks.CreateEntityWithComponent(sceneId, displayName, typeId, outEntityUUID);
+            return state->SceneHostCallbacks.CreateEntityWithComponent(owner, sceneId, displayName, typeId, outEntityUUID);
         });
     };
     panelHost.SectionHeader = [](void* user, const char* label, bool defaultOpen) -> bool {

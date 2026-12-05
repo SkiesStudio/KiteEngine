@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Spline">
+  <title>Spline</title>
+  <rect x="3.5" y="15.5" width="3.8" height="3.8" rx="0.8" fill="currentColor" fill-opacity=".18"/>
+  <rect x="16.7" y="4.7" width="3.8" height="3.8" rx="0.8" fill="currentColor" fill-opacity=".18"/>
+  <path d="M7.3 17.4c4.7 0 4.7-10.8 9.4-10.8"/>
+  <circle cx="12" cy="12" r="1.7" fill="currentColor" fill-opacity=".22"/>
+</svg>

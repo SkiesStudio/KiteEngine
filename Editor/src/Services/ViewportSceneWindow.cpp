@@ -881,8 +881,9 @@ void EditorLayer::RenderSceneViewportWindow() {
     // Collapsible Camera PiP Preview Inset
     RenderCameraPiPOverlay(viewportMin, viewportMax);
 
-    if (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None &&
-        (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f) {
+    const bool showNaniteBadge = (m_NaniteVisualizeMode != Kite::NaniteVisualizeMode::None &&
+        (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f);
+    if (showNaniteBadge) {
         ImGui::PushClipRect(viewportMin, viewportMax, true);
         ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + 12.0f, viewportMin.y + 12.0f));
         ImDrawListSplitter naniteBadgeSplitter;
@@ -919,6 +920,43 @@ void EditorLayer::RenderSceneViewportWindow() {
         }
         Kite::EditorWidgets::EndFloatingHudPill(naniteBadgeSplitter, ImVec2(6.0f, 3.0f), 6.0f);
         ImGui::PopClipRect();
+    }
+
+    if (m_PluginSession && m_SceneState == SceneState::Edit &&
+        (viewportMax.x - viewportMin.x) >= 220.0f && (viewportMax.y - viewportMin.y) >= 120.0f) {
+        const std::string activeModeId = m_PluginSession->RuntimeServices().GetActiveViewportModePanelId();
+        if (!activeModeId.empty()) {
+            const std::uint64_t activeSceneId = m_Scene ? m_Scene->GetInstanceId() : 0ull;
+            const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+            const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+            const std::string modeTitle = m_PluginSession->RuntimeServices().GetActiveViewportModeTitle();
+
+            if ((m_ViewportHovered || m_ViewportFocused) &&
+                !ImGui::GetIO().WantTextInput &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+                ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                m_PluginSession->RuntimeServices().SetActiveViewportModePanel(nullptr, activeSceneId, selUUID, false);
+            } else {
+                const float badgeY = showNaniteBadge ? (viewportMin.y + 44.0f) : (viewportMin.y + 12.0f);
+                ImGui::PushClipRect(viewportMin, viewportMax, true);
+                ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + 12.0f, badgeY));
+                ImDrawListSplitter modeBadgeSplitter;
+                Kite::EditorWidgets::BeginFloatingHudPill(modeBadgeSplitter, ImVec2(8.0f, 3.0f));
+                {
+                    ImGui::BeginGroup();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Mode: %s",
+                                       modeTitle.empty() ? activeModeId.c_str() : modeTitle.c_str());
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (ImGui::SmallButton("Exit##ClearPluginMode")) {
+                        m_PluginSession->RuntimeServices().SetActiveViewportModePanel(nullptr, activeSceneId, selUUID, false);
+                    }
+                    ImGui::EndGroup();
+                }
+                Kite::EditorWidgets::EndFloatingHudPill(modeBadgeSplitter, ImVec2(8.0f, 3.0f), 6.0f);
+                ImGui::PopClipRect();
+            }
+        }
     }
 
     ImGui::End();

@@ -778,6 +778,16 @@ void EditorLayer::RenderMainMenuBar() {
                 ImGui::EndMenu();
             }
             ImGui::MenuItem("Plugins", nullptr, &m_ShowPluginsPanel);
+            if (m_PluginSession && !WorkFrozen()) {
+                const std::uint64_t activeSceneId = m_Scene ? m_Scene->GetInstanceId() : 0ull;
+                const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+                const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+                m_PluginActivityRail.DrawWindowMenuItems(
+                    m_PluginSession->RuntimeServices(),
+                    activeSceneId,
+                    selUUID,
+                    m_SceneState != SceneState::Edit);
+            }
             ImGui::MenuItem("Profiler & Diagnostics", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("NavMesh Baker", nullptr, &m_ShowNavMeshBaker);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);

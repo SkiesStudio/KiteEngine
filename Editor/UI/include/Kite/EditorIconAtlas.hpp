@@ -15,7 +15,7 @@ namespace Kite {
     namespace RHI { class RHITexture; }
 
     /**
-     * @brief Canonical identifiers for all 61 curated 24x24 editor SVG icons
+     * @brief Canonical identifiers for all 65 curated 24x24 editor SVG icons
      *        stored in Editor/Resources/Icons/svg/.
      */
     enum class EditorIconId : uint16_t {
@@ -94,6 +94,12 @@ namespace Kite {
         Lock,
         Unlock,
 
+        // Plugin Domains & Tool Modes (4)
+        Terrain,
+        Foliage,
+        Spline,
+        Vehicle,
+
         Count
     };
 
@@ -123,6 +129,7 @@ namespace Kite {
     const char* GetEditorIconFilename(EditorIconId id);
     ImVec4 GetEditorIconSemanticColor(EditorIconId id);
     EditorIconId ResolveComponentEditorIcon(std::string_view componentName);
+    EditorIconId ResolveEditorIconByName(std::string_view iconName);
 
     /**
      * @brief Runtime DPI-aware SVG icon atlas manager backed by nanosvg and ImGuiLayer GuiTextureLease.

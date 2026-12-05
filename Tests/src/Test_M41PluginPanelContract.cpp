@@ -160,6 +160,7 @@ int main() {
             return true;
         };
         host.CreateEntityWithComponent = [](void* u,
+                                            std::uint64_t owner,
                                             std::uint64_t sId,
                                             const char* name,
                                             const char* typeId,
@@ -170,7 +171,7 @@ int main() {
             Kite::Entity ent = h->Scene->CreateEntity(name ? name : "PluginEntity");
             const std::uint64_t uuid = static_cast<std::uint64_t>(ent.GetUUID());
             const bool added = MockPanelPlugin::s_Runtime->SetComponent(
-                MockPanelPlugin::s_Runtime->User, MockPanelPlugin::s_Owner, {sId, uuid}, typeId, nullptr, 0u);
+                MockPanelPlugin::s_Runtime->User, owner, {sId, uuid}, typeId, nullptr, 0u);
             if (!added) {
                 h->Scene->DestroyEntity(ent);
                 if (h->History) h->History->CancelTransaction();

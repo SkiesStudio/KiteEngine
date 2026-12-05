@@ -351,7 +351,7 @@ SDK::EditorPanelStatus CreateEntityWithComponentImpl(void* user,
     std::uint64_t createdUUID = 0ull;
     const bool ok = Checked([&] {
         return state->EditorPanelHost.CreateEntityWithComponent(
-            state->EditorPanelHost.User, sceneId, displayName, typeId, &createdUUID);
+            state->EditorPanelHost.User, owner, sceneId, displayName, typeId, &createdUUID);
     });
     if (outEntityUUID) *outEntityUUID = createdUUID;
     return ok ? SDK::EditorPanelStatus::Ok : SDK::EditorPanelStatus::InvalidScene;

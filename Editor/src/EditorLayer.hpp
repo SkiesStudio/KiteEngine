@@ -43,6 +43,7 @@
 #include "PluginsPanel.hpp"
 #include "PluginSession.hpp"
 #include "PluginRestart.hpp"
+#include "Services/PluginActivityRail.hpp"
 #include "DocumentGuard.hpp"
 #include <unordered_map>
 #include <vector>
@@ -361,6 +362,10 @@ private:
     uint64_t m_LastActiveStudioTabID = 0;
     Kite::ImGuiLayer* m_ImGuiLayer = nullptr;
     Kite::PluginsPanel m_PluginsPanel;
+    Kite::PluginActivityRail m_PluginActivityRail;
+    ImGuiID m_DockLeftId = 0;
+    ImGuiID m_DockRightId = 0;
+    ImGuiID m_DockBottomId = 0;
 
     // Panel Visibility Flags
     bool m_ShowSceneHierarchy = true;

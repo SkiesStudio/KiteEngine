@@ -9,7 +9,7 @@ namespace Kite {
 
 struct PluginSceneHostCallbacks {
     std::function<bool(std::uint64_t sceneId, std::uint64_t entityUUID)> SelectEntity;
-    std::function<bool(std::uint64_t sceneId, const char* displayName, const char* typeId, std::uint64_t* outEntityUUID)>
+    std::function<bool(std::uint64_t owner, std::uint64_t sceneId, const char* displayName, const char* typeId, std::uint64_t* outEntityUUID)>
         CreateEntityWithComponent;
 };
 

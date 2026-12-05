@@ -23,6 +23,7 @@ add_executable(KiteEditor
     src/PluginWorkflow.cpp
     src/PluginWorkflowProbe.cpp
     src/PluginEditorServices.cpp
+    src/Services/PluginActivityRail.cpp
     src/PluginRestart.cpp
     src/PluginRestartSnapshot.cpp
     src/DocumentGuard.cpp

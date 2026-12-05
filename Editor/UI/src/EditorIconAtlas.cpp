@@ -118,6 +118,11 @@ namespace Kite {
             { EditorIconId::Undo,             "undo.svg",             kNeutralCol },
             { EditorIconId::Lock,             "lock.svg",             kNeutralCol },
             { EditorIconId::Unlock,           "unlock.svg",           kNeutralCol },
+
+            { EditorIconId::Terrain,          "terrain.svg",          kSageCol },
+            { EditorIconId::Foliage,          "foliage.svg",          kSageCol },
+            { EditorIconId::Spline,           "spline.svg",           kGoldCol },
+            { EditorIconId::Vehicle,          "vehicle.svg",          kNeutralCol },
         };
 
         static_assert(sizeof(kIconTable) / sizeof(kIconTable[0]) == static_cast<size_t>(EditorIconId::Count),
@@ -203,6 +208,37 @@ namespace Kite {
         if (has("prefab")) return EditorIconId::Prefab;
         if (has("controller") || has("character")) return EditorIconId::Controller;
         return EditorIconId::Entity;
+    }
+
+    EditorIconId ResolveEditorIconByName(std::string_view iconName) {
+        std::string lower(iconName);
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (lower == "terrain")   return EditorIconId::Terrain;
+        if (lower == "foliage")   return EditorIconId::Foliage;
+        if (lower == "spline")    return EditorIconId::Spline;
+        if (lower == "vehicle")   return EditorIconId::Vehicle;
+        if (lower == "select")    return EditorIconId::Select;
+        if (lower == "move")      return EditorIconId::Move;
+        if (lower == "rotate")    return EditorIconId::Rotate;
+        if (lower == "scale")     return EditorIconId::Scale;
+        if (lower == "settings")  return EditorIconId::Settings;
+        if (lower == "sparkles")  return EditorIconId::Sparkles;
+        if (lower == "vfx")       return EditorIconId::VFX;
+        if (lower == "decal")     return EditorIconId::Decal;
+        if (lower == "camera")    return EditorIconId::Camera;
+        if (lower == "mesh")      return EditorIconId::Mesh;
+        if (lower == "entity")    return EditorIconId::Entity;
+        if (lower == "script")    return EditorIconId::Script;
+        if (lower == "audio")     return EditorIconId::Audio;
+        if (lower == "animation") return EditorIconId::Animation;
+        if (lower == "prefab")    return EditorIconId::Prefab;
+        if (lower == "material")  return EditorIconId::Material;
+        if (lower == "globe")     return EditorIconId::Globe;
+        if (lower == "grid")      return EditorIconId::Grid;
+        if (lower == "plugins")   return EditorIconId::Plugins;
+        return EditorIconId::Plugins;
     }
 
     EditorIconAtlas& EditorIconAtlas::Get() {

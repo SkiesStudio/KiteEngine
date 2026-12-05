@@ -1682,4 +1682,32 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(KiteM41PluginPanelContractTests PROPERTIES LABELS "m41;plugins;editor-ui;cpu" TIMEOUT 60)
+
+    add_executable(KiteM41ActivityRailLifecycleTests
+        src/Test_M41ActivityRailLifecycle.cpp
+    )
+    target_link_libraries(KiteM41ActivityRailLifecycleTests PRIVATE
+        Kite::Engine
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM41ActivityRailLifecycleTests)
+        add_custom_command(TARGET KiteM41ActivityRailLifecycleTests POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:KiteRuntimeHost>"
+                "$<TARGET_FILE_DIR:KiteM41ActivityRailLifecycleTests>"
+            VERBATIM
+        )
+    endif()
+    if(MSVC)
+        target_compile_options(KiteM41ActivityRailLifecycleTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteM41ActivityRailLifecycleTests
+        COMMAND KiteM41ActivityRailLifecycleTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM41ActivityRailLifecycleTests PROPERTIES LABELS "m41;plugins;editor-ui;cpu" TIMEOUT 60)
 endif()

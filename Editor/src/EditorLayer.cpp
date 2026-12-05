@@ -364,6 +364,43 @@ void EditorLayer::OnAttach() {
     m_PluginSession = std::make_unique<Kite::PluginProjectSession>(Kite::GetPluginSessionEnvironment());
     std::string pluginError;
     if (!m_PluginSession->Bind(pluginError)) throw std::runtime_error(pluginError);
+    m_PluginSession->EditorServices().SetSceneHostCallbacks({
+        [this](std::uint64_t sceneId, std::uint64_t entityUUID) -> bool {
+            if (!m_Scene || m_Scene->GetInstanceId() != sceneId) return false;
+            if (entityUUID == 0ull) {
+                m_SceneHierarchyPanel.SetSelectedEntity({});
+                return true;
+            }
+            Kite::Entity ent = m_Scene->GetEntityByUUID(Kite::UUID(entityUUID));
+            if (!ent) return false;
+            m_SceneHierarchyPanel.SetSelectedEntity(ent);
+            return true;
+        },
+        [this](std::uint64_t owner, std::uint64_t sceneId, const char* displayName, const char* typeId, std::uint64_t* outUUID) -> bool {
+            if (m_SceneState != SceneState::Edit || !m_Scene || m_Scene->GetInstanceId() != sceneId || !m_PluginSession || !typeId) {
+                return false;
+            }
+            m_SceneHistory.BeginTransaction(*m_Scene,
+                                            displayName ? std::string("Create ") + displayName : std::string("Create Plugin Entity"),
+                                            {},
+                                            m_PhysicsScene.get(),
+                                            &m_SerializerContext);
+            Kite::Entity ent = m_Scene->CreateEntity(displayName ? displayName : "PluginEntity");
+            const std::uint64_t uuid = static_cast<std::uint64_t>(ent.GetUUID());
+            const auto& rt = m_PluginSession->RuntimeServices().Services();
+            const bool added = rt.SetComponent && rt.SetComponent(rt.User, owner, {sceneId, uuid}, typeId, nullptr, 0u);
+            if (!added) {
+                m_Scene->DestroyEntity(ent);
+                m_SceneHistory.CancelTransaction();
+                return false;
+            }
+            m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+            m_SceneHierarchyPanel.SetSelectedEntity(ent);
+            if (outUUID) *outUUID = uuid;
+            UpdateWindowTitle();
+            return true;
+        }
+    });
     m_PluginSession->Open(Kite::Project::GetActive(), m_CurrentProjectPath, m_PluginsPanel.IsSafeMode(), m_ExpectedPluginSnapshot);
     m_PluginsPanel.SetCatalog(m_PluginSession->Catalog());
     m_PluginsPanel.SetActiveIds(m_PluginSession->ActiveIds());
@@ -734,13 +771,17 @@ void EditorLayer::OnImGuiRender() {
         RenderToolbar(contentTopY);
     }
 
+    const float railWidth = (!materialWorkspaceActive && m_PluginSession)
+        ? m_PluginActivityRail.GetRailWidth(&m_PluginSession->RuntimeServices())
+        : 0.0f;
+
     // 3. Fullscreen DockSpace Container (KeepAliveOnly preserves Scene layout behind active Studio tabs)
     const ImVec2 dockspacePos = materialWorkspaceActive
         ? ImVec2(mainViewport->WorkPos.x, contentTopY)
-        : ImVec2(mainViewport->WorkPos.x, contentTopY + toolbarHeight);
+        : ImVec2(mainViewport->WorkPos.x + railWidth, contentTopY + toolbarHeight);
     const ImVec2 dockspaceSize = materialWorkspaceActive
         ? ImVec2(mainViewport->WorkSize.x, std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - statusBarHeight))
-        : ImVec2(mainViewport->WorkSize.x, std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - toolbarHeight - statusBarHeight));
+        : ImVec2(std::max(1.0f, mainViewport->WorkSize.x - railWidth), std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - toolbarHeight - statusBarHeight));
 
     ImGui::SetNextWindowPos(dockspacePos);
     ImGui::SetNextWindowSize(dockspaceSize);
@@ -781,6 +822,10 @@ void EditorLayer::OnImGuiRender() {
         ImGuiID dock_left = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, 0.20f, nullptr, &dock_main);
         ImGuiID dock_right = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.28f, nullptr, &dock_main);
         ImGuiID dock_bottom = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.28f, nullptr, &dock_main);
+        m_DockLeftId = dock_left;
+        m_DockRightId = dock_right;
+        m_DockBottomId = dock_bottom;
+        m_PluginActivityRail.ResetDockCache();
 
         // Unity Standard Layout: Hierarchy & UI Library on Left, Project & Console on Bottom, Inspector on Right
         ImGui::DockBuilderDockWindow("Hierarchy", dock_left);
@@ -833,6 +878,43 @@ void EditorLayer::OnImGuiRender() {
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
     if (m_ShowHLSLStudio) {
         m_HLSLStudioPanel.OnImGuiRender(&m_ShowHLSLStudio);
+    }
+
+    // 10f. Plugin Activity Rail & Dockable Authoring Tool Drawers (M41)
+    if (m_PluginSession && !WorkFrozen()) {
+        const std::uint64_t activeSceneId = m_Scene ? m_Scene->GetInstanceId() : 0ull;
+        const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+        const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+        const bool isPlay = (m_SceneState != SceneState::Edit);
+        if (railWidth > 0.0f) {
+            m_PluginActivityRail.RenderRail(
+                m_PluginSession->RuntimeServices(),
+                ImVec2(mainViewport->WorkPos.x, contentTopY + toolbarHeight),
+                dockspaceSize.y,
+                activeSceneId,
+                selUUID,
+                isPlay);
+        }
+        ImGuiID resolvedLeft = m_DockLeftId;
+        ImGuiID resolvedRight = m_DockRightId;
+        ImGuiID resolvedBottom = m_DockBottomId;
+        if (resolvedLeft == 0) {
+            if (ImGuiWindow* w = ImGui::FindWindowByName("Hierarchy")) resolvedLeft = w->DockId;
+        }
+        if (resolvedRight == 0) {
+            if (ImGuiWindow* w = ImGui::FindWindowByName("Inspector")) resolvedRight = w->DockId;
+        }
+        if (resolvedBottom == 0) {
+            if (ImGuiWindow* w = ImGui::FindWindowByName("Project")) resolvedBottom = w->DockId;
+        }
+        m_PluginActivityRail.RenderOpenPanels(
+            m_PluginSession->RuntimeServices(),
+            resolvedLeft,
+            resolvedRight,
+            resolvedBottom,
+            activeSceneId,
+            selUUID,
+            isPlay);
     }
 
     } // !materialWorkspaceActive
