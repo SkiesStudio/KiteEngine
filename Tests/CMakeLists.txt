@@ -1748,3 +1748,23 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM30ParityHelperTests PROPERTIES LABELS "m30;parity;cpu" TIMEOUT 60)
+
+add_executable(KiteM30BenchmarkTests
+    src/Test_M30BenchmarkSuite.cpp
+)
+target_include_directories(KiteM30BenchmarkTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+target_link_libraries(KiteM30BenchmarkTests PRIVATE Kite::Engine)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM30BenchmarkTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM30BenchmarkTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30BenchmarkTests
+    COMMAND KiteM30BenchmarkTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30BenchmarkTests PROPERTIES LABELS "m30;benchmark;gpu;validation" TIMEOUT 300)
