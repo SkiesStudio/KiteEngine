@@ -2,9 +2,11 @@
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/QuantizedAnimationClip.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <unordered_map>
@@ -373,6 +375,30 @@ std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string
     if (auto cached = AnimationResourceCache::Get().FindClip(resolved, revision, signature)) {
         return cached;
     }
+
+    const std::vector<uint8_t> rawBytes = FileSystem::ReadBinaryFile(resolved);
+    if (rawBytes.size() >= 4u && std::memcmp(rawBytes.data(), "KTDC", 4) == 0) {
+        std::shared_ptr<QuantizedAnimationClip> quantized;
+        if (!QuantizedAnimationClip::DeserializeFromKTDC(rawBytes, quantized, diagnostic) || !quantized) {
+            return nullptr;
+        }
+        const std::string& compatSig = quantized->GetCompatibilitySignature();
+        if (!compatSig.empty() && compatSig != signature) {
+            if (diagnostic) *diagnostic = "Clip/rig compatibility mismatch: " + reference;
+            return nullptr;
+        }
+        std::vector<std::string> errors;
+        if (!quantized->Validate(rig.get(), &errors)) {
+            if (diagnostic) *diagnostic = errors.empty() ? "Invalid quantized clip binding" : errors.front();
+            return nullptr;
+        }
+        auto clip = std::make_shared<AnimationClip>();
+        clip->AttachQuantizedBacking(std::move(quantized));
+        std::shared_ptr<const AnimationClip> immutableClip = clip;
+        AnimationResourceCache::Get().StoreClip(resolved, revision, signature, immutableClip);
+        return immutableClip;
+    }
+
     AnimationClipDefinition data;
     if (!AnimationAssetCodec::LoadAnimationClip(resolved, data, diagnostic)) return nullptr;
     if (!data.CompatibilitySignature.empty() && data.CompatibilitySignature != signature) {

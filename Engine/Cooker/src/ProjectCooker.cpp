@@ -1,5 +1,6 @@
 #include <Kite/ProjectCooker.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationClipCooker.hpp>
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetManager.hpp>
@@ -899,6 +900,45 @@ namespace Kite {
 
                         if (!writer.AddData(virtPath, ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
                             throw std::runtime_error("Failed to append cooked skeletal geometry");
+                        }
+                        packagedNormPaths.insert(normVirt);
+                        result.TotalAssetsCooked++;
+                        if (progressCb) {
+                            const float p = 0.80f * static_cast<float>(i + 1) / static_cast<float>(std::max<size_t>(total, 1));
+                            progressCb(virtPath, p);
+                        }
+                        continue;
+                    } else if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::AnimationClip) {
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
+                        if (!hashOk) {
+                            throw std::runtime_error("Failed hashing animation clip source: " + PathToUtf8(path));
+                        }
+
+                        const SHA256Digest productKey = AnimationClipCooker::ComputeAnimationClipProductKey(
+                            static_cast<uint64_t>(uuid), normVirt, srcHash, profileHash);
+
+                        auto produceAnim = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            return AnimationClipCooker::CookAnimationClipBinary(path, productKey, outBytes, outErr);
+                        };
+
+                        std::vector<uint8_t> ktdcBytes;
+                        std::string cacheErr;
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            if (!derivedCache->GetOrBuild(productKey, "ANIM", produceAnim, ktdcBytes, &fromCache, &cacheErr)) {
+                                throw std::runtime_error(cacheErr.empty() ? ("Failed derived animation clip cache build: " + PathToUtf8(path)) : cacheErr);
+                            }
+                            if (fromCache) ++result.DerivedCacheHits;
+                            else ++result.DerivedCacheMisses;
+                        } else {
+                            if (!produceAnim(ktdcBytes, cacheErr)) {
+                                throw std::runtime_error(cacheErr);
+                            }
+                        }
+
+                        if (!writer.AddData(virtPath, ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
+                            throw std::runtime_error("Failed to append cooked animation clip");
                         }
                         packagedNormPaths.insert(normVirt);
                         result.TotalAssetsCooked++;
