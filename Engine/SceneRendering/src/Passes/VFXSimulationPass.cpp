@@ -493,6 +493,7 @@ namespace Kite::Passes {
                                  (src.SimulateStep && src.LogicalTickID != pool->LastSimulatedLogicalTickID);
             step.Params = src.Params;
             step.Params.CountsAndSeed.x = pool->Capacity;
+            step.Params.BridgeSliceAndReserved.x = step.BridgeSpawnOffset;
 
             if (src.BatchIndex < world.VFX.Batches.size()) {
                 const auto& batch = world.VFX.Batches[src.BatchIndex];

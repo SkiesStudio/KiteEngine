@@ -232,6 +232,50 @@ namespace Kite {
         }
     } // namespace
 
+    glm::vec4 VFXEffectCompiler::PackExposedParamValue(const VFXTypedValue& val) {
+        switch (val.Type) {
+            case VFXValueType::Bool:
+                return glm::vec4(val.BoolVal ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+            case VFXValueType::Int:
+                return glm::vec4(static_cast<float>(val.IntVal), 0.0f, 0.0f, 0.0f);
+            case VFXValueType::Vec2:
+                return glm::vec4(val.VecVal.x, val.VecVal.y, 0.0f, 0.0f);
+            case VFXValueType::Vec3:
+                return glm::vec4(val.VecVal.x, val.VecVal.y, val.VecVal.z, 0.0f);
+            case VFXValueType::Vec4:
+            case VFXValueType::Color:
+                return val.VecVal;
+            case VFXValueType::Float:
+            default:
+                return glm::vec4(val.VecVal.x, 0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    std::vector<VFXExposedParamBinding> VFXEffectCompiler::BuildExposedParamBindings(const ParticleEffectDefinition& effect) {
+        std::vector<const VFXExposedParameter*> sortedParams;
+        sortedParams.reserve(effect.ExposedParameters.size());
+        for (const auto& ep : effect.ExposedParameters) {
+            sortedParams.push_back(&ep);
+        }
+        std::sort(sortedParams.begin(), sortedParams.end(),
+            [](const VFXExposedParameter* a, const VFXExposedParameter* b) {
+                return a->ParamId < b->ParamId;
+            });
+
+        std::vector<VFXExposedParamBinding> bindings;
+        bindings.reserve(sortedParams.size());
+        for (size_t i = 0; i < sortedParams.size(); ++i) {
+            const auto* ep = sortedParams[i];
+            VFXExposedParamBinding b;
+            b.ParamId = ep->ParamId;
+            b.Type = ep->Type;
+            b.SlotIndex = static_cast<uint32_t>(i);
+            b.DefaultPacked = PackExposedParamValue(ep->DefaultValue);
+            bindings.push_back(std::move(b));
+        }
+        return bindings;
+    }
+
     uint64_t VFXEffectCompiler::ComputeStructuralHash(const ParticleEffectDefinition& effect,
                                                       const EmitterDefinition& emitter) {
         uint64_t h = 14695981039346656037ULL;
@@ -240,12 +284,14 @@ namespace Kite {
         FnvMixVal(h, static_cast<uint8_t>(emitter.OutputKind));
         FnvMixVal(h, static_cast<uint8_t>(emitter.RequestedRoute));
 
+        const auto exposedBindings = BuildExposedParamBindings(effect);
+
         std::vector<VFXGraphNode> nodes = emitter.VisualGraph.Nodes;
         std::sort(nodes.begin(), nodes.end(), [](const VFXGraphNode& a, const VFXGraphNode& b) {
             return a.NodeId < b.NodeId;
         });
         for (const auto& n : nodes) {
-            // Note: EditorPosition and Label are intentionally excluded!
+            // Note: EditorPosition, Label, and runtime ExposedParam values are intentionally excluded!
             FnvMixStr(h, n.NodeId);
             FnvMixVal(h, static_cast<uint8_t>(n.Kind));
             FnvMixVal(h, static_cast<uint8_t>(n.Stage));
@@ -253,12 +299,14 @@ namespace Kite {
             if (n.Kind == VFXGraphNodeKind::ExposedParam) {
                 if (const auto* ep = FindExposedParam(effect, n.ParamId)) {
                     FnvMixVal(h, static_cast<uint8_t>(ep->Type));
-                    FnvMixVal(h, ep->DefaultValue.BoolVal);
-                    FnvMixVal(h, ep->DefaultValue.IntVal);
-                    FnvMixFloat(h, ep->DefaultValue.VecVal.x);
-                    FnvMixFloat(h, ep->DefaultValue.VecVal.y);
-                    FnvMixFloat(h, ep->DefaultValue.VecVal.z);
-                    FnvMixFloat(h, ep->DefaultValue.VecVal.w);
+                    uint32_t slotIndex = 0u;
+                    for (const auto& b : exposedBindings) {
+                        if (b.ParamId == n.ParamId) {
+                            slotIndex = b.SlotIndex;
+                            break;
+                        }
+                    }
+                    FnvMixVal(h, slotIndex);
                 }
             } else {
                 FnvMixVal(h, static_cast<uint8_t>(n.ConstantValue.Type));
@@ -313,6 +361,11 @@ namespace Kite {
 
         const uint64_t structHash = ComputeStructuralHash(effect, emitter);
         outIR.StructuralHash = structHash;
+        outIR.ExposedParamBindings = BuildExposedParamBindings(effect);
+        std::unordered_map<std::string, uint32_t> exposedSlotById;
+        for (const auto& b : outIR.ExposedParamBindings) {
+            exposedSlotById.emplace(b.ParamId, b.SlotIndex);
+        }
 
         if (!emitter.VisualGraph.Enabled || !emitter.VisualGraph.HasCustomExpressions()) {
             outIR.PrewarmKey = "vfx_uber_cs_v1";
@@ -587,6 +640,13 @@ namespace Kite {
                         ins.ConstVec = ep->DefaultValue.VecVal;
                         ins.ConstBool = ep->DefaultValue.BoolVal;
                         ins.ConstInt = ep->DefaultValue.IntVal;
+                    }
+                    if (const auto sit = exposedSlotById.find(node->ParamId); sit != exposedSlotById.end()) {
+                        ins.SubIndex = sit->second;
+                        if (ins.SubIndex >= kVFXMaxExposedParamSlots) {
+                            pushErr(node->NodeId, "value", "VFX_GRAPH_TOO_MANY_EXPOSED_PARAMS",
+                                    "Exposed parameter slot exceeds 16-slot CBV limit.");
+                        }
                     }
                 } else if (node->Kind == VFXGraphNodeKind::ParticleAge) {
                     ins.SubIndex = (outPinId == "seconds") ? 1u : 0u;

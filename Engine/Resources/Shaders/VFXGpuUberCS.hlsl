@@ -64,6 +64,9 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     uint4    u_CountsAndSeed;           // x = capacity, y = pendingRateSpawns, z = instanceSeed, w = emitterSalt
     uint4    u_FlagsAndBridge;          // x = simSpace(1=Local), y = shapeType, z = bridgeSpawnCount, w = simFlags
     uint4    u_IndirectAndFlipbook;     // x = drawIndexCount, y = totalFrames, z = animCycles1000, w = flipbookPacked
+    uint4    u_BridgeSliceAndReserved;  // x = bridgeSpawnOffset, y = exposedParamCount
+    float4   u_VFXExposedParams[16];
+    float4   u_ReservedPad[15];
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -344,7 +347,7 @@ void SpawnCS(uint3 tid : SV_DispatchThreadID) {
     s.Pad1 = 0u;
 
     if (spawnIdx < bridgeCount) {
-        VFXGpuBridgeSpawn b = g_BridgeSpawns[spawnIdx];
+        VFXGpuBridgeSpawn b = g_BridgeSpawns[u_BridgeSliceAndReserved.x + spawnIdx];
         uint bridgeUid = uid ^ b.SeedSalt;
         SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);
         float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);

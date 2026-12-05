@@ -75,9 +75,34 @@ namespace Kite {
 
                 switch (ins.Op) {
                     case VFXGraphNodeKind::Constant:
-                    case VFXGraphNodeKind::ExposedParam:
                         out << FormatVecExpr(ins.OutType, ins.ConstVec, ins.ConstBool, ins.ConstInt);
                         break;
+                    case VFXGraphNodeKind::ExposedParam: {
+                        const uint32_t slot = std::min(ins.SubIndex, 15u);
+                        const std::string regExpr = "u_VFXExposedParams[" + std::to_string(slot) + "]";
+                        switch (ins.OutType) {
+                            case VFXGraphPinType::Bool:
+                                out << "(" << regExpr << ".x != 0.0)";
+                                break;
+                            case VFXGraphPinType::Int:
+                                out << "int(round(" << regExpr << ".x))";
+                                break;
+                            case VFXGraphPinType::Vec2:
+                                out << regExpr << ".xy";
+                                break;
+                            case VFXGraphPinType::Vec3:
+                                out << regExpr << ".xyz";
+                                break;
+                            case VFXGraphPinType::Vec4:
+                                out << regExpr;
+                                break;
+                            case VFXGraphPinType::Float:
+                            default:
+                                out << regExpr << ".x";
+                                break;
+                        }
+                        break;
+                    }
                     case VFXGraphNodeKind::ParticleAge:
                         if (ins.SubIndex == 1u) {
                             out << (isUpdateStage ? "s.Age" : "0.0");
@@ -329,6 +354,9 @@ namespace Kite {
             << "    uint4    u_CountsAndSeed;\n"
             << "    uint4    u_FlagsAndBridge;\n"
             << "    uint4    u_IndirectAndFlipbook;\n"
+            << "    uint4    u_BridgeSliceAndReserved;\n"
+            << "    float4   u_VFXExposedParams[16];\n"
+            << "    float4   u_ReservedPad[15];\n"
             << "};\n\n"
             << "#define KITE_MAX_RENDER_WIND_ZONES 16\n"
             << "struct KiteWindZoneGPU {\n"
@@ -653,7 +681,7 @@ namespace Kite {
             << "    s.Pad0 = 0u;\n"
             << "    s.Pad1 = 0u;\n"
             << "    if (spawnIdx < bridgeCount) {\n"
-            << "        VFXGpuBridgeSpawn b = g_BridgeSpawns[spawnIdx];\n"
+            << "        VFXGpuBridgeSpawn b = g_BridgeSpawns[u_BridgeSliceAndReserved.x + spawnIdx];\n"
             << "        uint bridgeUid = uid ^ b.SeedSalt;\n"
             << "        SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);\n"
             << "        float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);\n"

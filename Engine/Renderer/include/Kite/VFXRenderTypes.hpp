@@ -364,8 +364,11 @@ namespace Kite {
         glm::uvec4 CountsAndSeed{0u};          // x=Capacity, y=PendingRateSpawns, z=InstanceSeed, w=EmitterSalt
         glm::uvec4 FlagsAndBridge{0u};         // x=SimSpace(0=World,1=Local), y=ShapeType, z=BridgeSpawnCount, w=Flags(bit0=SizeOverLife,bit1=ColorOverLife,bit2=ResetPool,bit3=PingPongParity)
         glm::uvec4 IndirectAndFlipbook{6u, 1u, 1000u, 0u}; // x=DrawIndexCount, y=TotalFrames, z=AnimCyclesScaled1000, w=Cols|(Rows<<8)|(LoopClamp<<16)|(SubBlend<<17)
+        glm::uvec4 BridgeSliceAndReserved{0u, 0u, 0u, 0u}; // x=BridgeSpawnOffset, y=ExposedParamCount
+        glm::vec4  ExposedParams[16]{};
+        glm::vec4  ReservedPad[15]{};
     };
-    static_assert(sizeof(VFXGpuUberParams) == 256, "VFXGpuUberParams ABI must be 256 bytes");
+    static_assert(sizeof(VFXGpuUberParams) == 768, "VFXGpuUberParams ABI must be 768 bytes");
 
     struct VFXGpuPoolCountersReadback {
         bool Valid = false;
