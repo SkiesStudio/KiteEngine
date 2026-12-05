@@ -195,6 +195,8 @@ namespace Kite {
             for (int depth = 0; depth < 6 && !probe.empty(); ++depth) {
                 const std::filesystem::path direct = probe / "Resources" / relInFonts;
                 if (std::filesystem::exists(direct, ec)) return direct;
+                const std::filesystem::path editorRes = probe / "Editor" / "Resources" / relInFonts;
+                if (std::filesystem::exists(editorRes, ec)) return editorRes;
                 const std::filesystem::path engineRes = probe / "Engine" / "Resources" / relInFonts;
                 if (std::filesystem::exists(engineRes, ec)) return engineRes;
                 probe = probe.parent_path();

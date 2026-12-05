@@ -180,6 +180,7 @@ def main():
             assert (symbol in symbols) == (module in selected_modules), (case, module)
         shutil.copy2(linkmap, output / (case + "-link.map"))
         assert not list(exported.glob("Kite*Host.dll")) and not (exported / "KiteScripts.dll").exists()
+        assert not (exported / "Resources" / "Icons").exists() and not (exported / "Resources" / "Fonts" / "lucide.ttf").exists()
         text = run(case + "-packaged-preflight", [player, "--check-content"], exported, timeout=60)
         assert "Compiled Runtime content preflight passed" in text
         imported = run(case + "-imports", [dumpbin, "/dependents", player], exported)

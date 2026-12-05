@@ -83,6 +83,15 @@ namespace Kite {
             if (length && length < 32768) path = std::filesystem::path(executable).parent_path() / "Resources" / "Icons" / iconFilename;
 #endif
         }
+        if (!FileSystem::Exists(path)) {
+            std::error_code ec;
+            std::filesystem::path probe = std::filesystem::current_path(ec);
+            for (int depth = 0; depth < 6 && !probe.empty(); ++depth) {
+                const auto candidate = probe / "Editor" / "Resources" / "Icons" / iconFilename;
+                if (std::filesystem::exists(candidate, ec)) { path = candidate; break; }
+                probe = probe.parent_path();
+            }
+        }
         ImageDecodeOptions options; options.GenerateMips = options.AlphaWeighted = true;
         const auto source = LoadImageSource(path, options);
         if (!source.Image || source.Image->HDR) return 0;

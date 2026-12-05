@@ -93,10 +93,13 @@ target_link_libraries(KiteScripts PRIVATE
     Kite::Engine
 )
 
-# Synchronize engine resources only; project assets are never bundled into Editor
+# Synchronize engine and editor resources; project assets are never bundled into Editor
 add_custom_command(TARGET KiteEditor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/Engine/Resources
+    $<TARGET_FILE_DIR:KiteEditor>/Resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_SOURCE_DIR}/Editor/Resources
     $<TARGET_FILE_DIR:KiteEditor>/Resources
 )
 kite_stage_runtime_dlls(KiteEditor WITH_DXC WITH_PLUGIN_HOSTS)

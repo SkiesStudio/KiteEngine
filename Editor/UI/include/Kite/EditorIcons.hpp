@@ -5,7 +5,7 @@
 /**
  * @file EditorIcons.hpp
  * @brief Verified UTF-8 icon glyph macros for bundled vector icon fonts
- *        (`Engine/Resources/Fonts/lucide.ttf` and `codicon.ttf`).
+ *        (`Editor/Resources/Fonts/lucide.ttf` and `codicon.ttf`).
  *
  * All codepoints are verified directly against each .ttf cmap table:
  *  - Lucide range:  0xE038..0xE887 (non-PUA excluded via kLucideExcludeRanges)
