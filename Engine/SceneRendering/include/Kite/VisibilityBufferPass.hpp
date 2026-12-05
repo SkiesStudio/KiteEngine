@@ -54,6 +54,7 @@ namespace Kite {
         const RHI::RHITexture* PrevCorrespondence = nullptr;   // R32_UINT SRV (optional)
         const RHI::RHITexture* DecalCorrespondenceHash = nullptr; // Optional R32_UINT SRV (t8, space8)
         const RHI::RHIBuffer*  GeometryArena = nullptr;        // ByteAddressBuffer SRV
+        const RHI::RHIBuffer*  DeformedArena = nullptr;        // Optional ByteAddressBuffer SRV (t9, space8)
         const RHI::RHIBuffer*  Instances = nullptr;            // StructuredBuffer<GPUInstanceData> SRV
         const RHI::RHIBuffer*  DrawRecords = nullptr;          // Optional override; uses Prepare() upload if null
 

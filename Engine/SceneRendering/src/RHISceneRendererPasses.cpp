@@ -2393,6 +2393,7 @@ namespace Kite {
                 cullBind.GeometryArenaBuffer = (fs.GeometryArena && fs.GeometryArena->IsValid())
                     ? fs.GeometryArena->GetBuffer()
                     : nullptr;
+                cullBind.DeformedArenaBuffer = fs.DeformedSkinSlice.DeformedArenaBuffer;
                 cullBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
                 cullBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
                 cullBind.SWThresholdPx = settings.NaniteSWThresholdPx;
@@ -2414,6 +2415,7 @@ namespace Kite {
                 rastBind.GeometryArenaBuffer = (fs.GeometryArena && fs.GeometryArena->IsValid())
                     ? fs.GeometryArena->GetBuffer()
                     : nullptr;
+                rastBind.DeformedArenaBuffer = fs.DeformedSkinSlice.DeformedArenaBuffer;
                 rastBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
                 rastBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
                 rastBind.TimeSeconds = world.SceneTime;

@@ -674,6 +674,7 @@ namespace Kite::Passes {
         in.SceneDepth = b.DepthTextureWrapper;
         in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
         in.GeometryArena = fs.GeometryArena->GetBuffer();
+        in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_HasEligibleDraws ? m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;

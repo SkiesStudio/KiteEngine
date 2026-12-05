@@ -199,7 +199,7 @@ namespace Kite::Passes {
             std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
             s2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 1u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
-            nri::DescriptorRangeDesc s8Range{ 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -320,7 +320,7 @@ namespace Kite::Passes {
             std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
             s2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 1u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
-            nri::DescriptorRangeDesc s8Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
             std::array<nri::DescriptorSetDesc, 3> sets{};
@@ -456,7 +456,7 @@ namespace Kite::Passes {
                 poolDesc.MaxDescriptorSets = 16u;
             }
             poolDesc.MaxStorageTextures = std::max(poolDesc.MaxStorageTextures, 8u);
-            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 32u);
+            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 48u);
             poolDesc.MaxStorageStructuredBuffers = std::max(poolDesc.MaxStorageStructuredBuffers, 8u);
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
             poolDesc.DebugName = "VSMShadowRasterPool_" + std::to_string(i);
@@ -667,6 +667,13 @@ namespace Kite::Passes {
             f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u) {
             (void)graph.DeclareBuffer(GetName(), f.InstancesBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             (void)graph.DeclareBuffer(GetName(), f.GeometryArenaBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            if (f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid() && f.DeformedArenaBuffer != f.GeometryArenaBuffer) {
+                (void)graph.DeclareBuffer(GetName(), f.DeformedArenaBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            } else {
+                (void)graph.DeclareBuffer(
+                    GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
+                    RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            }
         } else {
             (void)graph.DeclareBuffer(
                 GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
@@ -739,16 +746,20 @@ namespace Kite::Passes {
 
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
+        const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
+        nri::Descriptor* deformSrv = useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV();
         const std::vector<nri::Descriptor*> swS8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
-            useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()
+            useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
+            deformSrv
         };
         const std::vector<nri::Descriptor*> hwS8Srvs = {
             swS8Srvs[0],
             swS8Srvs[1],
-            slot.InstanceMaterialIndexBuffer.GetSRV()
+            slot.InstanceMaterialIndexBuffer.GetSRV(),
+            deformSrv
         };
-        if (!swS8Srvs[0] || !swS8Srvs[1] || !hwS8Srvs[2] ||
+        if (!swS8Srvs[0] || !swS8Srvs[1] || !swS8Srvs[2] || !hwS8Srvs[2] || !hwS8Srvs[3] ||
             !slot.Pool.UpdateBufferRange(slot.SWSpace8Set, 0u, 0u, swS8Srvs)) {
             return RenderPassResult::Failed("VSMShadowRaster: failed updating space8 descriptor sets");
         }
@@ -813,6 +824,11 @@ namespace Kite::Passes {
             f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u) {
             cmd.KeepAlive(f.InstancesBuffer->AcquireLease());
             cmd.KeepAlive(f.GeometryArenaBuffer->AcquireLease());
+            if (f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid()) {
+                cmd.KeepAlive(f.DeformedArenaBuffer->AcquireLease());
+            } else {
+                cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
+            }
         } else {
             cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
         }

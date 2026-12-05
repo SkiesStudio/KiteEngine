@@ -31,6 +31,7 @@ namespace Kite::Passes {
         const RenderWorld* World = nullptr;
         const GPUInstanceStreamSlice* InstanceSlice = nullptr;
         const RHI::RHIBuffer* GeometryArenaBuffer = nullptr;
+        const RHI::RHIBuffer* DeformedArenaBuffer = nullptr;
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
         uint32_t InstanceCount = 0u;
         float TimeSeconds = 0.0f;

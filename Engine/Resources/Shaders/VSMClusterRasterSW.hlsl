@@ -89,6 +89,7 @@ StructuredBuffer<GPUSelectedCluster>  g_VSMSelectedClusters    : register(t3, sp
 
 StructuredBuffer<GPUInstanceData>     g_Instances              : register(t0, space8);
 ByteAddressBuffer                     g_GeometryArena          : register(t1, space8);
+ByteAddressBuffer                     g_DeformedArena          : register(t2, space8);
 
 groupshared uint   gs_HashKey[VSM_SW_HASH_SLOTS];
 groupshared uint   gs_HashVal[VSM_SW_HASH_SLOTS];
@@ -155,7 +156,8 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
     float dimF = float(max(view.TableLayoutAndFlags.y, 1u));
 
     uint triCount = 0u;
-    bool isQuantized = (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u;
+    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
+    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     if (isQuantized) {
         KiteQuantizedClusterPayloadHeader qPayload =
@@ -184,7 +186,7 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         uint3 triGlobal = uint3(0u, 0u, 0u);
         if (gtid < triCount) {
             uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-            uint3 triIdx = g_GeometryArena.Load3(idxByte);
+            uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
             triGlobal = uint3(
                 uint(max(0, sc.BaseVertex + int(triIdx.x))),
                 uint(max(0, sc.BaseVertex + int(triIdx.y))),
@@ -218,7 +220,7 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         }
         if (gtid < uniqueVertCount && gs_Overflow == 0u) {
             uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u;
-            float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
+            float3 localPos = asfloat(isDeformed ? g_DeformedArena.Load3(posByte) : g_GeometryArena.Load3(posByte));
             float4 wp = KiteInstanceTransformPoint(inst, localPos);
             gs_ClipPos[gtid] = mul(view.LightViewProjection, wp);
         }

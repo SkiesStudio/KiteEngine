@@ -131,7 +131,7 @@ namespace Kite::Passes {
             s2Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 3u, uavCount, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
-            nri::DescriptorRangeDesc s8Range{ 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -268,7 +268,7 @@ namespace Kite::Passes {
             auto& slot = m_Slots[i];
             RHI::RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = 8u;
-            poolDesc.MaxStructuredBuffers = 16u;
+            poolDesc.MaxStructuredBuffers = 24u;
             poolDesc.MaxStorageStructuredBuffers = 24u;
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
             poolDesc.DebugName = "VSMClusterCullPool_" + std::to_string(i);
@@ -406,6 +406,13 @@ namespace Kite::Passes {
             f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u) {
             (void)graph.DeclareBuffer(GetName(), f.InstancesBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             (void)graph.DeclareBuffer(GetName(), f.GeometryArenaBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            if (f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid() && f.DeformedArenaBuffer != f.GeometryArenaBuffer) {
+                (void)graph.DeclareBuffer(GetName(), f.DeformedArenaBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            } else {
+                (void)graph.DeclareBuffer(
+                    GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
+                    RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            }
         } else {
             (void)graph.DeclareBuffer(
                 GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
@@ -460,11 +467,13 @@ namespace Kite::Passes {
 
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
+        const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
         const std::vector<nri::Descriptor*> s8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
-            useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()
+            useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
+            useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()
         };
-        if (!s8Srvs[0] || !s8Srvs[1] ||
+        if (!s8Srvs[0] || !s8Srvs[1] || !s8Srvs[2] ||
             !slot.Pool.UpdateBufferRange(slot.CullSpace8Set, 0u, 0u, s8Srvs) ||
             !slot.Pool.UpdateBufferRange(slot.TraverseSpace8Set, 0u, 0u, s8Srvs)) {
             return RenderPassResult::Failed("VSMClusterCull: failed updating space8 descriptor sets");
@@ -512,6 +521,11 @@ namespace Kite::Passes {
             f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u) {
             cmd.KeepAlive(f.InstancesBuffer->AcquireLease());
             cmd.KeepAlive(f.GeometryArenaBuffer->AcquireLease());
+            if (f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid()) {
+                cmd.KeepAlive(f.DeformedArenaBuffer->AcquireLease());
+            } else {
+                cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
+            }
         } else {
             cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
         }

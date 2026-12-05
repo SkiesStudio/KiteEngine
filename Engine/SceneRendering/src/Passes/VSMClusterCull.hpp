@@ -26,6 +26,7 @@ namespace Kite::Passes {
         bool Enabled = false;
         VirtualShadowMapManager* Manager = nullptr;
         const RHI::RHIBuffer* GeometryArenaBuffer = nullptr;
+        const RHI::RHIBuffer* DeformedArenaBuffer = nullptr;
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
         uint32_t InstanceCount = 0u;
         float SWThresholdPx = 8.0f;

@@ -62,6 +62,7 @@ StructuredBuffer<GPUSelectedCluster> g_VSMSelectedClusters       : register(t3, 
 StructuredBuffer<GPUInstanceData>    g_Instances                 : register(t0, space8);
 ByteAddressBuffer                    g_GeometryArena             : register(t1, space8);
 StructuredBuffer<uint>               g_VSMInstanceMaterialIndices : register(t2, space8);
+ByteAddressBuffer                    g_DeformedArena             : register(t3, space8);
 
 #ifdef KITE_VSM_HW_USE_SPACE9
 struct GPUBindlessMaterialRecord {
@@ -190,7 +191,8 @@ void MSMain(uint3 gid : SV_GroupID,
 
     uint triCount = 0u;
     uint vertCount = 0u;
-    bool isQuantized = (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u;
+    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
+    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     if (isQuantized) {
         if (validBin) {
@@ -224,7 +226,7 @@ void MSMain(uint3 gid : SV_GroupID,
         uint3 triGlobal = uint3(0u, 0u, 0u);
         if (gtid < triCount) {
             uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-            uint3 triIdx = g_GeometryArena.Load3(idxByte);
+            uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
             triGlobal = uint3(
                 uint(max(0, sc.BaseVertex + int(triIdx.x))),
                 uint(max(0, sc.BaseVertex + int(triIdx.y))),
@@ -256,8 +258,8 @@ void MSMain(uint3 gid : SV_GroupID,
         }
         if (gtid < vertCount && gs_Overflow == 0u) {
             uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u;
-            float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
-            float2 uv = asfloat(g_GeometryArena.Load2(posByte + 40u));
+            float3 localPos = asfloat(isDeformed ? g_DeformedArena.Load3(posByte) : g_GeometryArena.Load3(posByte));
+            float2 uv = asfloat(isDeformed ? g_DeformedArena.Load2(posByte + 40u) : g_GeometryArena.Load2(posByte + 40u));
             float4 wp = KiteInstanceTransformPoint(inst, localPos);
             wp.xyz = VSMApplyOptionalWPO(inst, localPos, wp.xyz);
             float4 cp = mul(view.LightViewProjection, wp);
@@ -307,7 +309,8 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 
     uint triIdx = vid / 3u;
     uint corner = vid - triIdx * 3u;
-    bool isQuantized = (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u;
+    bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
+    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     float3 localPos = float3(0.0, 0.0, 0.0);
     float2 uv = float2(0.0, 0.0);
@@ -337,11 +340,12 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         if (triIdx >= triCount) {
             return o;
         }
-        uint idx = g_GeometryArena.Load((sc.FirstIndex + triIdx * 3u + corner) * 4u);
+        uint idxAddr = (sc.FirstIndex + triIdx * 3u + corner) * 4u;
+        uint idx = isDeformed ? g_DeformedArena.Load(idxAddr) : g_GeometryArena.Load(idxAddr);
         uint globalVert = uint(max(0, sc.BaseVertex + int(idx)));
         uint posByte = globalVert * 64u;
-        localPos = asfloat(g_GeometryArena.Load3(posByte));
-        uv = asfloat(g_GeometryArena.Load2(posByte + 40u));
+        localPos = asfloat(isDeformed ? g_DeformedArena.Load3(posByte) : g_GeometryArena.Load3(posByte));
+        uv = asfloat(isDeformed ? g_DeformedArena.Load2(posByte + 40u) : g_GeometryArena.Load2(posByte + 40u));
     }
 
     uint pageSize = max(u_HWRast.PageSizeTexels, 1u);

@@ -459,10 +459,11 @@ namespace Kite {
             nri::DescriptorRangeDesc s4Range{ 0u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
             nri::DescriptorRangeDesc s5Range{ 0u, 2u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
 
-            nri::DescriptorRangeDesc s8Ranges[3]{};
+            nri::DescriptorRangeDesc s8Ranges[4]{};
             s8Ranges[0] = { 0u, 3u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s8Ranges[1] = { 3u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             s8Ranges[2] = { 8u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
+            s8Ranges[3] = { 9u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
@@ -472,7 +473,7 @@ namespace Kite {
             sets[1] = { 3u, &s3Range, 1u };
             sets[2] = { 4u, &s4Range, 1u };
             sets[3] = { 5u, &s5Range, 1u };
-            sets[4] = { 8u, s8Ranges, 3u };
+            sets[4] = { 8u, s8Ranges, 4u };
             sets[5] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
 
             nri::PipelineLayoutDesc pl{};
@@ -522,7 +523,7 @@ namespace Kite {
                 nri::DescriptorSetDesc meSets[4]{};
                 meSets[0] = { 2u, meS2Ranges, 2u };
                 meSets[1] = { 4u, &s4Range, 1u };
-                meSets[2] = { 8u, s8Ranges, 3u };
+                meSets[2] = { 8u, s8Ranges, 4u };
                 meSets[3] = { 9u, s9Ranges.data(), static_cast<uint32_t>(s9Ranges.size()) };
 
                 nri::PipelineLayoutDesc mePl{};
@@ -2684,6 +2685,9 @@ namespace Kite {
                   graph.DeclareBuffer(passName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                       RenderGraph::Access::Write, false, "VisWaveTelemetry") &&
                   graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena != inputs.GeometryArena) {
+            ok = ok && graph.DeclareBuffer(passName, inputs.DeformedArena->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
 
         auto white = RHI::RHIMaterial::GetDefaultWhiteTexture();
         auto black = RHI::RHIMaterial::GetDefaultBlackTexture();
@@ -2857,6 +2861,9 @@ namespace Kite {
         std::vector<nri::Descriptor*> space8DecCorrSRVs = {
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
+        std::vector<nri::Descriptor*> space8DeformSRVs = {
+            (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? inputs.DeformedArena->GetSRV() : inputs.GeometryArena->GetSRV()
+        };
 
         const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
                                 inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
@@ -2886,6 +2893,7 @@ namespace Kite {
             !pool.UpdateTextureRange(slot.ResolveSpace8Set, 0u, 0u, space8TexSRVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace8Set, 1u, 0u, space8BufSRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace8Set, 2u, 0u, space8DecCorrSRVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace8Set, 3u, 0u, space8DeformSRVs) ||
             !bindless.PopulateSpace9DescriptorSet(pool, slot.ResolveSpace9Set)) {
             m_Diagnostic = "VIS_BUFFER_RESOLVE: failed updating resolve descriptor sets.";
             return false;
@@ -2898,6 +2906,9 @@ namespace Kite {
                                                       RHI::RHIDescriptorPool& pool,
                                                       const VisResolveDispatchInputs& inputs) {
         commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
+        if (inputs.DeformedArena && inputs.DeformedArena->IsValid()) {
+            commands.KeepAlive(inputs.DeformedArena->AcquireLease());
+        }
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ResolveLayout);
         pool.Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.ResolveSpace2Set, nri::BindPoint::COMPUTE);
@@ -3002,6 +3013,9 @@ namespace Kite {
                   graph.DeclareBuffer(passName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                       RenderGraph::Access::Write, false, "VisWaveTelemetry") &&
                   graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena != inputs.GeometryArena) {
+            ok = ok && graph.DeclareBuffer(passName, inputs.DeformedArena->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
 
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
         const nri::Descriptor* readDescs[] = {
@@ -3081,6 +3095,9 @@ namespace Kite {
         std::vector<nri::Descriptor*> space8DecCorrSRVs = {
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
+        std::vector<nri::Descriptor*> space8DeformSRVs = {
+            (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? inputs.DeformedArena->GetSRV() : inputs.GeometryArena->GetSRV()
+        };
 
         if (!pool.UpdateTextureRange(slot.MatEvalSpace2Set, 0u, 0u, space2UAVs) ||
             !pool.UpdateBufferRange(slot.MatEvalSpace2Set, 1u, 0u, space2UAVBufs) ||
@@ -3088,6 +3105,7 @@ namespace Kite {
             !pool.UpdateTextureRange(slot.ResolveSpace8Set, 0u, 0u, space8TexSRVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace8Set, 1u, 0u, space8BufSRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace8Set, 2u, 0u, space8DecCorrSRVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace8Set, 3u, 0u, space8DeformSRVs) ||
             !bindless.PopulateSpace9DescriptorSet(pool, slot.ResolveSpace9Set)) {
             m_Diagnostic = "VIS_MAT_EVAL: failed updating descriptor sets.";
             return false;
@@ -3100,6 +3118,9 @@ namespace Kite {
                                                 RHI::RHIDescriptorPool& pool,
                                                 const VisResolveDispatchInputs& inputs) {
         commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
+        if (inputs.DeformedArena && inputs.DeformedArena->IsValid()) {
+            commands.KeepAlive(inputs.DeformedArena->AcquireLease());
+        }
         commands.KeepAlive(slot.ResolveCB.AcquireLease());
         if (!inputs.WindCBV) {
             commands.KeepAlive(slot.WindCB.AcquireLease());
