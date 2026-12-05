@@ -458,6 +458,11 @@ namespace Kite {
         bool Valid = false;
     };
 
+    struct WindBodyForceEntry {
+        PhysicsBodyHandle Body;
+        f32 DragCoefficient = 1.0f;
+    };
+
     class PhysicsScene {
     public:
         KITE_API PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
@@ -519,7 +524,14 @@ namespace Kite {
         KITE_API BodyID CreatePlane(const glm::vec3& position, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f), f32 halfExtent = 100.0f, f32 friction = 0.6f, f32 restitution = 0.0f);
 
         KITE_API void DestroyBody(BodyID bodyID);
+        KITE_API void MarkBroadPhaseDirty();
+        KITE_API bool FlushBroadPhaseIfDirty();
         KITE_API void OptimizeBroadPhase();
+        u64 GetBroadPhaseOptimizeCount() const { return m_BroadPhaseOptimizeCount.load(std::memory_order_acquire); }
+        KITE_API u32 ApplyWindForcesBatch(std::span<const WindBodyForceEntry> entries,
+                                          const std::function<glm::vec3(const glm::vec3&)>& sampleWindVelocityFn,
+                                          f32 wakeForceThreshold = 0.5f,
+                                          f32 maxWindDragForce = 1.0e5f);
 
         // Transform and motion queries / mutations
         KITE_API glm::vec3 GetBodyPosition(BodyID bodyID) const;
@@ -895,6 +907,14 @@ namespace Kite {
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
         std::atomic<bool> m_IsStepping{ false };
+        std::atomic<bool> m_BroadPhaseDirty{ false };
+        std::atomic<u64> m_BroadPhaseOptimizeCount{ 0 };
+        struct PendingWindWake {
+            BodyID Body;
+            glm::vec3 Force{ 0.0f };
+        };
+        std::vector<PendingWindWake> m_WindPendingWakeScratch;
+        std::vector<BodyID> m_WindWakeIDsScratch;
         std::shared_ptr<std::atomic<bool>> m_AliveToken = std::make_shared<std::atomic<bool>>(true);
         std::atomic<u32> m_NextCollisionGroupID{ 100000u };
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };

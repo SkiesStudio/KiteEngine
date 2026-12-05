@@ -968,7 +968,7 @@ namespace Kite {
             }
         }
         if (physicsScene) {
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
         }
         return true;
     }

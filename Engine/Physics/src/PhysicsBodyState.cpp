@@ -26,6 +26,7 @@ namespace Kite {
             bi.RemoveBody(bodyID);
         }
         bi.DestroyBody(bodyID);
+        MarkBroadPhaseDirty();
     }
 
     bool PhysicsScene::SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate) {
@@ -35,10 +36,12 @@ namespace Kite {
         const bool isAdded = bi.IsAdded(bodyID);
         if (inSimulation && !isAdded) {
             bi.AddBody(bodyID, activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+            MarkBroadPhaseDirty();
         } else if (!inSimulation && isAdded) {
             RemoveConstraintsReferencingBody(bodyID);
             m_ContactCollector.NotifyBodyRemoved(bodyID);
             bi.RemoveBody(bodyID);
+            MarkBroadPhaseDirty();
         }
         return bi.IsAdded(bodyID) == inSimulation;
     }
@@ -47,6 +50,7 @@ namespace Kite {
         if (bodyID.IsInvalid())
             return;
         m_PhysicsSystem.GetBodyInterface().SetObjectLayer(bodyID, Layers::Make(isDynamic, layerIndex));
+        MarkBroadPhaseDirty();
     }
 
     bool PhysicsScene::UpdateBodyProperties(BodyID bodyID, const BodyPropertiesDesc& desc) {
@@ -171,6 +175,7 @@ namespace Kite {
         if (isMoving && isAdded) {
             bi.ActivateBody(bodyID);
         }
+        MarkBroadPhaseDirty();
         return true;
     }
 
@@ -233,6 +238,7 @@ namespace Kite {
             : JPH::EActivation::DontActivate;
         bi.SetMotionType(bodyID, targetMotion, act);
         bi.SetObjectLayer(bodyID, layer);
+        MarkBroadPhaseDirty();
         return true;
     }
 

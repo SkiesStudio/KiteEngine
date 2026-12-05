@@ -766,6 +766,9 @@ namespace Kite {
             OnRuntimeStop(physicsScene); m_SimulationFaulted = true;
             KITE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
         }
+        if (physicsScene) {
+            physicsScene->FlushBroadPhaseIfDirty();
+        }
         OnCommandsApplied();
         UpdateWorldTransforms();
         RefreshSpatialGrid();

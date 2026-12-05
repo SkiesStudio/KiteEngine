@@ -503,6 +503,9 @@ namespace Kite {
                 desc.IsSensor,
                 desc.UserData,
                 ShapeKindLabel(desc.Shape.Kind));
+            if (!id.IsInvalid()) {
+                MarkBroadPhaseDirty();
+            }
             return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
         }
 
@@ -570,6 +573,9 @@ namespace Kite {
             desc.IsSensor || allSubShapesTrigger,
             desc.UserData,
             "Compound");
+        if (!id.IsInvalid()) {
+            MarkBroadPhaseDirty();
+        }
         return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
     }
 

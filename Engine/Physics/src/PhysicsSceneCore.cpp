@@ -107,6 +107,7 @@ namespace Kite {
         if (!std::isfinite(dt) || dt <= 0.0f || effectiveCollisionSteps <= 0)
             return;
 
+        FlushBroadPhaseIfDirty();
         ApplyQueuedImpulses();
 
         struct SteppingGuard {
@@ -207,7 +208,7 @@ namespace Kite {
         ClearDebugDraws();
         std::vector<BodyID> discardedActivations;
         m_ActivationListener.Drain(discardedActivations);
-        m_PhysicsSystem.OptimizeBroadPhase();
+        OptimizeBroadPhase();
         return true;
     }
 
@@ -337,11 +338,104 @@ namespace Kite {
 
     void PhysicsScene::SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix) {
         m_LayerMatrix = matrix;
+        OptimizeBroadPhase();
+    }
+
+    void PhysicsScene::MarkBroadPhaseDirty() {
+        m_BroadPhaseDirty.store(true, std::memory_order_release);
+    }
+
+    bool PhysicsScene::FlushBroadPhaseIfDirty() {
+        if (!m_BroadPhaseDirty.exchange(false, std::memory_order_acq_rel)) {
+            return false;
+        }
         m_PhysicsSystem.OptimizeBroadPhase();
+        m_BroadPhaseOptimizeCount.fetch_add(1u, std::memory_order_relaxed);
+        return true;
     }
 
     void PhysicsScene::OptimizeBroadPhase() {
+        m_BroadPhaseDirty.store(false, std::memory_order_release);
         m_PhysicsSystem.OptimizeBroadPhase();
+        m_BroadPhaseOptimizeCount.fetch_add(1u, std::memory_order_relaxed);
+    }
+
+    u32 PhysicsScene::ApplyWindForcesBatch(std::span<const WindBodyForceEntry> entries,
+                                           const std::function<glm::vec3(const glm::vec3&)>& sampleWindVelocityFn,
+                                           f32 wakeForceThreshold,
+                                           f32 maxWindDragForce) {
+        if (entries.empty() || !sampleWindVelocityFn) {
+            return 0u;
+        }
+        if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_IsStepping.load(std::memory_order_acquire)) {
+            KITE_CORE_ERROR("PhysicsScene::ApplyWindForcesBatch rejected outside an owner-thread boundary or during Step");
+            return 0u;
+        }
+
+        const f32 safeWakeThreshold = (std::isfinite(wakeForceThreshold) && wakeForceThreshold >= 0.0f) ? wakeForceThreshold : 0.5f;
+        const f32 wakeThresholdSq = safeWakeThreshold * safeWakeThreshold;
+        const f32 safeMaxForce = (std::isfinite(maxWindDragForce) && maxWindDragForce > 0.0f) ? maxWindDragForce : 1.0e5f;
+        const f32 maxForceSq = safeMaxForce * safeMaxForce;
+
+        m_WindPendingWakeScratch.clear();
+        m_WindWakeIDsScratch.clear();
+
+        u32 appliedCount = 0u;
+        const auto& lockInterface = m_PhysicsSystem.GetBodyLockInterface();
+
+        for (const WindBodyForceEntry& entry : entries) {
+            if (entry.Body.IsInvalid() || !(entry.DragCoefficient > 0.0f) || !std::isfinite(entry.DragCoefficient)) {
+                continue;
+            }
+            const BodyID bodyID(entry.Body.Raw);
+            JPH::BodyLockWrite lock(lockInterface, bodyID);
+            if (!lock.Succeeded()) {
+                continue;
+            }
+            JPH::Body& body = lock.GetBody();
+            if (!body.IsInBroadPhase() || !body.IsDynamic() || body.IsSensor()) {
+                continue;
+            }
+
+            const glm::vec3 com = ToGlm(body.GetCenterOfMassPosition());
+            if (!IsFiniteVec3Local(com)) {
+                continue;
+            }
+            const glm::vec3 windVel = sampleWindVelocityFn(com);
+            if (!IsFiniteVec3Local(windVel)) {
+                continue;
+            }
+            const glm::vec3 bodyVel = ToGlm(body.GetLinearVelocity());
+            glm::vec3 force = entry.DragCoefficient * (windVel - bodyVel);
+            if (!IsFiniteVec3Local(force)) {
+                continue;
+            }
+            const f32 forceMagSq = glm::dot(force, force);
+            if (forceMagSq <= 1e-8f) {
+                continue;
+            }
+            if (forceMagSq > maxForceSq) {
+                force *= (safeMaxForce / std::sqrt(forceMagSq));
+            }
+
+            if (body.IsActive()) {
+                body.AddForce(ToJolt(force));
+                ++appliedCount;
+            } else if (forceMagSq >= wakeThresholdSq) {
+                m_WindPendingWakeScratch.push_back(PendingWindWake{ bodyID, force });
+                m_WindWakeIDsScratch.push_back(bodyID);
+            }
+        }
+
+        if (!m_WindPendingWakeScratch.empty()) {
+            auto& bi = m_PhysicsSystem.GetBodyInterface();
+            bi.ActivateBodies(m_WindWakeIDsScratch.data(), static_cast<int>(m_WindWakeIDsScratch.size()));
+            for (const PendingWindWake& wake : m_WindPendingWakeScratch) {
+                bi.AddForce(wake.Body, ToJolt(wake.Force));
+                ++appliedCount;
+            }
+        }
+        return appliedCount;
     }
 
     u32 PhysicsScene::GetNumBodies() const {

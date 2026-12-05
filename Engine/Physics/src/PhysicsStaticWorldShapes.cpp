@@ -175,6 +175,9 @@ namespace Kite {
             false,
             desc.UserData,
             "HeightField");
+        if (!id.IsInvalid()) {
+            MarkBroadPhaseDirty();
+        }
         return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
     }
 
@@ -390,6 +393,9 @@ namespace Kite {
             desc.IsTrigger,
             desc.UserData,
             "StaticMesh");
+        if (!id.IsInvalid()) {
+            MarkBroadPhaseDirty();
+        }
         return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
     }
 

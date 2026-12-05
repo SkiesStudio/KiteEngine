@@ -301,7 +301,7 @@ namespace Kite {
 
         if (entity && m_PhysicsScene && entity.HasComponent<RigidBody3D>() && entity.HasComponent<CollisionShape3D>()) {
             ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
-            m_PhysicsScene->OptimizeBroadPhase();
+            m_PhysicsScene->MarkBroadPhaseDirty();
         }
 
         m_SelectedEntity = entity;
