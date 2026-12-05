@@ -379,6 +379,7 @@ namespace Kite {
         bool CastsShadows = true;
         bool Selected = false;
         bool Visible = true;
+        bool EnableNaniteDeformation = false;
     };
     struct RenderDebugLine {
         std::shared_ptr<void> OwnerLease;

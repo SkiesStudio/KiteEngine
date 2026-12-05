@@ -27,6 +27,8 @@ namespace Kite {
             case BackendFeature::OctahedralProbes:         return "OctahedralProbes";
             case BackendFeature::SoftwareRasterizer64:     return "SoftwareRasterizer64";
             case BackendFeature::VirtualGeometryStreaming: return "VirtualGeometryStreaming";
+            case BackendFeature::VirtualShadowMaps:        return "VirtualShadowMaps";
+            case BackendFeature::ComputeSkeletalNanite:     return "ComputeSkeletalNanite";
             case BackendFeature::Count:
             default:                                   return "Unknown";
         }
@@ -96,6 +98,10 @@ namespace Kite {
                           : "64-bit compute software rasterizer unavailable on compatibility backend");
         policy.Set(BackendFeature::VirtualGeometryStreaming, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    modern ? "async VPAG virtual geometry page streaming" : "resident compatibility geometry only");
+        policy.Set(BackendFeature::VirtualShadowMaps, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "R32_UINT storage atomics virtual shadow maps" : "M23 cascaded and local shadow fallback");
+        policy.Set(BackendFeature::ComputeSkeletalNanite, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "compute-deformed skeletal VisBuffer arena" : "space6 forward skeletal skinning");
 
         policy.m_PassCapabilities.NativeRHI = modern;
         policy.m_PassCapabilities.Compute = modern;
@@ -112,6 +118,8 @@ namespace Kite {
         policy.m_PassCapabilities.OctahedralProbes = modern;
         policy.m_PassCapabilities.SoftwareRasterizer64 = false;
         policy.m_PassCapabilities.VirtualGeometryStreaming = modern;
+        policy.m_PassCapabilities.VirtualShadowMaps = modern;
+        policy.m_PassCapabilities.ComputeSkeletalNanite = modern;
         return policy;
     }
 
@@ -159,6 +167,11 @@ namespace Kite {
                                      capabilities.SupportsInt64ImageAtomics && capabilities.SupportsR64UIntStorageTexture;
         const bool swRasterBuffer64 = modern && compute && capabilities.SupportsInt64BufferAtomics;
         const bool virtualGeoStreaming = modern && compute && storage && visibilityBuffer;
+        const bool virtualShadowMaps = modern && compute && storage && descriptors &&
+                                       capabilities.SupportsR32UIntStorageAtomics &&
+                                       (capabilities.MaxTextureDimension2D >= 4096u);
+        const bool computeSkeletalNanite = modern && compute && descriptors &&
+                                           capabilities.SupportsVisibilityBufferFormats;
 
         policy.Set(BackendFeature::IndexedIndirect,
                    indexedIndirect ? BackendFeatureState::Native : BackendFeatureState::Fallback,
@@ -208,6 +221,14 @@ namespace Kite {
                    virtualGeoStreaming ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    virtualGeoStreaming ? "device supports async VPAG FixedSlotPagePool virtual geometry streaming"
                                        : "virtual geometry page streaming unavailable; using resident mesh fallback");
+        policy.Set(BackendFeature::VirtualShadowMaps,
+                   virtualShadowMaps ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   virtualShadowMaps ? "device supports R32_UINT storage atomics and >= 4K textures for Virtual Shadow Maps"
+                                     : "R32_UINT storage atomics or >= 4K storage texture support unavailable; using M23 shadows");
+        policy.Set(BackendFeature::ComputeSkeletalNanite,
+                   computeSkeletalNanite ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   computeSkeletalNanite ? "device supports compute-deformed skeletal Nanite arena"
+                                         : "compute skeletal VisBuffer arena unavailable; using space6 Forward+ skinning");
 
         policy.m_PassCapabilities.Compute = compute;
         policy.m_PassCapabilities.StorageTextures = storage;
@@ -223,6 +244,8 @@ namespace Kite {
         policy.m_PassCapabilities.OctahedralProbes = octahedralProbes;
         policy.m_PassCapabilities.SoftwareRasterizer64 = swRasterImage64 || swRasterBuffer64;
         policy.m_PassCapabilities.VirtualGeometryStreaming = virtualGeoStreaming;
+        policy.m_PassCapabilities.VirtualShadowMaps = virtualShadowMaps;
+        policy.m_PassCapabilities.ComputeSkeletalNanite = computeSkeletalNanite;
         if (!modern) policy.m_QualityTier = BackendQualityTier::None;
         else if (compute && storage) policy.m_QualityTier = BackendQualityTier::Standard;
         return policy;
@@ -294,6 +317,13 @@ namespace Kite {
             resolved.GeometryRouteMode = canInd ? GeometryVisibilityMode::GPUIndirectLOD : GeometryVisibilityMode::CPUForward;
         } else if (resolved.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD && !canInd) {
             resolved.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+        }
+        resolved.VSMDirectionalClipmapCount = std::clamp(resolved.VSMDirectionalClipmapCount, 1u, 6u);
+        resolved.VSMPhysicalPoolBudgetMB = std::clamp(resolved.VSMPhysicalPoolBudgetMB, 16u, 256u);
+        resolved.VSMClipmap0WorldExtent = std::clamp(resolved.VSMClipmap0WorldExtent, 4.0f, 128.0f);
+        if (resolved.ForceM23Shadows || !resolved.EnableShadows || resolved.MSAASamples > 1u ||
+            !Supports(BackendFeature::VirtualShadowMaps)) {
+            resolved.EnableVirtualShadowMaps = false;
         }
         return resolved;
     }
@@ -375,6 +405,9 @@ namespace Kite {
             } else {
                 reasons.push_back("gpu_indirect_unavailable:using_cpu_forward");
             }
+        }
+        if (authored.EnableVirtualShadowMaps && !resolved.EnableVirtualShadowMaps) {
+            reasons.push_back("virtual_shadow_maps_downgraded:using_m23_csm_and_local");
         }
         return reasons;
     }

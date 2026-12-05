@@ -51,7 +51,12 @@ namespace Kite {
         VisibilityResolveCompute,
         ClusterLightCullingCompute,
         DecalTileCullCompute,
-        DecalProjectCompute
+        DecalProjectCompute,
+        VSMMarkPagesCompute,
+        VSMClusterCullCompute,
+        VSMShadowRasterSW,
+        VSMShadowRasterHW,
+        ComputeSkeletalSkinning
     };
 
     struct RootSignatureValidationResult {
@@ -115,6 +120,11 @@ namespace Kite {
         FallbackBaseSurface
     };
 
+    enum class EffectiveShadowRoute : uint8_t {
+        M23CascadedAndLocal = 0,
+        VirtualShadowMaps
+    };
+
     enum class DecalRayTracingRayKind : uint8_t {
         PrimaryCameraVisible = 0,
         SecondaryReflectionOrGI
@@ -149,8 +159,9 @@ namespace Kite {
     const char* MaterialBindingRouteName(EffectiveMaterialBindingRoute route);
     const char* EffectiveSkinningRouteName(EffectiveSkinningRoute route);
     const char* RayTracingModeName(RayTracingIntegrationMode mode);
-    const char* ProbeStorageModeName(EffectiveProbeStorageMode mode);
-    const char* DecalRouteName(EffectiveDecalRoute route);
+    KITE_API const char* ProbeStorageModeName(EffectiveProbeStorageMode mode);
+    KITE_API const char* DecalRouteName(EffectiveDecalRoute route);
+    KITE_API const char* ShadowRouteName(EffectiveShadowRoute route);
 
     struct ViewRoutePolicyInput {
         RenderViewKind ViewKind = RenderViewKind::Main;
@@ -160,6 +171,8 @@ namespace Kite {
         bool HasAdmittedMeshletProducts = false;
         bool HasSkeletalMeshes = false;
         bool HasDeformedVertexArena = false;
+        bool HasIsolatedVSMState = false;
+        bool HasNaniteDeformationOptInSkins = false;
         bool RequestClusteredLighting = false;
         bool RequestBindlessMaterials = false;
         bool RequestRayTracing = false;
@@ -176,10 +189,12 @@ namespace Kite {
         RayTracingIntegrationMode RayTracingMode = RayTracingIntegrationMode::OffRasterFallback;
         EffectiveProbeStorageMode ProbeStorageMode = EffectiveProbeStorageMode::Cubemap;
         EffectiveDecalRoute DecalRoute = EffectiveDecalRoute::BypassedIdle;
+        EffectiveShadowRoute ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
 
         bool VisibilityBufferActive = false;
         bool SharedDepthForwardArbitrationRequired = false;
         bool ReceiverSurfacePrepRequired = false;
+        bool ForwardDepthPrepassRequired = false;
 
         std::string GeometryReason;
         std::string IndirectCountReason;
@@ -189,6 +204,7 @@ namespace Kite {
         std::string RayTracingReason;
         std::string ProbeStorageReason;
         std::string DecalRouteReason;
+        std::string ShadowRouteReason;
         std::vector<std::string> Diagnostics;
 
         KITE_API std::string ToSummaryString() const;
@@ -196,7 +212,7 @@ namespace Kite {
 
     // Resolves the complete effective rendering route strictly before pass recording
     // without mutating authored SceneRenderSettings.
-    EffectiveViewRouteDecision ResolveEffectiveViewRoute(const RenderBackendPolicy& backendPolicy,
+    KITE_API EffectiveViewRouteDecision ResolveEffectiveViewRoute(const RenderBackendPolicy& backendPolicy,
                                                          const SceneRenderSettings& authoredSettings,
                                                          const ViewRoutePolicyInput& input);
 
@@ -214,7 +230,8 @@ namespace Kite {
                                                                         bool isCustomHLSL,
                                                                         bool isMaterialGraph,
                                                                         bool isSupportedBindlessGraph,
-                                                                        bool isSubsurface = false);
+                                                                        bool isSubsurface = false,
+                                                                        bool isNaniteDeformationOptIn = false);
 
     // =========================================================================
     // M23 RenderGraph Resource & Hybrid Ordering Contracts (C23-18.1)
@@ -300,6 +317,25 @@ namespace Kite {
         };
 
         KITE_API bool ValidateM28PassOrder(const std::vector<M28PassKind>& order,
+                                           const EffectiveViewRouteDecision& route,
+                                           std::string& outError);
+
+        enum class M29PassKind : uint8_t {
+            VisibilityDepthExport = 0,
+            Stage1VisExtract,
+            PreOpaqueReceiverPrep,
+            ForwardDepthPrepass,
+            VSMMarkPages,
+            VSMDirtyPyramid,
+            VSMClusterCull,
+            VSMShadowRaster,
+            ForwardOpaque,
+            VisMaterialEvaluate,
+            VisDeferredLighting,
+            PostProcess
+        };
+
+        KITE_API bool ValidateM29PassOrder(const std::vector<M29PassKind>& order,
                                            const EffectiveViewRouteDecision& route,
                                            std::string& outError);
     }

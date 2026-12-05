@@ -95,6 +95,7 @@ namespace Kite::RHI {
         bool SupportsInt64ImageAtomics = false;
         bool SupportsInt64SharedAtomics = false;
         bool SupportsR64UIntStorageTexture = false;
+        bool SupportsR32UIntStorageAtomics = false;
         bool SupportsShaderModel66 = false;
 
         // Resource & Compute Limits

@@ -30,6 +30,8 @@ namespace Kite {
         OctahedralProbes,
         SoftwareRasterizer64,
         VirtualGeometryStreaming,
+        VirtualShadowMaps,
+        ComputeSkeletalNanite,
         Count
     };
 
@@ -59,6 +61,8 @@ namespace Kite {
         bool OctahedralProbes = false;
         bool SoftwareRasterizer64 = false;
         bool VirtualGeometryStreaming = false;
+        bool VirtualShadowMaps = false;
+        bool ComputeSkeletalNanite = false;
     };
 
     // Central backend policy. It converts raw device facts into the feature

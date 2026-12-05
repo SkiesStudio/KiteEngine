@@ -86,6 +86,8 @@ namespace Kite {
         bool GenerateMeshlets = true;
         bool GenerateVirtualGeometryPages = true;
         u32 NanitePagePoolBudgetMB = 256; // FixedSlotPagePool VRAM budget in MB (valid range [32..4096])
+        u32 VSMPhysicalPoolBudgetMB = 64; // Bounded R32_UINT VSM physical page pool budget in MB (default 64 MB = 4K x 4K)
+        u32 SkeletalDeformedArenaBudgetMB = 32; // Frame-ringed transient skeletal deformed vertex arena budget in MB
     };
 
     struct ProjectConfig {
@@ -127,7 +129,7 @@ namespace Kite {
         std::vector<ProjectCookProfileConfig> CookProfiles = MakeDefaultCookProfiles();
         std::string RuntimeSnapshot; // Set only in a compiled product's packaged configuration.
 
-        const ProjectCookProfileConfig* FindCookProfile(std::string_view name) const;
+        KITE_API const ProjectCookProfileConfig* FindCookProfile(std::string_view name) const;
         ProjectRenderSettings RenderSettings{};
         bool HasAuthoredRenderSettings = false;
         ProjectPhysicsSettings PhysicsSettings{};

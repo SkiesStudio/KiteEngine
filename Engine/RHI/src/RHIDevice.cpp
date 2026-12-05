@@ -472,6 +472,14 @@ namespace Kite::RHI {
             modernBackend && desc.shaderFeatures.atomicsImageI64 &&
             ((static_cast<uint32_t>(r64Support) & static_cast<uint32_t>(requiredR64ImageBits)) ==
              static_cast<uint32_t>(requiredR64ImageBits));
+        const auto r32Support = modernBackend ? m_NRI.Core.GetFormatSupport(*m_Device, nri::Format::R32_UINT)
+                                              : nri::FormatSupportBits::UNSUPPORTED;
+        const auto requiredR32StorageAtomicBits =
+            nri::FormatSupportBits::STORAGE_TEXTURE | nri::FormatSupportBits::STORAGE_TEXTURE_ATOMICS;
+        m_Capabilities.SupportsR32UIntStorageAtomics =
+            modernBackend &&
+            ((static_cast<uint32_t>(r32Support) & static_cast<uint32_t>(requiredR32StorageAtomicBits)) ==
+             static_cast<uint32_t>(requiredR32StorageAtomicBits));
 
         KITE_CORE_INFO("==================================================");
         KITE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
@@ -502,12 +510,13 @@ namespace Kite::RHI {
         KITE_CORE_INFO("  Visibility Buffer Formats (R32_UINT/RG32_UINT): {0}; Mesh Shader Interface: {1}",
             m_Capabilities.SupportsVisibilityBufferFormats ? "YES" : "NO",
             m_Capabilities.SupportsMeshShaderInterface ? "AVAILABLE" : "UNAVAILABLE (fallback to IndexedIndirect)");
-        KITE_CORE_INFO("  SM 6.6+: {0}; Int64 Atomics [Buffer={1}, Image={2}, Shared={3}, R64_UINT Storage={4}]",
+        KITE_CORE_INFO("  SM 6.6+: {0}; Int64 Atomics [Buffer={1}, Image={2}, Shared={3}, R64_UINT Storage={4}]; R32_UINT Storage Atomics={5}",
             m_Capabilities.SupportsShaderModel66 ? "YES" : "NO",
             m_Capabilities.SupportsInt64BufferAtomics ? "YES" : "NO",
             m_Capabilities.SupportsInt64ImageAtomics ? "YES" : "NO",
             m_Capabilities.SupportsInt64SharedAtomics ? "YES" : "NO",
-            m_Capabilities.SupportsR64UIntStorageTexture ? "YES" : "NO");
+            m_Capabilities.SupportsR64UIntStorageTexture ? "YES" : "NO",
+            m_Capabilities.SupportsR32UIntStorageAtomics ? "YES" : "NO");
         if (m_Capabilities.SupportsMeshShaderInterface) {
             KITE_CORE_INFO("  Mesh Shader Limits: TaskThreads={0}, MeshThreads={1}, OutVerts={2}, OutPrims={3}, Payload={4} B",
                 m_Capabilities.MaxTaskWorkGroupInvocations,

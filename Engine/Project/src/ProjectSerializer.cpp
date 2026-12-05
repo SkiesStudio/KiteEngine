@@ -186,6 +186,8 @@ namespace Kite {
                 fout << "      GenerateMeshlets: " << (prof.GenerateMeshlets ? "true" : "false") << "\n";
                 fout << "      GenerateVirtualGeometryPages: " << (prof.GenerateVirtualGeometryPages ? "true" : "false") << "\n";
                 fout << "      NanitePagePoolBudgetMB: " << prof.NanitePagePoolBudgetMB << "\n";
+                fout << "      VSMPhysicalPoolBudgetMB: " << prof.VSMPhysicalPoolBudgetMB << "\n";
+                fout << "      SkeletalDeformedArenaBudgetMB: " << prof.SkeletalDeformedArenaBudgetMB << "\n";
             }
         }
         AppendRenderSettingsYaml(fout, config.RenderSettings);
@@ -414,6 +416,20 @@ namespace Kite {
                                 }
                                 const unsigned long parsedMB = std::stoul(val);
                                 prof.NanitePagePoolBudgetMB = static_cast<u32>(parsedMB);
+                            } else if (key == "VSMPhysicalPoolBudgetMB") {
+                                if (val.empty() || val[0] == '-') {
+                                    KITE_WARN("ProjectSerializer: invalid VSMPhysicalPoolBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
+                                    return false;
+                                }
+                                const unsigned long parsedMB = std::stoul(val);
+                                prof.VSMPhysicalPoolBudgetMB = static_cast<u32>(parsedMB);
+                            } else if (key == "SkeletalDeformedArenaBudgetMB") {
+                                if (val.empty() || val[0] == '-') {
+                                    KITE_WARN("ProjectSerializer: invalid SkeletalDeformedArenaBudgetMB '{0}' in '{1}'", val, PathToUtf8(filepath));
+                                    return false;
+                                }
+                                const unsigned long parsedMB = std::stoul(val);
+                                prof.SkeletalDeformedArenaBudgetMB = static_cast<u32>(parsedMB);
                             }
                         } catch (...) {
                             KITE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));

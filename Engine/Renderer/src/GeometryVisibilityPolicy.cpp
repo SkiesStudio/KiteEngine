@@ -91,6 +91,24 @@ namespace Kite {
                        SpaceBit(ShaderRegisterSpace::SecondaryGIAndProbes) |
                        SpaceBit(ShaderRegisterSpace::GeometryAndVisibility) |
                        SpaceBit(ShaderRegisterSpace::BindlessMaterials);
+            case M23PipelineFamily::VSMMarkPagesCompute:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal);
+            case M23PipelineFamily::VSMClusterCullCompute:
+            case M23PipelineFamily::VSMShadowRasterSW:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
+            case M23PipelineFamily::VSMShadowRasterHW:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility) |
+                       SpaceBit(ShaderRegisterSpace::BindlessMaterials);
+            case M23PipelineFamily::ComputeSkeletalSkinning:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::HardwareSkinning) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
             default:
                 return 0u;
         }
@@ -143,7 +161,10 @@ namespace Kite {
                 AddRange(s1, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s1, nri::DescriptorType::SAMPLER, 0, 8, nri::StageBits::FRAGMENT_SHADER);
                 auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::CONSTANT_BUFFER, 13, 1, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s2, nri::DescriptorType::TEXTURE, 0, 4, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 14, 1, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 15, 2, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::FRAGMENT_SHADER);
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::FRAGMENT_SHADER);
@@ -182,8 +203,11 @@ namespace Kite {
                 layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
                 layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
                 auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::CONSTANT_BUFFER, 13, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 5, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s2, nri::DescriptorType::TEXTURE, 5, 5, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 14, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 15, 2, nri::StageBits::COMPUTE_SHADER);
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
@@ -233,6 +257,61 @@ namespace Kite {
                 AddRange(s9, nri::DescriptorType::TEXTURE, 16, 64, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::VSMMarkPagesCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 1, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 2, 2, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::VSMClusterCullCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 2, 4, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 5, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::VSMShadowRasterSW: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 1, 3, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 4, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::VSMShadowRasterHW: {
+                layout.ShaderStages = nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, layout.ShaderStages });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 1, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 1, 3, layout.ShaderStages);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 4, layout.ShaderStages);
+                auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
+                AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::FRAGMENT_SHADER);
+                break;
+            }
+            case M23PipelineFamily::ComputeSkeletalSkinning: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootConstants.push_back({ 0u, 32u, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 2, 2, nri::StageBits::COMPUTE_SHADER);
+                auto& s6 = AddSet(layout, ShaderRegisterSpace::HardwareSkinning);
+                AddRange(s6, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 break;
             }
         }
@@ -308,6 +387,14 @@ namespace Kite {
         }
     }
 
+    const char* ShadowRouteName(EffectiveShadowRoute route) {
+        switch (route) {
+            case EffectiveShadowRoute::M23CascadedAndLocal: return "M23CascadedAndLocal";
+            case EffectiveShadowRoute::VirtualShadowMaps:   return "VirtualShadowMaps";
+            default:                                        return "Unknown";
+        }
+    }
+
     std::string EffectiveViewRouteDecision::ToSummaryString() const {
         std::ostringstream ss;
         ss << "geometry=" << GeometryRouteName(GeometryRoute)
@@ -317,7 +404,8 @@ namespace Kite {
            << ", skinning=" << EffectiveSkinningRouteName(SkinningRoute)
            << ", rt=" << RayTracingModeName(RayTracingMode)
            << ", probes=" << ProbeStorageModeName(ProbeStorageMode)
-           << ", decals=" << DecalRouteName(DecalRoute);
+           << ", decals=" << DecalRouteName(DecalRoute)
+           << ", shadows=" << ShadowRouteName(ShadowRoute);
         return ss.str();
     }
 
@@ -427,12 +515,15 @@ namespace Kite {
         }
 
         // 5. Skeletal routing policy
-        if (input.HasDeformedVertexArena && out.VisibilityBufferActive) {
+        const bool supportsSkeletalNanite = backendPolicy.Supports(BackendFeature::ComputeSkeletalNanite);
+        if (supportsSkeletalNanite && input.HasDeformedVertexArena && out.VisibilityBufferActive) {
             out.SkinningRoute = EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer;
             out.SkinningReason = "compute_deformed_arena_visbuffer";
         } else {
             out.SkinningRoute = EffectiveSkinningRoute::VertexShaderSpace6ForwardSharedDepth;
-            out.SkinningReason = "space6_vs_skinning_shared_depth";
+            out.SkinningReason = (!supportsSkeletalNanite && input.HasNaniteDeformationOptInSkins)
+                ? "compute_skeletal_nanite_unsupported_space6_fallback"
+                : "space6_vs_skinning_shared_depth";
         }
         out.SharedDepthForwardArbitrationRequired = out.VisibilityBufferActive && input.HasSkeletalMeshes;
         out.ReceiverSurfacePrepRequired = out.VisibilityBufferActive;
@@ -499,6 +590,37 @@ namespace Kite {
             out.DecalRouteReason = "native_compute_tiled_dbuffer_space4";
         }
 
+        // 9. Virtual Shadow Maps route & multi-view isolation
+        const bool supportsVSM = backendPolicy.Supports(BackendFeature::VirtualShadowMaps);
+        const bool viewEligibleForVSM = (input.ViewKind == RenderViewKind::Main) ||
+                                        (input.ViewKind == RenderViewKind::SecondaryCamera && input.HasIsolatedVSMState);
+        if (!authoredSettings.EnableShadows) {
+            out.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
+            out.ShadowRouteReason = "shadows_disabled_m23_default";
+        } else if (!authoredSettings.EnableVirtualShadowMaps || authoredSettings.ForceM23Shadows) {
+            out.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
+            out.ShadowRouteReason = authoredSettings.ForceM23Shadows
+                ? "forced_m23_cascaded_and_local"
+                : "vsm_not_requested_m23_shadows";
+        } else if (!isNative || !supportsVSM) {
+            out.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
+            out.ShadowRouteReason = "vsm_backend_r32_atomics_unavailable";
+            out.Diagnostics.push_back("Requested VirtualShadowMaps downgraded to M23CascadedAndLocal: R32_UINT storage atomics unavailable");
+        } else if (input.IsSubCapture || !input.HasDepth || samples > 1u || !viewEligibleForVSM) {
+            out.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
+            out.ShadowRouteReason = input.IsSubCapture
+                ? "subcapture_uses_isolated_m23_shadows"
+                : (samples > 1u ? "msaa_uses_m23_shadows"
+                                : (!input.HasDepth ? "no_depth_uses_m23_shadows"
+                                                   : "secondary_view_without_isolated_vsm_uses_m23"));
+        } else {
+            out.ShadowRoute = EffectiveShadowRoute::VirtualShadowMaps;
+            out.ShadowRouteReason = "cluster_dag_virtual_shadow_maps";
+        }
+        out.ForwardDepthPrepassRequired =
+            (out.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps &&
+             out.DecalRoute != EffectiveDecalRoute::NativeDBuffer);
+
         return out;
     }
 
@@ -539,6 +661,7 @@ namespace Kite {
         report.EffectiveRayTracingMode = RayTracingModeName(route.RayTracingMode);
         report.EffectiveProbeStorageMode = ProbeStorageModeName(route.ProbeStorageMode);
         report.EffectiveDecalRoute = DecalRouteName(route.DecalRoute);
+        report.EffectiveShadowRoute = ShadowRouteName(route.ShadowRoute);
         report.ProbeStorageSummary = probeStorageSummary.empty()
             ? std::string(ProbeStorageModeName(route.ProbeStorageMode))
             : std::move(probeStorageSummary);
@@ -551,6 +674,7 @@ namespace Kite {
         report.RayTracingReason = route.RayTracingReason;
         report.ProbeStorageReason = route.ProbeStorageReason;
         report.DecalRouteReason = route.DecalRouteReason;
+        report.ShadowRouteReason = route.ShadowRouteReason;
         return report;
     }
 
@@ -560,11 +684,14 @@ namespace Kite {
                                                                         bool isCustomHLSL,
                                                                         bool isMaterialGraph,
                                                                         bool isSupportedBindlessGraph,
-                                                                        bool isSubsurface) {
+                                                                        bool isSubsurface,
+                                                                        bool isNaniteDeformationOptIn) {
         if (!route.VisibilityBufferActive) {
             return MaterialVisibilityEligibility::FallbackForwardViewKind;
         }
-        if (isSkeletal && route.SkinningRoute != EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer) {
+        if (isSkeletal && (!isNaniteDeformationOptIn ||
+                           route.SkinningRoute != EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer ||
+                           surface == SurfaceType::Cutout)) {
             return MaterialVisibilityEligibility::FallbackForwardSkeletal;
         }
         if (surface == SurfaceType::Transparent || surface == SurfaceType::Additive) {
@@ -929,6 +1056,80 @@ namespace Kite {
                 !requireBefore(velIdx, postIdx, "MotionVectors must precede PostProcess") ||
                 !requireBefore(mvCompIdx, postIdx, "MotionVectorsVisComposite must precede PostProcess") ||
                 !requireBefore(transIdx, postIdx, "TransparentAndRefraction must precede PostProcess")) {
+                return false;
+            }
+            return true;
+        }
+
+        bool ValidateM29PassOrder(const std::vector<M29PassKind>& order,
+                                  const EffectiveViewRouteDecision& route,
+                                  std::string& outError) {
+            outError.clear();
+            auto indexOf = [&](M29PassKind kind) -> int {
+                for (size_t i = 0; i < order.size(); ++i) {
+                    if (order[i] == kind) return static_cast<int>(i);
+                }
+                return -1;
+            };
+            const int depthExportIdx = indexOf(M29PassKind::VisibilityDepthExport);
+            const int stage1VisIdx = indexOf(M29PassKind::Stage1VisExtract);
+            const int preIdx = indexOf(M29PassKind::PreOpaqueReceiverPrep);
+            const int fwdPreIdx = indexOf(M29PassKind::ForwardDepthPrepass);
+            const int vsmMarkIdx = indexOf(M29PassKind::VSMMarkPages);
+            const int vsmPyrIdx = indexOf(M29PassKind::VSMDirtyPyramid);
+            const int vsmCullIdx = indexOf(M29PassKind::VSMClusterCull);
+            const int vsmRastIdx = indexOf(M29PassKind::VSMShadowRaster);
+            const int fwdIdx = indexOf(M29PassKind::ForwardOpaque);
+            const int visMatIdx = indexOf(M29PassKind::VisMaterialEvaluate);
+            const int visLightIdx = indexOf(M29PassKind::VisDeferredLighting);
+            const int postIdx = indexOf(M29PassKind::PostProcess);
+
+            auto requireBefore = [&](int first, int second, const char* msg) -> bool {
+                if (first >= 0 && second >= 0 && first >= second) {
+                    outError = msg;
+                    return false;
+                }
+                return true;
+            };
+
+            if (route.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps) {
+                if (vsmMarkIdx < 0) {
+                    outError = "VirtualShadowMaps route requires VSMMarkPages";
+                    return false;
+                }
+                if (route.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
+                    if (fwdPreIdx >= 0) {
+                        outError = "ForwardDepthPrepass must be disabled when NativeDBuffer PreOpaqueReceiverPrep runs";
+                        return false;
+                    }
+                    if (preIdx < 0) {
+                        outError = "NativeDBuffer VSM route requires PreOpaqueReceiverPrep before VSMMarkPages";
+                        return false;
+                    }
+                } else if (fwdPreIdx < 0) {
+                    outError = "Non-decal VSM route requires decoupled ForwardDepthPrepass before VSMMarkPages";
+                    return false;
+                }
+                if (!requireBefore(depthExportIdx, fwdPreIdx, "VisibilityDepthExport must precede ForwardDepthPrepass") ||
+                    !requireBefore(depthExportIdx, preIdx, "VisibilityDepthExport must precede PreOpaqueReceiverPrep") ||
+                    !requireBefore(depthExportIdx, vsmMarkIdx, "VisibilityDepthExport must precede VSMMarkPages") ||
+                    !requireBefore(stage1VisIdx, vsmMarkIdx, "Stage1VisExtract must precede VSMMarkPages") ||
+                    !requireBefore(preIdx, vsmMarkIdx, "PreOpaqueReceiverPrep must precede VSMMarkPages") ||
+                    !requireBefore(fwdPreIdx, vsmMarkIdx, "ForwardDepthPrepass must precede VSMMarkPages") ||
+                    !requireBefore(vsmMarkIdx, vsmPyrIdx, "VSMMarkPages must precede VSMDirtyPyramid") ||
+                    !requireBefore(vsmPyrIdx, vsmCullIdx, "VSMDirtyPyramid must precede VSMClusterCull") ||
+                    !requireBefore(vsmCullIdx, vsmRastIdx, "VSMClusterCull must precede VSMShadowRaster") ||
+                    !requireBefore(vsmMarkIdx, fwdIdx, "VSMMarkPages must precede ForwardOpaque") ||
+                    !requireBefore(vsmRastIdx, fwdIdx, "VSMShadowRaster must precede ForwardOpaque") ||
+                    !requireBefore(vsmMarkIdx, visLightIdx, "VSMMarkPages must precede VisDeferredLighting") ||
+                    !requireBefore(vsmRastIdx, visLightIdx, "VSMShadowRaster must precede VisDeferredLighting") ||
+                    !requireBefore(visMatIdx, visLightIdx, "VisMaterialEvaluate must precede VisDeferredLighting") ||
+                    !requireBefore(visLightIdx, postIdx, "VisDeferredLighting must precede PostProcess") ||
+                    !requireBefore(fwdIdx, postIdx, "ForwardOpaque must precede PostProcess")) {
+                    return false;
+                }
+            } else if (fwdPreIdx >= 0 || vsmMarkIdx >= 0 || vsmPyrIdx >= 0 || vsmCullIdx >= 0 || vsmRastIdx >= 0) {
+                outError = "VSM passes and ForwardDepthPrepass must be bypassed when ShadowRoute != VirtualShadowMaps";
                 return false;
             }
             return true;

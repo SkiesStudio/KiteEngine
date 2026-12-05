@@ -589,6 +589,25 @@ add_test(
 )
 set_tests_properties(KiteM28AcceptanceAndScorecardTests PROPERTIES LABELS "m28;gpu;validation" TIMEOUT 900)
 
+add_executable(KiteM29ContractAndPolicyTests
+    src/Test_M29ContractAndPolicy.cpp
+)
+target_link_libraries(KiteM29ContractAndPolicyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ContractAndPolicyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ContractAndPolicyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ContractAndPolicyTests
+    COMMAND KiteM29ContractAndPolicyTests
+)
+set_tests_properties(KiteM29ContractAndPolicyTests PROPERTIES LABELS "m29;cpu" TIMEOUT 120)
+
 add_executable(KiteWorldAuthoringSDKTests
     src/Test_WorldAuthoringSDK.cpp
 )

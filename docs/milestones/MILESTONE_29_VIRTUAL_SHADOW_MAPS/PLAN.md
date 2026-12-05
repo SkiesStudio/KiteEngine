@@ -80,7 +80,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 ## 3. Granular Phase Checklists (`Phase 58.0`–`58.4`)
 
 ### Phase 58.0 — VSM ABI, Depth Pre-Pass, Toroidal Clipmaps & `VSMMarkPages` (`Wave 0`)
-- [ ] **M29-A0.1 (`C29-01`) — Freeze VSM ABI, Capabilities, Budgets & Root Signature Contract:**
+- [x] **M29-A0.1 (`C29-01`) — Freeze VSM ABI, Capabilities, Budgets & Root Signature Contract:**
   - Probe `SupportsR32UIntStorageAtomics` via `GetFormatSupport(R32_UINT)` (`STORAGE_TEXTURE | STORAGE_TEXTURE_ATOMICS`); define byte-locked `VirtualShadowMapData.hpp`; add `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}` (without int64 atomic gating), `EffectiveShadowRoute`, per-instance `isNaniteDeformationOptIn`, `ProjectCookProfileConfig::{VSMPhysicalPoolBudgetMB, SkeletalDeformedArenaBudgetMB}`, and `MemoryTelemetryRegistry` domains.
   - **Acceptance:** `KiteM29ContractAndPolicyTests` (`ValidateM23PipelineRootSignature`) verifies `< 64`-DWORD Root Signatures and zero collision with M28/M26 register spaces.
 - [ ] **M29-A0.2 (`C29-01`, `C29-02`) — Decoupled Forward Depth Pre-Pass, Multi-View Isolation & MaterialGraph Whitelisting:**

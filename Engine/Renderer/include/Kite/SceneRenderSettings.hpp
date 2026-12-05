@@ -165,6 +165,13 @@ namespace Kite {
         float NaniteSWThresholdPx = 4.0f;
         bool ForceNaniteSWBufferFallback = false;
         NaniteVisualizeMode NaniteVisualize = NaniteVisualizeMode::None;
+
+        // M29 Cluster-DAG Virtual Shadow Maps
+        bool EnableVirtualShadowMaps = false;
+        bool ForceM23Shadows = false;
+        uint32_t VSMDirectionalClipmapCount = 4u;
+        float VSMClipmap0WorldExtent = 16.0f;
+        uint32_t VSMPhysicalPoolBudgetMB = 64u;
     };
 
 }

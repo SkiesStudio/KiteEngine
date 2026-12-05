@@ -70,6 +70,7 @@ namespace Kite {
         std::string EffectiveRayTracingMode;
         std::string EffectiveProbeStorageMode;
         std::string EffectiveDecalRoute;
+        std::string EffectiveShadowRoute;
         std::string ProbeStorageSummary;
         std::string Summary;
         std::string GeometryReason;
@@ -80,6 +81,7 @@ namespace Kite {
         std::string RayTracingReason;
         std::string ProbeStorageReason;
         std::string DecalRouteReason;
+        std::string ShadowRouteReason;
     };
 
     struct RenderDecalDiagnostic {
