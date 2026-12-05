@@ -333,6 +333,7 @@ struct KiteLocalLightEvalContext {
     bool   HasSSS;
     float3 SSSTint;
     float  SSSGain;
+    float2 ScreenPx;
 };
 
 void KiteAccumulatePointOrDir(
@@ -367,9 +368,17 @@ void KiteAccumulatePointOrDir(
         if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
             attenuation = pow(max(attenuation, 0.0), falloffExp);
         }
+#ifdef KITE_VSM_ENABLED
+        float shadowVis = (shadowSlot < 16u)
+            ? (KiteVSMIsActive()
+                ? KiteVSMPointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L, ctx.ScreenPx)
+                : PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L))
+            : 1.0;
+#else
         float shadowVis = (shadowSlot < 16u)
             ? PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L)
             : 1.0;
+#endif
         radiance = max(colorAndIntensity.rgb, 0.0) * (colorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) * shadowVis;
     }
 
@@ -435,9 +444,17 @@ void KiteAccumulateSpotLight(
     float distAtten = (1.0 / distSq) * (window * window);
 
     float totalAtten = distAtten * spotAtten;
+#ifdef KITE_VSM_ENABLED
+    float shadowVis = (shadowSlot < 16u)
+        ? (KiteVSMIsActive()
+            ? KiteVSMSpotShadowVisibility(shadowSlot, ctx.WorldPos, ctx.N, L, ctx.ScreenPx)
+            : LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L))
+        : 1.0;
+#else
     float shadowVis = (shadowSlot < 16u)
         ? LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L)
         : 1.0;
+#endif
     float3 radiance = max(colorAndInner.rgb, 0.0) * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) * shadowVis;
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
@@ -616,8 +633,15 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                                           : (input.LegacyLuxThreshold && u_SunDirection.w > 10.0 ? u_SunDirection.w * DIRECT_LUX_TO_RADIANCE : max(u_SunDirection.w, 0.0));
     float3 sunColor = hasMultiLightSun ? u_SunLight.ColorAndAmbient.rgb : u_SunColor.rgb;
     float shadowDepth = input.ShadowDepth;
+#ifdef KITE_VSM_ENABLED
+    float rawSunVis = KiteVSMIsActive()
+        ? KiteVSMSunShadowVisibility(input.WorldPos, N, sunDir, input.PositionCS.xy)
+        : SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+#else
+    float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+#endif
     float3 sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * sunIntensity *
-        KiteDirectionalVisibility(SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth), screenVisibility.y);
+        KiteDirectionalVisibility(rawSunVis, screenVisibility.y);
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
     float sunWrap = 0.0;
@@ -671,6 +695,7 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     localCtx.HasSSS = hasSSS;
     localCtx.SSSTint = sssTint;
     localCtx.SSSGain = sssGain;
+    localCtx.ScreenPx = input.PositionCS.xy;
 
 #ifdef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
     if (KiteClusteredLightingEnabled()) {
@@ -719,8 +744,15 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                 if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
                     attenuation = pow(max(attenuation, 0.0), falloffExp);
                 }
+#ifdef KITE_VSM_ENABLED
+                float legacyPointVis = KiteVSMIsActive()
+                    ? KiteVSMPointShadowVisibility(p, pLight.PositionAndRadius.xyz, input.WorldPos, N, L, input.PositionCS.xy)
+                    : PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
+#else
+                float legacyPointVis = PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
+#endif
                 radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * (pLight.ColorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) *
-                    PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
+                    legacyPointVis;
             }
             float NdotL = max(dot(N, L), 0.0);
             float pWrap = 0.0;
@@ -781,9 +813,16 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
             float distAtten = (1.0 / distSq) * (window * window);
 
             float totalAtten = distAtten * spotAtten;
+#ifdef KITE_VSM_ENABLED
+            float legacySpotVis = KiteVSMIsActive()
+                ? KiteVSMSpotShadowVisibility(s, input.WorldPos, N, L, input.PositionCS.xy)
+                : LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
+#else
+            float legacySpotVis = LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
+#endif
             float3 radiance = max(sLight.ColorAndInnerAngle.rgb, 0.0) *
                 (sLight.DirectionAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) *
-                LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
+                legacySpotVis;
             if (hasSSS)
                 diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
             if (NdotL <= 0.0) continue;

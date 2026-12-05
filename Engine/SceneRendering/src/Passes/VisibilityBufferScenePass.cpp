@@ -8,6 +8,7 @@
 #include <Kite/MaterialGraphRuntime.hpp>
 #include <Kite/Profiler.hpp>
 #include <Kite/VisBufferInlineShaders.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -706,6 +707,13 @@ namespace Kite::Passes {
         }
         in.DecalCorrespondenceHash = (b.DecalCorrespondenceHashTex && b.DecalCorrespondenceHashTex->IsValid())
             ? b.DecalCorrespondenceHashTex : nullptr;
+        if (fs.UseVSM && fs.ActiveVSMManager && fs.ActiveVSMManager->IsInitialized()) {
+            in.UseVSM = true;
+            in.VSMPhysicalPages = &fs.ActiveVSMManager->GetPhysicalPagePoolTexture();
+            in.VSMPageTable = &fs.ActiveVSMManager->GetVirtualPageTableBuffer();
+            in.VSMViewDescs = &fs.ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer;
+            in.VSMReceiverCBV = fs.ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV();
+        }
 
         in.MaterialGraphDispatches.clear();
         if (!m_ActiveGraphEvaluators.empty() && m_Pass.IsTwoStageMaterialEvalAvailable()) {
@@ -2624,6 +2632,13 @@ namespace Kite::Passes {
             const auto fbRes = graph.Import("VisFallbackGBuf2UAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
             uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
         }
+        if (b.FrameState && b.FrameState->UseVSM && b.FrameState->ActiveVSMManager && b.FrameState->ActiveVSMManager->IsInitialized()) {
+            const auto& vsmTex = b.FrameState->ActiveVSMManager->GetPhysicalPagePoolTexture();
+            if (vsmTex.IsValid()) {
+                const auto vsmRes = graph.Import("VSMPhysicalPagePool", vsmTex.GetNative(), true);
+                uses.push_back({ vsmRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            }
+        }
         graph.AddPass(GetName(), std::move(uses));
     }
 
@@ -2861,6 +2876,13 @@ namespace Kite::Passes {
         } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
             const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
             uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        }
+        if (b.FrameState && b.FrameState->UseVSM && b.FrameState->ActiveVSMManager && b.FrameState->ActiveVSMManager->IsInitialized()) {
+            const auto& vsmTex = b.FrameState->ActiveVSMManager->GetPhysicalPagePoolTexture();
+            if (vsmTex.IsValid()) {
+                const auto vsmRes = graph.Import("VSMPhysicalPagePool", vsmTex.GetNative(), true);
+                uses.push_back({ vsmRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+            }
         }
         graph.AddPass(GetName(), std::move(uses));
     }

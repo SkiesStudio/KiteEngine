@@ -1961,6 +1961,7 @@ namespace Kite {
         }
         const bool useForwardDepthPrepass = useVSM && !useDecals;
         fs.UseVSM = useVSM;
+        fs.ActiveVSMManager = activeVSMManager;
         fs.UseForwardDepthPrepass = useForwardDepthPrepass;
         if (!useDecals && m_LastEffectiveViewRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
             m_LastEffectiveViewRoute.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;

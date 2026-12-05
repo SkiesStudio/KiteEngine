@@ -174,6 +174,7 @@ namespace Kite {
         m_FallbackProbeCB.Shutdown();
         m_FallbackFroxelCB.Shutdown();
         m_FallbackDDGICB.Shutdown();
+        m_FallbackVSMCB.Shutdown();
         m_FallbackZeroUIntBuf.Shutdown();
         m_FallbackMeshArgBuf.Shutdown();
         m_FallbackFloatUAV.Shutdown();
@@ -202,6 +203,7 @@ namespace Kite {
             !makeCB(m_FallbackProbeCB, "VisFallbackProbeCB") ||
             !makeCB(m_FallbackFroxelCB, "VisFallbackFroxelCB") ||
             !makeCB(m_FallbackDDGICB, "VisFallbackDDGICB") ||
+            !makeCB(m_FallbackVSMCB, "VisFallbackVSMCB") ||
             !m_FallbackZeroUIntBuf.Init(RHI::RHIBufferDesc::Structured(
                 kFallbackStructuredCount, kFallbackStructuredStride, false, RHI::RHIMemoryLocation::HostUpload, "VisFallbackStructured"), zeros.data()) ||
             !m_FallbackMeshArgBuf.Init(RHI::RHIBufferDesc::Structured(
@@ -444,11 +446,14 @@ namespace Kite {
 
             nri::RootConstantDesc rootBinPush{ 9u, sizeof(VisResolveBinPushConstants), cs };
 
-            nri::DescriptorRangeDesc s2Ranges[4]{};
+            nri::DescriptorRangeDesc s2Ranges[7]{};
             s2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 5u, 5u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[2] = { 10u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[3] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[4] = { 13u, 1u, nri::DescriptorType::CONSTANT_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[5] = { 14u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[6] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorRangeDesc s3Range{ 1u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s4Range{ 0u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
@@ -463,7 +468,7 @@ namespace Kite {
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
             nri::DescriptorSetDesc sets[6]{};
-            sets[0] = { 2u, s2Ranges, 4u };
+            sets[0] = { 2u, s2Ranges, 7u };
             sets[1] = { 3u, &s3Range, 1u };
             sets[2] = { 4u, &s4Range, 1u };
             sets[3] = { 5u, &s5Range, 1u };
@@ -556,13 +561,16 @@ namespace Kite {
 
             // 2a-2. Two-Stage Stage 2 Deferred Lighting Compute Layout (20 Root DWORDs: space0 + space2,3,4,5)
             {
-                nri::DescriptorRangeDesc dlS2Ranges[3]{};
+                nri::DescriptorRangeDesc dlS2Ranges[6]{};
                 dlS2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 dlS2Ranges[1] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
                 dlS2Ranges[2] = { 1u, 10u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dlS2Ranges[3] = { 13u, 1u, nri::DescriptorType::CONSTANT_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+                dlS2Ranges[4] = { 14u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+                dlS2Ranges[5] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
                 nri::DescriptorSetDesc dlSets[4]{};
-                dlSets[0] = { 2u, dlS2Ranges, 3u };
+                dlSets[0] = { 2u, dlS2Ranges, 6u };
                 dlSets[1] = { 3u, &s3Range, 1u };
                 dlSets[2] = { 4u, &s4Range, 1u };
                 dlSets[3] = { 5u, &s5Range, 1u };
@@ -2613,6 +2621,11 @@ namespace Kite {
             const auto decR = graph.Import(std::string(passName) + "_DecalCorr", inputs.DecalCorrespondenceHash->GetNative(), true);
             usages.push_back({ decR, RHI::RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
         }
+        if (inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
+            declaredTextures.insert(inputs.VSMPhysicalPages->GetNative()).second) {
+            const auto vsmR = graph.Import("VSMPhysicalPagePool", inputs.VSMPhysicalPages->GetNative(), true);
+            usages.push_back({ vsmR, RHI::RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
 
         graph.AddPass(std::string(passName), usages);
         return DeclareResolveReads(graph, passName, inputs, clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf);
@@ -2718,6 +2731,19 @@ namespace Kite {
         if (clusterLightsBuf && clusterLightsBuf->IsValid()) {
             ok = ok && graph.DeclareBuffer(passName, clusterLightsBuf->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
+        const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
+                                inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
+                                inputs.VSMViewDescs && inputs.VSMViewDescs->IsValid() &&
+                                inputs.VSMReceiverCBV != nullptr;
+        if (hasLiveVSM) {
+            ok = ok && graph.DeclareRead(passName, inputs.VSMReceiverCBV);
+            ok = ok && graph.DeclareRead(passName, inputs.VSMPhysicalPages->GetSRV());
+            ok = ok && graph.DeclareBuffer(passName, inputs.VSMPageTable->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            ok = ok && graph.DeclareBuffer(passName, inputs.VSMViewDescs->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        } else {
+            ok = ok && graph.DeclareRead(passName, m_FallbackVSMCB.GetCBV());
+            ok = ok && graph.DeclareRead(passName, m_FallbackUIntSRV.GetSRV());
+        }
         return ok;
     }
 
@@ -2803,10 +2829,28 @@ namespace Kite {
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
 
+        const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
+                                inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
+                                inputs.VSMViewDescs && inputs.VSMViewDescs->IsValid() &&
+                                inputs.VSMReceiverCBV != nullptr;
+        std::vector<nri::Descriptor*> space2VsmCBVs = {
+            hasLiveVSM ? inputs.VSMReceiverCBV : m_FallbackVSMCB.GetCBV()
+        };
+        std::vector<nri::Descriptor*> space2VsmTexSRVs = {
+            hasLiveVSM ? inputs.VSMPhysicalPages->GetSRV() : m_FallbackUIntSRV.GetSRV()
+        };
+        std::vector<nri::Descriptor*> space2VsmBufSRVs = {
+            hasLiveVSM ? inputs.VSMPageTable->GetSRV() : m_FallbackZeroUIntBuf.GetSRV(),
+            hasLiveVSM ? inputs.VSMViewDescs->GetSRV() : m_FallbackZeroUIntBuf.GetSRV()
+        };
+
         if (!pool.UpdateTextureRange(slot.ResolveSpace2Set, 0u, 0u, space2UAVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace2Set, 1u, 0u, space2SRVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace2Set, 2u, 0u, space2UAVBufs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace2Set, 3u, 0u, space2ReflUAVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace2Set, 4u, 0u, space2VsmCBVs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace2Set, 5u, 0u, space2VsmTexSRVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace2Set, 6u, 0u, space2VsmBufSRVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace3Set, 0u, 0u, space3SRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace4Set, 0u, 0u, space4SRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace5Set, 0u, 0u, space5SRVs) ||
@@ -3190,6 +3234,20 @@ namespace Kite {
         if (clusterLightsBuf && clusterLightsBuf->IsValid()) {
             ok = ok && graph.DeclareBuffer(passName, clusterLightsBuf->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
+        const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
+                                inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
+                                inputs.VSMViewDescs && inputs.VSMViewDescs->IsValid() &&
+                                inputs.VSMReceiverCBV != nullptr;
+        if (hasLiveVSM) {
+            ok = ok && graph.DeclareRead(passName, inputs.VSMReceiverCBV);
+            ok = ok && graph.DeclareRead(passName, inputs.VSMPhysicalPages->GetSRV());
+            ok = ok && graph.DeclareBuffer(passName, inputs.VSMPageTable->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            ok = ok && graph.DeclareBuffer(passName, inputs.VSMViewDescs->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        } else {
+            ok = ok && graph.DeclareRead(passName, m_FallbackVSMCB.GetCBV());
+            ok = ok && graph.DeclareRead(passName, m_FallbackUIntSRV.GetSRV());
+        }
+        ok = ok && graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         return ok;
     }
 
@@ -3265,9 +3323,27 @@ namespace Kite {
         };
         std::vector<nri::Descriptor*> space5SRVs = { froxel, froxel };
 
+        const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
+                                inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
+                                inputs.VSMViewDescs && inputs.VSMViewDescs->IsValid() &&
+                                inputs.VSMReceiverCBV != nullptr;
+        std::vector<nri::Descriptor*> dlVsmCBVs = {
+            hasLiveVSM ? inputs.VSMReceiverCBV : m_FallbackVSMCB.GetCBV()
+        };
+        std::vector<nri::Descriptor*> dlVsmTexSRVs = {
+            hasLiveVSM ? inputs.VSMPhysicalPages->GetSRV() : m_FallbackUIntSRV.GetSRV()
+        };
+        std::vector<nri::Descriptor*> dlVsmBufSRVs = {
+            hasLiveVSM ? inputs.VSMPageTable->GetSRV() : m_FallbackZeroUIntBuf.GetSRV(),
+            hasLiveVSM ? inputs.VSMViewDescs->GetSRV() : m_FallbackZeroUIntBuf.GetSRV()
+        };
+
         if (!pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 0u, 0u, dlHdrUAV) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 1u, 0u, dlReflUAVs) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 2u, 0u, dlSRVs) ||
+            !pool->UpdateBufferRange(slot.DeferredLightSpace2Set, 3u, 0u, dlVsmCBVs) ||
+            !pool->UpdateTextureRange(slot.DeferredLightSpace2Set, 4u, 0u, dlVsmTexSRVs) ||
+            !pool->UpdateBufferRange(slot.DeferredLightSpace2Set, 5u, 0u, dlVsmBufSRVs) ||
             !pool->UpdateBufferRange(slot.DeferredLightSpace3Set, 0u, 0u, space3SRVs) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace4Set, 0u, 0u, space4SRVs) ||
             !pool->UpdateTextureRange(slot.DeferredLightSpace5Set, 0u, 0u, space5SRVs)) {

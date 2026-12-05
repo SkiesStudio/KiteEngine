@@ -26,6 +26,7 @@ namespace Kite {
     class RenderGraph;
     class RenderWorld;
     class ViewContext;
+    class VirtualShadowMapManager;
     struct GIFrame;
     struct RenderViewOverrides;
     struct SceneRenderSettings;
@@ -122,6 +123,7 @@ namespace Kite::Passes {
         bool UseTAA = false;
         bool UseDecals = false;
         bool UseVSM = false;
+        VirtualShadowMapManager* ActiveVSMManager = nullptr;
         bool UseForwardDepthPrepass = false;
         bool ClearStage1Targets = false;
         bool DeferOpaqueBatchPrep = false;

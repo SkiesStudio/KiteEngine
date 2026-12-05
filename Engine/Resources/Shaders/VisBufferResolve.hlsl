@@ -158,8 +158,13 @@ Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 
+Texture2D<float>                  g_SceneDepth         : register(t1, space8);
+
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
+#define KITE_VSM_ENABLED 1
+#define KITE_VSM_COMPUTE_CALLER 1
+#include "VSMCommon.hlsli"
 #define KITE_FOG_SAMPLER u_LinearClampSampler
 #include "SurfaceLightingCommon.hlsli"
 
@@ -193,7 +198,6 @@ struct VisDrawRecord {
 };
 
 Texture2D<uint>                   g_VisBuffer          : register(t0, space8);
-Texture2D<float>                  g_SceneDepth         : register(t1, space8);
 Texture2D<uint>                   g_PrevCorrespondence : register(t2, space8);
 ByteAddressBuffer                 g_GeometryArena      : register(t3, space8);
 StructuredBuffer<GPUInstanceData> g_Instances          : register(t4, space8);

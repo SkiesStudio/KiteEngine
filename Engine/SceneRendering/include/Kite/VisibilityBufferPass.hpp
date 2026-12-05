@@ -83,6 +83,13 @@ namespace Kite {
         nri::Descriptor* CascadeDepthSRV = nullptr;
         nri::Descriptor* LocalShadowDepthSRV = nullptr;
 
+        // space2 Virtual Shadow Map (M29-C1.1a, optional)
+        const RHI::RHITexture* VSMPhysicalPages = nullptr;
+        const RHI::RHIBuffer*  VSMPageTable = nullptr;
+        const RHI::RHIBuffer*  VSMViewDescs = nullptr;
+        nri::Descriptor*       VSMReceiverCBV = nullptr;
+        bool                   UseVSM = false;
+
         // space3 clustered lighting SRVs (optional)
         nri::Descriptor* ClusterHeaderSRV = nullptr;
         nri::Descriptor* ClusterGridSRV = nullptr;
@@ -673,6 +680,7 @@ namespace Kite {
         RHI::RHIBuffer m_FallbackProbeCB;
         RHI::RHIBuffer m_FallbackFroxelCB;
         RHI::RHIBuffer m_FallbackDDGICB;
+        RHI::RHIBuffer m_FallbackVSMCB;
         RHI::RHIBuffer m_FallbackZeroUIntBuf;
         RHI::RHIBuffer m_FallbackMeshArgBuf;
         RHI::RHITexture m_FallbackFloatUAV;
