@@ -1,12 +1,63 @@
 #include <Kite/Window.hpp>
 #include <Kite/Input.hpp>
 #include <Kite/Log.hpp>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifndef GLFW_EXPOSE_NATIVE_WIN32
+#define GLFW_EXPOSE_NATIVE_WIN32
+#endif
+#endif
 #include <GLFW/glfw3.h>
+#ifdef _WIN32
+#include <GLFW/glfw3native.h>
+#endif
 
 namespace Kite {
 
     static u32 s_GLFWWindowCount = 0;
     static bool s_GLFWInitialized = false;
+
+    static void ApplyWin32DarkTitlebar(GLFWwindow* window) {
+#ifdef _WIN32
+        if (!window) return;
+        HWND hwnd = glfwGetWin32Window(window);
+        if (!hwnd) return;
+
+        HMODULE dwmapi = LoadLibraryA("dwmapi.dll");
+        if (!dwmapi) return;
+
+        using PFN_DwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        auto setAttr = reinterpret_cast<PFN_DwmSetWindowAttribute>(
+            GetProcAddress(dwmapi, "DwmSetWindowAttribute"));
+        if (setAttr) {
+            constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+            constexpr DWORD kDwmwaUseImmersiveDarkModeLegacy = 19;
+            constexpr DWORD kDwmwaBorderColor = 34;
+            constexpr DWORD kDwmwaCaptionColor = 35;
+
+            BOOL enableDark = TRUE;
+            if (FAILED(setAttr(hwnd, kDwmwaUseImmersiveDarkMode, &enableDark, sizeof(enableDark)))) {
+                setAttr(hwnd, kDwmwaUseImmersiveDarkModeLegacy, &enableDark, sizeof(enableDark));
+            }
+
+            // Windows 11 Build 22000+ custom graphite caption & border (ignored cleanly on Windows 10)
+            COLORREF captionColor = RGB(16, 16, 16); // #101010
+            COLORREF borderColor = RGB(36, 36, 36);  // #242424
+            setAttr(hwnd, kDwmwaCaptionColor, &captionColor, sizeof(captionColor));
+            setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
+        }
+
+        FreeLibrary(dwmapi);
+#else
+        (void)window;
+#endif
+    }
 
     static void GLFWErrorCallback(int error, const char* description) {
         KITE_CORE_ERROR("[GLFW Error] ({0}): {1}", error, description);
@@ -56,6 +107,8 @@ namespace Kite {
             }
             return;
         }
+
+        ApplyWin32DarkTitlebar(m_Window);
 
         int actualWidth = 0, actualHeight = 0;
         glfwGetFramebufferSize(m_Window, &actualWidth, &actualHeight);
