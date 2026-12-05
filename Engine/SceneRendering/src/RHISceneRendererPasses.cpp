@@ -2602,6 +2602,7 @@ namespace Kite {
         }
         if (useVSM && m_VSMRenderPass) {
             m_PassScheduler.AddBorrowed(m_VSMRenderPass->MarkPagesStage());
+            m_PassScheduler.AddBorrowed(m_VSMRenderPass->DirtyPyramidStage());
         }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
@@ -2731,6 +2732,7 @@ namespace Kite {
                 m29Order.push_back(P9::ForwardDepthPrepass);
             }
             m29Order.push_back(P9::VSMMarkPages);
+            m29Order.push_back(P9::VSMDirtyPyramid);
             m29Order.push_back(P9::ForwardOpaque);
             if (useVisibilityBuffer && m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
                 m29Order.push_back(P9::VisMaterialEvaluate);

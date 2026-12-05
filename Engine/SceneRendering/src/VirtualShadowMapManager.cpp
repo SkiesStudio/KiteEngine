@@ -59,6 +59,7 @@ namespace Kite {
         m_PageTableUploadedOnGPU = false;
         m_DirtyTileListUploadedOnGPU = false;
         m_PhysicalPoolInitializedOnGPU = false;
+        m_DirtyPyramidInitializedOnGPU = false;
         return true;
     }
 
@@ -86,7 +87,9 @@ namespace Kite {
             !m_MarkStatsBuffer.Init(RHI::RHIBufferDesc::Structured(
                 4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMMarkStats")) ||
             !m_DirtyTileListBuffer.Init(RHI::RHIBufferDesc::Structured(
-                kVSMMaxSupportedPhysicalPages, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "VSMDirtyTileList"))) {
+                kVSMMaxSupportedPhysicalPages, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "VSMDirtyTileList")) ||
+            !m_DirtyPyramidBuffer.Init(RHI::RHIBufferDesc::Structured(
+                kVSMMaxTotalViews * kVSMDirtyPyramidEntriesPerView, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMDirtyPyramid"))) {
             KITE_CORE_ERROR("VirtualShadowMapManager: failed to allocate GPU page-table/request buffers.");
             Shutdown();
             return false;
@@ -151,6 +154,7 @@ namespace Kite {
             slot.HasSubmittedReadback = false;
             slot.InFlight = false;
         }
+        m_DirtyPyramidBuffer.Shutdown();
         m_DirtyTileListBuffer.Shutdown();
         m_MarkStatsBuffer.Shutdown();
         m_PageRequestBuffer.Shutdown();
@@ -177,6 +181,7 @@ namespace Kite {
         m_PageTableUploadedOnGPU = false;
         m_DirtyTileListUploadedOnGPU = false;
         m_PhysicalPoolInitializedOnGPU = false;
+        m_DirtyPyramidInitializedOnGPU = false;
         m_Initialized = false;
     }
 
@@ -542,6 +547,56 @@ namespace Kite {
         }
         outTexels.resize(texelCount);
         std::memcpy(outTexels.data(), mapped, texelCount * sizeof(uint32_t));
+        readbackBuf.Unmap();
+        readbackBuf.Shutdown();
+        return true;
+    }
+
+    bool VirtualShadowMapManager::ReadbackDirtyPyramidRootFlagsForTest(std::vector<uint32_t>& outViewRootDirty) const {
+        outViewRootDirty.clear();
+        if (!m_Initialized || !m_Device || !m_DirtyPyramidBuffer.IsValid() || m_Views.empty()) {
+            return false;
+        }
+        const size_t viewCount = std::min<size_t>(m_Views.size(), kVSMMaxTotalViews);
+        const uint64_t totalBytes = static_cast<uint64_t>(viewCount) * kVSMDirtyPyramidEntriesPerView * sizeof(uint32_t);
+        RHI::RHIBufferDesc rbDesc{};
+        rbDesc.Size = totalBytes;
+        rbDesc.Usage = RHI::RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VSMDirtyPyramidReadbackTest";
+        RHI::RHIBuffer readbackBuf;
+        if (!readbackBuf.Init(rbDesc)) {
+            return false;
+        }
+        if (!m_Device->WaitIdle()) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
+        cmd.CopyBuffer(*readbackBuf.GetNative(), 0ull, *m_DirtyPyramidBuffer.GetNative(), 0ull, totalBytes);
+        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle()) {
+            cmd.Shutdown();
+            readbackBuf.Shutdown();
+            return false;
+        }
+        cmd.Shutdown();
+
+        void* mapped = readbackBuf.Map();
+        if (!mapped) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        const auto* words = static_cast<const uint32_t*>(mapped);
+        outViewRootDirty.resize(viewCount, 0u);
+        for (size_t vi = 0u; vi < viewCount; ++vi) {
+            outViewRootDirty[vi] = words[vi * kVSMDirtyPyramidEntriesPerView + kVSMDirtyPyramidMipOffsets[kVSMDirtyPyramidMipCount - 1u]];
+        }
         readbackBuf.Unmap();
         readbackBuf.Shutdown();
         return true;

@@ -27,6 +27,11 @@ namespace Kite {
     inline constexpr uint32_t kVSMMaxSupportedPhysicalPages = 4096u;
     inline constexpr uint32_t kVSMDirtyPyramidLevels       = 7u;
     inline constexpr uint32_t kVSMDirtyPyramidMipCount     = 8u; // 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
+    inline constexpr uint32_t kVSMDirtyPyramidEntriesPerView =
+        128u * 128u + 64u * 64u + 32u * 32u + 16u * 16u + 8u * 8u + 4u * 4u + 2u * 2u + 1u; // 21,845
+    inline constexpr std::array<uint32_t, kVSMDirtyPyramidMipCount> kVSMDirtyPyramidMipOffsets{
+        0u, 16384u, 20480u, 21504u, 21760u, 21824u, 21840u, 21844u
+    };
 
     inline constexpr uint32_t kVSMStandardZClearUInt       = 0x3F800000u; // asuint(1.0f)
     inline constexpr uint32_t kVSMInvalidPageIndex         = 0xFFFFFFFFu;

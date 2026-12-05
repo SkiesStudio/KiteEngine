@@ -13,7 +13,8 @@
 namespace Kite::Passes {
 
     VSMRenderPass::VSMRenderPass()
-        : m_MarkPagesStage(*this) {}
+        : m_MarkPagesStage(*this)
+        , m_DirtyPyramidStage(*this) {}
 
     bool VSMRenderPass::Init(RHI::RHIDevice& device) {
         if (m_Initialized && m_Device == &device && m_DeviceEpoch == device.GetEpoch()) {
@@ -36,17 +37,23 @@ namespace Kite::Passes {
             slot.Pool.Shutdown();
             slot.Space2Set = nullptr;
             slot.ClearTilesSpace2Set = nullptr;
+            slot.DirtyPyramidSpace2Set = nullptr;
             slot.Completion = {};
             slot.InFlight = false;
         }
         m_ClearRequestsPSO = nullptr;
         m_MarkPagesPSO = nullptr;
         m_ClearDirtyTilesPSO = nullptr;
+        m_DirtyPyramidMip0PSO = nullptr;
+        m_DirtyPyramidReducePSO = nullptr;
         m_MarkPagesLayout.Shutdown();
         m_ClearDirtyTilesLayout.Shutdown();
+        m_DirtyPyramidLayout.Shutdown();
         m_ClearRequestsCS = {};
         m_MarkPagesCS = {};
         m_ClearDirtyTilesCS = {};
+        m_DirtyPyramidMip0CS = {};
+        m_DirtyPyramidReduceCS = {};
         m_Frame.reset();
         m_Device = nullptr;
         m_DeviceEpoch = 0ull;
@@ -117,6 +124,39 @@ namespace Kite::Passes {
             return false;
         }
         m_ClearDirtyTilesCS = std::move(clearTilesRes.Bytecode);
+
+        RHI::LoadedShaderSource pyrLoaded;
+        std::string pyrErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VSMDirtyPyramid.hlsl", pyrLoaded, &pyrErr)) {
+            m_Diagnostic = "VSMDirtyPyramid.hlsl load failed: " + pyrErr;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        RHI::RHIShaderCompileDesc pcd{};
+        pcd.Source = pyrLoaded.Source;
+        pcd.SourcePath = pyrLoaded.VirtualPath;
+        pcd.IncludeDirs = pyrLoaded.IncludeDirs;
+        pcd.Stage = RHI::RHIShaderStage::Compute;
+        pcd.Format = fmt;
+        pcd.ShaderModel = "6_0";
+
+        pcd.EntryPoint = "CSBuildDirtyMip0";
+        auto pyr0Res = compiler.Compile(pcd);
+        if (!pyr0Res.Success) {
+            m_Diagnostic = "VSMDirtyPyramid CSBuildDirtyMip0 compile failed: " + pyr0Res.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_DirtyPyramidMip0CS = std::move(pyr0Res.Bytecode);
+
+        pcd.EntryPoint = "CSReduceDirtyMip";
+        auto pyrRedRes = compiler.Compile(pcd);
+        if (!pyrRedRes.Success) {
+            m_Diagnostic = "VSMDirtyPyramid CSReduceDirtyMip compile failed: " + pyrRedRes.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_DirtyPyramidReduceCS = std::move(pyrRedRes.Bytecode);
 
         const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
         nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
@@ -190,6 +230,41 @@ namespace Kite::Passes {
             return false;
         }
 
+        // Dirty pyramid pipeline layout: 16-byte push constant + space2 { t0 Views, t1 PageTable, u2 DirtyPyramid }
+        nri::RootConstantDesc pyrRC{ 0u, 16u, cs };
+        nri::DescriptorRangeDesc pyrRanges[2]{};
+        pyrRanges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+        pyrRanges[1] = { 2u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+
+        nri::DescriptorSetDesc pyrSet{};
+        pyrSet.registerSpace = 2u;
+        pyrSet.ranges = pyrRanges;
+        pyrSet.rangeNum = 2u;
+        pyrSet.flags = nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET;
+
+        nri::PipelineLayoutDesc pyrPL{};
+        pyrPL.rootRegisterSpace = 0u;
+        pyrPL.rootConstants = &pyrRC;
+        pyrPL.rootConstantNum = 1u;
+        pyrPL.descriptorSets = &pyrSet;
+        pyrPL.descriptorSetNum = 1u;
+        pyrPL.shaderStages = cs;
+
+        RHI::RHIAutoPipelineLayout pyrAutoCheck{};
+        pyrAutoCheck.ShaderStages = cs;
+        pyrAutoCheck.RootConstants.push_back(pyrRC);
+        RHI::RHIAutoPipelineLayout::DescriptorSetStorage pyrStorage{};
+        pyrStorage.RegisterSpace = 2u;
+        pyrStorage.Ranges.assign(pyrRanges, pyrRanges + 2u);
+        pyrAutoCheck.DescriptorSets.push_back(std::move(pyrStorage));
+
+        const auto pyrVal = ValidateM23PipelineRootSignature(pyrAutoCheck, M23PipelineFamily::VSMMarkPagesCompute);
+        if (!pyrVal.Valid || !m_DirtyPyramidLayout.Init(pyrPL)) {
+            m_Diagnostic = std::string("VSMDirtyPyramid layout invalid: ") + pyrVal.Diagnostic;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
         auto createPSO = [&](const RHI::RHIPipelineLayout& layout, const RHI::RHIShaderBytecode& code, nri::Pipeline*& outPSO) {
             RHI::RHIComputePipelineDesc pdesc{};
             pdesc.Layout = &layout;
@@ -199,7 +274,9 @@ namespace Kite::Passes {
         };
         if (!createPSO(m_MarkPagesLayout, m_ClearRequestsCS, m_ClearRequestsPSO) ||
             !createPSO(m_MarkPagesLayout, m_MarkPagesCS, m_MarkPagesPSO) ||
-            !createPSO(m_ClearDirtyTilesLayout, m_ClearDirtyTilesCS, m_ClearDirtyTilesPSO)) {
+            !createPSO(m_ClearDirtyTilesLayout, m_ClearDirtyTilesCS, m_ClearDirtyTilesPSO) ||
+            !createPSO(m_DirtyPyramidLayout, m_DirtyPyramidMip0CS, m_DirtyPyramidMip0PSO) ||
+            !createPSO(m_DirtyPyramidLayout, m_DirtyPyramidReduceCS, m_DirtyPyramidReducePSO)) {
             m_Diagnostic = "VSMMarkPages compute PSO creation failed.";
             KITE_CORE_ERROR("{0}", m_Diagnostic);
             return false;
@@ -219,15 +296,16 @@ namespace Kite::Passes {
     bool VSMRenderPass::EnsureDescriptorSlots() {
         for (size_t i = 0u; i < m_Slots.size(); ++i) {
             auto& slot = m_Slots[i];
-            if (slot.Pool.IsValid() && slot.Space2Set != nullptr && slot.ClearTilesSpace2Set != nullptr) {
+            if (slot.Pool.IsValid() && slot.Space2Set != nullptr &&
+                slot.ClearTilesSpace2Set != nullptr && slot.DirtyPyramidSpace2Set != nullptr) {
                 continue;
             }
             RHI::RHIDescriptorPoolDesc poolDesc{};
-            poolDesc.MaxDescriptorSets = 4u;
+            poolDesc.MaxDescriptorSets = 6u;
             poolDesc.MaxTextures = 4u;
             poolDesc.MaxStorageTextures = 4u;
-            poolDesc.MaxStructuredBuffers = 6u;
-            poolDesc.MaxStorageStructuredBuffers = 4u;
+            poolDesc.MaxStructuredBuffers = 12u;
+            poolDesc.MaxStorageStructuredBuffers = 8u;
             poolDesc.MaxConstantBuffers = 0u;
             poolDesc.MaxSamplers = 0u;
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
@@ -237,7 +315,8 @@ namespace Kite::Passes {
             }
             slot.Space2Set = slot.Pool.AllocateDescriptorSet(m_MarkPagesLayout, 0u);
             slot.ClearTilesSpace2Set = slot.Pool.AllocateDescriptorSet(m_ClearDirtyTilesLayout, 0u);
-            if (!slot.Space2Set || !slot.ClearTilesSpace2Set) {
+            slot.DirtyPyramidSpace2Set = slot.Pool.AllocateDescriptorSet(m_DirtyPyramidLayout, 0u);
+            if (!slot.Space2Set || !slot.ClearTilesSpace2Set || !slot.DirtyPyramidSpace2Set) {
                 return false;
             }
             slot.Completion = {};
@@ -495,7 +574,6 @@ namespace Kite::Passes {
                 *f.DispatchCount += 1u;
             }
         }
-        mgr->MarkDirtyPagesRasterized();
 
         if (f.DispatchCount) {
             *f.DispatchCount += mgr->GetViews().empty() ? 1u : 2u;
@@ -507,6 +585,133 @@ namespace Kite::Passes {
     }
 
     void VSMRenderPass::MarkPagesStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    RenderPassResult VSMRenderPass::DirtyPyramidStagePass::Configure(const RenderPassContext& context) {
+        if (!m_Owner->m_Initialized || !m_Owner->m_ComputeReady ||
+            !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled ||
+            !m_Owner->m_Frame->Manager || !m_Owner->m_Frame->Manager->IsInitialized() ||
+            !m_Owner->m_DirtyPyramidMip0PSO || !m_Owner->m_DirtyPyramidReducePSO ||
+            !context.Capabilities.Compute) {
+            return { RenderPassStatus::Disabled, "VSMDirtyPyramid bypassed" };
+        }
+        return {};
+    }
+
+    void VSMRenderPass::DirtyPyramidStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled || !m_Owner->m_Frame->Manager) {
+            return;
+        }
+        auto* mgr = m_Owner->m_Frame->Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+
+        graph.AddPass(GetName(), std::vector<RenderGraph::Use>{}, { "VSMMarkPages" });
+
+        (void)graph.DeclareBuffer(
+            GetName(), mgrSlot.ViewDescUploadBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        (void)graph.DeclareBuffer(
+            GetName(), mgr->GetVirtualPageTableBuffer().AcquireLease(),
+            RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, mgr->HasUploadedPageTable());
+        (void)graph.DeclareBuffer(
+            GetName(), mgr->GetDirtyPyramidBuffer().AcquireLease(),
+            RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+    }
+
+    RenderPassResult VSMRenderPass::DirtyPyramidStagePass::Prepare(const RenderPassContext&) {
+        if (!m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled || !m_Owner->m_Frame->Manager) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: missing frame binding");
+        }
+        if (m_Owner->m_ActivePassSlot >= m_Owner->m_Slots.size()) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: invalid active pass slot");
+        }
+        auto& passSlot = m_Owner->m_Slots[m_Owner->m_ActivePassSlot];
+        auto* mgr = m_Owner->m_Frame->Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+
+        const std::vector<nri::Descriptor*> srvs = {
+            mgrSlot.ViewDescUploadBuffer.GetSRV(),
+            mgr->GetVirtualPageTableBuffer().GetSRV()
+        };
+        const std::vector<nri::Descriptor*> uavs = {
+            mgr->GetDirtyPyramidBuffer().GetUAV()
+        };
+        if (!srvs[0] || !srvs[1] || !uavs[0] ||
+            !passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 0u, 0u, srvs) ||
+            !passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 1u, 0u, uavs)) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: failed updating descriptor set");
+        }
+        return {};
+    }
+
+    RenderPassResult VSMRenderPass::DirtyPyramidStagePass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Manager) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: missing command buffer or frame binding");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: RenderGraph BeginPass failed");
+        }
+
+        auto& cmd = *context.Commands;
+        const auto& f = *m_Owner->m_Frame;
+        auto* mgr = f.Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+        auto& passSlot = m_Owner->m_Slots[m_Owner->m_ActivePassSlot];
+
+        cmd.KeepAlive(passSlot.Pool.AcquireLease());
+        cmd.KeepAlive(mgrSlot.ViewDescUploadBuffer.AcquireLease());
+        cmd.KeepAlive(mgr->GetVirtualPageTableBuffer().AcquireLease());
+        cmd.KeepAlive(mgr->GetDirtyPyramidBuffer().AcquireLease());
+
+        const uint32_t viewCount = static_cast<uint32_t>(std::min<size_t>(mgr->GetViews().size(), kVSMMaxTotalViews));
+        if (viewCount > 0u) {
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner->m_DirtyPyramidLayout);
+            passSlot.Pool.Bind(cmd.GetNative());
+            RHI::RHIDescriptorPool::BindDescriptorSet(
+                cmd.GetNative(), 0u, passSlot.DirtyPyramidSpace2Set, nri::BindPoint::COMPUTE);
+
+            const uint32_t mip0Consts[4] = { viewCount, 0u, kVSMDirtyPyramidMipOffsets[0], 128u };
+            cmd.SetRootConstants(0u, mip0Consts, sizeof(mip0Consts), nri::BindPoint::COMPUTE);
+            cmd.SetPipeline(m_Owner->m_DirtyPyramidMip0PSO);
+            cmd.Dispatch(16u, 16u, viewCount);
+
+            RHI::RHIBarrierGroup uavBarrier;
+            uavBarrier.AddGlobal({
+                RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIPipelineStage::ComputeShader,
+                RHI::RHIPipelineStage::ComputeShader });
+
+            cmd.SetPipeline(m_Owner->m_DirtyPyramidReducePSO);
+            uint32_t dstDim = 64u;
+            for (uint32_t mip = 1u; mip < kVSMDirtyPyramidMipCount; ++mip) {
+                cmd.PipelineBarrier(uavBarrier);
+                const uint32_t redConsts[4] = {
+                    viewCount,
+                    kVSMDirtyPyramidMipOffsets[mip - 1u],
+                    kVSMDirtyPyramidMipOffsets[mip],
+                    dstDim
+                };
+                cmd.SetRootConstants(0u, redConsts, sizeof(redConsts), nri::BindPoint::COMPUTE);
+                const uint32_t groups = std::max(1u, (dstDim + 7u) / 8u);
+                cmd.Dispatch(groups, groups, viewCount);
+                dstDim = std::max(1u, dstDim >> 1u);
+            }
+            mgr->MarkDirtyPyramidInitializedOnGPU();
+            if (f.DispatchCount) {
+                *f.DispatchCount += kVSMDirtyPyramidMipCount;
+            }
+        }
+        mgr->MarkDirtyPagesRasterized();
+
+        if (!cmd.IsRecording()) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: command recording failed: " + context.Graph->GetError());
+        }
+        return {};
+    }
+
+    void VSMRenderPass::DirtyPyramidStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.Reset();
     }
 

@@ -45,6 +45,21 @@ namespace Kite::Passes {
             PassRecorder m_Recorder;
         };
 
+        class DirtyPyramidStagePass final : public IRenderPass {
+        public:
+            explicit DirtyPyramidStagePass(VSMRenderPass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VSMDirtyPyramid"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            VSMRenderPass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         VSMRenderPass();
         ~VSMRenderPass() { Shutdown(); }
 
@@ -64,12 +79,14 @@ namespace Kite::Passes {
         void MarkSubmitted(RHI::RHICompletionToken completion);
 
         MarkPagesStagePass& MarkPagesStage() { return m_MarkPagesStage; }
+        DirtyPyramidStagePass& DirtyPyramidStage() { return m_DirtyPyramidStage; }
 
     private:
         struct PassSlot {
             RHI::RHIDescriptorPool Pool;
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* ClearTilesSpace2Set = nullptr;
+            nri::DescriptorSet* DirtyPyramidSpace2Set = nullptr;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
         };
@@ -79,6 +96,7 @@ namespace Kite::Passes {
         bool AcquirePassSlot(size_t& outSlot);
 
         MarkPagesStagePass m_MarkPagesStage;
+        DirtyPyramidStagePass m_DirtyPyramidStage;
         RHI::RHIDevice* m_Device = nullptr;
         uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
@@ -88,11 +106,16 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ClearRequestsCS;
         RHI::RHIShaderBytecode m_MarkPagesCS;
         RHI::RHIShaderBytecode m_ClearDirtyTilesCS;
+        RHI::RHIShaderBytecode m_DirtyPyramidMip0CS;
+        RHI::RHIShaderBytecode m_DirtyPyramidReduceCS;
         RHI::RHIPipelineLayout m_MarkPagesLayout;
         RHI::RHIPipelineLayout m_ClearDirtyTilesLayout;
+        RHI::RHIPipelineLayout m_DirtyPyramidLayout;
         nri::Pipeline* m_ClearRequestsPSO = nullptr;
         nri::Pipeline* m_MarkPagesPSO = nullptr;
         nri::Pipeline* m_ClearDirtyTilesPSO = nullptr;
+        nri::Pipeline* m_DirtyPyramidMip0PSO = nullptr;
+        nri::Pipeline* m_DirtyPyramidReducePSO = nullptr;
 
         std::array<PassSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
         size_t m_ActivePassSlot = 0u;

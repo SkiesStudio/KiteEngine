@@ -143,6 +143,8 @@ namespace Kite {
         void MarkDirtyTileListUploaded() { m_DirtyTileListUploadedOnGPU = true; }
         bool IsPhysicalPoolInitializedOnGPU() const { return m_PhysicalPoolInitializedOnGPU; }
         void MarkPhysicalPoolInitializedOnGPU() { m_PhysicalPoolInitializedOnGPU = true; }
+        bool IsDirtyPyramidInitializedOnGPU() const { return m_DirtyPyramidInitializedOnGPU; }
+        void MarkDirtyPyramidInitializedOnGPU() { m_DirtyPyramidInitializedOnGPU = true; }
 
         const VSMPhysicalPoolConfig& GetPoolConfig() const { return m_PoolConfig; }
         const VSMReceiverConstants& GetReceiverConstants() const { return m_ReceiverConstants; }
@@ -162,6 +164,8 @@ namespace Kite {
         RHI::RHIBuffer& GetPageRequestBuffer() { return m_PageRequestBuffer; }
         RHI::RHIBuffer& GetMarkStatsBuffer() { return m_MarkStatsBuffer; }
         RHI::RHIBuffer& GetDirtyTileListBuffer() { return m_DirtyTileListBuffer; }
+        RHI::RHIBuffer& GetDirtyPyramidBuffer() { return m_DirtyPyramidBuffer; }
+        const RHI::RHIBuffer& GetDirtyPyramidBuffer() const { return m_DirtyPyramidBuffer; }
         RHI::RHIResourceLayout GetPhysicalPoolLastLayout() const { return m_PhysicalPoolLastLayout; }
         void SetPhysicalPoolLastLayout(RHI::RHIResourceLayout layout) { m_PhysicalPoolLastLayout = layout; }
         FrameSlot& GetActiveSlot() { return m_Slots[m_ActiveSlot]; }
@@ -169,6 +173,7 @@ namespace Kite {
 
         /// Test/diagnostic helper (stalls device only when explicitly invoked from tests).
         bool ReadbackPhysicalTileForTest(uint32_t physicalTileIndex, std::vector<uint32_t>& outTexels) const;
+        bool ReadbackDirtyPyramidRootFlagsForTest(std::vector<uint32_t>& outViewRootDirty) const;
 
     private:
         bool AllocatePoolResources(RHI::RHIDevice& device, uint32_t budgetMB);
@@ -185,6 +190,7 @@ namespace Kite {
         RHI::RHIBuffer m_PageRequestBuffer;
         RHI::RHIBuffer m_MarkStatsBuffer;
         RHI::RHIBuffer m_DirtyTileListBuffer;
+        RHI::RHIBuffer m_DirtyPyramidBuffer;
         std::array<FrameSlot, FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
 
@@ -210,6 +216,7 @@ namespace Kite {
         bool m_PageTableUploadedOnGPU = false;
         bool m_DirtyTileListUploadedOnGPU = false;
         bool m_PhysicalPoolInitializedOnGPU = false;
+        bool m_DirtyPyramidInitializedOnGPU = false;
         RHI::RHIResourceLayout m_PhysicalPoolLastLayout = RHI::RHIResourceLayout::Undefined;
     };
 
