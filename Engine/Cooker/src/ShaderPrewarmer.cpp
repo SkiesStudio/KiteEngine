@@ -114,7 +114,9 @@ namespace Kite {
                     { "PSReflectionSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSDDGICapture", S::Fragment },
                     { "PSReceiverPrepMain", S::Fragment },
-                    { "PSReceiverPrepMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } }
+                    { "PSReceiverPrepMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "PSDepthOnlyMain", S::Fragment },
+                    { "PSDepthOnlyMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } }
                 } },
                 { "AtmosphericSkybox.hlsl", {
                     { "VSMain", S::Vertex },
