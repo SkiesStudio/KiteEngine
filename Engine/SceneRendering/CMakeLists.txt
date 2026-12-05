@@ -33,6 +33,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/ForwardOpaquePass_Stages.cpp
     src/Passes/TransparentAndRefractionPass.cpp
     src/Passes/VFXSimulationPass.cpp
+    src/Passes/VFXSimulationPass_RecordAndReadback.cpp
     src/Passes/VFXViewPreparePass.cpp
     src/Passes/VFXTranslucentPass.cpp
     src/Passes/VFXTranslucentPass_Prepare.cpp
@@ -47,6 +48,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/PlanarReflectionPass.cpp
     src/Passes/FroxelFogPass.cpp
     src/Passes/PostProcessPass.cpp
+    src/Passes/PostProcessPass_Stages.cpp
     src/Passes/ReflectionCapturePass.cpp
     src/Passes/DDGIPass.cpp
     src/Passes/ShadowPass.cpp
@@ -54,6 +56,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp
     src/Passes/SceneDrawListBuilder_FinalizeAndDraw.cpp
     src/Passes/GeometrySurfacePass.cpp
+    src/Passes/GeometrySurfacePass_MotionAndReactive.cpp
     src/RHILocalShadows.cpp
     src/RHIShadowDepthAtlas.cpp
     src/RHICascadedShadows.cpp
@@ -62,8 +65,10 @@ add_library(KiteSceneRendering OBJECT
     src/VirtualShadowMapManager.cpp
     src/RHIEnvironment.cpp
     src/RHIObjectPicker.cpp
+    src/RHIObjectPicker_Pick.cpp
     src/RHIMeshRegistry.cpp
     src/UnifiedGeometryArena.cpp
+    src/UnifiedGeometryArena_AdmissionAndStats.cpp
     src/FixedSlotPagePool.cpp
     src/VirtualGeometryStreamer.cpp
     src/VirtualGeometryStreamer_Streaming.cpp
@@ -72,7 +77,9 @@ add_library(KiteSceneRendering OBJECT
     src/GPUIndirectCuller.cpp
     src/PersistentGrassBendMap.cpp
     src/GPUClusterCuller.cpp
+    src/GPUClusterCuller_RecordAndDraws.cpp
     src/GPUClusterDAGSelector.cpp
+    src/GPUClusterDAGSelector_RecordAndQueries.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
     src/VisibilityBufferPass_SlotsAndBinInit.cpp
@@ -80,6 +87,7 @@ add_library(KiteSceneRendering OBJECT
     src/VisibilityBufferPass_MeshRasterAndStage1.cpp
     src/VisibilityBufferPass_TwoStageAndBinning.cpp
     src/VisBufferSWRasterizer.cpp
+    src/VisBufferSWRasterizer_RecordAndReadback.cpp
     src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/VisibilityBufferScenePass_DAGSelect.cpp
@@ -87,6 +95,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VisibilityBufferScenePass_SWDepthStage1.cpp
     src/Passes/VisibilityBufferScenePass_ResolveAndVisualize.cpp
     src/Passes/DecalBufferPass.cpp
+    src/Passes/DecalBufferPass_Stages.cpp
     src/Passes/VSMRenderPass.cpp
     src/Passes/VSMClusterCull.cpp
     src/Passes/VSMShadowRaster.cpp
@@ -95,6 +104,7 @@ add_library(KiteSceneRendering OBJECT
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp
     src/CustomMaterialProgram.cpp
+    src/CustomMaterialProgram_MaterialGraph.cpp
     src/MaterialGraphResources.cpp
     src/MaterialGraphRuntime.cpp
     src/MaterialGraphCompileQueue.cpp

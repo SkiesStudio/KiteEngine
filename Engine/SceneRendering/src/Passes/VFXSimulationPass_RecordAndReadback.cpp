@@ -1,0 +1,540 @@
+#include "VFXSimulationPassInternal.hpp"
+
+namespace Kite::Passes {
+    using namespace Kite::RHI;
+    using namespace Kite::Passes::Detail;
+
+
+    VFXGpuPoolRenderView VFXSimulationPass::GetEmitterRenderView(uint64_t poolKey) const {
+        VFXGpuPoolRenderView view{};
+        const auto it = m_Pools.find(poolKey);
+        if (it == m_Pools.end()) {
+            return view;
+        }
+        view.RenderParticlesBuffer = &it->second.RenderParticlesBuffer;
+        view.AliveIndicesBuffer = &it->second.AliveABuffer;
+        view.IndirectArgsBuffer = &it->second.IndirectArgsBuffer;
+        view.CountersBuffer = &it->second.CountersBuffer;
+        view.PoolCapacity = it->second.Capacity;
+        view.LastSimulatedLogicalTickID = it->second.LastSimulatedLogicalTickID;
+        return view;
+    }
+
+    RenderPassResult VFXSimulationPass::Configure(const RenderPassContext& context) {
+        if (!m_Initialized) {
+            return RenderPassResult::Failed("VFXSimulation: uninitialized");
+        }
+        if (!m_PendingInputs.Enabled || m_PreparedSteps.empty()) {
+            return {RenderPassStatus::Disabled, "VFXSimulation: no GPU emitters"};
+        }
+        if (!context.Capabilities.Compute) {
+            return RenderPassResult::Failed("VFXSimulation: compute queue capability required");
+        }
+        const bool anyWork = std::any_of(m_PreparedSteps.begin(), m_PreparedSteps.end(), [](const PreparedStep& s) {
+            return s.NeedsInit || s.NeedsSimulate;
+        });
+        if (!anyWork) {
+            return {RenderPassStatus::Disabled, "VFXSimulation: LogicalTickID already simulated"};
+        }
+        return {};
+    }
+
+    void VFXSimulationPass::Declare(RenderGraph& graph) {
+        if (!m_PendingInputs.Enabled || m_PreparedSteps.empty()) return;
+        const bool anyWork = std::any_of(m_PreparedSteps.begin(), m_PreparedSteps.end(), [](const PreparedStep& s) {
+            return s.NeedsInit || s.NeedsSimulate;
+        });
+        if (!anyWork) return;
+
+        graph.AddPass(GetName(), {});
+        const auto& slot = m_Slots[m_ActiveSlot];
+        (void)graph.DeclareRead(GetName(), slot.ParamsCBVBuffer.GetCBV());
+        (void)graph.DeclareRead(GetName(), slot.WindCB.GetCBV());
+        if (slot.WriteArgsBridgeSet) {
+            (void)graph.DeclareRead(GetName(), slot.WriteArgsBridgeSet);
+        }
+        if (slot.IndirectBridgeSet) {
+            (void)graph.DeclareRead(GetName(), slot.IndirectBridgeSet);
+        }
+
+        bool anyBridge = false;
+        bool hasAsyncReadback = false;
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto& step = m_PreparedSteps[i];
+            if (!step.NeedsInit && !step.NeedsSimulate) continue;
+            auto it = m_Pools.find(step.PoolKey);
+            if (it == m_Pools.end()) continue;
+            auto& pool = it->second;
+
+            if (step.BridgeSpawnCount > 0u) {
+                anyBridge = true;
+            }
+            if (slot.AsyncCountersReadbackBuffer.IsValid() && i < slot.AsyncReadbackCapacityCount) {
+                hasAsyncReadback = true;
+            }
+            (void)graph.DeclareBuffer(GetName(), pool.StateBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.FreeStackBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.FreeCountBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.AliveABuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.AliveBBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.CountersBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.RenderParticlesBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.IndirectArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            (void)graph.DeclareBuffer(GetName(), pool.SimDispatchArgsBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage | RHIAccess::ArgumentBuffer, RenderGraph::Access::ReadWrite, true);
+        }
+
+        if (anyBridge && slot.BridgeSpawnBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), slot.BridgeSpawnBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        } else if (m_DummyBridgeBuffer.IsValid()) {
+            (void)graph.DeclareBuffer(GetName(), m_DummyBridgeBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        }
+
+        if (hasAsyncReadback) {
+            graph.AddPass("VFXSimReadback", {});
+            (void)graph.DeclareBuffer("VFXSimReadback", slot.AsyncCountersReadbackBuffer.AcquireLease(),
+                                      RHIAccess::CopyDest, RenderGraph::Access::Write, false);
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                auto it = m_Pools.find(step.PoolKey);
+                if (it == m_Pools.end()) continue;
+                (void)graph.DeclareBuffer("VFXSimReadback", it->second.CountersBuffer.AcquireLease(),
+                                          RHIAccess::CopySource, RenderGraph::Access::Read, true);
+            }
+        }
+    }
+
+    RenderPassResult VFXSimulationPass::Prepare(const RenderPassContext& context) {
+        (void)context;
+        return {};
+    }
+
+    void VFXSimulationPass::DispatchGlobalComputeBarrier(RHICommandBuffer& commands) const {
+        RHIBarrierGroup barrier;
+        barrier.AddGlobal(
+            RHIAccess::ShaderResourceStorage,
+            RHIAccess::ShaderResourceStorage,
+            RHIPipelineStage::ComputeShader,
+            RHIPipelineStage::ComputeShader);
+        commands.PipelineBarrier(barrier);
+    }
+
+    RenderPassResult VFXSimulationPass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !context.Commands->IsRecording()) {
+            return RenderPassResult::Failed("VFXSimulation: invalid command buffer");
+        }
+        m_Recorder.Reset(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VFXSimulation: BeginPass failed");
+        }
+
+        m_LastFrameBarrierCount = 0u;
+        m_LastFrameDispatchCount = 0u;
+
+        auto& cmd = *context.Commands;
+        auto& slot = m_Slots[m_ActiveSlot];
+        slot.DescriptorPool.Bind(cmd.GetNative());
+
+        struct ActiveEntry {
+            size_t StepIndex = 0u;
+            const PreparedStep* Step = nullptr;
+            GpuPool* Pool = nullptr;
+            nri::Pipeline* UpdatePipe = nullptr;
+            nri::Pipeline* SpawnPipe = nullptr;
+            bool HasSpawns = false;
+        };
+        std::vector<ActiveEntry> activeEntries;
+        activeEntries.reserve(m_PreparedSteps.size());
+
+        bool anyInit = false;
+        bool anySim = false;
+        bool anySpawn = false;
+
+        for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
+            const auto& step = m_PreparedSteps[i];
+            if (!step.NeedsInit && !step.NeedsSimulate) continue;
+            auto it = m_Pools.find(step.PoolKey);
+            if (it == m_Pools.end() ||
+                i >= slot.WriteArgsUavSets.size() || !slot.WriteArgsUavSets[i] ||
+                i >= slot.IndirectUavSets.size() || !slot.IndirectUavSets[i]) {
+                return RenderPassResult::Failed("VFXSimulation: missing pool or UAV descriptor set");
+            }
+            GpuPool& pool = it->second;
+
+            nri::Pipeline* updatePipe = m_UpdateAndCompactPipeline;
+            nri::Pipeline* spawnPipe = m_SpawnPipeline;
+            if (step.CustomShaderKey != 0ull) {
+                const auto cIt = m_CustomGenerations.find(step.CustomShaderKey);
+                if (cIt != m_CustomGenerations.end() && cIt->second &&
+                    cIt->second->DeviceEpoch == m_DeviceEpoch &&
+                    cIt->second->UsesCustomShader &&
+                    cIt->second->UpdateAndCompactPipeline &&
+                    cIt->second->SpawnPipeline) {
+                    updatePipe = cIt->second->UpdateAndCompactPipeline;
+                    spawnPipe = cIt->second->SpawnPipeline;
+                }
+            }
+
+            const bool hasSpawns = step.NeedsSimulate && (step.PendingRateSpawns + step.BridgeSpawnCount > 0u);
+            anyInit = anyInit || step.NeedsInit;
+            anySim = anySim || step.NeedsSimulate;
+            anySpawn = anySpawn || hasSpawns;
+
+            activeEntries.push_back(ActiveEntry{i, &step, &pool, updatePipe, spawnPipe, hasSpawns});
+        }
+
+        auto bindWriteArgsLayout = [&]() -> bool {
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutWriteArgs);
+            if (slot.WriteArgsBridgeSet && !m_Recorder.BindDescriptor(1u, slot.WriteArgsBridgeSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
+            return true;
+        };
+        auto bindIndirectLayout = [&]() -> bool {
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_LayoutIndirectDispatch);
+            if (slot.IndirectBridgeSet && !m_Recorder.BindDescriptor(1u, slot.IndirectBridgeSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
+            return true;
+        };
+
+        // Wave 0: Initialize newly created or reset pools
+        if (anyInit) {
+            if (!bindWriteArgsLayout()) {
+                return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (init)");
+            }
+            cmd.SetPipeline(m_InitPoolPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->NeedsInit) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (init)");
+                }
+                const uint32_t poolGroups = (entry.Step->PoolCapacity + kThreadGroupSize - 1u) / kThreadGroupSize;
+                cmd.Dispatch(poolGroups, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                entry.Pool->Initialized = true;
+            }
+            DispatchGlobalComputeBarrier(cmd);
+            ++m_LastFrameBarrierCount;
+        }
+
+        if (anySim) {
+            // Wave 1: PrepareTickCS writes prevAlive and UpdateAndCompactCS indirect dispatch args (all simulated pools)
+            if (!bindWriteArgsLayout()) {
+                return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (prepare)");
+            }
+            cmd.SetPipeline(m_PrepareTickPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->NeedsSimulate) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (prepare)");
+                }
+                cmd.Dispatch(1u, 1u, 1u);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            // Barrier 1: Global compute UAV->UAV + batch transition SimDispatchArgsBuffer -> ArgumentBuffer
+            {
+                RHIBarrierGroup b1;
+                b1.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                for (const auto& entry : activeEntries) {
+                    if (!entry.Step->NeedsSimulate) continue;
+                    b1.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                 RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
+                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
+                }
+                cmd.PipelineBarrier(b1);
+                ++m_LastFrameBarrierCount;
+            }
+
+            // Wave 2: UpdateAndCompactCS via DispatchIndirect on live prevAlive count
+            if (!bindIndirectLayout()) {
+                return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (update)");
+            }
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->NeedsSimulate) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (update)");
+                }
+                cmd.SetPipeline(entry.UpdatePipe);
+                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 0ull);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+            }
+
+            // Barrier 2: Global compute UAV->UAV + transition SimDispatchArgsBuffer -> UAV for spawning pools only
+            {
+                RHIBarrierGroup b2;
+                b2.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                             RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                for (const auto& entry : activeEntries) {
+                    if (!entry.HasSpawns) continue;
+                    b2.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                 RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
+                                 RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
+                }
+                cmd.PipelineBarrier(b2);
+                ++m_LastFrameBarrierCount;
+            }
+
+            if (anySpawn) {
+                // Wave 3: ReserveSpawnCS computes clamped spawn count and SpawnCS/FinalizeIndirectCS indirect args
+                if (!bindWriteArgsLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs bridge set (reserve)");
+                }
+                cmd.SetPipeline(m_ReserveSpawnPipeline);
+                for (const auto& entry : activeEntries) {
+                    if (!entry.HasSpawns) continue;
+                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.WriteArgsUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind WriteArgs UAV set (reserve)");
+                    }
+                    cmd.Dispatch(1u, 1u, 1u);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                }
+
+                // Barrier 3: Global compute UAV->UAV + transition spawning SimDispatchArgsBuffer -> ArgumentBuffer
+                {
+                    RHIBarrierGroup b3;
+                    b3.AddGlobal(RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage,
+                                 RHIPipelineStage::ComputeShader, RHIPipelineStage::ComputeShader);
+                    for (const auto& entry : activeEntries) {
+                        if (!entry.HasSpawns) continue;
+                        b3.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                     RHIAccess::ShaderResourceStorage, RHIAccess::ArgumentBuffer,
+                                     RHIPipelineStage::ComputeShader, RHIPipelineStage::Indirect);
+                    }
+                    cmd.PipelineBarrier(b3);
+                    ++m_LastFrameBarrierCount;
+                }
+
+                // Wave 4: SpawnCS via DispatchIndirect on clamped reserved spawn count
+                if (!bindIndirectLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (spawn)");
+                }
+                for (const auto& entry : activeEntries) {
+                    if (!entry.HasSpawns) continue;
+                    cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                    cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                    if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                        return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (spawn)");
+                    }
+                    cmd.SetPipeline(entry.SpawnPipe);
+                    cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 12ull);
+                    ++m_LastFrameDispatchCount;
+                    if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                }
+
+                // Barrier 4: Global compute UAV->UAV before FinalizeIndirectCS
+                DispatchGlobalComputeBarrier(cmd);
+                ++m_LastFrameBarrierCount;
+            } else {
+                if (!bindIndirectLayout()) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind IndirectDispatch bridge set (finalize)");
+                }
+            }
+
+            // Wave 5: FinalizeIndirectCS via DispatchIndirect at offset 24 (live finalAlive count)
+            cmd.SetPipeline(m_FinalizeIndirectPipeline);
+            for (const auto& entry : activeEntries) {
+                if (!entry.Step->NeedsSimulate) continue;
+                cmd.SetRootDescriptor(0u, slot.ParamsCBVBuffer.GetCBV(), entry.Step->ParamsCBOffsetBytes, nri::BindPoint::COMPUTE);
+                cmd.SetRootDescriptor(1u, slot.WindCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+                if (!m_Recorder.BindDescriptor(0u, slot.IndirectUavSets[entry.StepIndex], nri::BindPoint::COMPUTE)) {
+                    return RenderPassResult::Failed("VFXSimulation: failed to bind Indirect UAV set (finalize)");
+                }
+                cmd.DispatchIndirect(entry.Pool->SimDispatchArgsBuffer, 24ull);
+                ++m_LastFrameDispatchCount;
+                if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
+                entry.Pool->LastSimulatedLogicalTickID = entry.Step->LogicalTickID;
+            }
+
+            // Restore SimDispatchArgsBuffer to ShaderResourceStorage so next frame's RenderGraph/PrepareTickCS begins cleanly.
+            {
+                RHIBarrierGroup bRestore;
+                for (const auto& entry : activeEntries) {
+                    if (!entry.Step->NeedsSimulate) continue;
+                    bRestore.AddBuffer(entry.Pool->SimDispatchArgsBuffer.GetNative(),
+                                       RHIAccess::ArgumentBuffer, RHIAccess::ShaderResourceStorage,
+                                       RHIPipelineStage::Indirect, RHIPipelineStage::ComputeShader);
+                }
+                if (!bRestore.IsEmpty()) {
+                    cmd.PipelineBarrier(bRestore);
+                }
+            }
+        }
+
+        if (!cmd.IsRecording()) {
+            return RenderPassResult::Failed("VFXSimulation: command recording failed");
+        }
+
+        bool hasAsyncReadback = false;
+        if (slot.AsyncCountersReadbackBuffer.IsValid()) {
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                if (m_Pools.find(step.PoolKey) != m_Pools.end()) {
+                    hasAsyncReadback = true;
+                    break;
+                }
+            }
+        }
+
+        if (hasAsyncReadback) {
+            if (!m_Recorder.BeginPass("VFXSimReadback")) {
+                return RenderPassResult::Failed("VFXSimReadback: BeginPass failed");
+            }
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                auto it = m_Pools.find(step.PoolKey);
+                if (it == m_Pools.end()) continue;
+
+                cmd.CopyBuffer(
+                    *slot.AsyncCountersReadbackBuffer.GetNative(),
+                    static_cast<uint64_t>(i) * 16ull,
+                    *it->second.CountersBuffer.GetNative(),
+                    0u,
+                    16u);
+
+                if (slot.AsyncReadbackPoolKeys.size() <= i) {
+                    slot.AsyncReadbackPoolKeys.resize(i + 1u, 0ull);
+                    slot.AsyncReadbackCapacities.resize(i + 1u, 0u);
+                }
+                slot.AsyncReadbackPoolKeys[i] = step.PoolKey;
+                slot.AsyncReadbackCapacities[i] = step.PoolCapacity;
+                slot.AsyncReadbackPending = true;
+            }
+            if (!cmd.IsRecording()) {
+                return RenderPassResult::Failed("VFXSimReadback: copy recording failed");
+            }
+        }
+
+        return {};
+    }
+
+    void VFXSimulationPass::Finalize(const RenderPassContext& context, const RenderPassResult& result) {
+        (void)context;
+        (void)result;
+        m_Recorder.Reset();
+    }
+
+    bool VFXSimulationPass::ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const {
+        out = {};
+        if (!m_Initialized || !m_Device) return false;
+        const auto it = m_Pools.find(poolKey);
+        if (it == m_Pools.end()) return false;
+        const GpuPool& pool = it->second;
+
+        m_Device->WaitIdle();
+
+        RHIBufferDesc rbFreeDesc{};
+        rbFreeDesc.Size = 16u;
+        rbFreeDesc.Usage = RHIBufferUsage::None;
+        rbFreeDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbFreeDesc.DebugName = "VFXTest_FreeCountRB";
+
+        RHIBufferDesc rbCntDesc{};
+        rbCntDesc.Size = 16u;
+        rbCntDesc.Usage = RHIBufferUsage::None;
+        rbCntDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbCntDesc.DebugName = "VFXTest_CountersRB";
+
+        RHIBufferDesc rbArgsDesc{};
+        rbArgsDesc.Size = sizeof(nri::DrawIndexedDesc);
+        rbArgsDesc.Usage = RHIBufferUsage::None;
+        rbArgsDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbArgsDesc.DebugName = "VFXTest_ArgsRB";
+
+        RHIBuffer rbFree;
+        RHIBuffer rbCnt;
+        RHIBuffer rbArgs;
+        if (!rbFree.Init(rbFreeDesc) || !rbCnt.Init(rbCntDesc) || !rbArgs.Init(rbArgsDesc)) {
+            return false;
+        }
+
+        RHICommandBuffer copyCmd;
+        if (!copyCmd.Init() || !copyCmd.Reset() || !copyCmd.Begin()) {
+            return false;
+        }
+        copyCmd.CopyBuffer(*rbFree.GetNative(), 0u, *pool.FreeCountBuffer.GetNative(), 0u, 16u);
+        copyCmd.CopyBuffer(*rbCnt.GetNative(), 0u, *pool.CountersBuffer.GetNative(), 0u, 16u);
+        copyCmd.CopyBuffer(*rbArgs.GetNative(), 0u, *pool.IndirectArgsBuffer.GetNative(), 0u, sizeof(nri::DrawIndexedDesc));
+
+        if (!copyCmd.End() || !copyCmd.Submit()) {
+            return false;
+        }
+        m_Device->WaitIdle();
+
+        uint32_t freeWords[4]{};
+        uint32_t cntWords[4]{};
+        nri::DrawIndexedDesc argDesc{};
+        if (const void* p = rbFree.Map()) {
+            std::memcpy(freeWords, p, sizeof(freeWords));
+            rbFree.Unmap();
+        }
+        if (const void* p = rbCnt.Map()) {
+            std::memcpy(cntWords, p, sizeof(cntWords));
+            rbCnt.Unmap();
+        }
+        if (const void* p = rbArgs.Map()) {
+            std::memcpy(&argDesc, p, sizeof(argDesc));
+            rbArgs.Unmap();
+        }
+
+        out.Valid = true;
+        out.FreeCount = freeWords[0];
+        out.AliveCount = cntWords[0];
+        out.Capacity = pool.Capacity;
+        out.IndirectIndexNum = argDesc.indexNum;
+        out.IndirectInstanceNum = argDesc.instanceNum;
+        return true;
+    }
+
+    bool VFXSimulationPass::ReadbackRenderParticlesForTest(uint64_t poolKey,
+                                                           std::vector<VFXRenderParticle>& outParticles) const {
+        outParticles.clear();
+        if (!m_Initialized || !m_Device) return false;
+        const auto it = m_Pools.find(poolKey);
+        if (it == m_Pools.end()) return false;
+        const GpuPool& pool = it->second;
+        if (pool.Capacity == 0u || !pool.RenderParticlesBuffer.IsValid()) return false;
+
+        m_Device->WaitIdle();
+
+        RHIBufferDesc rbDesc{};
+        rbDesc.Size = static_cast<uint64_t>(pool.Capacity) * sizeof(VFXRenderParticle);
+        rbDesc.Usage = RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VFXTest_RenderParticlesRB";
+
+        RHIBuffer rb;
+        if (!rb.Init(rbDesc)) return false;
+
+        RHICommandBuffer copyCmd;
+        if (!copyCmd.Init() || !copyCmd.Reset() || !copyCmd.Begin()) return false;
+        copyCmd.CopyBuffer(*rb.GetNative(), 0u, *pool.RenderParticlesBuffer.GetNative(), 0u, rbDesc.Size);
+        if (!copyCmd.End() || !copyCmd.Submit()) return false;
+        m_Device->WaitIdle();
+
+        outParticles.resize(pool.Capacity);
+        if (const void* p = rb.Map()) {
+            std::memcpy(outParticles.data(), p, rbDesc.Size);
+            rb.Unmap();
+            return true;
+        }
+        return false;
+    }
+
+} // namespace Kite::Passes

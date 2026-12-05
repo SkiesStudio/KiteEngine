@@ -1,0 +1,77 @@
+#pragma once
+
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <sstream>
+#include <algorithm>
+#include <regex>
+
+
+namespace Kite::Detail {
+
+        inline void ConfigureCustomRasterAndVertexInput(const CustomReadyGeneration& generation,
+                                                 Kite::CullMode cullMode,
+                                                 bool reverseWinding,
+                                                 bool skinned,
+                                                 RHI::RHIGraphicsPipelineDesc& gfxDesc) {
+            using namespace RHI;
+            gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
+            if (cullMode == Kite::CullMode::Back) {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
+            } else if (cullMode == Kite::CullMode::Front) {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
+            } else {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+            }
+            gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
+
+            if (skinned) {
+                gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
+            } else {
+                RHIVertexInputDesc inputDesc;
+                const uint32_t stride = generation.BindingPlan.VertexInput.Stride > 0
+                    ? generation.BindingPlan.VertexInput.Stride
+                    : static_cast<uint32_t>(sizeof(RHIVertex3D));
+                inputDesc.Streams.push_back({ 0, static_cast<uint16_t>(stride), nri::VertexStreamStepRate::PER_VERTEX });
+
+                if (!generation.BindingPlan.VertexInput.Attributes.empty()) {
+                    for (const auto& attr : generation.BindingPlan.VertexInput.Attributes) {
+                        inputDesc.Attributes.push_back({
+                            attr.SemanticName,
+                            attr.SemanticIndex,
+                            attr.BackendLocation,
+                            attr.Offset,
+                            attr.Format,
+                            static_cast<uint16_t>(attr.InputSlot)
+                        });
+                    }
+                } else {
+                    inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
+                }
+                gfxDesc.VertexInput = std::move(inputDesc);
+            }
+        }
+
+} // namespace Kite::Detail
+
+namespace Kite {
+
+
+    struct MaterialGraphCacheEntry {
+        std::string LastAttemptFingerprint;
+        uint64_t LastIdentity = 0;
+        uint64_t LastDeviceEpoch = 0;
+        std::unique_ptr<MaterialGraphRuntime> Runtime;
+        std::shared_ptr<const MaterialGraphReadyGeneration> ReadyGeneration;
+        std::string Diagnostic;
+        std::vector<std::filesystem::path> Dependencies;
+    };
+
+} // namespace Kite
