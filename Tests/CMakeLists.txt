@@ -425,6 +425,25 @@ add_test(
 )
 set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)
 
+add_executable(KiteM29DPhysicsHotPathAndConcurrencyTests
+    src/Test_M29DPhysicsHotPathAndConcurrency.cpp
+)
+target_link_libraries(KiteM29DPhysicsHotPathAndConcurrencyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DPhysicsHotPathAndConcurrencyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DPhysicsHotPathAndConcurrencyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DPhysicsHotPathAndConcurrencyTests
+    COMMAND KiteM29DPhysicsHotPathAndConcurrencyTests
+)
+set_tests_properties(KiteM29DPhysicsHotPathAndConcurrencyTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )

@@ -333,6 +333,11 @@ namespace Kite {
             }
 
             // 2. Deduplicate Jolt rigid/sensor contacts recorded during this PhysicsSystem::Update
+            auto pairKeyLess = [](const PairKey& a, const PairKey& b) {
+                if (a.Low != b.Low) return a.Low < b.Low;
+                if (a.High != b.High) return a.High < b.High;
+                return a.IsTrigger < b.IsTrigger;
+            };
             auto isBetterRecord = [](const PendingRecord& cand, const PendingRecord& cur) {
                 if (cand.NormalImpulse != cur.NormalImpulse) {
                     return cand.NormalImpulse > cur.NormalImpulse;
@@ -355,26 +360,44 @@ namespace Kite {
                 if (m_DrainRemovedBodiesScratch.contains(rec.Key.Low) || m_DrainRemovedBodiesScratch.contains(rec.Key.High)) {
                     continue;
                 }
-                auto [it, inserted] = m_DrainStepJoltPairsScratch.emplace(rec.Key, rec);
-                if (!inserted && isBetterRecord(rec, it->second)) {
-                    it->second = rec;
-                }
+                m_DrainStepJoltPairsScratch.push_back(rec);
             }
+            std::sort(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(),
+                      [&](const PendingRecord& a, const PendingRecord& b) {
+                          if (a.Key != b.Key) {
+                              return pairKeyLess(a.Key, b.Key);
+                          }
+                          return isBetterRecord(a, b);
+                      });
+            m_DrainStepJoltPairsScratch.erase(
+                std::unique(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(),
+                            [](const PendingRecord& a, const PendingRecord& b) { return a.Key == b.Key; }),
+                m_DrainStepJoltPairsScratch.end());
 
-            for (const auto& [key, rec] : m_DrainStepJoltPairsScratch) {
-                auto activeIt = m_ActiveJoltPairs.find(key);
+            auto stepContainsKey = [&](const PairKey& k) {
+                auto it = std::lower_bound(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(), k,
+                                           [&](const PendingRecord& rec, const PairKey& needle) {
+                                               return pairKeyLess(rec.Key, needle);
+                                           });
+                return it != m_DrainStepJoltPairsScratch.end() && it->Key == k;
+            };
+
+            for (const PendingRecord& rec : m_DrainStepJoltPairsScratch) {
+                auto activeIt = m_ActiveJoltPairs.find(rec.Key);
                 const bool alreadyActive = (activeIt != m_ActiveJoltPairs.end());
-                m_ActiveJoltPairs[key] = rec;
+                m_ActiveJoltPairs[rec.Key] = rec;
                 outEvents.push_back(MakeEvent(rec, alreadyActive ? PhysicsContactEventType::Stay : PhysicsContactEventType::Enter));
             }
 
             // 3. Process Jolt OnContactRemoved notifications (deferring triggers to sleeping-sensor overlap check)
             if (!m_DrainJoltRemovalsScratch.empty()) {
-                for (const auto& k : m_DrainJoltRemovalsScratch) {
-                    m_DrainUniqueRemovalsScratch.insert(k);
-                }
+                m_DrainUniqueRemovalsScratch.assign(m_DrainJoltRemovalsScratch.begin(), m_DrainJoltRemovalsScratch.end());
+                std::sort(m_DrainUniqueRemovalsScratch.begin(), m_DrainUniqueRemovalsScratch.end(), pairKeyLess);
+                m_DrainUniqueRemovalsScratch.erase(
+                    std::unique(m_DrainUniqueRemovalsScratch.begin(), m_DrainUniqueRemovalsScratch.end()),
+                    m_DrainUniqueRemovalsScratch.end());
                 for (const auto& key : m_DrainUniqueRemovalsScratch) {
-                    if (m_DrainStepJoltPairsScratch.contains(key)) continue;
+                    if (stepContainsKey(key)) continue;
                     auto activeIt = m_ActiveJoltPairs.find(key);
                     if (activeIt == m_ActiveJoltPairs.end()) continue;
                     if (activeIt->second.IsTrigger) continue;
@@ -387,7 +410,7 @@ namespace Kite {
 
             // 3.5. Maintain OnTriggerStay for active sensor pairs even when the dynamic body sleeps inside the trigger
             for (auto& [key, rec] : m_ActiveJoltPairs) {
-                if (!rec.IsTrigger || m_DrainStepJoltPairsScratch.contains(key)) continue;
+                if (!rec.IsTrigger || stepContainsKey(key)) continue;
                 if (AreSensorPairStillOverlapping(system, rec.BodyA, rec.BodyB)) {
                     rec.RelativeImpactSpeed = 0.0f;
                     rec.NormalImpulse = 0.0f;
@@ -801,8 +824,8 @@ namespace Kite {
         std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_DrainCurrentCharPairsScratch;
         std::unordered_set<uint32_t> m_DrainRemovedBodiesScratch;
         std::unordered_set<u64> m_DrainRemovedCharKeysScratch;
-        std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_DrainStepJoltPairsScratch;
-        std::unordered_set<PairKey, PairKeyHash> m_DrainUniqueRemovalsScratch;
+        std::vector<PendingRecord> m_DrainStepJoltPairsScratch;
+        std::vector<PairKey> m_DrainUniqueRemovalsScratch;
         std::vector<PairKey> m_DrainTriggerEraseScratch;
     };
 
