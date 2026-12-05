@@ -170,7 +170,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     // 1. Mark finest directional clipmap page matching pixel footprint (plus cascade blend band / coarse backup)
     for (uint c = 0u; c < dirCount; ++c) {
         VSMViewDesc v = g_VSMViews[c];
-        if ((c + 1u) < dirCount && (v.ProjectionParams.x * 6.0) < pixelWorldFootprint) {
+        if ((c + 1u) < dirCount && (v.ProjectionParams.x * 2.0) < pixelWorldFootprint) {
             continue;
         }
         float2 uv;

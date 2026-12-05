@@ -680,6 +680,30 @@ add_test(
 )
 set_tests_properties(KiteM29DiagnosticsAndLintTests PROPERTIES LABELS "m29;diagnostics;lint;gpu;validation" TIMEOUT 480)
 
+add_executable(KiteM29ScorecardTests
+    src/Test_M29Scorecard.cpp
+)
+target_link_libraries(KiteM29ScorecardTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM29ScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ScorecardTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ScorecardTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ScorecardTests
+    COMMAND KiteM29ScorecardTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29ScorecardTests PROPERTIES LABELS "m29;scorecard;gpu;validation" TIMEOUT 600)
+
 add_executable(KiteWorldAuthoringSDKTests
     src/Test_WorldAuthoringSDK.cpp
 )

@@ -192,6 +192,10 @@ namespace Kite {
         m_Device = nullptr;
         m_DeviceEpoch = 0ull;
         m_ActiveSlot = 0u;
+        m_LastViewportWidth = 0u;
+        m_LastViewportHeight = 0u;
+        m_LastSubmittedFrameIndex = 0ull;
+        m_HasSubmittedAnyFrame = false;
         m_HasGPURequestSnapshot = false;
         m_PageTableUploadPending = true;
         m_PageTableUploadedOnGPU = false;
@@ -269,6 +273,28 @@ namespace Kite {
 
         m_CurrentFrameIndex = frameIndex;
         PollCompletedReadbacks();
+
+        const bool viewportChanged =
+            (m_LastViewportWidth != 0u && m_LastViewportHeight != 0u) &&
+            (viewportWidth != m_LastViewportWidth || viewportHeight != m_LastViewportHeight);
+        const bool resumedAfterInactive =
+            m_HasSubmittedAnyFrame && (frameIndex > (m_LastSubmittedFrameIndex + 2ull));
+        if (viewportChanged || resumedAfterInactive) {
+            m_HasGPURequestSnapshot = false;
+            std::fill(m_LastGPURequestBits.begin(), m_LastGPURequestBits.end(), 0u);
+            std::fill(m_PageTable.begin(), m_PageTable.end(), 0u);
+            std::fill(m_PhysicalTiles.begin(), m_PhysicalTiles.end(), VSMPhysicalTileMeta{});
+            m_PrevLocalViewLayout.clear();
+            m_LocalNonHeroMipBias = 0u;
+            m_LocalGlobalMipBias = 0u;
+            m_CalmPoolFrames = 0u;
+            m_SevereOverflowStreak = 0u;
+            m_ExhaustionM23FallbackRecommended = false;
+            m_HasSubmittedAnyFrame = false;
+            m_PageTableUploadPending = true;
+        }
+        m_LastViewportWidth = viewportWidth;
+        m_LastViewportHeight = viewportHeight;
 
         // Pick a free frame slot
         size_t chosen = FrameSlotCount;
@@ -451,7 +477,7 @@ namespace Kite {
             std::memcpy(m_MergedRequestBits.data(), m_LastGPURequestBits.data(), m_MergedRequestBits.size() * sizeof(uint32_t));
             if (localLayoutChanged && dirEntriesEnd < m_MergedRequestBits.size()) {
                 std::fill(m_MergedRequestBits.begin() + dirEntriesEnd, m_MergedRequestBits.end(), 0u);
-                if (localViews > 0u) {
+                if (localViews > 0u && m_LocalGlobalMipBias == 0u && m_LocalNonHeroMipBias == 0u) {
                     VSMPageCache::BuildBootstrapPageRequests(
                         world,
                         std::span<const VSMViewDesc>(m_Views).subspan(clipmapCount),
@@ -603,6 +629,8 @@ namespace Kite {
         slot.Completion = completion;
         slot.InFlight = true;
         slot.HasSubmittedReadback = true;
+        m_LastSubmittedFrameIndex = m_CurrentFrameIndex;
+        m_HasSubmittedAnyFrame = true;
     }
 
     bool VirtualShadowMapManager::ReadbackPhysicalTileForTest(uint32_t physicalTileIndex,

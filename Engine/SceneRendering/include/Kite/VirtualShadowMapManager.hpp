@@ -234,6 +234,10 @@ namespace Kite {
         std::vector<VSMPhysicalTileMeta> m_PhysicalTiles;
         VSMRenderTelemetry m_Telemetry{};
         uint64_t m_CurrentFrameIndex = 0ull;
+        uint32_t m_LastViewportWidth = 0u;
+        uint32_t m_LastViewportHeight = 0u;
+        uint64_t m_LastSubmittedFrameIndex = 0ull;
+        bool m_HasSubmittedAnyFrame = false;
         bool m_HasGPURequestSnapshot = false;
         bool m_PageTableUploadPending = true;
         bool m_PageTableUploadedOnGPU = false;
