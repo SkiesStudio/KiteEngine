@@ -163,6 +163,10 @@ struct FroxelShadowSamples {
 };
 
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
+#define KITE_VSM_ENABLED 1
+#define KITE_VSM_VOLUMETRIC_CALLER 1
+#include "VSMCommon.hlsli"
+
 float SampleAtlasTileVolumetricPCF(Texture2D<float> depthAtlas,
                                    float2 uv,
                                    float2 tileMin,
@@ -198,6 +202,9 @@ float SampleCascadeTileVolumetric(uint cascade, float3 worldPos) {
 }
 
 float EvaluateCascadeVolumetricShadow(float3 worldPos, float viewDepth) {
+    if (KiteVSMIsActive()) {
+        return KiteVSMVolumetricSunShadow(worldPos);
+    }
     uint count = (uint)u_CascadeAtlas.x;
     if (count == 0u) return 1.0;
     if (viewDepth < u_CascadeAtlas.w || viewDepth > u_CascadeSplits[count - 1u]) return 1.0;
@@ -243,6 +250,14 @@ float PointShadowVisibilityVolumetric(int first, float3 lightPos, float3 worldPo
 }
 
 float AverageCascadeVisibility(FroxelShadowSamples samples) {
+    if (KiteVSMIsActive()) {
+        float vsmVis = 0.0;
+        [unroll]
+        for (uint k = 0u; k < 4u; ++k) {
+            vsmVis += KiteVSMVolumetricSunShadow(samples.FirstPosition + float(k) * samples.PositionStep);
+        }
+        return vsmVis * 0.25;
+    }
     if (u_CascadeAtlas.x <= 0.0) return 1.0;
     float visibility = 0.0;
     [unroll]
@@ -251,6 +266,34 @@ float AverageCascadeVisibility(FroxelShadowSamples samples) {
             samples.FirstPosition + float(k) * samples.PositionStep, samples.FirstDepth + float(k) * samples.DepthStep);
     }
     return visibility * 0.25;
+}
+
+float AverageVSMLocalShadowVisibility(uint baseViewIdx,
+                                      float3 lightPos,
+                                      FroxelShadowSamples samples,
+                                      float3 center,
+                                      float range,
+                                      bool isPointLight,
+                                      float3 spotDirection,
+                                      float cosOuter) {
+    if (baseViewIdx >= u_VSMConfig.w) return 1.0;
+    float visibility = 0.0;
+    uint sampleCount = 0u;
+    [unroll]
+    for (uint k = 0u; k < 4u; ++k) {
+        float3 worldPos = samples.FirstPosition + float(k) * samples.PositionStep;
+        float3 towardLight = lightPos - worldPos;
+        float lenSq = dot(towardLight, towardLight);
+        if (lenSq <= 1e-8 || lenSq >= range * range) continue;
+        float3 L = towardLight * rsqrt(lenSq);
+        if (!isPointLight && dot(-L, spotDirection) <= cosOuter) continue;
+        uint viewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(worldPos - lightPos)) : baseViewIdx;
+        visibility += KiteVSMVolumetricLocalShadow(viewIdx, worldPos);
+        ++sampleCount;
+    }
+    if (sampleCount > 0u) return visibility / float(sampleCount);
+    uint centerViewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(center - lightPos)) : baseViewIdx;
+    return KiteVSMVolumetricLocalShadow(centerViewIdx, center);
 }
 
 float AverageLocalShadowVisibility(int first, float3 lightPos, FroxelShadowSamples samples,
@@ -311,8 +354,13 @@ void AccumulatePointLights(float3 sampleWS, float3 unitRayWS, float g, FroxelSha
             }
             float vis = 1.0;
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
-            vis = AverageLocalShadowVisibility(u_LocalShadowViews[p / 4u][p % 4u],
-                pLight.PositionAndRadius.xyz, shadowSamples, sampleWS, L, radius, true, 0.0, 0.0);
+            if (KiteVSMIsActive()) {
+                vis = AverageVSMLocalShadowVisibility(u_VSMPointLightBaseViewIndex[p / 4u][p % 4u],
+                    pLight.PositionAndRadius.xyz, shadowSamples, sampleWS, radius, true, 0.0, 0.0);
+            } else {
+                vis = AverageLocalShadowVisibility(u_LocalShadowViews[p / 4u][p % 4u],
+                    pLight.PositionAndRadius.xyz, shadowSamples, sampleWS, L, radius, true, 0.0, 0.0);
+            }
 #endif
             if (vis <= 0.0) continue;
             float phase = HenyeyGreenstein(dot(unitRayWS, L), g);
@@ -353,8 +401,13 @@ void AccumulateSpotLights(float3 sampleWS, float3 unitRayWS, float g, FroxelShad
 
         float vis = 1.0;
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
-        vis = AverageLocalShadowVisibility(u_LocalShadowViews[4u + s / 4u][s % 4u],
-            sLight.PositionAndRange.xyz, shadowSamples, sampleWS, L, range, false, spotDir, cosOuter);
+        if (KiteVSMIsActive()) {
+            vis = AverageVSMLocalShadowVisibility(u_VSMSpotLightViewIndex[s / 4u][s % 4u],
+                sLight.PositionAndRange.xyz, shadowSamples, sampleWS, range, false, spotDir, cosOuter);
+        } else {
+            vis = AverageLocalShadowVisibility(u_LocalShadowViews[4u + s / 4u][s % 4u],
+                sLight.PositionAndRange.xyz, shadowSamples, sampleWS, L, range, false, spotDir, cosOuter);
+        }
 #endif
         if (vis <= 0.0) continue;
 

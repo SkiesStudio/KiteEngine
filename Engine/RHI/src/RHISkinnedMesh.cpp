@@ -110,14 +110,21 @@ namespace Kite::RHI {
     RHISkinnedMesh::RHISkinnedMesh(RHISkinnedMesh&& other) noexcept
         : m_VertexBuffer(std::move(other.m_VertexBuffer))
         , m_IndexBuffer(std::move(other.m_IndexBuffer))
+        , m_ClusterMetadataBuffer(std::move(other.m_ClusterMetadataBuffer))
         , m_VertexCount(other.m_VertexCount)
         , m_IndexCount(other.m_IndexCount)
+        , m_ClusterCount(other.m_ClusterCount)
+        , m_ClusterBlobBytes(other.m_ClusterBlobBytes)
+        , m_ClusterHeaderWords(other.m_ClusterHeaderWords)
         , m_Submeshes(std::move(other.m_Submeshes))
         , m_BoundingMin(other.m_BoundingMin)
         , m_BoundingMax(other.m_BoundingMax)
         , m_DebugName(std::move(other.m_DebugName)) {
         other.m_VertexCount = 0;
         other.m_IndexCount = 0;
+        other.m_ClusterCount = 0;
+        other.m_ClusterBlobBytes = 0;
+        other.m_ClusterHeaderWords = {};
     }
 
     RHISkinnedMesh& RHISkinnedMesh::operator=(RHISkinnedMesh&& other) noexcept {
@@ -125,23 +132,34 @@ namespace Kite::RHI {
             Shutdown();
             m_VertexBuffer = std::move(other.m_VertexBuffer);
             m_IndexBuffer = std::move(other.m_IndexBuffer);
+            m_ClusterMetadataBuffer = std::move(other.m_ClusterMetadataBuffer);
             m_VertexCount = other.m_VertexCount;
             m_IndexCount = other.m_IndexCount;
+            m_ClusterCount = other.m_ClusterCount;
+            m_ClusterBlobBytes = other.m_ClusterBlobBytes;
+            m_ClusterHeaderWords = other.m_ClusterHeaderWords;
             m_Submeshes = std::move(other.m_Submeshes);
             m_BoundingMin = other.m_BoundingMin;
             m_BoundingMax = other.m_BoundingMax;
             m_DebugName = std::move(other.m_DebugName);
             other.m_VertexCount = 0;
             other.m_IndexCount = 0;
+            other.m_ClusterCount = 0;
+            other.m_ClusterBlobBytes = 0;
+            other.m_ClusterHeaderWords = {};
         }
         return *this;
     }
 
     void RHISkinnedMesh::Shutdown() {
+        m_ClusterMetadataBuffer.Shutdown();
         m_VertexBuffer.Shutdown();
         m_IndexBuffer.Shutdown();
         m_VertexCount = 0;
         m_IndexCount = 0;
+        m_ClusterCount = 0;
+        m_ClusterBlobBytes = 0;
+        m_ClusterHeaderWords = {};
         m_Submeshes.clear();
         m_BoundingMin = glm::vec3(0.0f);
         m_BoundingMax = glm::vec3(0.0f);
@@ -194,6 +212,8 @@ namespace Kite::RHI {
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_IB");
+        ibDesc.Usage = RHIBufferUsage::Index | RHIBufferUsage::ShaderResource;
+        ibDesc.StructureStride = sizeof(uint32_t);
         if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
             KITE_CORE_ERROR("RHISkinnedMesh::Init failed: IndexBuffer creation failed ('{0}').", candidate.m_DebugName);
             return false;
@@ -241,6 +261,8 @@ namespace Kite::RHI {
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::Device, candidate.m_DebugName + "_IB");
+        ibDesc.Usage = RHIBufferUsage::Index | RHIBufferUsage::ShaderResource;
+        ibDesc.StructureStride = sizeof(uint32_t);
         if (!candidate.m_IndexBuffer.Init(ibDesc)) {
             return false;
         }
@@ -271,6 +293,37 @@ namespace Kite::RHI {
         return true;
     }
 
+    bool RHISkinnedMesh::InitClusterMetadata(std::span<const uint8_t> packedSCLUBlob, uint32_t clusterCount) {
+        if (!IsValid() || packedSCLUBlob.empty() || !RHIDevice::Get().CanCreateResources()) {
+            return false;
+        }
+        const uint32_t alignedSize = static_cast<uint32_t>((packedSCLUBlob.size() + 15u) & ~15ull);
+        std::vector<uint8_t> paddedBlob(alignedSize, 0u);
+        std::memcpy(paddedBlob.data(), packedSCLUBlob.data(), packedSCLUBlob.size());
+
+        RHIBufferDesc scluDesc{};
+        scluDesc.Size = paddedBlob.size();
+        scluDesc.StructureStride = 0u;
+        scluDesc.Usage = RHIBufferUsage::ShaderResource;
+        scluDesc.MemoryLocation = RHIMemoryLocation::DeviceUpload;
+        scluDesc.ByteAddress = true;
+        scluDesc.DebugName = (m_DebugName.empty() ? "SkinnedMesh" : m_DebugName) + "_SCLU";
+
+        RHIBuffer candidate;
+        if (!candidate.Init(scluDesc, paddedBlob.data())) {
+            KITE_CORE_ERROR("RHISkinnedMesh::InitClusterMetadata failed for '{0}'.", m_DebugName);
+            return false;
+        }
+        m_ClusterMetadataBuffer = std::move(candidate);
+        m_ClusterCount = clusterCount;
+        m_ClusterBlobBytes = static_cast<uint32_t>(paddedBlob.size());
+        m_ClusterHeaderWords = {};
+        if (packedSCLUBlob.size() >= sizeof(uint32_t) * m_ClusterHeaderWords.size()) {
+            std::memcpy(m_ClusterHeaderWords.data(), packedSCLUBlob.data(), sizeof(uint32_t) * m_ClusterHeaderWords.size());
+        }
+        return true;
+    }
+
     std::shared_ptr<const RHISkinnedMeshView> RHISkinnedMesh::CaptureView() const {
         if (!IsValid()) return {};
         auto view = std::make_shared<RHISkinnedMeshView>();
@@ -278,6 +331,16 @@ namespace Kite::RHI {
         view->m_Indices = m_IndexBuffer.AcquireLease();
         view->m_VertexBuffer = m_VertexBuffer.GetNative();
         view->m_IndexBuffer = m_IndexBuffer.GetNative();
+        view->m_SourceVertexSRV = m_VertexBuffer.GetSRV();
+        view->m_SourceIndexSRV = m_IndexBuffer.GetSRV();
+        if (m_ClusterMetadataBuffer.IsValid()) {
+            view->m_ClusterMetadata = m_ClusterMetadataBuffer.AcquireLease();
+            view->m_ClusterMetadataBuffer = m_ClusterMetadataBuffer.GetNative();
+            view->m_ClusterMetadataSRV = m_ClusterMetadataBuffer.GetSRV();
+            view->m_ClusterCount = m_ClusterCount;
+            view->m_ClusterBlobBytes = m_ClusterBlobBytes;
+            view->m_ClusterHeaderWords = m_ClusterHeaderWords;
+        }
         view->m_VertexCount = m_VertexCount;
         view->m_IndexCount = m_IndexCount;
         view->m_Submeshes = m_Submeshes;

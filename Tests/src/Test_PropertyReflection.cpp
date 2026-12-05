@@ -784,6 +784,40 @@ Entities:
                     "All 5 Navigation components must round-trip faithfully via SceneSerializer");
     }
 
+    // M29-D1.1a: SkeletalMeshComponent::EnableNaniteDeformation codec round-trip (default false -> true)
+    {
+        const auto* skelCodec = FindCodecPtr(codecs, "SkeletalMeshComponent");
+        const auto* skelDesc = refl.FindType("SkeletalMeshComponent");
+        ok &= Check(skelCodec != nullptr && skelDesc != nullptr,
+                    "SkeletalMeshComponent codec and TypeDescriptor must be registered");
+        if (skelCodec && skelDesc) {
+            const auto* prop = skelDesc->FindProperty("EnableNaniteDeformation");
+            ok &= Check(prop != nullptr && prop->Type == Kite::PropertyType::Bool,
+                        "SkeletalMeshComponent TypeDescriptor must expose EnableNaniteDeformation bool property");
+
+            Kite::Scene skelSrc;
+            auto skelEnt = skelSrc.CreateEntity("OptInSkel");
+            auto& smc = skelEnt.AddComponent<Kite::SkeletalMeshComponent>();
+            ok &= Check(!smc.EnableNaniteDeformation,
+                        "SkeletalMeshComponent::EnableNaniteDeformation must default to false");
+            smc.AssetPath = "Characters/Hero.ksm";
+            smc.EnableNaniteDeformation = true;
+
+            const std::string skelYaml = WriteYamlWithCodec(*skelCodec, skelSrc, skelEnt);
+            ok &= Check(skelYaml.find("EnableNaniteDeformation: true") != std::string::npos,
+                        "SkeletalMeshComponent YAML writer must serialize EnableNaniteDeformation: true");
+
+            Kite::Scene skelDst;
+            auto dstEnt = skelDst.CreateEntity("RestoredSkel");
+            ok &= Check(ReadYamlWithCodec(*skelCodec, skelDst, dstEnt, skelYaml),
+                        "SkeletalMeshComponent YAML reader must succeed");
+            ok &= Check(dstEnt.HasComponent<Kite::SkeletalMeshComponent>() &&
+                        dstEnt.GetComponent<Kite::SkeletalMeshComponent>().EnableNaniteDeformation &&
+                        dstEnt.GetComponent<Kite::SkeletalMeshComponent>().AssetPath == "Characters/Hero.ksm",
+                        "SkeletalMeshComponent::EnableNaniteDeformation must round-trip via codec");
+        }
+    }
+
     subsystems.ShutdownAll();
 
     if (!ok) {

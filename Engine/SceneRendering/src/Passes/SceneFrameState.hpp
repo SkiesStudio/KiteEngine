@@ -4,6 +4,7 @@
 #include "SceneDrawListBuilder.hpp"
 #include "ShadowPass.hpp"
 #include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/GIService.hpp>
@@ -26,6 +27,7 @@ namespace Kite {
     class RenderGraph;
     class RenderWorld;
     class ViewContext;
+    class VirtualShadowMapManager;
     struct GIFrame;
     struct RenderViewOverrides;
     struct SceneRenderSettings;
@@ -122,6 +124,7 @@ namespace Kite::Passes {
         bool UseTAA = false;
         bool UseDecals = false;
         bool UseVSM = false;
+        VirtualShadowMapManager* ActiveVSMManager = nullptr;
         bool UseForwardDepthPrepass = false;
         bool ClearStage1Targets = false;
         bool DeferOpaqueBatchPrep = false;
@@ -157,6 +160,7 @@ namespace Kite::Passes {
         const UnifiedGeometryArena* GeometryArena = nullptr;
         GPUInstanceStream* InstanceStream = nullptr;
         GPUInstanceStreamSlice InstanceSlice{};
+        ComputeSkinningFrameSlice DeformedSkinSlice{};
 
         BuiltinMaterialBindContext BuildBuiltinBindContext() const;
         SceneDrawPrepareContext BuildDrawPrepareContext() const;

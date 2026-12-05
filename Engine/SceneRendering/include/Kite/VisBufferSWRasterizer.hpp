@@ -52,6 +52,7 @@ namespace Kite {
         const RHI::RHIBuffer* Instances = nullptr;
         const RHI::RHIBuffer* SelectedClusters = nullptr;
         const RHI::RHIBuffer* GeometryArena = nullptr;
+        const RHI::RHIBuffer* DeformedArena = nullptr;
         const RHI::RHIBuffer* SWClusterQueue = nullptr;     // Required when UseIndirectQueue == true
         const RHI::RHIBuffer* QueueDispatchArgs = nullptr;  // GPUBVHDispatchArg buffer (`u13` in GPUClusterDAGSelector)
         uint64_t QueueDispatchArgsOffsetBytes = 3ull * sizeof(GPUBVHDispatchArg);
@@ -233,6 +234,7 @@ namespace Kite {
         nri::Buffer* m_ActiveInstancesNative = nullptr;
         nri::Buffer* m_ActiveSelectedClustersNative = nullptr;
         nri::Buffer* m_ActiveArenaNative = nullptr;
+        nri::Buffer* m_ActiveDeformedArenaNative = nullptr;
         nri::Buffer* m_ActiveSWQueueNative = nullptr;
         nri::Buffer* m_ActiveDispatchArgsNative = nullptr;
 
@@ -240,6 +242,7 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveInstancesLease;
         RHI::RHIResourceLease m_ActiveSelectedClustersLease;
         RHI::RHIResourceLease m_ActiveArenaLease;
+        RHI::RHIResourceLease m_ActiveDeformedArenaLease;
         RHI::RHIResourceLease m_ActiveSWQueueLease;
         RHI::RHIResourceLease m_ActiveDispatchArgsLease;
     };

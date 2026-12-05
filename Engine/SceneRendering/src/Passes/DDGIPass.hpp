@@ -101,6 +101,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         nri::DescriptorSet* ClusteredLightFallbackSet = nullptr;
+        nri::DescriptorSet* VSMFallbackSet = nullptr;
     };
 
     struct DDGICaptureRecordInputs {
@@ -122,6 +123,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         nri::DescriptorSet* ClusteredLightFallbackSet = nullptr;
+        nri::DescriptorSet* VSMFallbackSet = nullptr;
     };
 
     struct DDGIFrameBinding {

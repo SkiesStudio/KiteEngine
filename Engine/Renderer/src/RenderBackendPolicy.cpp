@@ -321,6 +321,11 @@ namespace Kite {
         resolved.VSMDirectionalClipmapCount = std::clamp(resolved.VSMDirectionalClipmapCount, 1u, 6u);
         resolved.VSMPhysicalPoolBudgetMB = std::clamp(resolved.VSMPhysicalPoolBudgetMB, 16u, 256u);
         resolved.VSMClipmap0WorldExtent = std::clamp(resolved.VSMClipmap0WorldExtent, 4.0f, 128.0f);
+        resolved.VSMClipmapTransitionFraction = std::clamp(resolved.VSMClipmapTransitionFraction, 0.0f, 0.25f);
+        resolved.VSMLocalLightMaxResolution = std::clamp(resolved.VSMLocalLightMaxResolution, 512u, kVSMLocalMaxVirtualDim);
+        if (static_cast<uint32_t>(resolved.VSMFilter) > static_cast<uint32_t>(VSMFilterMode::SMRT)) {
+            resolved.VSMFilter = VSMFilterMode::SoftPCF;
+        }
         if (resolved.ForceM23Shadows || !resolved.EnableShadows || resolved.MSAASamples > 1u ||
             !Supports(BackendFeature::VirtualShadowMaps)) {
             resolved.EnableVirtualShadowMaps = false;

@@ -198,7 +198,7 @@ namespace Kite {
             s2Ranges[0] = { 0u, 1u, u0Type, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 1u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-            nri::DescriptorRangeDesc s8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc s8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()) };
             sets[1] = { 8u, &s8Range, 1u };
@@ -387,7 +387,7 @@ namespace Kite {
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc.MaxDescriptorSets = 12u;
         ringDesc.PoolDesc.MaxStorageTextures = 12u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 16u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
         ringDesc.PoolDesc.MaxConstantBuffers = 12u;
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
@@ -596,11 +596,15 @@ namespace Kite {
         }
 
         const RHI::RHIBuffer& queueBuf = inputs.SWClusterQueue ? *inputs.SWClusterQueue : m_FallbackQueueDummyBuffer;
+        const RHI::RHIBuffer& defArenaBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid())
+            ? *inputs.DeformedArena
+            : *inputs.GeometryArena;
         const std::vector<nri::Descriptor*> s8SRVs = {
             inputs.Instances->GetSRV(),
             inputs.SelectedClusters->GetSRV(),
             inputs.GeometryArena->GetSRV(),
-            queueBuf.GetSRV()
+            queueBuf.GetSRV(),
+            defArenaBuf.GetSRV()
         };
         bindOk &= pool->UpdateBufferRange(slot.RasterSpace8Set, 0u, 0u, s8SRVs);
         if (!bindOk) {
@@ -625,6 +629,10 @@ namespace Kite {
         m_ActiveSelectedClustersLease = inputs.SelectedClusters->AcquireLease();
         m_ActiveArenaNative = inputs.GeometryArena->GetNative();
         m_ActiveArenaLease = inputs.GeometryArena->AcquireLease();
+        const bool hasDistinctDef = inputs.DeformedArena && inputs.DeformedArena->IsValid() &&
+                                    inputs.DeformedArena != inputs.GeometryArena;
+        m_ActiveDeformedArenaNative = hasDistinctDef ? inputs.DeformedArena->GetNative() : nullptr;
+        m_ActiveDeformedArenaLease = hasDistinctDef ? inputs.DeformedArena->AcquireLease() : RHI::RHIResourceLease{};
         m_ActiveSWQueueNative = queueBuf.GetNative();
         m_ActiveSWQueueLease = queueBuf.AcquireLease();
 
@@ -680,6 +688,12 @@ namespace Kite {
         }
         if (inputs.GeometryArena && inputs.GeometryArena->IsValid()) {
             if (!graph.DeclareBuffer(passName, inputs.GeometryArena->AcquireLease(),
+                                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true)) {
+                return false;
+            }
+        }
+        if (inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena != inputs.GeometryArena) {
+            if (!graph.DeclareBuffer(passName, inputs.DeformedArena->AcquireLease(),
                                      RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true)) {
                 return false;
             }
@@ -793,6 +807,13 @@ namespace Kite {
                                           RHI::RHIAccess::ShaderResourceRead,
                                           RHI::RHIPipelineStage::None,
                                           RHI::RHIPipelineStage::ComputeShader);
+                if (m_ActiveDeformedArenaNative) {
+                    commands.TransitionBuffer(m_ActiveDeformedArenaNative,
+                                              RHI::RHIAccess::None,
+                                              RHI::RHIAccess::ShaderResourceRead,
+                                              RHI::RHIPipelineStage::None,
+                                              RHI::RHIPipelineStage::ComputeShader);
+                }
                 commands.TransitionBuffer(m_ActiveSWQueueNative,
                                           RHI::RHIAccess::None,
                                           RHI::RHIAccess::ShaderResourceRead,
@@ -830,6 +851,9 @@ namespace Kite {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveSelectedClustersLease);
         commands.KeepAlive(m_ActiveArenaLease);
+        if (m_ActiveDeformedArenaLease.IsLive()) {
+            commands.KeepAlive(m_ActiveDeformedArenaLease);
+        }
         commands.KeepAlive(m_ActiveSWQueueLease);
         if (m_ActiveDispatchArgsNative) {
             commands.KeepAlive(m_ActiveDispatchArgsLease);
@@ -860,6 +884,13 @@ namespace Kite {
                                           RHI::RHIAccess::ShaderResourceRead,
                                           RHI::RHIPipelineStage::None,
                                           RHI::RHIPipelineStage::ComputeShader);
+                if (m_ActiveDeformedArenaNative) {
+                    commands.TransitionBuffer(m_ActiveDeformedArenaNative,
+                                              RHI::RHIAccess::None,
+                                              RHI::RHIAccess::ShaderResourceRead,
+                                              RHI::RHIPipelineStage::None,
+                                              RHI::RHIPipelineStage::ComputeShader);
+                }
                 commands.TransitionBuffer(m_ActiveSWQueueNative,
                                           RHI::RHIAccess::None,
                                           RHI::RHIAccess::ShaderResourceRead,

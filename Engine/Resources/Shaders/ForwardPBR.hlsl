@@ -200,6 +200,10 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 
+#define KITE_VSM_ENABLED 1
+#define KITE_VSM_FRAGMENT_CALLER 1
+#include "VSMCommon.hlsli"
+
 // -----------------------------------------------------------------------------
 // Vertex Input Layout (Matches 64-byte RHIVertex3D)
 // -----------------------------------------------------------------------------

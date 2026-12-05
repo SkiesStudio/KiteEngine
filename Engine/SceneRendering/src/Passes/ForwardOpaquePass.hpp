@@ -26,6 +26,7 @@ namespace Kite {
     class LightingService;
     class ReflectionService;
     class MaterialTextureCache;
+    class VirtualShadowMapManager;
     struct LightingFrame;
     struct ReflectionFrame;
     struct ReflectionPublication;
@@ -241,6 +242,12 @@ namespace Kite::Passes {
         nri::DescriptorSet* GetSkinningPaletteDescriptorSet() const { return m_Slots[m_ActiveSlot].SkinningPaletteDescriptorSet; }
         nri::DescriptorSet* GetClusteredLightDescriptorSet() const { return m_Slots[m_ActiveSlot].ClusteredLightDescriptorSet; }
         nri::DescriptorSet* GetClusteredLightFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ClusteredLightFallbackDescriptorSet; }
+        nri::DescriptorSet* GetVSMDescriptorSet() const { return m_Slots[m_ActiveSlot].VSMDescriptorSet; }
+        nri::DescriptorSet* GetVSMFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].VSMFallbackDescriptorSet; }
+        nri::Descriptor* GetFallbackVSMCBV() const { return m_FallbackVSMCB.GetCBV(); }
+        nri::Descriptor* GetFallbackVSMTextureSRV() const { return m_FallbackVSMTexture.GetSRV(); }
+        nri::Descriptor* GetFallbackVSMBufferSRV() const { return m_FallbackVSMBuffer.GetSRV(); }
+        bool UpdateActiveVSMDescriptors(const VirtualShadowMapManager* vsm);
         bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV);
         bool SetClusteredLightFallbackSRVs(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
         bool UpdateActiveClusteredLights(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
@@ -280,6 +287,8 @@ namespace Kite::Passes {
             nri::DescriptorSet* SkinningPaletteDescriptorSet = nullptr;
             nri::DescriptorSet* ClusteredLightDescriptorSet = nullptr;
             nri::DescriptorSet* ClusteredLightFallbackDescriptorSet = nullptr;
+            nri::DescriptorSet* VSMDescriptorSet = nullptr;
+            nri::DescriptorSet* VSMFallbackDescriptorSet = nullptr;
             nri::DescriptorSet* IndirectSpace8Set = nullptr;
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
@@ -363,6 +372,9 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
         RHI::RHIBuffer m_FallbackInstanceDataBuffer;
         RHI::RHIBuffer m_FallbackIndirectMaterialBuffer;
+        RHI::RHIBuffer m_FallbackVSMCB;
+        RHI::RHITexture m_FallbackVSMTexture;
+        RHI::RHIBuffer m_FallbackVSMBuffer;
         RHI::RHITexture m_AreaLightLTC;
         RHI::RHIShaderBytecode m_VertexShader;
         RHI::RHIShaderBytecode m_VertexShaderSkinned;

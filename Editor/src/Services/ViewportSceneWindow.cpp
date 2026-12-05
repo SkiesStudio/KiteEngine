@@ -890,8 +890,27 @@ void EditorLayer::RenderSceneViewportWindow() {
         {
             ImGui::BeginGroup();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(Kite::EditorTheme::CompileCyan, "Nanite: %s",
-                               Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode));
+            const auto diag = Kite::RenderService::Get().GetLastFrameDiagnostics();
+            if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowPages ||
+                m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::VirtualShadowCacheHit) {
+                const auto& vt = diag.VSMTelemetry;
+                ImGui::TextColored(Kite::EditorTheme::CompileCyan,
+                                   "Nanite: %s | Cache Hit %.1f%% (%u/%u pages)",
+                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
+                                   vt.CacheHitRate * 100.0f,
+                                   vt.PhysicalPagesAllocated,
+                                   vt.PhysicalPoolCapacityPages);
+            } else if (m_NaniteVisualizeMode == Kite::NaniteVisualizeMode::SkeletalNaniteClusters) {
+                const auto& st = diag.SkeletalNaniteTelemetry;
+                ImGui::TextColored(Kite::EditorTheme::CompileCyan,
+                                   "Nanite: %s (%u skins, %u clusters)",
+                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode),
+                                   st.ActiveSkinCount,
+                                   st.DeformedClusterCount);
+            } else {
+                ImGui::TextColored(Kite::EditorTheme::CompileCyan, "Nanite: %s",
+                                   Kite::NaniteVisualizeModeName(m_NaniteVisualizeMode));
+            }
             ImGui::SameLine(0.0f, 6.0f);
             if (ImGui::SmallButton("Off##ClearNaniteVis")) {
                 m_NaniteVisualizeMode = Kite::NaniteVisualizeMode::None;

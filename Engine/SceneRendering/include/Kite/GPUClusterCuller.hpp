@@ -184,7 +184,8 @@ namespace Kite {
                                 const RHI::RHIBuffer& dagMeshTaskArg,
                                 uint32_t maxCandidateBudget,
                                 const GPUClusterCullPrepParams& params,
-                                ConservativeHiZPyramid& pyramid);
+                                ConservativeHiZPyramid& pyramid,
+                                const RHI::RHIBuffer* deformedArena = nullptr);
 
         bool DeclarePhase1CullPass(RenderGraph& graph,
                                    std::string_view passName,
@@ -288,7 +289,8 @@ namespace Kite {
                                  const RHI::RHIBuffer* dagMeshTaskArg,
                                  uint32_t maxCandidateBudget,
                                  const GPUClusterCullPrepParams& params,
-                                 ConservativeHiZPyramid& pyramid);
+                                 ConservativeHiZPyramid& pyramid,
+                                 const RHI::RHIBuffer* deformedArena = nullptr);
 
         bool EnsureSlotCapacity(size_t slotIdx, uint32_t candidateCap);
 
@@ -311,6 +313,7 @@ namespace Kite {
 
         RHI::RHIResourceLease m_ActiveInstanceLease;
         RHI::RHIResourceLease m_ActiveArenaLease;
+        RHI::RHIResourceLease m_ActiveDeformedArenaLease;
         std::vector<RHI::RHIResourceLease> m_ActiveHistoryHiZLeases;
         std::vector<RHI::RHIResourceLease> m_ActiveCurrentHiZLeases;
         uint32_t m_ActiveSlot = 0u;

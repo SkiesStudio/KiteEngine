@@ -334,6 +334,46 @@ namespace Kite {
                     { "PSMain", S::Fragment, {}, "6_6", true },
                     { "VSMain", S::Vertex, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true },
                     { "PSMain", S::Fragment, { { "KITE_VISBUFFER64_USE_BUFFER_FALLBACK", "1" } }, "6_6", true }
+                } },
+                { "VSMMarkPages.hlsl", {
+                    { "CSClearRequests", S::Compute },
+                    { "CSMain", S::Compute },
+                    { "CSClearDirtyTiles", S::Compute, { { "KITE_VSM_CLEAR_TILES", "1" } } }
+                } },
+                { "VSMDirtyPyramid.hlsl", {
+                    { "CSBuildDirtyMip0", S::Compute },
+                    { "CSReduceDirtyMip", S::Compute }
+                } },
+                { "VSMClusterCull.hlsl", {
+                    { "CSClearCullState", S::Compute },
+                    { "CSSeedRoots", S::Compute },
+                    { "CSPrepareTraverseArgs", S::Compute },
+                    { "CSFinalizeIndirectArgs", S::Compute },
+                    { "CSTraverseBVHLevel", S::Compute, { { "KITE_VSM_TRAVERSE_PASS", "1" } } }
+                } },
+                { "VSMClusterRasterSW.hlsl", {
+                    { "CSRasterSW", S::Compute },
+                    { "CSFinalizePageTable", S::Compute, { { "KITE_VSM_FINALIZE_PAGE_TABLE", "1" } } }
+                } },
+                { "VSMClusterRasterHW.hlsl", {
+                    { "VSFallbackMain", S::Vertex, { { "KITE_VSM_HW_VERTEX_FALLBACK", "1" } } },
+                    { "PSMain", S::Fragment },
+                    { "VSFallbackMain", S::Vertex, { { "KITE_VSM_HW_VERTEX_FALLBACK", "1" }, { "KITE_VSM_HW_USE_SPACE9", "1" } } },
+                    { "PSMain", S::Fragment, { { "KITE_VSM_HW_USE_SPACE9", "1" } } },
+                    { "MSMain", S::Mesh, { { "KITE_VSM_HW_MESH_SHADER", "1" } }, "6_5" },
+                    { "PSMain", S::Fragment, {}, "6_5" },
+                    { "MSMain", S::Mesh, { { "KITE_VSM_HW_MESH_SHADER", "1" }, { "KITE_VSM_HW_USE_SPACE9", "1" } }, "6_5" },
+                    { "PSMain", S::Fragment, { { "KITE_VSM_HW_USE_SPACE9", "1" } }, "6_5" }
+                } },
+                { "VisBufferSkeletalSkin.hlsl", {
+                    { "CSSkinVertices", S::Compute },
+                    { "CSRefitClusters", S::Compute },
+                    { "CSRefitBVHInitAndLeaves", S::Compute },
+                    { "CSRefitBVHInternal", S::Compute }
+                } },
+                { "NaniteVisualize.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMain", S::Fragment }
                 } }
             };
         }

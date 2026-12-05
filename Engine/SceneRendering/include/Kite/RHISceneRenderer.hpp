@@ -75,6 +75,8 @@ namespace Kite {
         class ClusterLightCullPass;
         class DecalBufferPass;
         class VSMRenderPass;
+        class VSMClusterCull;
+        class VSMShadowRaster;
         class VisibilityBufferScenePass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
@@ -83,6 +85,7 @@ namespace Kite {
 
     class VirtualShadowMapManager;
     struct VSMRenderTelemetry;
+    struct VSMCullTelemetry;
 
     namespace ReflectionCaptureContract {
         struct ReflectionCapturePolicy;
@@ -418,6 +421,10 @@ namespace Kite {
         KITE_API RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
         KITE_API DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
         KITE_API VSMRenderTelemetry GetVSMTelemetryForView(uint64_t viewKey = 0ull) const;
+        KITE_API VSMCullTelemetry GetVSMCullTelemetry() const;
+        KITE_API bool ReadbackLastVSMCullTelemetryForTest(VSMCullTelemetry& outTelemetry) const;
+        KITE_API struct ComputeSkinningTelemetry GetComputeSkinningTelemetry() const;
+        KITE_API VirtualShadowMapManager* GetVSMManagerForTest(uint64_t viewKey = 0ull);
         KITE_API size_t GetVSMViewManagerCountForTest() const;
         KITE_API bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
                                                        std::vector<uint32_t>& outTileIndices,
@@ -425,6 +432,7 @@ namespace Kite {
                                                        uint32_t* outTileCountX = nullptr,
                                                        uint32_t* outTileCountY = nullptr) const;
         void SetSimulateBindlessTierZeroForTest(bool enabled) { m_SimulateBindlessTierZeroForTest = enabled; }
+        void SetForceVSMHWIndexedFallbackForTest(bool force) { m_ForceVSMHWIndexedFallbackForTest = force; }
         KITE_API void RetireView(uint64_t viewKey);
         KITE_API size_t GetDecalViewHistoryCountForTest() const;
         KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
@@ -687,11 +695,15 @@ namespace Kite {
         std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
         std::unique_ptr<Passes::DecalBufferPass> m_DecalBufferPass;
         std::unique_ptr<Passes::VSMRenderPass> m_VSMRenderPass;
+        std::unique_ptr<Passes::VSMClusterCull> m_VSMClusterCull;
+        std::unique_ptr<Passes::VSMShadowRaster> m_VSMShadowRaster;
         std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
+        std::unique_ptr<class ComputeSkinningArena> m_ComputeSkinningArena;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};
         bool m_SimulateBindlessTierZeroForTest = false;
+        bool m_ForceVSMHWIndexedFallbackForTest = false;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampPassMeta {

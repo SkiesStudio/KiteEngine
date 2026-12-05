@@ -36,6 +36,7 @@ namespace Kite {
         bool ReceiveDecals = true;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         int32_t ForcedLOD = -1; // -1 follows AnimatorComponent::CurrentLOD; >= 0 forces explicit LOD index
+        bool EnableNaniteDeformation = false; // M29 opt-in: compute-deformed VisBuffer + VSM clustering
 
         SkeletalMeshComponent() = default;
         explicit SkeletalMeshComponent(const std::shared_ptr<const SkeletalMesh>& mesh, const std::string& assetPath = "", const std::string& skeletonPath = "")

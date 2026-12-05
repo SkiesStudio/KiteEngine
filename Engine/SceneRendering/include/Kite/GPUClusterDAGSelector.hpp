@@ -62,7 +62,8 @@ namespace Kite {
                               std::span<const DAGInstanceInput> inputs,
                               const RHI::RHIBuffer& geometryArena,
                               const RHI::RHIBuffer& instancesBuffer,
-                              const ConservativeHiZPyramid* hiZPyramid = nullptr);
+                              const ConservativeHiZPyramid* hiZPyramid = nullptr,
+                              const RHI::RHIBuffer* deformedArena = nullptr);
 
         KITE_API bool DeclareSelectTextures(RenderGraph& graph,
                                             std::string_view passName,
@@ -73,12 +74,14 @@ namespace Kite {
         KITE_API bool DeclareSelectPass(RenderGraph& graph,
                                         std::string_view passName,
                                         const RHI::RHIBuffer& geometryArena,
-                                        const RHI::RHIBuffer& instancesBuffer) const;
+                                        const RHI::RHIBuffer& instancesBuffer,
+                                        const RHI::RHIBuffer* deformedArena = nullptr) const;
 
         KITE_API bool DeclareSelectReads(RenderGraph& graph,
                                          std::string_view passName,
                                          const RHI::RHIBuffer& geometryArena,
-                                         const RHI::RHIBuffer& instancesBuffer) const;
+                                         const RHI::RHIBuffer& instancesBuffer,
+                                         const RHI::RHIBuffer* deformedArena = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectPass(RenderGraph& graph,
                                               std::string_view passName,
@@ -86,12 +89,14 @@ namespace Kite {
                                               const RHI::RHIBuffer& instancesBuffer,
                                               std::span<const RenderGraph::Resource> currentHiZResources,
                                               RenderGraph::Resource failOpenHiZResource,
-                                              bool useCurrentPyramidLevels = true) const;
+                                              bool useCurrentPyramidLevels = true,
+                                              const RHI::RHIBuffer* deformedArena = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectReads(RenderGraph& graph,
                                                std::string_view passName,
                                                const RHI::RHIBuffer& geometryArena,
-                                               const RHI::RHIBuffer& instancesBuffer) const;
+                                               const RHI::RHIBuffer& instancesBuffer,
+                                               const RHI::RHIBuffer* deformedArena = nullptr) const;
 
         KITE_API bool RecordSelect(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordSelectPhase2(RHI::RHICommandBuffer& commands);
@@ -184,12 +189,14 @@ namespace Kite {
         RHI::RHITexture m_FailOpenHiZTex;
 
         RHI::RHIResourceLease m_ActiveArenaLease;
+        RHI::RHIResourceLease m_ActiveDeformedArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
         std::vector<RHI::RHIResourceLease> m_ActiveHistoryHiZLeases;
         std::vector<RHI::RHIResourceLease> m_ActiveCurrentHiZLeases;
         std::vector<nri::Texture*> m_ActiveHistoryHiZNatives;
         std::vector<nri::Texture*> m_ActiveCurrentHiZNatives;
         nri::Buffer* m_ActiveArenaNative = nullptr;
+        nri::Buffer* m_ActiveDeformedArenaNative = nullptr;
         nri::Buffer* m_ActiveInstancesNative = nullptr;
     };
 

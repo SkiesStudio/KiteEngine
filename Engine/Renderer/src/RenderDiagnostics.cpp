@@ -50,11 +50,12 @@ namespace Kite {
     } // namespace
 
     std::string ClassifyRenderPassGroup(std::string_view passName) {
-        if (ContainsInsensitive(passName, "Shadow")) return "Shadow";
+        if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM")) return "Shadow";
         if (ContainsInsensitive(passName, "NaniteVisualize") ||
             ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
             return "Debug";
         }
+        if (ContainsInsensitive(passName, "ComputeSkinning")) return "Geometry";
         if (ContainsInsensitive(passName, "VisDeferred")) return "Lighting";
         if (ContainsInsensitive(passName, "VisMaterial")) return "Geometry";
         if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "VisBuffer") ||

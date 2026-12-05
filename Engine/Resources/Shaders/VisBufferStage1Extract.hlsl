@@ -17,6 +17,7 @@ Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
 ByteAddressBuffer                 g_GeometryArena  : register(t3, space8);
 StructuredBuffer<GPUInstanceData> g_Instances      : register(t4, space8);
 StructuredBuffer<VisDrawRecord>   g_VisDrawRecords : register(t5, space8);
+ByteAddressBuffer                 g_DeformedArena  : register(t6, space8);
 
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -32,10 +33,10 @@ struct ArenaVertex {
     float3 Normal;
 };
 
-ArenaVertex LoadStage1ArenaVertex(int vertexIndex) {
+ArenaVertex LoadStage1ArenaVertex(int vertexIndex, bool isDeformed) {
     uint byteAddr = uint(max(vertexIndex, 0)) * 64u;
-    float4 w0 = asfloat(g_GeometryArena.Load4(byteAddr + 0u));
-    float4 w1 = asfloat(g_GeometryArena.Load4(byteAddr + 16u));
+    float4 w0 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 0u) : g_GeometryArena.Load4(byteAddr + 0u));
+    float4 w1 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 16u) : g_GeometryArena.Load4(byteAddr + 16u));
     ArenaVertex v;
     v.Position = w0.xyz;
     v.Normal   = float3(w0.w, w1.x, w1.y);
@@ -94,11 +95,14 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 
     VisDrawRecord rec = g_VisDrawRecords[visDrawPlus1 - 1u];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
+    bool isDeformed = ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_DEFORMED_ARENA) != 0u) ||
+                      ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
 
     ArenaVertex v0;
     ArenaVertex v1;
     ArenaVertex v2;
     if ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u &&
+        !isDeformed &&
         rec.ClusterIndex != KITE_CDAG_INVALID_INDEX) {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, rec.BaseIndex);
@@ -116,16 +120,16 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             v1.Position = qv1.Position; v1.Normal = qv1.Normal;
             v2.Position = qv2.Position; v2.Normal = qv2.Normal;
         } else {
-            v0 = LoadStage1ArenaVertex(rec.BaseVertex);
+            v0 = LoadStage1ArenaVertex(rec.BaseVertex, isDeformed);
             v1 = v0;
             v2 = v0;
         }
     } else {
         uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
-        uint3 triIdx = g_GeometryArena.Load3(iByte0);
-        v0 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.x));
-        v1 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.y));
-        v2 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.z));
+        uint3 triIdx = isDeformed ? g_DeformedArena.Load3(iByte0) : g_GeometryArena.Load3(iByte0);
+        v0 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.x), isDeformed);
+        v1 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.y), isDeformed);
+        v2 = LoadStage1ArenaVertex(rec.BaseVertex + int(triIdx.z), isDeformed);
     }
 
     float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
@@ -154,6 +158,6 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float3 faceNrm = Stage1SafeNormal(cross(wPos1.xyz - wPos0.xyz, wPos2.xyz - wPos0.xyz), float3(0.0, 1.0, 0.0));
     nrmWS = Stage1SafeNormal(nrmWS, faceNrm);
 
-    out_ReceiverGeometricNormal[px] = float4(nrmWS, 1.0);
+    out_ReceiverGeometricNormal[px] = float4(nrmWS, isDeformed ? 2.0 : 1.0);
     out_ReceiverLayerMask[px] = inst.ClusterAndReserved.w;
 }

@@ -1,4 +1,5 @@
 #include <Kite/GPUInstanceStream.hpp>
+#include <Kite/ComputeSkinningArena.hpp>
 #include <Kite/LODSelection.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/ViewContext.hpp>
@@ -67,6 +68,7 @@ namespace Kite {
 
     void GPUInstanceStream::ReleaseSlotRetentions(Slot& slot) {
         slot.RetainedMeshViews.clear();
+        slot.RetainedSkinnedViews.clear();
         slot.RetainedMaterials.clear();
         slot.RetainedArenaLeases.clear();
     }
@@ -136,6 +138,7 @@ namespace Kite {
             if (!busyByToken && !busyByResources) {
                 const bool hadRetentions = slot.InFlightToken ||
                                            !slot.RetainedMeshViews.empty() ||
+                                           !slot.RetainedSkinnedViews.empty() ||
                                            !slot.RetainedMaterials.empty() ||
                                            !slot.RetainedArenaLeases.empty();
                 ReleaseSlotRetentions(slot);
@@ -151,7 +154,8 @@ namespace Kite {
     GPUInstanceStreamSlice GPUInstanceStream::BeginUploadSlice(const RenderWorld& world,
                                                                UnifiedGeometryArena* arena,
                                                                const ViewContext* viewCtx,
-                                                               RHI::RHICommandBuffer* uploadCmd) {
+                                                               RHI::RHICommandBuffer* uploadCmd,
+                                                               const ComputeSkinningFrameSlice* deformedSkins) {
         GPUInstanceStreamSlice result{};
         if (!EnsureDeviceEpoch()) {
             result.Diagnostic = "INSTANCE_STREAM_UNINITIALIZED: device or stream is not ready.";
@@ -180,7 +184,9 @@ namespace Kite {
         if (chosenSlotIdx == m_Slots.size()) {
             if (m_Slots.size() < m_Desc.MaxSlots) {
                 Slot newSlot{};
-                const uint32_t reqCap = std::max(m_Desc.InitialInstanceCapacity, static_cast<uint32_t>(world.Meshes.size()));
+                const uint32_t reqCap = std::max(
+                    m_Desc.InitialInstanceCapacity,
+                    static_cast<uint32_t>(world.Meshes.size() + world.Skins.size()));
                 if (!InitSlotBuffer(newSlot, reqCap, m_Slots.size())) {
                     result.Diagnostic = "INSTANCE_STREAM_GROW_FAILED: failed to allocate new stream ring slot.";
                     m_LastDiagnostic = result.Diagnostic;
@@ -222,7 +228,8 @@ namespace Kite {
             instancedVisibleCount += batch.Instances->size();
         }
         Slot& slot = m_Slots[chosenSlotIdx];
-        const uint32_t neededInstances = std::max(1u, static_cast<uint32_t>(world.Meshes.size() + instancedVisibleCount));
+        const uint32_t neededInstances = std::max(
+            1u, static_cast<uint32_t>(world.Meshes.size() + world.Skins.size() + instancedVisibleCount));
         if (!slot.Buffer.IsValid() || slot.InstanceCapacity < neededInstances) {
             uint32_t newCap = std::max(m_Desc.InitialInstanceCapacity, slot.InstanceCapacity * 2u);
             while (newCap < neededInstances) {
@@ -236,16 +243,20 @@ namespace Kite {
         }
 
         std::vector<GPUInstanceData> packed;
-        packed.reserve(world.Meshes.size() + instancedVisibleCount);
+        packed.reserve(world.Meshes.size() + world.Skins.size() + instancedVisibleCount);
         std::vector<uint32_t> worldToInst(world.Meshes.size(), UINT32_MAX);
         std::vector<ArenaGeometryHandle> worldArena(world.Meshes.size());
+        std::vector<uint32_t> worldSkinToInst(world.Skins.size(), UINT32_MAX);
 
         std::vector<std::shared_ptr<const RHI::RHIMeshView>> retainedMeshes;
+        std::vector<std::shared_ptr<const RHI::RHISkinnedMeshView>> retainedSkinned;
         std::vector<std::shared_ptr<const RHI::RHIMaterial>> retainedMaterials;
         std::vector<RHI::RHIResourceLease> retainedArenaLeases;
         retainedMeshes.reserve(world.Meshes.size());
-        retainedMaterials.reserve(world.Meshes.size());
+        retainedSkinned.reserve(world.Skins.size());
+        retainedMaterials.reserve(world.Meshes.size() + world.Skins.size());
         bool arenaAdmittedAny = false;
+        bool deformedArenaUsed = false;
 
         for (size_t meshIdx = 0u; meshIdx < world.Meshes.size(); ++meshIdx) {
             const auto& meshInst = world.Meshes[meshIdx];
@@ -368,6 +379,97 @@ namespace Kite {
             packed.push_back(data);
         }
 
+        for (size_t skinIdx = 0u; skinIdx < world.Skins.size(); ++skinIdx) {
+            if (!deformedSkins || skinIdx >= deformedSkins->SkinAllocations.size()) continue;
+            const auto& alloc = deformedSkins->SkinAllocations[skinIdx];
+            const auto& skin = world.Skins[skinIdx];
+            if (!alloc.Valid || !skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) continue;
+
+            GPUInstanceData data{};
+            PackMatrixColumns(skin.WorldTransform,
+                              data.WorldCol0, data.WorldCol1, data.WorldCol2, data.WorldCol3);
+            const glm::mat4& prevTransform = alloc.HasMotionHistory ? alloc.PrevWorldTransform : skin.WorldTransform;
+            PackMatrixColumns(prevTransform,
+                              data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
+
+            const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
+                alloc.ConservativeLocalMin,
+                alloc.ConservativeLocalMax,
+                skin.WorldTransform);
+            data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius);
+            data.LocalBoundsMinAndScale = glm::vec4(alloc.ConservativeLocalMin, sphere.MaxAxisScale);
+            data.LocalBoundsMaxAndPad = glm::vec4(alloc.ConservativeLocalMax, 0.0f);
+
+            const uint64_t uuidVal = static_cast<uint64_t>(skin.StableUUID);
+            const uint32_t skinGeomGen = static_cast<uint32_t>(
+                (skin.NativeView->GetVertexHandle().Generation ^
+                 (skin.NativeView->GetClusterMetadataHandle().Generation << 16u)) & 0xFFFFFFFFull);
+            data.IdentityAndGeneration = glm::uvec4(
+                skin.EntityID,
+                static_cast<uint32_t>(uuidVal & 0xFFFFFFFFull),
+                static_cast<uint32_t>((uuidVal >> 32u) & 0xFFFFFFFFull),
+                skinGeomGen);
+
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::None;
+            uint32_t matGen = 0u;
+            bool isCustomNonGraph = false;
+            if (!skin.SubmeshMaterials.empty()) {
+                isCustomNonGraph = skin.SubmeshMaterials[0].UseCustomShader && !skin.SubmeshMaterials[0].UseMaterialGraph;
+                if (const auto& rhiMat = skin.SubmeshMaterials[0].RHIMaterialAsset) {
+                    surf = rhiMat->GetSurfaceType();
+                    cull = rhiMat->GetDesc().CullMode;
+                    const uint64_t matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
+                    matGen = static_cast<uint32_t>(matGen64 ^ (matGen64 >> 32u));
+                    retainedMaterials.push_back(rhiMat);
+                }
+            }
+
+            uint32_t flags = kGPUInstanceFlagVisible |
+                             kGPUInstanceFlagIsSkinned |
+                             kGPUInstanceFlagDeformedArena |
+                             kGPUInstanceFlagHasClusterDAG;
+            if (skin.CastsShadows && !isCustomNonGraph &&
+                surf != SurfaceType::Transparent && surf != SurfaceType::Additive) {
+                flags |= kGPUInstanceFlagCastsShadows;
+            }
+            if (alloc.HasMotionHistory) flags |= kGPUInstanceFlagHasMotionHistory;
+            if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
+
+            uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
+            if (!isCustomNonGraph && surf == SurfaceType::Opaque) {
+                bucketKey = (cull == CullMode::Back)
+                    ? 1u
+                    : ((cull == CullMode::Front) ? 2u : 0u);
+            }
+
+            data.MaterialAndFlags = glm::uvec4(
+                0u,
+                PackLODSurfaceCull(1u, 0u, surf, cull),
+                flags,
+                bucketKey);
+            data.ArenaOffsets = glm::uvec4(
+                alloc.VertexByteOffset,
+                alloc.IndicesByteOffset,
+                0u,
+                alloc.PrevPosByteOffset);
+            data.ClusterAndReserved = glm::uvec4(
+                alloc.ClusterCount,
+                alloc.CBVHByteOffset,
+                alloc.CBVHByteSize,
+                skin.DecalReceiverMask);
+            data.PrimaryGeometryAndMatGen = glm::uvec4(
+                alloc.IndicesByteOffset >> 2u,
+                alloc.TotalIndexCount,
+                alloc.VertexByteOffset >> 6u,
+                matGen);
+
+            worldSkinToInst[skinIdx] = static_cast<uint32_t>(packed.size());
+            retainedSkinned.push_back(skin.NativeView);
+            packed.push_back(data);
+            deformedArenaUsed = true;
+        }
+
         if (!world.InstancedBatches.empty()) {
             const size_t beforeCount = packed.size();
             BuildInstancedBatchGPUData(world, packed, arena, uploadCmd);
@@ -389,6 +491,9 @@ namespace Kite {
         if (arena && arenaAdmittedAny && arena->IsValid()) {
             retainedArenaLeases.push_back(arena->AcquireBufferLease());
         }
+        if (deformedArenaUsed && deformedSkins && deformedSkins->DeformedArenaLease.IsLive()) {
+            retainedArenaLeases.push_back(deformedSkins->DeformedArenaLease);
+        }
 
         if (!packed.empty()) {
             const uint64_t byteCount = static_cast<uint64_t>(packed.size()) * sizeof(GPUInstanceData);
@@ -404,6 +509,7 @@ namespace Kite {
         slot.SliceGeneration = m_NextSliceGeneration++;
         slot.InstanceCount = static_cast<uint32_t>(packed.size());
         slot.RetainedMeshViews = std::move(retainedMeshes);
+        slot.RetainedSkinnedViews = std::move(retainedSkinned);
         slot.RetainedMaterials = std::move(retainedMaterials);
         slot.RetainedArenaLeases = std::move(retainedArenaLeases);
 
@@ -414,6 +520,7 @@ namespace Kite {
         result.BufferLease = slot.Buffer.AcquireLease();
         result.WorldMeshToInstanceIndex = std::move(worldToInst);
         result.WorldMeshArenaHandles = std::move(worldArena);
+        result.WorldSkinToInstanceIndex = std::move(worldSkinToInst);
         result.Valid = true;
         return result;
     }

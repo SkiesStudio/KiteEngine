@@ -52,39 +52,39 @@ namespace Kite::RHI {
         RHISkinningPalettePool(RHISkinningPalettePool&&) noexcept = default;
         RHISkinningPalettePool& operator=(RHISkinningPalettePool&&) noexcept = default;
 
-        static bool ValidateJointCount(uint32_t jointCount, std::string* outDiagnostic = nullptr);
+        KITE_API static bool ValidateJointCount(uint32_t jointCount, std::string* outDiagnostic = nullptr);
 
-        bool Init(const RHISkinningPalettePoolDesc& desc = {});
-        void Shutdown();
-        bool IsValid() const;
+        KITE_API bool Init(const RHISkinningPalettePoolDesc& desc = {});
+        KITE_API void Shutdown();
+        KITE_API bool IsValid() const;
 
         // Acquires an idle ring slot and resets CPU staging cursors (joint 0 = identity, draw 0 = disabled/bind).
-        bool BeginFrame();
+        KITE_API bool BeginFrame();
 
         // Resets CPU staging cursors only (useful for device-free CPU tests).
-        void ResetStaging();
+        KITE_API void ResetStaging();
 
         // Stages an actor's current & previous 3x4 row palettes into CPU staging buffers and returns offsets.
         // Deduplicates prevRows when !hasMotionHistory, empty, or byte-identical to currRows.
-        RHISkinPaletteAllocation AppendActorPalette(std::span<const glm::vec4> currRows3x4,
+        KITE_API RHISkinPaletteAllocation AppendActorPalette(std::span<const glm::vec4> currRows3x4,
                                                     std::span<const glm::vec4> prevRows3x4,
                                                     uint32_t jointCount,
                                                     bool hasMotionHistory,
                                                     std::string* outDiagnostic = nullptr);
 
         // Ensures the active GPU slot buffers fit staged data and uploads contiguous ranges to HostUpload VRAM.
-        bool FlushToGPU();
+        KITE_API bool FlushToGPU();
 
         // Stamps the active slot with the queue submission token to prevent cross-frame aliasing.
-        void EndFrame(RHICompletionToken token);
+        KITE_API void EndFrame(RHICompletionToken token);
 
-        const RHIBuffer* GetActivePaletteBuffer() const;
-        nri::Descriptor* GetActivePaletteSRV() const;
-        const RHIBuffer* GetActiveDrawConstantsBuffer() const;
-        nri::Descriptor* GetActiveDrawConstantsCBV() const;
+        KITE_API const RHIBuffer* GetActivePaletteBuffer() const;
+        KITE_API nri::Descriptor* GetActivePaletteSRV() const;
+        KITE_API const RHIBuffer* GetActiveDrawConstantsBuffer() const;
+        KITE_API nri::Descriptor* GetActiveDrawConstantsCBV() const;
 
         size_t GetActiveSlotIndex() const { return m_ActiveSlot; }
-        uint64_t GetActiveSlotGeneration() const;
+        KITE_API uint64_t GetActiveSlotGeneration() const;
         uint32_t GetSlotCount() const { return static_cast<uint32_t>(m_Slots.size()); }
         uint32_t GetStagedJointCount() const { return static_cast<uint32_t>(m_StagingFloat4s.size() / kFloat4sPerJoint); }
         uint32_t GetActiveJointCapacity() const {

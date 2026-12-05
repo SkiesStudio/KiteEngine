@@ -33,6 +33,7 @@
 #define KITE_CLUSTER_QUEUE_PROGRAMMABLE      2u
 #define KITE_VIS_MATERIAL_FLAG_CUTOUT         1024u
 #define KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG 2048u
+#define KITE_VIS_MATERIAL_FLAG_DEFORMED_ARENA 4096u
 #define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
 #define KITE_CDAG_MAX_GPU_NODES            4096u
 #define KITE_CDAG_MAX_GPU_GROUPS           2048u
@@ -45,6 +46,7 @@
 #define KITE_SELECTED_CLUSTER_COARSER_CUT  2u
 #define KITE_SELECTED_CLUSTER_QUANTIZED_CDAG 4u
 #define KITE_SELECTED_CLUSTER_SW_RASTER      8u
+#define KITE_SELECTED_CLUSTER_DEFORMED_ARENA 16u
 
 struct GPUClusterDAGHeader {
     uint Magic;
@@ -482,6 +484,9 @@ inline bool KiteClusterMatchesExactCut(
     GPUInstanceData inst,
     DAGCutConstants cut)
 {
+    if ((node.LinksAndFlags.w & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u) {
+        return true;
+    }
     float selfProjErr = KiteComputeDAGProjectedError(node.SelfSphere, node.ConeAxisAndError.w, inst, cut);
     if (!(selfProjErr <= cut.ProjectionParams.y)) {
         return false;

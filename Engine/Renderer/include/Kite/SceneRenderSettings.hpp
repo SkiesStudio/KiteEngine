@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/ViewportDebugDrawSettings.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -30,27 +31,33 @@ namespace Kite {
     };
 
     enum class NaniteVisualizeMode : uint8_t {
-        None               = 0,
-        Triangles          = 1,
-        Clusters           = 2,
-        DAGLevels          = 3,
-        HWRasterVsSWRaster = 4,
-        OverdrawHeatmap    = 5,
-        PageStreaming      = 6
+        None                  = 0,
+        Triangles             = 1,
+        Clusters              = 2,
+        DAGLevels             = 3,
+        HWRasterVsSWRaster    = 4,
+        OverdrawHeatmap       = 5,
+        PageStreaming         = 6,
+        VirtualShadowPages    = 7,
+        VirtualShadowCacheHit = 8,
+        SkeletalNaniteClusters = 9
     };
 
-    inline constexpr uint32_t kNaniteVisualizeModeCount = 7u;
+    inline constexpr uint32_t kNaniteVisualizeModeCount = 10u;
 
     inline const char* NaniteVisualizeModeName(NaniteVisualizeMode mode) {
         switch (mode) {
-            case NaniteVisualizeMode::None:               return "None";
-            case NaniteVisualizeMode::Triangles:          return "Triangles";
-            case NaniteVisualizeMode::Clusters:           return "Clusters";
-            case NaniteVisualizeMode::DAGLevels:          return "DAG Levels";
-            case NaniteVisualizeMode::HWRasterVsSWRaster: return "HW vs SW Raster";
-            case NaniteVisualizeMode::OverdrawHeatmap:    return "Overdraw Heatmap";
-            case NaniteVisualizeMode::PageStreaming:      return "Page Streaming";
-            default:                                      return "None";
+            case NaniteVisualizeMode::None:                   return "None";
+            case NaniteVisualizeMode::Triangles:              return "Triangles";
+            case NaniteVisualizeMode::Clusters:               return "Clusters";
+            case NaniteVisualizeMode::DAGLevels:              return "DAG Levels";
+            case NaniteVisualizeMode::HWRasterVsSWRaster:     return "HW vs SW Raster";
+            case NaniteVisualizeMode::OverdrawHeatmap:        return "Overdraw Heatmap";
+            case NaniteVisualizeMode::PageStreaming:          return "Page Streaming";
+            case NaniteVisualizeMode::VirtualShadowPages:     return "VSM Pages";
+            case NaniteVisualizeMode::VirtualShadowCacheHit:  return "VSM Cache Hit";
+            case NaniteVisualizeMode::SkeletalNaniteClusters: return "Skeletal Nanite Clusters";
+            default:                                          return "None";
         }
     }
 
@@ -172,6 +179,11 @@ namespace Kite {
         uint32_t VSMDirectionalClipmapCount = 4u;
         float VSMClipmap0WorldExtent = 16.0f;
         uint32_t VSMPhysicalPoolBudgetMB = 64u;
+        VSMFilterMode VSMFilter = VSMFilterMode::SoftPCF;
+        float VSMClipmapTransitionFraction = 0.10f;
+        uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
+        bool VSMAllowM23ExhaustionFallback = true;
+        uint32_t SkeletalDeformedArenaBudgetMB = 32u;
     };
 
 }

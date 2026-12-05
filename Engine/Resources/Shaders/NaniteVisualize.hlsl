@@ -1,5 +1,6 @@
-// NaniteVisualize.hlsl - M26-F1.1 Fullscreen Nanite Virtual Geometry Diagnostic Overlay (SM 6.0)
-// Renders Triangles, Clusters, DAGLevels, HWRasterVsSWRaster, OverdrawHeatmap, and PageStreaming overlays.
+// NaniteVisualize.hlsl - M26-F1.1 + M29-E1.1 Fullscreen Nanite & VSM Diagnostic Overlay (SM 6.0)
+// Renders Triangles, Clusters, DAGLevels, HWRasterVsSWRaster, OverdrawHeatmap, PageStreaming,
+// VirtualShadowPages, VirtualShadowCacheHit, and SkeletalNaniteClusters overlays.
 
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
@@ -11,10 +12,29 @@
 #define KITE_NANITE_VIS_MODE_HW_VS_SW_RASTER     4u
 #define KITE_NANITE_VIS_MODE_OVERDRAW_HEATMAP    5u
 #define KITE_NANITE_VIS_MODE_PAGE_STREAMING      6u
+#define KITE_NANITE_VIS_MODE_VSM_PAGES           7u
+#define KITE_NANITE_VIS_MODE_VSM_CACHE_HIT       8u
+#define KITE_NANITE_VIS_MODE_SKELETAL_CLUSTERS   9u
 
 #define KITE_NANITE_VIS_FLAG_HAS_ATOMIC_OVERDRAW 1u
 #define KITE_NANITE_VIS_FLAG_SHOW_BORDERS        2u
 #define KITE_NANITE_VIS_FLAG_LINEAR_OUTPUT       4u
+#define KITE_NANITE_VIS_FLAG_HAS_VSM             8u
+#define KITE_NANITE_VIS_FLAG_HAS_DEFORMED_ARENA  16u
+
+#define KITE_VIS_VSM_PAGE_FLAG_MAPPED            (1u << 12u)
+#define KITE_VIS_VSM_PAGE_FLAG_DIRTY             (1u << 14u)
+#define KITE_VIS_VSM_PAGE_FLAG_VALID             (1u << 15u)
+
+struct NaniteVisVSMViewDesc
+{
+    float4x4 LightViewProjection;
+    float4x4 LightView;
+    float4   LightPositionOrDir;
+    int4     ToroidalPageOffset;
+    uint4    TableLayoutAndFlags;
+    float4   ProjectionParams;
+};
 
 cbuffer NaniteVisualizeCB : register(b0, space0)
 {
@@ -32,15 +52,26 @@ cbuffer NaniteVisualizeCB : register(b0, space0)
     uint  u_ClustersPerPage;
     float u_OverdrawScale;
     float u_BackgroundDim;
+
+    float4x4 u_InvViewProjection;
+
+    uint  u_DeformedArenaTotalBytes;
+    uint  u_VSMDirectionalViewCount;
+    uint  u_VSMTotalViewCount;
+    uint  u_VSMPageTableEntryCount;
 };
 
-Texture2D<uint>                      g_VisBuffer        : register(t0, space8);
-Texture2D<uint>                      g_OverdrawTex      : register(t1, space8);
-StructuredBuffer<VisDrawRecord>      g_VisDrawRecords   : register(t2, space8);
-StructuredBuffer<GPUSelectedCluster> g_SelectedClusters : register(t3, space8);
-ByteAddressBuffer                    g_GeometryArena    : register(t4, space8);
-StructuredBuffer<GPUInstanceData>    g_Instances        : register(t5, space8);
-StructuredBuffer<uint>               g_PageStates       : register(t6, space8);
+Texture2D<uint>                         g_VisBuffer        : register(t0, space8);
+Texture2D<uint>                         g_OverdrawTex      : register(t1, space8);
+StructuredBuffer<VisDrawRecord>         g_VisDrawRecords   : register(t2, space8);
+StructuredBuffer<GPUSelectedCluster>    g_SelectedClusters : register(t3, space8);
+ByteAddressBuffer                       g_GeometryArena    : register(t4, space8);
+StructuredBuffer<GPUInstanceData>       g_Instances        : register(t5, space8);
+StructuredBuffer<uint>                  g_PageStates       : register(t6, space8);
+ByteAddressBuffer                       g_DeformedArena    : register(t7, space8);
+StructuredBuffer<uint>                  g_VSMPageTable     : register(t8, space8);
+StructuredBuffer<NaniteVisVSMViewDesc>  g_VSMViews         : register(t9, space8);
+Texture2D<float>                        g_SceneDepth       : register(t10, space8);
 
 struct NaniteVisVSOut
 {
@@ -102,6 +133,94 @@ uint LoadVisIDClamped(int2 px)
     return g_VisBuffer.Load(int3(clamped, 0));
 }
 
+int PositiveModVis(int value, int modulus)
+{
+    int m = value % modulus;
+    return (m < 0) ? (m + modulus) : m;
+}
+
+bool LookupVSMVisPage(int2 px,
+                      out uint outViewIdx,
+                      out uint2 outPageXY,
+                      out uint outEntry,
+                      out float2 outPageFrac)
+{
+    outViewIdx = 0u;
+    outPageXY = uint2(0u, 0u);
+    outEntry = 0u;
+    outPageFrac = float2(0.5f, 0.5f);
+
+    if ((u_Flags & KITE_NANITE_VIS_FLAG_HAS_VSM) == 0u ||
+        u_VSMTotalViewCount == 0u || u_VSMPageTableEntryCount == 0u)
+    {
+        return false;
+    }
+
+    const float depth = g_SceneDepth.Load(int3(px, 0));
+    if (!isfinite(depth) || depth <= 0.0f || depth >= 0.999999f)
+    {
+        return false;
+    }
+
+    const float ndcX = ((float(px.x) + 0.5f) / max(float(u_Width), 1.0f)) * 2.0f - 1.0f;
+    const float ndcY = 1.0f - ((float(px.y) + 0.5f) / max(float(u_Height), 1.0f)) * 2.0f;
+    const float4 clipH = mul(u_InvViewProjection, float4(ndcX, ndcY, depth, 1.0f));
+    if (abs(clipH.w) <= 1e-6f)
+    {
+        return false;
+    }
+    const float3 worldPos = clipH.xyz / clipH.w;
+
+    const uint viewCount = min(u_VSMTotalViewCount, 54u);
+    [loop]
+    for (uint vi = 0u; vi < viewCount; ++vi)
+    {
+        const NaniteVisVSMViewDesc view = g_VSMViews[vi];
+        if ((view.TableLayoutAndFlags.w & 1u) == 0u || view.TableLayoutAndFlags.y == 0u)
+        {
+            continue;
+        }
+        const float4 lClip = mul(view.LightViewProjection, float4(worldPos, 1.0f));
+        if (lClip.w <= 1e-5f)
+        {
+            continue;
+        }
+        const float3 lNdc = lClip.xyz / lClip.w;
+        if (lNdc.z < 0.0f || lNdc.z > 1.0f)
+        {
+            continue;
+        }
+        const float2 lUv = float2(lNdc.x * 0.5f + 0.5f, 0.5f - lNdc.y * 0.5f);
+        if (lUv.x < 0.0f || lUv.x >= 1.0f || lUv.y < 0.0f || lUv.y >= 1.0f)
+        {
+            continue;
+        }
+
+        const uint dim = view.TableLayoutAndFlags.y;
+        const float2 pageF = lUv * float(dim);
+        const int2 vPageXY = clamp(int2(floor(pageF)), int2(0, 0), int2(int(dim) - 1, int(dim) - 1));
+        const int2 wPageXY = int2(
+            PositiveModVis(vPageXY.x + view.ToroidalPageOffset.x, int(dim)),
+            PositiveModVis(vPageXY.y + view.ToroidalPageOffset.y, int(dim)));
+        const uint entryIdx = view.TableLayoutAndFlags.x + uint(wPageXY.y) * dim + uint(wPageXY.x);
+        if (entryIdx >= u_VSMPageTableEntryCount)
+        {
+            continue;
+        }
+
+        const uint entry = g_VSMPageTable[entryIdx];
+        if ((entry & KITE_VIS_VSM_PAGE_FLAG_MAPPED) != 0u || vi + 1u == viewCount)
+        {
+            outViewIdx = vi;
+            outPageXY = uint2(wPageXY);
+            outEntry = entry;
+            outPageFrac = frac(pageF);
+            return true;
+        }
+    }
+    return false;
+}
+
 float4 PSMain(NaniteVisVSOut input) : SV_Target0
 {
     const int2 px = int2(input.PositionCS.xy);
@@ -110,9 +229,48 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
         discard;
     }
 
+    const bool showBorders = (u_Flags & KITE_NANITE_VIS_FLAG_SHOW_BORDERS) != 0u;
     const uint packedVisID = g_VisBuffer.Load(int3(px, 0));
     if (packedVisID == 0u)
     {
+        if (u_Mode == KITE_NANITE_VIS_MODE_VSM_PAGES || u_Mode == KITE_NANITE_VIS_MODE_VSM_CACHE_HIT)
+        {
+            uint vsmViewIdx = 0u;
+            uint2 vsmPageXY = uint2(0u, 0u);
+            uint vsmEntry = 0u;
+            float2 vsmFrac = float2(0.5f, 0.5f);
+            if (LookupVSMVisPage(px, vsmViewIdx, vsmPageXY, vsmEntry, vsmFrac))
+            {
+                float3 vsmRgb = float3(0.0f, 0.0f, 0.0f);
+                if (u_Mode == KITE_NANITE_VIS_MODE_VSM_PAGES)
+                {
+                    vsmRgb = IDToBrightColor(vsmViewIdx * 16384u + vsmPageXY.y * 128u + vsmPageXY.x + 11u, 0.80f, 0.92f);
+                    if (showBorders && (vsmFrac.x < 0.04f || vsmFrac.x > 0.96f || vsmFrac.y < 0.04f || vsmFrac.y > 0.96f))
+                    {
+                        vsmRgb *= 0.35f;
+                    }
+                }
+                else
+                {
+                    const bool mapped = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_MAPPED) != 0u;
+                    const bool dirty  = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_DIRTY) != 0u;
+                    const bool valid  = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_VALID) != 0u;
+                    if (mapped && valid && !dirty)      vsmRgb = float3(0.10f, 0.88f, 0.32f);
+                    else if (mapped && dirty)           vsmRgb = float3(0.96f, 0.24f, 0.14f);
+                    else if (mapped)                    vsmRgb = float3(0.96f, 0.72f, 0.12f);
+                    else                                vsmRgb = float3(0.20f, 0.22f, 0.86f);
+                    if (showBorders && (vsmFrac.x < 0.04f || vsmFrac.x > 0.96f || vsmFrac.y < 0.04f || vsmFrac.y > 0.96f))
+                    {
+                        vsmRgb *= 0.60f;
+                    }
+                }
+                if ((u_Flags & KITE_NANITE_VIS_FLAG_LINEAR_OUTPUT) != 0u)
+                {
+                    vsmRgb = pow(max(vsmRgb, 0.0f), 2.2f);
+                }
+                return float4(saturate(vsmRgb), 1.0f);
+            }
+        }
         return float4(0.03f, 0.04f, 0.06f, saturate(u_BackgroundDim));
     }
 
@@ -145,6 +303,13 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
         inst = g_Instances[instIdx];
     }
 
+    const bool isDeformed =
+        ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_DEFORMED_ARENA) != 0u) ||
+        ((sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u) ||
+        ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
+    const bool readFromDeformed = isDeformed && ((u_Flags & KITE_NANITE_VIS_FLAG_HAS_DEFORMED_ARENA) != 0u);
+    const uint activeArenaBytes = readFromDeformed ? u_DeformedArenaTotalBytes : u_ArenaTotalBytes;
+
     uint dagLevel = 0xFFFFFFFFu;
     uint parentGroup = 0u;
     const uint hierOff = inst.ClusterAndReserved.y;
@@ -154,28 +319,36 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
     if (effectiveClusterIdx != KITE_CDAG_INVALID_INDEX &&
         hierOff != 0xFFFFFFFFu &&
         (hierOff & 3u) == 0u &&
-        hierOff + 64u <= u_ArenaTotalBytes)
+        hierOff + 64u <= activeArenaBytes)
     {
-        const uint magic = g_GeometryArena.Load(hierOff);
+        const uint magic = readFromDeformed ? g_DeformedArena.Load(hierOff) : g_GeometryArena.Load(hierOff);
         if (magic == KITE_CBVH_MAGIC)
         {
-            const uint totalNodes = g_GeometryArena.Load(hierOff + 24u);
-            const uint dagNodesOff = g_GeometryArena.Load(hierOff + 40u);
+            const uint totalNodes = readFromDeformed ? g_DeformedArena.Load(hierOff + 24u) : g_GeometryArena.Load(hierOff + 24u);
+            const uint dagNodesOff = readFromDeformed ? g_DeformedArena.Load(hierOff + 40u) : g_GeometryArena.Load(hierOff + 40u);
             if (effectiveClusterIdx < totalNodes &&
                 (dagNodesOff & 3u) == 0u &&
-                hierOff + dagNodesOff + (effectiveClusterIdx + 1u) * 96u <= u_ArenaTotalBytes)
+                hierOff + dagNodesOff + (effectiveClusterIdx + 1u) * 96u <= activeArenaBytes)
             {
-                const GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, dagNodesOff, effectiveClusterIdx);
+                GPUClusterDAGNode node = (GPUClusterDAGNode)0;
+                if (readFromDeformed)
+                {
+                    node = KiteLoadDAGNode(g_DeformedArena, hierOff, dagNodesOff, effectiveClusterIdx);
+                }
+                else
+                {
+                    node = KiteLoadDAGNode(g_GeometryArena, hierOff, dagNodesOff, effectiveClusterIdx);
+                }
                 dagLevel = node.IndexRangeAndMeta.z;
                 parentGroup = node.LinksAndFlags.y;
             }
         }
-        else if (magic == KITE_CDAG_MAGIC)
+        else if (magic == KITE_CDAG_MAGIC && !readFromDeformed)
         {
             const GPUClusterDAGHeader hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
             if (effectiveClusterIdx < hdr.NodeCount &&
                 (hdr.NodesByteOffset & 3u) == 0u &&
-                hierOff + hdr.NodesByteOffset + (effectiveClusterIdx + 1u) * 96u <= u_ArenaTotalBytes)
+                hierOff + hdr.NodesByteOffset + (effectiveClusterIdx + 1u) * 96u <= activeArenaBytes)
             {
                 const GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, effectiveClusterIdx);
                 dagLevel = node.IndexRangeAndMeta.z;
@@ -184,7 +357,6 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
         }
     }
 
-    const bool showBorders = (u_Flags & KITE_NANITE_VIS_FLAG_SHOW_BORDERS) != 0u;
     float3 rgb = float3(0.5f, 0.5f, 0.5f);
 
     if (u_Mode == KITE_NANITE_VIS_MODE_TRIANGLES)
@@ -312,6 +484,77 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
             else
             {
                 rgb = float3(0.38f, 0.30f, 0.58f);
+            }
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_VSM_PAGES)
+    {
+        uint vsmViewIdx = 0u;
+        uint2 vsmPageXY = uint2(0u, 0u);
+        uint vsmEntry = 0u;
+        float2 vsmFrac = float2(0.5f, 0.5f);
+        if (LookupVSMVisPage(px, vsmViewIdx, vsmPageXY, vsmEntry, vsmFrac))
+        {
+            rgb = IDToBrightColor(vsmViewIdx * 16384u + vsmPageXY.y * 128u + vsmPageXY.x + 11u, 0.80f, 0.92f);
+            if (showBorders && (vsmFrac.x < 0.04f || vsmFrac.x > 0.96f || vsmFrac.y < 0.04f || vsmFrac.y > 0.96f))
+            {
+                rgb *= 0.35f;
+            }
+        }
+        else
+        {
+            const float clusterShade = 0.86f + 0.14f * float(HashUint32(drawIdx + 17u) & 0xFFu) / 255.0f;
+            rgb = float3(0.45f, 0.18f, 0.72f) * clusterShade;
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_VSM_CACHE_HIT)
+    {
+        uint vsmViewIdx = 0u;
+        uint2 vsmPageXY = uint2(0u, 0u);
+        uint vsmEntry = 0u;
+        float2 vsmFrac = float2(0.5f, 0.5f);
+        if (LookupVSMVisPage(px, vsmViewIdx, vsmPageXY, vsmEntry, vsmFrac))
+        {
+            const bool mapped = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_MAPPED) != 0u;
+            const bool dirty  = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_DIRTY) != 0u;
+            const bool valid  = (vsmEntry & KITE_VIS_VSM_PAGE_FLAG_VALID) != 0u;
+            if (mapped && valid && !dirty)      rgb = float3(0.10f, 0.88f, 0.32f);
+            else if (mapped && dirty)           rgb = float3(0.96f, 0.24f, 0.14f);
+            else if (mapped)                    rgb = float3(0.96f, 0.72f, 0.12f);
+            else                                rgb = float3(0.20f, 0.22f, 0.86f);
+            if (showBorders && (vsmFrac.x < 0.04f || vsmFrac.x > 0.96f || vsmFrac.y < 0.04f || vsmFrac.y > 0.96f))
+            {
+                rgb *= 0.60f;
+            }
+        }
+        else
+        {
+            const float clusterShade = 0.86f + 0.14f * float(HashUint32(drawIdx + 29u) & 0xFFu) / 255.0f;
+            rgb = float3(0.08f, 0.45f, 0.52f) * clusterShade;
+        }
+    }
+    else if (u_Mode == KITE_NANITE_VIS_MODE_SKELETAL_CLUSTERS)
+    {
+        const uint clusterSeed = instIdx * 4099u +
+            ((effectiveClusterIdx != KITE_CDAG_INVALID_INDEX) ? effectiveClusterIdx : drawIdx) + 19u;
+        if (isDeformed)
+        {
+            rgb = IDToBrightColor(clusterSeed, 0.92f, 0.98f);
+        }
+        else
+        {
+            rgb = float3(0.16f, 0.20f, 0.28f);
+        }
+        if (showBorders)
+        {
+            const uint myDraw = packedVisID >> 7u;
+            const uint lDraw = LoadVisIDClamped(px + int2(-1, 0)) >> 7u;
+            const uint rDraw = LoadVisIDClamped(px + int2( 1, 0)) >> 7u;
+            const uint uDraw = LoadVisIDClamped(px + int2( 0,-1)) >> 7u;
+            const uint dDraw = LoadVisIDClamped(px + int2( 0, 1)) >> 7u;
+            if (lDraw != myDraw || rDraw != myDraw || uDraw != myDraw || dDraw != myDraw)
+            {
+                rgb *= (isDeformed ? 0.30f : 0.70f);
             }
         }
     }

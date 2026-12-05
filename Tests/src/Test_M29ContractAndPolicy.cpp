@@ -1,5 +1,7 @@
+#include <Kite/ClusterDAGData.hpp>
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MemoryTelemetry.hpp>
@@ -8,12 +10,19 @@
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/SkeletalClusterData.hpp>
+#include <Kite/SkeletalGeometryCooker.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -66,6 +75,12 @@ namespace {
                     kVSMConsumerPageTableBindPoint == 15u &&
                     kVSMConsumerViewsBindPoint == 16u,
                     "VSM consumer space2 bindings must sit at b13 / t14..t16 to avoid Vulkan collisions");
+
+        ok &= Check(static_cast<uint32_t>(VSMFilterMode::HardPCF) == 0u &&
+                    static_cast<uint32_t>(VSMFilterMode::SoftPCF) == 1u &&
+                    static_cast<uint32_t>(VSMFilterMode::PCSS) == 2u &&
+                    static_cast<uint32_t>(VSMFilterMode::SMRT) == 3u,
+                    "VSMFilterMode numeric values must match VSMCommon.hlsli ABI");
 
         return ok;
     }
@@ -594,14 +609,35 @@ namespace {
                     frameSubPage.ViewDesc.LightViewProjection == frame0.ViewDesc.LightViewProjection,
                     "Sub-page camera movement must leave LightViewProjection & toroidal offset unchanged");
 
-        // Multi-meter jump (e.g., 2m along X, still < 16m clipmap) scrolls modularly without full invalidation
+        // Multi-meter jump (e.g., 2m along X, -1.5m along Y/Z, still within clipmap depth corridor)
+        // must preserve exact toroidal wrapped page coordinates AND depth for static world points.
+        const glm::vec3 staticPoint{ 1.25f, -0.5f, -1.75f };
+        auto projectWrappedPageAndDepth = [&](const VSMViewDesc& view, glm::ivec2& outWrappedPage, float& outNdcZ) {
+            const glm::vec4 clip = view.LightViewProjection * glm::vec4(staticPoint, 1.0f);
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            const glm::vec2 uv(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+            const int32_t dim = static_cast<int32_t>(view.TableLayoutAndFlags.y);
+            const glm::ivec2 page(
+                static_cast<int32_t>(std::floor(uv.x * static_cast<float>(dim))),
+                static_cast<int32_t>(std::floor(uv.y * static_cast<float>(dim))));
+            outWrappedPage = WrapToroidalPageCoord(
+                page, glm::ivec2(view.ToroidalPageOffset.x, view.ToroidalPageOffset.y), static_cast<uint32_t>(dim));
+            outNdcZ = ndc.z;
+        };
+        glm::ivec2 page0{}, pageScroll{};
+        float z0 = 0.0f, zScroll = 0.0f;
+        projectWrappedPageAndDepth(frame0.ViewDesc, page0, z0);
+
         const auto frameScroll = ComputeToroidalClipmapLevel(
-            glm::dvec3(2.05, 0.02, 0.03), lightDir, 0u, extent0, depthRange, prevState);
+            glm::dvec3(2.05, -1.48, -1.22), lightDir, 0u, extent0, depthRange, prevState);
+        projectWrappedPageAndDepth(frameScroll.ViewDesc, pageScroll, zScroll);
         ok &= Check(!frameScroll.FullInvalidation &&
                     (frameScroll.DeltaPages.x != 0 || frameScroll.DeltaPages.y != 0) &&
                     frameScroll.NewToroidalOffset.x >= 0 && frameScroll.NewToroidalOffset.x < 128 &&
-                    frameScroll.NewToroidalOffset.y >= 0 && frameScroll.NewToroidalOffset.y < 128,
-                    "In-window camera scroll must shift toroidal page offset modularly without full invalidation");
+                    frameScroll.NewToroidalOffset.y >= 0 && frameScroll.NewToroidalOffset.y < 128 &&
+                    page0 == pageScroll &&
+                    std::abs(z0 - zScroll) < 1e-5f,
+                    "In-window 3D camera scroll must preserve toroidal wrapped X/Y page coords and NDC depth");
 
         // Light direction rotation forces full invalidation and resets toroidal offset
         const auto frameDirFlip = ComputeToroidalClipmapLevel(
@@ -698,6 +734,386 @@ namespace {
         return ok;
     }
 
+    bool TestVSMPageCacheEditPlayInvalidationAndCacheHit() {
+        using namespace Kite;
+        bool ok = true;
+
+        VSMPageCache cache;
+        const float extent0 = 16.0f;
+        const float depthRange = 256.0f;
+        const glm::vec3 lightDir = glm::normalize(glm::vec3(0.35f, 1.0f, 0.45f));
+
+        std::vector<VSMViewDesc> views(4u);
+        VSMClipmapPrevState prevStates[4]{};
+        auto buildViews = [&](const glm::dvec3& camPos) {
+            uint32_t stripsInvalidated = 0u;
+            for (uint32_t c = 0u; c < 4u; ++c) {
+                const auto res = ComputeToroidalClipmapLevel(camPos, lightDir, c, extent0, depthRange, prevStates[c]);
+                if (!res.FullInvalidation && (res.DeltaPages.x != 0 || res.DeltaPages.y != 0)) {
+                    (void)res.DeltaPages;
+                    ++stripsInvalidated;
+                }
+                views[c] = res.ViewDesc;
+                prevStates[c].OriginPages = res.OriginPages;
+                prevStates[c].ToroidalOffset = res.NewToroidalOffset;
+                prevStates[c].OriginDepthPage = res.OriginDepthPage;
+                prevStates[c].LightDirection = glm::vec3(res.ViewDesc.LightPositionOrDir);
+                prevStates[c].Valid = true;
+            }
+            return stripsInvalidated;
+        };
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+
+        RenderWorld world{};
+        RenderMeshInstance floor{};
+        floor.EntityID = 1u;
+        floor.StableUUID = 1001ull;
+        floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -1.0f, 0.0f }), { 12.0f, 0.5f, 12.0f });
+        floor.PrevWorldTransform = floor.WorldTransform;
+        floor.CastsShadows = true;
+        world.Meshes.push_back(floor);
+
+        RenderMeshInstance crate{};
+        crate.EntityID = 2u;
+        crate.StableUUID = 1002ull;
+        crate.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.5f, 0.0f });
+        crate.PrevWorldTransform = crate.WorldTransform;
+        crate.CastsShadows = true;
+        world.Meshes.push_back(crate);
+
+        std::vector<uint32_t> pageTable(kVSMPageTableMaxEntries, 0u);
+        std::vector<uint32_t> reqBits(kVSMPageTableMaxEntries, 0u);
+        std::vector<VSMPhysicalTileMeta> tiles(kVSMMaxPhysicalPages);
+
+        VSMPageCache::BuildBootstrapPageRequests(world, views, pageTable, reqBits);
+        (void)cache.DiffAndInvalidate(world, views, pageTable);
+        const auto a0 = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 1ull, views, reqBits, pageTable, tiles);
+        std::vector<uint32_t> dirtyTiles;
+        VSMPageCache::CollectDirtyPhysicalTiles(views, pageTable, dirtyTiles);
+        ok &= Check(a0.AllocatedPages > 0u && !dirtyTiles.empty(),
+                    "Initial VSM frame must allocate pages and collect dirty tiles");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Static frame -> rebuild views with valid prevStates (no full invalidation), expect 100% cache hit
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        const auto invStatic = cache.DiffAndInvalidate(world, views, pageTable);
+        const auto aStatic = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 2ull, views, reqBits, pageTable, tiles);
+        VSMPageCache::CollectDirtyPhysicalTiles(views, pageTable, dirtyTiles);
+        ok &= Check(invStatic.InvalidatedPages == 0u && aStatic.DirtyPages == 0u &&
+                    dirtyTiles.empty() && aStatic.ReusedPages == aStatic.RequestedPages,
+                    "Static VSM frame must achieve 100% cache reuse and 0 dirty tiles");
+
+        // Edit-Mode caster move (HasMotionHistory=false, only WorldTransform changes) -> must invalidate BOTH old & new AABBs
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 3.0f, 0.5f, 0.0f });
+        const auto invEditMove = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invEditMove.MovedOrResizedCasters == 1u && invEditMove.InvalidatedPages > 0u,
+                    "Edit-Mode caster move must trigger DiffAndInvalidate");
+        VSMPageCache::BuildBootstrapPageRequests(world, views, pageTable, reqBits);
+        AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 3ull, views, reqBits, pageTable, tiles);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Toggle CastsShadows off -> must invalidate caster footprint
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].CastsShadows = false;
+        const auto invToggle = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invToggle.ToggledCasters == 1u && invToggle.InvalidatedPages > 0u,
+                    "CastsShadows toggle must invalidate overlapping cached pages");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Re-enable CastsShadows and rasterize, then Delete caster -> must invalidate footprint
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes[1].CastsShadows = true;
+        (void)cache.DiffAndInvalidate(world, views, pageTable);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        world.Meshes.pop_back();
+        const auto invDelete = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invDelete.DeletedCasters == 1u && invDelete.InvalidatedPages > 0u,
+                    "Deleted shadow caster must be tracked and invalidated cleanly");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // VPAG upgrade invalidation + WPO dynamic invalidation
+        buildViews(glm::dvec3(0.0, 1.0, 2.0));
+        cache.QueueVPAGUpgradeInvalidation({ -1.0f, -1.0f, -1.0f }, { 1.0f, 1.0f, 1.0f });
+        const auto invVpag = cache.DiffAndInvalidate(world, views, pageTable);
+        ok &= Check(invVpag.VPAGUpgradesApplied == 1u && invVpag.InvalidatedPages > 0u,
+                    "VPAG upgrade notification must invalidate overlapping cached pages");
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        // Slow toroidal camera translation -> must invalidate only perimeter strip (>= 90% cache hit across active tiles)
+        std::vector<uint32_t> floorReqBits(kVSMPageTableMaxEntries, 0u);
+        for (uint32_t k = 0u; k < 100u; ++k) {
+            const uint32_t entryIdx = views[0].TableLayoutAndFlags.x + 20u * kVSMDirectionalPageTableDim + (10u + k);
+            floorReqBits[entryIdx] = kVSMPageFlagRequested;
+        }
+        (void)AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 6ull, views, floorReqBits, pageTable, tiles);
+        VSMPageCache::MarkDirtyPagesRasterized(views, pageTable);
+
+        for (uint32_t c = 0u; c < 4u; ++c) {
+            const auto res = ComputeToroidalClipmapLevel(
+                glm::dvec3(0.25, 1.0, 2.0), lightDir, c, extent0, depthRange, prevStates[c]);
+            if (!res.FullInvalidation && (res.DeltaPages.x != 0 || res.DeltaPages.y != 0)) {
+                InvalidateToroidalExposedStrips(
+                    res.ViewDesc.TableLayoutAndFlags.x,
+                    kVSMDirectionalPageTableDim,
+                    prevStates[c].ToroidalOffset,
+                    res.DeltaPages,
+                    pageTable,
+                    tiles);
+            }
+            views[c] = res.ViewDesc;
+        }
+        const auto aTor = AllocatePhysicalPagesPriorityTiered(kVSMMaxPhysicalPages, 7ull, views, floorReqBits, pageTable, tiles);
+        const float torHit = aTor.RequestedPages > 0u
+            ? static_cast<float>(aTor.ReusedPages) / static_cast<float>(aTor.RequestedPages)
+            : 0.0f;
+        ok &= Check(torHit >= 0.90f,
+                    "Slow toroidal camera scroll must preserve >= 90% cached VSM pages");
+
+        return ok;
+    }
+
+    bool TestRenderQualityPresetsAndLocalBudget() {
+        using namespace Kite;
+        bool ok = true;
+
+        // 1. Quality presets populate VSM budgets and ComputeRenderQualityBudgetReport includes VSMPoolMemoryBytes
+        SceneRenderSettings sLow{};
+        sLow.EnableVirtualShadowMaps = true;
+        ApplyRenderQualityPreset(sLow, RenderQualityPreset::Low);
+        ok &= Check(sLow.VSMDirectionalClipmapCount == 3u &&
+                    sLow.VSMPhysicalPoolBudgetMB == 16u &&
+                    sLow.VSMFilter == VSMFilterMode::HardPCF &&
+                    sLow.VSMLocalLightMaxResolution == 1024u &&
+                    DetectRenderQualityPreset(sLow) == RenderQualityPreset::Low,
+                    "Low quality preset must apply and round-trip VSM budget settings");
+
+        SceneRenderSettings sUltra{};
+        sUltra.EnableVirtualShadowMaps = true;
+        ApplyRenderQualityPreset(sUltra, RenderQualityPreset::Ultra);
+        ok &= Check(sUltra.VSMDirectionalClipmapCount == 6u &&
+                    sUltra.VSMPhysicalPoolBudgetMB == 64u &&
+                    sUltra.VSMFilter == VSMFilterMode::PCSS &&
+                    sUltra.VSMLocalLightMaxResolution == 4096u,
+                    "Ultra quality preset must configure 6 clipmaps, 64 MB pool, and PCSS");
+
+        const auto budgetUltra = ComputeRenderQualityBudgetReport(1920u, 1080u, sUltra);
+        ok &= Check(budgetUltra.VSMPoolMemoryBytes == 64ull * 1024ull * 1024ull &&
+                    budgetUltra.TotalEstimatedBudgetBytes >= budgetUltra.VSMPoolMemoryBytes,
+                    "ComputeRenderQualityBudgetReport must include VSMPoolMemoryBytes when VSM is enabled");
+
+        // 2. Proactive + hero-ranked local VSM budgeting under tight 256-page pool
+        RenderWorld heavyWorld{};
+        for (int i = 0; i < 16; ++i) {
+            RenderSpotLight spot{};
+            spot.Position = { -15.0f + static_cast<float>(i) * 2.0f, 3.0f, (i == 12) ? 1.5f : -35.0f };
+            spot.Direction = { 0.0f, -1.0f, 0.0f };
+            spot.Range = (i == 12) ? 20.0f : 8.0f;
+            spot.OuterAngle = 35.0f;
+            spot.Shadows.CastShadows = true;
+            heavyWorld.SpotLights.push_back(spot);
+        }
+        for (int i = 0; i < 2; ++i) {
+            RenderPointLight pt{};
+            pt.Position = { (i == 0) ? 0.0f : -20.0f, 2.0f, (i == 0) ? 1.0f : -40.0f };
+            pt.Radius = 10.0f;
+            pt.Shadows.CastShadows = true;
+            heavyWorld.PointLights.push_back(pt);
+        }
+
+        PerspectiveCamera cam(45.0f, 16.0f / 9.0f, 0.1f, 500.0f);
+        cam.SetPosition({ 0.0f, 2.0f, 5.0f });
+
+        std::vector<VSMViewDesc> views(4u);
+        std::vector<VSMPagePriorityTier> prios(4u, VSMPagePriorityTier::DirectionalMidFar);
+        VSMReceiverConstants recCB{};
+        const glm::vec3 lightDir{ 0.45f, 1.0f, 0.65f };
+        for (uint32_t c = 0u; c < 4u; ++c) {
+            const auto clip = ComputeToroidalClipmapLevel(
+                glm::dvec3(cam.GetPosition()), lightDir, c, 16.0f, 256.0f, VSMClipmapPrevState{});
+            views[c] = clip.ViewDesc;
+        }
+        VSMLocalBudgetPolicy tightPolicy{};
+        tightPolicy.MaxPhysicalPages = 256u;
+        tightPolicy.MaxLocalVirtualDim = 4096u;
+        tightPolicy.MaxActiveLocalViews = 12u; // Force candidate competition (16 + 12 = 28 > 12)
+        BuildLocalShadowViews(heavyWorld, cam, 1920u, 1080u, 4u, views, recCB, prios, tightPolicy);
+
+        bool allBoundsValid = true;
+        bool allDimsSteppedDown = true;
+        for (size_t vi = 4u; vi < views.size(); ++vi) {
+            const uint32_t base = views[vi].TableLayoutAndFlags.x;
+            const uint32_t dim = views[vi].TableLayoutAndFlags.y;
+            if (dim == 0u || (base + dim * dim) > kVSMPageTableMaxEntries) {
+                allBoundsValid = false;
+            }
+            if (dim > 8u) {
+                allDimsSteppedDown = false;
+            }
+        }
+        ok &= Check((views.size() - 4u) <= tightPolicy.MaxActiveLocalViews &&
+                    recCB.SpotLightViewIndex[12 / 4u][12 % 4u] != kVSMInvalidPageIndex &&
+                    allBoundsValid &&
+                    allDimsSteppedDown,
+                    "Tight VSMLocalBudgetPolicy must prioritize hero spot light, step down dims, and stay within page table");
+
+        return ok;
+    }
+
+    bool TestSkeletalClusterBuilderAndCookerSCLU() {
+        using namespace Kite;
+        bool ok = true;
+
+        // Build deterministic multi-submesh, multi-bone procedural SkeletalMeshData (16x16 quads = 512 tris)
+        SkeletalMeshData src{};
+        src.Name = "M29ProcSkel";
+        constexpr uint32_t kGrid = 16u;
+        src.Vertices.reserve((kGrid + 1u) * (kGrid + 1u));
+        for (uint32_t y = 0u; y <= kGrid; ++y) {
+            for (uint32_t x = 0u; x <= kGrid; ++x) {
+                SkeletalVertex v{};
+                v.Position = {
+                    (static_cast<float>(x) / static_cast<float>(kGrid) - 0.5f) * 2.0f,
+                    (static_cast<float>(y) / static_cast<float>(kGrid)) * 2.0f,
+                    0.05f * std::sin(static_cast<float>(x + y))
+                };
+                v.Normal = { 0.0f, 0.0f, 1.0f };
+                v.Tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+                v.TexCoord = {
+                    static_cast<float>(x) / static_cast<float>(kGrid),
+                    static_cast<float>(y) / static_cast<float>(kGrid)
+                };
+                const uint32_t b0 = std::min(3u, y / 4u);
+                const uint32_t b1 = std::min(3u, b0 + 1u);
+                if (b0 != b1) {
+                    v.JointIndices = { b0, b1, 0u, 0u };
+                    v.JointWeights = { 0.75f, 0.25f, 0.0f, 0.0f };
+                } else {
+                    v.JointIndices = { b0, 0u, 0u, 0u };
+                    v.JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+                }
+                src.Vertices.push_back(v);
+            }
+        }
+        for (uint32_t y = 0u; y < kGrid; ++y) {
+            for (uint32_t x = 0u; x < kGrid; ++x) {
+                const uint32_t i0 = y * (kGrid + 1u) + x;
+                const uint32_t i1 = i0 + 1u;
+                const uint32_t i2 = i0 + (kGrid + 1u);
+                const uint32_t i3 = i2 + 1u;
+                src.Indices.push_back(i0); src.Indices.push_back(i1); src.Indices.push_back(i2);
+                src.Indices.push_back(i1); src.Indices.push_back(i3); src.Indices.push_back(i2);
+            }
+        }
+        const uint32_t halfIdx = static_cast<uint32_t>((src.Indices.size() / 6u) * 3u);
+        src.MaterialSlots.push_back({ "slot_0", "Torso", "" });
+        src.MaterialSlots.push_back({ "slot_1", "Limb", "" });
+        src.Submeshes.push_back({ 0u, halfIdx, 0u });
+        src.Submeshes.push_back({ halfIdx, static_cast<uint32_t>(src.Indices.size()) - halfIdx, 1u });
+        for (const auto& v : src.Vertices) {
+            src.BoundsMin = glm::min(src.BoundsMin, v.Position);
+            src.BoundsMax = glm::max(src.BoundsMax, v.Position);
+        }
+
+        const auto clusterBuild = SkeletalGeometryCooker::BuildSkeletalClusters(src);
+        ok &= Check(clusterBuild.Success && clusterBuild.Data.IsValid(),
+                    "SkeletalGeometryCooker::BuildSkeletalClusters must succeed and produce valid SCLU data");
+        ok &= Check(clusterBuild.Data.Clusters.size() >= 5u &&
+                    clusterBuild.Data.BVHNodes.size() >= 1u &&
+                    clusterBuild.Data.SourceVertexCount == src.Vertices.size() &&
+                    clusterBuild.Data.SourceIndexCount == src.Indices.size(),
+                    "Built SCLU must emit >= 5 clusters + 4-way CBVH referencing canonical vertices");
+
+        uint32_t totalTris = 0u;
+        bool clusterBoundsValid = true;
+        for (const auto& c : clusterBuild.Data.Clusters) {
+            if (c.VertexAndTriRange.y < 3u || c.VertexAndTriRange.y > kSkeletalClusterMaxVertices ||
+                c.VertexAndTriRange.w == 0u || c.VertexAndTriRange.w > kSkeletalClusterMaxTriangles ||
+                c.BoneAndMaterialRange.y == 0u) {
+                clusterBoundsValid = false;
+            }
+            totalTris += c.VertexAndTriRange.w;
+        }
+        ok &= Check(clusterBoundsValid && totalTris == (src.Indices.size() / 3u),
+                    "All SCLU clusters must obey <=64v / <=126t, track active bones, and partition all triangles");
+
+        // GPU blob packing must be 100% bit-deterministic & 16-byte aligned
+        std::vector<uint8_t> blobA, blobB;
+        std::string err;
+        ok &= Check(SkeletalClusterBuilder::PackGPUBlob(clusterBuild.Data, blobA, &err) &&
+                    SkeletalClusterBuilder::PackGPUBlob(clusterBuild.Data, blobB, &err) &&
+                    blobA == blobB && blobA.size() >= sizeof(SkeletalClusterGPUHeader),
+                    "PackGPUBlob must be deterministic and cover header + cluster buffers");
+        SkeletalClusterGPUHeader gpuHdr{};
+        std::memcpy(&gpuHdr, blobA.data(), sizeof(gpuHdr));
+        ok &= Check(gpuHdr.Magic == kSkeletalClusterGPUMagic &&
+                    gpuHdr.ClusterCount == clusterBuild.Data.Clusters.size() &&
+                    (gpuHdr.DescriptorsByteOffset % 16u) == 0u &&
+                    (gpuHdr.VertexIndicesByteOffset % 16u) == 0u &&
+                    (gpuHdr.LocalTrianglesByteOffset % 16u) == 0u &&
+                    (gpuHdr.ActiveBonesByteOffset % 16u) == 0u &&
+                    (gpuHdr.BVHNodesByteOffset % 16u) == 0u &&
+                    (gpuHdr.BVHClusterIndicesByteOffset % 16u) == 0u &&
+                    gpuHdr.TotalBlobBytes == blobA.size(),
+                    "SkeletalClusterGPUHeader must expose 'SCLU' magic and 16-byte aligned section offsets");
+
+        // Cooker KTDC v3 serialization + zero vertex duplication decode round-trip
+        SkeletalGeometryCookRequest cookReq{};
+        cookReq.GenerateNaniteClusters = true;
+        const SHA256Digest productKey = SkeletalGeometryCooker::ComputeSkeletalMeshProductKey(
+            42ull, "Characters/M29ProcSkel.ksm", {}, {}, {}, cookReq.LODProfile, false, true);
+        const SHA256Digest noClusterKey = SkeletalGeometryCooker::ComputeSkeletalMeshProductKey(
+            42ull, "Characters/M29ProcSkel.ksm", {}, {}, {}, cookReq.LODProfile, false, false);
+        ok &= Check(productKey != noClusterKey,
+                    "ComputeSkeletalMeshProductKey must distinguish generateClusters=true vs false");
+
+        std::vector<uint8_t> ktdcBytes;
+        SkeletalClusterData cookedClusters{};
+        ok &= Check(SkeletalGeometryCooker::CookSkeletalMeshBinary(
+                        src, "rig_sig_m29", productKey, cookReq, false, ktdcBytes, err, nullptr, &cookedClusters),
+                    "CookSkeletalMeshBinary with GenerateNaniteClusters=true must succeed");
+
+        SkeletalMeshData decoded{};
+        std::string decodedSig;
+        ok &= Check(AnimationAssetCodec::DecodeGeometry(ktdcBytes, decoded, &decodedSig, &err, "rig_sig_m29"),
+                    "AnimationAssetCodec::DecodeGeometry must decode KTDC SKLG container with SCLU");
+        ok &= Check(decoded.Vertices.size() == src.Vertices.size() &&
+                    decoded.ClusterData != nullptr &&
+                    *decoded.ClusterData == clusterBuild.Data,
+                    "Decoded SKLG SCLU must round-trip without duplicating canonical SkeletalVertex storage");
+
+        const auto skelMesh = SkeletalMesh::Create(decoded, &err);
+        ok &= Check(skelMesh != nullptr && skelMesh->HasClusterData() &&
+                    skelMesh->GetClusterData()->Clusters.size() == clusterBuild.Data.Clusters.size(),
+                    "SkeletalMesh::Create must preserve cooked ClusterData");
+
+        // Corrupt SCLU section must recover gracefully without invalidating BASE skeletal mesh load
+        SectionedBinaryReader ktdcReader;
+        ok &= Check(ktdcReader.Parse(ktdcBytes, kSkeletalGeometryKTDCDomain, &err),
+                    "SectionedBinaryReader must parse SKLG KTDC bytes");
+        const auto* scluEntry = ktdcReader.FindSection(kSkeletalClusterSectionFourCC);
+        ok &= Check(scluEntry != nullptr &&
+                    (scluEntry->SectionFlags & KTDC_SECTION_OPTIONAL_FALLBACK) != 0u,
+                    "SCLU section must be marked KTDC_SECTION_OPTIONAL_FALLBACK");
+        if (scluEntry != nullptr && scluEntry->Offset64 + scluEntry->Size64 <= ktdcBytes.size()) {
+            std::vector<uint8_t> corruptKtdc = ktdcBytes;
+            corruptKtdc[static_cast<size_t>(scluEntry->Offset64) + 12u] ^= 0xFFu;
+            SkeletalMeshData recovered{};
+            ok &= Check(AnimationAssetCodec::DecodeGeometry(corruptKtdc, recovered, nullptr, &err, "rig_sig_m29") &&
+                        recovered.ClusterData == nullptr &&
+                        !recovered.ClusterDiagnostic.empty(),
+                        "Corrupt optional SCLU section must gracefully fall back without breaking BASE skeletal mesh");
+        }
+
+        ok &= Check(kGPUInstanceFlagDeformedArena == 8192u &&
+                    kSelectedClusterFlagDeformedArena == 16u &&
+                    kVisMaterialFlagDeformedArena == 4096u,
+                    "M29 deformed arena ABI flags must match HLSL constants");
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -709,6 +1125,9 @@ int main() {
     ok &= TestProjectBudgetsAndMemoryTelemetry();
     ok &= TestMaterialGraphSpace2VSMWhitelisting();
     ok &= TestToroidalClipmapAndTieredLocalLayout();
+    ok &= TestVSMPageCacheEditPlayInvalidationAndCacheHit();
+    ok &= TestRenderQualityPresetsAndLocalBudget();
+    ok &= TestSkeletalClusterBuilderAndCookerSCLU();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

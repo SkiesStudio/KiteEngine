@@ -6,6 +6,7 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -47,15 +48,36 @@ namespace Kite::RHI {
         RHIResourceHandle GetIndexHandle() const { return m_Indices.GetHandle(); }
         nri::Buffer* GetVertexBufferNative() const { return m_VertexBuffer; }
         nri::Buffer* GetIndexBufferNative() const { return m_IndexBuffer; }
+        nri::Descriptor* GetSourceVertexSRV() const { return m_Vertices.IsLive() ? m_SourceVertexSRV : nullptr; }
+        nri::Descriptor* GetSourceIndexSRV() const { return m_Indices.IsLive() ? m_SourceIndexSRV : nullptr; }
+        RHIResourceLease AcquireVertexLease() const { return m_Vertices; }
+        RHIResourceLease AcquireIndexLease() const { return m_Indices; }
+
+        bool HasClusterMetadata() const { return m_ClusterMetadata.IsLive() && m_ClusterMetadataSRV != nullptr; }
+        nri::Descriptor* GetClusterMetadataSRV() const { return HasClusterMetadata() ? m_ClusterMetadataSRV : nullptr; }
+        nri::Buffer* GetClusterMetadataBufferNative() const { return HasClusterMetadata() ? m_ClusterMetadataBuffer : nullptr; }
+        RHIResourceHandle GetClusterMetadataHandle() const { return m_ClusterMetadata.GetHandle(); }
+        RHIResourceLease AcquireClusterMetadataLease() const { return m_ClusterMetadata; }
+        uint32_t GetClusterCount() const { return m_ClusterCount; }
+        uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
+        const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
 
     private:
         friend class RHISkinnedMesh;
         RHIResourceLease m_Vertices;
         RHIResourceLease m_Indices;
+        RHIResourceLease m_ClusterMetadata;
         nri::Buffer* m_VertexBuffer = nullptr;
         nri::Buffer* m_IndexBuffer = nullptr;
+        nri::Buffer* m_ClusterMetadataBuffer = nullptr;
+        nri::Descriptor* m_SourceVertexSRV = nullptr;
+        nri::Descriptor* m_SourceIndexSRV = nullptr;
+        nri::Descriptor* m_ClusterMetadataSRV = nullptr;
         uint32_t m_VertexCount = 0;
         uint32_t m_IndexCount = 0;
+        uint32_t m_ClusterCount = 0;
+        uint32_t m_ClusterBlobBytes = 0;
+        std::array<uint32_t, 20> m_ClusterHeaderWords{};
         std::vector<RHISkinnedSubmesh> m_Submeshes;
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };
@@ -86,6 +108,8 @@ namespace Kite::RHI {
                           std::span<const RHISkinnedSubmesh> submeshes = {},
                           const std::string& debugName = "SkinnedMesh");
 
+        KITE_API bool InitClusterMetadata(std::span<const uint8_t> packedSCLUBlob, uint32_t clusterCount = 0u);
+
         KITE_API void Shutdown();
         KITE_API std::shared_ptr<const RHISkinnedMeshView> CaptureView() const;
 
@@ -98,6 +122,14 @@ namespace Kite::RHI {
 
         const RHIBuffer& GetVertexBuffer() const { return m_VertexBuffer; }
         const RHIBuffer& GetIndexBuffer() const { return m_IndexBuffer; }
+        const RHIBuffer& GetClusterMetadataBuffer() const { return m_ClusterMetadataBuffer; }
+        nri::Descriptor* GetSourceVertexSRV() const { return m_VertexBuffer.GetSRV(); }
+        nri::Descriptor* GetSourceIndexSRV() const { return m_IndexBuffer.GetSRV(); }
+        bool HasClusterMetadata() const { return m_ClusterMetadataBuffer.IsValid() && m_ClusterMetadataBuffer.GetSRV() != nullptr; }
+        nri::Descriptor* GetClusterMetadataSRV() const { return m_ClusterMetadataBuffer.GetSRV(); }
+        uint32_t GetClusterCount() const { return m_ClusterCount; }
+        uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
+        const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
         const std::vector<RHISkinnedSubmesh>& GetSubmeshes() const { return m_Submeshes; }
@@ -111,8 +143,12 @@ namespace Kite::RHI {
 
         RHIBuffer m_VertexBuffer;
         RHIBuffer m_IndexBuffer;
+        RHIBuffer m_ClusterMetadataBuffer;
         uint32_t m_VertexCount = 0;
         uint32_t m_IndexCount = 0;
+        uint32_t m_ClusterCount = 0;
+        uint32_t m_ClusterBlobBytes = 0;
+        std::array<uint32_t, 20> m_ClusterHeaderWords{};
         std::vector<RHISkinnedSubmesh> m_Submeshes;
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };

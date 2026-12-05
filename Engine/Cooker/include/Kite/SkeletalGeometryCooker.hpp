@@ -3,9 +3,11 @@
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/CryptoHash.hpp>
 #include <Kite/Project.hpp>
+#include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,8 @@ namespace Kite {
     struct SkeletalGeometryCookRequest {
         SkeletalMeshLODProfile LODProfile{};
         std::vector<uint8_t> LockedVertexMask;
+        bool GenerateNaniteClusters = false;
+        SkeletalClusterBuildProfile ClusterProfile{};
     };
 
     struct SkeletalGeometryCookResult {
@@ -21,6 +25,7 @@ namespace Kite {
         uint32_t ProducerSchemaVersion = kSkeletalMeshLODSchemaVersion;
         uint32_t MeshOptimizerVersion = 0;
         SkeletalMeshLODChain LODChain;
+        std::shared_ptr<SkeletalClusterData> ClusterData;
         std::string ErrorMessage;
         std::vector<std::string> Diagnostics;
     };
@@ -42,10 +47,14 @@ namespace Kite {
                                                           const SHA256Digest& skeletonContentHash,
                                                           const SHA256Digest& cookProfileHash,
                                                           const SkeletalMeshLODProfile& lodProfile,
-                                                          bool generateLODs = true);
+                                                          bool generateLODs = true,
+                                                          bool generateClusters = false);
 
         static SkeletalGeometryCookResult BuildSkeletalMeshLODs(const SkeletalMeshData& source,
                                                                 const SkeletalGeometryCookRequest& request = {});
+
+        static SkeletalClusterBuildResult BuildSkeletalClusters(const SkeletalMeshData& source,
+                                                                const SkeletalClusterBuildProfile& profile = {});
 
         static bool CookSkeletalMeshBinary(const SkeletalMeshData& source,
                                            const std::string& skeletonSignature,
@@ -54,7 +63,8 @@ namespace Kite {
                                            bool generateLODs,
                                            std::vector<uint8_t>& outBytes,
                                            std::string& outError,
-                                           SkeletalMeshLODChain* outChain = nullptr);
+                                           SkeletalMeshLODChain* outChain = nullptr,
+                                           SkeletalClusterData* outClusters = nullptr);
     };
 
 } // namespace Kite

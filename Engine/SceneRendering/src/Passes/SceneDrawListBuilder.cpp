@@ -1426,7 +1426,9 @@ namespace Kite::Passes {
                                             const std::vector<nri::DescriptorSet*>* reuseNonSpace4 = nullptr) -> bool {
                         for (size_t setIndex = 0; setIndex < targetLayoutDesc.DescriptorSets.size(); ++setIndex) {
                             const auto& description = targetLayoutDesc.DescriptorSets[setIndex];
-                            if (reuseNonSpace4 && description.RegisterSpace != 4u && setIndex < reuseNonSpace4->size()) {
+                            if (reuseNonSpace4 && description.RegisterSpace != 4u &&
+                                !(forStage1 && description.RegisterSpace == 2u) &&
+                                setIndex < reuseNonSpace4->size()) {
                                 outSets.push_back((*reuseNonSpace4)[setIndex]);
                                 continue;
                             }
@@ -1475,6 +1477,9 @@ namespace Kite::Passes {
                                     if (!descriptor && address == ShaderAddress{0, 6}) descriptor = ctx.ReflectionProbeCBV;
                                     if (!descriptor && address == ShaderAddress{0, 8}) descriptor = ctx.ActiveForwardDDGICBV;
                                     if (!descriptor && address == ShaderAddress{0, 12}) descriptor = ctx.WindCBV;
+                                    if (!descriptor && address == ShaderAddress{2, 13}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMCBV : ctx.VSMReceiverCBV;
+                                    }
                                     if (!descriptor && supportsFog && address == ShaderAddress{0, 7}) {
                                         descriptor = !transparent ? ctx.DisabledFogCBV
                                             : (item.SurfaceType == SurfaceType::Additive ? ctx.AdditiveFogCBV : ctx.TransparentFogCBV);
@@ -1487,6 +1492,10 @@ namespace Kite::Passes {
                                         else if (address.RegisterIndex == 2) descriptor = ctx.ClusterGridSRV;
                                         else if (address.RegisterIndex == 3) descriptor = ctx.ClusterIndicesSRV;
                                         else if (address.RegisterIndex == 4) descriptor = ctx.ClusterLightsSRV;
+                                    } else if (address == ShaderAddress{2, 15}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMBufferSRV : ctx.VSMPageTableSRV;
+                                    } else if (address == ShaderAddress{2, 16}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMBufferSRV : ctx.VSMViewsSRV;
                                     }
                                 } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
                                     for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
@@ -1536,6 +1545,7 @@ namespace Kite::Passes {
                                         else if (address.RegisterIndex == 4) descriptor = ctx.LocalShadowSRV;
                                         else if (address.RegisterIndex == 5) descriptor = (!forStage1 && refractionReady && ctx.OpaqueSceneColor) ? ctx.OpaqueSceneColor->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex == 6) descriptor = (!forStage1 && refractionReady && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : ctx.CascadeShadowSRV;
+                                        else if (address.RegisterIndex == 14) descriptor = forStage1 ? ctx.FallbackVSMPhysicalPagesSRV : ctx.VSMPhysicalPagesSRV;
                                     }
                                 } else if (range.descriptorType == nri::DescriptorType::SAMPLER) {
                                     descriptor = m_CustomSampler.GetNative();
@@ -1947,7 +1957,8 @@ namespace Kite::Passes {
             if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
-                (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
+                (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
+                (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
                 return false;
             }
             if (item.IsSkinned) {
@@ -2037,7 +2048,8 @@ namespace Kite::Passes {
             if (!tracker.OcclusionAndFogBound) {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                     !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
-                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
+                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
+                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;
@@ -2259,7 +2271,8 @@ namespace Kite::Passes {
             if (!tracker.OcclusionAndFogBound) {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
                     !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
-                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
+                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS)) ||
+                    (state.VSMDescriptorSet && !recorder.BindDescriptor(5, state.VSMDescriptorSet, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;

@@ -41,6 +41,7 @@
 #include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -651,6 +652,15 @@ namespace Kite {
                 : baseDebugName;
             if (!uploaded->Init(rhiVerts, srcIndices, rhiSubmeshes, debugName)) {
                 return nullptr;
+            }
+            if (resolved.SelectedLOD == 0u && mesh->HasClusterData()) {
+                std::vector<uint8_t> scluBlob;
+                std::string packErr;
+                const auto* clusterData = mesh->GetClusterData();
+                if (SkeletalClusterBuilder::PackGPUBlob(*clusterData, scluBlob, &packErr)) {
+                    (void)uploaded->InitClusterMetadata(
+                        scluBlob, static_cast<uint32_t>(clusterData->Clusters.size()));
+                }
             }
 
             std::lock_guard<std::mutex> lock(g_RHISkinnedMeshCacheMutex);
@@ -2109,6 +2119,7 @@ namespace Kite {
             skin.DecalReceiverMask = mesh.ReceiveDecals ? (mesh.DecalReceiverMask & entityLayerBit) : 0u;
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
+            skin.EnableNaniteDeformation = mesh.EnableNaniteDeformation;
 
             const auto submeshes = resolvedLOD.Submeshes;
             const auto slots = mesh.Mesh->GetMaterialSlots();

@@ -12,6 +12,8 @@
 #include <Kite/MaterialTextureCache.hpp>
 #include <Kite/ReflectionService.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
@@ -84,15 +86,50 @@ namespace Kite::Passes {
         if (!m_FallbackInstanceDataBuffer.Init(RHIBufferDesc::Structured(
                 1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackInst")) ||
             !m_FallbackIndirectMaterialBuffer.Init(RHIBufferDesc::Structured(
-                1u, sizeof(ForwardIndirectInstanceMaterial), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackMat"))) {
+                1u, sizeof(ForwardIndirectInstanceMaterial), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackMat")) ||
+            !m_FallbackVSMCB.Init(RHIBufferDesc::Constant(
+                sizeof(VSMReceiverConstants), RHIMemoryLocation::HostUpload, "ForwardFallbackVSMCB")) ||
+            !m_FallbackVSMBuffer.Init(RHIBufferDesc::Structured(
+                4u, 256u, false, RHIMemoryLocation::HostUpload, "ForwardFallbackVSMBuf"))) {
             Shutdown();
             return false;
         }
         {
+            RHITextureDesc vsmFallbackTexDesc{};
+            vsmFallbackTexDesc.Width = 1u;
+            vsmFallbackTexDesc.Height = 1u;
+            vsmFallbackTexDesc.Format = RHITextureFormat::R32_UINT;
+            vsmFallbackTexDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            vsmFallbackTexDesc.DebugName = "ForwardFallbackVSMTex";
+            if (!m_FallbackVSMTexture.Init(vsmFallbackTexDesc)) {
+                Shutdown();
+                return false;
+            }
+            uint32_t zeroTexel = 0u;
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = &zeroTexel;
+            sub.sliceNum = 1u;
+            sub.rowPitch = sizeof(uint32_t);
+            sub.slicePitch = sizeof(uint32_t);
+            nri::TextureUploadDesc up{};
+            up.texture = m_FallbackVSMTexture.GetNative();
+            up.subresources = &sub;
+            up.planes = nri::PlaneBits::COLOR;
+            up.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::FRAGMENT_SHADER };
+            if (device.UploadData(&up, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                Shutdown();
+                return false;
+            }
+        }
+        {
             const GPUInstanceData dummyInst{};
             const ForwardIndirectInstanceMaterial dummyMat{};
+            const VSMReceiverConstants zeroVsmCB{};
+            std::vector<uint8_t> zerosBuf(1024u, 0u);
             if (!m_FallbackInstanceDataBuffer.UpdateData(&dummyInst, sizeof(dummyInst)) ||
-                !m_FallbackIndirectMaterialBuffer.UpdateData(&dummyMat, sizeof(dummyMat))) {
+                !m_FallbackIndirectMaterialBuffer.UpdateData(&dummyMat, sizeof(dummyMat)) ||
+                !m_FallbackVSMCB.UpdateData(&zeroVsmCB, sizeof(zeroVsmCB)) ||
+                !m_FallbackVSMBuffer.UpdateData(zerosBuf.data(), zerosBuf.size())) {
                 Shutdown();
                 return false;
             }
@@ -229,29 +266,29 @@ namespace Kite::Passes {
         auto transparentBlackTex = RHIMaterial::GetDefaultTransparentBlackTexture();
         if (!slot.ForwardOcclusionDescriptorSet || !slot.DDGICaptureOcclusionSet ||
             !defaultProbePrefilter || !transparentBlackTex ||
-            !slot.DescriptorPool.UpdateTexture(slot.ForwardOcclusionDescriptorSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardOcclusionDescriptorSet, 0, 6, m_AreaLightLTC.GetSRV()) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 1, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 2,
                 {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
                  defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 3, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 7,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 4, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 9,
                 {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 5, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 13,
                 {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 0, 6, m_AreaLightLTC.GetSRV()) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 1, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 2,
                 {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
                  defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 3, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 7,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 4, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 9,
                 {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
-            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 5, 0,
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 13,
                 {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()})) {
             return false;
         }
@@ -290,9 +327,20 @@ namespace Kite::Passes {
                 return false;
             }
         }
+        slot.VSMDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 5);
+        slot.VSMFallbackDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 5);
+        if (!slot.VSMDescriptorSet || !slot.VSMFallbackDescriptorSet ||
+            !slot.DescriptorPool.UpdateBufferRange(slot.VSMFallbackDescriptorSet, 0, 0, { m_FallbackVSMCB.GetCBV() }) ||
+            !slot.DescriptorPool.UpdateTexture(slot.VSMFallbackDescriptorSet, 1, 0, m_FallbackVSMTexture.GetSRV()) ||
+            !slot.DescriptorPool.UpdateBufferRange(slot.VSMFallbackDescriptorSet, 2, 0, { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() }) ||
+            !slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 0, 0, { m_FallbackVSMCB.GetCBV() }) ||
+            !slot.DescriptorPool.UpdateTexture(slot.VSMDescriptorSet, 1, 0, m_FallbackVSMTexture.GetSRV()) ||
+            !slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 2, 0, { m_FallbackVSMBuffer.GetSRV(), m_FallbackVSMBuffer.GetSRV() })) {
+            return false;
+        }
         if (m_IndirectPipelineLayout.IsValid() && m_FallbackInstanceDataBuffer.IsValid() &&
             m_FallbackIndirectMaterialBuffer.IsValid()) {
-            slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 5);
+            slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 6);
             if (!slot.IndirectSpace8Set ||
                 !slot.DescriptorPool.UpdateBufferRange(
                     slot.IndirectSpace8Set, 0, 0,
@@ -492,6 +540,27 @@ namespace Kite::Passes {
         return true;
     }
 
+    bool ForwardOpaquePass::UpdateActiveVSMDescriptors(const VirtualShadowMapManager* vsm) {
+        if (!m_Initialized || !m_Device || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.VSMDescriptorSet) {
+            return false;
+        }
+        const bool live = vsm && vsm->IsInitialized();
+        nri::Descriptor* cbv = live ? vsm->GetActiveSlot().ReceiverConstantsBuffer.GetCBV() : m_FallbackVSMCB.GetCBV();
+        nri::Descriptor* pagesSRV = live ? vsm->GetPhysicalPagePoolTexture().GetSRV() : m_FallbackVSMTexture.GetSRV();
+        nri::Descriptor* ptSRV = live ? vsm->GetVirtualPageTableBuffer().GetSRV() : m_FallbackVSMBuffer.GetSRV();
+        nri::Descriptor* viewsSRV = live ? vsm->GetActiveSlot().ViewDescUploadBuffer.GetSRV() : m_FallbackVSMBuffer.GetSRV();
+        if (!cbv || !pagesSRV || !ptSRV || !viewsSRV) {
+            return false;
+        }
+        return slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 0, 0, { cbv }) &&
+               slot.DescriptorPool.UpdateTexture(slot.VSMDescriptorSet, 1, 0, pagesSRV) &&
+               slot.DescriptorPool.UpdateBufferRange(slot.VSMDescriptorSet, 2, 0, { ptSRV, viewsSRV });
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_PreOpaqueStage.Finalize({}, {});
@@ -508,6 +577,9 @@ namespace Kite::Passes {
         m_DisabledFogConstantBuffer.Shutdown();
         m_FallbackInstanceDataBuffer.Shutdown();
         m_FallbackIndirectMaterialBuffer.Shutdown();
+        m_FallbackVSMCB.Shutdown();
+        m_FallbackVSMTexture.Shutdown();
+        m_FallbackVSMBuffer.Shutdown();
 
         m_DDGICapturePipeline = nullptr;
         m_DDGICapturePipelineSkinned = nullptr;
@@ -540,6 +612,8 @@ namespace Kite::Passes {
             slot.ClusteredLightFallbackDescriptorSet = nullptr;
             slot.DefaultDescriptorSet = nullptr;
             slot.ForwardOcclusionDescriptorSet = nullptr;
+            slot.VSMDescriptorSet = nullptr;
+            slot.VSMFallbackDescriptorSet = nullptr;
             slot.IndirectSpace8Set = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
@@ -679,34 +753,13 @@ namespace Kite::Passes {
         samplers[3].desc = RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge).ToNRIDesc();
         samplers[3].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
-        nri::DescriptorRangeDesc occlusionAndProbeRanges[6]{};
-        occlusionAndProbeRanges[0].baseRegisterIndex = 0;
-        occlusionAndProbeRanges[0].descriptorNum = 2;
-        occlusionAndProbeRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[1].baseRegisterIndex = 2;
-        occlusionAndProbeRanges[1].descriptorNum = MaxActiveReflectionProbes;
-        occlusionAndProbeRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        occlusionAndProbeRanges[2].baseRegisterIndex = 6;
-        occlusionAndProbeRanges[2].descriptorNum = 1;
-        occlusionAndProbeRanges[2].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[3].baseRegisterIndex = 7;
-        occlusionAndProbeRanges[3].descriptorNum = 2;
-        occlusionAndProbeRanges[3].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[3].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[4].baseRegisterIndex = 9;
-        occlusionAndProbeRanges[4].descriptorNum = MaxActiveReflectionProbes;
-        occlusionAndProbeRanges[4].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[4].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[4].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        occlusionAndProbeRanges[5].baseRegisterIndex = 13;
-        occlusionAndProbeRanges[5].descriptorNum = 3;
-        occlusionAndProbeRanges[5].descriptorType = nri::DescriptorType::TEXTURE;
-        occlusionAndProbeRanges[5].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        occlusionAndProbeRanges[5].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        static_assert(MaxActiveReflectionProbes == 4u, "space4 occlusion/probe single range assumes 4 reflection probes");
+        nri::DescriptorRangeDesc occlusionAndProbeRange{};
+        occlusionAndProbeRange.baseRegisterIndex = 0;
+        occlusionAndProbeRange.descriptorNum = 16;
+        occlusionAndProbeRange.descriptorType = nri::DescriptorType::TEXTURE;
+        occlusionAndProbeRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        occlusionAndProbeRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
         nri::DescriptorRangeDesc forwardFogRanges[2]{};
         forwardFogRanges[0].baseRegisterIndex = 0;
@@ -739,13 +792,18 @@ namespace Kite::Passes {
         indirectInstanceRange.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         indirectInstanceRange.flags = nri::DescriptorRangeBits::NONE;
 
-        nri::DescriptorSetDesc descriptorSets[6]{};
+        nri::DescriptorRangeDesc vsmSpace2Ranges[3]{};
+        vsmSpace2Ranges[0] = { 13u, 1u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
+        vsmSpace2Ranges[1] = { 14u, 1u, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
+        vsmSpace2Ranges[2] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
+
+        nri::DescriptorSetDesc descriptorSets[7]{};
         descriptorSets[0].registerSpace = 1;
         descriptorSets[0].ranges = ranges;
         descriptorSets[0].rangeNum = 1;
         descriptorSets[1].registerSpace = 4;
-        descriptorSets[1].ranges = occlusionAndProbeRanges;
-        descriptorSets[1].rangeNum = 6;
+        descriptorSets[1].ranges = &occlusionAndProbeRange;
+        descriptorSets[1].rangeNum = 1;
         descriptorSets[2].registerSpace = 5;
         descriptorSets[2].ranges = forwardFogRanges;
         descriptorSets[2].rangeNum = 2;
@@ -755,9 +813,12 @@ namespace Kite::Passes {
         descriptorSets[4].registerSpace = 3;
         descriptorSets[4].ranges = &clusteredLightRange;
         descriptorSets[4].rangeNum = 1;
-        descriptorSets[5].registerSpace = 8;
-        descriptorSets[5].ranges = &indirectInstanceRange;
-        descriptorSets[5].rangeNum = 1;
+        descriptorSets[5].registerSpace = 2;
+        descriptorSets[5].ranges = vsmSpace2Ranges;
+        descriptorSets[5].rangeNum = 3;
+        descriptorSets[6].registerSpace = 8;
+        descriptorSets[6].ranges = &indirectInstanceRange;
+        descriptorSets[6].rangeNum = 1;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -768,7 +829,7 @@ namespace Kite::Passes {
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
-        layoutDesc.descriptorSetNum = includeIndirectSpace8 ? 6u : 5u;
+        layoutDesc.descriptorSetNum = includeIndirectSpace8 ? 7u : 6u;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return outLayout.Init(layoutDesc);
     }
@@ -1177,16 +1238,16 @@ namespace Kite::Passes {
         if (!activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 0,
                 {fs.UseGTAO ? viewTargets->GetGTAOResolved()->GetSRV() : neutral->GetSRV(),
                  fs.UseGTAO ? fs.OpaqueSceneDepth->GetSRV() : neutral->GetSRV()}) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 1, 0, probeSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 3, 0,
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 2, probeSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 7,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 4, 0, probeOctSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 5, 0, dBufferSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 1, 0, probeSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 3, 0,
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 9, probeOctSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 13, dBufferSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 2, probeSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 7,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 4, 0, probeOctSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 5, 0, fallbackDBufferSRVs)) {
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 9, probeOctSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 13, fallbackDBufferSRVs)) {
             return RenderPassResult::Failed("LightingAndShadows: occlusion/probe descriptor update failed");
         }
         if (!fs.UseGTAO && (settings.EnableGTAO || settings.EnableContactShadows)) {
@@ -1720,12 +1781,21 @@ namespace Kite::Passes {
         const bool batchesOk = isPreOpaque
             ? m_DrawListBuilder->DeclarePreOpaqueBatches(graph, passName, fs.DrawList)
             : m_DrawListBuilder->DeclareOpaqueBatches(graph, passName, fs.DrawList);
+        if (!isPreOpaque) {
+            if (!UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr)) {
+                return false;
+            }
+        }
+        nri::DescriptorSet* activeVsmSet = (!isPreOpaque && fs.UseVSM && fs.ActiveVSMManager)
+            ? activeSlot.VSMDescriptorSet
+            : activeSlot.VSMFallbackDescriptorSet;
         return fs.DeclareForwardPassReads(graph, passName) &&
                batchesOk &&
                graph.DeclareRead(passName, m_DefaultInstanceBuffer.GetCBV()) &&
                graph.DeclareRead(passName, activeSlot.ForwardFogFallbackDescriptorSet) &&
                graph.DeclareRead(passName, m_DisabledFogConstantBuffer.GetCBV()) &&
-               graph.DeclareRead(passName, activeSlot.DefaultDescriptorSet);
+               graph.DeclareRead(passName, activeSlot.DefaultDescriptorSet) &&
+               (!activeVsmSet || graph.DeclareRead(passName, activeVsmSet));
     }
 
     bool ForwardOpaquePass::BindCameraIndirectAndDraw(RHICommandBuffer& commands,
@@ -1768,11 +1838,15 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
+        nri::DescriptorSet* indirectVsmSet = (prepassMode || !fs.UseVSM || !fs.ActiveVSMManager)
+            ? activeSlot.VSMFallbackDescriptorSet
+            : activeSlot.VSMDescriptorSet;
         if (!recorder.BindDescriptor(1, prepassMode ? activeSlot.DDGICaptureOcclusionSet : activeSlot.ForwardOcclusionDescriptorSet) ||
             !recorder.BindDescriptor(2, activeSlot.ForwardFogFallbackDescriptorSet) ||
             ((fs.ActiveClusteredLightSet || activeSlot.ClusteredLightFallbackDescriptorSet) &&
              !recorder.BindDescriptor(4, fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet)) ||
-            !recorder.BindDescriptor(5, activeSlot.IndirectSpace8Set)) {
+            (indirectVsmSet && !recorder.BindDescriptor(5, indirectVsmSet)) ||
+            !recorder.BindDescriptor(6, activeSlot.IndirectSpace8Set)) {
             outError = "camera GPU indirect descriptor bind failed";
             return false;
         }
@@ -2021,7 +2095,8 @@ namespace Kite::Passes {
             activeSlot.ForwardFogFallbackDescriptorSet,
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
-            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
+            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
+            activeSlot.VSMFallbackDescriptorSet};
 
         if (!m_Owner->m_DrawListBuilder->RenderPreOpaqueBatches(
                 commands, fs.DrawList, drawBindState, m_Recorder, drawRef, entityRef, byteRef)) {
@@ -2201,7 +2276,8 @@ namespace Kite::Passes {
             activeSlot.ForwardFogFallbackDescriptorSet,
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
-            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
+            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
+            activeSlot.VSMFallbackDescriptorSet};
 
         if (!m_Owner->m_DrawListBuilder->RenderDepthPrepassBatches(
                 commands, fs.DrawList, drawBindState, m_Recorder, drawRef, entityRef, byteRef)) {
@@ -2256,6 +2332,11 @@ namespace Kite::Passes {
         std::vector<std::string> afterPasses;
         if (fs.UseVSM) {
             afterPasses.emplace_back("VSMMarkPages");
+            if (fs.ActiveVSMManager && fs.ActiveVSMManager->IsInitialized() &&
+                fs.ActiveVSMManager->GetPhysicalPagePoolTexture().IsValid()) {
+                const auto vsmRes = graph.Import("VSMPhysicalPagePool", fs.ActiveVSMManager->GetPhysicalPagePoolTexture().GetNative(), true);
+                opaqueUses.push_back({vsmRes, Layout::ShaderResource, Access::Read});
+            }
         }
         graph.AddPass("OpaqueAndSky", std::move(opaqueUses), std::move(afterPasses));
     }
@@ -2448,7 +2529,8 @@ namespace Kite::Passes {
             activeSlot.ForwardFogFallbackDescriptorSet,
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
-            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
+            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet,
+            (fs.UseVSM && fs.ActiveVSMManager) ? activeSlot.VSMDescriptorSet : activeSlot.VSMFallbackDescriptorSet};
 
         if (!m_DrawListBuilder->RenderOpaqueBatches(commands, fs.DrawList, drawBindState, m_Recorder,
                                                     drawRef, entityRef, byteRef)) {

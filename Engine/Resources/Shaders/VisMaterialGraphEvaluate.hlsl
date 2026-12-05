@@ -102,6 +102,8 @@ struct VisDrawRecord {
     uint GeometryGeneration;
 };
 
+#define KITE_VIS_MAT_FLAG_DEFORMED_ARENA 4096u
+
 Texture2D<uint>                   g_VisBuffer               : register(t0, space8);
 Texture2D<float>                  g_SceneDepth              : register(t1, space8);
 Texture2D<uint>                   g_PrevCorrespondence      : register(t2, space8);
@@ -111,6 +113,7 @@ StructuredBuffer<VisDrawRecord>   g_VisDrawRecords          : register(t5, space
 StructuredBuffer<uint>            g_BinnedTileList          : register(t6, space8);
 StructuredBuffer<uint>            g_BinTelemetrySRV         : register(t7, space8);
 Texture2D<uint>                   g_DecalCorrespondenceHash : register(t8, space8);
+ByteAddressBuffer                 g_DeformedArena           : register(t9, space8);
 
 // =============================================================================
 // space9: Persistent Bindless Material, MaterialGraph ParamHeap & Texture Tables
@@ -255,12 +258,12 @@ struct ArenaVertex {
     float4 Color;
 };
 
-ArenaVertex LoadArenaVertex(int vertexIndex) {
+ArenaVertex LoadArenaVertex(int vertexIndex, bool isDeformed) {
     uint byteAddr = uint(max(vertexIndex, 0)) * 64u;
-    float4 w0 = asfloat(g_GeometryArena.Load4(byteAddr + 0u));
-    float4 w1 = asfloat(g_GeometryArena.Load4(byteAddr + 16u));
-    float4 w2 = asfloat(g_GeometryArena.Load4(byteAddr + 32u));
-    float4 w3 = asfloat(g_GeometryArena.Load4(byteAddr + 48u));
+    float4 w0 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 0u) : g_GeometryArena.Load4(byteAddr + 0u));
+    float4 w1 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 16u) : g_GeometryArena.Load4(byteAddr + 16u));
+    float4 w2 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 32u) : g_GeometryArena.Load4(byteAddr + 32u));
+    float4 w3 = asfloat(isDeformed ? g_DeformedArena.Load4(byteAddr + 48u) : g_GeometryArena.Load4(byteAddr + 48u));
     ArenaVertex v;
     v.Position = w0.xyz;
     v.Normal   = float3(w0.w, w1.x, w1.y);
@@ -393,12 +396,14 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     }
 
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
+    bool isDeformed = ((rec.MaterialFlags & KITE_VIS_MAT_FLAG_DEFORMED_ARENA) != 0u) ||
+                      ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
 
     uint iByte0 = (rec.BaseIndex + visPrimID * 3u) * 4u;
-    uint3 triIdx = g_GeometryArena.Load3(iByte0);
-    ArenaVertex v0 = LoadArenaVertex(rec.BaseVertex + int(triIdx.x));
-    ArenaVertex v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y));
-    ArenaVertex v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z));
+    uint3 triIdx = isDeformed ? g_DeformedArena.Load3(iByte0) : g_GeometryArena.Load3(iByte0);
+    ArenaVertex v0 = LoadArenaVertex(rec.BaseVertex + int(triIdx.x), isDeformed);
+    ArenaVertex v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y), isDeformed);
+    ArenaVertex v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z), isDeformed);
 
     float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
     float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);
@@ -537,9 +542,12 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         }
         out_CorrespondenceID[px] = corrID;
 
-        float4 prevW0 = KiteInstanceTransformPrevPoint(inst, v0.Position);
-        float4 prevW1 = KiteInstanceTransformPrevPoint(inst, v1.Position);
-        float4 prevW2 = KiteInstanceTransformPrevPoint(inst, v2.Position);
+        float3 prevLocal0 = isDeformed ? asfloat(g_DeformedArena.Load3(inst.ArenaOffsets.w + triIdx.x * 16u)) : v0.Position;
+        float3 prevLocal1 = isDeformed ? asfloat(g_DeformedArena.Load3(inst.ArenaOffsets.w + triIdx.y * 16u)) : v1.Position;
+        float3 prevLocal2 = isDeformed ? asfloat(g_DeformedArena.Load3(inst.ArenaOffsets.w + triIdx.z * 16u)) : v2.Position;
+        float4 prevW0 = KiteInstanceTransformPrevPoint(inst, prevLocal0);
+        float4 prevW1 = KiteInstanceTransformPrevPoint(inst, prevLocal1);
+        float4 prevW2 = KiteInstanceTransformPrevPoint(inst, prevLocal2);
 #ifdef KITE_MATERIAL_GRAPH_HAS_WPO
         {
             KiteWPOInput prevWpoIn0;

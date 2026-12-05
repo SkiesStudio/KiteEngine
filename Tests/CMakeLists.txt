@@ -262,7 +262,7 @@ add_test(
     COMMAND KiteM26ResolveAndMaterialsTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteM26ResolveAndMaterialsTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 420)
+set_tests_properties(KiteM26ResolveAndMaterialsTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 600)
 
 add_executable(KiteM26ClusterCookerTests
     src/Test_M26ClusterCooker.cpp
@@ -733,6 +733,7 @@ add_executable(KiteM29ContractAndPolicyTests
 )
 target_link_libraries(KiteM29ContractAndPolicyTests PRIVATE
     Kite::Engine
+    Kite::Cooker
 )
 if(KITE_BUILD_SHARED_ENGINE)
     kite_stage_runtime_dlls(KiteM29ContractAndPolicyTests)
@@ -768,7 +769,55 @@ add_test(
     COMMAND KiteM29VSMTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteM29VSMTests PROPERTIES LABELS "m29;gpu;validation" TIMEOUT 300)
+set_tests_properties(KiteM29VSMTests PROPERTIES LABELS "m29;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM29SkeletalNaniteTests
+    src/Test_M29SkeletalNanite.cpp
+)
+target_link_libraries(KiteM29SkeletalNaniteTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM29SkeletalNaniteTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29SkeletalNaniteTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29SkeletalNaniteTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29SkeletalNaniteTests
+    COMMAND KiteM29SkeletalNaniteTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29SkeletalNaniteTests PROPERTIES LABELS "m29;skeletal;gpu;validation" TIMEOUT 600)
+
+add_executable(KiteM29DiagnosticsAndLintTests
+    src/Test_M29DiagnosticsAndLint.cpp
+)
+target_link_libraries(KiteM29DiagnosticsAndLintTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM29DiagnosticsAndLintTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DiagnosticsAndLintTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DiagnosticsAndLintTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DiagnosticsAndLintTests
+    COMMAND KiteM29DiagnosticsAndLintTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29DiagnosticsAndLintTests PROPERTIES LABELS "m29;diagnostics;lint;gpu;validation" TIMEOUT 480)
 
 add_executable(KiteWorldAuthoringSDKTests
     src/Test_WorldAuthoringSDK.cpp

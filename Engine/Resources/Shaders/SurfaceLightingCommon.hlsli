@@ -333,6 +333,11 @@ struct KiteLocalLightEvalContext {
     bool   HasSSS;
     float3 SSSTint;
     float  SSSGain;
+    float2 ScreenPx;
+#ifdef KITE_VSM_ENABLED
+    float3 VSMdPdx;
+    float3 VSMdPdy;
+#endif
 };
 
 void KiteAccumulatePointOrDir(
@@ -367,9 +372,17 @@ void KiteAccumulatePointOrDir(
         if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
             attenuation = pow(max(attenuation, 0.0), falloffExp);
         }
+#ifdef KITE_VSM_ENABLED
+        float shadowVis = (shadowSlot < 16u)
+            ? (KiteVSMIsActive()
+                ? KiteVSMPointShadowVisibilityWithDerivs(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L, ctx.ScreenPx, ctx.VSMdPdx, ctx.VSMdPdy)
+                : PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L))
+            : 1.0;
+#else
         float shadowVis = (shadowSlot < 16u)
             ? PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L)
             : 1.0;
+#endif
         radiance = max(colorAndIntensity.rgb, 0.0) * (colorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) * shadowVis;
     }
 
@@ -435,9 +448,17 @@ void KiteAccumulateSpotLight(
     float distAtten = (1.0 / distSq) * (window * window);
 
     float totalAtten = distAtten * spotAtten;
+#ifdef KITE_VSM_ENABLED
+    float shadowVis = (shadowSlot < 16u)
+        ? (KiteVSMIsActive()
+            ? KiteVSMSpotShadowVisibilityWithDerivs(shadowSlot, ctx.WorldPos, ctx.N, L, ctx.ScreenPx, ctx.VSMdPdx, ctx.VSMdPdy)
+            : LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L))
+        : 1.0;
+#else
     float shadowVis = (shadowSlot < 16u)
         ? LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L)
         : 1.0;
+#endif
     float3 radiance = max(colorAndInner.rgb, 0.0) * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) * shadowVis;
     if (ctx.HasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
@@ -609,6 +630,13 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     const float3 sssTint = saturate(surface.SubsurfaceColor);
 
     // 6. Primary Directional Sun Light (Physical Illuminance in Lux)
+#ifdef KITE_VSM_ENABLED
+    float3 vsmDPdx = float3(0.0, 0.0, 0.0);
+    float3 vsmDPdy = float3(0.0, 0.0, 0.0);
+    if (KiteVSMIsActive()) {
+        KiteVSMComputeWorldDerivatives(input.PositionCS.xy, input.WorldPos, vsmDPdx, vsmDPdy);
+    }
+#endif
     bool hasMultiLightSun = (u_LightCounts.z > 0u);
     float3 sunDir = hasMultiLightSun ? normalize(u_SunLight.DirectionAndIlluminance.xyz)
                                      : (length(u_SunDirection.xyz) > 0.01 ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25)));
@@ -616,8 +644,15 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
                                           : (input.LegacyLuxThreshold && u_SunDirection.w > 10.0 ? u_SunDirection.w * DIRECT_LUX_TO_RADIANCE : max(u_SunDirection.w, 0.0));
     float3 sunColor = hasMultiLightSun ? u_SunLight.ColorAndAmbient.rgb : u_SunColor.rgb;
     float shadowDepth = input.ShadowDepth;
+#ifdef KITE_VSM_ENABLED
+    float rawSunVis = KiteVSMIsActive()
+        ? KiteVSMSunShadowVisibilityWithDerivs(input.WorldPos, N, sunDir, input.PositionCS.xy, vsmDPdx, vsmDPdy)
+        : SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+#else
+    float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
+#endif
     float3 sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * sunIntensity *
-        KiteDirectionalVisibility(SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth), screenVisibility.y);
+        KiteDirectionalVisibility(rawSunVis, screenVisibility.y);
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
     float sunWrap = 0.0;
@@ -671,6 +706,11 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
     localCtx.HasSSS = hasSSS;
     localCtx.SSSTint = sssTint;
     localCtx.SSSGain = sssGain;
+    localCtx.ScreenPx = input.PositionCS.xy;
+#ifdef KITE_VSM_ENABLED
+    localCtx.VSMdPdx = vsmDPdx;
+    localCtx.VSMdPdy = vsmDPdy;
+#endif
 
 #ifdef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
     if (KiteClusteredLightingEnabled()) {
@@ -678,16 +718,16 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         uint clusterIdx = KiteComputeClusterIndexFromFragment(input.PositionCS.xy, input.WorldPos);
         uint4 clCell = g_ClusterGrid[clusterIdx];
         uint listCount = clCell.y;
-        [loop] for (uint ci = 0u; ci < listCount; ++ci) {
-            uint lightIdx = g_ClusterLightIndices[clCell.x + ci];
-            KiteAccumulateClusteredRecord(localCtx, g_ClusteredLights[lightIdx], diffLo, specLo);
-        }
+        uint tailCount = 0u;
         if (clCell.z != KITE_CLUSTER_NO_OVERFLOW &&
             (clHdr.LightAndMode.y & KITE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
             uint tailEnd = min(clHdr.LightAndMode.x, clHdr.CapacityParams.z);
-            [loop] for (uint fi = clCell.z; fi < tailEnd; ++fi) {
-                KiteAccumulateClusteredRecord(localCtx, g_ClusteredLights[fi], diffLo, specLo);
-            }
+            tailCount = (tailEnd > clCell.z) ? (tailEnd - clCell.z) : 0u;
+        }
+        uint totalClustered = listCount + tailCount;
+        [loop] for (uint ci = 0u; ci < totalClustered; ++ci) {
+            uint lightIdx = (ci < listCount) ? g_ClusterLightIndices[clCell.x + ci] : (clCell.z + (ci - listCount));
+            KiteAccumulateClusteredRecord(localCtx, g_ClusteredLights[lightIdx], diffLo, specLo);
         }
     } else
 #endif
@@ -696,117 +736,31 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
         uint numPointLights = min(u_LightCounts.x, 16u);
         [loop] for (uint p = 0; p < numPointLights; ++p) {
             PointLightData pLight = u_PointLights[p];
-            float3 L;
-            float3 radiance;
-            if (pLight.Params.z > 0.5) {
-                L = normalize(pLight.PositionAndRadius.xyz);
-                radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * pLight.ColorAndIntensity.w;
-            } else {
-                float radius = pLight.PositionAndRadius.w;
-                if (radius <= 0.0) continue;
-                float3 lightVec = pLight.PositionAndRadius.xyz - input.WorldPos;
-                float dist = length(lightVec);
-                if (dist >= radius || dist <= 0.0001) continue;
-                L = lightVec / dist;
-
-                float minRadius = max(0.0025, pLight.Params.y);
-                float distSq = max(dist * dist, minRadius);
-                float ratio = dist / radius;
-                float ratio4 = ratio * ratio * ratio * ratio;
-                float window = ClampZeroOne(1.0 - ratio4);
-                float attenuation = (window * window) / distSq;
-                float falloffExp = pLight.Params.x;
-                if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
-                    attenuation = pow(max(attenuation, 0.0), falloffExp);
-                }
-                radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * (pLight.ColorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) *
-                    PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
-            }
-            float NdotL = max(dot(N, L), 0.0);
-            float pWrap = 0.0;
-            float NdotL_Diff = saturate((dot(N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
-            if (hasSSS)
-                diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
-            if (NdotL <= 0.0 && NdotL_Diff <= 0.0) continue;
-
-            float3 H = KiteSafeNormal(V + L, N);
-            float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
-            float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
-            float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-            float3 numerator   = NDF * G * F;
-            float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-            float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
-
-            float3 kS = F;
-            float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-            float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-            float3 pointDiff = diffuse * NdotL_Diff;
-            float3 pointSpec = specular * NdotL;
-            ApplyClearcoatSplit(pointDiff, pointSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
-            ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
-            diffLo += pointDiff * radiance;
-            specLo += pointSpec * radiance;
+            KiteAccumulatePointOrDir(
+                localCtx,
+                pLight.PositionAndRadius,
+                pLight.ColorAndIntensity,
+                pLight.Params.x,
+                pLight.Params.y,
+                pLight.Params.z > 0.5,
+                p,
+                diffLo,
+                specLo);
         }
 
         // 8. Spot Lights (up to 16)
         uint numSpotLights = min(u_LightCounts.y, 16u);
         [loop] for (uint s = 0; s < numSpotLights; ++s) {
             SpotLightData sLight = u_SpotLights[s];
-            float range = sLight.PositionAndRange.w;
-            if (range <= 0.0) continue;
-
-            float3 lightVec = sLight.PositionAndRange.xyz - input.WorldPos;
-            float dist = length(lightVec);
-            if (dist >= range || dist <= 0.0001) continue;
-
-            float3 L = lightVec / dist;
-            float NdotL = max(dot(N, L), 0.0);
-
-            float3 spotDir = normalize(sLight.DirectionAndIntensity.xyz);
-            float cosTheta = dot(-L, spotDir);
-            float cosInner = sLight.ColorAndInnerAngle.w;
-            float cosOuter = sLight.AngleParams.x;
-
-            if (cosTheta <= cosOuter) continue;
-
-            float spotAtten = ClampZeroOne((cosTheta - cosOuter) / max(0.0001, cosInner - cosOuter));
-            spotAtten = spotAtten * spotAtten;
-
-            float distSq = max(dist * dist, 0.0025);
-            float ratio = dist / range;
-            float ratio4 = ratio * ratio * ratio * ratio;
-            float window = ClampZeroOne(1.0 - ratio4);
-            float distAtten = (1.0 / distSq) * (window * window);
-
-            float totalAtten = distAtten * spotAtten;
-            float3 radiance = max(sLight.ColorAndInnerAngle.rgb, 0.0) *
-                (sLight.DirectionAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) *
-                LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
-            if (hasSSS)
-                diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
-            if (NdotL <= 0.0) continue;
-
-            float3 H = KiteSafeNormal(V + L, N);
-            float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
-            float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
-            float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-            float3 numerator   = NDF * G * F;
-            float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-            float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
-
-            float3 kS = F;
-            float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-            float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-            float3 spotDiff = diffuse * NdotL;
-            float3 spotSpec = specular * NdotL;
-            ApplyClearcoatSplit(spotDiff, spotSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
-            ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
-            diffLo += spotDiff * radiance;
-            specLo += spotSpec * radiance;
+            KiteAccumulateSpotLight(
+                localCtx,
+                sLight.PositionAndRange,
+                sLight.DirectionAndIntensity,
+                sLight.ColorAndInnerAngle,
+                sLight.AngleParams.x,
+                s,
+                diffLo,
+                specLo);
         }
 
         // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular)

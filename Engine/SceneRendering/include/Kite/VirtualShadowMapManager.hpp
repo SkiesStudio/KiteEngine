@@ -4,6 +4,7 @@
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VSMPageCache.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -41,6 +42,14 @@ namespace Kite {
         bool Allocated = false;
     };
 
+    struct VSMLocalBudgetPolicy {
+        uint32_t MaxPhysicalPages = kVSMMaxPhysicalPages;
+        uint32_t MaxLocalVirtualDim = kVSMLocalMaxVirtualDim;
+        uint32_t GlobalMipBias = 0u;
+        uint32_t NonHeroMipBias = 0u;
+        uint32_t MaxActiveLocalViews = kVSMMaxLocalViews;
+    };
+
     struct VSMPageAllocationStats {
         uint32_t RequestedPages = 0u;
         uint32_t AllocatedPages = 0u;
@@ -74,6 +83,11 @@ namespace Kite {
                                                       std::vector<uint32_t>& ioPageTable,
                                                       std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) noexcept;
 
+    KITE_API uint32_t FreeVSMPageTableRange(uint32_t beginEntry,
+                                            uint32_t endEntry,
+                                            std::vector<uint32_t>& ioPageTable,
+                                            std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) noexcept;
+
     KITE_API void BuildLocalShadowViews(const RenderWorld& world,
                                         const PerspectiveCamera& camera,
                                         uint32_t viewportWidth,
@@ -81,7 +95,8 @@ namespace Kite {
                                         uint32_t directionalCount,
                                         std::vector<VSMViewDesc>& ioViews,
                                         VSMReceiverConstants& ioReceiverConstants,
-                                        std::vector<VSMPagePriorityTier>& ioViewPriorities);
+                                        std::vector<VSMPagePriorityTier>& ioViewPriorities,
+                                        const VSMLocalBudgetPolicy& budgetPolicy = {});
 
     KITE_API VSMPageAllocationStats AllocatePhysicalPagesPriorityTiered(
         uint32_t maxPhysicalPages,
@@ -100,6 +115,7 @@ namespace Kite {
             RHI::RHIBuffer ReceiverConstantsBuffer;
             RHI::RHIBuffer MarkConstantsBuffer;
             RHI::RHIBuffer PageTableUploadBuffer;
+            RHI::RHIBuffer DirtyTileListUploadBuffer;
             RHI::RHIBuffer PageRequestReadbackBuffer;
             RHI::RHIBuffer MarkStatsReadbackBuffer;
             RHI::RHICompletionToken Completion{};
@@ -128,25 +144,53 @@ namespace Kite {
         void PollCompletedReadbacks();
         void MarkSlotSubmitted(RHI::RHICompletionToken completion);
 
+        void NotifyVPAGPageUpgraded(const glm::vec3& worldMin, const glm::vec3& worldMax);
+        void SetDeformedCasterBounds(uint64_t casterKey, const glm::vec3& worldMin, const glm::vec3& worldMax);
+        void ClearDeformedCasterBounds();
+        uint32_t MarkDirtyPagesRasterized();
+
         bool HasPendingPageTableUpload() const { return m_PageTableUploadPending; }
         void ClearPendingPageTableUpload() { m_PageTableUploadPending = false; }
         bool HasUploadedPageTable() const { return m_PageTableUploadedOnGPU; }
         void MarkPageTableUploaded() { m_PageTableUploadedOnGPU = true; }
+        bool HasUploadedDirtyTileList() const { return m_DirtyTileListUploadedOnGPU; }
+        void MarkDirtyTileListUploaded() { m_DirtyTileListUploadedOnGPU = true; }
+        bool IsPhysicalPoolInitializedOnGPU() const { return m_PhysicalPoolInitializedOnGPU; }
+        void MarkPhysicalPoolInitializedOnGPU() { m_PhysicalPoolInitializedOnGPU = true; }
+        bool IsDirtyPyramidInitializedOnGPU() const { return m_DirtyPyramidInitializedOnGPU; }
+        void MarkDirtyPyramidInitializedOnGPU() { m_DirtyPyramidInitializedOnGPU = true; }
 
         const VSMPhysicalPoolConfig& GetPoolConfig() const { return m_PoolConfig; }
         const VSMReceiverConstants& GetReceiverConstants() const { return m_ReceiverConstants; }
         const VSMMarkPagesConstants& GetMarkPagesConstants() const { return m_MarkPagesConstants; }
         const VSMRenderTelemetry& GetTelemetry() const { return m_Telemetry; }
+        const VSMInvalidationSummary& GetLastInvalidationSummary() const { return m_LastInvalidation; }
         const std::vector<VSMViewDesc>& GetViews() const { return m_Views; }
         const std::vector<uint32_t>& GetCPUPageTable() const { return m_PageTable; }
+        const std::vector<uint32_t>& GetDirtyPhysicalTiles() const { return m_DirtyPhysicalTiles; }
+        uint32_t GetDirtyTileCount() const { return static_cast<uint32_t>(m_DirtyPhysicalTiles.size()); }
+        bool IsExhaustionM23FallbackRecommended() const { return m_ExhaustionM23FallbackRecommended; }
+        VSMPageCache& GetPageCache() { return m_PageCache; }
+        const VSMPageCache& GetPageCache() const { return m_PageCache; }
 
         RHI::RHITexture& GetPhysicalPagePoolTexture() { return m_PhysicalPagePool; }
         const RHI::RHITexture& GetPhysicalPagePoolTexture() const { return m_PhysicalPagePool; }
         RHI::RHIBuffer& GetVirtualPageTableBuffer() { return m_VirtualPageTableBuffer; }
+        const RHI::RHIBuffer& GetVirtualPageTableBuffer() const { return m_VirtualPageTableBuffer; }
         RHI::RHIBuffer& GetPageRequestBuffer() { return m_PageRequestBuffer; }
         RHI::RHIBuffer& GetMarkStatsBuffer() { return m_MarkStatsBuffer; }
+        RHI::RHIBuffer& GetDirtyTileListBuffer() { return m_DirtyTileListBuffer; }
+        RHI::RHIBuffer& GetDirtyPyramidBuffer() { return m_DirtyPyramidBuffer; }
+        const RHI::RHIBuffer& GetDirtyPyramidBuffer() const { return m_DirtyPyramidBuffer; }
+        RHI::RHIResourceLayout GetPhysicalPoolLastLayout() const { return m_PhysicalPoolLastLayout; }
+        void SetPhysicalPoolLastLayout(RHI::RHIResourceLayout layout) { m_PhysicalPoolLastLayout = layout; }
         FrameSlot& GetActiveSlot() { return m_Slots[m_ActiveSlot]; }
         const FrameSlot& GetActiveSlot() const { return m_Slots[m_ActiveSlot]; }
+
+        /// Test/diagnostic helper (stalls device only when explicitly invoked from tests).
+        bool ReadbackPhysicalTileForTest(uint32_t physicalTileIndex, std::vector<uint32_t>& outTexels) const;
+        bool ReadbackDirtyPyramidRootFlagsForTest(std::vector<uint32_t>& outViewRootDirty) const;
+        bool ReadbackPageTableForTest(std::vector<uint32_t>& outEntries) const;
 
     private:
         bool AllocatePoolResources(RHI::RHIDevice& device, uint32_t budgetMB);
@@ -162,23 +206,41 @@ namespace Kite {
         RHI::RHIBuffer m_VirtualPageTableBuffer;
         RHI::RHIBuffer m_PageRequestBuffer;
         RHI::RHIBuffer m_MarkStatsBuffer;
+        RHI::RHIBuffer m_DirtyTileListBuffer;
+        RHI::RHIBuffer m_DirtyPyramidBuffer;
         std::array<FrameSlot, FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
 
         std::array<VSMClipmapPrevState, kVSMMaxDirectionalClipmaps> m_PrevClipmaps{};
         uint32_t m_PrevDirectionalCount = 0u;
         float m_PrevClipmap0Extent = 16.0f;
+        std::vector<glm::uvec2> m_PrevLocalViewLayout;
+        uint32_t m_LocalNonHeroMipBias = 0u;
+        uint32_t m_LocalGlobalMipBias = 0u;
+        uint32_t m_CalmPoolFrames = 0u;
+        uint32_t m_SevereOverflowStreak = 0u;
+        bool m_ExhaustionM23FallbackRecommended = false;
 
+        VSMPageCache m_PageCache;
+        VSMInvalidationSummary m_LastInvalidation{};
         std::vector<VSMViewDesc> m_Views;
         std::vector<VSMPagePriorityTier> m_ViewPriorities;
         VSMReceiverConstants m_ReceiverConstants{};
         VSMMarkPagesConstants m_MarkPagesConstants{};
         std::vector<uint32_t> m_PageTable;
+        std::vector<uint32_t> m_LastGPURequestBits;
+        std::vector<uint32_t> m_MergedRequestBits;
+        std::vector<uint32_t> m_DirtyPhysicalTiles;
         std::vector<VSMPhysicalTileMeta> m_PhysicalTiles;
         VSMRenderTelemetry m_Telemetry{};
         uint64_t m_CurrentFrameIndex = 0ull;
+        bool m_HasGPURequestSnapshot = false;
         bool m_PageTableUploadPending = true;
         bool m_PageTableUploadedOnGPU = false;
+        bool m_DirtyTileListUploadedOnGPU = false;
+        bool m_PhysicalPoolInitializedOnGPU = false;
+        bool m_DirtyPyramidInitializedOnGPU = false;
+        RHI::RHIResourceLayout m_PhysicalPoolLastLayout = RHI::RHIResourceLayout::Undefined;
     };
 
 } // namespace Kite

@@ -42,6 +42,7 @@ StructuredBuffer<GPUInstanceData>    g_Instances        : register(t0, space8);
 StructuredBuffer<GPUSelectedCluster> g_SelectedClusters : register(t1, space8);
 ByteAddressBuffer                    g_GeometryArena    : register(t2, space8);
 StructuredBuffer<uint>               g_SWClusterQueue   : register(t3, space8);
+ByteAddressBuffer                    g_DeformedArena    : register(t4, space8);
 
 [numthreads(1, 1, 1)]
 void CSClearSWRasterStats()
@@ -150,7 +151,9 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
 
     GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
-    const bool useQuantizedCDAG = (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u;
+    const bool isDeformed = ((sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u) ||
+                            ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
+    const bool useQuantizedCDAG = ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u) && !isDeformed;
     uint triCount = 0u;
     uint3 triGlobalVerts = uint3(0u, 0u, 0u);
 
@@ -186,7 +189,7 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
         if (gtid < triCount)
         {
             const uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-            const uint3 triIdx = g_GeometryArena.Load3(idxByte);
+            const uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
             triGlobalVerts = uint3(
                 uint(max(0, sc.BaseVertex + int(triIdx.x))),
                 uint(max(0, sc.BaseVertex + int(triIdx.y))),
@@ -225,7 +228,7 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
         if (gtid < uniqueVertCount && gs_OverflowFallback == 0u)
         {
             const uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u;
-            const float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
+            const float3 localPos = asfloat(isDeformed ? g_DeformedArena.Load3(posByte) : g_GeometryArena.Load3(posByte));
             const float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
             gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
         }
@@ -270,9 +273,12 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
         }
         else
         {
-            const float4 wp0 = KiteInstanceTransformPoint(inst, asfloat(g_GeometryArena.Load3(triGlobalVerts.x * 64u)));
-            const float4 wp1 = KiteInstanceTransformPoint(inst, asfloat(g_GeometryArena.Load3(triGlobalVerts.y * 64u)));
-            const float4 wp2 = KiteInstanceTransformPoint(inst, asfloat(g_GeometryArena.Load3(triGlobalVerts.z * 64u)));
+            const float4 wp0 = KiteInstanceTransformPoint(
+                inst, asfloat(isDeformed ? g_DeformedArena.Load3(triGlobalVerts.x * 64u) : g_GeometryArena.Load3(triGlobalVerts.x * 64u)));
+            const float4 wp1 = KiteInstanceTransformPoint(
+                inst, asfloat(isDeformed ? g_DeformedArena.Load3(triGlobalVerts.y * 64u) : g_GeometryArena.Load3(triGlobalVerts.y * 64u)));
+            const float4 wp2 = KiteInstanceTransformPoint(
+                inst, asfloat(isDeformed ? g_DeformedArena.Load3(triGlobalVerts.z * 64u) : g_GeometryArena.Load3(triGlobalVerts.z * 64u)));
             c0 = mul(u_ViewProjection, wp0);
             c1 = mul(u_ViewProjection, wp1);
             c2 = mul(u_ViewProjection, wp2);

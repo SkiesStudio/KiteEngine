@@ -27,6 +27,11 @@ namespace Kite {
     inline constexpr uint32_t kVSMMaxSupportedPhysicalPages = 4096u;
     inline constexpr uint32_t kVSMDirtyPyramidLevels       = 7u;
     inline constexpr uint32_t kVSMDirtyPyramidMipCount     = 8u; // 128 -> 64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1
+    inline constexpr uint32_t kVSMDirtyPyramidEntriesPerView =
+        128u * 128u + 64u * 64u + 32u * 32u + 16u * 16u + 8u * 8u + 4u * 4u + 2u * 2u + 1u; // 21,845
+    inline constexpr std::array<uint32_t, kVSMDirtyPyramidMipCount> kVSMDirtyPyramidMipOffsets{
+        0u, 16384u, 20480u, 21504u, 21760u, 21824u, 21840u, 21844u
+    };
 
     inline constexpr uint32_t kVSMStandardZClearUInt       = 0x3F800000u; // asuint(1.0f)
     inline constexpr uint32_t kVSMInvalidPageIndex         = 0xFFFFFFFFu;
@@ -81,10 +86,14 @@ namespace Kite {
     };
 
     enum class VSMFilterMode : uint32_t {
-        SoftPCF = 0u,
-        PCSS    = 1u,
-        SMRT    = 2u
+        HardPCF = 0u,
+        SoftPCF = 1u,
+        PCSS    = 2u,
+        SMRT    = 3u
     };
+
+    inline constexpr uint32_t kVSMMarkTransitionMask          = 0x0000FFFFu; // transitionFrac * 1000
+    inline constexpr uint32_t kVSMMarkFlagRequestCoarseBackup = 1u << 16u;
 
     inline constexpr uint32_t kVSMViewFlagActive           = 1u << 0u;
     inline constexpr uint32_t kVSMViewFlagPinnedFallback   = 1u << 1u;
@@ -191,7 +200,7 @@ namespace Kite {
         };
         glm::vec4 ViewportParams{ 0.0f };       // x: width, y: height, z: 1/width, w: 1/height
         glm::vec4 SoftShadowParams{ 0.0f };     // x: angularRadius, y: smrtRays, z: coarseFallbackFlag, w: filterMode
-        glm::vec4 Reserved[2]{};
+        glm::vec4 Reserved[2]{};                // Reserved[0].x: clipmapTransitionFraction [0..0.25]
     };
     static_assert(sizeof(VSMReceiverConstants) == 256u, "VSMReceiverConstants must be 256 bytes");
 
@@ -212,6 +221,30 @@ namespace Kite {
     };
     static_assert(sizeof(VSMTileBinRecord) == 16u, "VSMTileBinRecord must be 16 bytes");
 
+    inline constexpr uint32_t kVSMMaxSelectedClusters = 65536u;
+    inline constexpr uint32_t kVSMMaxTileBins         = 131072u;
+    inline constexpr uint32_t kVSMMaxCullQueueNodes   = 65536u;
+    inline constexpr uint32_t kVSMMaxBVHDepth         = 8u;
+
+    constexpr uint32_t VSMPackCoord16(uint32_t x, uint32_t y) noexcept {
+        return (x & 0xFFFFu) | ((y & 0xFFFFu) << 16u);
+    }
+    constexpr uint32_t VSMUnpackCoord16X(uint32_t packed) noexcept {
+        return packed & 0xFFFFu;
+    }
+    constexpr uint32_t VSMUnpackCoord16Y(uint32_t packed) noexcept {
+        return (packed >> 16u) & 0xFFFFu;
+    }
+
+    struct VSMCullTelemetry {
+        uint32_t CulledNodes = 0u;
+        uint32_t DirtyPyramidRejected = 0u;
+        uint32_t SurvivedClusters = 0u;
+        uint32_t SWBinnedTiles = 0u;
+        uint32_t HWBinnedTiles = 0u;
+        uint32_t VPAGRequestsEmitted = 0u;
+    };
+
     struct VSMRenderTelemetry {
         bool Active = false;
         uint32_t PhysicalPoolBudgetMB = 64u;
@@ -226,6 +259,8 @@ namespace Kite {
         uint32_t ActiveLocalVSMViews = 0u;
         uint32_t MarkedDirectionalPagesGPU = 0u;
         uint32_t MarkedLocalPagesGPU = 0u;
+        uint32_t ActiveLocalMipBias = 0u;
+        bool ExhaustionFallbackActive = false;
     };
 
 } // namespace Kite

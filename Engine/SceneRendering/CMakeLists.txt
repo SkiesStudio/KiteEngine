@@ -39,6 +39,7 @@ add_library(KiteSceneRendering OBJECT
     src/RHIShadowDepthAtlas.cpp
     src/RHICascadedShadows.cpp
     src/VSMClipmapLayout.cpp
+    src/VSMPageCache.cpp
     src/VirtualShadowMapManager.cpp
     src/RHIEnvironment.cpp
     src/RHIObjectPicker.cpp
@@ -58,6 +59,9 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/DecalBufferPass.cpp
     src/Passes/VSMRenderPass.cpp
+    src/Passes/VSMClusterCull.cpp
+    src/Passes/VSMShadowRaster.cpp
+    src/ComputeSkinningArena.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

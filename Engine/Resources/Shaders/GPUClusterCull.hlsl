@@ -82,6 +82,7 @@ ByteAddressBuffer                        g_GeometryArena       : register(t1, sp
 Texture2D<float>                         g_HiZLevels[16]       : register(t2, space8);
 StructuredBuffer<GPUSelectedCluster>     g_DAGSelectedClusters : register(t18, space8);
 StructuredBuffer<DrawMeshTasksCommand>   g_DAGMeshTaskArg      : register(t19, space8);
+ByteAddressBuffer                        g_DeformedArena       : register(t20, space8);
 
 groupshared uint  gs_VisScan[256];
 groupshared uint  gs_DefScan[256];
@@ -339,9 +340,20 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             } else if (dagSC.ClusterIndex != KITE_CDAG_INVALID_INDEX &&
                        (flags & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {
                 uint hierOff = inst.ClusterAndReserved.y;
-                GPUClusterDAGHeader hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
+                bool isDeformed = (flags & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
+                GPUClusterDAGHeader hdr;
+                if (isDeformed) {
+                    hdr = KiteLoadDAGHeader(g_DeformedArena, hierOff);
+                } else {
+                    hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
+                }
                 if (hdr.Magic == KITE_CDAG_MAGIC && dagSC.ClusterIndex < hdr.NodeCount) {
-                    GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                    GPUClusterDAGNode node;
+                    if (isDeformed) {
+                        node = KiteLoadDAGNode(g_DeformedArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                    } else {
+                        node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                    }
                     bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                     bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                     ml.BoundingSphere = node.SelfSphere;
@@ -351,9 +363,19 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                         (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
                     hasConeBounds = true;
                 } else if (hdr.Magic == KITE_CBVH_MAGIC) {
-                    KiteClusterBVHHeader bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+                    KiteClusterBVHHeader bh;
+                    if (isDeformed) {
+                        bh = KiteLoadClusterBVHHeader(g_DeformedArena, hierOff);
+                    } else {
+                        bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
+                    }
                     if (dagSC.ClusterIndex < bh.TotalDAGNodeCount) {
-                        GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                        GPUClusterDAGNode node;
+                        if (isDeformed) {
+                            node = KiteLoadDAGNode(g_DeformedArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                        } else {
+                            node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                        }
                         bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                         bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                         ml.BoundingSphere = node.SelfSphere;

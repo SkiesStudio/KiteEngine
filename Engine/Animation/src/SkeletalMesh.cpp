@@ -1,4 +1,5 @@
 #include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalClusterData.hpp>
 #include <Kite/SkeletalMeshLOD.hpp>
 #include <Kite/GeometryTangents.hpp>
 #include <algorithm>
@@ -196,6 +197,9 @@ namespace Kite {
             }
             if (meshData.LODChain) {
                 meshData.LODChain = std::make_shared<SkeletalMeshLODChain>(*meshData.LODChain);
+            }
+            if (meshData.ClusterData) {
+                meshData.ClusterData = std::make_shared<SkeletalClusterData>(*meshData.ClusterData);
             }
             if (!meshData.Validate(diagnostic)) return false;
             meshData.BoundsMin = meshData.BoundsMax = meshData.Vertices.front().Position;

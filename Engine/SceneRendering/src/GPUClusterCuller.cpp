@@ -265,7 +265,7 @@ namespace Kite {
         nri::DescriptorRangeDesc space8Ranges[3]{};
         space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
         space8Ranges[1] = { 2u, 16u, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::ARRAY };
-        space8Ranges[2] = { 18u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        space8Ranges[2] = { 18u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
         nri::DescriptorSetDesc sets[2]{};
         sets[0] = { 2u, space2Ranges, 2u };
@@ -358,7 +358,7 @@ namespace Kite {
 
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 48u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 36u;
         ringDesc.PoolDesc.MaxTextures = 48u;
         ringDesc.MinSlots = slots;
@@ -422,6 +422,7 @@ namespace Kite {
         m_ActiveDAGMode = false;
         m_ActiveInstanceLease = {};
         m_ActiveArenaLease = {};
+        m_ActiveDeformedArenaLease = {};
         m_ActiveDAGSelectedLease = {};
         m_ActiveDAGMeshArgLease = {};
         m_ActiveHistoryHiZLeases.clear();
@@ -501,9 +502,10 @@ namespace Kite {
                                               const RHI::RHIBuffer& dagMeshTaskArg,
                                               uint32_t maxCandidateBudget,
                                               const GPUClusterCullPrepParams& params,
-                                              ConservativeHiZPyramid& pyramid) {
+                                              ConservativeHiZPyramid& pyramid,
+                                              const RHI::RHIBuffer* deformedArena) {
         return PrepareTwoPhaseImpl(instanceSlice, arena, {}, &dagSelectedClusters, &dagMeshTaskArg,
-                                   maxCandidateBudget, params, pyramid);
+                                   maxCandidateBudget, params, pyramid, deformedArena);
     }
 
     bool GPUClusterCuller::PrepareTwoPhaseImpl(const GPUInstanceStreamSlice& instanceSlice,
@@ -513,7 +515,8 @@ namespace Kite {
                                                const RHI::RHIBuffer* dagMeshTaskArg,
                                                uint32_t maxCandidateBudget,
                                                const GPUClusterCullPrepParams& params,
-                                               ConservativeHiZPyramid& pyramid) {
+                                               ConservativeHiZPyramid& pyramid,
+                                               const RHI::RHIBuffer* deformedArena) {
         const bool dagMode = (dagSelectedClusters != nullptr && dagMeshTaskArg != nullptr);
         if (!IsValid() || !instanceSlice.Valid || !instanceSlice.Buffer || !arena.IsValid() || !pyramid.IsValid()) {
             m_Diagnostic = "CLUSTER_CULLER_PREPARE: invalid inputs.";
@@ -626,7 +629,12 @@ namespace Kite {
 
         const RHI::RHIBuffer& activeDagSel = dagMode ? *dagSelectedClusters : m_DAGDummySelectedBuf;
         const RHI::RHIBuffer& activeDagArg = dagMode ? *dagMeshTaskArg : m_DAGDummyMeshArgBuf;
-        const std::vector<nri::Descriptor*> dagSRVs = { activeDagSel.GetSRV(), activeDagArg.GetSRV() };
+        const RHI::RHIBuffer* activeDeformedArena = (deformedArena && deformedArena->IsValid())
+            ? deformedArena
+            : arena.GetBuffer();
+        const std::vector<nri::Descriptor*> dagSRVs = {
+            activeDagSel.GetSRV(), activeDagArg.GetSRV(), activeDeformedArena->GetSRV()
+        };
 
         const bool updOk =
             pool->UpdateBufferRange(sc.Phase1Space2Set, 0u, 0u, {
@@ -675,6 +683,9 @@ namespace Kite {
         m_HistoryValidThisFrame = histValid;
         m_ActiveInstanceLease = instanceSlice.BufferLease;
         m_ActiveArenaLease = arena.AcquireBufferLease();
+        m_ActiveDeformedArenaLease = (deformedArena && deformedArena->IsValid() && deformedArena != arena.GetBuffer())
+            ? deformedArena->AcquireLease()
+            : RHI::RHIResourceLease{};
         m_ActiveDAGMode = dagMode;
         m_ActiveDAGSelectedLease = activeDagSel.AcquireLease();
         m_ActiveDAGMeshArgLease = activeDagArg.AcquireLease();
@@ -720,7 +731,9 @@ namespace Kite {
             graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.Phase1MeshTaskArgBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, m_ActiveDAGSelectedLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
-            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+            (!m_ActiveDeformedArenaLease.IsLive() ||
+             graph.DeclareBuffer(passName, m_ActiveDeformedArenaLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true));
     }
 
     bool GPUClusterCuller::DeclarePhase1CullPass(RenderGraph& graph,
@@ -807,7 +820,9 @@ namespace Kite {
             graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.Phase2MeshTaskArgBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, m_ActiveDAGSelectedLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
-            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+            (!m_ActiveDeformedArenaLease.IsLive() ||
+             graph.DeclareBuffer(passName, m_ActiveDeformedArenaLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true));
     }
 
     bool GPUClusterCuller::DeclarePhase2RetestPass(RenderGraph& graph,
@@ -852,6 +867,9 @@ namespace Kite {
         commands.KeepAlive(sc.Phase1MeshTaskArgBuffer.AcquireLease());
         commands.KeepAlive(m_ActiveDAGSelectedLease);
         commands.KeepAlive(m_ActiveDAGMeshArgLease);
+        if (m_ActiveDeformedArenaLease.IsLive()) {
+            commands.KeepAlive(m_ActiveDeformedArenaLease);
+        }
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
         pool->Bind(commands.GetNative());
@@ -896,6 +914,9 @@ namespace Kite {
         commands.KeepAlive(sc.Phase2MeshTaskArgBuffer.AcquireLease());
         commands.KeepAlive(m_ActiveDAGSelectedLease);
         commands.KeepAlive(m_ActiveDAGMeshArgLease);
+        if (m_ActiveDeformedArenaLease.IsLive()) {
+            commands.KeepAlive(m_ActiveDeformedArenaLease);
+        }
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
         pool->Bind(commands.GetNative());

@@ -136,6 +136,9 @@ Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 
 #include "PBRCommon.hlsli"
+#define KITE_VSM_ENABLED 1
+#define KITE_VSM_COMPUTE_CALLER 1
+#include "VSMCommon.hlsli"
 #define KITE_FOG_SAMPLER u_LinearClampSampler
 #include "SurfaceLightingCommon.hlsli"
 

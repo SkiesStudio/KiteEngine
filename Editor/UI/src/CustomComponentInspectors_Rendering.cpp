@@ -574,6 +574,28 @@ namespace Kite {
             }
         };
         reg.Register("DDGIProbeGridComponent", std::move(ddgi));
+
+        auto drawVsmLightTelemetry = [](const InspectorDrawContext&, void*) {
+            const auto& vt = RenderService::Get().GetLastFrameDiagnostics().VSMTelemetry;
+            ImGui::Separator();
+            ImGui::TextDisabled("Shadow Route: %s | VSM: %s",
+                                vt.EffectiveShadowRoute.c_str(),
+                                vt.Active ? "Active" : "Inactive");
+            if (vt.Active) {
+                ImGui::TextDisabled("Clipmaps: %u | Local Views: %u | Cache Hit: %.1f%% (%u/%u pages, %.2f MB)",
+                                    vt.ActiveDirectionalClipmaps,
+                                    vt.ActiveLocalVSMViews,
+                                    vt.CacheHitRate * 100.0f,
+                                    vt.PhysicalPagesAllocated,
+                                    vt.PhysicalPoolCapacityPages,
+                                    static_cast<double>(vt.PhysicalPoolBytes) / (1024.0 * 1024.0));
+            }
+        };
+        for (const char* lightCompName : { "DirectionalLightComponent", "PointLightComponent", "SpotLightComponent" }) {
+            CustomInspectorEntry lightEntry;
+            lightEntry.PostReflectedDrawFn = drawVsmLightTelemetry;
+            reg.Register(lightCompName, std::move(lightEntry));
+        }
     }
 
 } // namespace Kite
