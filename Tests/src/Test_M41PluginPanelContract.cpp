@@ -11,9 +11,13 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -37,7 +41,8 @@ const char* CurrentBuildConfig() noexcept {
 template <class ModuleTraits>
 bool LoadMockStaticPlugin(Kite::PluginServiceSession& session,
                           Kite::PluginRuntime::RegistrationRegistry& registry,
-                          Kite::PluginRuntime::NativePlugin& outPlugin) {
+                          Kite::PluginRuntime::NativePlugin& outPlugin,
+                          const std::filesystem::path& pluginRoot = {}) {
     Kite::PluginRuntime::StaticModule mod{};
     mod.Descriptor = []() noexcept -> const Kite::PluginRuntime::PluginDescriptor* {
         static const Kite::PluginRuntime::PluginDescriptor desc{
@@ -55,6 +60,7 @@ bool LoadMockStaticPlugin(Kite::PluginServiceSession& session,
     mod.Stop = &ModuleTraits::StopPlugin;
 
     Kite::PluginRuntime::LoadRequest req{};
+    req.PluginRoot = pluginRoot;
     req.Expected.PluginId = ModuleTraits::kPluginId;
     req.Expected.ModuleName = ModuleTraits::kModuleId;
     req.Expected.Kind = Kite::Plugin::ModuleKind::Runtime;
@@ -126,6 +132,10 @@ struct MockHostState {
     int EndPopoverCalls = 0;
     int CompactFloatCalls = 0;
     int CompactIntCalls = 0;
+    int RegisterIconCalls = 0;
+    int UnregisterIconCalls = 0;
+    std::string LastRegisteredIcon;
+    std::string LastUnregisteredIcon;
 };
 
 } // namespace
@@ -217,15 +227,24 @@ int main() {
         };
         host.ViewportToolIconButton = [](void* u,
                                            const char*,
+                                           const char* iconName,
                                            const char*,
                                            const char*,
-                                           const char*,
-                                           bool,
-                                           const Kite::SDK::EditorIconPrimitivePOD* ops,
-                                           std::uint32_t opCount) -> bool {
+                                           bool) -> bool {
             auto* h = static_cast<MockHostState*>(u);
             ++h->ToolIconButtonCalls;
-            return ops != nullptr && opCount == 2u;
+            return iconName && std::string_view(iconName) == "kite.test.panel/mock";
+        };
+        host.RegisterPluginIconSvg = [](void* u, const char* iconName, const char* svgContent) -> bool {
+            auto* h = static_cast<MockHostState*>(u);
+            ++h->RegisterIconCalls;
+            h->LastRegisteredIcon = iconName ? iconName : "";
+            return svgContent && svgContent[0] != '\0';
+        };
+        host.UnregisterPluginIcon = [](void* u, const char* iconName) {
+            auto* h = static_cast<MockHostState*>(u);
+            ++h->UnregisterIconCalls;
+            h->LastUnregisteredIcon = iconName ? iconName : "";
         };
         host.OpenToolPopover = [](void* u, const char*) {
             ++static_cast<MockHostState*>(u)->OpenPopoverCalls;
@@ -247,9 +266,27 @@ int main() {
         };
         session.SetEditorPanelHost(&host, {});
 
+        const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() / "kite_m41_icon_contract";
+        std::error_code ec;
+        std::filesystem::remove_all(tempRoot, ec);
+        const std::filesystem::path pluginRoot = tempRoot / "MockPlugin";
+        std::filesystem::create_directories(pluginRoot / "Resources" / "Icons", ec);
+        {
+            std::ofstream f(pluginRoot / "Resources" / "Icons" / "mock.svg", std::ios::binary);
+            f << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"6\"/></svg>\n";
+        }
+        {
+            std::ofstream f(pluginRoot / "Resources" / "Icons" / "not_svg.txt", std::ios::binary);
+            f << "text";
+        }
+        {
+            std::ofstream f(tempRoot / "escape.svg", std::ios::binary);
+            f << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"/>\n";
+        }
+
         {
             Kite::PluginRuntime::NativePlugin plugin;
-            ok &= Check(LoadMockStaticPlugin<MockPanelPlugin>(session, registry, plugin),
+            ok &= Check(LoadMockStaticPlugin<MockPanelPlugin>(session, registry, plugin, pluginRoot),
                         "LoadMockStaticPlugin must succeed");
             if (!ok) return 1;
 
@@ -296,7 +333,7 @@ int main() {
             desc.PanelId = "kite.test.panel/MockMode";
             desc.Title = "Mock Tool Mode";
             desc.ShortLabel = "MT";
-            desc.IconName = "terrain";
+            desc.IconName = "kite.test.panel/mock";
             desc.TargetComponentTypeId = MockPanelPlugin::kCompType;
             desc.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
             desc.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
@@ -315,17 +352,10 @@ int main() {
                     }
                     d->Svc->EndTabBar(d->Svc->User, d->Owner);
                 }
-                static constexpr Kite::SDK::EditorIconPrimitivePOD kMockGlyph[2]{
-                    {Kite::SDK::EditorIconPrimitiveKind::Line, {-0.8f, 0.5f, 0.8f, -0.5f}, 1.6f, 0.0f},
-                    {Kite::SDK::EditorIconPrimitiveKind::CircleFilled, {0.0f, 0.0f, 0.25f}, 1.0f, 0.0f},
-                };
-                if (d->Svc->ViewportToolIconButton(d->Svc->User, d->Owner, "##MockIcon", nullptr, "R+", "Raise", false,
-                                                 kMockGlyph, 2u)) {
+                if (d->Svc->ViewportToolIconButton(d->Svc->User, d->Owner, "##MockIcon",
+                                                  "kite.test.panel/mock", "R+", "Raise", false)) {
                     d->Svc->OpenToolPopover(d->Svc->User, d->Owner, "MockPopover");
                 }
-                // Verify invalid (nullptr, non-zero) custom glyph array is safely rejected without invoking host callback
-                (void)d->Svc->ViewportToolIconButton(d->Svc->User, d->Owner, "##MockInvalid", nullptr, "XX", "Bad", false,
-                                                     nullptr, 1u);
                 if (d->Svc->BeginToolPopover(d->Svc->User, d->Owner, "MockPopover")) {
                     d->Svc->EndToolPopover(d->Svc->User, d->Owner);
                 }
@@ -473,6 +503,50 @@ int main() {
                             "Re-register entity template before plugin stop cleanup test");
             }
 
+            // 5. RegisterIconFile / RegisterIconSvg / UnregisterIcon contracts
+            {
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "other.plugin/hijack", "Resources/Icons/mock.svg") ==
+                                Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterIconFile must enforce <plugin-id>/ prefix");
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "kite.test.panel/escape", "../escape.svg") ==
+                                Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterIconFile must reject parent directory traversal");
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "kite.test.panel/bad_ext", "Resources/Icons/not_svg.txt") ==
+                                Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterIconFile must reject non-.svg extension");
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "kite.test.panel/missing", "Resources/Icons/missing.svg") ==
+                                Kite::SDK::EditorPanelStatus::NotFound,
+                            "RegisterIconFile must return NotFound for missing .svg file");
+
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "kite.test.panel/mock", "Resources/Icons/mock.svg") ==
+                                Kite::SDK::EditorPanelStatus::Ok,
+                            "RegisterIconFile must load valid .svg from plugin root");
+                ok &= Check(svc->RegisterIconFile(svc->User, owner, "kite.test.panel/mock", "Resources/Icons/mock.svg") ==
+                                Kite::SDK::EditorPanelStatus::AlreadyRegistered,
+                            "Duplicate RegisterIconFile must return AlreadyRegistered");
+
+                static constexpr const char* kInlineSvg =
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M4 12h16\"/></svg>";
+                ok &= Check(svc->RegisterIconSvg(svc->User, owner, "kite.test.panel/inline", kInlineSvg) ==
+                                Kite::SDK::EditorPanelStatus::Ok,
+                            "RegisterIconSvg must succeed");
+
+                std::vector<Kite::RegisteredPluginIconInfo> icons;
+                session.GetRegisteredPluginIcons(icons);
+                ok &= Check(icons.size() == 2u && hostState.RegisterIconCalls == 2,
+                            "Host must receive registered plugin SVGs");
+
+                ok &= Check(svc->UnregisterIcon(svc->User, owner, "kite.test.panel/inline") ==
+                                Kite::SDK::EditorPanelStatus::Ok &&
+                                hostState.UnregisterIconCalls == 1 &&
+                                hostState.LastUnregisteredIcon == "kite.test.panel/inline",
+                            "UnregisterIcon must remove icon and notify host");
+
+                ok &= Check(svc->RegisterIconSvg(svc->User, owner, "kite.test.panel/inline", kInlineSvg) ==
+                                Kite::SDK::EditorPanelStatus::Ok,
+                            "Re-registering an unregistered icon must succeed without cleanup-token collision");
+            }
+
             ok &= Check(svc->SelectEntity(svc->User, owner, sceneId, ent2) == Kite::SDK::EditorPanelStatus::Ok &&
                             hostState.LastSelectedUUID == ent2,
                         "SelectEntity must forward to Editor host");
@@ -485,9 +559,13 @@ int main() {
             session.GetRegisteredEditorPanels(remaining);
             std::vector<Kite::RegisteredEntityTemplateInfo> remainingTemplates;
             session.GetRegisteredEntityTemplates(remainingTemplates);
-            ok &= Check(remaining.empty() && remainingTemplates.empty() && session.GetActiveViewportModePanelId().empty(),
-                        "Plugin stop must cleanly unregister all EditorPanels, EntityTemplates, and clear active mode");
+            std::vector<Kite::RegisteredPluginIconInfo> remainingIcons;
+            session.GetRegisteredPluginIcons(remainingIcons);
+            ok &= Check(remaining.empty() && remainingTemplates.empty() && remainingIcons.empty() &&
+                            session.GetActiveViewportModePanelId().empty(),
+                        "Plugin stop must cleanly unregister all EditorPanels, EntityTemplates, PluginIcons, and clear active mode");
         }
+        std::filesystem::remove_all(tempRoot, ec);
 
         session.Stop();
     }

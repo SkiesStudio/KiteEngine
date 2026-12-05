@@ -80,81 +80,6 @@ ImVec4 ToneToColor(SDK::EditorPanelTone tone) {
     }
 }
 
-bool DrawVectorIconPrimitives(ImDrawList* dl,
-                              ImVec2 center,
-                              float size,
-                              const SDK::EditorIconPrimitivePOD* ops,
-                              std::uint32_t opCount,
-                              ImU32 col) {
-    if (!dl || !ops || opCount == 0u) return false;
-    const std::uint32_t clampedCount = std::min<std::uint32_t>(opCount, 64u);
-    const float h = size * 0.5f;
-    auto pt = [&](float nx, float ny) -> ImVec2 {
-        return ImVec2(center.x + nx * h, center.y + ny * h);
-    };
-    auto finiteN = [](const float* vals, std::size_t n) -> bool {
-        for (std::size_t i = 0u; i < n; ++i) {
-            if (!std::isfinite(vals[i])) return false;
-        }
-        return true;
-    };
-
-    bool anyDrawn = false;
-    for (std::uint32_t i = 0u; i < clampedCount; ++i) {
-        const auto& op = ops[i];
-        const float thickness = std::isfinite(op.Thickness) ? std::clamp(op.Thickness, 0.5f, 6.0f) : 1.6f;
-        const float rounding = std::isfinite(op.Rounding) ? std::clamp(op.Rounding, 0.0f, 12.0f) : 0.0f;
-        switch (op.Kind) {
-            case SDK::EditorIconPrimitiveKind::Line:
-                if (finiteN(op.P, 4u)) {
-                    dl->AddLine(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, thickness);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::Rect:
-                if (finiteN(op.P, 4u)) {
-                    dl->AddRect(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, rounding, 0, thickness);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::RectFilled:
-                if (finiteN(op.P, 4u)) {
-                    dl->AddRectFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, rounding);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::Circle:
-                if (finiteN(op.P, 3u) && op.P[2] > 0.0f) {
-                    dl->AddCircle(pt(op.P[0], op.P[1]), op.P[2] * h, col, 16, thickness);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::CircleFilled:
-                if (finiteN(op.P, 3u) && op.P[2] > 0.0f) {
-                    dl->AddCircleFilled(pt(op.P[0], op.P[1]), op.P[2] * h, col, 16);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::TriangleFilled:
-                if (finiteN(op.P, 6u)) {
-                    dl->AddTriangleFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), pt(op.P[4], op.P[5]), col);
-                    anyDrawn = true;
-                }
-                break;
-            case SDK::EditorIconPrimitiveKind::QuadFilled:
-                if (finiteN(op.P, 8u)) {
-                    dl->AddQuadFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]),
-                                      pt(op.P[4], op.P[5]), pt(op.P[6], op.P[7]), col);
-                    anyDrawn = true;
-                }
-                break;
-            default:
-                break;
-        }
-    }
-    return anyDrawn;
-}
-
 } // namespace
 
 struct PluginEditorServices::State : std::enable_shared_from_this<State> {
@@ -715,9 +640,7 @@ bool PluginEditorServices::Bind(std::string& error) {
                                           const char* iconName,
                                           const char* shortLabel,
                                           const char* tooltip,
-                                          bool active,
-                                          const SDK::EditorIconPrimitivePOD* customGlyphOps,
-                                          std::uint32_t customGlyphOpCount) -> bool {
+                                          bool active) -> bool {
         return Checked([&] {
             auto* state = static_cast<State*>(user);
             if (!state || !state->CanDraw() || !id) return false;
@@ -745,10 +668,9 @@ bool PluginEditorServices::Bind(std::string& error) {
                 : (hovered ? EditorTheme::TextPrimary : EditorTheme::IconNeutral);
             const ImU32 tintU32 = EditorTheme::ToU32(tint);
             const std::string_view iconView = iconName ? std::string_view(iconName) : std::string_view{};
-            bool drawn = DrawVectorIconPrimitives(dl, center, 18.0f, customGlyphOps, customGlyphOpCount, tintU32);
-            if (!drawn && !iconView.empty()) {
-                drawn = EditorIconAtlas::Get().DrawCentered(
-                    dl, center, 18.0f, ResolveEditorIconByName(iconView), tintU32);
+            bool drawn = false;
+            if (!iconView.empty()) {
+                drawn = EditorIconAtlas::Get().DrawCenteredByName(dl, center, 18.0f, iconView, tintU32);
             }
             if (!drawn) {
                 const char* txt = (shortLabel && shortLabel[0] != '\0') ? shortLabel : "?";
@@ -767,6 +689,14 @@ bool PluginEditorServices::Bind(std::string& error) {
             }
             return clicked;
         });
+    };
+    panelHost.RegisterPluginIconSvg = [](void*, const char* iconName, const char* svgContent) -> bool {
+        if (!iconName || !svgContent) return false;
+        return EditorIconAtlas::Get().RegisterDynamicIconSvg(iconName, svgContent);
+    };
+    panelHost.UnregisterPluginIcon = [](void*, const char* iconName) {
+        if (!iconName) return;
+        EditorIconAtlas::Get().UnregisterDynamicIcon(iconName);
     };
     panelHost.OpenToolPopover = [](void* user, const char* id) {
         Checked([&] {
@@ -873,6 +803,7 @@ void PluginEditorServices::Stop() {
     if (!m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
     m_State->Alive = false;
     m_Runtime.SetEditorPanelHost(nullptr, {});
+    EditorIconAtlas::Get().ClearDynamicIcons();
     m_Runtime.SetEditorViewportToolHost(nullptr, {});
     m_Runtime.SetEditorServices(nullptr, {});
     for (auto& [id, inspector] : m_State->Inspectors) {

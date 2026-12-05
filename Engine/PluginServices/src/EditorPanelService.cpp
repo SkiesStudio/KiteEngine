@@ -2,7 +2,11 @@
 #include "PluginSDKConfig.hpp"
 #include <Kite/JobSystem.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 
 namespace Kite::PluginServicesDetail {
 namespace {
@@ -572,6 +576,194 @@ bool AssetDropPickerImpl(void* user,
     });
 }
 
+bool IsValidPluginIconName(const std::string& pluginId, std::string_view iconName) {
+    if (pluginId.empty() || iconName.empty() || iconName.size() > 128u) return false;
+    if (!iconName.starts_with(pluginId) || iconName.size() <= pluginId.size() + 1u ||
+        iconName[pluginId.size()] != '/') {
+        return false;
+    }
+    const std::string_view suffix = iconName.substr(pluginId.size() + 1u);
+    if (suffix.empty() || suffix.front() == '/' || suffix.back() == '/') return false;
+    if (suffix.find("..") != std::string_view::npos || suffix.find("//") != std::string_view::npos) return false;
+    for (const char ch : suffix) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if (!(std::isalnum(u) || ch == '_' || ch == '-' || ch == '.' || ch == '/')) return false;
+    }
+    return true;
+}
+
+bool ValidateRelativeSvgPath(std::string_view relPathStr) {
+    if (relPathStr.empty() || relPathStr.size() > 512u) return false;
+    if (relPathStr.find(':') != std::string_view::npos) return false;
+    const std::filesystem::path rel(relPathStr);
+    if (rel.is_absolute() || rel.has_root_path() || rel.has_root_name()) return false;
+    for (const auto& part : rel) {
+        if (part == "..") return false;
+    }
+    std::string ext = rel.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return ext == ".svg";
+}
+
+SDK::EditorPanelStatus RegisterIconSvgInternal(PluginServiceSession::State& state,
+                                               std::uint64_t owner,
+                                               const char* iconNameRaw,
+                                               std::string svgContent) {
+    if (!iconNameRaw || iconNameRaw[0] == '\0' || svgContent.empty() || svgContent.size() > (1024u * 1024u)) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    const std::string pluginId = Registry::PluginIdFor(state.Registrations, owner);
+    const std::string iconName = iconNameRaw;
+    if (!IsValidPluginIconName(pluginId, iconName)) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    std::string svgLower;
+    svgLower.reserve(std::min<std::size_t>(svgContent.size(), 512u));
+    for (std::size_t i = 0; i < svgContent.size() && i < 512u; ++i) {
+        svgLower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(svgContent[i]))));
+    }
+    if (svgLower.find("<svg") == std::string::npos && svgContent.find("<svg") == std::string::npos) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (state.PluginIcons.contains(iconName)) {
+        return SDK::EditorPanelStatus::AlreadyRegistered;
+    }
+    auto codeLease = Registry::LeaseFor(state.Registrations, owner);
+    if (!codeLease) {
+        return SDK::EditorPanelStatus::InactiveScope;
+    }
+
+    if (!state.PluginIconCleanupOwners.contains(owner)) {
+        struct Token {
+            std::weak_ptr<PluginServiceSession::State> Session;
+            std::uint64_t Owner = 0;
+        };
+        auto token = std::make_unique<Token>(Token{state.weak_from_this(), owner});
+        const std::string regKey = "kite.native.editor_icons/" + std::to_string(owner);
+        if (!Registry::RegisterFor(state.Registrations, owner, regKey.c_str(), token.get(), [](void* raw) {
+                std::unique_ptr<Token> tok(static_cast<Token*>(raw));
+                if (auto s = tok->Session.lock()) {
+                    for (auto it = s->PluginIcons.begin(); it != s->PluginIcons.end();) {
+                        if (it->second && it->second->Owner == tok->Owner) {
+                            const std::string removedName = it->first;
+                            it->second->Active = false;
+                            it = s->PluginIcons.erase(it);
+                            if (s->EditorPanelHost.UnregisterPluginIcon) {
+                                Checked([&] {
+                                    s->EditorPanelHost.UnregisterPluginIcon(
+                                        s->EditorPanelHost.User, removedName.c_str());
+                                    return true;
+                                });
+                            }
+                        } else {
+                            ++it;
+                        }
+                    }
+                    s->PluginIconCleanupOwners.erase(tok->Owner);
+                }
+            })) {
+            return SDK::EditorPanelStatus::InactiveScope;
+        }
+        token.release();
+        state.PluginIconCleanupOwners.insert(owner);
+    }
+
+    if (state.EditorPanelHost.RegisterPluginIconSvg) {
+        const bool ok = Checked([&] {
+            return state.EditorPanelHost.RegisterPluginIconSvg(
+                state.EditorPanelHost.User, iconName.c_str(), svgContent.c_str());
+        });
+        if (!ok) return SDK::EditorPanelStatus::InvalidArgument;
+    }
+
+    auto entry = std::make_shared<RegisteredPluginIcon>();
+    entry->Owner = owner;
+    entry->CodeLease = std::move(codeLease);
+    entry->IconName = iconName;
+    entry->SvgContent = std::move(svgContent);
+    entry->Active = true;
+    state.PluginIcons.emplace(iconName, std::move(entry));
+    return SDK::EditorPanelStatus::Ok;
+}
+
+SDK::EditorPanelStatus RegisterIconFileImpl(void* user,
+                                            std::uint64_t owner,
+                                            const char* iconName,
+                                            const char* relativePath) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!iconName || iconName[0] == '\0' || !relativePath || !ValidateRelativeSvgPath(relativePath)) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+
+    const std::filesystem::path pluginRoot = Registry::PluginRootFor(state->Registrations, owner);
+    if (pluginRoot.empty()) return SDK::EditorPanelStatus::NotFound;
+
+    std::error_code ec;
+    const std::filesystem::path rootCanon = std::filesystem::weakly_canonical(pluginRoot, ec);
+    if (ec || rootCanon.empty()) return SDK::EditorPanelStatus::NotFound;
+
+    const std::filesystem::path candidate = pluginRoot / std::filesystem::path(relativePath);
+    const std::filesystem::path fullCanon = std::filesystem::weakly_canonical(candidate, ec);
+    if (ec) return SDK::EditorPanelStatus::NotFound;
+
+    const auto [rootEnd, fullPos] = std::mismatch(rootCanon.begin(), rootCanon.end(), fullCanon.begin(), fullCanon.end());
+    if (rootEnd != rootCanon.end() || fullPos == fullCanon.end()) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (!std::filesystem::is_regular_file(fullCanon, ec) || ec) {
+        return SDK::EditorPanelStatus::NotFound;
+    }
+
+    const std::uintmax_t fileSize = std::filesystem::file_size(fullCanon, ec);
+    if (ec || fileSize == 0u || fileSize > (1024u * 1024u)) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+
+    std::ifstream in(fullCanon, std::ios::binary);
+    if (!in) return SDK::EditorPanelStatus::NotFound;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return RegisterIconSvgInternal(*state, owner, iconName, ss.str());
+}
+
+SDK::EditorPanelStatus RegisterIconSvgImpl(void* user,
+                                           std::uint64_t owner,
+                                           const char* iconName,
+                                           const char* svgContent) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!svgContent) return SDK::EditorPanelStatus::InvalidArgument;
+    return RegisterIconSvgInternal(*state, owner, iconName, std::string(svgContent));
+}
+
+SDK::EditorPanelStatus UnregisterIconImpl(void* user,
+                                          std::uint64_t owner,
+                                          const char* iconName) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!iconName || iconName[0] == '\0') return SDK::EditorPanelStatus::InvalidArgument;
+
+    const auto it = state->PluginIcons.find(iconName);
+    if (it == state->PluginIcons.end()) return SDK::EditorPanelStatus::NotFound;
+    if (it->second->Owner != owner) return SDK::EditorPanelStatus::InactiveScope;
+
+    it->second->Active = false;
+    state->PluginIcons.erase(it);
+    if (state->EditorPanelHost.UnregisterPluginIcon) {
+        Checked([&] {
+            state->EditorPanelHost.UnregisterPluginIcon(state->EditorPanelHost.User, iconName);
+            return true;
+        });
+    }
+    return SDK::EditorPanelStatus::Ok;
+}
+
 SDK::EditorPanelStatus RegisterEntityTemplateImpl(void* user,
                                                   std::uint64_t owner,
                                                   const SDK::EditorEntityTemplateDescPOD* desc) {
@@ -668,19 +860,15 @@ bool ViewportToolIconButtonImpl(void* user,
                                 const char* iconName,
                                 const char* shortLabel,
                                 const char* tooltip,
-                                bool active,
-                                const SDK::EditorIconPrimitivePOD* customGlyphOps,
-                                std::uint32_t customGlyphOpCount) {
+                                bool active) {
     PluginServiceSession::State* state = nullptr;
     if (!ValidateWidgetAccess(user, owner, state) || !id || id[0] == '\0' ||
-        (customGlyphOpCount > 0u && !customGlyphOps) ||
         !state->EditorPanelHost.ViewportToolIconButton) {
         return false;
     }
     return Checked([&] {
         return state->EditorPanelHost.ViewportToolIconButton(
-            state->EditorPanelHost.User, id, iconName, shortLabel, tooltip, active,
-            customGlyphOps, customGlyphOpCount);
+            state->EditorPanelHost.User, id, iconName, shortLabel, tooltip, active);
     });
 }
 
@@ -833,6 +1021,9 @@ void InitEditorPanelService(PluginServiceSession::State& state) {
     state.EditorPanelApi.ColorEdit4 = &ColorEdit4Impl;
     state.EditorPanelApi.InputText = &InputTextImpl;
     state.EditorPanelApi.AssetDropPicker = &AssetDropPickerImpl;
+    state.EditorPanelApi.RegisterIconFile = &RegisterIconFileImpl;
+    state.EditorPanelApi.RegisterIconSvg = &RegisterIconSvgImpl;
+    state.EditorPanelApi.UnregisterIcon = &UnregisterIconImpl;
     state.EditorPanelApi.RegisterEntityTemplate = &RegisterEntityTemplateImpl;
     state.EditorPanelApi.UnregisterEntityTemplate = &UnregisterEntityTemplateImpl;
     state.EditorPanelApi.ViewportToolIconButton = &ViewportToolIconButtonImpl;
@@ -869,6 +1060,22 @@ void ClearOwnerEditorPanels(PluginServiceSession::State& state, std::uint64_t ow
         }
     }
     state.EntityTemplateCleanupOwners.erase(owner);
+    for (auto it = state.PluginIcons.begin(); it != state.PluginIcons.end();) {
+        if (it->second && it->second->Owner == owner) {
+            const std::string removedName = it->first;
+            it->second->Active = false;
+            it = state.PluginIcons.erase(it);
+            if (state.EditorPanelHost.UnregisterPluginIcon) {
+                Checked([&] {
+                    state.EditorPanelHost.UnregisterPluginIcon(state.EditorPanelHost.User, removedName.c_str());
+                    return true;
+                });
+            }
+        } else {
+            ++it;
+        }
+    }
+    state.PluginIconCleanupOwners.erase(owner);
 }
 
 } // namespace Kite::PluginServicesDetail
@@ -881,6 +1088,15 @@ void PluginServiceSession::SetEditorPanelHost(const EditorPanelHostCallbacks* ho
     if (host) {
         m_State->EditorPanelHost = *host;
         m_State->EditorPanelHostLifetime = std::move(lifetime);
+        if (m_State->EditorPanelHost.RegisterPluginIconSvg) {
+            for (const auto& [name, icon] : m_State->PluginIcons) {
+                if (!icon || !icon->Active || !m_State->Access(icon->Owner)) continue;
+                Checked([&] {
+                    return m_State->EditorPanelHost.RegisterPluginIconSvg(
+                        m_State->EditorPanelHost.User, name.c_str(), icon->SvgContent.c_str());
+                });
+            }
+        }
     } else {
         m_State->EditorPanelHost = {};
         m_State->EditorPanelHostLifetime.reset();
@@ -1161,6 +1377,20 @@ void PluginServiceSession::GetRegisteredEntityTemplates(std::vector<RegisteredEn
         if (a.DisplayName != b.DisplayName) return a.DisplayName < b.DisplayName;
         return a.TemplateId < b.TemplateId;
     });
+}
+
+void PluginServiceSession::GetRegisteredPluginIcons(std::vector<RegisteredPluginIconInfo>& outIcons) const {
+    outIcons.clear();
+    if (!m_State || !m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
+    outIcons.reserve(m_State->PluginIcons.size());
+    for (const auto& [name, icon] : m_State->PluginIcons) {
+        if (!icon || !icon->Active || !m_State->Access(icon->Owner)) continue;
+        RegisteredPluginIconInfo info{};
+        info.IconName = name;
+        info.SvgContent = icon->SvgContent;
+        info.Owner = icon->Owner;
+        outIcons.push_back(std::move(info));
+    }
 }
 
 bool PluginServiceSession::HasComponentOnEntity(std::uint64_t sceneId,

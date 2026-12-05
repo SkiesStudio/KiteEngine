@@ -64,9 +64,9 @@ struct EditorPanelHostCallbacks {
     bool (*InputText)(void* user, const char* label, char* buffer, std::uint32_t bufferBytes) = nullptr;
     bool (*AssetDropPicker)(void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
     bool (*ViewportToolIconButton)(void* user, const char* id, const char* iconName, const char* shortLabel,
-                                   const char* tooltip, bool active,
-                                   const SDK::EditorIconPrimitivePOD* customGlyphOps,
-                                   std::uint32_t customGlyphOpCount) = nullptr;
+                                   const char* tooltip, bool active) = nullptr;
+    bool (*RegisterPluginIconSvg)(void* user, const char* iconName, const char* svgContent) = nullptr;
+    void (*UnregisterPluginIcon)(void* user, const char* iconName) = nullptr;
     void (*OpenToolPopover)(void* user, const char* id) = nullptr;
     bool (*BeginToolPopover)(void* user, const char* id) = nullptr;
     void (*EndToolPopover)(void* user) = nullptr;
@@ -105,6 +105,12 @@ struct RegisteredEntityTemplateInfo {
     std::uint64_t Owner = 0;
 };
 
+struct RegisteredPluginIconInfo {
+    std::string IconName;
+    std::string SvgContent;
+    std::uint64_t Owner = 0;
+};
+
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error);
 class PluginServiceSession final {
 public:
@@ -140,6 +146,7 @@ public:
     bool DrawRegisteredEditorPanel(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
     bool DrawRegisteredEditorPanelBottomBar(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
     void GetRegisteredEntityTemplates(std::vector<RegisteredEntityTemplateInfo>& outTemplates) const;
+    void GetRegisteredPluginIcons(std::vector<RegisteredPluginIconInfo>& outIcons) const;
     bool HasComponentOnEntity(std::uint64_t sceneId, std::uint64_t entityUUID, const char* typeId) const;
 private:
     std::shared_ptr<State> m_State;

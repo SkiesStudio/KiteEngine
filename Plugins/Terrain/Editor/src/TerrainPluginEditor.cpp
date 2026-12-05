@@ -377,7 +377,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
         if (panelService->ViewportToolIconButton &&
             panelService->ViewportToolIconButton(
                 panelService->User, g_EditorOwner, "##TerrainCreate",
-                "plus", "+", "Create Terrain Entity (256x256 m)", false, nullptr, 0u) &&
+                "plus", "+", "Create Terrain Entity (256x256 m)", false) &&
             panelService->CreateEntityWithComponent && sceneId != 0ull) {
             std::uint64_t createdUUID = 0ull;
             panelService->CreateEntityWithComponent(
@@ -386,91 +386,21 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
         return;
     }
 
-    using Prim = Kite::SDK::EditorIconPrimitivePOD;
-    using PrimKind = Kite::SDK::EditorIconPrimitiveKind;
-    static constexpr Prim kIconRaise[]{
-        {PrimKind::Line, {-1.0f, 0.65f, -0.45f, 0.45f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.45f, 0.45f, 0.0f, -0.05f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.05f, 0.45f, 0.45f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.45f, 0.45f, 1.0f, 0.65f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.15f, 0.0f, -0.88f}, 1.6f, 0.0f},
-        {PrimKind::TriangleFilled, {0.0f, -0.96f, -0.30f, -0.52f, 0.30f, -0.52f}, 1.0f, 0.0f},
-    };
-    static constexpr Prim kIconSmooth[]{
-        {PrimKind::Line, {-1.0f, 0.25f, -0.55f, -0.20f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.55f, -0.20f, -0.18f, -0.28f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.18f, -0.28f, 0.0f, -0.15f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.15f, 0.22f, 0.15f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.22f, 0.15f, 0.55f, 0.25f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.55f, 0.25f, 1.0f, 0.08f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.65f, 0.58f, 0.65f, 0.58f}, 1.3f, 0.0f},
-    };
-    static constexpr Prim kIconFlatten[]{
-        {PrimKind::Line, {-1.0f, 0.05f, 1.0f, 0.05f}, 2.0f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.85f, 0.0f, -0.25f}, 1.6f, 0.0f},
-        {PrimKind::TriangleFilled, {0.0f, -0.18f, -0.26f, -0.52f, 0.26f, -0.52f}, 1.0f, 0.0f},
-        {PrimKind::Line, {0.0f, 0.85f, 0.0f, 0.30f}, 1.6f, 0.0f},
-    };
-    static constexpr Prim kIconRamp[]{
-        {PrimKind::Line, {-0.90f, 0.60f, 0.85f, -0.55f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.85f, -0.55f, 0.85f, 0.60f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.85f, 0.60f, -0.90f, 0.60f}, 1.6f, 0.0f},
-        {PrimKind::CircleFilled, {-0.72f, 0.45f, 0.24f}, 1.0f, 0.0f},
-        {PrimKind::CircleFilled, {0.72f, -0.48f, 0.24f}, 1.0f, 0.0f},
-    };
-    static constexpr Prim kIconPaint[]{
-        {PrimKind::Line, {0.85f, -0.85f, -0.05f, 0.05f}, 2.4f, 0.0f},
-        {PrimKind::QuadFilled, {-0.15f, -0.10f, 0.12f, 0.17f, -0.55f, 0.80f, -0.85f, 0.45f}, 1.0f, 0.0f},
-    };
-    static constexpr Prim kIconHoles[]{
-        {PrimKind::Rect, {-0.75f, -0.75f, 0.75f, 0.75f}, 1.6f, 2.0f},
-        {PrimKind::Line, {-0.48f, -0.48f, 0.48f, 0.48f}, 1.4f, 0.0f},
-        {PrimKind::Line, {0.48f, -0.48f, -0.48f, 0.48f}, 1.4f, 0.0f},
-    };
-    static constexpr Prim kIconNoise[]{
-        {PrimKind::Line, {-0.95f, 0.15f, -0.62f, -0.60f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.62f, -0.60f, -0.30f, 0.45f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.30f, 0.45f, 0.0f, -0.75f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.75f, 0.32f, 0.55f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.32f, 0.55f, 0.65f, -0.38f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.65f, -0.38f, 0.95f, 0.10f}, 1.6f, 0.0f},
-    };
-    static constexpr Prim kIconStamp[]{
-        {PrimKind::RectFilled, {-0.80f, 0.35f, 0.80f, 0.72f}, 1.0f, 1.5f},
-        {PrimKind::Rect, {-0.45f, -0.78f, 0.45f, -0.15f}, 1.6f, 3.0f},
-        {PrimKind::Line, {0.0f, -0.15f, 0.0f, 0.35f}, 2.2f, 0.0f},
-    };
-    static constexpr Prim kIconLayers[]{
-        {PrimKind::Line, {0.0f, -0.70f, 0.82f, -0.42f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.82f, -0.42f, 0.0f, -0.14f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.14f, -0.82f, -0.42f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.82f, -0.42f, 0.0f, -0.70f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, -0.28f, 0.82f, 0.0f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.82f, 0.0f, 0.0f, 0.28f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, 0.28f, -0.82f, 0.0f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.82f, 0.0f, 0.0f, -0.28f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, 0.14f, 0.82f, 0.42f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.82f, 0.42f, 0.0f, 0.70f}, 1.6f, 0.0f},
-        {PrimKind::Line, {0.0f, 0.70f, -0.82f, 0.42f}, 1.6f, 0.0f},
-        {PrimKind::Line, {-0.82f, 0.42f, 0.0f, 0.14f}, 1.6f, 0.0f},
-    };
-
     struct BrushToolItem {
         const char* Id;
+        const char* IconName;
         const char* ShortLabel;
         const char* Tooltip;
-        const Prim* GlyphOps;
-        std::uint32_t GlyphOpCount;
     };
     static constexpr BrushToolItem kTools[8] = {
-        {"##TB_Raise",   "R+", "Raise / Lower (Hold Shift to invert)", kIconRaise,   static_cast<std::uint32_t>(std::size(kIconRaise))},
-        {"##TB_Smooth",  "Sm", "Smooth terrain heightfield",           kIconSmooth,  static_cast<std::uint32_t>(std::size(kIconSmooth))},
-        {"##TB_Flatten", "Fl", "Flatten terrain to target height",     kIconFlatten, static_cast<std::uint32_t>(std::size(kIconFlatten))},
-        {"##TB_Ramp",    "Rm", "Ramp slope between stroke points",     kIconRamp,    static_cast<std::uint32_t>(std::size(kIconRamp))},
-        {"##TB_Paint",   "Pt", "Paint surface splat layer",            kIconPaint,   static_cast<std::uint32_t>(std::size(kIconPaint))},
-        {"##TB_Holes",   "Hl", "Paint or erase terrain holes",         kIconHoles,   static_cast<std::uint32_t>(std::size(kIconHoles))},
-        {"##TB_Noise",   "Ns", "Sculpt procedural fractal noise",      kIconNoise,   static_cast<std::uint32_t>(std::size(kIconNoise))},
-        {"##TB_Stamp",   "St", "Stamp custom alpha height mask",       kIconStamp,   static_cast<std::uint32_t>(std::size(kIconStamp))},
+        {"##TB_Raise",   "kite.terrain/raise",   "R+", "Raise / Lower (Hold Shift to invert)"},
+        {"##TB_Smooth",  "kite.terrain/smooth",  "Sm", "Smooth terrain heightfield"},
+        {"##TB_Flatten", "kite.terrain/flatten", "Fl", "Flatten terrain to target height"},
+        {"##TB_Ramp",    "kite.terrain/ramp",    "Rm", "Ramp slope between stroke points"},
+        {"##TB_Paint",   "kite.terrain/paint",   "Pt", "Paint surface splat layer"},
+        {"##TB_Holes",   "kite.terrain/holes",   "Hl", "Paint or erase terrain holes"},
+        {"##TB_Noise",   "kite.terrain/noise",   "Ns", "Sculpt procedural fractal noise"},
+        {"##TB_Stamp",   "kite.terrain/stamp",   "St", "Stamp custom alpha height mask"},
     };
 
     for (std::int32_t i = 0; i < 8; ++i) {
@@ -478,8 +408,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
         if (panelService->ViewportToolIconButton &&
             panelService->ViewportToolIconButton(
                 panelService->User, g_EditorOwner, kTools[i].Id,
-                nullptr, kTools[i].ShortLabel, kTools[i].Tooltip, active,
-                kTools[i].GlyphOps, kTools[i].GlyphOpCount)) {
+                kTools[i].IconName, kTools[i].ShortLabel, kTools[i].Tooltip, active)) {
             g_ToolState.Brush.Mode = static_cast<KiteTerrainEditor::TerrainBrushMode>(i);
         }
     }
@@ -489,8 +418,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
     if (panelService->ViewportToolIconButton &&
         panelService->ViewportToolIconButton(
             panelService->User, g_EditorOwner, "##TB_Layers",
-            nullptr, "Ly", "Terrain Sculpt & Blend Layers", false,
-            kIconLayers, static_cast<std::uint32_t>(std::size(kIconLayers)))) {
+            "kite.terrain/layers", "Ly", "Terrain Sculpt & Blend Layers", false)) {
         if (panelService->OpenToolPopover) {
             panelService->OpenToolPopover(panelService->User, g_EditorOwner, "TerrainLayersPopover");
         }
@@ -509,7 +437,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
     if (panelService->ViewportToolIconButton &&
         panelService->ViewportToolIconButton(
             panelService->User, g_EditorOwner, "##TB_World",
-            "globe", "Wd", "World Settings, Erosion & KTDC Export", false, nullptr, 0u)) {
+            "globe", "Wd", "World Settings, Erosion & KTDC Export", false)) {
         if (panelService->OpenToolPopover) {
             panelService->OpenToolPopover(panelService->User, g_EditorOwner, "TerrainWorldPopover");
         }
@@ -585,7 +513,7 @@ void DrawTerrainLeftToolbar(void*, const Kite::SDK::EditorPanelContextPOD* ctx) 
     if (panelService->ViewportToolIconButton &&
         panelService->ViewportToolIconButton(
             panelService->User, g_EditorOwner, "##TB_Exit",
-            "select", "SL", "Exit Terrain Sculpt Mode (Esc)", false, nullptr, 0u)) {
+            "select", "SL", "Exit Terrain Sculpt Mode (Esc)", false)) {
         if (panelService->SetActiveMode) {
             panelService->SetActiveMode(panelService->User, g_EditorOwner, nullptr);
         }
@@ -832,6 +760,25 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_terrain_editor_carve_spline(std::uint64_t 
     return bytes;
 }
 
+namespace {
+struct TerrainIconAsset {
+    const char* Name;
+    const char* Path;
+};
+constexpr TerrainIconAsset kTerrainIconAssets[] = {
+    {"kite.terrain/terrain", "Resources/Icons/terrain.svg"},
+    {"kite.terrain/raise",   "Resources/Icons/raise.svg"},
+    {"kite.terrain/smooth",  "Resources/Icons/smooth.svg"},
+    {"kite.terrain/flatten", "Resources/Icons/flatten.svg"},
+    {"kite.terrain/ramp",    "Resources/Icons/ramp.svg"},
+    {"kite.terrain/paint",   "Resources/Icons/paint.svg"},
+    {"kite.terrain/holes",   "Resources/Icons/holes.svg"},
+    {"kite.terrain/noise",   "Resources/Icons/noise.svg"},
+    {"kite.terrain/stamp",   "Resources/Icons/stamp.svg"},
+    {"kite.terrain/layers",  "Resources/Icons/layers.svg"},
+};
+} // namespace
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -874,6 +821,12 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             viewportTools->RegisterViewportTool(viewportTools->User, g_EditorOwner, &tool);
         }
 
+        if (panelService && panelService->RegisterIconFile) {
+            for (const auto& icon : kTerrainIconAssets) {
+                (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner, icon.Name, icon.Path);
+            }
+        }
+
         if (panelService && panelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
             panel.StructSize = sizeof(panel);
@@ -881,7 +834,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.PanelId = kTerrainPanelId;
             panel.Title = "Terrain Sculpt";
             panel.ShortLabel = "Terrain";
-            panel.IconName = "terrain";
+            panel.IconName = "kite.terrain/terrain";
             panel.Tooltip = "Terrain heightfield sculpting, non-destructive layers, and world erosion";
             panel.LinkedViewportToolId = "kite.terrain/SculptTool";
             panel.TargetComponentTypeId = "kite.terrain/Terrain";
@@ -901,7 +854,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             tmpl.TemplateId = kTerrainTemplateId;
             tmpl.DisplayName = "Terrain";
             tmpl.Category = nullptr;
-            tmpl.IconName = "terrain";
+            tmpl.IconName = "kite.terrain/terrain";
             tmpl.ComponentTypeId = "kite.terrain/Terrain";
             tmpl.ActivatePanelId = kTerrainPanelId;
             tmpl.DefaultPosition[0] = -128.0f;
@@ -922,6 +875,11 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     }
     if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0u) {
         panelService->UnregisterPanel(panelService->User, g_EditorOwner, kTerrainPanelId);
+    }
+    if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0u) {
+        for (const auto& icon : kTerrainIconAssets) {
+            panelService->UnregisterIcon(panelService->User, g_EditorOwner, icon.Name);
+        }
     }
     if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0u) {
         viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, "kite.terrain/SculptTool");

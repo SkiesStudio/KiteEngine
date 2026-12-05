@@ -500,6 +500,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             viewportTools->RegisterViewportTool(viewportTools->User, g_EditorOwner, &tool);
         }
 
+        if (panelService && panelService->RegisterIconFile) {
+            (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner,
+                                                 "kite.foliage/foliage", "Resources/Icons/foliage.svg");
+        }
         if (panelService && panelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
             panel.StructSize = sizeof(panel);
@@ -507,7 +511,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.PanelId = kFoliagePanelId;
             panel.Title = "Foliage Paint";
             panel.ShortLabel = "Foliage";
-            panel.IconName = "foliage";
+            panel.IconName = "kite.foliage/foliage";
             panel.Tooltip = "Procedural & painted foliage scatter brush";
             panel.LinkedViewportToolId = kFoliageToolId;
             panel.TargetComponentTypeId = "kite.foliage/FoliageVolume";
@@ -528,6 +532,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0ull) {
         panelService->UnregisterPanel(panelService->User, g_EditorOwner, kFoliagePanelId);
+    }
+    if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0ull) {
+        panelService->UnregisterIcon(panelService->User, g_EditorOwner, "kite.foliage/foliage");
     }
     if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0ull) {
         viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, kFoliageToolId);

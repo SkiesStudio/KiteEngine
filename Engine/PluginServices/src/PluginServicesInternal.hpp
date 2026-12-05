@@ -292,6 +292,18 @@ struct RegisteredEntityTemplate {
     }
 };
 
+struct RegisteredPluginIcon {
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    std::string IconName;
+    std::string SvgContent;
+    bool Active = true;
+    ~RegisteredPluginIcon() {
+        Active = false;
+        CodeLease.reset();
+    }
+};
+
 struct PluginUndoEntry {
     std::weak_ptr<PluginServiceSession::State> State;
     std::uint64_t Owner = 0;
@@ -371,6 +383,8 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredEditorPanel>> EditorPanels;
     std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredEntityTemplate>> EntityTemplates;
     std::unordered_set<std::uint64_t> EntityTemplateCleanupOwners;
+    std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredPluginIcon>> PluginIcons;
+    std::unordered_set<std::uint64_t> PluginIconCleanupOwners;
     std::string ActiveViewportModePanelId;
     bool ViewportModeSuspendedForPlay = false;
     std::uint64_t ActivePanelDrawingOwner = 0;

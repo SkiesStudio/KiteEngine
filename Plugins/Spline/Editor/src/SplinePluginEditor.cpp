@@ -712,6 +712,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             viewportTools->RegisterViewportTool(viewportTools->User, g_EditorOwner, &tool);
         }
 
+        if (panelService && panelService->RegisterIconFile) {
+            (void)panelService->RegisterIconFile(panelService->User, g_EditorOwner,
+                                                 "kite.spline/spline", "Resources/Icons/spline.svg");
+        }
         if (panelService && panelService->RegisterPanel) {
             Kite::SDK::EditorPanelDescPOD panel{};
             panel.StructSize = sizeof(panel);
@@ -719,7 +723,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             panel.PanelId = kSplinePanelId;
             panel.Title = "Spline Edit";
             panel.ShortLabel = "Spline";
-            panel.IconName = "spline";
+            panel.IconName = "kite.spline/spline";
             panel.Tooltip = "Interactive spline point placement, tangents, and terrain snapping";
             panel.LinkedViewportToolId = "kite.spline/SplineEditTool";
             panel.TargetComponentTypeId = "kite.spline/Spline";
@@ -739,6 +743,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     if (panelService && panelService->UnregisterPanel && g_EditorOwner != 0u) {
         panelService->UnregisterPanel(panelService->User, g_EditorOwner, kSplinePanelId);
+    }
+    if (panelService && panelService->UnregisterIcon && g_EditorOwner != 0u) {
+        panelService->UnregisterIcon(panelService->User, g_EditorOwner, "kite.spline/spline");
     }
     if (viewportTools && viewportTools->UnregisterViewportTool && g_EditorOwner != 0u) {
         viewportTools->UnregisterViewportTool(viewportTools->User, g_EditorOwner, "kite.spline/SplineEditTool");

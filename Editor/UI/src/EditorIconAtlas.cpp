@@ -118,11 +118,6 @@ namespace Kite {
             { EditorIconId::Undo,             "undo.svg",             kNeutralCol },
             { EditorIconId::Lock,             "lock.svg",             kNeutralCol },
             { EditorIconId::Unlock,           "unlock.svg",           kNeutralCol },
-
-            { EditorIconId::Terrain,          "terrain.svg",          kSageCol },
-            { EditorIconId::Foliage,          "foliage.svg",          kSageCol },
-            { EditorIconId::Spline,           "spline.svg",           kGoldCol },
-            { EditorIconId::Vehicle,          "vehicle.svg",          kNeutralCol },
         };
 
         static_assert(sizeof(kIconTable) / sizeof(kIconTable[0]) == static_cast<size_t>(EditorIconId::Count),
@@ -215,10 +210,6 @@ namespace Kite {
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
             return static_cast<char>(std::tolower(c));
         });
-        if (lower == "terrain")   return EditorIconId::Terrain;
-        if (lower == "foliage")   return EditorIconId::Foliage;
-        if (lower == "spline")    return EditorIconId::Spline;
-        if (lower == "vehicle")   return EditorIconId::Vehicle;
         if (lower == "select")    return EditorIconId::Select;
         if (lower == "move")      return EditorIconId::Move;
         if (lower == "rotate")    return EditorIconId::Rotate;
@@ -405,6 +396,43 @@ namespace Kite {
         return allLoaded && !placements.empty();
     }
 
+    bool EditorIconAtlas::RasterizeSingleSvgCpu(std::string_view svgContent,
+                                                uint32_t pixelSize,
+                                                std::vector<uint8_t>& outRgbaPixels) {
+        outRgbaPixels.clear();
+        if (svgContent.empty() || pixelSize < 4u || pixelSize > 512u) return false;
+
+        std::string mutableSvg = NormalizeSvgForWhiteMask(std::string(svgContent));
+        NSVGimage* img = nsvgParse(mutableSvg.data(), "px", 96.0f);
+        if (!img || img->width <= 0.0f || img->height <= 0.0f) {
+            if (img) nsvgDelete(img);
+            return false;
+        }
+
+        NSVGrasterizer* rast = nsvgCreateRasterizer();
+        if (!rast) {
+            nsvgDelete(img);
+            return false;
+        }
+
+        outRgbaPixels.assign(static_cast<size_t>(pixelSize) * pixelSize * 4u, 0u);
+        const float scale = static_cast<float>(pixelSize) / (std::max)(img->width, img->height);
+        const float tx = (static_cast<float>(pixelSize) - img->width * scale) * 0.5f;
+        const float ty = (static_cast<float>(pixelSize) - img->height * scale) * 0.5f;
+        nsvgRasterize(rast, img, tx, ty, scale, outRgbaPixels.data(),
+                      static_cast<int>(pixelSize), static_cast<int>(pixelSize), static_cast<int>(pixelSize * 4u));
+
+        nsvgDeleteRasterizer(rast);
+        nsvgDelete(img);
+
+        for (size_t p = 0; p < outRgbaPixels.size(); p += 4u) {
+            outRgbaPixels[p + 0u] = 255u;
+            outRgbaPixels[p + 1u] = 255u;
+            outRgbaPixels[p + 2u] = 255u;
+        }
+        return true;
+    }
+
     bool EditorIconAtlas::Initialize(ImGuiLayer* layer, float dpiScale) {
         m_Layer = layer;
         if (!m_Layer) return false;
@@ -426,6 +454,19 @@ namespace Kite {
         }
 
         m_CpuAtlas = std::move(cpuAtlas);
+        const float clampedScale = std::clamp(m_CpuAtlas.DpiScale, 0.75f, 3.0f);
+        const uint32_t dynPx = static_cast<uint32_t>(std::clamp(
+            static_cast<int>(std::lround(48.0f * clampedScale)), 32, 96));
+        for (auto& [name, glyph] : m_DynamicIcons) {
+            std::vector<uint8_t> pixels;
+            if (RasterizeSingleSvgCpu(glyph.SvgContent, dynPx, pixels)) {
+                glyph.PixelSize = dynPx;
+                glyph.Pixels = std::move(pixels);
+                glyph.Revision = ++m_AtlasRevision;
+                glyph.Lease = {};
+                glyph.Texture.reset();
+            }
+        }
         return UploadCurrentAtlas();
     }
 
@@ -465,10 +506,95 @@ namespace Kite {
 
         m_Texture = std::move(texture);
         m_TextureLease = std::move(lease);
+
+        for (auto& [name, glyph] : m_DynamicIcons) {
+            if (!glyph.Lease.IsValid()) {
+                UploadDynamicGlyph(name, glyph);
+            }
+        }
         return true;
     }
 
+    bool EditorIconAtlas::UploadDynamicGlyph(const std::string& iconName, DynamicGlyph& glyph) {
+        if (!m_Layer || !m_Layer->IsInitialized() || !RHI::RHIDevice::Get().CanCreateResources() ||
+            glyph.Pixels.empty() || glyph.PixelSize == 0u) {
+            return false;
+        }
+
+        auto decoded = std::make_shared<DecodedImage>();
+        decoded->Format = CookedPixelFormat::RGBA8_UNORM;
+        decoded->SourceChannels = 4;
+        decoded->Options.UsageHint = ImageUsageHint::UI;
+        ImageMipData mip{};
+        mip.Width = glyph.PixelSize;
+        mip.Height = glyph.PixelSize;
+        mip.Pixels = glyph.Pixels;
+        decoded->Mips.push_back(std::move(mip));
+
+        ImageSourceData src{};
+        src.SourceKey = "KitePluginIcon/" + iconName;
+        src.ImportKey = "nanosvg";
+        src.RequestKey = src.SourceKey;
+        src.Revision = glyph.Revision;
+        src.Image = decoded;
+
+        auto texture = ImageTextureCache::GetNative(src);
+        if (!texture || !texture->IsValid()) {
+            KITE_CORE_WARN("EditorIconAtlas: Failed to upload dynamic plugin icon '{0}'", iconName);
+            return false;
+        }
+
+        auto lease = m_Layer->RegisterTexture(*texture);
+        if (!lease.IsValid()) {
+            KITE_CORE_WARN("EditorIconAtlas: Failed to register lease for plugin icon '{0}'", iconName);
+            return false;
+        }
+
+        glyph.Texture = std::move(texture);
+        glyph.Lease = std::move(lease);
+        return true;
+    }
+
+    bool EditorIconAtlas::RegisterDynamicIconSvg(std::string_view iconName, std::string_view svgContent) {
+        if (iconName.empty() || svgContent.empty()) return false;
+        const float clampedScale = m_CpuAtlas.DpiScale > 0.0f
+            ? std::clamp(m_CpuAtlas.DpiScale, 0.75f, 3.0f)
+            : 1.0f;
+        const uint32_t px = static_cast<uint32_t>(std::clamp(
+            static_cast<int>(std::lround(48.0f * clampedScale)), 32, 96));
+
+        DynamicGlyph glyph{};
+        if (!RasterizeSingleSvgCpu(svgContent, px, glyph.Pixels)) {
+            return false;
+        }
+        glyph.SvgContent = std::string(svgContent);
+        glyph.PixelSize = px;
+        glyph.Revision = ++m_AtlasRevision;
+
+        const std::string key(iconName);
+        if (m_Layer && m_Layer->IsInitialized() && RHI::RHIDevice::Get().CanCreateResources()) {
+            UploadDynamicGlyph(key, glyph);
+        }
+        m_DynamicIcons[key] = std::move(glyph);
+        return true;
+    }
+
+    void EditorIconAtlas::UnregisterDynamicIcon(std::string_view iconName) {
+        if (iconName.empty()) return;
+        m_DynamicIcons.erase(std::string(iconName));
+    }
+
+    void EditorIconAtlas::ClearDynamicIcons() {
+        m_DynamicIcons.clear();
+    }
+
+    bool EditorIconAtlas::HasDynamicIcon(std::string_view iconName) const {
+        if (iconName.empty()) return false;
+        return m_DynamicIcons.find(std::string(iconName)) != m_DynamicIcons.end();
+    }
+
     void EditorIconAtlas::Shutdown() {
+        m_DynamicIcons.clear();
         m_TextureLease = {};
         m_Texture.reset();
         m_Layer = nullptr;
@@ -510,6 +636,36 @@ namespace Kite {
         return Draw(dl,
                     ImVec2(center.x - logicalSize * 0.5f, center.y - logicalSize * 0.5f),
                     logicalSize, id, tint);
+    }
+
+    bool EditorIconAtlas::DrawByName(ImDrawList* dl,
+                                     ImVec2 pos,
+                                     float logicalSize,
+                                     std::string_view iconName,
+                                     ImU32 tint) const {
+        if (!dl || iconName.empty()) return false;
+        const auto it = m_DynamicIcons.find(std::string(iconName));
+        if (it != m_DynamicIcons.end()) {
+            if (!it->second.Lease.IsValid()) return false;
+            const uint64_t texID = it->second.Lease.GetID();
+            if (texID == 0) return false;
+            const ImVec2 snappedPos(std::floor(pos.x + 0.5f), std::floor(pos.y + 0.5f));
+            const ImVec2 endPos(snappedPos.x + logicalSize, snappedPos.y + logicalSize);
+            dl->AddImage(static_cast<ImTextureID>(texID),
+                         snappedPos, endPos, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+            return true;
+        }
+        return Draw(dl, pos, logicalSize, ResolveEditorIconByName(iconName), tint);
+    }
+
+    bool EditorIconAtlas::DrawCenteredByName(ImDrawList* dl,
+                                             ImVec2 center,
+                                             float logicalSize,
+                                             std::string_view iconName,
+                                             ImU32 tint) const {
+        return DrawByName(dl,
+                          ImVec2(center.x - logicalSize * 0.5f, center.y - logicalSize * 0.5f),
+                          logicalSize, iconName, tint);
     }
 
 } // namespace Kite

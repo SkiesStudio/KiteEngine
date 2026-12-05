@@ -114,7 +114,8 @@ struct LoadedTestDll {
               const char* expectedModuleName,
               const char* expectedSdkFingerprint,
               Kite::PluginServiceSession& session,
-              Kite::PluginRuntime::RegistrationRegistry& registry) {
+              Kite::PluginRuntime::RegistrationRegistry& registry,
+              const std::filesystem::path& pluginRoot = {}) {
         if (!utf8Path) return false;
         const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8Path, -1, nullptr, 0);
         if (wideLen <= 0) return false;
@@ -150,6 +151,7 @@ struct LoadedTestDll {
         };
 
         Kite::PluginRuntime::LoadRequest req{};
+        req.PluginRoot = pluginRoot;
         req.Expected.PluginId = expectedPluginId;
         req.Expected.ModuleName = expectedModuleName;
         req.Expected.Kind = Kite::Plugin::ModuleKind::Runtime;
@@ -351,13 +353,15 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
     // Load KiteTestTerrainRuntimeDll + KiteTestTerrainEditorDll with NO kite.spline loaded
     LoadedTestDll runtimeDll;
     LoadedTestDll editorDll;
+    const std::filesystem::path terrainPluginRoot = std::filesystem::path(KITE_SOURCE_DIR) / "Plugins" / "Terrain";
     ok &= Check(runtimeDll.Load<0>(
                     KITE_TEST_TERRAIN_RUNTIME_DLL_PATH,
                     "kite.terrain",
                     "TerrainRuntime",
                     KiteRuntimeHost_SdkFingerprint(),
                     session,
-                    registry),
+                    registry,
+                    terrainPluginRoot),
                 "Load KiteTestTerrainRuntimeDll independently (without kite.spline)");
     ok &= Check(editorDll.Load<1>(
                     KITE_TEST_TERRAIN_EDITOR_DLL_PATH,
@@ -365,9 +369,44 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
                     "TerrainEditor",
                     KiteEditorHost_SdkFingerprint(),
                     session,
-                    registry),
+                    registry,
+                    terrainPluginRoot),
                 "Load KiteTestTerrainEditorDll independently");
     if (!ok) return false;
+
+    {
+        std::vector<Kite::RegisteredPluginIconInfo> registeredIcons;
+        session.GetRegisteredPluginIcons(registeredIcons);
+        const char* expectedIconNames[] = {
+            "kite.terrain/terrain", "kite.terrain/raise", "kite.terrain/smooth",
+            "kite.terrain/flatten", "kite.terrain/ramp",  "kite.terrain/paint",
+            "kite.terrain/holes",   "kite.terrain/noise", "kite.terrain/stamp",
+            "kite.terrain/layers",
+        };
+        for (const char* name : expectedIconNames) {
+            const auto found = std::find_if(registeredIcons.begin(), registeredIcons.end(),
+                                            [name](const Kite::RegisteredPluginIconInfo& info) {
+                                                return info.IconName == name && !info.SvgContent.empty();
+                                            });
+            ok &= Check(found != registeredIcons.end(), name);
+        }
+
+        std::vector<Kite::RegisteredEditorPanelInfo> panels;
+        session.GetRegisteredEditorPanels(panels);
+        const auto modeIt = std::find_if(panels.begin(), panels.end(), [](const Kite::RegisteredEditorPanelInfo& p) {
+            return p.PanelId == "kite.terrain/SculptMode";
+        });
+        ok &= Check(modeIt != panels.end() && modeIt->IconName == "kite.terrain/terrain",
+                    "SculptMode panel must reference kite.terrain/terrain icon");
+
+        std::vector<Kite::RegisteredEntityTemplateInfo> templates;
+        session.GetRegisteredEntityTemplates(templates);
+        const auto tmplIt = std::find_if(templates.begin(), templates.end(), [](const Kite::RegisteredEntityTemplateInfo& t) {
+            return t.TemplateId == "kite.terrain/TerrainTemplate";
+        });
+        ok &= Check(tmplIt != templates.end() && tmplIt->IconName == "kite.terrain/terrain",
+                    "TerrainTemplate must reference kite.terrain/terrain icon");
+    }
 
     using FnSetHeight = bool (*)(void*, std::uint32_t, std::uint32_t, float) noexcept;
     using FnSetHole = bool (*)(void*, std::uint32_t, std::uint32_t, bool) noexcept;

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Holes">
+  <title>Holes</title>
+  <path d="M3 14.5h4.8l1.6 4h5.2l1.6-4H21"/>
+  <polygon points="7.8,14.5 9.4,18.5 14.6,18.5 16.2,14.5" fill="currentColor" fill-opacity=".22"/>
+  <path d="M12 5v6"/>
+  <path d="m9.6 8.6 2.4 2.4 2.4-2.4"/>
+</svg>

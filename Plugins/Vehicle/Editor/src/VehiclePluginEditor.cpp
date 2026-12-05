@@ -243,6 +243,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         host->get_service(host->user_data, Kite::SDK::RuntimeService, sizeof(Kite::SDK::RuntimeServices)));
     s_PanelService = static_cast<const Kite::SDK::EditorPanelService*>(
         host->get_service(host->user_data, Kite::SDK::EditorPanelServiceId, sizeof(Kite::SDK::EditorPanelService)));
+    if (s_PanelService && s_PanelService->RegisterIconFile) {
+        (void)s_PanelService->RegisterIconFile(s_PanelService->User, s_Owner,
+                                               "kite.vehicle/vehicle", "Resources/Icons/vehicle.svg");
+    }
     if (s_PanelService && s_PanelService->RegisterPanel) {
         Kite::SDK::EditorPanelDescPOD panel{};
         panel.StructSize = sizeof(panel);
@@ -250,7 +254,7 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         panel.PanelId = kTelemetryPanelId;
         panel.Title = "Vehicle Telemetry";
         panel.ShortLabel = "Vehicle";
-        panel.IconName = "vehicle";
+        panel.IconName = "kite.vehicle/vehicle";
         panel.Tooltip = "Live vehicle chassis telemetry & dynamics reset";
         panel.LinkedViewportToolId = nullptr;
         panel.TargetComponentTypeId = KiteVehicle::kChassisTypeId;
@@ -266,6 +270,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     if (s_PanelService && s_PanelService->UnregisterPanel && s_Owner != 0ull) {
         s_PanelService->UnregisterPanel(s_PanelService->User, s_Owner, kTelemetryPanelId);
+    }
+    if (s_PanelService && s_PanelService->UnregisterIcon && s_Owner != 0ull) {
+        s_PanelService->UnregisterIcon(s_PanelService->User, s_Owner, "kite.vehicle/vehicle");
     }
     s_PanelService = nullptr;
     s_Runtime = nullptr;

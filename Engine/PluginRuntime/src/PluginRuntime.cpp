@@ -35,6 +35,7 @@ struct RegistrationRegistry::State {
     std::unordered_set<Owner> owners;
     std::unordered_map<Owner, std::weak_ptr<void>> leases;
     std::unordered_map<Owner, std::string> pluginIds;
+    std::unordered_map<Owner, std::filesystem::path> pluginRoots;
 
     ~State() {
         DestroyAll();
@@ -42,7 +43,7 @@ struct RegistrationRegistry::State {
 
     void DestroyAll() noexcept {
         alive = false;
-        owners.clear(); leases.clear(); pluginIds.clear();
+        owners.clear(); leases.clear(); pluginIds.clear(); pluginRoots.clear();
         std::vector<std::unique_ptr<RegistryEntry>> toDestroy;
         toDestroy.swap(entries);
         for (auto it = toDestroy.rbegin(); it != toDestroy.rend(); ++it) {
@@ -75,7 +76,7 @@ struct RegistrationRegistry::State {
 
     void Rollback(Owner owner) noexcept {
         if (owner == 0 || std::this_thread::get_id() != ownerThread) return;
-        owners.erase(owner); leases.erase(owner); pluginIds.erase(owner);
+        owners.erase(owner); leases.erase(owner); pluginIds.erase(owner); pluginRoots.erase(owner);
         for (;;) {
             auto it = std::find_if(entries.rbegin(), entries.rend(), [owner](const auto& entry) { return entry->owner == owner; });
             if (it == entries.rend()) break;
@@ -147,6 +148,11 @@ std::string RegistrationRegistry::PluginIdFor(const std::shared_ptr<State>& stat
     if (!OwnerIsActive(state, owner)) return {};
     const auto found = state->pluginIds.find(owner);
     return found == state->pluginIds.end() ? "" : found->second;
+}
+std::filesystem::path RegistrationRegistry::PluginRootFor(const std::shared_ptr<State>& state, Owner owner) {
+    if (!OwnerIsActive(state, owner)) return {};
+    const auto found = state->pluginRoots.find(owner);
+    return found == state->pluginRoots.end() ? std::filesystem::path{} : found->second;
 }
 
 namespace {
@@ -315,6 +321,11 @@ bool NativePlugin::LoadImpl(const LoadRequest& request, const StaticModule* comp
     if (!code->Owner) return fail("plugin registration requires a live owner-thread registry");
     code->Registry->leases[code->Owner] = code;
     code->Registry->pluginIds[code->Owner] = expected.PluginId;
+    std::filesystem::path pluginRoot = request.PluginRoot;
+    if (pluginRoot.empty() && !expected.SourceRoot.empty()) {
+        pluginRoot = expected.SourceRoot.parent_path();
+    }
+    code->Registry->pluginRoots[code->Owner] = std::move(pluginRoot);
     code->Sdk = expected.SdkFingerprint;
     code->ServiceUser = request.ServiceUser;
     code->ServiceLifetime = request.ServiceLifetime;

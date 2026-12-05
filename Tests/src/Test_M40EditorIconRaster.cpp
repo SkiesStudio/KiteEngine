@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 #ifndef KITE_SOURCE_DIR
 #define KITE_SOURCE_DIR "."
@@ -28,7 +32,7 @@ namespace {
                     "Atlas pixel buffer size must match RGBA8 layout");
 
         constexpr size_t kCount = static_cast<size_t>(Kite::EditorIconId::Count);
-        ok &= Check(kCount == 65u, "Expected 65 canonical EditorIconId entries");
+        ok &= Check(kCount == 61u, "Expected 61 canonical core EditorIconId entries");
 
         for (size_t b = 0; b < atlas.Buckets.size(); ++b) {
             ok &= Check(atlas.Buckets[b].size() == kCount, "Every bucket must contain all icons");
@@ -96,10 +100,15 @@ int main() {
     }
     ok &= Check(pngCount == 0u, "Zero legacy .png icons may remain under Editor/Resources/Icons");
 
+    for (const char* removedName : { "terrain.svg", "foliage.svg", "spline.svg", "vehicle.svg" }) {
+        ok &= Check(!std::filesystem::exists(svgDir / removedName),
+                    "Plugin SVG must not remain under Editor/Resources/Icons/svg");
+    }
+
     for (float dpi : { 1.0f, 1.25f, 1.5f, 2.0f }) {
         Kite::EditorIconCpuAtlas atlas;
         ok &= Check(Kite::EditorIconAtlas::BuildCpuAtlas(dpi, svgDir, atlas),
-                    "BuildCpuAtlas must succeed for all 65 SVGs across DPI scales");
+                    "BuildCpuAtlas must succeed for all 61 core SVGs across DPI scales");
         ok &= VerifyAtlas(atlas, dpi);
     }
 
@@ -113,16 +122,63 @@ int main() {
                 "ResolveComponentEditorIcon HingeJoint3D");
     ok &= Check(Kite::ResolveComponentEditorIcon("UnknownComponent") == Kite::EditorIconId::Entity,
                 "ResolveComponentEditorIcon fallback Entity");
-    ok &= Check(Kite::ResolveEditorIconByName("terrain") == Kite::EditorIconId::Terrain &&
-                Kite::ResolveEditorIconByName("Foliage") == Kite::EditorIconId::Foliage &&
-                Kite::ResolveEditorIconByName("SPLINE") == Kite::EditorIconId::Spline &&
-                Kite::ResolveEditorIconByName("vehicle") == Kite::EditorIconId::Vehicle &&
+    ok &= Check(Kite::ResolveEditorIconByName("select") == Kite::EditorIconId::Select &&
+                Kite::ResolveEditorIconByName("globe") == Kite::EditorIconId::Globe &&
+                Kite::ResolveEditorIconByName("terrain") == Kite::EditorIconId::Plugins &&
+                Kite::ResolveEditorIconByName("Foliage") == Kite::EditorIconId::Plugins &&
+                Kite::ResolveEditorIconByName("SPLINE") == Kite::EditorIconId::Plugins &&
+                Kite::ResolveEditorIconByName("vehicle") == Kite::EditorIconId::Plugins &&
                 Kite::ResolveEditorIconByName("unknown_plugin_icon") == Kite::EditorIconId::Plugins,
-                "ResolveEditorIconByName must map plugin icons and fall back to Plugins");
+                "ResolveEditorIconByName must map core icons and fall back to Plugins for plugin/unknown icons");
+
+    const std::filesystem::path kPluginSvgPaths[] = {
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "terrain.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "raise.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "smooth.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "flatten.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "ramp.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "paint.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "holes.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "noise.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "stamp.svg",
+        sourceRoot / "Plugins" / "Terrain" / "Resources" / "Icons" / "layers.svg",
+        sourceRoot / "Plugins" / "Foliage" / "Resources" / "Icons" / "foliage.svg",
+        sourceRoot / "Plugins" / "Spline" / "Resources" / "Icons" / "spline.svg",
+        sourceRoot / "Plugins" / "Vehicle" / "Resources" / "Icons" / "vehicle.svg",
+    };
+
+    for (const auto& svgPath : kPluginSvgPaths) {
+        std::ifstream in(svgPath, std::ios::binary);
+        ok &= Check(static_cast<bool>(in), svgPath.generic_string().c_str());
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string svgText = ss.str();
+        std::vector<uint8_t> pixels;
+        ok &= Check(Kite::EditorIconAtlas::RasterizeSingleSvgCpu(svgText, 48u, pixels) &&
+                        pixels.size() == 48u * 48u * 4u,
+                    "RasterizeSingleSvgCpu must rasterize plugin SVG to 48x48 RGBA8");
+        uint32_t nonZeroAlpha = 0;
+        for (size_t p = 0; p < pixels.size(); p += 4u) {
+            ok &= Check(pixels[p + 0u] == 255u && pixels[p + 1u] == 255u && pixels[p + 2u] == 255u,
+                        "Dynamic plugin white-mask pixels must keep RGB=255");
+            if (pixels[p + 3u] > 0u) ++nonZeroAlpha;
+        }
+        ok &= Check(nonZeroAlpha > 0u, svgPath.filename().generic_string().c_str());
+    }
+
+    auto& atlas = Kite::EditorIconAtlas::Get();
+    ok &= Check(!atlas.RegisterDynamicIconSvg("kite.test/bad", "not-an-svg"),
+                "RegisterDynamicIconSvg must reject invalid SVG content");
+    ok &= Check(atlas.RegisterDynamicIconSvg("kite.test/ok", "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"2\" width=\"20\" height=\"20\"/></svg>"),
+                "RegisterDynamicIconSvg must accept valid SVG");
+    ok &= Check(atlas.HasDynamicIcon("kite.test/ok"), "HasDynamicIcon must find registered dynamic icon");
+    atlas.UnregisterDynamicIcon("kite.test/ok");
+    ok &= Check(!atlas.HasDynamicIcon("kite.test/ok"), "UnregisterDynamicIcon must remove dynamic icon");
+    atlas.ClearDynamicIcons();
 
     if (!ok) {
         return 1;
     }
-    std::cout << "KiteM40EditorIconRasterTests: PASS (65 SVGs rasterized at 1.0x/1.25x/1.5x/2.0x DPI)\n";
+    std::cout << "KiteM40EditorIconRasterTests: PASS (61 core + 13 plugin SVGs rasterized)\n";
     return 0;
 }

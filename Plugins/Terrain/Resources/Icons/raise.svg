@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Raise">
+  <title>Raise</title>
+  <path d="M3 19.5c3.5 0 5.4-6.2 9-6.2s5.5 6.2 9 6.2H3Z" fill="currentColor" fill-opacity=".18"/>
+  <path d="M12 12V4.5"/>
+  <path d="m8.8 7.5 3.2-3 3.2 3"/>
+</svg>

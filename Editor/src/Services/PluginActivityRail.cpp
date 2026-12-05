@@ -8,7 +8,7 @@ namespace Kite {
 namespace {
 
 bool DrawRailIconButton(const char* id,
-                        EditorIconId iconId,
+                        std::string_view iconName,
                         const std::string& fallbackLabel,
                         bool active,
                         bool accentBar,
@@ -38,7 +38,7 @@ bool DrawRailIconButton(const char* id,
     const ImVec4 tint = active
         ? EditorTheme::AccentPrimaryHover
         : (hovered ? EditorTheme::TextPrimary : EditorTheme::IconNeutral);
-    if (!EditorIconAtlas::Get().DrawCentered(dl, center, 18.0f, iconId, EditorTheme::ToU32(tint))) {
+    if (!EditorIconAtlas::Get().DrawCenteredByName(dl, center, 18.0f, iconName, EditorTheme::ToU32(tint))) {
         const char* txt = fallbackLabel.empty() ? "?" : fallbackLabel.c_str();
         const ImVec2 txtSz = ImGui::CalcTextSize(txt);
         dl->AddText(ImVec2(center.x - txtSz.x * 0.5f, center.y - txtSz.y * 0.5f),
@@ -118,7 +118,7 @@ void PluginActivityRail::RenderRail(PluginServiceSession& services,
 
         const std::string activeModeId = services.GetActiveViewportModePanelId();
         const bool selectActive = activeModeId.empty();
-        if (DrawRailIconButton("##RailSelectMode", EditorIconId::Select, "SL",
+        if (DrawRailIconButton("##RailSelectMode", "select", "SL",
                                selectActive, true, "Select Mode", "Standard selection and transform gizmos (Esc)")) {
             services.SetActiveViewportModePanel(nullptr, sceneId, selectedUUID, isPlayMode);
         }
@@ -126,8 +126,7 @@ void PluginActivityRail::RenderRail(PluginServiceSession& services,
         for (const auto* mode : modes) {
             const bool active = (activeModeId == mode->PanelId);
             const std::string btnId = "##RailMode_" + mode->PanelId;
-            const EditorIconId iconId = ResolveEditorIconByName(mode->IconName);
-            if (DrawRailIconButton(btnId.c_str(), iconId, mode->ShortLabel,
+            if (DrawRailIconButton(btnId.c_str(), mode->IconName, mode->ShortLabel,
                                    active, true, mode->Title.c_str(), mode->Tooltip.c_str())) {
                 if (active) {
                     services.SetActiveViewportModePanel(nullptr, sceneId, selectedUUID, isPlayMode);
@@ -143,8 +142,7 @@ void PluginActivityRail::RenderRail(PluginServiceSession& services,
             ImGui::Spacing();
             for (const auto* util : utilities) {
                 const std::string btnId = "##RailUtil_" + util->PanelId;
-                const EditorIconId iconId = ResolveEditorIconByName(util->IconName);
-                if (DrawRailIconButton(btnId.c_str(), iconId, util->ShortLabel,
+                if (DrawRailIconButton(btnId.c_str(), util->IconName, util->ShortLabel,
                                        util->Open, false, util->Title.c_str(), util->Tooltip.c_str())) {
                     services.SetEditorPanelOpen(util->PanelId.c_str(), !util->Open);
                 }

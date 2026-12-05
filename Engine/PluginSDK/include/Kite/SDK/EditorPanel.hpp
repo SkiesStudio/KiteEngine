@@ -39,25 +39,6 @@ enum class EditorPanelTone : std::uint32_t {
     Error = 5
 };
 
-enum class EditorIconPrimitiveKind : std::uint32_t {
-    Line = 0,           // P[0..1] -> P[2..3], Thickness
-    Rect = 1,           // P[0..1] .. P[2..3], Thickness, Rounding
-    RectFilled = 2,     // P[0..1] .. P[2..3], Rounding
-    Circle = 3,         // P[0..1] center, P[2] radius, Thickness
-    CircleFilled = 4,   // P[0..1] center, P[2] radius
-    TriangleFilled = 5, // P[0..1], P[2..3], P[4..5]
-    QuadFilled = 6      // P[0..1], P[2..3], P[4..5], P[6..7]
-};
-
-struct EditorIconPrimitivePOD {
-    EditorIconPrimitiveKind Kind = EditorIconPrimitiveKind::Line;
-    float P[8]{};
-    float Thickness = 1.6f;
-    float Rounding = 0.0f;
-};
-static_assert(std::is_standard_layout_v<EditorIconPrimitivePOD> &&
-              std::is_trivially_copyable_v<EditorIconPrimitivePOD>);
-
 struct EditorPanelContextPOD {
     std::uint32_t StructSize = sizeof(EditorPanelContextPOD);
     std::uint32_t Version = SDK::Version;
@@ -76,7 +57,7 @@ struct EditorPanelDescPOD {
     const char* PanelId = nullptr;               // Must start with "<plugin-id>/"
     const char* Title = nullptr;                 // Human-readable window title
     const char* ShortLabel = nullptr;            // 2-3 char fallback label if icon unavailable
-    const char* IconName = nullptr;              // e.g. "terrain", "foliage", "spline", "vehicle"
+    const char* IconName = nullptr;              // e.g. "kite.terrain/terrain" or core icon name
     const char* Tooltip = nullptr;
     const char* LinkedViewportToolId = nullptr;  // Optional exclusive viewport tool for ViewportMode
     const char* TargetComponentTypeId = nullptr; // Optional component auto-discovery type ID
@@ -99,7 +80,7 @@ struct EditorEntityTemplateDescPOD {
     const char* TemplateId = nullptr;       // Must start with "<plugin-id>/"
     const char* DisplayName = nullptr;      // Menu label & default Entity name, e.g. "Terrain"
     const char* Category = nullptr;         // Optional submenu (nullptr/"" = top-level in Create Entity)
-    const char* IconName = nullptr;         // e.g. "terrain", "foliage", "spline"
+    const char* IconName = nullptr;         // e.g. "kite.terrain/terrain" or core icon name
     const char* ComponentTypeId = nullptr;  // Plugin-owned component attached on creation
     const char* ActivatePanelId = nullptr;  // Optional ViewportMode panel activated after creation
     float DefaultPosition[3]{0.0f, 0.0f, 0.0f};
@@ -163,15 +144,18 @@ struct EditorPanelService {
     bool (*AssetDropPicker)(void* user, std::uint64_t owner, const char* label, char* pathBuffer,
                             std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
 
+    // Plugin-Registered SVG Icons (Must be prefixed with "<plugin-id>/", e.g. "kite.terrain/raise")
+    EditorPanelStatus (*RegisterIconFile)(void* user, std::uint64_t owner, const char* iconName, const char* relativePath) = nullptr;
+    EditorPanelStatus (*RegisterIconSvg)(void* user, std::uint64_t owner, const char* iconName, const char* svgContent) = nullptr;
+    EditorPanelStatus (*UnregisterIcon)(void* user, std::uint64_t owner, const char* iconName) = nullptr;
+
     // Plugin-Registered Create Entity Templates
     EditorPanelStatus (*RegisterEntityTemplate)(void* user, std::uint64_t owner, const EditorEntityTemplateDescPOD* desc) = nullptr;
     EditorPanelStatus (*UnregisterEntityTemplate)(void* user, std::uint64_t owner, const char* templateId) = nullptr;
 
     // Godot-style Viewport Toolbar & Compact Bar Host Widgets
     bool (*ViewportToolIconButton)(void* user, std::uint64_t owner, const char* id, const char* iconName,
-                                   const char* shortLabel, const char* tooltip, bool active,
-                                   const EditorIconPrimitivePOD* customGlyphOps,
-                                   std::uint32_t customGlyphOpCount) = nullptr;
+                                   const char* shortLabel, const char* tooltip, bool active) = nullptr;
     void (*OpenToolPopover)(void* user, std::uint64_t owner, const char* id) = nullptr;
     bool (*BeginToolPopover)(void* user, std::uint64_t owner, const char* id) = nullptr;
     void (*EndToolPopover)(void* user, std::uint64_t owner) = nullptr;

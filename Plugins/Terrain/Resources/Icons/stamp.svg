@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Stamp">
+  <title>Stamp</title>
+  <path d="M9.5 6.5a2.5 2.5 0 0 1 5 0c0 1.5-1.1 2.4-1.1 4.5h-2.8c0-2.1-1.1-3-1.1-4.5Z" fill="currentColor" fill-opacity=".18"/>
+  <rect x="5" y="13" width="14" height="3.5" rx="1" fill="currentColor" fill-opacity=".18"/>
+  <path d="M4.5 19.5h15"/>
+</svg>

@@ -164,6 +164,7 @@ bool PluginProjectSession::Activate(const PluginBuildResult& generation, const P
     for (const auto* artifact : ordered) {
         PluginRuntime::LoadRequest request;
         request.ModulePath = generation.GenerationDirectory / (artifact->ModuleName + ".dll"); request.ReceiptPath = generation.GenerationDirectory / (artifact->ModuleName + ".build.receipt");
+        request.PluginRoot = artifact->CMakeRoot;
         auto& identity = request.Expected;
         identity.PluginId = artifact->PluginId; identity.ModuleName = artifact->ModuleName; identity.Kind = artifact->Kind; identity.SourceRoot = artifact->SourceRoot;
         identity.Product = m_Plan.Product; identity.Configuration = m_Plan.Configuration; identity.SdkFingerprint = m_Plan.SdkFingerprint; identity.ToolchainFingerprint = m_Plan.ToolchainFingerprint; identity.Fingerprint = m_Plan.Fingerprint;

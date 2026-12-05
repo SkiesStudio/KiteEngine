@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Layers">
+  <title>Layers</title>
+  <polygon points="12,4 20,8.2 12,12.4 4,8.2" fill="currentColor" fill-opacity=".22"/>
+  <polyline points="4,12.2 12,16.4 20,12.2"/>
+  <polyline points="4,16.2 12,20.4 20,16.2"/>
+</svg>
