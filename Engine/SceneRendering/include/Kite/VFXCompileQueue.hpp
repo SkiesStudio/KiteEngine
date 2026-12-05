@@ -2,6 +2,7 @@
 #include <Kite/Export.hpp>
 
 #include <Kite/VFXHlslGenerator.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -12,7 +13,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -143,11 +143,10 @@ namespace Kite {
         KITE_API VFXCompileResult ExecuteJob(const PendingJob& job, bool& outDiscarded);
 
         mutable std::mutex m_Mutex;
-        std::condition_variable m_WorkCV;
         std::condition_variable m_IdleCV;
-        std::thread m_Worker;
+        std::vector<JobHandle> m_InFlightHandles;
+        uint32_t m_ActiveWorkers = 0u;
         bool m_Stop = false;
-        bool m_WorkerActive = false;
         uint64_t m_NextJobID = 0ull;
         std::atomic<uint64_t> m_LatestJobID{0ull};
         std::atomic<uint64_t> m_DiscardedStaleCount{0ull};

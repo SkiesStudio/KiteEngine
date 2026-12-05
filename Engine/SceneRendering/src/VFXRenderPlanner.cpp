@@ -1,5 +1,6 @@
 #include <Kite/VFXRenderPlanner.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/JobSystem.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -83,7 +84,7 @@ namespace Kite {
             outCustomData->resize(customBase + activeCount, glm::vec4(0.0f));
         }
 
-        for (uint32_t i = 0; i < activeCount; ++i) {
+        auto packParticle = [&](uint32_t i) {
             VFXRenderParticle& rp = outParticles[base + i];
             rp.Position = positions[i];
             rp.Velocity = velocities[i];
@@ -107,8 +108,8 @@ namespace Kite {
             rp.ColorRG_Half = VFXPackHalf2(c.r, c.g);
             rp.ColorBA_Half = VFXPackHalf2(c.b, c.a);
 
-            const glm::vec4& uv0 = uvOffsetScales[i];
-            const glm::vec4& uv1 = uvSubFrames[i];
+            const glm::vec4 uv0 = (i < uvOffsetScales.size()) ? uvOffsetScales[i] : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+            const glm::vec4 uv1 = (i < uvSubFrames.size()) ? uvSubFrames[i] : glm::vec4(0.0f);
 
             // Recover cell indices (col + row * cols) cleanly from UVOffsetScales/SubFrames
             uint16_t frame0 = 0;
@@ -130,6 +131,14 @@ namespace Kite {
 
             if (outCustomData && i < customData.size()) {
                 (*outCustomData)[customBase + i] = customData[i];
+            }
+        };
+
+        if (activeCount >= 512u && JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            JobSystem::ParallelFor(activeCount, packParticle, 256u);
+        } else {
+            for (uint32_t i = 0u; i < activeCount; ++i) {
+                packParticle(i);
             }
         }
 
@@ -199,7 +208,7 @@ namespace Kite {
         const glm::mat4& view = camera.GetViewMatrix();
         const bool isLocal = (batch.SimulationSpace == VFXSimulationSpaceMode::Local);
 
-        for (uint32_t i = 0; i < count; ++i) {
+        auto buildKey = [&](uint32_t i) {
             const VFXRenderParticle& p = particles[i];
             const glm::vec3 worldPos = isLocal
                 ? glm::vec3(header.LocalToWorld * glm::vec4(p.Position, 1.0f))
@@ -207,6 +216,14 @@ namespace Kite {
             scratchKeys[i].Index = i;
             scratchKeys[i].ViewDepth = -(view * glm::vec4(worldPos, 1.0f)).z;
             scratchKeys[i].ParticleUID = p.ParticleUID;
+        };
+
+        if (count >= 2048u && JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            JobSystem::ParallelFor(count, buildKey, 512u);
+        } else {
+            for (uint32_t i = 0u; i < count; ++i) {
+                buildKey(i);
+            }
         }
 
         std::stable_sort(scratchKeys.begin(), scratchKeys.end(),

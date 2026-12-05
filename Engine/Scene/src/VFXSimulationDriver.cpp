@@ -1,4 +1,5 @@
 #include "SceneVFXSystemInternal.hpp"
+#include <Kite/JobSystem.hpp>
 
 namespace Kite {
     using namespace VFXDetail;
@@ -283,6 +284,211 @@ namespace Kite {
         }
     }
 
+    namespace {
+        struct WindSamplerContext {
+            const WindField* Field = nullptr;
+            double SimTime = 0.0;
+        };
+
+        void StepInstanceSimulationCore(VFXRuntimeInstance& inst,
+                                        float dt,
+                                        const WindField* windField,
+                                        double windSimTime,
+                                        bool suppressExternalCallbacks,
+                                        uint32_t* queryBudgetRemaining,
+                                        uint64_t* droppedQueriesCounter,
+                                        uint32_t* spawnBudgetRemaining,
+                                        uint64_t* droppedSpawnsCounter) {
+            for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+                auto& stack = inst.Emitters[idx];
+                if (stack.System) {
+                    const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                    stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+                    stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
+                    stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                    stack.System->SetCollisionQueryBudget(queryBudgetRemaining, droppedQueriesCounter);
+                    stack.System->SetSceneSpawnBudget(spawnBudgetRemaining, droppedSpawnsCounter);
+                }
+            }
+            uint64_t instSpawnedThisTick = 0u;
+            uint64_t instQueriesThisTick = 0u;
+            for (auto& stack : inst.Emitters) {
+                if (stack.Enabled && stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    const float effectiveEmitScale = stack.System ? stack.System->GetEmissionScale() : 1.0f;
+                    stack.GpuSimulationTime += dt;
+                    stack.GpuCycleTime += dt;
+                    stack.GpuPendingDeltaTime += dt;
+                    stack.GpuLogicalTickID += 1ull;
+
+                    const float duration = std::max(0.01f, stack.Config.Duration);
+                    const bool delayElapsed = (stack.GpuSimulationTime >= stack.Config.StartDelay);
+                    const float emitAge = std::max(0.0f, stack.GpuSimulationTime - stack.Config.StartDelay);
+                    const bool activeTimeWindow = delayElapsed && (stack.Config.Looping || emitAge <= duration);
+                    const bool canEmit = !stack.TriggerOnly &&
+                                         stack.Config.Modules.Emission &&
+                                         (!stack.System || stack.System->IsEmitting()) &&
+                                         activeTimeWindow;
+
+                    uint32_t spawnsThisTick = 0u;
+                    if (canEmit && effectiveEmitScale > 0.0f) {
+                        stack.GpuEmissionAccumulator +=
+                            std::max(0.0f, stack.Config.EmissionRate) * effectiveEmitScale * dt;
+                        const uint32_t rateCount = static_cast<uint32_t>(std::floor(stack.GpuEmissionAccumulator));
+                        stack.GpuEmissionAccumulator -= static_cast<float>(rateCount);
+                        spawnsThisTick += rateCount;
+
+                        for (auto& burst : stack.Config.Bursts) {
+                            while ((burst.Cycles == 0u || burst.CompletedCycles < burst.Cycles) &&
+                                   emitAge + 1e-5f >= burst.NextTriggerTime) {
+                                uint32_t bCount = (burst.MinCount >= burst.MaxCount)
+                                    ? burst.MinCount
+                                    : ((burst.MinCount + burst.MaxCount) / 2u);
+                                if (effectiveEmitScale < 1.0f) {
+                                    bCount = static_cast<uint32_t>(
+                                        std::round(static_cast<float>(bCount) * effectiveEmitScale));
+                                }
+                                spawnsThisTick += bCount;
+                                ++burst.CompletedCycles;
+                                if (burst.Interval > 0.0f) {
+                                    burst.NextTriggerTime += burst.Interval;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    const uint32_t headroom = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
+                        ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
+                        : 0u;
+                    uint32_t accepted = std::min(spawnsThisTick, headroom);
+                    if (spawnBudgetRemaining) {
+                        const uint32_t budgeted = std::min(accepted, *spawnBudgetRemaining);
+                        if (accepted > budgeted && droppedSpawnsCounter) {
+                            *droppedSpawnsCounter += static_cast<uint64_t>(accepted - budgeted);
+                        }
+                        *spawnBudgetRemaining -= budgeted;
+                        accepted = budgeted;
+                    }
+                    stack.GpuPendingSpawns += accepted;
+                    instSpawnedThisTick += accepted;
+                    continue;
+                }
+                if (stack.Enabled && stack.System) {
+                    const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                    WindSamplerContext windCtx{};
+                    struct WindSamplerGuard {
+                        ParticleSystem* System = nullptr;
+                        ~WindSamplerGuard() {
+                            if (System) {
+                                System->SetSceneWindSampler({});
+                            }
+                        }
+                    } windGuard;
+                    if (stack.System->GetConfig().FollowSceneWind && windField) {
+                        windCtx.Field = windField;
+                        windCtx.SimTime = windSimTime;
+                        SceneWindSampler sampler{};
+                        sampler.User = &windCtx;
+                        sampler.SampleFn = [](void* user, const glm::vec3& worldPos) -> glm::vec3 {
+                            const auto* ctx = static_cast<const WindSamplerContext*>(user);
+                            return (ctx && ctx->Field) ? ctx->Field->Sample(worldPos, ctx->SimTime).Velocity : glm::vec3(0.0f);
+                        };
+                        stack.System->SetSceneWindSampler(sampler);
+                        windGuard.System = stack.System.get();
+                    }
+                    const uint64_t droppedBefore = stack.System->GetDroppedCollisionQueryCount();
+                    stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
+                    const uint64_t droppedAfter = stack.System->GetDroppedCollisionQueryCount();
+                    if (droppedAfter > droppedBefore) {
+                        inst.Stats.DroppedCollisionQueries += (droppedAfter - droppedBefore);
+                    }
+                    instSpawnedThisTick += stack.System->GetSpawnedThisTick();
+                    instQueriesThisTick += stack.System->GetCollisionQueriesUsedThisTick();
+                    const uint64_t currentTp = stack.System->GetTeleportCutCount();
+                    const bool tpCut = (currentTp != stack.ObservedTeleportCount);
+                    stack.ObservedTeleportCount = currentTp;
+                    if (stack.OutputKind == VFXOutputKind::Ribbon) {
+                        const glm::mat4 localToWorld =
+                            glm::translate(glm::mat4(1.0f), t.Translation) *
+                            glm::mat4_cast(t.Rotation) *
+                            glm::scale(glm::mat4(1.0f), t.Scale);
+                        stack.RibbonBuilder.Update(
+                            stack.System->GetPool(), stack.Config, inst.Handle.Generation, dt, tpCut, localToWorld);
+                    }
+                }
+            }
+            for (auto& stack : inst.Emitters) {
+                if (stack.System) {
+                    stack.System->SetSuppressExternalCallbacks(false);
+                    stack.System->SetCollisionQueryBudget(nullptr, nullptr);
+                    stack.System->SetSceneSpawnBudget(nullptr, nullptr);
+                }
+            }
+            inst.SpawnedThisTick = instSpawnedThisTick;
+            inst.CollisionQueriesUsedThisTick = instQueriesThisTick;
+        }
+
+        void EstimateInstanceBudgets(const VFXRuntimeInstance& inst,
+                                     float dt,
+                                     float emitScale,
+                                     bool hasPhysics,
+                                     uint32_t& outSpawnNeed,
+                                     uint32_t& outQueryNeed) {
+            outSpawnNeed = 0u;
+            outQueryNeed = 0u;
+            for (const auto& stack : inst.Emitters) {
+                if (!stack.Enabled) continue;
+                uint32_t emitterSpawns = 0u;
+                if (stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    if (emitScale > 0.0f && !stack.TriggerOnly && stack.Config.Modules.Emission &&
+                        (!stack.System || stack.System->IsEmitting())) {
+                        const float nextSimTime = stack.GpuSimulationTime + dt;
+                        const float duration = std::max(0.01f, stack.Config.Duration);
+                        if (nextSimTime >= stack.Config.StartDelay) {
+                            const float emitAge = std::max(0.0f, nextSimTime - stack.Config.StartDelay);
+                            if (stack.Config.Looping || emitAge <= duration + dt) {
+                                emitterSpawns += static_cast<uint32_t>(std::ceil(
+                                    std::max(0.0f, stack.Config.EmissionRate) * emitScale * dt)) + 1u;
+                                for (const auto& b : stack.Config.Bursts) {
+                                    if ((b.Cycles == 0u || b.CompletedCycles < b.Cycles) &&
+                                        emitAge + 1e-4f >= b.NextTriggerTime) {
+                                        emitterSpawns += b.MaxCount;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    const uint32_t headroom = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
+                        ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
+                        : 0u;
+                    outSpawnNeed += std::min(emitterSpawns, headroom);
+                } else if (stack.System) {
+                    const uint32_t active = stack.System->GetActiveParticleCount();
+                    const uint32_t maxP = stack.System->GetPool().GetCapacity();
+                    const uint32_t headroom = (maxP > active) ? (maxP - active) : 0u;
+                    if (emitScale > 0.0f && !stack.TriggerOnly && stack.Config.Modules.Emission &&
+                        stack.System->IsEmitting()) {
+                        const float emitAge = stack.System->GetEmitterTime() + dt;
+                        if (stack.Config.Looping || emitAge <= stack.Config.Duration + dt) {
+                            emitterSpawns += static_cast<uint32_t>(std::ceil(
+                                std::max(0.0f, stack.Config.EmissionRate) * emitScale * dt)) + 2u;
+                            for (const auto& b : stack.Config.Bursts) {
+                                if (emitAge + 1e-4f >= b.Time) {
+                                    emitterSpawns += b.MaxCount * std::max(1u, b.Cycles);
+                                }
+                            }
+                        }
+                        emitterSpawns = std::min(emitterSpawns, headroom);
+                    }
+                    outSpawnNeed += emitterSpawns;
+                    if (stack.Config.Collision.Enabled && (hasPhysics || static_cast<bool>(stack.Config.Collision.WorldRaycast))) {
+                        outQueryNeed += active + emitterSpawns;
+                    }
+                }
+            }
+        }
+    } // namespace
+
     void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst,
                                       float dt,
                                       PhysicsScene* physicsScene,
@@ -293,128 +499,17 @@ namespace Kite {
                                       uint32_t* sceneEventBudgetRemaining) {
         BindPhysicsSceneToInstance(inst, physicsScene, scene);
         UpdateInstanceWorldBounds(inst);
-        for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
-            auto& stack = inst.Emitters[idx];
-            if (stack.System) {
-                const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
-                stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
-                stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
-                stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
-                stack.System->SetCollisionQueryBudget(sceneQueryBudgetRemaining, &m_DroppedCollisionQueries);
-                stack.System->SetSceneSpawnBudget(sceneSpawnBudgetRemaining, &m_SceneDroppedSpawns);
+        const WindField* windField = nullptr;
+        double windSimTime = 0.0;
+        if (scene) {
+            if (const Scene* runtimeScene = scene->GetRuntimeScene()) {
+                windField = &runtimeScene->GetWindField();
+                windSimTime = runtimeScene->GetDeterministicSimTimeSeconds();
             }
         }
-        uint64_t instSpawnedThisTick = 0u;
-        uint64_t instQueriesThisTick = 0u;
-        for (auto& stack : inst.Emitters) {
-            if (stack.Enabled && stack.ResolvedRoute == VFXExecutionRoute::GPU) {
-                const float effectiveEmitScale = stack.System ? stack.System->GetEmissionScale() : 1.0f;
-                stack.GpuSimulationTime += dt;
-                stack.GpuCycleTime += dt;
-                stack.GpuPendingDeltaTime += dt;
-                stack.GpuLogicalTickID += 1ull;
-
-                const float duration = std::max(0.01f, stack.Config.Duration);
-                const bool delayElapsed = (stack.GpuSimulationTime >= stack.Config.StartDelay);
-                const float emitAge = std::max(0.0f, stack.GpuSimulationTime - stack.Config.StartDelay);
-                const bool activeTimeWindow = delayElapsed && (stack.Config.Looping || emitAge <= duration);
-                const bool canEmit = !stack.TriggerOnly &&
-                                     stack.Config.Modules.Emission &&
-                                     (!stack.System || stack.System->IsEmitting()) &&
-                                     activeTimeWindow;
-
-                uint32_t spawnsThisTick = 0u;
-                if (canEmit && effectiveEmitScale > 0.0f) {
-                    stack.GpuEmissionAccumulator +=
-                        std::max(0.0f, stack.Config.EmissionRate) * effectiveEmitScale * dt;
-                    const uint32_t rateCount = static_cast<uint32_t>(std::floor(stack.GpuEmissionAccumulator));
-                    stack.GpuEmissionAccumulator -= static_cast<float>(rateCount);
-                    spawnsThisTick += rateCount;
-
-                    for (auto& burst : stack.Config.Bursts) {
-                        while ((burst.Cycles == 0u || burst.CompletedCycles < burst.Cycles) &&
-                               emitAge + 1e-5f >= burst.NextTriggerTime) {
-                            uint32_t bCount = (burst.MinCount >= burst.MaxCount)
-                                ? burst.MinCount
-                                : ((burst.MinCount + burst.MaxCount) / 2u);
-                            if (effectiveEmitScale < 1.0f) {
-                                bCount = static_cast<uint32_t>(
-                                    std::round(static_cast<float>(bCount) * effectiveEmitScale));
-                            }
-                            spawnsThisTick += bCount;
-                            ++burst.CompletedCycles;
-                            if (burst.Interval > 0.0f) {
-                                burst.NextTriggerTime += burst.Interval;
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                }
-                const uint32_t headroom = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
-                    ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
-                    : 0u;
-                const uint32_t accepted = std::min(spawnsThisTick, headroom);
-                stack.GpuPendingSpawns += accepted;
-                instSpawnedThisTick += accepted;
-                continue;
-            }
-            if (stack.Enabled && stack.System) {
-                const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
-                struct WindSamplerContext {
-                    const WindField* Field = nullptr;
-                    double SimTime = 0.0;
-                } windCtx;
-                struct WindSamplerGuard {
-                    ParticleSystem* System = nullptr;
-                    ~WindSamplerGuard() {
-                        if (System) {
-                            System->SetSceneWindSampler({});
-                        }
-                    }
-                } windGuard;
-                if (stack.System->GetConfig().FollowSceneWind && scene) {
-                    if (const Scene* runtimeScene = scene->GetRuntimeScene()) {
-                        windCtx.Field = &runtimeScene->GetWindField();
-                        windCtx.SimTime = runtimeScene->GetDeterministicSimTimeSeconds();
-                        SceneWindSampler sampler{};
-                        sampler.User = &windCtx;
-                        sampler.SampleFn = [](void* user, const glm::vec3& worldPos) -> glm::vec3 {
-                            const auto* ctx = static_cast<const WindSamplerContext*>(user);
-                            return (ctx && ctx->Field) ? ctx->Field->Sample(worldPos, ctx->SimTime).Velocity : glm::vec3(0.0f);
-                        };
-                        stack.System->SetSceneWindSampler(sampler);
-                        windGuard.System = stack.System.get();
-                    }
-                }
-                const uint64_t droppedBefore = stack.System->GetDroppedCollisionQueryCount();
-                stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
-                const uint64_t droppedAfter = stack.System->GetDroppedCollisionQueryCount();
-                if (droppedAfter > droppedBefore) {
-                    inst.Stats.DroppedCollisionQueries += (droppedAfter - droppedBefore);
-                }
-                instSpawnedThisTick += stack.System->GetSpawnedThisTick();
-                instQueriesThisTick += stack.System->GetCollisionQueriesUsedThisTick();
-                const uint64_t currentTp = stack.System->GetTeleportCutCount();
-                const bool tpCut = (currentTp != stack.ObservedTeleportCount);
-                stack.ObservedTeleportCount = currentTp;
-                if (stack.OutputKind == VFXOutputKind::Ribbon) {
-                    const glm::mat4 localToWorld =
-                        glm::translate(glm::mat4(1.0f), t.Translation) *
-                        glm::mat4_cast(t.Rotation) *
-                        glm::scale(glm::mat4(1.0f), t.Scale);
-                    stack.RibbonBuilder.Update(
-                        stack.System->GetPool(), stack.Config, inst.Handle.Generation, dt, tpCut, localToWorld);
-                }
-            }
-        }
-        for (auto& stack : inst.Emitters) {
-            if (stack.System) {
-                stack.System->SetSuppressExternalCallbacks(false);
-                stack.System->SetCollisionQueryBudget(nullptr, nullptr);
-                stack.System->SetSceneSpawnBudget(nullptr, nullptr);
-            }
-        }
+        StepInstanceSimulationCore(inst, dt, windField, windSimTime, suppressExternalCallbacks,
+                                   sceneQueryBudgetRemaining, &m_DroppedCollisionQueries,
+                                   sceneSpawnBudgetRemaining, &m_SceneDroppedSpawns);
         const uint32_t maxEv = sceneEventBudgetRemaining ? *sceneEventBudgetRemaining : 500u;
         const uint32_t maxSp = sceneSpawnBudgetRemaining ? std::min(*sceneSpawnBudgetRemaining, 2000u) : 2000u;
         uint64_t droppedEv = 0;
@@ -428,8 +523,6 @@ namespace Kite {
         }
         inst.Stats.DroppedEvents += droppedEv;
         inst.Stats.DroppedSpawns += droppedSpawns;
-        inst.SpawnedThisTick = instSpawnedThisTick;
-        inst.CollisionQueriesUsedThisTick = instQueriesThisTick;
         inst.EventsDispatchedThisTick = dispatchedEv;
         inst.HasSteppedOnce = true;
     }
@@ -626,7 +719,22 @@ namespace Kite {
         std::sort(authEntities.begin(), authEntities.end(), sortById);
         std::sort(cosmeticEntities.begin(), cosmeticEntities.end(), sortById);
 
-        auto evaluateAndStepInstance = [&](VFXRuntimeInstance& inst, bool updateTransport) {
+        struct TickWorkItem {
+            VFXRuntimeInstance* Instance = nullptr;
+            entt::entity EntityID = entt::null;
+            bool IsTransient = false;
+            float StepDt = 0.0f;
+            float EmitScale = 1.0f;
+            uint32_t LocalQueryBudget = 0u;
+            uint32_t LocalSpawnBudget = 0u;
+            uint64_t LocalDroppedQueries = 0u;
+            uint64_t LocalDroppedSpawns = 0u;
+        };
+        thread_local std::vector<TickWorkItem> workItems;
+        workItems.clear();
+
+        // Phase 1 (Serial): evaluate transforms, bounds, significance, decimation, physics binding, and deterministic quotas.
+        auto prepareInstanceForStep = [&](VFXRuntimeInstance& inst, entt::entity entityID, bool isTransient, bool updateTransport) {
             UpdateInstanceWorldBounds(inst);
             uint32_t curAlive = 0u;
             for (const auto& s : inst.Emitters) {
@@ -690,21 +798,28 @@ namespace Kite {
                 inst.DecimationCounter = 0u;
             }
 
+            BindPhysicsSceneToInstance(inst, physicsScene, &scene);
             const float emitScale = decision.ShouldEmit ? decision.EffectiveSpawnScale : 0.0f;
-            for (auto& s : inst.Emitters) {
-                if (s.System) {
-                    s.System->SetEmissionScale(emitScale);
-                }
-            }
-            StepInstance(inst, stepDt, physicsScene, false, &scene, &sceneQueryBudget, &sceneSpawnBudget, &sceneEventBudget);
-            for (auto& s : inst.Emitters) {
-                if (s.System) {
-                    s.System->SetEmissionScale(1.0f);
-                }
-            }
+            uint32_t spawnNeed = 0u;
+            uint32_t queryNeed = 0u;
+            EstimateInstanceBudgets(inst, stepDt, emitScale, physicsScene != nullptr, spawnNeed, queryNeed);
+            const uint32_t allocSpawn = std::min(spawnNeed, sceneSpawnBudget);
+            sceneSpawnBudget -= allocSpawn;
+            const uint32_t allocQuery = std::min(queryNeed, sceneQueryBudget);
+            sceneQueryBudget -= allocQuery;
+
+            TickWorkItem item{};
+            item.Instance = &inst;
+            item.EntityID = entityID;
+            item.IsTransient = isTransient;
+            item.StepDt = stepDt;
+            item.EmitScale = emitScale;
+            item.LocalQueryBudget = allocQuery;
+            item.LocalSpawnBudget = allocSpawn;
+            workItems.push_back(item);
         };
 
-        auto processEntityList = [&](const std::vector<entt::entity>& entities) {
+        auto enqueueEntityList = [&](const std::vector<entt::entity>& entities) {
             for (auto entityID : entities) {
                 auto& comp = registry.get<VFXComponent>(entityID);
                 auto* inst = GetInstance(comp.RuntimeHandle);
@@ -721,24 +836,98 @@ namespace Kite {
                 inst->LastWorldScale = SafeDecomposeScale(worldMat);
                 inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
 
-                evaluateAndStepInstance(*inst, true);
+                prepareInstanceForStep(*inst, entityID, false, true);
+            }
+        };
 
-                if (!inst->RuntimeDiagnostics.empty()) {
-                    comp.LastDiagnostic = inst->RuntimeDiagnostics.front().Message;
-                } else if (!inst->OverrideDiagnostics.empty()) {
-                    comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+        enqueueEntityList(authEntities);
+        enqueueEntityList(cosmeticEntities);
+
+        for (bool authPass : {true, false}) {
+            for (auto& tInst : m_TransientInstances) {
+                if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
+                const bool isAuth = (tInst.EffectiveDefinition.SignificancePolicy == VFXSignificancePolicy::AuthoritativeGameplay);
+                if (isAuth != authPass) continue;
+                prepareInstanceForStep(tInst, entt::null, true, false);
+            }
+        }
+
+        // Phase 2 (Parallel): step independent emitters and ribbon builders using per-item local budgets.
+        const WindField* windField = runtimeScene ? &runtimeScene->GetWindField() : nullptr;
+        const double windSimTime = runtimeScene ? runtimeScene->GetDeterministicSimTimeSeconds() : 0.0;
+
+        auto stepWorkItem = [&](uint32_t idx) {
+            TickWorkItem& item = workItems[idx];
+            VFXRuntimeInstance& inst = *item.Instance;
+            for (auto& s : inst.Emitters) {
+                if (s.System) {
+                    s.System->SetEmissionScale(item.EmitScale);
+                }
+            }
+            StepInstanceSimulationCore(inst,
+                                       item.StepDt,
+                                       windField,
+                                       windSimTime,
+                                       false,
+                                       &item.LocalQueryBudget,
+                                       &item.LocalDroppedQueries,
+                                       &item.LocalSpawnBudget,
+                                       &item.LocalDroppedSpawns);
+            for (auto& s : inst.Emitters) {
+                if (s.System) {
+                    s.System->SetEmissionScale(1.0f);
+                }
+            }
+        };
+
+        if (workItems.size() >= 2u && JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            JobSystem::ParallelFor(static_cast<uint32_t>(workItems.size()), stepWorkItem, 1u);
+        } else {
+            for (uint32_t idx = 0u; idx < static_cast<uint32_t>(workItems.size()); ++idx) {
+                stepWorkItem(idx);
+            }
+        }
+
+        // Phase 3 (Serial): merge budgets, dispatch effect events in sorted order, publish EventBus, retire transients.
+        for (auto& item : workItems) {
+            VFXRuntimeInstance& inst = *item.Instance;
+            sceneQueryBudget += item.LocalQueryBudget;
+            sceneSpawnBudget += item.LocalSpawnBudget;
+            m_DroppedCollisionQueries += item.LocalDroppedQueries;
+            m_SceneDroppedSpawns += item.LocalDroppedSpawns;
+
+            const uint32_t maxEv = sceneEventBudget;
+            const uint32_t maxSp = std::min(sceneSpawnBudget, 2000u);
+            uint64_t droppedEv = 0;
+            uint64_t droppedSpawns = 0;
+            uint64_t dispatchedEv = 0;
+            DispatchEffectEvents(inst.Emitters, maxEv, maxSp, &droppedEv, &droppedSpawns, &dispatchedEv);
+            sceneEventBudget = (sceneEventBudget > dispatchedEv)
+                ? static_cast<uint32_t>(sceneEventBudget - dispatchedEv)
+                : 0u;
+            inst.Stats.DroppedEvents += droppedEv;
+            inst.Stats.DroppedSpawns += droppedSpawns;
+            inst.EventsDispatchedThisTick = dispatchedEv;
+            inst.HasSteppedOnce = true;
+
+            if (!item.IsTransient && item.EntityID != entt::null && registry.valid(item.EntityID) && registry.all_of<VFXComponent>(item.EntityID)) {
+                auto& comp = registry.get<VFXComponent>(item.EntityID);
+                if (!inst.RuntimeDiagnostics.empty()) {
+                    comp.LastDiagnostic = inst.RuntimeDiagnostics.front().Message;
+                } else if (!inst.OverrideDiagnostics.empty()) {
+                    comp.LastDiagnostic = inst.OverrideDiagnostics.front().Message;
                 }
 
                 if (canPublishBus) {
-                    const UUID ownerUUID = registry.all_of<IDComponent>(entityID)
-                        ? registry.get<IDComponent>(entityID).ID
+                    const UUID ownerUUID = registry.all_of<IDComponent>(item.EntityID)
+                        ? registry.get<IDComponent>(item.EntityID).ID
                         : UUID{0};
                     uint64_t totalCollisions = 0;
                     uint32_t totalActive = 0;
                     bool anyFinished = true;
-                    glm::vec3 collisionWorldPos = inst->LastWorldPosition;
+                    glm::vec3 collisionWorldPos = inst.LastWorldPosition;
                     bool hasCollisionPos = false;
-                    for (const auto& stack : inst->Emitters) {
+                    for (const auto& stack : inst.Emitters) {
                         if (!stack.System) continue;
                         totalCollisions += stack.System->GetCollisionCount();
                         totalActive += stack.System->GetPool().GetActiveCount();
@@ -753,36 +942,24 @@ namespace Kite {
                             anyFinished = false;
                         }
                     }
-                    if (totalCollisions > inst->LastPublishedCollisionCount) {
-                        inst->LastPublishedCollisionCount = totalCollisions;
-                        ++inst->Stats.CollisionEventsPublished;
+                    if (totalCollisions > inst.LastPublishedCollisionCount) {
+                        inst.LastPublishedCollisionCount = totalCollisions;
+                        ++inst.Stats.CollisionEventsPublished;
                         runtimeScene->GetEventBus().Publish("OnVFXCollision", ownerUUID, ownerUUID, collisionWorldPos);
                         publishedAnyBusEvent = true;
                     }
-                    if (inst->PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst->FinishedEventEmitted) {
-                        inst->FinishedEventEmitted = true;
-                        ++inst->Stats.FinishedEventsPublished;
+                    if (inst.PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst.FinishedEventEmitted) {
+                        inst.FinishedEventEmitted = true;
+                        ++inst.Stats.FinishedEventsPublished;
                         runtimeScene->GetEventBus().Publish("OnVFXFinished", ownerUUID, ownerUUID, ownerUUID);
                         publishedAnyBusEvent = true;
                     }
-                    inst->PrevActiveParticleCount = totalActive;
+                    inst.PrevActiveParticleCount = totalActive;
                 }
-            }
-        };
-
-        processEntityList(authEntities);
-        processEntityList(cosmeticEntities);
-
-        // 3. Step active pooled transient instances (Authoritative before Cosmetic), retiring drained one-shots
-        for (bool authPass : {true, false}) {
-            for (auto& tInst : m_TransientInstances) {
-                if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
-                const bool isAuth = (tInst.EffectiveDefinition.SignificancePolicy == VFXSignificancePolicy::AuthoritativeGameplay);
-                if (isAuth != authPass) continue;
-                evaluateAndStepInstance(tInst, false);
-                if (tInst.HasSteppedOnce && !tInst.EffectiveDefinition.Looping) {
+            } else if (item.IsTransient) {
+                if (inst.HasSteppedOnce && !inst.EffectiveDefinition.Looping) {
                     bool allDrained = true;
-                    for (const auto& s : tInst.Emitters) {
+                    for (const auto& s : inst.Emitters) {
                         if (!s.System) continue;
                         if (s.System->GetActiveParticleCount() > 0u) {
                             allDrained = false;
@@ -795,7 +972,7 @@ namespace Kite {
                         }
                     }
                     if (allDrained) {
-                        ReleaseTransientEffect(tInst.Handle);
+                        ReleaseTransientEffect(inst.Handle);
                     }
                 }
             }
