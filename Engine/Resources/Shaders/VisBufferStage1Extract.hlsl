@@ -158,6 +158,6 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float3 faceNrm = Stage1SafeNormal(cross(wPos1.xyz - wPos0.xyz, wPos2.xyz - wPos0.xyz), float3(0.0, 1.0, 0.0));
     nrmWS = Stage1SafeNormal(nrmWS, faceNrm);
 
-    out_ReceiverGeometricNormal[px] = float4(nrmWS, 1.0);
+    out_ReceiverGeometricNormal[px] = float4(nrmWS, isDeformed ? 2.0 : 1.0);
     out_ReceiverLayerMask[px] = inst.ClusterAndReserved.w;
 }

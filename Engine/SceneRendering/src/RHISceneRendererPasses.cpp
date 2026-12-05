@@ -2375,7 +2375,10 @@ namespace Kite {
                 vsmBind.Height = height;
                 vsmBind.DispatchCount = &fs.DispatchCount;
                 if (useVisibilityBuffer) {
-                    vsmBind.AfterPasses.emplace_back("VisibilityDepthExport");
+                    vsmBind.AfterPasses.emplace_back(
+                        (visBinding.EnableSWRasterAndDepthExport && sceneDepthDSV != nullptr)
+                            ? "VisBufferDepthExport"
+                            : "VisBufferRaster");
                 }
                 if (useDecals) {
                     vsmBind.AfterPasses.emplace_back("DecalProject");
