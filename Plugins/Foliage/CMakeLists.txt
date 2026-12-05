@@ -4,6 +4,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/FoliageContainer.cpp
         Runtime/src/FoliageScatterEngine.cpp
         Runtime/src/FoliageCellManager.cpp
+        Runtime/src/FoliagePhysicsPool.cpp
     )
     if(TARGET FoliageRuntime)
         target_include_directories(FoliageRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")

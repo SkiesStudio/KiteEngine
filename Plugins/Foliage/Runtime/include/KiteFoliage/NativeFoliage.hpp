@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PluginSDK.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
+#include <KiteFoliage/FoliagePhysicsPool.hpp>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -65,6 +66,7 @@ struct NativeFoliageVolume {
     std::vector<Kite::SDK::FoliageBendStampPOD> InteractionStamps;
     FoliageVfsIndex VfsIndex{};
     std::shared_ptr<std::atomic<bool>> VolumeAlive = std::make_shared<std::atomic<bool>>(true);
+    FoliagePhysicsPool PhysicsPool{};
 };
 
 } // namespace KiteFoliage

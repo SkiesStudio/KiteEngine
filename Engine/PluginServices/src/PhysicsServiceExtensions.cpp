@@ -194,6 +194,50 @@ void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
         oIt->second.erase(bIt);
         return SDK::PhysicsStatus::Ok;
     };
+
+    state.PhysicsApi.CreateStaticPrimitiveBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                      const SDK::StaticPrimitiveBodyDescPOD* desc,
+                                                      std::uint64_t* outBodyId) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc || !outBodyId) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->StructSize != sizeof(SDK::StaticPrimitiveBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+        if (!IsFiniteFloat3(desc->Position) || !IsFiniteQuat4(desc->RotationWxyz) ||
+            !std::isfinite(desc->Radius) || desc->Radius <= 1e-4f ||
+            !std::isfinite(desc->HalfHeight) || desc->HalfHeight <= 1e-4f) {
+            return SDK::PhysicsStatus::InvalidArgument;
+        }
+        if (!st->EnsureOwner(owner)) return SDK::PhysicsStatus::InactiveScope;
+
+        BodyDesc bodyDesc{};
+        bodyDesc.Shape.Kind = (desc->Shape == SDK::StaticPrimitiveShape::Cylinder)
+            ? PhysicsShapeKind::Cylinder
+            : PhysicsShapeKind::Capsule;
+        bodyDesc.Shape.Radius = desc->Radius;
+        bodyDesc.Shape.HalfHeight = desc->HalfHeight;
+        bodyDesc.Shape.CapsuleAxis = 1u;
+        bodyDesc.Shape.IsTrigger = (desc->IsTrigger != 0u);
+        bodyDesc.Position = { desc->Position[0], desc->Position[1], desc->Position[2] };
+        bodyDesc.Rotation = glm::normalize(glm::quat(
+            desc->RotationWxyz[0], desc->RotationWxyz[1], desc->RotationWxyz[2], desc->RotationWxyz[3]));
+        bodyDesc.IsDynamic = false;
+        bodyDesc.Friction = std::isfinite(desc->Friction) ? desc->Friction : 0.6f;
+        bodyDesc.Restitution = std::isfinite(desc->Restitution) ? desc->Restitution : 0.0f;
+        bodyDesc.LayerIndex = desc->LayerIndex;
+        bodyDesc.IsSensor = (desc->IsTrigger != 0u);
+        bodyDesc.UserData = desc->UserData;
+
+        const PhysicsBodyHandle handle = physics->CreateBody(bodyDesc);
+        if (handle.IsInvalid()) return SDK::PhysicsStatus::InvalidArgument;
+
+        const std::uint64_t id = st->NextPluginPhysicsBodyId++;
+        st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, handle });
+        *outBodyId = id;
+        return SDK::PhysicsStatus::Ok;
+    };
 }
 
 } // namespace Kite::PluginServicesDetail

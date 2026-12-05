@@ -2,6 +2,7 @@
 #include <Kite/Contracts/WorldPluginContracts.hpp>
 #include <KiteFoliage/FoliageCellManager.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
+#include <KiteFoliage/FoliagePhysicsPool.hpp>
 #include <KiteFoliage/FoliageScatterEngine.hpp>
 #include <KiteFoliage/NativeFoliage.hpp>
 
@@ -36,6 +37,20 @@ std::mutex g_VolumesMutex;
 std::vector<Data*> g_TrackedVolumes;
 std::atomic<std::uint32_t> g_SubmittedAsyncJobs{0u};
 std::atomic<std::uint32_t> g_CompletedAsyncJobs{0u};
+constexpr std::uint64_t kFoliageNavProviderId = 0x464F4C4E41563031ull;
+
+void OnNavWalkableGeometryRequest(void*,
+                                  std::uint64_t sceneId,
+                                  const float* clipMin3,
+                                  const float* clipMax3,
+                                  Kite::SDK::NavWalkableEmitFn emit,
+                                  void* emitUser) {
+    std::lock_guard<std::mutex> lock(g_VolumesMutex);
+    for (Data* d : g_TrackedVolumes) {
+        if (!d || d->SceneId != sceneId || !d->Visible) continue;
+        KiteFoliage::FoliagePhysicsPool::EmitNavMeshTrunkObstacles(*d, clipMin3, clipMax3, emit, emitUser);
+    }
+}
 
 void SyncVolumeBatchesToGPU(Data& data) {
     if (!procGeoService || !procGeoService->UpsertInstancedBatch || g_Owner == 0ull || data.SceneId == 0ull) {
@@ -179,6 +194,7 @@ void Destroy(void*, void* raw) {
     if (d->VolumeAlive) {
         d->VolumeAlive->store(false, std::memory_order_release);
     }
+    d->PhysicsPool.ClearAll(physicsService, g_Owner, d->SceneId);
     DestroyVolumeBatches(*d);
     {
         std::lock_guard<std::mutex> lock(g_VolumesMutex);
@@ -215,6 +231,7 @@ void* Clone(void*, const void* srcRaw, Kite::SDK::EntityRef dstEntity, const Kit
     copy->EntityId = dstEntity.Entity;
     copy->Running = false;
     copy->VolumeAlive = std::make_shared<std::atomic<bool>>(true);
+    copy->PhysicsPool = KiteFoliage::FoliagePhysicsPool{};
     for (auto& cell : copy->Cells) {
         cell.BatchId = 0ull;
         for (auto& sp : cell.Species) sp.BatchId = 0ull;
@@ -253,6 +270,7 @@ void Stop(void*, void* raw, Kite::SDK::EntityRef) {
     auto* d = static_cast<Data*>(raw);
     if (!d) return;
     d->Running = false;
+    d->PhysicsPool.ClearAll(physicsService, g_Owner, d->SceneId);
     DestroyVolumeBatches(*d);
 }
 
@@ -263,20 +281,22 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
     d->SceneId = entity.Scene;
     d->EntityId = entity.Entity;
 
-    if (d->EnableStreaming) {
-        float obsPos[3]{0.0f, 0.0f, 0.0f};
-        std::uint8_t hasObserver = 0u;
-        if (simScaleService &&
-            simScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService) &&
-            simScaleService->GetPrimaryObserverPosition &&
-            g_Owner != 0ull && d->SceneId != 0ull) {
-            simScaleService->GetPrimaryObserverPosition(
-                simScaleService->User, g_Owner, d->SceneId, obsPos, &hasObserver);
-        }
-        if (hasObserver != 0u) {
-            KiteFoliage::FoliageCellManager::UpdateStreamingResidency(
-                *d, procGeoService, assetIOService, g_Owner, obsPos[0], obsPos[2]);
-        }
+    float obsPos[3]{0.0f, 0.0f, 0.0f};
+    std::uint8_t hasObserver = 0u;
+    if (simScaleService &&
+        simScaleService->StructSize >= sizeof(Kite::SDK::SimulationScaleService) &&
+        simScaleService->GetPrimaryObserverPosition &&
+        g_Owner != 0ull && d->SceneId != 0ull) {
+        simScaleService->GetPrimaryObserverPosition(
+            simScaleService->User, g_Owner, d->SceneId, obsPos, &hasObserver);
+    }
+
+    if (d->EnableStreaming && hasObserver != 0u) {
+        KiteFoliage::FoliageCellManager::UpdateStreamingResidency(
+            *d, procGeoService, assetIOService, g_Owner, obsPos[0], obsPos[2]);
+    }
+    if (hasObserver != 0u && d->Visible) {
+        d->PhysicsPool.Update(*d, physicsService, g_Owner, obsPos[0], obsPos[1], obsPos[2]);
     }
 
     bool rebuiltAny = false;
@@ -453,6 +473,25 @@ KITE_PLUGIN_EXPORT bool kite_foliage_is_cell_resident(const void* compPtr,
     return false;
 }
 
+KITE_PLUGIN_EXPORT void kite_foliage_update_physics_pool(void* compPtr,
+                                                         float observerX,
+                                                         float observerY,
+                                                         float observerZ) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return;
+    d->PhysicsPool.Update(*d, physicsService, g_Owner, observerX, observerY, observerZ);
+}
+
+KITE_PLUGIN_EXPORT void kite_foliage_get_physics_pool_stats(const void* compPtr,
+                                                            std::uint32_t* outActive,
+                                                            std::uint32_t* outEligible,
+                                                            bool* outSaturated) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    if (outActive) *outActive = d ? d->PhysicsPool.Stats.ActiveColliderCount : 0u;
+    if (outEligible) *outEligible = d ? d->PhysicsPool.Stats.EligibleTrunkCount : 0u;
+    if (outSaturated) *outSaturated = d ? d->PhysicsPool.Stats.PoolSaturated : false;
+}
+
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
 KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
@@ -493,6 +532,10 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
                 busService->User, g_Owner, Kite::SDK::Contracts::kSplineModifiedEventTopic,
                 &OnSplineModifiedEvent, nullptr, &g_SplineModSubId);
         }
+        if (navService && navService->RegisterWalkableGeometryProvider) {
+            (void)navService->RegisterWalkableGeometryProvider(
+                navService->User, g_Owner, kFoliageNavProviderId, &OnNavWalkableGeometryRequest, nullptr);
+        }
 
         Kite::SDK::ComponentType type{};
         type.StructSize = sizeof(type);
@@ -514,6 +557,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (navService && navService->UnregisterWalkableGeometryProvider && g_Owner != 0ull) {
+        navService->UnregisterWalkableGeometryProvider(navService->User, g_Owner, kFoliageNavProviderId);
+    }
     if (busService && busService->UnsubscribePluginEvent && g_Owner != 0ull) {
         if (g_TerrainModSubId != 0ull) {
             busService->UnsubscribePluginEvent(busService->User, g_Owner, g_TerrainModSubId);
@@ -529,6 +575,7 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         for (Data* d : g_TrackedVolumes) {
             if (!d) continue;
             if (d->VolumeAlive) d->VolumeAlive->store(false, std::memory_order_release);
+            d->PhysicsPool.ClearAll(physicsService, g_Owner, d->SceneId);
             DestroyVolumeBatches(*d);
         }
         g_TrackedVolumes.clear();
