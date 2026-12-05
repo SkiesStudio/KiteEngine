@@ -459,6 +459,51 @@ namespace Kite {
         return true;
     }
 
+    bool PhysicsScene::CastRayD(const glm::dvec3& origin,
+                                const glm::vec3& direction,
+                                double maxDistance,
+                                RayCastHitD& outHit,
+                                const PhysicsQueryFilter& filter) const {
+        const ScopedQueryGuard queryGuard(m_ActiveBroadPhaseQueries);
+        if (!IsFiniteDVec3Local(origin) || !IsFiniteVec3Local(direction) ||
+            !std::isfinite(maxDistance) || maxDistance <= 0.0) {
+            return false;
+        }
+        const float dirLen = glm::length(direction);
+        if (dirLen <= 1e-4f) {
+            return false;
+        }
+        const glm::vec3 normDir = direction / dirLen;
+        const JPH::RRayCast ray(ToJoltRVec3(origin), ToJolt(normDir * static_cast<f32>(maxDistance)));
+        JPH::RayCastSettings raySettings;
+        raySettings.SetBackFaceMode(filter.HitBackFaces
+            ? JPH::EBackFaceMode::CollideWithBackFaces
+            : JPH::EBackFaceMode::IgnoreBackFaces);
+        raySettings.mTreatConvexAsSolid = true;
+
+        TriggerModeQueryCollector<JPH::ClosestHitCollisionCollector<JPH::CastRayCollector>> collector(
+            m_PhysicsSystem.GetBodyLockInterfaceNoLock(), filter.TriggerMode);
+        const QueryBroadPhaseLayerFilter bpFilter(filter);
+        const GameLayerMaskFilter layerFilter(filter.LayerMask);
+        const QueryBodyFilter bodyFilter(filter);
+        const QueryShapeFilter shapeFilter(filter.TriggerMode);
+
+        m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
+            ray, raySettings, collector, bpFilter, layerFilter, bodyFilter, shapeFilter);
+        if (!collector.HadHit()) return false;
+
+        const JPH::RayCastResult& hit = collector.mHit;
+        outHit.HitBodyID = hit.mBodyID;
+        outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
+        outHit.Distance = maxDistance * static_cast<double>(outHit.Fraction);
+        const JPH::RVec3 hitWorld = ray.GetPointOnRay(hit.mFraction);
+        outHit.Position = ToGlmDVec3(hitWorld);
+        outHit.SubShapeIndex = hit.mSubShapeID2.GetValue();
+        ReadBodyHitMetadata(m_PhysicsSystem, hit.mBodyID, hit.mSubShapeID2, &hitWorld,
+            &outHit.Normal, outHit.SurfaceTagId, outHit.IsTrigger);
+        return true;
+    }
+
     bool PhysicsScene::CastRayAll(const glm::vec3& origin,
                                   const glm::vec3& direction,
                                   f32 maxDistance,

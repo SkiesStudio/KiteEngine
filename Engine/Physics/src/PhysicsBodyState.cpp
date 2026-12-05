@@ -492,6 +492,12 @@ namespace Kite {
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetPosition(bodyID));
     }
 
+    glm::dvec3 PhysicsScene::GetBodyPositionD(BodyID bodyID) const {
+        if (!IsBodyAlive(bodyID))
+            return glm::dvec3(0.0);
+        return ToGlmDVec3(m_PhysicsSystem.GetBodyInterface().GetPosition(bodyID));
+    }
+
     glm::vec3 PhysicsScene::GetCenterOfMassPosition(BodyID bodyID) const {
         if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
@@ -513,6 +519,16 @@ namespace Kite {
     void PhysicsScene::SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position,
                                                   const glm::quat& rotation, bool activate) {
         if (!IsBodyAlive(bodyID))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        const JPH::EActivation activationMode =
+            (activate && bi.IsAdded(bodyID)) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+        bi.SetPositionAndRotation(bodyID, ToJoltRVec3(position), ToJolt(rotation), activationMode);
+    }
+
+    void PhysicsScene::SetBodyPositionAndRotationD(BodyID bodyID, const glm::dvec3& position,
+                                                   const glm::quat& rotation, bool activate) {
+        if (!IsFiniteDVec3Local(position) || !IsBodyAlive(bodyID))
             return;
         auto& bi = m_PhysicsSystem.GetBodyInterface();
         const JPH::EActivation activationMode =
@@ -674,11 +690,15 @@ namespace Kite {
     f32 PhysicsScene::GetBodyMass(PhysicsBodyHandle handle) const { return GetBodyMass(JPH::BodyID(handle.Raw)); }
     void PhysicsScene::DestroyBody(PhysicsBodyHandle handle) { DestroyBody(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetBodyPosition(PhysicsBodyHandle handle) const { return GetBodyPosition(JPH::BodyID(handle.Raw)); }
+    glm::dvec3 PhysicsScene::GetBodyPositionD(PhysicsBodyHandle handle) const { return GetBodyPositionD(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetCenterOfMassPosition(PhysicsBodyHandle handle) const { return GetCenterOfMassPosition(JPH::BodyID(handle.Raw)); }
     glm::quat PhysicsScene::GetBodyRotation(PhysicsBodyHandle handle) const { return GetBodyRotation(JPH::BodyID(handle.Raw)); }
     glm::mat4 PhysicsScene::GetBodyTransform(PhysicsBodyHandle handle) const { return GetBodyTransform(JPH::BodyID(handle.Raw)); }
     void PhysicsScene::SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation, bool activate) {
         SetBodyPositionAndRotation(JPH::BodyID(handle.Raw), position, rotation, activate);
+    }
+    void PhysicsScene::SetBodyPositionAndRotationD(PhysicsBodyHandle handle, const glm::dvec3& position, const glm::quat& rotation, bool activate) {
+        SetBodyPositionAndRotationD(JPH::BodyID(handle.Raw), position, rotation, activate);
     }
     void PhysicsScene::MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime) {
         MoveKinematic(JPH::BodyID(handle.Raw), targetPosition, targetRotation, deltaTime);

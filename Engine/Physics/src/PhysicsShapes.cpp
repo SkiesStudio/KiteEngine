@@ -257,7 +257,7 @@ namespace Kite {
 
         BodyID CreateBodyFromShape(JPH::PhysicsSystem& system,
                                    const JPH::Shape* shape,
-                                   const glm::vec3& position,
+                                   const glm::dvec3& position,
                                    const glm::quat& rotation,
                                    bool isDynamic,
                                    bool isKinematic,
@@ -280,7 +280,7 @@ namespace Kite {
                                    u64 userData,
                                    const char* shapeLabel,
                                    bool isDebris) {
-            if (!shape || !IsFiniteVec3Local(position)) {
+            if (!shape || !IsFiniteDVec3Local(position)) {
                 KITE_CORE_ERROR("Cannot create {0} body with invalid shape or non-finite position!", shapeLabel);
                 return BodyID();
             }
@@ -448,7 +448,8 @@ namespace Kite {
     }
 
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
-        if (!IsFiniteVec3Local(desc.Position) ||
+        const glm::dvec3 targetPosition = desc.UseDoublePosition ? desc.PositionD : glm::dvec3(desc.Position);
+        if (!IsFiniteDVec3Local(targetPosition) ||
             !std::isfinite(desc.Rotation.w) || !std::isfinite(desc.Rotation.x) ||
             !std::isfinite(desc.Rotation.y) || !std::isfinite(desc.Rotation.z) ||
             glm::dot(desc.Rotation, desc.Rotation) <= 1e-12f) {
@@ -482,7 +483,7 @@ namespace Kite {
             const BodyID id = CreateBodyFromShape(
                 m_PhysicsSystem,
                 cachedShape.GetPtr(),
-                desc.Position,
+                targetPosition,
                 desc.Rotation,
                 desc.IsDynamic,
                 desc.IsKinematic,
@@ -553,7 +554,7 @@ namespace Kite {
         const BodyID id = CreateBodyFromShape(
             m_PhysicsSystem,
             compoundRes.Get().GetPtr(),
-            desc.Position,
+            targetPosition,
             desc.Rotation,
             desc.IsDynamic,
             desc.IsKinematic,

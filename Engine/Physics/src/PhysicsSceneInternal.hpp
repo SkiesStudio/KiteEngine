@@ -123,6 +123,10 @@ namespace Kite {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
         }
 
+        inline bool IsFiniteDVec3Local(const glm::dvec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }
+
         inline glm::quat SanitizeQuatLocal(const glm::quat& q) {
             if (!std::isfinite(q.w) || !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) {
                 return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
@@ -184,7 +188,7 @@ namespace Kite {
 
         BodyID CreateBodyFromShape(JPH::PhysicsSystem& system,
                                    const JPH::Shape* shape,
-                                   const glm::vec3& position,
+                                   const glm::dvec3& position,
                                    const glm::quat& rotation,
                                    bool isDynamic,
                                    bool isKinematic,

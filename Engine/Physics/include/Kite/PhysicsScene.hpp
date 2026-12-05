@@ -141,6 +141,17 @@ namespace Kite {
     };
     using ShapeCastHit = RayCastHit;
 
+    struct RayCastHitD {
+        BodyID HitBodyID;
+        glm::dvec3 Position{ 0.0 };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        double Distance = 0.0;
+        f32 Fraction = 0.0f;
+        u32 SubShapeIndex = 0;
+        u32 SurfaceTagId = 0;
+        bool IsTrigger = false;
+    };
+
     enum class QueryTriggerMode : u8 {
         Ignore = 0,
         Include = 1,
@@ -428,6 +439,8 @@ namespace Kite {
     struct BodyDesc {
         ShapeDesc Shape;
         glm::vec3 Position{ 0.0f };
+        glm::dvec3 PositionD{ 0.0 };
+        bool UseDoublePosition = false;
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         bool IsDynamic = true;
         bool IsKinematic = false;
@@ -555,11 +568,13 @@ namespace Kite {
 
         // Transform and motion queries / mutations
         KITE_API glm::vec3 GetBodyPosition(BodyID bodyID) const;
+        KITE_API glm::dvec3 GetBodyPositionD(BodyID bodyID) const;
         KITE_API glm::vec3 GetCenterOfMassPosition(BodyID bodyID) const;
         KITE_API glm::quat GetBodyRotation(BodyID bodyID) const;
         KITE_API glm::mat4 GetBodyTransform(BodyID bodyID) const;
 
         KITE_API void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void SetBodyPositionAndRotationD(BodyID bodyID, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         KITE_API glm::vec3 GetAngularVelocity(BodyID bodyID) const;
@@ -638,10 +653,12 @@ namespace Kite {
                                                     u32 sizeZ);
         KITE_API PhysicsBodyHandle CreateStaticMeshBody(const StaticMeshBodyDesc& desc);
         KITE_API glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
+        KITE_API glm::dvec3 GetBodyPositionD(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
         KITE_API glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;
         KITE_API glm::mat4 GetBodyTransform(PhysicsBodyHandle handle) const;
         KITE_API void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void SetBodyPositionAndRotationD(PhysicsBodyHandle handle, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
@@ -689,6 +706,12 @@ namespace Kite {
                      f32 maxDistance,
                      RayCastHit& outHit,
                      const PhysicsQueryFilter& filter) const;
+
+        KITE_API bool CastRayD(const glm::dvec3& origin,
+                      const glm::vec3& direction,
+                      double maxDistance,
+                      RayCastHitD& outHit,
+                      const PhysicsQueryFilter& filter = {}) const;
 
         KITE_API bool CastRayAll(const glm::vec3& origin,
                         const glm::vec3& direction,

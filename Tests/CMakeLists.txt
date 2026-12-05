@@ -463,6 +463,25 @@ add_test(
 )
 set_tests_properties(KiteM29DPhysicsScaleBenchmarkTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
 
+add_executable(KiteM29DDoublePrecisionTests
+    src/Test_M29DDoublePrecision.cpp
+)
+target_link_libraries(KiteM29DDoublePrecisionTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DDoublePrecisionTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DDoublePrecisionTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DDoublePrecisionTests
+    COMMAND KiteM29DDoublePrecisionTests
+)
+set_tests_properties(KiteM29DDoublePrecisionTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )
