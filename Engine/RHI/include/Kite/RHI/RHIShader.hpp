@@ -11,6 +11,7 @@
 #include <vector>
 #include <filesystem>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <atomic>
 #include <condition_variable>
@@ -68,10 +69,45 @@ namespace Kite::RHI {
         RHIShaderStage Stage = RHIShaderStage::Vertex;
         std::string EntryPoint = "main";
         std::string SourceName;
+        mutable uint64_t CachedBytecodeHash = 0;
+        mutable size_t CachedBytecodeSize = 0;
+        mutable uint64_t CachedBytecodeHead = 0;
+        mutable uint64_t CachedBytecodeTail = 0;
 
         bool IsValid() const { return !Data.empty(); }
         size_t GetSize() const { return Data.size(); }
         const uint8_t* GetData() const { return Data.data(); }
+
+        uint64_t GetBytecodeHash() const {
+            if (Data.empty()) {
+                return 0xcbf29ce484222325ULL;
+            }
+            uint64_t head = 0;
+            uint64_t tail = 0;
+            const size_t n = Data.size();
+            const size_t headCopy = n < sizeof(uint64_t) ? n : sizeof(uint64_t);
+            std::memcpy(&head, Data.data(), headCopy);
+            std::memcpy(&tail, Data.data() + (n - headCopy), headCopy);
+            if (CachedBytecodeHash != 0 &&
+                CachedBytecodeSize == n &&
+                CachedBytecodeHead == head &&
+                CachedBytecodeTail == tail) {
+                return CachedBytecodeHash;
+            }
+            uint64_t hash = 0xcbf29ce484222325ULL;
+            for (size_t i = 0; i < n; ++i) {
+                hash ^= static_cast<uint64_t>(Data[i]);
+                hash *= 0x100000001b3ULL;
+            }
+            if (hash == 0) {
+                hash = 1ULL;
+            }
+            CachedBytecodeHash = hash;
+            CachedBytecodeSize = n;
+            CachedBytecodeHead = head;
+            CachedBytecodeTail = tail;
+            return hash;
+        }
 
         // Convert to NRI ShaderDesc descriptor ready for pipeline creation
         nri::ShaderDesc ToNRIShaderDesc() const;

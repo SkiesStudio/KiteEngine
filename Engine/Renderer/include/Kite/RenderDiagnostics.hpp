@@ -194,6 +194,16 @@ namespace Kite {
         RenderVSMDiagnostic VSMTelemetry{};
         RenderSkeletalNaniteDiagnostic SkeletalNaniteTelemetry{};
         RenderMultiQueueDiagnostic MultiQueueTelemetry{};
+        double SchedulerConfigureMs = 0.0;
+        double SchedulerDeclareMs = 0.0;
+        double SchedulerPrepareMs = 0.0;
+        double SchedulerCompileMs = 0.0;
+        double SchedulerRecordMs = 0.0;
+        double SchedulerFinalizeMs = 0.0;
+        std::string SlowestPreparePass;
+        double SlowestPrepareMs = 0.0;
+        std::string SlowestRecordPass;
+        double SlowestRecordMs = 0.0;
     };
 
     class RenderDiagnostics {
@@ -241,6 +251,27 @@ namespace Kite {
         void SetVSMDiagnostic(RenderVSMDiagnostic diag) { m_Frame.VSMTelemetry = std::move(diag); }
         void SetSkeletalNaniteDiagnostic(RenderSkeletalNaniteDiagnostic diag) { m_Frame.SkeletalNaniteTelemetry = std::move(diag); }
         void SetMultiQueueDiagnostic(RenderMultiQueueDiagnostic diag) { m_Frame.MultiQueueTelemetry = std::move(diag); }
+        void SetSchedulerTimings(double cfgMs,
+                                 double declMs,
+                                 double prepMs,
+                                 double compMs,
+                                 double recMs,
+                                 double finMs,
+                                 std::string slowestPrep,
+                                 double slowestPrepMs,
+                                 std::string slowestRec,
+                                 double slowestRecMs) {
+            m_Frame.SchedulerConfigureMs = cfgMs;
+            m_Frame.SchedulerDeclareMs = declMs;
+            m_Frame.SchedulerPrepareMs = prepMs;
+            m_Frame.SchedulerCompileMs = compMs;
+            m_Frame.SchedulerRecordMs = recMs;
+            m_Frame.SchedulerFinalizeMs = finMs;
+            m_Frame.SlowestPreparePass = std::move(slowestPrep);
+            m_Frame.SlowestPrepareMs = slowestPrepMs;
+            m_Frame.SlowestRecordPass = std::move(slowestRec);
+            m_Frame.SlowestRecordMs = slowestRecMs;
+        }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

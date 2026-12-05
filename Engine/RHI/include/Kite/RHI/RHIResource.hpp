@@ -118,6 +118,7 @@ namespace Kite::RHI {
         KITE_API RHIResourceLease PublishBufferCBV(std::string name, nri::Descriptor* descriptor,
             const RHIResourceLease& backing, std::function<void()> cleanup);
         KITE_API std::vector<RHIResourceAccess> GetAccesses(const RHIResourceLease& resource) const;
+        KITE_API bool HasLiveDependencies(const RHIResourceLease& resource) const;
         KITE_API bool CollectDescriptorReadTargets(const void* alias,
                                                    bool includeTextures,
                                                    std::vector<nri::Texture*>& outTextures,

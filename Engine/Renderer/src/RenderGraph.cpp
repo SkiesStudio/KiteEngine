@@ -341,7 +341,7 @@ namespace Kite {
         if (m_Sealed) return Fail("Input declaration after graph compile");
         auto& resources = RHI::RHIDevice::Get().GetResources();
         auto lease = resources.AcquireNative(alias);
-        if (!lease.IsLive() || !resources.Pin(lease).IsLive()) return Fail(std::string(name) + ": input has no live generation");
+        if (!lease.IsLive() || !resources.HasLiveDependencies(lease)) return Fail(std::string(name) + ": input has no live generation");
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
         if (pass == m_Passes.end()) return Fail(std::string(name) + ": input has no pass");
         struct PendingBufferDeclare {

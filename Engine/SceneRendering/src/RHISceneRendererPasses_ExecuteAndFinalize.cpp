@@ -333,7 +333,6 @@ namespace Kite {
             [](void* ctx, std::string_view passName, std::string_view queueName, double cpuMs, uint32_t dispatches) {
                 static_cast<RHISceneRenderer*>(ctx)->RecordNonGraphicsPassTiming(passName, queueName, cpuMs, dispatches);
             });
-        const auto cmdRecStart = std::chrono::steady_clock::now();
         const auto frameResult = [&]() {
             graph.SetPassObserver(&graphObserver);
             struct ClearObserverGuard {
@@ -348,8 +347,21 @@ namespace Kite {
             graph.SetQueueCapabilitiesOverride(allowAsyncCompute, m_Device && m_Device->HasHardwareCopyQueue());
             return m_PassScheduler.Execute(passContext, true);
         }();
-        const double cmdRecMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - cmdRecStart).count();
+        const double cmdRecMs = m_PassScheduler.GetLastTimings().RecordMs;
+        {
+            const auto& schedT = m_PassScheduler.GetLastTimings();
+            viewCtx.Diagnostics().SetSchedulerTimings(
+                schedT.ConfigureMs,
+                schedT.DeclareMs,
+                schedT.PrepareMs,
+                schedT.CompileMs,
+                schedT.RecordMs,
+                schedT.FinalizeMs,
+                schedT.SlowestPreparePass,
+                schedT.SlowestPrepareMs,
+                schedT.SlowestRecordPass,
+                schedT.SlowestRecordMs);
+        }
         if (!frameResult) {
             m_ForwardOpaquePass->MarkFrameSubmitted({});
             if (viewCtx.Diagnostics().IsPassActive()) {

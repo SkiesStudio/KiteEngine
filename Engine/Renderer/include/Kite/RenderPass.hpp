@@ -99,6 +99,19 @@ namespace Kite {
         DeclareCallback m_Declare;
     };
 
+    struct RenderPassSchedulerTimings {
+        double ConfigureMs = 0.0;
+        double DeclareMs = 0.0;
+        double PrepareMs = 0.0;
+        double CompileMs = 0.0;
+        double RecordMs = 0.0;
+        double FinalizeMs = 0.0;
+        std::string SlowestPreparePass;
+        double SlowestPrepareMs = 0.0;
+        std::string SlowestRecordPass;
+        double SlowestRecordMs = 0.0;
+    };
+
     class RenderPassScheduler {
     public:
         KITE_API void Clear();
@@ -116,6 +129,7 @@ namespace Kite {
         KITE_API RenderPassResult Execute(const RenderPassContext& context, bool strictPhysicalResources = false,
                                           bool validateBindings = true);
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
+        const RenderPassSchedulerTimings& GetLastTimings() const { return m_LastTimings; }
 
     private:
         template<class Fn> RenderPassResult Run(Fn&& fn, const RenderPassContext& context, bool configuring = false);
@@ -124,6 +138,7 @@ namespace Kite {
         std::vector<bool> m_Disabled;
         std::vector<std::pair<size_t, size_t>> m_PassGraphRanges;
         std::string m_Diagnostic;
+        RenderPassSchedulerTimings m_LastTimings{};
     };
 
 }

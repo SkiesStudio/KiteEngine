@@ -1,5 +1,6 @@
 #include <Kite/RenderPass.hpp>
 #include <algorithm>
+#include <chrono>
 
 namespace Kite {
 
@@ -73,10 +74,35 @@ namespace Kite {
     }
 
     RenderPassResult RenderPassScheduler::Prepare(const RenderPassContext& context) {
-        return Run([](IRenderPass& pass, const RenderPassContext& ctx) { return pass.Prepare(ctx); }, context);
+        m_LastTimings.SlowestPreparePass.clear();
+        m_LastTimings.SlowestPrepareMs = 0.0;
+        m_Diagnostic.clear();
+        RenderPassResult aggregate;
+        for (size_t i = 0; i < m_Passes.size(); ++i) {
+            if (m_Disabled[i]) continue;
+            const auto& pass = m_Passes[i];
+            const auto t0 = std::chrono::steady_clock::now();
+            auto result = pass->Prepare(context);
+            const double ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count();
+            if (ms > m_LastTimings.SlowestPrepareMs) {
+                m_LastTimings.SlowestPrepareMs = ms;
+                m_LastTimings.SlowestPreparePass = std::string(pass->GetName());
+            }
+            if (result.Status == RenderPassStatus::Disabled)
+                result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
+            if (!result) {
+                m_Diagnostic = std::string(pass->GetName()) + ": " + result.Diagnostic;
+                return result;
+            }
+            if (result.Status == RenderPassStatus::Fallback) aggregate = result;
+        }
+        return aggregate;
     }
 
     RenderPassResult RenderPassScheduler::Record(const RenderPassContext& context) {
+        m_LastTimings.SlowestRecordPass.clear();
+        m_LastTimings.SlowestRecordMs = 0.0;
         m_Diagnostic.clear();
         RenderPassResult aggregate;
         RenderPassContext passContext = context;
@@ -95,6 +121,7 @@ namespace Kite {
                     if (allCulled) continue;
                 }
             }
+            const auto passRecStart = std::chrono::steady_clock::now();
             if (passContext.View && passContext.Graph && i < m_PassGraphRanges.size()) {
                 const auto [startIdx, endIdx] = m_PassGraphRanges[i];
                 uint32_t firstLivePass = UINT32_MAX;
@@ -127,6 +154,12 @@ namespace Kite {
                     passContext.Commands = activeCmd;
                 }
             }
+            const double passRecMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - passRecStart).count();
+            if (passRecMs > m_LastTimings.SlowestRecordMs) {
+                m_LastTimings.SlowestRecordMs = passRecMs;
+                m_LastTimings.SlowestRecordPass = std::string(pass->GetName());
+            }
             if (result.Status == RenderPassStatus::Disabled)
                 result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
             if (!result) {
@@ -143,9 +176,13 @@ namespace Kite {
     }
 
     RenderPassResult RenderPassScheduler::Execute(const RenderPassContext& context, bool strictPhysicalResources, bool validateBindings) {
+        m_LastTimings = {};
         RenderPassResult result = RenderPassResult::Failed("pass execution did not complete");
         auto finish = [&](RenderPassScheduler*) {
+            const auto tFin = std::chrono::steady_clock::now();
             Finalize(context, result);
+            m_LastTimings.FinalizeMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - tFin).count();
             m_Passes.clear();
             m_OwnedPasses.clear();
             m_Disabled.clear();
@@ -164,15 +201,42 @@ namespace Kite {
             if (result.Status == RenderPassStatus::Fallback) aggregate = result;
             return static_cast<bool>(result);
         };
-        if (!runPhase([&] { return Configure(context); })) return result;
-        result = RenderPassResult::Failed("graph declaration interrupted");
-        Declare(*context.Graph);
-        if (!runPhase([&] { return Prepare(context); })) return result;
-        if (!context.Graph->Compile(strictPhysicalResources, validateBindings)) {
-            m_Diagnostic = "graph compile: " + context.Graph->GetError();
-            return result = RenderPassResult::Failed(m_Diagnostic);
+        const auto elapsedMs = [](std::chrono::steady_clock::time_point start) -> double {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool okCfg = runPhase([&] { return Configure(context); });
+            m_LastTimings.ConfigureMs = elapsedMs(t0);
+            if (!okCfg) return result;
         }
-        if (!runPhase([&] { return Record(context); })) return result;
+        result = RenderPassResult::Failed("graph declaration interrupted");
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            Declare(*context.Graph);
+            m_LastTimings.DeclareMs = elapsedMs(t0);
+        }
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool okPrep = runPhase([&] { return Prepare(context); });
+            m_LastTimings.PrepareMs = elapsedMs(t0);
+            if (!okPrep) return result;
+        }
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool okComp = context.Graph->Compile(strictPhysicalResources, validateBindings);
+            m_LastTimings.CompileMs = elapsedMs(t0);
+            if (!okComp) {
+                m_Diagnostic = "graph compile: " + context.Graph->GetError();
+                return result = RenderPassResult::Failed(m_Diagnostic);
+            }
+        }
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool okRec = runPhase([&] { return Record(context); });
+            m_LastTimings.RecordMs = elapsedMs(t0);
+            if (!okRec) return result;
+        }
         if (context.Commands && !context.Graph->IsComplete()) {
             m_Diagnostic = "recording did not consume the complete render graph";
             return result = RenderPassResult::Failed(m_Diagnostic);

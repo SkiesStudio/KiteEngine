@@ -39,6 +39,24 @@ namespace Kite::Passes {
                    (skinned && !m_VertexShaderSkinned.IsValid())) {
             return nullptr;
         }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0ull;
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (1ull) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(sampleCount) & 0x1Full) << 26u) |
+            ((static_cast<uint64_t>(cullMode) & 0x7ull) << 35u) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull) |
+            (indirectArena ? (1ull << 43u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = indirectArena ? &m_IndirectPipelineLayout : &m_PipelineLayout;
         gfxDesc.Shaders = {
@@ -51,7 +69,11 @@ namespace Kite::Passes {
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     nri::Pipeline* ForwardOpaquePass::GetOrCreateDepthOnlyPipeline(
@@ -71,6 +93,24 @@ namespace Kite::Passes {
                    (skinned && !m_VertexShaderSkinned.IsValid())) {
             return nullptr;
         }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0ull;
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (2ull) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(sampleCount) & 0x1Full) << 26u) |
+            ((static_cast<uint64_t>(cullMode) & 0x7ull) << 35u) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull) |
+            (indirectArena ? (1ull << 43u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = indirectArena ? &m_IndirectPipelineLayout : &m_PipelineLayout;
         gfxDesc.Shaders = {
@@ -81,7 +121,11 @@ namespace Kite::Passes {
             gfxDesc, cullMode, reverseWinding, depthFormat, sampleCount, skinned, indirectArena);
         gfxDesc.DepthStencil.DepthWriteEnable = true;
         gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     nri::Pipeline* ForwardOpaquePass::CreateGraphicsPipelineInternal(
@@ -105,6 +149,30 @@ namespace Kite::Passes {
                    (!skinned && !m_VertexShader.IsValid()) ||
                    (skinned && !m_VertexShaderSkinned.IsValid())) {
             return nullptr;
+        }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0ull;
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (0ull) |
+            ((static_cast<uint64_t>(colorFormat) & 0xFFFull) << 2u) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(sampleCount) & 0x1Full) << 26u) |
+            ((static_cast<uint64_t>(surfaceType) & 0xFull) << 31u) |
+            ((static_cast<uint64_t>(cullMode) & 0x7ull) << 35u) |
+            (depthWrite ? (1ull << 38u) : 0ull) |
+            (reflectionTerms ? (1ull << 39u) : 0ull) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (sssTerms ? (1ull << 41u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull) |
+            (indirectArena ? (1ull << 43u) : 0ull) |
+            (depthEqual ? (1ull << 44u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
         }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = indirectArena ? &m_IndirectPipelineLayout : &m_PipelineLayout;
@@ -148,7 +216,11 @@ namespace Kite::Passes {
                 gfxDesc.ColorAttachmentFormats.push_back(nri::Format::RGBA16_SFLOAT);
             }
         }
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     nri::Pipeline* ForwardOpaquePass::GetOrCreateDDGICapturePipeline(bool skinned) {

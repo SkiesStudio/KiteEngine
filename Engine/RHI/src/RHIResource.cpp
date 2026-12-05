@@ -562,6 +562,9 @@ namespace Kite::RHI {
         if (!RHIRecordingState::EnsureAccessCache(resource)) return {};
         return resource.m_Generation->CachedAccesses;
     }
+    bool RHIResourceService::HasLiveDependencies(const RHIResourceLease& resource) const {
+        return RHIRecordingState::EnsureAccessCache(resource);
+    }
     bool RHIResourceService::CollectDescriptorReadTargets(const void* alias,
                                                            bool includeTextures,
                                                            std::vector<nri::Texture*>& outTextures,

@@ -233,6 +233,7 @@ namespace {
             req.Settings.RenderScale = args.RenderScale;
 
             const uint32_t subsetDirty = std::min<uint32_t>(8u, static_cast<uint32_t>(handles.DynamicMeshEntities.size()));
+            const uint64_t drainsBefore = device.GetQueueDrainCount();
             for (uint32_t f = 0; f < args.Frames; ++f) {
                 const uint64_t frameIdx = static_cast<uint64_t>(f) + 1ull;
                 prof.BeginFrame(frameIdx);
@@ -260,6 +261,7 @@ namespace {
                 if (!ok) break;
             }
 
+            const uint64_t drainsDelta = device.GetQueueDrainCount() - drainsBefore;
             device.WaitIdle();
             // Render one trailing wait/consume tick via svc so the final in-flight GPU timestamp slots resolve cleanly
             device.PollCompletedSubmissions();
@@ -316,6 +318,15 @@ namespace {
                 }
                 std::cout << "\n";
             }
+            std::cout << "[INFO] Scheduler phases (" << label << "): cfg=" << lastDiag.SchedulerConfigureMs
+                      << " decl=" << lastDiag.SchedulerDeclareMs
+                      << " prep=" << lastDiag.SchedulerPrepareMs
+                      << " (slowest=" << lastDiag.SlowestPreparePass << ":" << lastDiag.SlowestPrepareMs << "ms)"
+                      << " compile=" << lastDiag.SchedulerCompileMs
+                      << " record=" << lastDiag.SchedulerRecordMs
+                      << " (slowest=" << lastDiag.SlowestRecordPass << ":" << lastDiag.SlowestRecordMs << "ms)"
+                      << " fin=" << lastDiag.SchedulerFinalizeMs
+                      << " queueDrains=" << drainsDelta << "\n";
         }
 
         if (args.EnableValidation) {

@@ -98,6 +98,8 @@ namespace Kite::Passes {
         m_FallbackVelocitySpace2Set = nullptr;
         m_FallbackVelocitySpace2Pool.Shutdown();
         m_FallbackDecalHashTexture.Shutdown();
+        m_LocalPipelineCache.clear();
+        m_LocalPipelineCacheEpoch = 0;
         m_SurfaceNormalPixelShader = {};
         m_VelocityBgVertexShader = {};
         m_VelocityBgPixelShader = {};
@@ -287,6 +289,24 @@ namespace Kite::Passes {
             !m_SurfaceNormalPixelShader.IsValid() || !vs || !vs->IsValid()) {
             return nullptr;
         }
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (0ull) |
+            ((static_cast<uint64_t>(colorFormat) & 0xFFFull) << 2u) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(cull) & 0x7ull) << 35u) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull) |
+            (preLighting ? (1ull << 45u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = const_cast<RHIPipelineLayout*>(m_ForwardPipelineLayout);
         gfxDesc.Shaders = { *vs, m_SurfaceNormalPixelShader };
@@ -303,12 +323,32 @@ namespace Kite::Passes {
         gfxDesc.VertexInput = skinned
             ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
             : VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     nri::Pipeline* GeometrySurfacePass::GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding, bool skinned) {
         const auto& vs = skinned ? m_VelocityMeshSkinnedVertexShader : m_VelocityMeshVertexShader;
         if (!vs.IsValid() || !m_VelocityMeshPixelShader.IsValid()) return nullptr;
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (1ull) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(cull) & 0x7ull) << 35u) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = &m_VelocityMeshPipelineLayout;
         gfxDesc.Shaders = { vs, m_VelocityMeshPixelShader };
@@ -325,12 +365,32 @@ namespace Kite::Passes {
         gfxDesc.VertexInput = skinned
             ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
             : VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     nri::Pipeline* GeometrySurfacePass::GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding, bool skinned) {
         const auto& vs = skinned ? m_VelocityMeshSkinnedVertexShader : m_VelocityMeshVertexShader;
         if (!vs.IsValid() || !m_ReactiveMeshPixelShader.IsValid()) return nullptr;
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (epoch != m_LocalPipelineCacheEpoch) {
+            m_LocalPipelineCache.clear();
+            m_LocalPipelineCacheEpoch = epoch;
+        }
+        const uint64_t cacheKey =
+            (2ull) |
+            ((static_cast<uint64_t>(depthFormat) & 0xFFFull) << 14u) |
+            ((static_cast<uint64_t>(cull) & 0x7ull) << 35u) |
+            (reverseWinding ? (1ull << 40u) : 0ull) |
+            (skinned ? (1ull << 42u) : 0ull);
+        if (const auto it = m_LocalPipelineCache.find(cacheKey); it != m_LocalPipelineCache.end()) {
+            if (auto* cached = it->second.Get()) {
+                return cached;
+            }
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = &m_VelocityMeshPipelineLayout;
         gfxDesc.Shaders = { vs, m_ReactiveMeshPixelShader };
@@ -355,7 +415,11 @@ namespace Kite::Passes {
         gfxDesc.VertexInput = skinned
             ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
             : VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        if (created) {
+            m_LocalPipelineCache[cacheKey] = created;
+        }
+        return created;
     }
 
     void GeometrySurfacePass::DeclareSurfaceNormal(RenderGraph& graph,

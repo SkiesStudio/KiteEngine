@@ -134,7 +134,7 @@ namespace Kite::RHI {
         for (const auto& shader : desc.Shaders) {
             HashCombine64(hash, static_cast<uint64_t>(shader.Stage));
             HashCombine64(hash, static_cast<uint64_t>(shader.Format));
-            HashCombine64(hash, Hash64Bytes(shader.GetData(), shader.GetSize()));
+            HashCombine64(hash, shader.GetBytecodeHash());
             HashCombine64(hash, Hash64Bytes(shader.EntryPoint.data(), shader.EntryPoint.size()));
         }
 
@@ -212,7 +212,7 @@ namespace Kite::RHI {
         // 2. Compute Shader
         HashCombine64(hash, static_cast<uint64_t>(desc.ComputeShader.Stage));
         HashCombine64(hash, static_cast<uint64_t>(desc.ComputeShader.Format));
-        HashCombine64(hash, Hash64Bytes(desc.ComputeShader.GetData(), desc.ComputeShader.GetSize()));
+        HashCombine64(hash, desc.ComputeShader.GetBytecodeHash());
         HashCombine64(hash, Hash64Bytes(desc.ComputeShader.EntryPoint.data(), desc.ComputeShader.EntryPoint.size()));
 
         return hash;

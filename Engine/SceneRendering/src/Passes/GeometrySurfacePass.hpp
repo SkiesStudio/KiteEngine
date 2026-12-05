@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace Kite::Passes {
     struct SceneFrameState;
@@ -342,6 +343,8 @@ namespace Kite::Passes {
         nri::DescriptorSet* m_FallbackVelocitySpace2Set = nullptr;
 
         bool m_Initialized = false;
+        mutable std::unordered_map<uint64_t, RHI::RHIResourceRef<nri::Pipeline>> m_LocalPipelineCache;
+        mutable uint64_t m_LocalPipelineCacheEpoch = 0;
         std::optional<GeometrySurfaceFrameBinding> m_Frame;
         PassRecorder m_Recorder;
         StagePass m_SurfaceNormalStage{*this, GeometrySurfaceMode::SurfaceNormals};

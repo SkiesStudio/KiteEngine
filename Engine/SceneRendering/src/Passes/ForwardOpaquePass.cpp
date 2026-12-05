@@ -527,6 +527,8 @@ namespace Kite::Passes {
         m_DDGICapturePipelineSkinned = nullptr;
         m_Pipeline = nullptr;
         m_PipelineHDR = nullptr;
+        m_LocalPipelineCache.clear();
+        m_LocalPipelineCacheEpoch = 0;
         m_VertexShader = {};
         m_VertexShaderSkinned = {};
         m_VertexShaderIndirect = {};

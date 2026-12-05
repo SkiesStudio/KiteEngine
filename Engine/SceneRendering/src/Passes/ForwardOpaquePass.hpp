@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace Kite {
@@ -363,6 +364,8 @@ namespace Kite::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipelineSkinned;
+        std::unordered_map<uint64_t, RHI::RHIResourceRef<nri::Pipeline>> m_LocalPipelineCache;
+        uint64_t m_LocalPipelineCacheEpoch = 0;
         RHI::RHISampler m_AnisoSampler;
         static constexpr size_t kMinForwardSlots = 3;
         static constexpr size_t kMaxForwardSlots = 8;
