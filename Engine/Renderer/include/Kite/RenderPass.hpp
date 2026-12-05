@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/PerspectiveCamera.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderWorld.hpp>
@@ -81,8 +82,8 @@ namespace Kite {
         using Callback = std::function<RenderPassResult(const RenderPassContext&)>;
         using DeclareCallback = std::function<void(RenderGraph&)>;
 
-        CallbackRenderPass(std::string name, Callback prepare = {}, Callback record = {},
-                           DeclareCallback declare = {}, Callback configure = {});
+        KITE_API CallbackRenderPass(std::string name, Callback prepare = {}, Callback record = {},
+                                    DeclareCallback declare = {}, Callback configure = {});
         const char* GetName() const override { return m_Name.c_str(); }
         RenderPassResult Configure(const RenderPassContext& context) override { return m_Configure ? m_Configure(context) : RenderPassResult{}; }
         void Declare(RenderGraph& graph) override { if (m_Declare) m_Declare(graph); }
@@ -100,20 +101,20 @@ namespace Kite {
 
     class RenderPassScheduler {
     public:
-        void Clear();
-        void Add(std::unique_ptr<IRenderPass> pass);
-        void AddBorrowed(IRenderPass& pass);
+        KITE_API void Clear();
+        KITE_API void Add(std::unique_ptr<IRenderPass> pass);
+        KITE_API void AddBorrowed(IRenderPass& pass);
         size_t Size() const { return m_Passes.size(); }
-        std::vector<std::string> GetPassNames() const;
-        RenderPassResult Configure(const RenderPassContext& context);
-        void Declare(RenderGraph& graph);
-        RenderPassResult Prepare(const RenderPassContext& context);
-        RenderPassResult Record(const RenderPassContext& context);
-        void Finalize(const RenderPassContext& context, const RenderPassResult& result);
+        KITE_API std::vector<std::string> GetPassNames() const;
+        KITE_API RenderPassResult Configure(const RenderPassContext& context);
+        KITE_API void Declare(RenderGraph& graph);
+        KITE_API RenderPassResult Prepare(const RenderPassContext& context);
+        KITE_API RenderPassResult Record(const RenderPassContext& context);
+        KITE_API void Finalize(const RenderPassContext& context, const RenderPassResult& result);
         // Execute a frame's complete lifecycle and release all pass callbacks
         // before returning, including failure paths. Submission belongs to ViewContext.
-        RenderPassResult Execute(const RenderPassContext& context, bool strictPhysicalResources = false,
-                                 bool validateBindings = true);
+        KITE_API RenderPassResult Execute(const RenderPassContext& context, bool strictPhysicalResources = false,
+                                          bool validateBindings = true);
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
 
     private:

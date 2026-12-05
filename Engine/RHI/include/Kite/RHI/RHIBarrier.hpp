@@ -116,13 +116,13 @@ namespace Kite::RHI {
     // NRI Native Mapping & Default Layout Deductions
     // =========================================================================
 
-    nri::Layout ToNRILayout(RHIResourceLayout layout);
-    nri::AccessBits ToNRIAccessBits(RHIAccess access);
-    nri::StageBits ToNRIStageBits(RHIPipelineStage stage);
+    KITE_API nri::Layout ToNRILayout(RHIResourceLayout layout);
+    KITE_API nri::AccessBits ToNRIAccessBits(RHIAccess access);
+    KITE_API nri::StageBits ToNRIStageBits(RHIPipelineStage stage);
 
-    RHIAccess GetDefaultAccessForLayout(RHIResourceLayout layout);
-    RHIPipelineStage GetDefaultStageForLayout(RHIResourceLayout layout);
-    RHIPipelineStage GetDefaultStageForBufferAccess(RHIAccess access);
+    KITE_API RHIAccess GetDefaultAccessForLayout(RHIResourceLayout layout);
+    KITE_API RHIPipelineStage GetDefaultStageForLayout(RHIResourceLayout layout);
+    KITE_API RHIPipelineStage GetDefaultStageForBufferAccess(RHIAccess access);
 
     // =========================================================================
     // Subresource Range (Mip / Array Slice / Plane)
