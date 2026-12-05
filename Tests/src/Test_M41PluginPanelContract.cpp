@@ -120,6 +120,12 @@ struct MockHostState {
     int AssetDropCalls = 0;
     int TabCalls = 0;
     int TextColoredCalls = 0;
+    int ToolIconButtonCalls = 0;
+    int OpenPopoverCalls = 0;
+    int BeginPopoverCalls = 0;
+    int EndPopoverCalls = 0;
+    int CompactFloatCalls = 0;
+    int CompactIntCalls = 0;
 };
 
 } // namespace
@@ -209,6 +215,36 @@ int main() {
             if (buf && cap > 16u) std::strcpy(buf, "assets/stamp.png");
             return true;
         };
+        host.ViewportToolIconButton = [](void* u,
+                                           const char*,
+                                           const char*,
+                                           const char*,
+                                           const char*,
+                                           bool,
+                                           const Kite::SDK::EditorIconPrimitivePOD* ops,
+                                           std::uint32_t opCount) -> bool {
+            auto* h = static_cast<MockHostState*>(u);
+            ++h->ToolIconButtonCalls;
+            return ops != nullptr && opCount == 2u;
+        };
+        host.OpenToolPopover = [](void* u, const char*) {
+            ++static_cast<MockHostState*>(u)->OpenPopoverCalls;
+        };
+        host.BeginToolPopover = [](void* u, const char*) -> bool {
+            ++static_cast<MockHostState*>(u)->BeginPopoverCalls;
+            return true;
+        };
+        host.EndToolPopover = [](void* u) {
+            ++static_cast<MockHostState*>(u)->EndPopoverCalls;
+        };
+        host.CompactSliderFloat = [](void* u, const char*, float*, float, float, float, const char*) -> bool {
+            ++static_cast<MockHostState*>(u)->CompactFloatCalls;
+            return true;
+        };
+        host.CompactSliderInt = [](void* u, const char*, std::int32_t*, std::int32_t, std::int32_t, float) -> bool {
+            ++static_cast<MockHostState*>(u)->CompactIntCalls;
+            return true;
+        };
         session.SetEditorPanelHost(&host, {});
 
         {
@@ -248,6 +284,9 @@ int main() {
                 std::uint64_t LastPrimaryTarget = 0ull;
                 std::int32_t ModeIdx = 0;
                 char StampPath[64]{};
+                float Radius = 10.0f;
+                std::int32_t Layer = 1;
+                int BottomBarCalls = 0;
             };
             auto* userData = new PanelUserData{svc, owner};
 
@@ -260,7 +299,7 @@ int main() {
             desc.IconName = "terrain";
             desc.TargetComponentTypeId = MockPanelPlugin::kCompType;
             desc.Kind = Kite::SDK::EditorPanelKind::ViewportMode;
-            desc.DefaultSlot = Kite::SDK::EditorPanelSlot::LeftToolDrawer;
+            desc.DefaultSlot = Kite::SDK::EditorPanelSlot::ViewportToolbar;
             desc.User = userData;
             desc.Draw = [](void* u, const Kite::SDK::EditorPanelContextPOD* ctx) {
                 auto* d = static_cast<PanelUserData*>(u);
@@ -276,7 +315,27 @@ int main() {
                     }
                     d->Svc->EndTabBar(d->Svc->User, d->Owner);
                 }
+                static constexpr Kite::SDK::EditorIconPrimitivePOD kMockGlyph[2]{
+                    {Kite::SDK::EditorIconPrimitiveKind::Line, {-0.8f, 0.5f, 0.8f, -0.5f}, 1.6f, 0.0f},
+                    {Kite::SDK::EditorIconPrimitiveKind::CircleFilled, {0.0f, 0.0f, 0.25f}, 1.0f, 0.0f},
+                };
+                if (d->Svc->ViewportToolIconButton(d->Svc->User, d->Owner, "##MockIcon", nullptr, "R+", "Raise", false,
+                                                 kMockGlyph, 2u)) {
+                    d->Svc->OpenToolPopover(d->Svc->User, d->Owner, "MockPopover");
+                }
+                // Verify invalid (nullptr, non-zero) custom glyph array is safely rejected without invoking host callback
+                (void)d->Svc->ViewportToolIconButton(d->Svc->User, d->Owner, "##MockInvalid", nullptr, "XX", "Bad", false,
+                                                     nullptr, 1u);
+                if (d->Svc->BeginToolPopover(d->Svc->User, d->Owner, "MockPopover")) {
+                    d->Svc->EndToolPopover(d->Svc->User, d->Owner);
+                }
                 d->Svc->TextColored(d->Svc->User, d->Owner, Kite::SDK::EditorPanelTone::Accent, "Ready");
+            };
+            desc.DrawViewportBottomBar = [](void* u, const Kite::SDK::EditorPanelContextPOD*) {
+                auto* d = static_cast<PanelUserData*>(u);
+                ++d->BottomBarCalls;
+                d->Svc->CompactSliderFloat(d->Svc->User, d->Owner, "Size", &d->Radius, 1.0f, 64.0f, 100.0f, "%.1f m");
+                d->Svc->CompactSliderInt(d->Svc->User, d->Owner, "Layer", &d->Layer, 0, 7, 70.0f);
             };
             desc.OnActivated = [](void* u, const Kite::SDK::EditorPanelContextPOD*) {
                 ++static_cast<PanelUserData*>(u)->ActivatedCalls;
@@ -335,7 +394,9 @@ int main() {
                         "GetActiveMode must return active panel ID");
 
             ok &= Check(session.DrawRegisteredEditorPanel("kite.test.panel/MockMode", sceneId, 0ull, false) &&
+                            session.DrawRegisteredEditorPanelBottomBar("kite.test.panel/MockMode", sceneId, 0ull, false) &&
                             userData->DrawCalls == 1 &&
+                            userData->BottomBarCalls == 1 &&
                             userData->LastPrimaryTarget == ent1 &&
                             userData->ModeIdx == 2 &&
                             std::string(userData->StampPath) == "assets/stamp.png" &&
@@ -344,8 +405,73 @@ int main() {
                             hostState.AssetDropCalls == 1 &&
                             hostState.TabCalls == 2 &&
                             hostState.TextColoredCalls == 1 &&
+                            hostState.ToolIconButtonCalls == 1 &&
+                            hostState.OpenPopoverCalls == 1 &&
+                            hostState.BeginPopoverCalls == 1 &&
+                            hostState.EndPopoverCalls == 1 &&
+                            hostState.CompactFloatCalls == 1 &&
+                            hostState.CompactIntCalls == 1 &&
                             !hostState.CanDraw,
-                        "DrawRegisteredEditorPanel must resolve PrimaryTargetEntity and forward all host widgets safely");
+                        "DrawRegisteredEditorPanel & BottomBar must resolve PrimaryTargetEntity and forward all host widgets safely");
+
+            ok &= Check(session.HasComponentOnEntity(sceneId, ent1, MockPanelPlugin::kCompType) &&
+                            !session.HasComponentOnEntity(sceneId, 999999ull, MockPanelPlugin::kCompType),
+                        "HasComponentOnEntity must accurately query TypeBucket membership");
+
+            // 4. RegisterEntityTemplate / UnregisterEntityTemplate & validation contracts
+            {
+                Kite::SDK::EditorEntityTemplateDescPOD badPrefix{};
+                badPrefix.StructSize = sizeof(badPrefix);
+                badPrefix.Version = Kite::SDK::Version;
+                badPrefix.TemplateId = "other.plugin/Bad";
+                badPrefix.DisplayName = "Bad";
+                badPrefix.ComponentTypeId = MockPanelPlugin::kCompType;
+                ok &= Check(svc->RegisterEntityTemplate(svc->User, owner, &badPrefix) == Kite::SDK::EditorPanelStatus::InvalidArgument,
+                            "RegisterEntityTemplate must enforce <plugin-id>/ prefix");
+
+                Kite::SDK::EditorEntityTemplateDescPOD foreignComp{};
+                foreignComp.StructSize = sizeof(foreignComp);
+                foreignComp.Version = Kite::SDK::Version;
+                foreignComp.TemplateId = "kite.test.panel/Foreign";
+                foreignComp.DisplayName = "Foreign";
+                foreignComp.ComponentTypeId = "other.plugin/MissingComp";
+                ok &= Check(svc->RegisterEntityTemplate(svc->User, owner, &foreignComp) == Kite::SDK::EditorPanelStatus::InactiveScope,
+                            "RegisterEntityTemplate must reject component types not owned by caller");
+
+                Kite::SDK::EditorEntityTemplateDescPOD tmpl{};
+                tmpl.StructSize = sizeof(tmpl);
+                tmpl.Version = Kite::SDK::Version;
+                tmpl.TemplateId = "kite.test.panel/MockTemplate";
+                tmpl.DisplayName = "Mock Entity";
+                tmpl.ComponentTypeId = MockPanelPlugin::kCompType;
+                tmpl.ActivatePanelId = "kite.test.panel/MockMode";
+                tmpl.DefaultPosition[0] = -128.0f;
+                tmpl.DefaultPosition[2] = -128.0f;
+                tmpl.SortOrder = 5;
+                ok &= Check(svc->RegisterEntityTemplate(svc->User, owner, &tmpl) == Kite::SDK::EditorPanelStatus::Ok,
+                            "RegisterEntityTemplate valid template must succeed");
+                ok &= Check(svc->RegisterEntityTemplate(svc->User, owner, &tmpl) == Kite::SDK::EditorPanelStatus::AlreadyRegistered,
+                            "Duplicate RegisterEntityTemplate must return AlreadyRegistered");
+
+                std::vector<Kite::RegisteredEntityTemplateInfo> templates;
+                session.GetRegisteredEntityTemplates(templates);
+                ok &= Check(templates.size() == 1u &&
+                                templates[0].TemplateId == "kite.test.panel/MockTemplate" &&
+                                templates[0].DisplayName == "Mock Entity" &&
+                                templates[0].DefaultPosition[0] == -128.0f &&
+                                templates[0].ActivatePanelId == "kite.test.panel/MockMode",
+                            "GetRegisteredEntityTemplates must return registered template fields cleanly");
+
+                ok &= Check(svc->UnregisterEntityTemplate(svc->User, owner, "kite.test.panel/MockTemplate") ==
+                                Kite::SDK::EditorPanelStatus::Ok,
+                            "UnregisterEntityTemplate must remove registered template");
+                session.GetRegisteredEntityTemplates(templates);
+                ok &= Check(templates.empty(), "Template list must be empty after UnregisterEntityTemplate");
+
+                // Re-register so automatic plugin stop cleanup is also exercised
+                ok &= Check(svc->RegisterEntityTemplate(svc->User, owner, &tmpl) == Kite::SDK::EditorPanelStatus::Ok,
+                            "Re-register entity template before plugin stop cleanup test");
+            }
 
             ok &= Check(svc->SelectEntity(svc->User, owner, sceneId, ent2) == Kite::SDK::EditorPanelStatus::Ok &&
                             hostState.LastSelectedUUID == ent2,
@@ -357,8 +483,10 @@ int main() {
 
             std::vector<Kite::RegisteredEditorPanelInfo> remaining;
             session.GetRegisteredEditorPanels(remaining);
-            ok &= Check(remaining.empty() && session.GetActiveViewportModePanelId().empty(),
-                        "Plugin stop must cleanly unregister all EditorPanels and clear active mode");
+            std::vector<Kite::RegisteredEntityTemplateInfo> remainingTemplates;
+            session.GetRegisteredEntityTemplates(remainingTemplates);
+            ok &= Check(remaining.empty() && remainingTemplates.empty() && session.GetActiveViewportModePanelId().empty(),
+                        "Plugin stop must cleanly unregister all EditorPanels, EntityTemplates, and clear active mode");
         }
 
         session.Stop();

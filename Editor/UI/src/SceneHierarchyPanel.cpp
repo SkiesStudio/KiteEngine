@@ -493,6 +493,9 @@ namespace Kite {
             }
             ImGui::EndMenu();
         }
+        if (m_CustomCreateEntityDrawer) {
+            m_CustomCreateEntityDrawer();
+        }
     }
 
 

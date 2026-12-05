@@ -75,6 +75,7 @@ namespace Kite {
         }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
+        void SetCustomCreateEntityDrawer(std::function<void()> callback) { m_CustomCreateEntityDrawer = std::move(callback); }
         void SetCameraPilotCallbacks(std::function<bool(Entity)> isPiloting, std::function<void(Entity)> togglePilot) {
             m_IsPilotingCameraCallback = std::move(isPiloting);
             m_TogglePilotCameraCallback = std::move(togglePilot);
@@ -170,6 +171,7 @@ namespace Kite {
         std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
+        std::function<void()> m_CustomCreateEntityDrawer;
         std::function<bool(Entity)> m_IsPilotingCameraCallback;
         std::function<void(Entity)> m_TogglePilotCameraCallback;
         std::function<void(const std::string& label, const std::string& coalesceKey, Entity targetEntity)> m_OnBeginSceneTransaction;

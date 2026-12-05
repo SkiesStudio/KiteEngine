@@ -311,6 +311,9 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetCustomAddComponentDrawer([this](Kite::Entity entity) {
         if (m_PluginSession && !WorkFrozen()) m_PluginSession->EditorServices().DrawAddComponents(entity);
     });
+    m_SceneHierarchyPanel.SetCustomCreateEntityDrawer([this]() {
+        DrawPluginCreateEntityMenuItems();
+    });
     m_SceneHierarchyPanel.SetSceneTransactionCallbacks(
         [this](const std::string& label, const std::string& coalesceKey, Kite::Entity targetEntity) {
             if (m_SceneState != SceneState::Edit || !m_Scene || WorkFrozen()) return;
@@ -848,6 +851,7 @@ void EditorLayer::OnImGuiRender() {
 
         RenderActiveWorkspaceTab(*activeStudioTab, dockspacePos, dockspaceSize);
     } else {
+        SyncContextualViewportMode();
         RenderSceneViewportWindow();
 
     // 5. Scene Hierarchy & Inspector Panels (Unity dock tabs without X close button)
@@ -1044,5 +1048,123 @@ void EditorLayer::OnImGuiRender() {
             if (ImGui::Button("Cancel restart")) { m_PluginRestart.Cancel(); ImGui::CloseCurrentPopup(); }
         }
         ImGui::EndPopup();
+    }
+}
+
+void EditorLayer::DrawPluginCreateEntityMenuItems() {
+    if (!m_PluginSession || WorkFrozen() || !m_Scene || m_SceneState != SceneState::Edit) return;
+    std::vector<Kite::RegisteredEntityTemplateInfo> templates;
+    m_PluginSession->RuntimeServices().GetRegisteredEntityTemplates(templates);
+    if (templates.empty()) return;
+
+    ImGui::Separator();
+    for (const auto& tmpl : templates) {
+        if (!tmpl.Category.empty()) continue;
+        if (ImGui::MenuItem(tmpl.DisplayName.c_str())) {
+            SpawnPluginEntityTemplate(tmpl);
+        }
+    }
+
+    std::vector<std::string> categories;
+    for (const auto& tmpl : templates) {
+        if (tmpl.Category.empty()) continue;
+        if (std::find(categories.begin(), categories.end(), tmpl.Category) == categories.end()) {
+            categories.push_back(tmpl.Category);
+        }
+    }
+    for (const auto& cat : categories) {
+        if (ImGui::BeginMenu(cat.c_str())) {
+            for (const auto& tmpl : templates) {
+                if (tmpl.Category != cat) continue;
+                if (ImGui::MenuItem(tmpl.DisplayName.c_str())) {
+                    SpawnPluginEntityTemplate(tmpl);
+                }
+            }
+            ImGui::EndMenu();
+        }
+    }
+}
+
+void EditorLayer::SpawnPluginEntityTemplate(const Kite::RegisteredEntityTemplateInfo& tmpl) {
+    if (m_SceneState != SceneState::Edit || !m_Scene || !m_PluginSession || WorkFrozen()) return;
+    const std::uint64_t sceneId = m_Scene->GetInstanceId();
+    const auto& rt = m_PluginSession->RuntimeServices().Services();
+    if (!rt.SetComponent) return;
+
+    m_SceneHistory.BeginTransaction(*m_Scene,
+                                    "Create " + tmpl.DisplayName,
+                                    {},
+                                    m_PhysicsScene.get(),
+                                    &m_SerializerContext);
+    Kite::Entity ent = m_Scene->CreateEntity(tmpl.DisplayName);
+    auto& tc = ent.GetComponent<Kite::TransformComponent>();
+    tc.Translation = glm::vec3(tmpl.DefaultPosition[0], tmpl.DefaultPosition[1], tmpl.DefaultPosition[2]);
+    const std::uint64_t uuid = static_cast<std::uint64_t>(ent.GetUUID());
+    if (!rt.SetComponent(rt.User, tmpl.Owner, {sceneId, uuid}, tmpl.ComponentTypeId.c_str(), nullptr, 0u)) {
+        m_Scene->DestroyEntity(ent);
+        m_SceneHistory.CancelTransaction();
+        return;
+    }
+    m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+    m_SceneHierarchyPanel.SetSelectedEntity(ent);
+    UpdateWindowTitle();
+
+    m_LastContextualSelectionUUID = uuid;
+    m_SuppressedContextualModeEntityUUID = 0ull;
+    if (!tmpl.ActivatePanelId.empty()) {
+        m_PluginSession->RuntimeServices().SetActiveViewportModePanel(
+            tmpl.ActivatePanelId.c_str(), sceneId, uuid, false);
+    }
+}
+
+void EditorLayer::SyncContextualViewportMode() {
+    if (!m_PluginSession || !m_Scene || m_SceneState != SceneState::Edit || WorkFrozen()) {
+        return;
+    }
+    const std::uint64_t sceneId = m_Scene->GetInstanceId();
+    const auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+    const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
+
+    if (selUUID != m_LastContextualSelectionUUID) {
+        m_SuppressedContextualModeEntityUUID = 0ull;
+        m_LastContextualSelectionUUID = selUUID;
+    }
+
+    std::vector<Kite::RegisteredEditorPanelInfo> panels;
+    m_PluginSession->RuntimeServices().GetRegisteredEditorPanels(panels);
+
+    const Kite::RegisteredEditorPanelInfo* matchingToolbar = nullptr;
+    if (selUUID != 0ull) {
+        for (const auto& panel : panels) {
+            if (panel.Kind == Kite::SDK::EditorPanelKind::ViewportMode &&
+                panel.DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar &&
+                !panel.TargetComponentTypeId.empty() &&
+                m_PluginSession->RuntimeServices().HasComponentOnEntity(
+                    sceneId, selUUID, panel.TargetComponentTypeId.c_str())) {
+                matchingToolbar = &panel;
+                break;
+            }
+        }
+    }
+
+    const std::string activeModeId = m_PluginSession->RuntimeServices().GetActiveViewportModePanelId();
+    const Kite::RegisteredEditorPanelInfo* activePanel = nullptr;
+    for (const auto& panel : panels) {
+        if (panel.PanelId == activeModeId) {
+            activePanel = &panel;
+            break;
+        }
+    }
+
+    if (matchingToolbar) {
+        if (activeModeId == matchingToolbar->PanelId) {
+            m_SuppressedContextualModeEntityUUID = 0ull;
+        } else if (selUUID != m_SuppressedContextualModeEntityUUID &&
+                   (!activePanel || activePanel->DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar)) {
+            m_PluginSession->RuntimeServices().SetActiveViewportModePanel(
+                matchingToolbar->PanelId.c_str(), sceneId, selUUID, false);
+        }
+    } else if (activePanel && activePanel->DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar) {
+        m_PluginSession->RuntimeServices().SetActiveViewportModePanel(nullptr, sceneId, selUUID, false);
     }
 }

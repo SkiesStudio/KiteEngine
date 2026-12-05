@@ -63,6 +63,17 @@ struct EditorPanelHostCallbacks {
     bool (*ColorEdit4)(void* user, const char* label, float* rgba4) = nullptr;
     bool (*InputText)(void* user, const char* label, char* buffer, std::uint32_t bufferBytes) = nullptr;
     bool (*AssetDropPicker)(void* user, const char* label, char* pathBuffer, std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
+    bool (*ViewportToolIconButton)(void* user, const char* id, const char* iconName, const char* shortLabel,
+                                   const char* tooltip, bool active,
+                                   const SDK::EditorIconPrimitivePOD* customGlyphOps,
+                                   std::uint32_t customGlyphOpCount) = nullptr;
+    void (*OpenToolPopover)(void* user, const char* id) = nullptr;
+    bool (*BeginToolPopover)(void* user, const char* id) = nullptr;
+    void (*EndToolPopover)(void* user) = nullptr;
+    bool (*CompactSliderFloat)(void* user, const char* label, float* value, float minVal, float maxVal,
+                               float width, const char* format) = nullptr;
+    bool (*CompactSliderInt)(void* user, const char* label, std::int32_t* value,
+                             std::int32_t minVal, std::int32_t maxVal, float width) = nullptr;
 };
 
 struct RegisteredEditorPanelInfo {
@@ -79,6 +90,19 @@ struct RegisteredEditorPanelInfo {
     std::uint64_t Owner = 0;
     bool Open = false;
     bool ActiveMode = false;
+    bool HasViewportBottomBar = false;
+};
+
+struct RegisteredEntityTemplateInfo {
+    std::string TemplateId;
+    std::string DisplayName;
+    std::string Category;
+    std::string IconName;
+    std::string ComponentTypeId;
+    std::string ActivatePanelId;
+    std::array<float, 3> DefaultPosition{0.0f, 0.0f, 0.0f};
+    std::int32_t SortOrder = 0;
+    std::uint64_t Owner = 0;
 };
 
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error);
@@ -114,6 +138,9 @@ public:
     bool IsViewportModeSuspendedForPlay() const;
     std::uint64_t ResolveActiveModeTargetEntity(std::uint64_t sceneId, std::uint64_t selectedEntityUUID) const;
     bool DrawRegisteredEditorPanel(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
+    bool DrawRegisteredEditorPanelBottomBar(const char* panelId, std::uint64_t sceneId, std::uint64_t selectedEntityUUID, bool isPlayMode);
+    void GetRegisteredEntityTemplates(std::vector<RegisteredEntityTemplateInfo>& outTemplates) const;
+    bool HasComponentOnEntity(std::uint64_t sceneId, std::uint64_t entityUUID, const char* typeId) const;
 private:
     std::shared_ptr<State> m_State;
 };

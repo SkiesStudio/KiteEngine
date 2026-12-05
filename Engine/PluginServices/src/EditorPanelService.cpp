@@ -572,6 +572,189 @@ bool AssetDropPickerImpl(void* user,
     });
 }
 
+SDK::EditorPanelStatus RegisterEntityTemplateImpl(void* user,
+                                                  std::uint64_t owner,
+                                                  const SDK::EditorEntityTemplateDescPOD* desc) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!desc || !desc->TemplateId || desc->TemplateId[0] == '\0' ||
+        !desc->DisplayName || desc->DisplayName[0] == '\0' ||
+        !desc->ComponentTypeId || desc->ComponentTypeId[0] == '\0') {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (desc->Version != SDK::Version || desc->StructSize != sizeof(SDK::EditorEntityTemplateDescPOD)) {
+        return SDK::EditorPanelStatus::UnsupportedVersion;
+    }
+    const std::string pluginId = Registry::PluginIdFor(state->Registrations, owner);
+    const std::string templateId = desc->TemplateId;
+    if (pluginId.empty() || !templateId.starts_with(pluginId + "/") || templateId.size() <= pluginId.size() + 1u) {
+        return SDK::EditorPanelStatus::InvalidArgument;
+    }
+    if (state->EntityTemplates.contains(templateId)) {
+        return SDK::EditorPanelStatus::AlreadyRegistered;
+    }
+    if (!OwnsComponentType(*state, owner, desc->ComponentTypeId)) {
+        return SDK::EditorPanelStatus::InactiveScope;
+    }
+    auto codeLease = Registry::LeaseFor(state->Registrations, owner);
+    if (!codeLease) {
+        return SDK::EditorPanelStatus::InactiveScope;
+    }
+
+    auto entry = std::make_shared<RegisteredEntityTemplate>();
+    entry->Owner = owner;
+    entry->CodeLease = std::move(codeLease);
+    entry->TemplateId = templateId;
+    entry->DisplayName = desc->DisplayName;
+    entry->Category = desc->Category ? desc->Category : "";
+    entry->IconName = desc->IconName ? desc->IconName : "";
+    entry->ComponentTypeId = desc->ComponentTypeId;
+    entry->ActivatePanelId = desc->ActivatePanelId ? desc->ActivatePanelId : "";
+    entry->DefaultPosition = {desc->DefaultPosition[0], desc->DefaultPosition[1], desc->DefaultPosition[2]};
+    entry->SortOrder = desc->SortOrder;
+    entry->Active = true;
+
+    if (!state->EntityTemplateCleanupOwners.contains(owner)) {
+        struct Token {
+            std::weak_ptr<PluginServiceSession::State> Session;
+            std::uint64_t Owner = 0;
+        };
+        auto token = std::make_unique<Token>(Token{state->weak_from_this(), owner});
+        const std::string regKey = "kite.native.entity_templates/" + std::to_string(owner);
+        if (!Registry::RegisterFor(state->Registrations, owner, regKey.c_str(), token.get(), [](void* raw) {
+                std::unique_ptr<Token> tok(static_cast<Token*>(raw));
+                if (auto s = tok->Session.lock()) {
+                    for (auto it = s->EntityTemplates.begin(); it != s->EntityTemplates.end();) {
+                        if (it->second && it->second->Owner == tok->Owner) {
+                            it->second->Active = false;
+                            it = s->EntityTemplates.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                    s->EntityTemplateCleanupOwners.erase(tok->Owner);
+                }
+            })) {
+            return SDK::EditorPanelStatus::InactiveScope;
+        }
+        token.release();
+        state->EntityTemplateCleanupOwners.insert(owner);
+    }
+    state->EntityTemplates.emplace(templateId, std::move(entry));
+    return SDK::EditorPanelStatus::Ok;
+}
+
+SDK::EditorPanelStatus UnregisterEntityTemplateImpl(void* user,
+                                                    std::uint64_t owner,
+                                                    const char* templateId) {
+    SDK::EditorPanelStatus status = SDK::EditorPanelStatus::Ok;
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidatePanelAccess(user, owner, state, status)) return status;
+    if (!templateId || templateId[0] == '\0') return SDK::EditorPanelStatus::InvalidArgument;
+
+    const auto it = state->EntityTemplates.find(templateId);
+    if (it == state->EntityTemplates.end()) return SDK::EditorPanelStatus::NotFound;
+    if (it->second->Owner != owner) return SDK::EditorPanelStatus::InactiveScope;
+
+    it->second->Active = false;
+    state->EntityTemplates.erase(it);
+    return SDK::EditorPanelStatus::Ok;
+}
+
+bool ViewportToolIconButtonImpl(void* user,
+                                std::uint64_t owner,
+                                const char* id,
+                                const char* iconName,
+                                const char* shortLabel,
+                                const char* tooltip,
+                                bool active,
+                                const SDK::EditorIconPrimitivePOD* customGlyphOps,
+                                std::uint32_t customGlyphOpCount) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !id || id[0] == '\0' ||
+        (customGlyphOpCount > 0u && !customGlyphOps) ||
+        !state->EditorPanelHost.ViewportToolIconButton) {
+        return false;
+    }
+    return Checked([&] {
+        return state->EditorPanelHost.ViewportToolIconButton(
+            state->EditorPanelHost.User, id, iconName, shortLabel, tooltip, active,
+            customGlyphOps, customGlyphOpCount);
+    });
+}
+
+void OpenToolPopoverImpl(void* user, std::uint64_t owner, const char* id) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !id || id[0] == '\0' ||
+        !state->EditorPanelHost.OpenToolPopover) {
+        return;
+    }
+    Checked([&] {
+        state->EditorPanelHost.OpenToolPopover(state->EditorPanelHost.User, id);
+        return true;
+    });
+}
+
+bool BeginToolPopoverImpl(void* user, std::uint64_t owner, const char* id) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !id || id[0] == '\0' ||
+        !state->EditorPanelHost.BeginToolPopover) {
+        return false;
+    }
+    return Checked([&] {
+        return state->EditorPanelHost.BeginToolPopover(state->EditorPanelHost.User, id);
+    });
+}
+
+void EndToolPopoverImpl(void* user, std::uint64_t owner) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !state->EditorPanelHost.EndToolPopover) {
+        return;
+    }
+    Checked([&] {
+        state->EditorPanelHost.EndToolPopover(state->EditorPanelHost.User);
+        return true;
+    });
+}
+
+bool CompactSliderFloatImpl(void* user,
+                            std::uint64_t owner,
+                            const char* label,
+                            float* value,
+                            float minVal,
+                            float maxVal,
+                            float width,
+                            const char* format) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !label || !value ||
+        !state->EditorPanelHost.CompactSliderFloat) {
+        return false;
+    }
+    return Checked([&] {
+        return state->EditorPanelHost.CompactSliderFloat(
+            state->EditorPanelHost.User, label, value, minVal, maxVal, width, format);
+    });
+}
+
+bool CompactSliderIntImpl(void* user,
+                          std::uint64_t owner,
+                          const char* label,
+                          std::int32_t* value,
+                          std::int32_t minVal,
+                          std::int32_t maxVal,
+                          float width) {
+    PluginServiceSession::State* state = nullptr;
+    if (!ValidateWidgetAccess(user, owner, state) || !label || !value ||
+        !state->EditorPanelHost.CompactSliderInt) {
+        return false;
+    }
+    return Checked([&] {
+        return state->EditorPanelHost.CompactSliderInt(
+            state->EditorPanelHost.User, label, value, minVal, maxVal, width);
+    });
+}
+
 } // namespace
 
 std::uint64_t ResolveEditorPanelTargetEntity(const PluginServiceSession::State& state,
@@ -650,6 +833,14 @@ void InitEditorPanelService(PluginServiceSession::State& state) {
     state.EditorPanelApi.ColorEdit4 = &ColorEdit4Impl;
     state.EditorPanelApi.InputText = &InputTextImpl;
     state.EditorPanelApi.AssetDropPicker = &AssetDropPickerImpl;
+    state.EditorPanelApi.RegisterEntityTemplate = &RegisterEntityTemplateImpl;
+    state.EditorPanelApi.UnregisterEntityTemplate = &UnregisterEntityTemplateImpl;
+    state.EditorPanelApi.ViewportToolIconButton = &ViewportToolIconButtonImpl;
+    state.EditorPanelApi.OpenToolPopover = &OpenToolPopoverImpl;
+    state.EditorPanelApi.BeginToolPopover = &BeginToolPopoverImpl;
+    state.EditorPanelApi.EndToolPopover = &EndToolPopoverImpl;
+    state.EditorPanelApi.CompactSliderFloat = &CompactSliderFloatImpl;
+    state.EditorPanelApi.CompactSliderInt = &CompactSliderIntImpl;
 }
 
 void ClearOwnerEditorPanels(PluginServiceSession::State& state, std::uint64_t owner) {
@@ -669,6 +860,15 @@ void ClearOwnerEditorPanels(PluginServiceSession::State& state, std::uint64_t ow
             ++it;
         }
     }
+    for (auto it = state.EntityTemplates.begin(); it != state.EntityTemplates.end();) {
+        if (it->second && it->second->Owner == owner) {
+            it->second->Active = false;
+            it = state.EntityTemplates.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    state.EntityTemplateCleanupOwners.erase(owner);
 }
 
 } // namespace Kite::PluginServicesDetail
@@ -708,6 +908,7 @@ void PluginServiceSession::GetRegisteredEditorPanels(std::vector<RegisteredEdito
         info.ActiveMode = (info.Kind == SDK::EditorPanelKind::ViewportMode) &&
                           (m_State->ActiveViewportModePanelId == id);
         info.Open = (info.Kind == SDK::EditorPanelKind::ViewportMode) ? (info.ActiveMode && panel->Open) : panel->Open;
+        info.HasViewportBottomBar = (panel->Desc.DrawViewportBottomBar != nullptr);
         outPanels.push_back(std::move(info));
     }
     std::sort(outPanels.begin(), outPanels.end(), [](const RegisteredEditorPanelInfo& a, const RegisteredEditorPanelInfo& b) {
@@ -897,6 +1098,85 @@ bool PluginServiceSession::DrawRegisteredEditorPanel(const char* panelId,
     }
     m_State->ActivePanelDrawingOwner = prevOwner;
     return true;
+}
+
+bool PluginServiceSession::DrawRegisteredEditorPanelBottomBar(const char* panelId,
+                                                               std::uint64_t sceneId,
+                                                               std::uint64_t selectedEntityUUID,
+                                                               bool isPlayMode) {
+    if (!m_State || !m_State->Alive || m_State->Thread != std::this_thread::get_id() ||
+        JobSystem::GetActiveTaskDepth() != 0 || !panelId || panelId[0] == '\0') {
+        return false;
+    }
+    const auto it = m_State->EditorPanels.find(panelId);
+    if (it == m_State->EditorPanels.end() || !it->second || !it->second->Active ||
+        !m_State->Access(it->second->Owner) || !it->second->Desc.DrawViewportBottomBar) {
+        return false;
+    }
+    auto panel = it->second;
+    const auto ctx = BuildContext(*m_State, *panel, sceneId, selectedEntityUUID, isPlayMode);
+
+    const std::uint64_t prevOwner = m_State->ActivePanelDrawingOwner;
+    m_State->ActivePanelDrawingOwner = panel->Owner;
+    if (m_State->EditorPanelHost.BeginPanelDrawScope) {
+        Checked([&] {
+            m_State->EditorPanelHost.BeginPanelDrawScope(m_State->EditorPanelHost.User, panel->Owner);
+            return true;
+        });
+    }
+    Checked([&] {
+        panel->Desc.DrawViewportBottomBar(panel->Desc.User, &ctx);
+        return true;
+    });
+    if (m_State->EditorPanelHost.EndPanelDrawScope) {
+        Checked([&] {
+            m_State->EditorPanelHost.EndPanelDrawScope(m_State->EditorPanelHost.User);
+            return true;
+        });
+    }
+    m_State->ActivePanelDrawingOwner = prevOwner;
+    return true;
+}
+
+void PluginServiceSession::GetRegisteredEntityTemplates(std::vector<RegisteredEntityTemplateInfo>& outTemplates) const {
+    outTemplates.clear();
+    if (!m_State || !m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
+    outTemplates.reserve(m_State->EntityTemplates.size());
+    for (const auto& [id, tmpl] : m_State->EntityTemplates) {
+        if (!tmpl || !tmpl->Active || !m_State->Access(tmpl->Owner)) continue;
+        RegisteredEntityTemplateInfo info{};
+        info.TemplateId = id;
+        info.DisplayName = tmpl->DisplayName;
+        info.Category = tmpl->Category;
+        info.IconName = tmpl->IconName;
+        info.ComponentTypeId = tmpl->ComponentTypeId;
+        info.ActivatePanelId = tmpl->ActivatePanelId;
+        info.DefaultPosition = tmpl->DefaultPosition;
+        info.SortOrder = tmpl->SortOrder;
+        info.Owner = tmpl->Owner;
+        outTemplates.push_back(std::move(info));
+    }
+    std::sort(outTemplates.begin(), outTemplates.end(), [](const RegisteredEntityTemplateInfo& a, const RegisteredEntityTemplateInfo& b) {
+        if (a.SortOrder != b.SortOrder) return a.SortOrder < b.SortOrder;
+        if (a.DisplayName != b.DisplayName) return a.DisplayName < b.DisplayName;
+        return a.TemplateId < b.TemplateId;
+    });
+}
+
+bool PluginServiceSession::HasComponentOnEntity(std::uint64_t sceneId,
+                                                std::uint64_t entityUUID,
+                                                const char* typeId) const {
+    if (!m_State || !m_State->Alive || m_State->Thread != std::this_thread::get_id() ||
+        sceneId == 0ull || entityUUID == 0ull || !typeId || typeId[0] == '\0') {
+        return false;
+    }
+    PluginScene* scene = FindPluginScene(*m_State, sceneId);
+    if (!scene) return false;
+    const auto bIt = scene->Buckets.find(typeId);
+    if (bIt == scene->Buckets.end() || !bIt->second) return false;
+    const Entity ent = scene->Scene.GetEntityByUUID(UUID(entityUUID));
+    if (!ent) return false;
+    return bIt->second->EntityToSlot.contains(static_cast<entt::entity>(ent));
 }
 
 } // namespace Kite

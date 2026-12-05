@@ -1,13 +1,16 @@
 #include "PluginEditorServices.hpp"
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorWidgets.hpp>
 #include <Kite/JobSystem.hpp>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -77,6 +80,81 @@ ImVec4 ToneToColor(SDK::EditorPanelTone tone) {
     }
 }
 
+bool DrawVectorIconPrimitives(ImDrawList* dl,
+                              ImVec2 center,
+                              float size,
+                              const SDK::EditorIconPrimitivePOD* ops,
+                              std::uint32_t opCount,
+                              ImU32 col) {
+    if (!dl || !ops || opCount == 0u) return false;
+    const std::uint32_t clampedCount = std::min<std::uint32_t>(opCount, 64u);
+    const float h = size * 0.5f;
+    auto pt = [&](float nx, float ny) -> ImVec2 {
+        return ImVec2(center.x + nx * h, center.y + ny * h);
+    };
+    auto finiteN = [](const float* vals, std::size_t n) -> bool {
+        for (std::size_t i = 0u; i < n; ++i) {
+            if (!std::isfinite(vals[i])) return false;
+        }
+        return true;
+    };
+
+    bool anyDrawn = false;
+    for (std::uint32_t i = 0u; i < clampedCount; ++i) {
+        const auto& op = ops[i];
+        const float thickness = std::isfinite(op.Thickness) ? std::clamp(op.Thickness, 0.5f, 6.0f) : 1.6f;
+        const float rounding = std::isfinite(op.Rounding) ? std::clamp(op.Rounding, 0.0f, 12.0f) : 0.0f;
+        switch (op.Kind) {
+            case SDK::EditorIconPrimitiveKind::Line:
+                if (finiteN(op.P, 4u)) {
+                    dl->AddLine(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, thickness);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::Rect:
+                if (finiteN(op.P, 4u)) {
+                    dl->AddRect(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, rounding, 0, thickness);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::RectFilled:
+                if (finiteN(op.P, 4u)) {
+                    dl->AddRectFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), col, rounding);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::Circle:
+                if (finiteN(op.P, 3u) && op.P[2] > 0.0f) {
+                    dl->AddCircle(pt(op.P[0], op.P[1]), op.P[2] * h, col, 16, thickness);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::CircleFilled:
+                if (finiteN(op.P, 3u) && op.P[2] > 0.0f) {
+                    dl->AddCircleFilled(pt(op.P[0], op.P[1]), op.P[2] * h, col, 16);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::TriangleFilled:
+                if (finiteN(op.P, 6u)) {
+                    dl->AddTriangleFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]), pt(op.P[4], op.P[5]), col);
+                    anyDrawn = true;
+                }
+                break;
+            case SDK::EditorIconPrimitiveKind::QuadFilled:
+                if (finiteN(op.P, 8u)) {
+                    dl->AddQuadFilled(pt(op.P[0], op.P[1]), pt(op.P[2], op.P[3]),
+                                      pt(op.P[4], op.P[5]), pt(op.P[6], op.P[7]), col);
+                    anyDrawn = true;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return anyDrawn;
+}
+
 } // namespace
 
 struct PluginEditorServices::State : std::enable_shared_from_this<State> {
@@ -87,6 +165,9 @@ struct PluginEditorServices::State : std::enable_shared_from_this<State> {
     bool Alive = false;
     bool Changed = false;
     std::uint64_t DrawingOwner = 0;
+    ImVec2 LastPopoverAnchor{0.0f, 0.0f};
+    bool HasPopoverAnchor = false;
+    bool ActivePopoverPushedStyle = false;
     bool Access() const {
         return Thread == std::this_thread::get_id() && JobSystem::GetActiveTaskDepth() == 0 && Alive && ImGui::GetCurrentContext();
     }
@@ -626,6 +707,157 @@ bool PluginEditorServices::Bind(std::string& error) {
             }
             ImGui::PopID();
             state->Changed |= changed;
+            return changed;
+        });
+    };
+    panelHost.ViewportToolIconButton = [](void* user,
+                                          const char* id,
+                                          const char* iconName,
+                                          const char* shortLabel,
+                                          const char* tooltip,
+                                          bool active,
+                                          const SDK::EditorIconPrimitivePOD* customGlyphOps,
+                                          std::uint32_t customGlyphOpCount) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !id) return false;
+            constexpr float kBtnSize = 30.0f;
+            const ImVec2 pMin = ImGui::GetCursorScreenPos();
+            const ImVec2 pMax(pMin.x + kBtnSize, pMin.y + kBtnSize);
+            const bool clicked = ImGui::InvisibleButton(id, ImVec2(kBtnSize, kBtnSize));
+            const bool hovered = ImGui::IsItemHovered();
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (active) {
+                dl->AddRectFilled(pMin, pMax, EditorTheme::ToU32(EditorTheme::AccentPrimarySoft), 5.0f);
+                dl->AddRect(pMin, pMax, EditorTheme::ToU32(EditorTheme::AccentPrimary), 5.0f, 0, 1.0f);
+                dl->AddRectFilled(ImVec2(pMin.x - 4.0f, pMin.y + 4.0f),
+                                  ImVec2(pMin.x - 1.5f, pMax.y - 4.0f),
+                                  EditorTheme::ToU32(EditorTheme::AccentPrimary), 1.0f);
+            } else if (hovered) {
+                dl->AddRectFilled(pMin, pMax, EditorTheme::ToU32(EditorTheme::BgHover), 5.0f);
+                dl->AddRect(pMin, pMax, EditorTheme::ToU32(EditorTheme::BorderStrong), 5.0f, 0, 1.0f);
+            }
+
+            const ImVec2 center((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
+            const ImVec4 tint = active
+                ? EditorTheme::AccentPrimaryHover
+                : (hovered ? EditorTheme::TextPrimary : EditorTheme::IconNeutral);
+            const ImU32 tintU32 = EditorTheme::ToU32(tint);
+            const std::string_view iconView = iconName ? std::string_view(iconName) : std::string_view{};
+            bool drawn = DrawVectorIconPrimitives(dl, center, 18.0f, customGlyphOps, customGlyphOpCount, tintU32);
+            if (!drawn && !iconView.empty()) {
+                drawn = EditorIconAtlas::Get().DrawCentered(
+                    dl, center, 18.0f, ResolveEditorIconByName(iconView), tintU32);
+            }
+            if (!drawn) {
+                const char* txt = (shortLabel && shortLabel[0] != '\0') ? shortLabel : "?";
+                const ImVec2 txtSz = ImGui::CalcTextSize(txt);
+                dl->AddText(ImVec2(center.x - txtSz.x * 0.5f, center.y - txtSz.y * 0.5f), tintU32, txt);
+            }
+
+            if (clicked) {
+                state->LastPopoverAnchor = ImVec2(pMax.x + 8.0f, pMin.y);
+                state->HasPopoverAnchor = true;
+            }
+            if (hovered && tooltip && tooltip[0] != '\0') {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(tooltip);
+                ImGui::EndTooltip();
+            }
+            return clicked;
+        });
+    };
+    panelHost.OpenToolPopover = [](void* user, const char* id) {
+        Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !id) return false;
+            ImGui::OpenPopup(id);
+            return true;
+        });
+    };
+    panelHost.BeginToolPopover = [](void* user, const char* id) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !id) return false;
+            if (state->HasPopoverAnchor) {
+                ImGui::SetNextWindowPos(state->LastPopoverAnchor, ImGuiCond_Appearing);
+            }
+            ImGui::SetNextWindowSizeConstraints(ImVec2(270.0f, 80.0f), ImVec2(340.0f, 520.0f));
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, EditorTheme::BgElevated);
+            ImGui::PushStyleColor(ImGuiCol_Border, EditorTheme::BorderStrong);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+            const bool open = ImGui::BeginPopup(id, ImGuiWindowFlags_AlwaysAutoResize);
+            if (!open) {
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor(2);
+                state->ActivePopoverPushedStyle = false;
+                return false;
+            }
+            state->ActivePopoverPushedStyle = true;
+            return true;
+        });
+    };
+    panelHost.EndToolPopover = [](void* user) {
+        Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw()) return false;
+            ImGui::EndPopup();
+            if (state->ActivePopoverPushedStyle) {
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor(2);
+                state->ActivePopoverPushedStyle = false;
+            }
+            return true;
+        });
+    };
+    panelHost.CompactSliderFloat = [](void* user,
+                                      const char* label,
+                                      float* value,
+                                      float minVal,
+                                      float maxVal,
+                                      float width,
+                                      const char* format) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !value) return false;
+            ImGui::PushID(label);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(EditorTheme::TextSecondary, "%s", label);
+            ImGui::SameLine(0.0f, 5.0f);
+            ImGui::SetNextItemWidth(std::max(48.0f, width));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, EditorTheme::BgInput);
+            const bool changed = ImGui::SliderFloat("##compact", value, minVal, maxVal, format ? format : "%.2f");
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+            state->Changed |= changed;
+            return changed;
+        });
+    };
+    panelHost.CompactSliderInt = [](void* user,
+                                    const char* label,
+                                    std::int32_t* value,
+                                    std::int32_t minVal,
+                                    std::int32_t maxVal,
+                                    float width) -> bool {
+        return Checked([&] {
+            auto* state = static_cast<State*>(user);
+            if (!state || !state->CanDraw() || !label || !value) return false;
+            int v = static_cast<int>(*value);
+            ImGui::PushID(label);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(EditorTheme::TextSecondary, "%s", label);
+            ImGui::SameLine(0.0f, 5.0f);
+            ImGui::SetNextItemWidth(std::max(48.0f, width));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, EditorTheme::BgInput);
+            const bool changed = ImGui::SliderInt("##compact", &v, static_cast<int>(minVal), static_cast<int>(maxVal));
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+            if (changed) {
+                *value = static_cast<std::int32_t>(v);
+                state->Changed = true;
+            }
             return changed;
         });
     };

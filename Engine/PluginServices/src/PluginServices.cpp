@@ -1530,6 +1530,8 @@ void PluginServiceSession::Stop() {
     m_State->EditorPanelHost = {};
     m_State->EditorPanelHostLifetime.reset();
     m_State->EditorPanels.clear();
+    m_State->EntityTemplates.clear();
+    m_State->EntityTemplateCleanupOwners.clear();
     m_State->ActiveViewportModePanelId.clear();
     m_State->ViewportModeSuspendedForPlay = false;
     m_State->ActivePanelDrawingOwner = 0;

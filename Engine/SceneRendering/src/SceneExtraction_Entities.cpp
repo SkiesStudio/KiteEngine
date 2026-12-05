@@ -239,9 +239,27 @@ namespace Kite::Detail::SceneExtract {
                             matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                         }
                     } else {
-                        MaterialComponent defaultMat;
-                        defaultMat.SyncToRHI();
-                        matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                        float proceduralCheckerScale = 0.0f;
+                        for (const auto& sov : pm.ScalarOverrides) {
+                            if (sov.Name == "ProceduralWorldChecker" && sov.Value[0] > 0.0f) {
+                                proceduralCheckerScale = sov.Value[0];
+                                break;
+                            }
+                        }
+                        if (proceduralCheckerScale > 0.0f) {
+                            // Matte anti-aliased world checkerboard for unmaterialized procedural meshes.
+                            matRec.RHIMaterialAsset.reset();
+                            matRec.PatternMode = 0;
+                            matRec.AlbedoColor = glm::vec4(0.36f, 0.36f, 0.38f, 1.0f);
+                            matRec.SecondaryColor = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
+                            matRec.TileScale = glm::vec2(proceduralCheckerScale, proceduralCheckerScale);
+                            matRec.Roughness = 0.88f;
+                            matRec.Metallic = 0.0f;
+                        } else {
+                            MaterialComponent defaultMat;
+                            defaultMat.SyncToRHI();
+                            matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                        }
                     }
 
                     matRec.GraphOverrides.reserve(pm.ScalarOverrides.size());

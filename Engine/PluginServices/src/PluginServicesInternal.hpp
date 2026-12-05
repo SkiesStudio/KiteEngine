@@ -33,6 +33,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Kite::PluginServicesDetail {
@@ -273,6 +274,24 @@ struct RegisteredEditorPanel {
     }
 };
 
+struct RegisteredEntityTemplate {
+    std::uint64_t Owner = 0;
+    std::shared_ptr<void> CodeLease;
+    std::string TemplateId;
+    std::string DisplayName;
+    std::string Category;
+    std::string IconName;
+    std::string ComponentTypeId;
+    std::string ActivatePanelId;
+    std::array<float, 3> DefaultPosition{0.0f, 0.0f, 0.0f};
+    std::int32_t SortOrder = 0;
+    bool Active = true;
+    ~RegisteredEntityTemplate() {
+        Active = false;
+        CodeLease.reset();
+    }
+};
+
 struct PluginUndoEntry {
     std::weak_ptr<PluginServiceSession::State> State;
     std::uint64_t Owner = 0;
@@ -350,6 +369,8 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredViewportTool>> ViewportTools;
     std::string ExplicitActiveViewportToolId;
     std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredEditorPanel>> EditorPanels;
+    std::map<std::string, std::shared_ptr<PluginServicesDetail::RegisteredEntityTemplate>> EntityTemplates;
+    std::unordered_set<std::uint64_t> EntityTemplateCleanupOwners;
     std::string ActiveViewportModePanelId;
     bool ViewportModeSuspendedForPlay = false;
     std::uint64_t ActivePanelDrawingOwner = 0;

@@ -133,6 +133,14 @@ std::vector<std::uint32_t> BuildSampleCoords(std::uint32_t startCoord,
     return coords;
 }
 
+struct ChunkInteriorSeamMask {
+    bool South = false; // startZ > 0
+    bool North = false; // endZ + 1 < terrainDepth
+    bool West = false;  // startX > 0
+    bool East = false;  // endX + 1 < terrainWidth
+    bool Any() const noexcept { return South || North || West || East; }
+};
+
 BuiltTerrainLOD BuildSingleLOD(const NativeTerrain& terrain,
                                std::uint32_t startX,
                                std::uint32_t endX,
@@ -140,7 +148,8 @@ BuiltTerrainLOD BuildSingleLOD(const NativeTerrain& terrain,
                                std::uint32_t endZ,
                                std::uint32_t stride,
                                float maxDistance,
-                               float skirtDrop) {
+                               float skirtDrop,
+                               const ChunkInteriorSeamMask& seams) {
     BuiltTerrainLOD lod{};
     lod.MaxDistance = maxDistance;
 
@@ -201,12 +210,17 @@ BuiltTerrainLOD BuildSingleLOD(const NativeTerrain& terrain,
                                   std::uint32_t gx1,
                                   std::uint32_t gz1,
                                   bool reverseWinding) {
+        auto dropForGlobal = [&](std::uint32_t gx, std::uint32_t gz) noexcept -> float {
+            const bool onOuterPerimeter = (gx == 0u) || (gx + 1u >= terrain.Width) ||
+                                          (gz == 0u) || (gz + 1u >= terrain.Depth);
+            return onOuterPerimeter ? 0.0f : -skirtDrop;
+        };
         const std::uint32_t s0 = static_cast<std::uint32_t>(lod.Vertices.size());
         lod.Vertices.push_back(MakeSurfaceVertex(
-            terrain, gx0, gz0, startX, startZ, invSpanX, invSpanZ, -skirtDrop));
+            terrain, gx0, gz0, startX, startZ, invSpanX, invSpanZ, dropForGlobal(gx0, gz0)));
         const std::uint32_t s1 = static_cast<std::uint32_t>(lod.Vertices.size());
         lod.Vertices.push_back(MakeSurfaceVertex(
-            terrain, gx1, gz1, startX, startZ, invSpanX, invSpanZ, -skirtDrop));
+            terrain, gx1, gz1, startX, startZ, invSpanX, invSpanZ, dropForGlobal(gx1, gz1)));
         if (!reverseWinding) {
             lod.Indices.push_back(topIdx0);
             lod.Indices.push_back(topIdx1);
@@ -224,25 +238,26 @@ BuiltTerrainLOD BuildSingleLOD(const NativeTerrain& terrain,
         }
     };
 
-    // South edge (z = startZ -> outward -Z) & North edge (z = endZ -> outward +Z)
-    for (std::uint32_t qx = 0u; qx < qxCount; ++qx) {
-        if (quadEmitted[qx] != 0u) {
-            appendSkirtSegment(qx, qx + 1u, xs[qx], zs[0], xs[qx + 1u], zs[0], false);
+    if (skirtDrop > 0.0f && seams.Any()) {
+        // Emit downward skirts strictly along interior seams shared with neighboring chunks.
+        for (std::uint32_t qx = 0u; qx < qxCount; ++qx) {
+            if (seams.South && quadEmitted[qx] != 0u) {
+                appendSkirtSegment(qx, qx + 1u, xs[qx], zs[0], xs[qx + 1u], zs[0], false);
+            }
+            if (seams.North && quadEmitted[static_cast<std::size_t>(qzCount - 1u) * qxCount + qx] != 0u) {
+                const std::uint32_t base = (nz - 1u) * nx;
+                appendSkirtSegment(base + qx, base + qx + 1u, xs[qx], zs[nz - 1u], xs[qx + 1u], zs[nz - 1u], true);
+            }
         }
-        if (quadEmitted[static_cast<std::size_t>(qzCount - 1u) * qxCount + qx] != 0u) {
-            const std::uint32_t base = (nz - 1u) * nx;
-            appendSkirtSegment(base + qx, base + qx + 1u, xs[qx], zs[nz - 1u], xs[qx + 1u], zs[nz - 1u], true);
-        }
-    }
 
-    // West edge (x = startX -> outward -X) & East edge (x = endX -> outward +X)
-    for (std::uint32_t qz = 0u; qz < qzCount; ++qz) {
-        if (quadEmitted[static_cast<std::size_t>(qz) * qxCount] != 0u) {
-            appendSkirtSegment(qz * nx, (qz + 1u) * nx, xs[0], zs[qz], xs[0], zs[qz + 1u], true);
-        }
-        if (quadEmitted[static_cast<std::size_t>(qz) * qxCount + (qxCount - 1u)] != 0u) {
-            const std::uint32_t rx = nx - 1u;
-            appendSkirtSegment(qz * nx + rx, (qz + 1u) * nx + rx, xs[rx], zs[qz], xs[rx], zs[qz + 1u], false);
+        for (std::uint32_t qz = 0u; qz < qzCount; ++qz) {
+            if (seams.West && quadEmitted[static_cast<std::size_t>(qz) * qxCount] != 0u) {
+                appendSkirtSegment(qz * nx, (qz + 1u) * nx, xs[0], zs[qz], xs[0], zs[qz + 1u], true);
+            }
+            if (seams.East && quadEmitted[static_cast<std::size_t>(qz) * qxCount + (qxCount - 1u)] != 0u) {
+                const std::uint32_t rx = nx - 1u;
+                appendSkirtSegment(qz * nx + rx, (qz + 1u) * nx + rx, xs[rx], zs[qz], xs[rx], zs[qz + 1u], false);
+            }
         }
     }
 
@@ -444,8 +459,13 @@ BuiltTerrainChunk TerrainMeshBuilder::BuildChunk(const NativeTerrain& terrain,
         }
     }
 
-    const float chunkWorldSpan = static_cast<float>(std::max(endX - startX, endZ - startZ)) * terrain.Spacing;
-    const float skirtDrop = std::max(terrain.Spacing * 4.0f, chunkWorldSpan * 0.15f);
+    const ChunkInteriorSeamMask seams{
+        startZ > 0u,
+        (endZ + 1u) < terrain.Depth,
+        startX > 0u,
+        (endX + 1u) < terrain.Width,
+    };
+    const float skirtDrop = seams.Any() ? std::max(terrain.Spacing * 0.75f, 0.5f) : 0.0f;
 
     result.LocalBoundsMin = {
         static_cast<float>(startX) * terrain.Spacing,
@@ -468,7 +488,7 @@ BuiltTerrainChunk TerrainMeshBuilder::BuildChunk(const NativeTerrain& terrain,
 
     for (std::uint32_t lod = 0u; lod < kLodCount; ++lod) {
         result.LODs[lod] = BuildSingleLOD(
-            terrain, startX, endX, startZ, endZ, kStrides[lod], kDistances[lod], skirtDrop);
+            terrain, startX, endX, startZ, endZ, kStrides[lod], kDistances[lod], skirtDrop, seams);
     }
     result.HasAnyGeometry = !result.LODs[0].Indices.empty();
     return result;
@@ -508,8 +528,13 @@ BuiltTerrainChunk TerrainMeshBuilder::BuildChunkFromPayload(std::uint32_t terrai
         }
     }
 
-    const float chunkWorldSpan = static_cast<float>(std::max(cxLen, czLen)) * payload.Spacing;
-    const float skirtDrop = std::max(payload.Spacing * 4.0f, chunkWorldSpan * 0.15f);
+    const ChunkInteriorSeamMask seams{
+        startZ > 0u,
+        (endZ + 1u) < terrainDepth,
+        startX > 0u,
+        (endX + 1u) < terrainWidth,
+    };
+    const float skirtDrop = seams.Any() ? std::max(payload.Spacing * 0.75f, 0.5f) : 0.0f;
 
     result.LocalBoundsMin = {
         static_cast<float>(startX) * payload.Spacing,
@@ -626,10 +651,17 @@ BuiltTerrainChunk TerrainMeshBuilder::BuildChunkFromPayload(std::uint32_t terrai
         auto appendSkirt = [&](std::uint32_t top0, std::uint32_t top1,
                                std::uint32_t lx0, std::uint32_t lz0,
                                std::uint32_t lx1, std::uint32_t lz1, bool rev) {
+            auto dropForLocal = [&](std::uint32_t lx, std::uint32_t lz) noexcept -> float {
+                const std::uint32_t gx = startX + lx;
+                const std::uint32_t gz = startZ + lz;
+                const bool onOuterPerimeter = (gx == 0u) || (gx + 1u >= terrainWidth) ||
+                                              (gz == 0u) || (gz + 1u >= terrainDepth);
+                return onOuterPerimeter ? 0.0f : -skirtDrop;
+            };
             const std::uint32_t s0 = static_cast<std::uint32_t>(lod.Vertices.size());
-            lod.Vertices.push_back(makeLocalVert(lx0, lz0, invSpanX, invSpanZ, -skirtDrop));
+            lod.Vertices.push_back(makeLocalVert(lx0, lz0, invSpanX, invSpanZ, dropForLocal(lx0, lz0)));
             const std::uint32_t s1 = static_cast<std::uint32_t>(lod.Vertices.size());
-            lod.Vertices.push_back(makeLocalVert(lx1, lz1, invSpanX, invSpanZ, -skirtDrop));
+            lod.Vertices.push_back(makeLocalVert(lx1, lz1, invSpanX, invSpanZ, dropForLocal(lx1, lz1)));
             if (!rev) {
                 lod.Indices.push_back(top0); lod.Indices.push_back(top1); lod.Indices.push_back(s0);
                 lod.Indices.push_back(top1); lod.Indices.push_back(s1);   lod.Indices.push_back(s0);
@@ -638,19 +670,21 @@ BuiltTerrainChunk TerrainMeshBuilder::BuildChunkFromPayload(std::uint32_t terrai
                 lod.Indices.push_back(top1); lod.Indices.push_back(s0);   lod.Indices.push_back(s1);
             }
         };
-        for (std::uint32_t qx = 0u; qx < qxCount; ++qx) {
-            if (quadEmitted[qx] != 0u) appendSkirt(qx, qx + 1u, xs[qx], zs[0], xs[qx + 1u], zs[0], false);
-            if (quadEmitted[static_cast<std::size_t>(qzCount - 1u) * qxCount + qx] != 0u) {
-                const std::uint32_t base = (nz - 1u) * nx;
-                appendSkirt(base + qx, base + qx + 1u, xs[qx], zs[nz - 1u], xs[qx + 1u], zs[nz - 1u], true);
+        if (skirtDrop > 0.0f && seams.Any()) {
+            for (std::uint32_t qx = 0u; qx < qxCount; ++qx) {
+                if (seams.South && quadEmitted[qx] != 0u) appendSkirt(qx, qx + 1u, xs[qx], zs[0], xs[qx + 1u], zs[0], false);
+                if (seams.North && quadEmitted[static_cast<std::size_t>(qzCount - 1u) * qxCount + qx] != 0u) {
+                    const std::uint32_t base = (nz - 1u) * nx;
+                    appendSkirt(base + qx, base + qx + 1u, xs[qx], zs[nz - 1u], xs[qx + 1u], zs[nz - 1u], true);
+                }
             }
-        }
-        for (std::uint32_t qz = 0u; qz < qzCount; ++qz) {
-            if (quadEmitted[static_cast<std::size_t>(qz) * qxCount] != 0u)
-                appendSkirt(qz * nx, (qz + 1u) * nx, xs[0], zs[qz], xs[0], zs[qz + 1u], true);
-            if (quadEmitted[static_cast<std::size_t>(qz) * qxCount + (qxCount - 1u)] != 0u) {
-                const std::uint32_t rx = nx - 1u;
-                appendSkirt(qz * nx + rx, (qz + 1u) * nx + rx, xs[rx], zs[qz], xs[rx], zs[qz + 1u], false);
+            for (std::uint32_t qz = 0u; qz < qzCount; ++qz) {
+                if (seams.West && quadEmitted[static_cast<std::size_t>(qz) * qxCount] != 0u)
+                    appendSkirt(qz * nx, (qz + 1u) * nx, xs[0], zs[qz], xs[0], zs[qz + 1u], true);
+                if (seams.East && quadEmitted[static_cast<std::size_t>(qz) * qxCount + (qxCount - 1u)] != 0u) {
+                    const std::uint32_t rx = nx - 1u;
+                    appendSkirt(qz * nx + rx, (qz + 1u) * nx + rx, xs[rx], zs[qz], xs[rx], zs[qz + 1u], false);
+                }
             }
         }
     }
@@ -744,7 +778,7 @@ std::uint64_t TerrainMeshBuilder::UploadSingleChunkProxy(const Kite::SDK::Proced
             (void)procGeo->SetProxyLODChain(procGeo->User, owner, terrain.SceneId, proxyId, lodDescs.data(), validLodCount);
         }
         if (procGeo->SetProxyMaterialAndOverrides) {
-            std::array<Kite::SDK::ProceduralScalarOverridePOD, 2> scalars{};
+            std::array<Kite::SDK::ProceduralScalarOverridePOD, 3> scalars{};
             scalars[0].StructSize = sizeof(scalars[0]);
             scalars[0].Version = Kite::SDK::Version;
             scalars[0].Name = "ChunkSliceIndex";
@@ -756,6 +790,17 @@ std::uint64_t TerrainMeshBuilder::UploadSingleChunkProxy(const Kite::SDK::Proced
             scalars[1].Name = "LayerCount";
             scalars[1].ComponentCount = 1u;
             scalars[1].Value[0] = static_cast<float>(terrain.Layers.size());
+
+            std::uint32_t scalarCount = 2u;
+            if (terrain.MaterialPath.empty() &&
+                (terrain.Layers.empty() || terrain.Layers[0].AlbedoPath.empty())) {
+                scalars[2].StructSize = sizeof(scalars[2]);
+                scalars[2].Version = Kite::SDK::Version;
+                scalars[2].Name = "ProceduralWorldChecker";
+                scalars[2].ComponentCount = 1u;
+                scalars[2].Value[0] = 1.0f / std::max(0.25f, terrain.Spacing);
+                scalarCount = 3u;
+            }
 
             std::array<Kite::SDK::ProceduralTextureBindingPOD, 5> bindings{};
             std::uint32_t bindCount = 0u;
@@ -776,7 +821,7 @@ std::uint64_t TerrainMeshBuilder::UploadSingleChunkProxy(const Kite::SDK::Proced
             (void)procGeo->SetProxyMaterialAndOverrides(
                 procGeo->User, owner, terrain.SceneId, proxyId,
                 terrain.MaterialPath.empty() ? nullptr : terrain.MaterialPath.c_str(),
-                scalars.data(), static_cast<std::uint32_t>(scalars.size()),
+                scalars.data(), scalarCount,
                 bindings.data(), bindCount);
         }
     }
@@ -943,7 +988,7 @@ void TerrainMeshBuilder::SyncChunkMeshesAndMaterials(const Kite::SDK::RuntimeSer
             }
 
             if (chunkState.RenderProxyId != 0u && procGeo->SetProxyMaterialAndOverrides) {
-                std::array<Kite::SDK::ProceduralScalarOverridePOD, 2> scalars{};
+                std::array<Kite::SDK::ProceduralScalarOverridePOD, 3> scalars{};
                 scalars[0].StructSize = sizeof(scalars[0]);
                 scalars[0].Version = Kite::SDK::Version;
                 scalars[0].Name = "ChunkSliceIndex";
@@ -955,6 +1000,17 @@ void TerrainMeshBuilder::SyncChunkMeshesAndMaterials(const Kite::SDK::RuntimeSer
                 scalars[1].Name = "LayerCount";
                 scalars[1].ComponentCount = 1u;
                 scalars[1].Value[0] = static_cast<float>(terrain.Layers.size());
+
+                std::uint32_t scalarCount = 2u;
+                if (terrain.MaterialPath.empty() &&
+                    (terrain.Layers.empty() || terrain.Layers[0].AlbedoPath.empty())) {
+                    scalars[2].StructSize = sizeof(scalars[2]);
+                    scalars[2].Version = Kite::SDK::Version;
+                    scalars[2].Name = "ProceduralWorldChecker";
+                    scalars[2].ComponentCount = 1u;
+                    scalars[2].Value[0] = 1.0f / std::max(0.25f, terrain.Spacing);
+                    scalarCount = 3u;
+                }
 
                 std::array<Kite::SDK::ProceduralTextureBindingPOD, 5> bindings{};
                 std::uint32_t bindCount = 0u;
@@ -979,7 +1035,7 @@ void TerrainMeshBuilder::SyncChunkMeshesAndMaterials(const Kite::SDK::RuntimeSer
                     chunkState.RenderProxyId,
                     terrain.MaterialPath.empty() ? nullptr : terrain.MaterialPath.c_str(),
                     scalars.data(),
-                    static_cast<std::uint32_t>(scalars.size()),
+                    scalarCount,
                     bindings.data(),
                     bindCount);
             }

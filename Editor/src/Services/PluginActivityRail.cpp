@@ -63,7 +63,12 @@ float PluginActivityRail::GetRailWidth(const PluginServiceSession* services) con
     if (!services) return 0.0f;
     std::vector<RegisteredEditorPanelInfo> panels;
     services->GetRegisteredEditorPanels(panels);
-    return panels.empty() ? 0.0f : kRailWidth;
+    for (const auto& p : panels) {
+        if (p.DefaultSlot != SDK::EditorPanelSlot::ViewportToolbar) {
+            return kRailWidth;
+        }
+    }
+    return 0.0f;
 }
 
 void PluginActivityRail::RenderRail(PluginServiceSession& services,
@@ -79,9 +84,11 @@ void PluginActivityRail::RenderRail(PluginServiceSession& services,
     std::vector<const RegisteredEditorPanelInfo*> modes;
     std::vector<const RegisteredEditorPanelInfo*> utilities;
     for (const auto& p : panels) {
+        if (p.DefaultSlot == SDK::EditorPanelSlot::ViewportToolbar) continue;
         if (p.Kind == SDK::EditorPanelKind::ViewportMode) modes.push_back(&p);
         else utilities.push_back(&p);
     }
+    if (modes.empty() && utilities.empty()) return;
 
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(ImVec2(kRailWidth, height));
@@ -160,7 +167,7 @@ void PluginActivityRail::RenderOpenPanels(PluginServiceSession& services,
     std::vector<RegisteredEditorPanelInfo> panels;
     services.GetRegisteredEditorPanels(panels);
     for (const auto& panel : panels) {
-        if (!panel.Open) continue;
+        if (!panel.Open || panel.DefaultSlot == SDK::EditorPanelSlot::ViewportToolbar) continue;
 
         ImGuiID targetDock = leftDockId;
         if (panel.DefaultSlot == SDK::EditorPanelSlot::RightDock && rightDockId != 0) targetDock = rightDockId;

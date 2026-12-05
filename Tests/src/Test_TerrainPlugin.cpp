@@ -564,9 +564,28 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
                   pm.LODs[2].Indices->size() > pm.LODs[3].Indices->size())) {
                 allFourLodsValid = false;
             }
-            if (!(pm.LocalBoundsMin[1] < 1.5f)) { // skirts extend downward below min height
+            auto expectedY = [](const auto& v) noexcept -> float {
+                return 1.5f + 2.0f + 0.05f * (v.Position[0] * 0.5f) + 0.03f * (v.Position[2] * 0.5f);
+            };
+            float minSurfaceY = 1e9f;
+            bool outerPerimeterClean = !pm.LODs.empty() && pm.LODs[0].Vertices && !pm.LODs[0].Vertices->empty();
+            if (!pm.LODs.empty() && pm.LODs[0].Vertices) {
+                for (const auto& v : *pm.LODs[0].Vertices) {
+                    const float ey = expectedY(v);
+                    minSurfaceY = std::min(minSurfaceY, ey);
+                    const bool onOuterEdge = (std::abs(v.Position[0]) < 1e-3f) ||
+                                             (std::abs(v.Position[0] - 128.0f) < 1e-3f) ||
+                                             (std::abs(v.Position[2]) < 1e-3f) ||
+                                             (std::abs(v.Position[2] - 128.0f) < 1e-3f);
+                    if (onOuterEdge && v.Position[1] < ey - 1e-3f) {
+                        outerPerimeterClean = false;
+                    }
+                }
+            }
+            if (!(pm.LocalBoundsMin[1] < minSurfaceY - 0.1f)) { // interior seams generate downward crack-free skirts
                 allHaveSkirts = false;
             }
+            if (!outerPerimeterClean) allHaveSkirts = false;
             int arrayBinds = 0;
             for (const auto& tb : pm.TextureBindings) {
                 if (tb.SlotName == "AlbedoArray" || tb.SlotName == "NormalArray" ||
@@ -576,17 +595,70 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
                 }
             }
             if (arrayBinds != 5) allHaveFiveArrayBindings = false;
-            bool hasSlice = false, hasLayers = false;
+            bool hasSlice = false, hasLayers = false, hasChecker = false;
             for (const auto& sc : pm.ScalarOverrides) {
                 if (sc.Name == "ChunkSliceIndex") hasSlice = true;
                 if (sc.Name == "LayerCount") hasLayers = true;
+                if (sc.Name == "ProceduralWorldChecker") hasChecker = true;
             }
-            if (!hasSlice || !hasLayers) allHaveChunkSliceScalar = false;
+            if (!hasSlice || !hasLayers || hasChecker) allHaveChunkSliceScalar = false;
         }
         ok &= Check(allFourLodsValid, "Every terrain chunk must provide 4 descending-density LODs");
-        ok &= Check(allHaveSkirts, "Every terrain chunk must generate downward crack-free boundary skirts");
+        ok &= Check(allHaveSkirts, "Every terrain chunk must generate interior seam skirts and ZERO outer perimeter walls");
         ok &= Check(allHaveFiveArrayBindings, "Every terrain chunk must bind all 5 Texture2DArray slots");
-        ok &= Check(allHaveChunkSliceScalar, "Every terrain chunk must set ChunkSliceIndex & LayerCount overrides");
+        ok &= Check(allHaveChunkSliceScalar, "Every materialized terrain chunk must set ChunkSliceIndex/LayerCount and omit ProceduralWorldChecker");
+
+        // Verify default NativeTerrain{} defaults (256x256 m, 4x4 chunks), single-chunk 0-skirt flat sheet, and TerrainDefaultChecker
+        {
+            KiteTerrain::NativeTerrain defaults{};
+            ok &= Check(defaults.Width == 129u && defaults.Depth == 129u &&
+                            defaults.ChunkSize == 33u && defaults.ChunkCount() == 16u &&
+                            std::abs(defaults.Spacing - 2.0f) < 1e-5f &&
+                            defaults.Heights.size() == 129u * 129u &&
+                            defaults.HoleQuads.size() == 128u * 128u,
+                        "Default NativeTerrain must construct a 129x129 (256x256 m, 16-chunk) flat plane");
+
+            Kite::Entity flatEnt = scene.CreateEntity("SingleChunkFlat");
+            flatEnt.AddComponent<Kite::TransformComponent>(glm::vec3{0.0f});
+            KiteTerrain::NativeTerrain singleMeta{};
+            singleMeta.Width = 33u;
+            singleMeta.Depth = 33u;
+            singleMeta.ChunkSize = 33u;
+            singleMeta.SplatResolutionPerChunk = 8u;
+            singleMeta.Spacing = 2.0f;
+            singleMeta.Elevation = 2.0f;
+            singleMeta.EnsureRuntimeStorage(true);
+            ok &= Check(scene.DeserializeExtension(
+                            flatEnt, MakePluginSectionName("kite.terrain/Terrain"),
+                            MakePluginSectionLines(2u, true, false, singleMeta.Write())),
+                        "Deserialize single-chunk terrain");
+            const auto allMeshes = scene.ExtractExtensionProceduralMeshes();
+            bool foundSingleFlat = false;
+            for (const auto& pm : allMeshes) {
+                if (pm.EntityHandle != static_cast<std::uint64_t>(flatEnt.GetUUID())) continue;
+                bool noSkirtVerts = pm.LODCount > 0u && pm.LODs[0].Indices && pm.LODs[0].Vertices &&
+                                    pm.LODs[0].Indices->size() == 32u * 32u * 6u;
+                if (noSkirtVerts) {
+                    for (const auto& v : *pm.LODs[0].Vertices) {
+                        if (v.Position[1] < 2.0f - 1e-4f) {
+                            noSkirtVerts = false;
+                            break;
+                        }
+                    }
+                }
+                bool hasDefaultChecker = false;
+                for (const auto& sc : pm.ScalarOverrides) {
+                    if (sc.Name == "ProceduralWorldChecker" && sc.Value[0] > 0.0f) {
+                        hasDefaultChecker = true;
+                        break;
+                    }
+                }
+                foundSingleFlat = (std::abs(pm.LocalBoundsMin[1] - 2.0f) < 1e-4f) && noSkirtVerts && hasDefaultChecker;
+            }
+            ok &= Check(foundSingleFlat,
+                        "Single-chunk unmaterialized terrain must have zero outer skirts and emit ProceduralWorldChecker");
+            scene.DestroyEntity(flatEnt);
+        }
 
         // Verify seamless border normal at shared edge vertex (x=32 -> local x=64, z=32) between chunk (0,0) and (1,0)
         auto findBorderNormalY = [&](const Kite::ExtensionProceduralMesh& pm, float targetX, float targetZ, float& outNx, float& outNy) {
@@ -750,6 +822,37 @@ bool Test_FullTerrainDllLifecycle(Kite::PluginServiceSession& session,
                             fnSetMode && fnSetParams && fnApplyDab && fnEndStroke &&
                             fnLoadStamp && fnAutoSplat && fnCarveSpline,
                         "All Wave 3 TerrainRuntime/TerrainEditor C-ABI hooks must resolve");
+
+            // Verify Godot-style Create Entity template + ViewportToolbar registration
+            {
+                std::vector<Kite::RegisteredEntityTemplateInfo> templates;
+                session.GetRegisteredEntityTemplates(templates);
+                bool foundTemplate = false;
+                for (const auto& tmpl : templates) {
+                    if (tmpl.TemplateId == "kite.terrain/TerrainTemplate") {
+                        foundTemplate = (tmpl.DisplayName == "Terrain" &&
+                                         tmpl.ComponentTypeId == "kite.terrain/Terrain" &&
+                                         tmpl.ActivatePanelId == "kite.terrain/SculptMode" &&
+                                         std::abs(tmpl.DefaultPosition[0] + 128.0f) < 1e-4f &&
+                                         std::abs(tmpl.DefaultPosition[1]) < 1e-4f &&
+                                         std::abs(tmpl.DefaultPosition[2] + 128.0f) < 1e-4f);
+                    }
+                }
+                ok &= Check(foundTemplate,
+                            "TerrainEditor must register kite.terrain/TerrainTemplate centered at (-128, 0, -128)");
+
+                std::vector<Kite::RegisteredEditorPanelInfo> panels;
+                session.GetRegisteredEditorPanels(panels);
+                bool foundToolbarPanel = false;
+                for (const auto& p : panels) {
+                    if (p.PanelId == "kite.terrain/SculptMode") {
+                        foundToolbarPanel = (p.DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar &&
+                                             p.HasViewportBottomBar);
+                    }
+                }
+                ok &= Check(foundToolbarPanel,
+                            "TerrainEditor must register kite.terrain/SculptMode in ViewportToolbar with bottom brush bar");
+            }
 
             // Graceful degrade: carve spline when kite.spline is NOT loaded returns 0 cleanly
             ok &= Check(fnCarveSpline(sceneId, terrainUuid, 0ull, 4.0f, 1, 0.0f) == 0u,

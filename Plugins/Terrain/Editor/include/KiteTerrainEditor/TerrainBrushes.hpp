@@ -22,7 +22,7 @@ enum class TerrainBrushMode : std::int32_t {
 
 struct TerrainBrushSettings {
     TerrainBrushMode Mode = TerrainBrushMode::RaiseLower;
-    float Radius = 6.0f;
+    float Radius = 10.0f;
     float Strength = 2.0f;
     float Falloff = 0.5f;
     float FlattenHeight = 0.0f;

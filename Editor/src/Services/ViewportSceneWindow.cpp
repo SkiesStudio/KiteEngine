@@ -8,7 +8,68 @@ void EditorLayer::RenderSceneViewportWindow() {
     // Dedicated Gizmo / Mode / Render FX strip positioned above the Viewport Image
     RenderViewportHeaderBar();
 
-    ImVec2 viewportSize = ImGui::GetContentRegionAvail();
+    const std::uint64_t sceneIdForToolbars = m_Scene ? m_Scene->GetInstanceId() : 0ull;
+    const auto selEntForToolbars = m_SceneHierarchyPanel.GetSelectedEntity();
+    const std::uint64_t selUUIDForToolbars = selEntForToolbars ? static_cast<std::uint64_t>(selEntForToolbars.GetUUID()) : 0ull;
+
+    Kite::RegisteredEditorPanelInfo activeToolbarPanel{};
+    bool hasActiveToolbarPanel = false;
+    bool hasAnyActiveViewportMode = false;
+    if (m_PluginSession && m_Scene && m_SceneState == SceneState::Edit && !WorkFrozen() && !Is2DViewMode()) {
+        const std::string activeModeId = m_PluginSession->RuntimeServices().GetActiveViewportModePanelId();
+        hasAnyActiveViewportMode = !activeModeId.empty();
+        if (!activeModeId.empty()) {
+            std::vector<Kite::RegisteredEditorPanelInfo> panels;
+            m_PluginSession->RuntimeServices().GetRegisteredEditorPanels(panels);
+            for (const auto& panel : panels) {
+                if (panel.PanelId == activeModeId &&
+                    panel.DefaultSlot == Kite::SDK::EditorPanelSlot::ViewportToolbar) {
+                    activeToolbarPanel = panel;
+                    hasActiveToolbarPanel = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    const ImVec2 sceneBodyOrigin = ImGui::GetCursorScreenPos();
+    const ImVec2 contentAvail = ImGui::GetContentRegionAvail();
+    const bool showLeftStrip = hasActiveToolbarPanel && contentAvail.x > 120.0f && contentAvail.y > 120.0f;
+    const bool showBottomBar = showLeftStrip && activeToolbarPanel.HasViewportBottomBar;
+    const float leftStripW = showLeftStrip ? 40.0f : 0.0f;
+    const float bottomBarH = showBottomBar ? 36.0f : 0.0f;
+    const float mainRowH = std::max(1.0f, contentAvail.y - bottomBarH);
+
+    if (showLeftStrip) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, Kite::EditorTheme::BgVoid);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 5.0f));
+        if (ImGui::BeginChild("##ViewportLeftToolStrip", ImVec2(leftStripW, mainRowH), false,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 wMin = ImGui::GetWindowPos();
+            const ImVec2 wMax(wMin.x + ImGui::GetWindowSize().x, wMin.y + ImGui::GetWindowSize().y);
+            dl->AddLine(ImVec2(wMax.x - 1.0f, wMin.y), ImVec2(wMax.x - 1.0f, wMax.y),
+                        Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle), 1.0f);
+
+            const Kite::u64 revBeforeStrip = m_SceneHistory.GetWorkingRevision();
+            m_PluginSession->RuntimeServices().DrawRegisteredEditorPanel(
+                activeToolbarPanel.PanelId.c_str(), sceneIdForToolbars, selUUIDForToolbars, false);
+            if (m_SceneHistory.GetWorkingRevision() != revBeforeStrip) {
+                UpdateWindowTitle();
+            }
+            if (m_PluginSession->RuntimeServices().GetActiveViewportModePanelId().empty() &&
+                selUUIDForToolbars != 0ull) {
+                m_SuppressedContextualModeEntityUUID = selUUIDForToolbars;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 0.0f);
+    }
+
+    ImVec2 viewportSize(std::max(1.0f, contentAvail.x - leftStripW), mainRowH);
     if (viewportSize.x > 0.0f && viewportSize.y > 0.0f &&
         (m_ViewportWidth != static_cast<Kite::u32>(viewportSize.x) ||
          m_ViewportHeight != static_cast<Kite::u32>(viewportSize.y))) {
@@ -49,8 +110,7 @@ void EditorLayer::RenderSceneViewportWindow() {
                                  pointInHudRect(m_ViewportHudRightRect) ||
                                  pointInHudRect(m_ViewportHudPilotRect) ||
                                  pointInHudRect(m_CameraPiPRect) ||
-                                 ImGui::IsPopupOpen("RenderFXPopup") ||
-                                 ImGui::IsPopupOpen("NaniteVisualizePopup");
+                                 ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 
     m_ViewportFocused = ImGui::IsWindowFocused();
     m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
@@ -461,8 +521,9 @@ void EditorLayer::RenderSceneViewportWindow() {
     const glm::mat4& cameraView = m_CameraController->GetCamera().GetViewMatrix();
     const glm::mat4& cameraProj = m_CameraController->GetCamera().GetProjectionMatrixZO();
 
-    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode, while piloting selected, or when an active plugin tool captures viewport input)
-    if (m_SceneState != SceneState::Play && !Is2DViewMode() && !m_ActivePluginToolCapturedViewport) {
+    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode, while piloting selected, or during active plugin viewport mode)
+    if (m_SceneState != SceneState::Play && !Is2DViewMode() &&
+        !m_ActivePluginToolCapturedViewport && !hasAnyActiveViewportMode) {
         auto selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
         if (IsPilotingEntity(selectedEntity)) {
             selectedEntity = {};
@@ -935,12 +996,15 @@ void EditorLayer::RenderSceneViewportWindow() {
             const std::uint64_t selUUID = selEnt ? static_cast<std::uint64_t>(selEnt.GetUUID()) : 0ull;
             const std::string modeTitle = m_PluginSession->RuntimeServices().GetActiveViewportModeTitle();
 
-            if ((m_ViewportHovered || m_ViewportFocused) &&
+            if ((m_ViewportHovered || m_ViewportFocused || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
                 !ImGui::GetIO().WantTextInput &&
                 !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
                 ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 m_PluginSession->RuntimeServices().SetActiveViewportModePanel(nullptr, activeSceneId, selUUID, false);
-            } else {
+                if (hasActiveToolbarPanel && selUUID != 0ull) {
+                    m_SuppressedContextualModeEntityUUID = selUUID;
+                }
+            } else if (!hasActiveToolbarPanel) {
                 const float badgeY = showNaniteBadge ? (viewportMin.y + 44.0f) : (viewportMin.y + 12.0f);
                 ImGui::PushClipRect(viewportMin, viewportMax, true);
                 ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + 12.0f, badgeY));
@@ -960,6 +1024,34 @@ void EditorLayer::RenderSceneViewportWindow() {
                 Kite::EditorWidgets::EndFloatingHudPill(modeBadgeSplitter, ImVec2(8.0f, 3.0f), 6.0f);
                 ImGui::PopClipRect();
             }
+        }
+    }
+
+    if (showBottomBar && m_PluginSession) {
+        const std::string activeModeId = m_PluginSession->RuntimeServices().GetActiveViewportModePanelId();
+        if (activeModeId == activeToolbarPanel.PanelId) {
+            ImGui::SetCursorScreenPos(ImVec2(sceneBodyOrigin.x, sceneBodyOrigin.y + mainRowH));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, Kite::EditorTheme::BgVoid);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 0.0f));
+            if (ImGui::BeginChild("##ViewportBottomToolBar", ImVec2(contentAvail.x, bottomBarH), false,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 wMin = ImGui::GetWindowPos();
+                const ImVec2 wMax(wMin.x + ImGui::GetWindowSize().x, wMin.y + ImGui::GetWindowSize().y);
+                dl->AddLine(ImVec2(wMin.x, wMin.y), ImVec2(wMax.x, wMin.y),
+                            Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle), 1.0f);
+
+                const Kite::u64 revBeforeBar = m_SceneHistory.GetWorkingRevision();
+                m_PluginSession->RuntimeServices().DrawRegisteredEditorPanelBottomBar(
+                    activeToolbarPanel.PanelId.c_str(), sceneIdForToolbars, selUUIDForToolbars, false);
+                if (m_SceneHistory.GetWorkingRevision() != revBeforeBar) {
+                    UpdateWindowTitle();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor();
         }
     }
 

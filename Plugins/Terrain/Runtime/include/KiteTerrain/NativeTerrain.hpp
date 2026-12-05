@@ -80,11 +80,11 @@ inline bool DecodeHexToken(std::string_view token, std::string& outText) {
 // DLL-owned terrain component state. Compact v2 metadata (< 2 KB) is serialized
 // inline in scene files while bulky chunk height/hole/splat arrays live in KTDC TERR.
 struct NativeTerrain {
-    std::uint32_t Width = 33u;
-    std::uint32_t Depth = 33u;
+    std::uint32_t Width = 129u;
+    std::uint32_t Depth = 129u;
     std::uint32_t ChunkSize = 33u;
     std::uint32_t SplatResolutionPerChunk = 32u;
-    float Spacing = 1.0f;
+    float Spacing = 2.0f;
     float Elevation = 0.0f;
     float MinHeight = 0.0f;
     float MaxHeight = 60.0f;
@@ -105,8 +105,8 @@ struct NativeTerrain {
     std::uint32_t StreamMaxConcurrentLoads = 4u;
 
     // Runtime arrays (populated via KTDC load, v1 migration, or heightmap import)
-    std::vector<float> Heights = std::vector<float>(std::size_t(33u) * 33u, 0.0f);
-    std::vector<std::uint8_t> HoleQuads = std::vector<std::uint8_t>(std::size_t(32u) * 32u, 0u);
+    std::vector<float> Heights = std::vector<float>(std::size_t(129u) * 129u, 0.0f);
+    std::vector<std::uint8_t> HoleQuads = std::vector<std::uint8_t>(std::size_t(128u) * 128u, 0u);
     std::vector<TerrainChunkRuntimeState> Chunks;
     TerrainLayerStack LayerStack;
     std::vector<std::uint8_t> ErosionFlowMask;

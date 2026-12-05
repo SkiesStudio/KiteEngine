@@ -678,6 +678,7 @@ void EditorLayer::RenderMainMenuBar() {
                 }
                 ImGui::EndMenu();
             }
+            DrawPluginCreateEntityMenuItems();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Simulation")) {

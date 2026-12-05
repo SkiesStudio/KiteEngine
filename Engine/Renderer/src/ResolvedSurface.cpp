@@ -179,15 +179,21 @@ namespace Kite {
         result.PatternSecondary = snapshot.SecondaryColor;
         result.UVScale = snapshot.TileScale;
         result.ShadingModel = static_cast<RHI::RHIShadingModel>(snapshot.PatternMode);
-        result.Roughness = snapshot.PatternMode == 0 || snapshot.PatternMode == 1 ? 0.15f : 0.5f;
-        result.Metallic = snapshot.PatternMode == 0 || snapshot.PatternMode == 1 ? 0.05f : 0.0f;
+        const bool explicitMatte = (snapshot.Roughness > 0.51f);
+        result.Roughness = explicitMatte
+            ? std::clamp(snapshot.Roughness, 0.04f, 1.0f)
+            : (snapshot.PatternMode == 0 || snapshot.PatternMode == 1 ? 0.15f : 0.5f);
+        result.Metallic = explicitMatte
+            ? std::clamp(snapshot.Metallic, 0.0f, 1.0f)
+            : (snapshot.PatternMode == 0 || snapshot.PatternMode == 1 ? 0.05f : 0.0f);
         result.Cull = CullMode::None;
         uint64_t hash = 1469598103934665603ull;
         auto mix = [&](const auto& value) {
             const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
             for (size_t i = 0; i < sizeof(value); ++i) { hash ^= bytes[i]; hash *= 1099511628211ull; }
         };
-        mix(result.BaseColor); mix(result.PatternSecondary); mix(result.UVScale); mix(result.ShadingModel); mix(snapshot.ContentRevision);
+        mix(result.BaseColor); mix(result.PatternSecondary); mix(result.UVScale); mix(result.ShadingModel);
+        mix(result.Roughness); mix(result.Metallic); mix(snapshot.ContentRevision);
         result.Generation = hash ? hash : 1;
         result.Valid = snapshot.PatternMode >= 0 && snapshot.PatternMode <= static_cast<int>(RHI::RHIShadingModel::PackedORMTexturedPBR);
         for (glm::length_t i = 0; i < 4; ++i)

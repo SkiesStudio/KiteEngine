@@ -26,7 +26,8 @@ enum class EditorPanelKind : std::uint32_t {
 enum class EditorPanelSlot : std::uint32_t {
     LeftToolDrawer = 0,
     RightDock = 1,
-    BottomDock = 2
+    BottomDock = 2,
+    ViewportToolbar = 3
 };
 
 enum class EditorPanelTone : std::uint32_t {
@@ -37,6 +38,25 @@ enum class EditorPanelTone : std::uint32_t {
     Warning = 4,
     Error = 5
 };
+
+enum class EditorIconPrimitiveKind : std::uint32_t {
+    Line = 0,           // P[0..1] -> P[2..3], Thickness
+    Rect = 1,           // P[0..1] .. P[2..3], Thickness, Rounding
+    RectFilled = 2,     // P[0..1] .. P[2..3], Rounding
+    Circle = 3,         // P[0..1] center, P[2] radius, Thickness
+    CircleFilled = 4,   // P[0..1] center, P[2] radius
+    TriangleFilled = 5, // P[0..1], P[2..3], P[4..5]
+    QuadFilled = 6      // P[0..1], P[2..3], P[4..5], P[6..7]
+};
+
+struct EditorIconPrimitivePOD {
+    EditorIconPrimitiveKind Kind = EditorIconPrimitiveKind::Line;
+    float P[8]{};
+    float Thickness = 1.6f;
+    float Rounding = 0.0f;
+};
+static_assert(std::is_standard_layout_v<EditorIconPrimitivePOD> &&
+              std::is_trivially_copyable_v<EditorIconPrimitivePOD>);
 
 struct EditorPanelContextPOD {
     std::uint32_t StructSize = sizeof(EditorPanelContextPOD);
@@ -68,9 +88,25 @@ struct EditorPanelDescPOD {
     void (*OnActivated)(void* user, const EditorPanelContextPOD* ctx) = nullptr;
     void (*OnDeactivated)(void* user, const EditorPanelContextPOD* ctx) = nullptr;
     void (*DestroyUser)(void* user) = nullptr;
+    void (*DrawViewportBottomBar)(void* user, const EditorPanelContextPOD* ctx) = nullptr;
 };
 static_assert(std::is_standard_layout_v<EditorPanelDescPOD> &&
               std::is_trivially_copyable_v<EditorPanelDescPOD>);
+
+struct EditorEntityTemplateDescPOD {
+    std::uint32_t StructSize = sizeof(EditorEntityTemplateDescPOD);
+    std::uint32_t Version = SDK::Version;
+    const char* TemplateId = nullptr;       // Must start with "<plugin-id>/"
+    const char* DisplayName = nullptr;      // Menu label & default Entity name, e.g. "Terrain"
+    const char* Category = nullptr;         // Optional submenu (nullptr/"" = top-level in Create Entity)
+    const char* IconName = nullptr;         // e.g. "terrain", "foliage", "spline"
+    const char* ComponentTypeId = nullptr;  // Plugin-owned component attached on creation
+    const char* ActivatePanelId = nullptr;  // Optional ViewportMode panel activated after creation
+    float DefaultPosition[3]{0.0f, 0.0f, 0.0f};
+    std::int32_t SortOrder = 0;
+};
+static_assert(std::is_standard_layout_v<EditorEntityTemplateDescPOD> &&
+              std::is_trivially_copyable_v<EditorEntityTemplateDescPOD>);
 
 struct EditorPanelService {
     std::uint32_t StructSize = sizeof(EditorPanelService);
@@ -126,6 +162,23 @@ struct EditorPanelService {
     bool (*InputText)(void* user, std::uint64_t owner, const char* label, char* buffer, std::uint32_t bufferBytes) = nullptr;
     bool (*AssetDropPicker)(void* user, std::uint64_t owner, const char* label, char* pathBuffer,
                             std::uint32_t bufferBytes, const char* extensionFilter) = nullptr;
+
+    // Plugin-Registered Create Entity Templates
+    EditorPanelStatus (*RegisterEntityTemplate)(void* user, std::uint64_t owner, const EditorEntityTemplateDescPOD* desc) = nullptr;
+    EditorPanelStatus (*UnregisterEntityTemplate)(void* user, std::uint64_t owner, const char* templateId) = nullptr;
+
+    // Godot-style Viewport Toolbar & Compact Bar Host Widgets
+    bool (*ViewportToolIconButton)(void* user, std::uint64_t owner, const char* id, const char* iconName,
+                                   const char* shortLabel, const char* tooltip, bool active,
+                                   const EditorIconPrimitivePOD* customGlyphOps,
+                                   std::uint32_t customGlyphOpCount) = nullptr;
+    void (*OpenToolPopover)(void* user, std::uint64_t owner, const char* id) = nullptr;
+    bool (*BeginToolPopover)(void* user, std::uint64_t owner, const char* id) = nullptr;
+    void (*EndToolPopover)(void* user, std::uint64_t owner) = nullptr;
+    bool (*CompactSliderFloat)(void* user, std::uint64_t owner, const char* label, float* value,
+                               float minVal, float maxVal, float width, const char* format) = nullptr;
+    bool (*CompactSliderInt)(void* user, std::uint64_t owner, const char* label, std::int32_t* value,
+                             std::int32_t minVal, std::int32_t maxVal, float width) = nullptr;
 };
 static_assert(std::is_standard_layout_v<EditorPanelService> &&
               std::is_trivially_copyable_v<EditorPanelService>);
