@@ -23,6 +23,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -160,6 +162,79 @@ namespace {
             if (!viewTargets || !secondaryViewTargets) {
                 return Check(false, std::string(tag) + ": RHIViewTargets::Configure failed.");
             }
+
+            auto readbackColorPixels = [&](std::vector<uint32_t>& outPixels) {
+                outPixels.clear();
+                const auto colLease = device.GetResources().AcquireNative(col.GetNative());
+                const auto colState = colLease
+                    ? device.GetResources().GetTextureState(colLease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                    : std::nullopt;
+                const RHI::RHIResourceLayout curLayout = colState.has_value()
+                    ? FromNRILayout(colState->layout)
+                    : RHI::RHIResourceLayout::ShaderResource;
+                const uint64_t rowPitch = static_cast<uint64_t>(kW) * sizeof(uint32_t);
+                const uint64_t byteSize = rowPitch * kH;
+                RHI::RHIBuffer rb;
+                RHI::RHIBufferDesc rbDesc{};
+                rbDesc.Size = byteSize;
+                rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+                rbDesc.DebugName = "M29VSMColorReadback";
+                if (!rb.Init(rbDesc)) {
+                    return;
+                }
+                RHI::RHICommandBuffer cmd;
+                if (cmd.Init(device.GetGraphicsQueue()) && cmd.Begin()) {
+                    cmd.KeepAlive(col.AcquireLease());
+                    cmd.KeepAlive(rb.AcquireLease());
+                    if (curLayout != RHI::RHIResourceLayout::CopySource) {
+                        cmd.TransitionTexture(col.GetNative(), curLayout, RHI::RHIResourceLayout::CopySource);
+                    }
+                    nri::TextureDataLayoutDesc dl{};
+                    dl.rowPitch = static_cast<uint32_t>(rowPitch);
+                    dl.slicePitch = static_cast<uint32_t>(byteSize);
+                    nri::TextureRegionDesc region{};
+                    region.width = static_cast<nri::Dim_t>(kW);
+                    region.height = static_cast<nri::Dim_t>(kH);
+                    region.depth = 1u;
+                    cmd.ReadbackTextureToBuffer(*rb.GetNative(), dl, *col.GetNative(), region);
+                    if (curLayout != RHI::RHIResourceLayout::CopySource) {
+                        cmd.TransitionTexture(col.GetNative(), RHI::RHIResourceLayout::CopySource, curLayout);
+                    }
+                    cmd.End();
+                    if (cmd.Submit() && device.WaitIdle()) {
+                        if (const auto* mapped = static_cast<const uint32_t*>(rb.Map())) {
+                            outPixels.assign(mapped, mapped + (static_cast<size_t>(kW) * kH));
+                            rb.Unmap();
+                        }
+                    }
+                }
+            };
+
+            auto samplePatchLuma = [&](const std::vector<uint32_t>& colorPixels,
+                                       const PerspectiveCamera& probeCam,
+                                       const glm::vec3& wp,
+                                       int& outPx,
+                                       int& outPy) -> float {
+                const glm::vec4 clip = probeCam.GetViewProjectionMatrixZO() * glm::vec4(wp, 1.0f);
+                if (clip.w <= 1e-5f) return -1.0f;
+                const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                outPx = std::clamp(static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(kW)), 1, static_cast<int>(kW) - 2);
+                outPy = std::clamp(static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(kH)), 1, static_cast<int>(kH) - 2);
+                if (colorPixels.size() < static_cast<size_t>(kW) * kH) return -1.0f;
+                float lumaSum = 0.0f;
+                int count = 0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const uint32_t rgba = colorPixels[static_cast<size_t>(outPy + dy) * kW + static_cast<size_t>(outPx + dx)];
+                        const float r = static_cast<float>((rgba >> 0u) & 0xFFu) / 255.0f;
+                        const float g = static_cast<float>((rgba >> 8u) & 0xFFu) / 255.0f;
+                        const float b = static_cast<float>((rgba >> 16u) & 0xFFu) / 255.0f;
+                        lumaSum += 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                        ++count;
+                    }
+                }
+                return count > 0 ? (lumaSum / static_cast<float>(count)) : -1.0f;
+            };
 
             const std::filesystem::path decalMatPath = scratchDir / "vsm_decal_red.kitemat";
             WriteTextFile(decalMatPath,
@@ -531,74 +606,11 @@ namespace {
                                 std::string(tag) + ": Directional shadow probe VSM frame must succeed");
                 }
                 {
-                    const auto colLease = device.GetResources().AcquireNative(col.GetNative());
-                    const auto colState = colLease
-                        ? device.GetResources().GetTextureState(colLease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
-                        : std::nullopt;
-                    const RHI::RHIResourceLayout curLayout = colState.has_value()
-                        ? FromNRILayout(colState->layout)
-                        : RHI::RHIResourceLayout::ShaderResource;
-                    const uint64_t rowPitch = static_cast<uint64_t>(kW) * sizeof(uint32_t);
-                    const uint64_t byteSize = rowPitch * kH;
-                    RHI::RHIBuffer rb;
-                    RHI::RHIBufferDesc rbDesc{};
-                    rbDesc.Size = byteSize;
-                    rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
-                    rbDesc.DebugName = "M29VSMColorReadback";
-                    bool rbOk = rb.Init(rbDesc);
                     std::vector<uint32_t> colorPixels;
-                    if (rbOk) {
-                        RHI::RHICommandBuffer cmd;
-                        if (cmd.Init(device.GetGraphicsQueue()) && cmd.Begin()) {
-                            cmd.KeepAlive(col.AcquireLease());
-                            cmd.KeepAlive(rb.AcquireLease());
-                            if (curLayout != RHI::RHIResourceLayout::CopySource) {
-                                cmd.TransitionTexture(col.GetNative(), curLayout, RHI::RHIResourceLayout::CopySource);
-                            }
-                            nri::TextureDataLayoutDesc dl{};
-                            dl.rowPitch = static_cast<uint32_t>(rowPitch);
-                            dl.slicePitch = static_cast<uint32_t>(byteSize);
-                            nri::TextureRegionDesc region{};
-                            region.width = static_cast<nri::Dim_t>(kW);
-                            region.height = static_cast<nri::Dim_t>(kH);
-                            region.depth = 1u;
-                            cmd.ReadbackTextureToBuffer(*rb.GetNative(), dl, *col.GetNative(), region);
-                            if (curLayout != RHI::RHIResourceLayout::CopySource) {
-                                cmd.TransitionTexture(col.GetNative(), RHI::RHIResourceLayout::CopySource, curLayout);
-                            }
-                            cmd.End();
-                            if (cmd.Submit() && device.WaitIdle()) {
-                                if (const auto* mapped = static_cast<const uint32_t*>(rb.Map())) {
-                                    colorPixels.assign(mapped, mapped + (static_cast<size_t>(kW) * kH));
-                                    rb.Unmap();
-                                }
-                            }
-                        }
-                    }
-                    auto samplePatchLuma = [&](const glm::vec3& wp, int& outPx, int& outPy) -> float {
-                        const glm::vec4 clip = cam.GetViewProjectionMatrixZO() * glm::vec4(wp, 1.0f);
-                        if (clip.w <= 1e-5f) return -1.0f;
-                        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
-                        outPx = std::clamp(static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(kW)), 1, static_cast<int>(kW) - 2);
-                        outPy = std::clamp(static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(kH)), 1, static_cast<int>(kH) - 2);
-                        if (colorPixels.size() < static_cast<size_t>(kW) * kH) return -1.0f;
-                        float lumaSum = 0.0f;
-                        int count = 0;
-                        for (int dy = -1; dy <= 1; ++dy) {
-                            for (int dx = -1; dx <= 1; ++dx) {
-                                const uint32_t rgba = colorPixels[static_cast<size_t>(outPy + dy) * kW + static_cast<size_t>(outPx + dx)];
-                                const float r = static_cast<float>((rgba >> 0u) & 0xFFu) / 255.0f;
-                                const float g = static_cast<float>((rgba >> 8u) & 0xFFu) / 255.0f;
-                                const float b = static_cast<float>((rgba >> 16u) & 0xFFu) / 255.0f;
-                                lumaSum += 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                                ++count;
-                            }
-                        }
-                        return count > 0 ? (lumaSum / static_cast<float>(count)) : -1.0f;
-                    };
+                    readbackColorPixels(colorPixels);
                     int shPx = 0, shPy = 0, litPx = 0, litPy = 0;
-                    const float shadowedMeanLuma = samplePatchLuma({ -0.65f, -0.75f, -3.11f }, shPx, shPy);
-                    const float litMeanLuma = samplePatchLuma({ 1.25f, -0.75f, -3.00f }, litPx, litPy);
+                    const float shadowedMeanLuma = samplePatchLuma(colorPixels, cam, { -0.65f, -0.75f, -3.11f }, shPx, shPy);
+                    const float litMeanLuma = samplePatchLuma(colorPixels, cam, { 1.25f, -0.75f, -3.00f }, litPx, litPy);
                     std::cout << "[DIAG-1F] " << tag
                               << " Shadowed(" << shPx << "," << shPy << ")=" << shadowedMeanLuma
                               << " Lit(" << litPx << "," << litPy << ")=" << litMeanLuma << "\n";
@@ -667,6 +679,305 @@ namespace {
             ok &= Check(renderer.GetVSMViewManagerCountForTest() == 1u &&
                         memReg.GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes == baselinePoolBytes + kPoolBytes,
                         std::string(tag) + ": RetireView(42) must destroy secondary VSM manager and release 64 MB");
+
+            // 4. Toroidal moving-camera cache hit (>= 90%) across simultaneous 3D X/Y/Z translation
+            {
+                RenderWorld moveWorld{};
+                moveWorld.DirectionalLight = RenderDirectionalLight{};
+                moveWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                moveWorld.DirectionalLight->Intensity = 2.0f;
+                moveWorld.DirectionalLight->AmbientIntensity = 0.05f;
+                moveWorld.DirectionalLight->CastsShadows = true;
+                moveWorld.Meshes.push_back(world.Meshes[0]);
+                RenderMeshInstance moveCaster = world.Meshes[1];
+                moveCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
+                moveCaster.PrevWorldTransform = moveCaster.WorldTransform;
+                moveWorld.Meshes.push_back(moveCaster);
+
+                PerspectiveCamera moveCam;
+                moveCam.SetPosition({ 0.0f, 1.2f, 2.2f });
+                moveCam.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+
+                for (int f = 0; f < 2; ++f) {
+                    renderer.RenderWorldView(moveWorld, moveCam, &col, &dep, settings, nullptr, viewTargets, f == 0);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Check 4 warmup frame must succeed");
+                }
+
+                float minSteadyMoveHit = 1.0f;
+                float sumSteadyMoveHit = 0.0f;
+                int steadyMoveCount = 0;
+                for (int step = 0; step < 5; ++step) {
+                    const glm::vec3 p = moveCam.GetPosition() + glm::vec3(0.22f, 0.04f, -0.15f);
+                    moveCam.SetPosition(p);
+                    renderer.RenderWorldView(moveWorld, moveCam, &col, &dep, settings, nullptr, viewTargets, false);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Check 4 moving camera frame must succeed");
+                    const auto mt = renderer.GetVSMTelemetryForView(0ull);
+                    ok &= Check(mt.PhysicalPagesAllocated <= mt.PhysicalPagesCapacity,
+                                std::string(tag) + ": Moving camera must stay within physical page capacity");
+                    if (step >= 1) {
+                        minSteadyMoveHit = std::min(minSteadyMoveHit, mt.CacheHitRate);
+                        sumSteadyMoveHit += mt.CacheHitRate;
+                        ++steadyMoveCount;
+                    }
+                }
+                const float meanMoveHit = steadyMoveCount > 0 ? (sumSteadyMoveHit / static_cast<float>(steadyMoveCount)) : 0.0f;
+                std::cout << "[DIAG-4] " << tag
+                          << " MeanMoveHit=" << meanMoveHit
+                          << " MinMoveHit=" << minSteadyMoveHit << "\n";
+                ok &= Check(meanMoveHit >= 0.90f && minSteadyMoveHit >= 0.85f,
+                            std::string(tag) + ": Toroidal moving camera must maintain >= 90% mean cache hit");
+
+                std::vector<uint32_t> movePixels;
+                readbackColorPixels(movePixels);
+                int shPx = 0, shPy = 0, litPx = 0, litPy = 0;
+                const float shLuma = samplePatchLuma(movePixels, moveCam, { -0.65f, -0.75f, -3.11f }, shPx, shPy);
+                const float litLuma = samplePatchLuma(movePixels, moveCam, { 1.25f, -0.75f, -3.00f }, litPx, litPy);
+                ok &= Check(shLuma >= 0.0f && litLuma > 0.05f && litLuma > shLuma * 1.15f,
+                            std::string(tag) + ": Moving camera directional shadow must stay locked without drift");
+            }
+
+            // 5. Play-Mode mover (HasMotionHistory=true), spawn, CastsShadows toggle & deletion invalidation
+            {
+                RenderWorld playWorld{};
+                playWorld.DirectionalLight = RenderDirectionalLight{};
+                playWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                playWorld.DirectionalLight->Intensity = 2.0f;
+                playWorld.DirectionalLight->CastsShadows = true;
+                playWorld.Meshes.push_back(world.Meshes[0]);
+                RenderMeshInstance playCaster = world.Meshes[1];
+                playCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
+                playCaster.PrevWorldTransform = playCaster.WorldTransform;
+                playCaster.HasMotionHistory = true;
+                playWorld.Meshes.push_back(playCaster);
+
+                for (int f = 0; f < 3; ++f) {
+                    renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, f == 0);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Check 5 warmup frame must succeed");
+                }
+                auto* vsmMgr = renderer.GetVSMManagerForTest(0ull);
+                ok &= Check(vsmMgr != nullptr && vsmMgr->GetTelemetry().DirtyPagesInvalidated == 0u,
+                            std::string(tag) + ": Check 5 static frame must settle to 0 dirty pages");
+
+                // 5a. Play-Mode motion transform delta
+                playWorld.Meshes[1].PrevWorldTransform = playWorld.Meshes[1].WorldTransform;
+                playWorld.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 1.4f, 0.0f, -3.0f });
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                VSMCullTelemetry playMoveCull{};
+                const bool pmOk = renderer.ReadbackLastVSMCullTelemetryForTest(playMoveCull);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() && vsmMgr != nullptr &&
+                            vsmMgr->GetLastInvalidationSummary().MovedOrResizedCasters >= 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u &&
+                            pmOk && (playMoveCull.SWBinnedTiles + playMoveCull.HWBinnedTiles) > 0u,
+                            std::string(tag) + ": Play-Mode caster move must invalidate and bin dirty VSM tiles");
+
+                // 5b. Spawn new shadow caster
+                RenderMeshInstance spawned = playCaster;
+                spawned.EntityID = 109u;
+                spawned.StableUUID = 109ull;
+                spawned.WorldTransform = glm::translate(glm::mat4(1.0f), { -1.2f, 0.0f, -3.0f });
+                spawned.PrevWorldTransform = spawned.WorldTransform;
+                playWorld.Meshes.push_back(spawned);
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() && vsmMgr != nullptr &&
+                            vsmMgr->GetLastInvalidationSummary().SpawnedCasters >= 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u,
+                            std::string(tag) + ": Spawned caster must invalidate overlapping VSM pages");
+
+                // Settle 1 frame before toggle check
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                            std::string(tag) + ": Check 5 settle frame must succeed");
+
+                // 5c. Toggle CastsShadows off
+                playWorld.Meshes.back().CastsShadows = false;
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() && vsmMgr != nullptr &&
+                            vsmMgr->GetLastInvalidationSummary().ToggledCasters >= 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u,
+                            std::string(tag) + ": CastsShadows toggle off must invalidate cached VSM pages");
+
+                // Re-enable & delete caster
+                playWorld.Meshes.back().CastsShadows = true;
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                            std::string(tag) + ": Check 5 re-enable frame must succeed");
+                playWorld.Meshes.pop_back();
+                renderer.RenderWorldView(playWorld, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() && vsmMgr != nullptr &&
+                            vsmMgr->GetLastInvalidationSummary().DeletedCasters >= 1u &&
+                            vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u,
+                            std::string(tag) + ": Deleted caster must invalidate previous footprint in VSM");
+            }
+
+            // 6. M23 CSM parity + all VSMFilterModes (HardPCF/SoftPCF/PCSS/SMRT) + local spot VSM shadow darkening
+            {
+                RenderWorld probeWorld{};
+                probeWorld.DirectionalLight = RenderDirectionalLight{};
+                probeWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                probeWorld.DirectionalLight->Intensity = 2.0f;
+                probeWorld.DirectionalLight->AmbientIntensity = 0.05f;
+                probeWorld.DirectionalLight->CastsShadows = true;
+                probeWorld.Meshes.push_back(world.Meshes[0]);
+                RenderMeshInstance probeCaster = world.Meshes[1];
+                probeCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
+                probeCaster.PrevWorldTransform = probeCaster.WorldTransform;
+                probeWorld.Meshes.push_back(probeCaster);
+
+                SceneRenderSettings m23Settings = settings;
+                m23Settings.ForceM23Shadows = true;
+                renderer.RenderWorldView(probeWorld, cam, &col, &dep, m23Settings, nullptr, viewTargets, true);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                            renderer.GetLastEffectiveViewRoute().ShadowRoute == EffectiveShadowRoute::M23CascadedAndLocal,
+                            std::string(tag) + ": ForceM23Shadows=true must route to M23CascadedAndLocal");
+                std::vector<uint32_t> m23Pixels;
+                readbackColorPixels(m23Pixels);
+                int px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+                const float m23ShadowLuma = samplePatchLuma(m23Pixels, cam, { -0.65f, -0.75f, -3.11f }, px0, py0);
+                const float m23LitLuma = samplePatchLuma(m23Pixels, cam, { 1.25f, -0.75f, -3.00f }, px1, py1);
+                ok &= Check(m23ShadowLuma >= 0.0f && m23LitLuma > 0.05f && m23LitLuma > m23ShadowLuma * 1.15f,
+                            std::string(tag) + ": M23 CSM reference render must produce valid shadow contrast");
+
+                const VSMFilterMode modes[] = {
+                    VSMFilterMode::HardPCF,
+                    VSMFilterMode::SoftPCF,
+                    VSMFilterMode::PCSS,
+                    VSMFilterMode::SMRT
+                };
+                for (const auto mode : modes) {
+                    SceneRenderSettings filterSettings = settings;
+                    filterSettings.VSMFilter = mode;
+                    for (int pf = 0; pf < 2; ++pf) {
+                        renderer.RenderWorldView(probeWorld, cam, &col, &dep, filterSettings, nullptr, viewTargets, pf == 0);
+                        ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                    std::string(tag) + ": VSM filter mode frame must succeed");
+                    }
+                    std::vector<uint32_t> filterPixels;
+                    readbackColorPixels(filterPixels);
+                    const float shL = samplePatchLuma(filterPixels, cam, { -0.65f, -0.75f, -3.11f }, px0, py0);
+                    const float litL = samplePatchLuma(filterPixels, cam, { 1.25f, -0.75f, -3.00f }, px1, py1);
+                    std::cout << "[DIAG-6] " << tag
+                              << " Filter=" << static_cast<uint32_t>(mode)
+                              << " Shadow=" << shL << " (M23=" << m23ShadowLuma << ")"
+                              << " Lit=" << litL << " (M23=" << m23LitLuma << ")\n";
+                    ok &= Check(shL >= 0.0f && litL > 0.05f && litL > shL * 1.15f &&
+                                std::abs(litL - m23LitLuma) < 0.25f &&
+                                std::abs(shL - m23ShadowLuma) < 0.25f,
+                                std::string(tag) + ": VSM filter mode must match M23 directional lighting/shadow parity");
+                }
+
+                // Local Spot Light VSM shadow darkening verification
+                RenderWorld spotWorld{};
+                spotWorld.DirectionalLight = RenderDirectionalLight{};
+                spotWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f));
+                spotWorld.DirectionalLight->Intensity = 0.0f;
+                spotWorld.DirectionalLight->AmbientIntensity = 0.02f;
+                spotWorld.DirectionalLight->CastsShadows = false;
+                spotWorld.Meshes = probeWorld.Meshes;
+                RenderSpotLight localSpot{};
+                localSpot.Position = { 2.0f, 2.0f, -2.8f };
+                localSpot.Direction = glm::normalize(glm::vec3(-2.0f, -2.75f, -0.2f));
+                localSpot.Color = { 1.0f, 1.0f, 1.0f };
+                localSpot.Intensity = 40.0f;
+                localSpot.Range = 20.0f;
+                localSpot.InnerAngle = 35.0f;
+                localSpot.OuterAngle = 55.0f;
+                localSpot.Shadows.CastShadows = true;
+                localSpot.Shadows.NearPlane = 0.25f;
+                spotWorld.SpotLights.push_back(localSpot);
+
+                for (int pf = 0; pf < 2; ++pf) {
+                    renderer.RenderWorldView(spotWorld, cam, &col, &dep, settings, nullptr, viewTargets, pf == 0);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Local spot VSM frame must succeed");
+                }
+                const auto spotTele = renderer.GetVSMTelemetryForView(0ull);
+                std::vector<uint32_t> spotPixels;
+                readbackColorPixels(spotPixels);
+                const float spotShLuma = samplePatchLuma(spotPixels, cam, { -0.75f, -0.75f, -3.075f }, px0, py0);
+                const float spotLitLuma = samplePatchLuma(spotPixels, cam, { 1.25f, -0.75f, -3.00f }, px1, py1);
+                std::cout << "[DIAG-6-SPOT] " << tag
+                          << " LocViews=" << spotTele.ActiveLocalVSMViews
+                          << " MarkLoc=" << spotTele.MarkedLocalPagesGPU
+                          << " SpotShadow=" << spotShLuma
+                          << " SpotLit=" << spotLitLuma << "\n";
+                ok &= Check(spotTele.Active && spotTele.ActiveLocalVSMViews == 1u &&
+                            spotTele.MarkedLocalPagesGPU > 0u &&
+                            spotShLuma >= 0.0f && spotLitLuma > 0.05f &&
+                            spotLitLuma > spotShLuma * 1.15f,
+                            std::string(tag) + ": Local spot light VSM must darken shadowed floor vs lit floor");
+            }
+
+            // 7. Pool exhaustion stress test (16 MB / 256 pages with 12 spots + 2 points) + clean 64 MB restore
+            {
+                RenderWorld stressWorld{};
+                stressWorld.DirectionalLight = RenderDirectionalLight{};
+                stressWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                stressWorld.DirectionalLight->Intensity = 2.0f;
+                stressWorld.DirectionalLight->AmbientIntensity = 0.05f;
+                stressWorld.DirectionalLight->CastsShadows = true;
+                stressWorld.Meshes.push_back(world.Meshes[0]);
+                RenderMeshInstance stressCaster = world.Meshes[1];
+                stressCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
+                stressCaster.PrevWorldTransform = stressCaster.WorldTransform;
+                stressWorld.Meshes.push_back(stressCaster);
+
+                for (int si = 0; si < 12; ++si) {
+                    RenderSpotLight sp{};
+                    const float angle = static_cast<float>(si) * (6.283185f / 12.0f);
+                    sp.Position = { std::cos(angle) * 2.5f, 2.5f, -3.0f + std::sin(angle) * 2.5f };
+                    sp.Direction = glm::normalize(glm::vec3(0.0f, -0.75f, -3.0f) - sp.Position);
+                    sp.Range = 16.0f;
+                    sp.Intensity = 0.05f;
+                    sp.OuterAngle = 45.0f;
+                    sp.Shadows.CastShadows = true;
+                    stressWorld.SpotLights.push_back(sp);
+                }
+                for (int pi = 0; pi < 2; ++pi) {
+                    RenderPointLight pt{};
+                    pt.Position = { (pi == 0 ? -1.5f : 1.5f), 2.0f, -2.5f };
+                    pt.Radius = 12.0f;
+                    pt.Intensity = 0.05f;
+                    pt.Shadows.CastShadows = true;
+                    stressWorld.PointLights.push_back(pt);
+                }
+
+                SceneRenderSettings tightSettings = settings;
+                tightSettings.VSMPhysicalPoolBudgetMB = 16u;
+                tightSettings.VSMAllowM23ExhaustionFallback = false;
+                VSMRenderTelemetry lastStressTele{};
+                for (int sf = 0; sf < 5; ++sf) {
+                    renderer.RenderWorldView(stressWorld, cam, &col, &dep, tightSettings, nullptr, viewTargets, sf == 0);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Check 7 tight 16MB stress frame must succeed");
+                    lastStressTele = renderer.GetVSMTelemetryForView(0ull);
+                    ok &= Check(lastStressTele.Active && lastStressTele.PhysicalPagesCapacity == 256u &&
+                                lastStressTele.PhysicalPagesAllocated <= 256u &&
+                                memReg.GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes == baselinePoolBytes + (16ull * 1024ull * 1024ull),
+                                std::string(tag) + ": 16 MB VSM pool must never overflow 256 physical pages");
+                }
+                std::vector<uint32_t> stressPixels;
+                readbackColorPixels(stressPixels);
+                int px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+                const float stSh = samplePatchLuma(stressPixels, cam, { -0.65f, -0.75f, -3.11f }, px0, py0);
+                const float stLit = samplePatchLuma(stressPixels, cam, { 1.25f, -0.75f, -3.00f }, px1, py1);
+                std::cout << "[DIAG-7] " << tag
+                          << " LocViews=" << lastStressTele.ActiveLocalVSMViews
+                          << " Alloc=" << lastStressTele.PhysicalPagesAllocated << "/" << lastStressTele.PhysicalPagesCapacity
+                          << " Bias=" << lastStressTele.ActiveLocalMipBias
+                          << " 16MB Stress Shadow=" << stSh << " Lit=" << stLit << "\n";
+                ok &= Check(stSh >= 0.0f && stLit > 0.05f && stLit > stSh * 1.15f,
+                            std::string(tag) + ": Tight 16MB overlapping-light stress must retain valid directional shadow");
+
+                // Restore 64 MB budget cleanly and verify telemetry matches 64 MB
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, true);
+                ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                            renderer.GetVSMTelemetryForView(0ull).PhysicalPagesCapacity == 1024u &&
+                            memReg.GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes == baselinePoolBytes + kPoolBytes,
+                            std::string(tag) + ": Restoring 64 MB VSM pool budget must succeed cleanly");
+            }
 
             ok &= Check(!device.GetFirstError().has_value(),
                         std::string(tag) + ": Zero RHI validation errors allowed");

@@ -25,9 +25,13 @@ namespace Kite {
         if (m_Initialized && m_PoolConfig.PoolDim == cfg.PoolDim && m_PhysicalPagePool.IsValid()) {
             return true;
         }
+        if (m_Initialized) {
+            device.WaitIdle();
+        }
 
         ReleaseTelemetryAllocation();
         m_PhysicalPagePool.Shutdown();
+        m_PhysicalPoolLastLayout = RHI::RHIResourceLayout::Undefined;
 
         auto poolDesc = RHI::RHITextureDesc::StorageTexture2D(
             cfg.PoolDim, cfg.PoolDim, RHI::RHITextureFormat::R32_UINT, "VSMPhysicalPagePool");
@@ -194,6 +198,7 @@ namespace Kite {
         m_DirtyTileListUploadedOnGPU = false;
         m_PhysicalPoolInitializedOnGPU = false;
         m_DirtyPyramidInitializedOnGPU = false;
+        m_PhysicalPoolLastLayout = RHI::RHIResourceLayout::Undefined;
         m_Initialized = false;
     }
 
