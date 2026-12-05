@@ -46,48 +46,48 @@ namespace Kite::EditorTheme {
         colors[ImGuiCol_TitleBgCollapsed]       = BgVoid;
         colors[ImGuiCol_MenuBarBg]              = BgElevated;
 
-        // Scrollbars
-        colors[ImGuiCol_ScrollbarBg]            = ImVec4(BgVoid.x, BgVoid.y, BgVoid.z, 0.55f);
-        colors[ImGuiCol_ScrollbarGrab]          = ImVec4(0.24f, 0.25f, 0.30f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered]   = ImVec4(0.32f, 0.33f, 0.40f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.42f, 0.44f, 0.52f, 1.00f);
+        // Scrollbars (pure neutral graphite)
+        colors[ImGuiCol_ScrollbarBg]            = ImVec4(BgVoid.x, BgVoid.y, BgVoid.z, 0.60f);
+        colors[ImGuiCol_ScrollbarGrab]          = ImVec4(0.22f, 0.22f, 0.22f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered]   = ImVec4(0.30f, 0.30f, 0.30f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabActive]    = ImVec4(0.40f, 0.40f, 0.40f, 1.00f);
 
-        // Accents & interactive states
-        colors[ImGuiCol_CheckMark]              = AccentBlue;
-        colors[ImGuiCol_SliderGrab]             = AccentBlue;
-        colors[ImGuiCol_SliderGrabActive]       = AccentBlueHover;
+        // Accents & interactive states (Warm Amber)
+        colors[ImGuiCol_CheckMark]              = AccentPrimary;
+        colors[ImGuiCol_SliderGrab]             = AccentPrimary;
+        colors[ImGuiCol_SliderGrabActive]       = AccentPrimaryHover;
 
         // Buttons
         colors[ImGuiCol_Button]                 = BgElevated;
         colors[ImGuiCol_ButtonHovered]          = BgHover;
-        colors[ImGuiCol_ButtonActive]           = AccentBlue;
+        colors[ImGuiCol_ButtonActive]           = BgActive;
 
         // Headers / Tree nodes / Selectables
         colors[ImGuiCol_Header]                 = BgHeader;
         colors[ImGuiCol_HeaderHovered]          = BgHover;
-        colors[ImGuiCol_HeaderActive]           = AccentBlueSoft;
+        colors[ImGuiCol_HeaderActive]           = AccentPrimarySoft;
 
         // Separators & Docking Splitters
         colors[ImGuiCol_Separator]              = SeparatorLine;
-        colors[ImGuiCol_SeparatorHovered]       = AccentBlue;
-        colors[ImGuiCol_SeparatorActive]        = AccentBlueHover;
+        colors[ImGuiCol_SeparatorHovered]       = AccentPrimary;
+        colors[ImGuiCol_SeparatorActive]        = AccentPrimaryHover;
 
         // Resize grips
-        colors[ImGuiCol_ResizeGrip]             = ImVec4(0.28f, 0.29f, 0.35f, 0.35f);
-        colors[ImGuiCol_ResizeGripHovered]      = ImVec4(AccentBlue.x, AccentBlue.y, AccentBlue.z, 0.70f);
-        colors[ImGuiCol_ResizeGripActive]       = AccentBlue;
+        colors[ImGuiCol_ResizeGrip]             = ImVec4(0.26f, 0.26f, 0.26f, 0.35f);
+        colors[ImGuiCol_ResizeGripHovered]      = ImVec4(AccentPrimary.x, AccentPrimary.y, AccentPrimary.z, 0.70f);
+        colors[ImGuiCol_ResizeGripActive]       = AccentPrimary;
 
-        // Tabs (UE5 sharp docked tabs)
+        // Tabs (Matte docked tabs with subtle Warm Amber top accent)
         colors[ImGuiCol_Tab]                    = BgVoid;
         colors[ImGuiCol_TabHovered]             = BgElevated;
         colors[ImGuiCol_TabSelected]            = BgPanel;
-        colors[ImGuiCol_TabSelectedOverline]    = AccentBlue;
+        colors[ImGuiCol_TabSelectedOverline]    = AccentPrimary;
         colors[ImGuiCol_TabDimmed]              = BgVoid;
-        colors[ImGuiCol_TabDimmedSelected]      = ImVec4(0.102f, 0.102f, 0.125f, 1.00f);
-        colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(AccentBlue.x, AccentBlue.y, AccentBlue.z, 0.45f);
+        colors[ImGuiCol_TabDimmedSelected]      = ImVec4(0.115f, 0.115f, 0.115f, 1.00f);
+        colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(AccentPrimary.x, AccentPrimary.y, AccentPrimary.z, 0.40f);
 
         // Docking
-        colors[ImGuiCol_DockingPreview]         = ImVec4(AccentBlue.x, AccentBlue.y, AccentBlue.z, 0.42f);
+        colors[ImGuiCol_DockingPreview]         = ImVec4(AccentPrimary.x, AccentPrimary.y, AccentPrimary.z, 0.38f);
         colors[ImGuiCol_DockingEmptyBg]         = BgVoid;
 
         // Tables & Property grids
@@ -95,46 +95,46 @@ namespace Kite::EditorTheme {
         colors[ImGuiCol_TableBorderStrong]      = BorderStrong;
         colors[ImGuiCol_TableBorderLight]       = BorderSubtle;
         colors[ImGuiCol_TableRowBg]             = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-        colors[ImGuiCol_TableRowBgAlt]          = ImVec4(1.0f, 1.0f, 1.0f, 0.018f);
+        colors[ImGuiCol_TableRowBgAlt]          = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
 
         // Plots, DragDrop & Keyboard Navigation
-        colors[ImGuiCol_PlotLines]              = AccentBlue;
-        colors[ImGuiCol_PlotLinesHovered]       = AccentBlueHover;
+        colors[ImGuiCol_PlotLines]              = AccentPrimary;
+        colors[ImGuiCol_PlotLinesHovered]       = AccentPrimaryHover;
         colors[ImGuiCol_PlotHistogram]          = PlayGreen;
         colors[ImGuiCol_PlotHistogramHovered]   = CompileCyan;
-        colors[ImGuiCol_DragDropTarget]         = ImVec4(AccentBlue.x, AccentBlue.y, AccentBlue.z, 0.92f);
-        colors[ImGuiCol_NavCursor]              = AccentBlue;
-        colors[ImGuiCol_NavWindowingHighlight]  = ImVec4(AccentBlue.x, AccentBlue.y, AccentBlue.z, 0.70f);
-        colors[ImGuiCol_NavWindowingDimBg]      = ImVec4(0.03f, 0.03f, 0.05f, 0.50f);
-        colors[ImGuiCol_ModalWindowDimBg]       = ImVec4(0.02f, 0.02f, 0.04f, 0.62f);
+        colors[ImGuiCol_DragDropTarget]         = ImVec4(AccentPrimary.x, AccentPrimary.y, AccentPrimary.z, 0.90f);
+        colors[ImGuiCol_NavCursor]              = AccentPrimary;
+        colors[ImGuiCol_NavWindowingHighlight]  = ImVec4(AccentPrimary.x, AccentPrimary.y, AccentPrimary.z, 0.70f);
+        colors[ImGuiCol_NavWindowingDimBg]      = ImVec4(0.02f, 0.02f, 0.02f, 0.55f);
+        colors[ImGuiCol_ModalWindowDimBg]       = ImVec4(0.02f, 0.02f, 0.02f, 0.65f);
     }
 
     void ApplyObsidianMetrics(ImGuiStyle& style, float dpiScale) {
         const float s = (dpiScale > 0.5f) ? dpiScale : 1.0f;
 
         style.WindowRounding         = 0.0f;
-        style.ChildRounding          = 3.0f;
-        style.FrameRounding          = 3.0f;
-        style.PopupRounding          = 4.0f;
+        style.ChildRounding          = 3.5f;
+        style.FrameRounding          = 3.5f;
+        style.PopupRounding          = 5.0f;
         style.ScrollbarRounding      = 4.0f;
-        style.GrabRounding           = 2.5f;
+        style.GrabRounding           = 3.0f;
         style.TabRounding            = 3.0f;
         style.TreeLinesRounding      = 2.0f;
 
-        style.WindowPadding          = ImVec2(8.0f * s, 8.0f * s);
-        style.FramePadding           = ImVec2(8.0f * s, 4.0f * s);
-        style.CellPadding            = ImVec2(6.0f * s, 4.0f * s);
-        style.ItemSpacing            = ImVec2(6.0f * s, 5.0f * s);
+        style.WindowPadding          = ImVec2(7.0f * s, 7.0f * s);
+        style.FramePadding           = ImVec2(7.0f * s, 4.0f * s);
+        style.CellPadding            = ImVec2(6.0f * s, 3.0f * s);
+        style.ItemSpacing            = ImVec2(6.0f * s, 4.0f * s);
         style.ItemInnerSpacing       = ImVec2(5.0f * s, 4.0f * s);
         style.TouchExtraPadding      = ImVec2(0.0f, 0.0f);
-        style.IndentSpacing          = 15.0f * s;
-        style.ScrollbarSize          = 11.0f * s;
-        style.GrabMinSize            = 9.0f * s;
+        style.IndentSpacing          = 14.0f * s;
+        style.ScrollbarSize          = 10.0f * s;
+        style.GrabMinSize            = 8.0f * s;
 
         style.WindowBorderSize       = 1.0f;
         style.ChildBorderSize        = 1.0f;
         style.PopupBorderSize        = 1.0f;
-        style.FrameBorderSize        = 1.0f;
+        style.FrameBorderSize        = 0.0f;
         style.TabBorderSize          = 0.0f;
         style.TabBarBorderSize       = 1.0f;
         style.TabBarOverlineSize     = 2.0f;

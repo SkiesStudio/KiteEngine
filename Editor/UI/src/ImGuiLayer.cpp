@@ -307,10 +307,10 @@ namespace Kite {
             codePath = ResolveEditorFontFile("Cousine-Regular.ttf");
         }
 
-        const float regularSize = 15.5f * scale;
-        const float smallSize   = 13.5f * scale;
-        const float headerSize  = 17.5f * scale;
-        const float codeSize    = 13.5f * scale;
+        const float regularSize = 14.0f * scale;
+        const float smallSize   = 12.5f * scale;
+        const float headerSize  = 16.0f * scale;
+        const float codeSize    = 13.0f * scale;
 
         s_RegularFont = AddBaseFontWithSize(io, regularPath, regularSize, fontConfig);
         MergeBundledIconFonts(io, s_RegularFont, regularSize);
