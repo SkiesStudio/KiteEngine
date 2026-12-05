@@ -453,7 +453,8 @@ namespace Kite {
             out.RHIMaterialAsset = matComp.RHIMaterialAsset;
             out.CustomProperties = matComp.CustomProperties;
             out.UVScale = matComp.UVScale; out.UVOffset = matComp.UVOffset;
-            out.AO = matComp.AOStrength; out.AlbedoPath = matComp.AlbedoPath;
+            out.AO = matComp.AOStrength;
+            out.AlbedoMapPath = matComp.AlbedoPath;
             out.UseAlbedoMap = matComp.UseAlbedoMap;
             out.UseCustomShader = matComp.UseCustomShader;
             out.CustomShaderPath = matComp.CustomShaderPath;
@@ -523,7 +524,6 @@ namespace Kite {
             }
             out.AlbedoColor = loaded.GetAlbedoColor();
             out.SecondaryColor = out.AlbedoColor * 0.85f;
-            out.AlbedoPath = loaded.GetAlbedoPath();
             out.AlbedoMapPath = loaded.GetAlbedoPath();
             out.NormalMapPath = loaded.GetNormalPath();
             out.MetallicRoughnessMapPath = loaded.GetRoughnessPath();

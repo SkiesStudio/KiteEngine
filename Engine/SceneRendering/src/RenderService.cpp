@@ -233,10 +233,9 @@ namespace Kite {
     RendererCapabilities RenderService::GetActiveCapabilities() const {
         const auto& device = RHI::RHIDevice::Get();
         if (m_RHIRenderer && device.IsNativeReady() && m_Epoch == device.GetEpoch()) {
-            auto caps=QueryRendererCapabilities(device.GetBackend() == RHI::RHIType::Vulkan ?
-                RendererBackendType::ModernRHI_Vulkan : RendererBackendType::ModernRHI_D3D12);
-            caps.SupportsCascadedShadows=m_RHIRenderer->GetCascadedShadows().IsSupported();
-            caps.SupportsLocalLightShadows=m_RHIRenderer->GetLocalShadows().IsSupported();
+            auto caps = QueryRendererCapabilities(device.GetCapabilities());
+            caps.SupportsCascadedShadows = m_RHIRenderer->GetCascadedShadows().IsSupported();
+            caps.SupportsLocalLightShadows = m_RHIRenderer->GetLocalShadows().IsSupported();
             return caps;
         }
         return QueryRendererCapabilities(RendererBackendType::None);

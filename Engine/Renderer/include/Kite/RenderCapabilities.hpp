@@ -1,8 +1,14 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <string>
 
 namespace Kite {
+
+    namespace RHI {
+        struct RHIDeviceCapabilities;
+    }
+    class RenderBackendPolicy;
 
     enum class RendererBackendType : uint8_t {
         ModernRHI_D3D12,
@@ -40,6 +46,9 @@ namespace Kite {
         std::string AdvancedFeatureDiagnostic;
     };
 
-    RendererCapabilities QueryRendererCapabilities(RendererBackendType backend);
+    KITE_API RendererCapabilities QueryRendererCapabilities(RendererBackendType backend);
+    KITE_API RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps,
+                                                            const RenderBackendPolicy& policy);
+    KITE_API RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps);
 
 }

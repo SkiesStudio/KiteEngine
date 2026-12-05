@@ -1,74 +1,83 @@
 #include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RHI/RHICommon.hpp>
 
 namespace Kite {
 
-    RendererCapabilities QueryRendererCapabilities(RendererBackendType backend) {
-        RendererCapabilities caps;
-        caps.Backend = backend;
+    namespace {
 
-        switch (backend) {
-            case RendererBackendType::ModernRHI_D3D12:
-                caps.BackendName = "Direct3D 12 (Modern RHI)";
-                caps.SupportsMSAA = true;
-                caps.MaxMSAASamples = 8;
-                caps.SupportsHDR = true;
-                caps.SupportsToneMapping = true;
-                caps.SupportsFXAA = true;
-                caps.SupportsCascadedShadows = true;
-                caps.SupportsLocalLightShadows = true;
-                caps.SupportsGPUSkinning = true;
-                caps.SupportsCustomHLSLShaders = true;
-                caps.SupportsRefractionCopy = true;
-                caps.SupportsComputeShaders = true;
-                caps.SupportsAsyncCompute = false;
-                caps.SupportsRayTracing = false;
-                caps.SupportsIndexedIndirect = true;
-                caps.SupportsDrawIndirectCount = true;
-                caps.SupportsVisibilityBuffer = true;
-                caps.SupportsBindlessMaterials = true;
-                caps.SupportsMeshShaders = false;
-                caps.SupportsClusteredLighting = true;
-                caps.SupportsProjectedDecals = true;
-                caps.SupportsOctahedralProbes = true;
-                caps.SupportsWireframeMode = false;
-                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
-                break;
-
-            case RendererBackendType::ModernRHI_Vulkan:
-                caps.BackendName = "Vulkan (Modern RHI)";
-                caps.SupportsMSAA = true;
-                caps.MaxMSAASamples = 8;
-                caps.SupportsHDR = true;
-                caps.SupportsToneMapping = true;
-                caps.SupportsFXAA = true;
-                caps.SupportsCascadedShadows = true;
-                caps.SupportsLocalLightShadows = true;
-                caps.SupportsGPUSkinning = true;
-                caps.SupportsCustomHLSLShaders = true;
-                caps.SupportsRefractionCopy = true;
-                caps.SupportsComputeShaders = true;
-                caps.SupportsAsyncCompute = false;
-                caps.SupportsRayTracing = false;
-                caps.SupportsIndexedIndirect = true;
-                caps.SupportsDrawIndirectCount = true;
-                caps.SupportsVisibilityBuffer = true;
-                caps.SupportsBindlessMaterials = true;
-                caps.SupportsMeshShaders = false;
-                caps.SupportsClusteredLighting = true;
-                caps.SupportsProjectedDecals = true;
-                caps.SupportsOctahedralProbes = true;
-                caps.SupportsWireframeMode = false;
-                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
-                break;
-
-            case RendererBackendType::None:
-            default:
-                caps.BackendName = "None";
-                caps.AdvancedFeatureDiagnostic = "No rendering backend available";
-                break;
+        RendererBackendType MapBackendType(RHI::RHIType backend) {
+            switch (backend) {
+                case RHI::RHIType::Direct3D12:
+                    return RendererBackendType::ModernRHI_D3D12;
+                case RHI::RHIType::Vulkan:
+                    return RendererBackendType::ModernRHI_Vulkan;
+                case RHI::RHIType::None:
+                default:
+                    return RendererBackendType::None;
+            }
         }
 
-        return caps;
+        RendererCapabilities BuildCapabilitiesFromPolicy(const RenderBackendPolicy& policy,
+                                                         bool supportsParallelCommandRecording,
+                                                         bool supportsCompute) {
+            RendererCapabilities caps;
+            caps.Backend = MapBackendType(policy.GetBackend());
+            caps.BackendName = policy.GetBackendName();
+
+            if (caps.Backend == RendererBackendType::None) {
+                caps.AdvancedFeatureDiagnostic = "No rendering backend available";
+                caps.SupportsWireframeMode = true;
+                return caps;
+            }
+
+            caps.SupportsMSAA = policy.Supports(BackendFeature::MSAA);
+            caps.MaxMSAASamples = caps.SupportsMSAA ? 8u : 1u;
+            caps.SupportsHDR = policy.Supports(BackendFeature::HDRFormats);
+            caps.SupportsToneMapping = caps.SupportsHDR;
+            caps.SupportsFXAA = policy.Supports(BackendFeature::FXAA);
+            caps.SupportsCascadedShadows = true;
+            caps.SupportsLocalLightShadows = true;
+            caps.SupportsGPUSkinning = true;
+            caps.SupportsCustomHLSLShaders = true;
+            caps.SupportsRefractionCopy = true;
+            caps.SupportsComputeShaders = supportsCompute;
+            caps.SupportsAsyncCompute = false;
+            caps.SupportsRayTracing = policy.Supports(BackendFeature::RayTracing);
+            caps.SupportsIndexedIndirect = policy.Supports(BackendFeature::IndexedIndirect);
+            caps.SupportsDrawIndirectCount = policy.Supports(BackendFeature::DrawIndirectCount);
+            caps.SupportsVisibilityBuffer = policy.Supports(BackendFeature::VisibilityBuffer);
+            caps.SupportsBindlessMaterials = policy.Supports(BackendFeature::BindlessMaterials);
+            caps.SupportsMeshShaders = policy.Supports(BackendFeature::MeshShaders);
+            caps.SupportsClusteredLighting = policy.Supports(BackendFeature::ClusteredForwardPlus);
+            caps.SupportsProjectedDecals = policy.Supports(BackendFeature::ProjectedDecals);
+            caps.SupportsOctahedralProbes = policy.Supports(BackendFeature::OctahedralProbes);
+            caps.SupportsWireframeMode = false;
+            (void)supportsParallelCommandRecording;
+            caps.AdvancedFeatureDiagnostic =
+                "Modern scene rendering does not yet execute wireframe or asynchronous compute. "
+                "Authored data is preserved; these are later rendering packages.";
+            return caps;
+        }
+
+    } // namespace
+
+    RendererCapabilities QueryRendererCapabilities(RendererBackendType backend) {
+        const auto policy = RenderBackendPolicy::FromBackend(backend);
+        return BuildCapabilitiesFromPolicy(policy, false, policy.Supports(BackendFeature::Compute));
+    }
+
+    RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps,
+                                                     const RenderBackendPolicy& policy) {
+        return BuildCapabilitiesFromPolicy(
+            policy,
+            deviceCaps.SupportsParallelCommandRecording,
+            policy.Supports(BackendFeature::Compute) || deviceCaps.SupportsComputeShaders);
+    }
+
+    RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps) {
+        const auto policy = RenderBackendPolicy::FromDevice(deviceCaps);
+        return QueryRendererCapabilities(deviceCaps, policy);
     }
 
 }

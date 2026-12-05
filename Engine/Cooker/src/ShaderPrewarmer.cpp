@@ -653,12 +653,11 @@ namespace Kite {
                 return result;
             }
 
-            // VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families & Two-Stage Resolve) loaded raw via RHIShaderLibrary
-            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visResolveLoaded, visMatEvalLoaded, visDeferredLightLoaded;
+            // VisibilityBuffer Raster, Mesh Shader, Two-Stage Resolve (+ Binned Families) loaded raw via RHIShaderLibrary
+            RHI::LoadedShaderSource visRasterLoaded, visMeshLoaded, visMatEvalLoaded, visDeferredLightLoaded;
             std::string visLoadErr;
             const bool hasVisRaster = shaderLibrary.LoadShader("VisBufferRaster.hlsl", visRasterLoaded, &visLoadErr);
             const bool hasVisMesh = shaderLibrary.LoadShader("VisBufferMeshShader.hlsl", visMeshLoaded, &visLoadErr);
-            const bool hasVisResolve = shaderLibrary.LoadShader("VisBufferResolve.hlsl", visResolveLoaded, &visLoadErr);
             const bool hasVisMatEval = shaderLibrary.LoadShader("VisMaterialEvaluate.hlsl", visMatEvalLoaded, &visLoadErr);
             const bool hasVisDeferredLight = shaderLibrary.LoadShader("VisDeferredLighting.hlsl", visDeferredLightLoaded, &visLoadErr);
 
@@ -729,20 +728,6 @@ namespace Kite {
                             { "PSMain", RHI::RHIShaderStage::Fragment, visCutoutMacros, "6_5" }
                         }, "VisBufferMeshShader")) {
                         return result;
-                    }
-                    if (hasVisResolve) {
-                        std::vector<EngineShaderEntrySpec> resEntries;
-                        resEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, visMacros });
-                        if (v.IncludeBinnedFamilies) {
-                            for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
-                                auto famMacros = visMacros;
-                                famMacros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
-                                resEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, std::move(famMacros) });
-                            }
-                        }
-                        if (!prewarmVisEntries(fmt, visResolveLoaded, "VisBufferResolve.hlsl", resEntries, "VisBufferResolve")) {
-                            return result;
-                        }
                     }
                     if (hasVisMatEval) {
                         std::vector<EngineShaderEntrySpec> meEntries;

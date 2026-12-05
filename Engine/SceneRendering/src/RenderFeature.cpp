@@ -115,12 +115,8 @@ namespace Kite {
                 if (phase == RenderFrameSchedulePhase::VisibilityResolve) {
                     if (fs->UseVisibilityBuffer && fs->VisibilityBufferScenePass) {
                         AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->BinClassifyStage());
-                        if (fs->VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
-                            AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->MaterialEvaluateStage());
-                            AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->DeferredLightingStage());
-                        } else {
-                            AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->ResolveStage());
-                        }
+                        AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->MaterialEvaluateStage());
+                        AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->DeferredLightingStage());
                         AddPass(scheduler, *fs, fs->VisibilityBufferScenePass->CompositeStage());
                     }
                     return;

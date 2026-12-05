@@ -90,7 +90,6 @@ namespace Kite {
         glm::vec2 UVScale{1};
         glm::vec2 UVOffset{0};
         float AO = 1;
-        std::string AlbedoPath;
         bool UseAlbedoMap = false;
         bool UseCustomShader = false;
         std::string CustomShaderPath;

@@ -57,7 +57,7 @@ namespace Kite::Passes {
                     rhiPtr, matPtr, subMat.ContentRevision, static_cast<uint64_t>(subMat.MaterialUUID),
                     subMat.AlbedoColor, subMat.Roughness, subMat.Metallic, surfaceVal);
                 MixText(materialHash, subMat.MaterialPath);
-                MixText(materialHash, subMat.AlbedoPath);
+                MixText(materialHash, subMat.AlbedoMapPath);
             }
         }
 
@@ -215,7 +215,6 @@ namespace Kite::Passes {
                 MixText(h, m.NormalMapPath);
                 MixText(h, m.MetallicRoughnessMapPath);
                 MixText(h, m.EmissiveMapPath);
-                MixText(h, m.AlbedoPath);
                 MixText(h, m.CustomShaderPath);
                 for (const auto& ov : m.GraphOverrides) {
                     MixText(h, ov.Name);

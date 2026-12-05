@@ -237,12 +237,8 @@ namespace Kite {
             }
             m28Order.push_back(P8::ForwardOpaque);
             if (useVisibilityBuffer) {
-                if (m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
-                    m28Order.push_back(P8::VisMaterialEvaluate);
-                    m28Order.push_back(P8::VisDeferredLighting);
-                } else {
-                    m28Order.push_back(P8::VisibilityResolve);
-                }
+                m28Order.push_back(P8::VisMaterialEvaluate);
+                m28Order.push_back(P8::VisDeferredLighting);
             }
             if (useVelocity) {
                 m28Order.push_back(P8::MotionVectors);

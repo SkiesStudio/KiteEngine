@@ -221,7 +221,7 @@ namespace Kite {
         bool Valid = false;
     };
 
-    /// Exact CPU oracle matching `VisBufferResolve.hlsl`'s homogeneous clip-space barycentric derivatives.
+    /// Exact CPU oracle matching `VisMaterialEvaluate.hlsl`'s homogeneous clip-space barycentric derivatives.
     inline HomogeneousBarycentricsCPU EvaluateHomogeneousBarycentricsCPU(
         const glm::vec4& c0,
         const glm::vec4& c1,
