@@ -121,6 +121,7 @@ namespace Kite {
         std::vector<IRenderPass*> m_Passes;
         std::vector<std::unique_ptr<IRenderPass>> m_OwnedPasses;
         std::vector<bool> m_Disabled;
+        std::vector<std::pair<size_t, size_t>> m_PassGraphRanges;
         std::string m_Diagnostic;
     };
 

@@ -1,22 +1,219 @@
 #include <Kite/RenderGraph.hpp>
+#include <Kite/RenderTransientFrame.hpp>
+#include <Kite/RenderTransientGraph.hpp>
+#include <Kite/ViewRequest.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
 #include <algorithm>
+#include <queue>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace Kite {
-    RenderGraph::~RenderGraph() { EndRecording(); }
+    namespace {
+        uint64_t MixSignature(uint64_t h, const void* data, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                h ^= bytes[i];
+                h *= 1099511628211ull;
+            }
+            return h ? h : 1ull;
+        }
+
+        template<typename T>
+        void MixPodSig(uint64_t& h, const T& val) {
+            h = MixSignature(h, &val, sizeof(T));
+        }
+
+        void MixStrSig(uint64_t& h, const std::string& s) {
+            const uint64_t len = s.size();
+            MixPodSig(h, len);
+            if (!s.empty()) h = MixSignature(h, s.data(), s.size());
+        }
+
+        RenderTransientGraph::Access MapAccess(RenderGraph::Access mode) {
+            switch (mode) {
+                case RenderGraph::Access::Read: return RenderTransientGraph::Access::Read;
+                case RenderGraph::Access::Write: return RenderTransientGraph::Access::Write;
+                case RenderGraph::Access::ReadWrite: return RenderTransientGraph::Access::ReadWrite;
+                default: return RenderTransientGraph::Access::Read;
+            }
+        }
+
+        RenderTransientGraph::Load MapLoad(RenderGraph::Load op) {
+            switch (op) {
+                case RenderGraph::Load::None: return RenderTransientGraph::Load::None;
+                case RenderGraph::Load::Load: return RenderTransientGraph::Load::Load;
+                case RenderGraph::Load::Clear: return RenderTransientGraph::Load::Clear;
+                case RenderGraph::Load::Discard: return RenderTransientGraph::Load::Discard;
+                default: return RenderTransientGraph::Load::None;
+            }
+        }
+
+        RenderTransientGraph::Store MapStore(RenderGraph::Store op) {
+            switch (op) {
+                case RenderGraph::Store::Preserve: return RenderTransientGraph::Store::Preserve;
+                case RenderGraph::Store::Discard: return RenderTransientGraph::Store::Discard;
+                default: return RenderTransientGraph::Store::Preserve;
+            }
+        }
+
+        bool MapTextureUsage(RHI::RHIResourceLayout layout, RenderTransientGraph::Usage& outUsage) {
+            using L = RHI::RHIResourceLayout;
+            using U = RenderTransientGraph::Usage;
+            switch (layout) {
+                case L::ShaderResource: outUsage = U::ShaderResource; return true;
+                case L::ShaderResourceStorage: outUsage = U::Storage; return true;
+                case L::ColorAttachment: outUsage = U::ColorAttachment; return true;
+                case L::DepthStencilWrite:
+                case L::DepthStencilRead: outUsage = U::DepthAttachment; return true;
+                case L::CopySource: outUsage = U::CopySource; return true;
+                case L::CopyDest: outUsage = U::CopyDest; return true;
+                case L::ResolveSource: outUsage = U::ResolveSource; return true;
+                case L::ResolveDest: outUsage = U::ResolveDest; return true;
+                default: return false;
+            }
+        }
+
+        bool MapBufferUsage(RHI::RHIAccess access, RenderTransientGraph::Usage& outUsage) {
+            using A = RHI::RHIAccess;
+            using U = RenderTransientGraph::Usage;
+            if ((access & A::CopyDest) != A::None) { outUsage = U::CopyDest; return true; }
+            if ((access & A::CopySource) != A::None) { outUsage = U::CopySource; return true; }
+            if ((access & A::ShaderResourceStorage) != A::None) { outUsage = U::Storage; return true; }
+            if ((access & A::VertexBuffer) != A::None) { outUsage = U::VertexBuffer; return true; }
+            if ((access & A::IndexBuffer) != A::None) { outUsage = U::IndexBuffer; return true; }
+            if ((access & A::ConstantBuffer) != A::None) { outUsage = U::ConstantBuffer; return true; }
+            if ((access & A::ArgumentBuffer) != A::None) { outUsage = U::IndirectBuffer; return true; }
+            if ((access & A::ShaderResourceRead) != A::None) { outUsage = U::ShaderResource; return true; }
+            return false;
+        }
+
+        uint64_t EstimateTextureBytes(const RHI::RHITextureDesc& d) {
+            const uint64_t bpp =
+                (d.Format == RHI::RHITextureFormat::RGBA32_FLOAT) ? 16ull :
+                (d.Format == RHI::RHITextureFormat::RGBA16_FLOAT || d.Format == RHI::RHITextureFormat::RG32_UINT || d.Format == RHI::RHITextureFormat::R64_UINT) ? 8ull :
+                (d.Format == RHI::RHITextureFormat::R16_UNORM) ? 2ull :
+                (d.Format == RHI::RHITextureFormat::R8_UNORM) ? 1ull : 4ull;
+            return static_cast<uint64_t>(std::max(1u, d.Width)) *
+                   static_cast<uint64_t>(std::max(1u, d.Height)) *
+                   static_cast<uint64_t>(std::max(1u, d.Depth)) *
+                   static_cast<uint64_t>(std::max(1u, d.ArrayLayers)) * bpp;
+        }
+
+        RenderTransientFrame::AllocationMode MapAllocMode(RenderGraph::TransientAllocationMode mode) {
+            switch (mode) {
+                case RenderGraph::TransientAllocationMode::Committed: return RenderTransientFrame::AllocationMode::Committed;
+                case RenderGraph::TransientAllocationMode::PlacedUnaliased: return RenderTransientFrame::AllocationMode::PlacedUnaliased;
+                case RenderGraph::TransientAllocationMode::AliasingIfValidated:
+                default: return RenderTransientFrame::AllocationMode::AliasingIfValidated;
+            }
+        }
+    } // namespace
+
+    struct RenderGraph::TransientState {
+        struct TextureRecord {
+            RHI::RHITextureDesc Desc;
+            bool AllowAlias = true;
+            RenderGraph::Resource GraphResource = UINT32_MAX;
+        };
+        struct BufferEntry {
+            std::string Name;
+            bool IsTransient = false;
+            bool Defined = false;
+            bool AllowAlias = true;
+            RHI::RHIBufferDesc Desc{};
+            RHI::RHIResourceLease ImportedLease;
+            RHI::RHIBuffer* RealizedBuffer = nullptr;
+        };
+
+        std::vector<TextureRecord> Textures;
+        std::vector<BufferEntry> Buffers;
+        RenderTransientCache* ExternalCache = nullptr;
+        std::unique_ptr<RenderTransientCache> OwnedCache;
+        RHI::RHIViewTargetDesc TargetDesc{};
+        uint64_t TargetGeneration = 1;
+        bool HasBoundCache = false;
+        RenderGraph::TransientAllocationMode Mode = RenderGraph::TransientAllocationMode::AliasingIfValidated;
+        uint64_t CallerSignature = 0;
+
+        RenderTransientBorrowScope Scope;
+        bool ScopeActive = false;
+        bool KeptAlive = false;
+        std::vector<RenderTransientGraph::Resource> TextureToTGraph;
+        std::vector<RenderTransientGraph::Resource> BufferToTGraph;
+        RenderGraph::TransientStats LastStats{};
+
+        void ClearRealized() {
+            Scope.Abandon();
+            ScopeActive = false;
+            KeptAlive = false;
+            TextureToTGraph.clear();
+            BufferToTGraph.clear();
+            for (auto& buf : Buffers) {
+                buf.RealizedBuffer = nullptr;
+            }
+            LastStats = {};
+        }
+
+        void Reset() {
+            Scope.ClearPublished();
+            Textures.clear();
+            Buffers.clear();
+            ExternalCache = nullptr;
+            TargetDesc = {};
+            TargetGeneration = 1;
+            HasBoundCache = false;
+            Mode = RenderGraph::TransientAllocationMode::AliasingIfValidated;
+            CallerSignature = 0;
+            ScopeActive = false;
+            KeptAlive = false;
+            TextureToTGraph.clear();
+            BufferToTGraph.clear();
+            LastStats = {};
+        }
+    };
+
+    RenderGraph::RenderGraph() = default;
+    RenderGraph::~RenderGraph() {
+        EndRecording();
+    }
+
+    RenderGraph::TransientState& RenderGraph::EnsureTransient() {
+        if (!m_Transient) {
+            m_Transient = std::make_unique<TransientState>();
+        }
+        return *m_Transient;
+    }
+
     void RenderGraph::Reset() {
         EndRecording();
         m_BackendPolicy = nullptr;
         m_PassObserver = nullptr;
+        m_PrePassAliasHook = {};
+        m_PrePassBufferAliasHook = {};
         m_ActiveCommands = nullptr;
         m_PassOpen = false;
-        m_Textures.clear(); m_Passes.clear(); m_Error.clear();
+        m_Textures.clear();
+        m_Passes.clear();
+        m_LivePassOrder.clear();
+        m_OutputTextures.clear();
+        m_OutputBuffers.clear();
+        m_OutputBufferHandles.clear();
+        m_SideEffectPassNames.clear();
+        m_EnableDeadPassCulling = false;
+        m_ViewKindValue = 0;
+        m_CompileStats = {};
+        if (m_Transient) {
+            m_Transient->Reset();
+        }
+        m_Error.clear();
         m_NextPass = m_ActivePass = 0;
         m_Compiled = m_Sealed = false;
     }
+
     void RenderGraph::EndRecording() {
         if (m_PassOpen && m_PassObserver && m_ActiveCommands && m_ActivePass < m_Passes.size()) {
             m_PassObserver->OnPassEnd(m_Passes[m_ActivePass].Name, *m_ActiveCommands);
@@ -28,6 +225,60 @@ namespace Kite {
         m_Commands = nullptr;
         m_CommandLease.Reset();
     }
+
+    void RenderGraph::SetViewKind(RenderViewKind kind) {
+        m_ViewKindValue = static_cast<uint8_t>(kind);
+    }
+
+    void RenderGraph::BindTransientCache(RenderTransientCache* cache,
+                                         const RHI::RHIViewTargetDesc& targetDesc,
+                                         uint64_t targetGeneration,
+                                         TransientAllocationMode mode,
+                                         uint64_t graphSignature) {
+        auto& ts = EnsureTransient();
+        ts.ExternalCache = cache;
+        ts.TargetDesc = targetDesc;
+        ts.TargetGeneration = targetGeneration ? targetGeneration : 1ull;
+        ts.HasBoundCache = (cache != nullptr);
+        ts.Mode = mode;
+        ts.CallerSignature = graphSignature;
+    }
+
+    void RenderGraph::MarkOutput(Resource texture) {
+        if (std::find(m_OutputTextures.begin(), m_OutputTextures.end(), texture) == m_OutputTextures.end()) {
+            m_OutputTextures.push_back(texture);
+        }
+        m_EnableDeadPassCulling = true;
+    }
+
+    void RenderGraph::MarkBufferOutput(BufferResource buffer) {
+        if (std::find(m_OutputBuffers.begin(), m_OutputBuffers.end(), buffer) == m_OutputBuffers.end()) {
+            m_OutputBuffers.push_back(buffer);
+        }
+        m_EnableDeadPassCulling = true;
+    }
+
+    void RenderGraph::MarkBufferHandleOutput(RHI::RHIResourceHandle handle) {
+        if (!handle) return;
+        if (std::find(m_OutputBufferHandles.begin(), m_OutputBufferHandles.end(), handle) == m_OutputBufferHandles.end()) {
+            m_OutputBufferHandles.push_back(handle);
+        }
+        m_EnableDeadPassCulling = true;
+    }
+
+    void RenderGraph::MarkPassSideEffect(std::string_view passName) {
+        if (passName.empty()) return;
+        std::string s(passName);
+        if (std::find(m_SideEffectPassNames.begin(), m_SideEffectPassNames.end(), s) == m_SideEffectPassNames.end()) {
+            m_SideEffectPassNames.push_back(std::move(s));
+        }
+        m_EnableDeadPassCulling = true;
+    }
+
+    void RenderGraph::SetEnableDeadPassCulling(bool enable) {
+        m_EnableDeadPassCulling = enable;
+    }
+
     bool RenderGraph::RequirePassFeatures(std::string_view name, std::vector<BackendFeature> features) {
         if (m_Sealed) return Fail("Feature declaration after graph compile");
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
@@ -39,6 +290,7 @@ namespace Kite {
         }
         return true;
     }
+
     bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined, std::string resourceName) {
         if (m_Sealed) return Fail("Buffer declaration after graph compile");
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
@@ -51,9 +303,31 @@ namespace Kite {
             if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
             return true;
         }
-        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName)});
+        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName), UINT32_MAX});
         return true;
     }
+
+    bool RenderGraph::DeclareTransientBuffer(std::string_view name, BufferResource buffer, RHI::RHIAccess access, Access mode) {
+        if (m_Sealed) return Fail("Transient buffer declaration after graph compile");
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        if (pass == m_Passes.end() || !m_Transient || buffer >= m_Transient->Buffers.size() || access == RHI::RHIAccess::None) {
+            return Fail(std::string(name) + ": invalid transient buffer input");
+        }
+        const auto& entry = m_Transient->Buffers[buffer];
+        for (auto& use : pass->Buffers) {
+            if (use.TransientBuffer == buffer) {
+                if (use.Mode != mode) return Fail(std::string(name) + ": conflicting transient buffer access (" + entry.Name + ")");
+                use.Access |= access;
+                return true;
+            }
+        }
+        pass->Buffers.push_back({
+            entry.IsTransient ? RHI::RHIResourceLease{} : entry.ImportedLease,
+            access, mode, entry.Defined, entry.Name, buffer
+        });
+        return true;
+    }
+
     bool RenderGraph::DeclareRead(std::string_view name, const void* alias) {
         if (m_Sealed) return Fail("Input declaration after graph compile");
         auto& resources = RHI::RHIDevice::Get().GetResources();
@@ -109,6 +383,7 @@ namespace Kite {
         }
         return true;
     }
+
     bool RenderGraph::Validate(const RHI::RHIResourceAccess& input) {
         if (!m_Compiled || m_ActivePass >= m_Passes.size()) return Fail("Resource access outside a compiled pass");
         const auto& pass = m_Passes[m_ActivePass];
@@ -140,16 +415,65 @@ namespace Kite {
         m_Compiled = false;
         // Different roles may alias the same external output (no HDR/FXAA/MSAA).
         if (texture) for (Resource i = 0; i < m_Textures.size(); ++i)
-            if (m_Textures[i].Native == texture) return i;
+            if (!m_Textures[i].IsTransient && m_Textures[i].Native == texture) return i;
         auto lease = texture ? RHI::RHIDevice::Get().GetResources().AcquireNative(texture) : RHI::RHIResourceLease{};
-        m_Textures.push_back({std::move(name), texture, defined, std::move(lease)});
+        m_Textures.push_back({std::move(name), texture, defined, std::move(lease), false, UINT32_MAX});
         return static_cast<Resource>(m_Textures.size() - 1);
+    }
+
+    RenderGraph::Resource RenderGraph::CreateTexture(std::string name, const RHI::RHITextureDesc& desc, bool allowAlias) {
+        if (m_Sealed) { Fail("CreateTexture after graph compile"); return UINT32_MAX; }
+        m_Compiled = false;
+        auto& ts = EnsureTransient();
+        const uint32_t slot = static_cast<uint32_t>(ts.Textures.size());
+        const Resource id = static_cast<Resource>(m_Textures.size());
+        m_Textures.push_back({name.empty() ? ("TransientTex_" + std::to_string(slot)) : std::move(name),
+                              nullptr, false, {}, true, slot});
+        auto texDesc = desc;
+        if (texDesc.DebugName.empty()) texDesc.DebugName = m_Textures.back().Name;
+        ts.Textures.push_back({std::move(texDesc), allowAlias, id});
+        return id;
+    }
+
+    RenderGraph::BufferResource RenderGraph::ImportBuffer(std::string name, RHI::RHIResourceLease lease, bool contentsDefined) {
+        if (m_Sealed) { Fail("ImportBuffer after graph compile"); return UINT32_MAX; }
+        m_Compiled = false;
+        auto& ts = EnsureTransient();
+        const BufferResource id = static_cast<BufferResource>(ts.Buffers.size());
+        TransientState::BufferEntry entry{};
+        entry.Name = name.empty() ? ("ImportedBuf_" + std::to_string(id)) : std::move(name);
+        entry.IsTransient = false;
+        entry.Defined = contentsDefined;
+        entry.AllowAlias = false;
+        entry.ImportedLease = std::move(lease);
+        ts.Buffers.push_back(std::move(entry));
+        return id;
+    }
+
+    RenderGraph::BufferResource RenderGraph::CreateBuffer(std::string name, const RHI::RHIBufferDesc& desc, bool allowAlias) {
+        if (m_Sealed) { Fail("CreateBuffer after graph compile"); return UINT32_MAX; }
+        m_Compiled = false;
+        auto& ts = EnsureTransient();
+        const BufferResource id = static_cast<BufferResource>(ts.Buffers.size());
+        TransientState::BufferEntry entry{};
+        entry.Name = name.empty() ? ("TransientBuf_" + std::to_string(id)) : std::move(name);
+        entry.IsTransient = true;
+        entry.Defined = false;
+        entry.AllowAlias = allowAlias;
+        entry.Desc = desc;
+        if (entry.Desc.DebugName.empty()) entry.Desc.DebugName = entry.Name;
+        ts.Buffers.push_back(std::move(entry));
+        return id;
     }
 
     void RenderGraph::AddPass(std::string name, std::vector<Use> uses, std::vector<std::string> dependencies) {
         if (m_Sealed) { Fail("Pass declaration after graph compile"); return; }
         m_Compiled = false;
-        m_Passes.push_back({std::move(name), std::move(uses), std::move(dependencies), {}});
+        Pass pass{};
+        pass.Name = std::move(name);
+        pass.Uses = std::move(uses);
+        pass.Required = std::move(dependencies);
+        m_Passes.push_back(std::move(pass));
     }
 
     bool RenderGraph::Fail(std::string error) {
@@ -159,20 +483,261 @@ namespace Kite {
         return false;
     }
 
+    bool RenderGraph::RealizeTransients(bool strictPhysicalResources) {
+        if (!m_Transient) return true;
+        auto& ts = *m_Transient;
+        ts.ClearRealized();
+
+        const bool hasAnyTransient = std::any_of(m_Textures.begin(), m_Textures.end(), [](const Texture& t) { return t.IsTransient; }) ||
+                                     std::any_of(ts.Buffers.begin(), ts.Buffers.end(), [](const TransientState::BufferEntry& b) { return b.IsTransient; });
+        if (!hasAnyTransient) return true;
+
+        std::vector<bool> liveTex(m_Textures.size(), false);
+        std::vector<bool> liveBuf(ts.Buffers.size(), false);
+        for (uint32_t passIdx : m_LivePassOrder) {
+            const auto& pass = m_Passes[passIdx];
+            for (const auto& use : pass.Uses) {
+                if (use.Texture < liveTex.size() && m_Textures[use.Texture].IsTransient) {
+                    liveTex[use.Texture] = true;
+                }
+            }
+            for (const auto& buse : pass.Buffers) {
+                if (buse.TransientBuffer < liveBuf.size() && ts.Buffers[buse.TransientBuffer].IsTransient) {
+                    liveBuf[buse.TransientBuffer] = true;
+                }
+            }
+        }
+
+        uint32_t liveTransients = 0;
+        uint32_t culledTransients = 0;
+        RenderTransientGraph tgraph;
+        ts.TextureToTGraph.assign(ts.Textures.size(), UINT32_MAX);
+        ts.BufferToTGraph.assign(ts.Buffers.size(), UINT32_MAX);
+
+        auto& device = RHI::RHIDevice::Get();
+        const bool canSubmit = device.CanSubmit();
+
+        uint32_t maxW = 1, maxH = 1;
+        for (size_t i = 0; i < ts.Textures.size(); ++i) {
+            const auto& rec = ts.Textures[i];
+            if (!liveTex[rec.GraphResource]) {
+                ++culledTransients;
+                continue;
+            }
+            ++liveTransients;
+            maxW = std::max(maxW, rec.Desc.Width);
+            maxH = std::max(maxH, rec.Desc.Height);
+            uint64_t sizeBytes = EstimateTextureBytes(rec.Desc);
+            uint64_t align = 1;
+            uint32_t memType = 0;
+            bool mustDedicated = false;
+            if (canSubmit) {
+                RHI::RHITransientRequirements req{};
+                if (RHI::RHITransientResources::QueryRequirements(rec.Desc, req)) {
+                    sizeBytes = req.SizeBytes;
+                    align = req.Alignment;
+                    memType = req.MemoryType;
+                    mustDedicated = req.MustBeDedicated;
+                }
+            }
+            ts.TextureToTGraph[i] = tgraph.AddResource({
+                m_Textures[rec.GraphResource].Name,
+                RenderTransientGraph::Kind::TransientTexture,
+                rec.Desc,
+                {sizeBytes, align, 1, memType, mustDedicated},
+                false,
+                rec.AllowAlias
+            });
+        }
+        for (size_t i = 0; i < ts.Buffers.size(); ++i) {
+            const auto& rec = ts.Buffers[i];
+            if (!rec.IsTransient) continue;
+            if (!liveBuf[i]) {
+                ++culledTransients;
+                continue;
+            }
+            ++liveTransients;
+            uint64_t sizeBytes = rec.Desc.Size;
+            uint64_t align = 1;
+            uint32_t memType = 0;
+            bool mustDedicated = false;
+            if (canSubmit) {
+                RHI::RHITransientRequirements req{};
+                if (RHI::RHITransientResources::QueryRequirements(rec.Desc, req)) {
+                    sizeBytes = req.SizeBytes;
+                    align = req.Alignment;
+                    memType = req.MemoryType;
+                    mustDedicated = req.MustBeDedicated;
+                }
+            }
+            ts.BufferToTGraph[i] = tgraph.AddResource({
+                rec.Name,
+                RenderTransientGraph::Kind::TransientBuffer,
+                rec.Desc,
+                {sizeBytes, align, 1, memType, mustDedicated},
+                false,
+                rec.AllowAlias
+            });
+        }
+
+        m_CompileStats.LiveTransientResources = liveTransients;
+        m_CompileStats.CulledTransientResources = culledTransients;
+        if (liveTransients == 0) return true;
+
+        RenderTransientGraph::PassId prevTPass = UINT32_MAX;
+        for (uint32_t passIdx : m_LivePassOrder) {
+            const auto& pass = m_Passes[passIdx];
+            std::vector<RenderTransientGraph::Use> uses;
+            for (const auto& use : pass.Uses) {
+                const auto& tex = m_Textures[use.Texture];
+                if (!tex.IsTransient) continue;
+                const auto tgId = ts.TextureToTGraph[tex.TransientSlot];
+                if (tgId == UINT32_MAX) continue;
+                RenderTransientGraph::Usage tUsage{};
+                if (!MapTextureUsage(use.Layout, tUsage)) {
+                    return Fail(pass.Name + ": unsupported transient texture layout for " + tex.Name);
+                }
+                uses.push_back({tgId, tUsage, MapAccess(use.Mode), MapLoad(use.LoadOp), MapStore(use.StoreOp)});
+            }
+            for (const auto& buse : pass.Buffers) {
+                if (buse.TransientBuffer >= ts.Buffers.size() || !ts.Buffers[buse.TransientBuffer].IsTransient) continue;
+                const auto tgId = ts.BufferToTGraph[buse.TransientBuffer];
+                if (tgId == UINT32_MAX) continue;
+                RenderTransientGraph::Usage bUsage{};
+                if (!MapBufferUsage(buse.Access, bUsage)) {
+                    return Fail(pass.Name + ": unsupported transient buffer access for " + buse.Name);
+                }
+                uses.push_back({tgId, bUsage, MapAccess(buse.Mode), RenderTransientGraph::Load::None, RenderTransientGraph::Store::Preserve});
+            }
+            std::vector<RenderTransientGraph::PassId> deps;
+            if (prevTPass != UINT32_MAX) deps.push_back(prevTPass);
+            prevTPass = tgraph.AddPass({pass.Name, std::move(uses), std::move(deps)});
+        }
+
+        RenderTransientGraph::Plan tplan{};
+        std::string tErr;
+        if (!tgraph.Compile(tplan, RenderTransientGraph::Options{true}, &tErr)) {
+            return Fail("Unified RDG transient plan failed: " + tErr);
+        }
+
+        if (!canSubmit) {
+            if (strictPhysicalResources) {
+                return Fail("Unified RDG strict realization requires live RHI device");
+            }
+            ts.LastStats.Valid = false;
+            ts.LastStats.UsesPlacedMemory = false;
+            ts.LastStats.UsesAliasing = !tplan.AliasEvents.empty();
+            ts.LastStats.NativeRequestedBytes = tplan.RequestedBytes;
+            ts.LastStats.AllocatedBackingBytes = tplan.PlannedAllocationBytes;
+            ts.LastStats.EstimatedPlanBytes = tplan.PlannedAllocationBytes;
+            ts.LastStats.HeapCount = tplan.BlockCount;
+            ts.LastStats.AliasEventCount = static_cast<uint32_t>(tplan.AliasEvents.size());
+            ts.LastStats.Diagnostic = tplan.Diagnostic;
+            return true;
+        }
+
+        RenderTransientCache* cache = ts.ExternalCache;
+        if (!cache) {
+            if (!ts.OwnedCache) ts.OwnedCache = std::make_unique<RenderTransientCache>();
+            cache = ts.OwnedCache.get();
+        }
+        RHI::RHIViewTargetDesc targetDesc = ts.TargetDesc;
+        if (!ts.HasBoundCache) {
+            targetDesc.Width = maxW;
+            targetDesc.Height = maxH;
+            targetDesc.UseTransientIntermediates = true;
+        }
+        uint64_t sig = ts.CallerSignature ? ts.CallerSignature : 0x29b0c110ull;
+        MixPodSig(sig, m_ViewKindValue);
+        for (uint32_t passIdx : m_LivePassOrder) {
+            MixStrSig(sig, m_Passes[passIdx].Name);
+        }
+
+        if (!ts.Scope.Prepare(*cache, targetDesc, ts.TargetGeneration, tplan, MapAllocMode(ts.Mode), sig)) {
+            return Fail("Unified RDG transient allocation failed: " + ts.Scope.GetError());
+        }
+        ts.ScopeActive = true;
+
+        for (size_t i = 0; i < ts.Textures.size(); ++i) {
+            const auto tgId = ts.TextureToTGraph[i];
+            if (tgId == UINT32_MAX) continue;
+            RHI::RHITexture* tex = ts.Scope.GetTexture(tgId);
+            if (!tex || !tex->IsValid()) {
+                ts.ClearRealized();
+                return Fail("Unified RDG failed to retrieve realized transient texture");
+            }
+            auto& entry = m_Textures[ts.Textures[i].GraphResource];
+            entry.Native = tex->GetNative();
+            entry.Lease = tex->AcquireLease();
+        }
+        for (size_t i = 0; i < ts.Buffers.size(); ++i) {
+            if (!ts.Buffers[i].IsTransient) continue;
+            const auto tgId = ts.BufferToTGraph[i];
+            if (tgId == UINT32_MAX) continue;
+            RHI::RHIBuffer* buf = ts.Scope.GetBuffer(tgId);
+            if (!buf || !buf->IsValid()) {
+                ts.ClearRealized();
+                return Fail("Unified RDG failed to retrieve realized transient buffer");
+            }
+            ts.Buffers[i].RealizedBuffer = buf;
+        }
+        for (uint32_t passIdx : m_LivePassOrder) {
+            for (auto& buse : m_Passes[passIdx].Buffers) {
+                if (buse.TransientBuffer < ts.Buffers.size()) {
+                    const auto& bufEntry = ts.Buffers[buse.TransientBuffer];
+                    if (bufEntry.IsTransient && bufEntry.RealizedBuffer) {
+                        buse.Lease = bufEntry.RealizedBuffer->AcquireLease();
+                    }
+                }
+            }
+        }
+
+        const auto scopeDiag = ts.Scope.GetDiagnostics();
+        ts.LastStats.Valid = scopeDiag.Valid;
+        ts.LastStats.UsesPlacedMemory = scopeDiag.UsesPlacedMemory;
+        ts.LastStats.UsesAliasing = scopeDiag.UsesAliasing;
+        ts.LastStats.FromPlanCache = scopeDiag.FromPlanCache;
+        ts.LastStats.FromAllocationCache = scopeDiag.FromAllocationCache;
+        ts.LastStats.NativeRequestedBytes = scopeDiag.NativeRequestedBytes;
+        ts.LastStats.AllocatedBackingBytes = scopeDiag.AllocatedBackingBytes;
+        ts.LastStats.EstimatedPlanBytes = scopeDiag.EstimatedPlanBytes;
+        ts.LastStats.HeapCount = scopeDiag.BlockCount;
+        ts.LastStats.AliasEventCount = scopeDiag.AliasEventCount;
+        ts.LastStats.Diagnostic = scopeDiag.Diagnostic;
+        return true;
+    }
+
     bool RenderGraph::Compile(bool strictPhysicalResources, bool validateBindings) {
         m_ValidateBindings = validateBindings;
         if (!m_Error.empty()) return false;
-        m_Compiled = false; m_NextPass = 0;
-        struct BufferState { RHI::RHIResourceHandle Handle; bool Defined; int64_t Writer = -1; std::vector<uint32_t> Readers; };
+        m_Compiled = false;
+        m_NextPass = 0;
+        m_LivePassOrder.clear();
+        m_CompileStats = {};
+
+        struct BufferState {
+            BufferResource TransientSlot = UINT32_MAX;
+            RHI::RHIResourceHandle Handle;
+            bool Defined = false;
+            int64_t Writer = -1;
+            std::vector<uint32_t> Readers;
+        };
         std::vector<BufferState> buffers;
         std::vector<bool> defined;
         std::vector<std::vector<uint32_t>> users(m_Textures.size());
         std::vector<int64_t> writers(m_Textures.size(), -1);
         for (const auto& texture : m_Textures) defined.push_back(texture.Defined);
         std::unordered_map<std::string, uint32_t> names;
+
         for (uint32_t p = 0; p < m_Passes.size(); ++p) {
-            auto& pass = m_Passes[p]; pass.Dependencies.clear();
-            if (pass.Name.empty() || names.count(pass.Name)) return Fail("Duplicate or empty pass name: " + pass.Name);
+            auto& pass = m_Passes[p];
+            pass.Dependencies.clear();
+            pass.DataDependencies.clear();
+            pass.Culled = false;
+
+            if (pass.Name.empty() || !names.insert({pass.Name, p}).second) {
+                return Fail("Duplicate or empty pass name: " + pass.Name);
+            }
             if (m_BackendPolicy) {
                 for (BackendFeature feature : pass.RequiredFeatures) {
                     if (!m_BackendPolicy->Supports(feature)) {
@@ -186,27 +751,26 @@ namespace Kite {
                 if (std::find(pass.Dependencies.begin(), pass.Dependencies.end(), previous) == pass.Dependencies.end())
                     pass.Dependencies.push_back(previous);
             };
+            auto dataDepend = [&](uint32_t previous) {
+                if (std::find(pass.DataDependencies.begin(), pass.DataDependencies.end(), previous) == pass.DataDependencies.end())
+                    pass.DataDependencies.push_back(previous);
+            };
+
             for (const auto& required : pass.Required) {
                 auto found = names.find(required);
-                if (found == names.end()) return Fail(pass.Name + ": dependency must precede its consumer: " + required);
+                if (found == names.end() || found->second == p) {
+                    return Fail(pass.Name + ": dependency must precede its consumer: " + required);
+                }
                 depend(found->second);
+                dataDepend(found->second);
             }
+
             std::unordered_set<Resource> used;
             for (const auto& use : pass.Uses) {
                 if (use.Texture >= m_Textures.size()) return Fail(pass.Name + ": undefined resource");
                 if (!used.insert(use.Texture).second) return Fail(pass.Name + ": aliased or duplicate resource use");
                 const auto& texture = m_Textures[use.Texture];
-                if (strictPhysicalResources && (!texture.Native || !texture.Lease.IsLive()))
-                    return Fail(pass.Name + ": resource has no live physical generation: " + texture.Name);
-                if (strictPhysicalResources) {
-                    const auto usage=RHI::RHIDevice::Get().GetNRICore().GetTextureDesc(*texture.Native).usage;
-                    const bool supported=
-                        (use.Layout!=RHI::RHIResourceLayout::ShaderResource || bool(usage & nri::TextureUsageBits::SHADER_RESOURCE)) &&
-                        (use.Layout!=RHI::RHIResourceLayout::ShaderResourceStorage || bool(usage & nri::TextureUsageBits::SHADER_RESOURCE_STORAGE)) &&
-                        (use.Layout!=RHI::RHIResourceLayout::ColorAttachment || bool(usage & nri::TextureUsageBits::COLOR_ATTACHMENT)) &&
-                        ((use.Layout!=RHI::RHIResourceLayout::DepthStencilWrite && use.Layout!=RHI::RHIResourceLayout::DepthStencilRead) || bool(usage & nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT));
-                    if (!supported) return Fail(pass.Name + ": physical texture usage does not support declaration: " + texture.Name);
-                }
+
                 const bool reads = use.Mode != Access::Write || use.LoadOp == Load::Load;
                 const bool writes = use.Mode != Access::Read;
                 const bool attachment = use.Layout == RHI::RHIResourceLayout::ColorAttachment ||
@@ -225,53 +789,188 @@ namespace Kite {
                     return Fail(pass.Name + ": invalid attachment load declaration: " + texture.Name);
                 if (!writes && use.StoreOp == Store::Discard) return Fail(pass.Name + ": read cannot discard contents");
                 if (reads && !defined[use.Texture]) return Fail(pass.Name + ": read/LOAD before stored write: " + texture.Name);
-                if (writers[use.Texture] >= 0) depend(static_cast<uint32_t>(writers[use.Texture]));
+
+                if (writers[use.Texture] >= 0) {
+                    depend(static_cast<uint32_t>(writers[use.Texture]));
+                    if (reads) dataDepend(static_cast<uint32_t>(writers[use.Texture]));
+                }
                 if (writes) {
                     for (auto prior : users[use.Texture]) depend(prior); // WAR as well as RAW/WAW.
-                    users[use.Texture].clear(); writers[use.Texture] = p;
+                    users[use.Texture].clear();
+                    writers[use.Texture] = p;
                     defined[use.Texture] = use.StoreOp == Store::Preserve;
-                } else users[use.Texture].push_back(p);
+                } else {
+                    users[use.Texture].push_back(p);
+                }
             }
+
             for (const auto& use : pass.Buffers) {
                 const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
-                auto& resources = RHI::RHIDevice::Get().GetResources();
-                bool physical = false;
-                for (const auto& input : resources.GetAccesses(use.Lease)) if (input.Buffer) {
-                    physical = true;
-                    if (strictPhysicalResources) {
-                        const auto usage=RHI::RHIDevice::Get().GetNRICore().GetBufferDesc(*input.Buffer).usage;
-                        const auto supports=[&](RHI::RHIAccess access, nri::BufferUsageBits flag) {
-                            return (use.Access & access)==RHI::RHIAccess::None || bool(usage & flag);
-                        };
-                        if (!supports(RHI::RHIAccess::VertexBuffer,nri::BufferUsageBits::VERTEX) ||
-                            !supports(RHI::RHIAccess::IndexBuffer,nri::BufferUsageBits::INDEX) ||
-                            !supports(RHI::RHIAccess::ConstantBuffer,nri::BufferUsageBits::CONSTANT) ||
-                            !supports(RHI::RHIAccess::ShaderResourceRead,nri::BufferUsageBits::SHADER_RESOURCE) ||
-                            !supports(RHI::RHIAccess::ShaderResourceStorage,nri::BufferUsageBits::SHADER_RESOURCE_STORAGE) ||
-                            !supports(RHI::RHIAccess::ArgumentBuffer,nri::BufferUsageBits::ARGUMENT))
-                            return Fail(pass.Name + ": physical buffer usage does not support declaration" + tag);
-                    }
+                const bool isTransientBuf = (use.TransientBuffer != UINT32_MAX && m_Transient &&
+                                             use.TransientBuffer < m_Transient->Buffers.size() &&
+                                             m_Transient->Buffers[use.TransientBuffer].IsTransient);
+                if (!isTransientBuf && !use.Lease.IsLive()) {
+                    return Fail(pass.Name + ": missing buffer generation" + tag);
                 }
-                if (!use.Lease.IsLive() || (strictPhysicalResources && !physical)) return Fail(pass.Name + ": missing buffer generation" + tag);
                 const auto writes = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
                 if ((use.Mode == Access::Read) == ((use.Access & writes) != RHI::RHIAccess::None))
                     return Fail(pass.Name + ": buffer layout/access mismatch" + tag);
-                auto state = std::find_if(buffers.begin(), buffers.end(), [&](const auto& b) { return b.Handle == use.Lease.GetHandle(); });
-                if (state == buffers.end()) { buffers.push_back({use.Lease.GetHandle(), use.Defined}); state = buffers.end() - 1; }
+
+                auto state = std::find_if(buffers.begin(), buffers.end(), [&](const BufferState& b) {
+                    if (use.TransientBuffer != UINT32_MAX && b.TransientSlot != UINT32_MAX) {
+                        return b.TransientSlot == use.TransientBuffer;
+                    }
+                    return b.Handle && b.Handle == use.Lease.GetHandle();
+                });
+                if (state == buffers.end()) {
+                    buffers.push_back({use.TransientBuffer, use.Lease.GetHandle(), use.Defined, -1, {}});
+                    state = buffers.end() - 1;
+                }
                 if (use.Mode != Access::Write && !state->Defined) return Fail(pass.Name + ": buffer read before stored write" + tag);
-                if (state->Writer >= 0) depend(static_cast<uint32_t>(state->Writer));
-                if (use.Mode == Access::Read) state->Readers.push_back(p);
-                else { for (auto reader : state->Readers) depend(reader); state->Readers.clear(); state->Writer = p; state->Defined = true; }
+                if (state->Writer >= 0) {
+                    depend(static_cast<uint32_t>(state->Writer));
+                    if (use.Mode != Access::Write) dataDepend(static_cast<uint32_t>(state->Writer));
+                }
+                if (use.Mode == Access::Read) {
+                    state->Readers.push_back(p);
+                } else {
+                    for (auto reader : state->Readers) depend(reader);
+                    state->Readers.clear();
+                    state->Writer = p;
+                    state->Defined = true;
+                }
             }
-            names.emplace(pass.Name, p);
         }
-        m_Compiled = true; m_Sealed = true;
+
+        const bool cullingActive = m_EnableDeadPassCulling || !m_OutputTextures.empty() ||
+                                   !m_OutputBuffers.empty() || !m_OutputBufferHandles.empty() ||
+                                   !m_SideEffectPassNames.empty();
+        if (cullingActive && !m_Passes.empty()) {
+            std::vector<bool> keep(m_Passes.size(), false);
+            std::queue<uint32_t> work;
+            auto enqueuePass = [&](uint32_t idx) {
+                if (idx < m_Passes.size() && !keep[idx]) {
+                    keep[idx] = true;
+                    work.push(idx);
+                }
+            };
+            for (uint32_t p = 0; p < m_Passes.size(); ++p) {
+                const auto& pass = m_Passes[p];
+                if (std::find(m_SideEffectPassNames.begin(), m_SideEffectPassNames.end(), pass.Name) != m_SideEffectPassNames.end()) {
+                    enqueuePass(p);
+                    continue;
+                }
+                bool writesOutput = false;
+                for (const auto& use : pass.Uses) {
+                    if (use.Mode != Access::Read &&
+                        std::find(m_OutputTextures.begin(), m_OutputTextures.end(), use.Texture) != m_OutputTextures.end()) {
+                        writesOutput = true;
+                        break;
+                    }
+                }
+                if (!writesOutput) {
+                    for (const auto& buse : pass.Buffers) {
+                        if (buse.Mode == Access::Read) continue;
+                        if ((buse.TransientBuffer != UINT32_MAX &&
+                             std::find(m_OutputBuffers.begin(), m_OutputBuffers.end(), buse.TransientBuffer) != m_OutputBuffers.end()) ||
+                            (buse.Lease.GetHandle() &&
+                             std::find(m_OutputBufferHandles.begin(), m_OutputBufferHandles.end(), buse.Lease.GetHandle()) != m_OutputBufferHandles.end())) {
+                            writesOutput = true;
+                            break;
+                        }
+                    }
+                }
+                if (writesOutput) enqueuePass(p);
+            }
+            while (!work.empty()) {
+                const uint32_t cur = work.front();
+                work.pop();
+                for (uint32_t dep : m_Passes[cur].DataDependencies) {
+                    enqueuePass(dep);
+                }
+            }
+            for (uint32_t p = 0; p < m_Passes.size(); ++p) {
+                m_Passes[p].Culled = !keep[p];
+                if (!m_Passes[p].Culled) {
+                    m_LivePassOrder.push_back(p);
+                } else {
+                    ++m_CompileStats.CulledPasses;
+                }
+            }
+        } else {
+            m_LivePassOrder.reserve(m_Passes.size());
+            for (uint32_t p = 0; p < m_Passes.size(); ++p) {
+                m_Passes[p].Culled = false;
+                m_LivePassOrder.push_back(p);
+            }
+        }
+
+        m_CompileStats.TotalPasses = static_cast<uint32_t>(m_Passes.size());
+        m_CompileStats.LivePasses = static_cast<uint32_t>(m_LivePassOrder.size());
+
+        if (!RealizeTransients(strictPhysicalResources)) {
+            return false;
+        }
+
+        if (strictPhysicalResources) {
+            auto& resources = RHI::RHIDevice::Get().GetResources();
+            const auto& core = RHI::RHIDevice::Get().GetNRICore();
+            for (uint32_t p : m_LivePassOrder) {
+                const auto& pass = m_Passes[p];
+                for (const auto& use : pass.Uses) {
+                    const auto& texture = m_Textures[use.Texture];
+                    if (!texture.Native || !texture.Lease.IsLive()) {
+                        return Fail(pass.Name + ": resource has no live physical generation: " + texture.Name);
+                    }
+                    const auto usage = core.GetTextureDesc(*texture.Native).usage;
+                    const bool supported =
+                        (use.Layout != RHI::RHIResourceLayout::ShaderResource || bool(usage & nri::TextureUsageBits::SHADER_RESOURCE)) &&
+                        (use.Layout != RHI::RHIResourceLayout::ShaderResourceStorage || bool(usage & nri::TextureUsageBits::SHADER_RESOURCE_STORAGE)) &&
+                        (use.Layout != RHI::RHIResourceLayout::ColorAttachment || bool(usage & nri::TextureUsageBits::COLOR_ATTACHMENT)) &&
+                        ((use.Layout != RHI::RHIResourceLayout::DepthStencilWrite && use.Layout != RHI::RHIResourceLayout::DepthStencilRead) ||
+                         bool(usage & nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT));
+                    if (!supported) {
+                        return Fail(pass.Name + ": physical texture usage does not support declaration: " + texture.Name);
+                    }
+                }
+                for (const auto& use : pass.Buffers) {
+                    const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+                    bool physical = false;
+                    for (const auto& input : resources.GetAccesses(use.Lease)) {
+                        if (!input.Buffer) continue;
+                        physical = true;
+                        const auto usage = core.GetBufferDesc(*input.Buffer).usage;
+                        const auto supports = [&](RHI::RHIAccess access, nri::BufferUsageBits flag) {
+                            return (use.Access & access) == RHI::RHIAccess::None || bool(usage & flag);
+                        };
+                        if (!supports(RHI::RHIAccess::VertexBuffer, nri::BufferUsageBits::VERTEX) ||
+                            !supports(RHI::RHIAccess::IndexBuffer, nri::BufferUsageBits::INDEX) ||
+                            !supports(RHI::RHIAccess::ConstantBuffer, nri::BufferUsageBits::CONSTANT) ||
+                            !supports(RHI::RHIAccess::ShaderResourceRead, nri::BufferUsageBits::SHADER_RESOURCE) ||
+                            !supports(RHI::RHIAccess::ShaderResourceStorage, nri::BufferUsageBits::SHADER_RESOURCE_STORAGE) ||
+                            !supports(RHI::RHIAccess::ArgumentBuffer, nri::BufferUsageBits::ARGUMENT)) {
+                            return Fail(pass.Name + ": physical buffer usage does not support declaration" + tag);
+                        }
+                    }
+                    if (!use.Lease.IsLive() || !physical) {
+                        return Fail(pass.Name + ": missing buffer generation" + tag);
+                    }
+                }
+            }
+        }
+
+        m_Compiled = true;
+        m_Sealed = true;
         return true;
     }
 
     bool RenderGraph::BeginPass(std::string_view name, RHI::RHICommandBuffer& commands) {
-        if (!m_Compiled || m_NextPass >= m_Passes.size() || m_Passes[m_NextPass].Name != name)
+        if (!m_Compiled || m_NextPass >= m_LivePassOrder.size())
             return Fail("Pass recording differs from compiled order: " + std::string(name));
+        const uint32_t passIndex = m_LivePassOrder[m_NextPass];
+        if (m_Passes[passIndex].Name != name)
+            return Fail("Pass recording differs from compiled order: " + std::string(name));
+
         if (m_PassOpen && m_PassObserver && m_ActiveCommands && m_ActivePass < m_Passes.size()) {
             m_PassObserver->OnPassEnd(m_Passes[m_ActivePass].Name, *m_ActiveCommands);
         }
@@ -279,28 +978,71 @@ namespace Kite {
         const auto commandLease = commands.AcquireLease();
         if (m_CommandLease && m_CommandLease.GetHandle() != commandLease.GetHandle())
             return Fail(std::string(name) + ": graph recording cannot switch command generations");
-        m_ActivePass = m_NextPass;
+        m_ActivePass = passIndex;
         const auto* native = commands.GetNative();
-        if (m_PrePassAliasHook) {
+
+        if (m_Transient && m_Transient->ScopeActive && !m_Transient->KeptAlive) {
+            if (!m_Transient->Scope.KeepAliveAll(commands)) {
+                return Fail(std::string(name) + ": transient KeepAliveAll failed");
+            }
+            m_Transient->KeptAlive = true;
+        }
+
+        const bool needTextureAliasHook = (m_PrePassAliasHook || (m_Transient && m_Transient->ScopeActive));
+        const bool needBufferAliasHook = (m_PrePassBufferAliasHook || (m_Transient && m_Transient->ScopeActive));
+
+        if (needTextureAliasHook || needBufferAliasHook) {
+            if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
+        }
+
+        if (needTextureAliasHook) {
             std::vector<nri::Texture*> passTextures;
             std::vector<RHI::RHIResourceLayout> passLayouts;
-            passTextures.reserve(m_Passes[m_NextPass].Uses.size());
-            passLayouts.reserve(m_Passes[m_NextPass].Uses.size());
-            for (const auto& use : m_Passes[m_NextPass].Uses) {
+            passTextures.reserve(m_Passes[passIndex].Uses.size());
+            passLayouts.reserve(m_Passes[passIndex].Uses.size());
+            for (const auto& use : m_Passes[passIndex].Uses) {
                 passTextures.push_back(m_Textures[use.Texture].Native);
                 passLayouts.push_back(use.Layout);
             }
-            if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
-            const bool aliasOk = m_PrePassAliasHook(name, passTextures, passLayouts, commands);
-            if (!aliasOk) return Fail(std::string(name) + ": transient alias barrier failed");
+            if (m_Transient && m_Transient->ScopeActive &&
+                !m_Transient->Scope.EmitAliasesForTextures(commands, passTextures, passLayouts)) {
+                return Fail(std::string(name) + ": transient texture alias barrier failed: " + m_Transient->Scope.GetError());
+            }
+            if (m_PrePassAliasHook && !m_PrePassAliasHook(name, passTextures, passLayouts, commands)) {
+                return Fail(std::string(name) + ": transient alias barrier failed");
+            }
         }
-        if (m_ValidateBindings && !RHI::RHIDevice::Get().GetResources().SetAccessValidator(native, this,
+
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        if (needBufferAliasHook && !m_Passes[passIndex].Buffers.empty()) {
+            std::vector<nri::Buffer*> passBuffers;
+            std::vector<RHI::RHIAccess> passAccesses;
+            passBuffers.reserve(m_Passes[passIndex].Buffers.size());
+            passAccesses.reserve(m_Passes[passIndex].Buffers.size());
+            for (const auto& use : m_Passes[passIndex].Buffers) {
+                for (const auto& input : resources.GetAccesses(use.Lease)) {
+                    if (!input.Buffer) continue;
+                    passBuffers.push_back(input.Buffer);
+                    passAccesses.push_back(use.Access);
+                    break;
+                }
+            }
+            if (m_Transient && m_Transient->ScopeActive &&
+                !m_Transient->Scope.EmitAliasesForBuffers(commands, passBuffers, passAccesses)) {
+                return Fail(std::string(name) + ": transient buffer alias barrier failed: " + m_Transient->Scope.GetError());
+            }
+            if (m_PrePassBufferAliasHook && !m_PrePassBufferAliasHook(name, passBuffers, passAccesses, commands)) {
+                return Fail(std::string(name) + ": transient buffer alias barrier failed");
+            }
+        }
+
+        if (m_ValidateBindings && !resources.SetAccessValidator(native, this,
             [this](const RHI::RHIResourceAccess& input) { return Validate(input); }))
             return Fail(std::string(name) + ": command access scope unavailable");
         m_Commands = native;
         m_CommandLease = commandLease;
         RHI::RHIBarrierGroup barrierGroup;
-        for (const auto& use : m_Passes[m_NextPass].Uses) {
+        for (const auto& use : m_Passes[passIndex].Uses) {
             auto& texture = m_Textures[use.Texture];
             if (!texture.Native) return Fail(std::string(name) + ": missing physical texture: " + texture.Name);
             if (!texture.Lease.IsLive() || !commands.KeepAlive(texture.Lease))
@@ -309,9 +1051,8 @@ namespace Kite {
             // journal, not an instruction to discard an already written image.
             barrierGroup.AddTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout);
         }
-        auto& resources = RHI::RHIDevice::Get().GetResources();
         std::vector<nri::Buffer*> seenBuffers;
-        for (const auto& use : m_Passes[m_NextPass].Buffers) {
+        for (const auto& use : m_Passes[passIndex].Buffers) {
             const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
             if (!use.Lease.IsLive())
                 return Fail(std::string(name) + ": dead buffer generation" + tag);
@@ -336,6 +1077,9 @@ namespace Kite {
             }
         }
         if (!barrierGroup.IsEmpty()) {
+            ++m_CompileStats.BatchedBarrierGroups;
+            m_CompileStats.EmittedTextureBarriers += static_cast<uint32_t>(barrierGroup.GetTextureCount());
+            m_CompileStats.EmittedBufferBarriers += static_cast<uint32_t>(barrierGroup.GetBufferCount());
             commands.PipelineBarrier(barrierGroup);
             if (!commands.IsRecording())
                 return Fail(std::string(name) + ": pre-pass barrier recording failed");
@@ -350,8 +1094,8 @@ namespace Kite {
     }
 
     bool RenderGraph::DeclareDescriptorRead(const void* descriptor, RHI::RHICommandBuffer& commands) {
-        if (!m_Compiled || m_NextPass == 0 || m_NextPass > m_Passes.size() || !descriptor ||
-            !m_CommandLease || m_CommandLease.GetHandle()!=commands.AcquireLease().GetHandle())
+        if (!m_Compiled || m_NextPass == 0 || m_NextPass > m_LivePassOrder.size() || !descriptor ||
+            !m_CommandLease || m_CommandLease.GetHandle() != commands.AcquireLease().GetHandle())
             return Fail("Descriptor read declared outside an active graph pass");
         // The graph owns the dependency/lifetime edge here.  Descriptor
         // resources may be declared while a graphics rendering scope is
@@ -361,5 +1105,69 @@ namespace Kite {
         if (!lease.IsLive() || !commands.KeepAlive(lease))
             return Fail("Descriptor read could not retain its transitive resource leases");
         return true;
+    }
+
+    RHI::RHITexture* RenderGraph::GetTransientTexture(Resource texture) const {
+        if (!m_Transient || !m_Transient->ScopeActive || texture >= m_Textures.size()) return nullptr;
+        const auto& tex = m_Textures[texture];
+        if (!tex.IsTransient || tex.TransientSlot >= m_Transient->TextureToTGraph.size()) return nullptr;
+        const auto tgId = m_Transient->TextureToTGraph[tex.TransientSlot];
+        return tgId == UINT32_MAX ? nullptr : m_Transient->Scope.GetTexture(tgId);
+    }
+
+    RHI::RHIBuffer* RenderGraph::GetTransientBuffer(BufferResource buffer) const {
+        if (!m_Transient || !m_Transient->ScopeActive || buffer >= m_Transient->BufferToTGraph.size()) return nullptr;
+        const auto tgId = m_Transient->BufferToTGraph[buffer];
+        return tgId == UINT32_MAX ? nullptr : m_Transient->Scope.GetBuffer(tgId);
+    }
+
+    bool RenderGraph::HasTransients() const {
+        if (!m_Transient) return false;
+        if (!m_Transient->Textures.empty()) return true;
+        return std::any_of(m_Transient->Buffers.begin(), m_Transient->Buffers.end(),
+            [](const TransientState::BufferEntry& b) { return b.IsTransient; });
+    }
+
+    RenderGraph::TransientStats RenderGraph::GetTransientStats() const {
+        return m_Transient ? m_Transient->LastStats : TransientStats{};
+    }
+
+    bool RenderGraph::MarkTransientsSubmitted(const RHI::RHICompletionToken& token) {
+        if (!m_Transient || !m_Transient->ScopeActive) return true;
+        return m_Transient->Scope.MarkSubmitted(token);
+    }
+
+    void RenderGraph::AbandonTransients() {
+        if (!m_Transient || !m_Transient->ScopeActive) return;
+        m_Transient->Scope.Abandon();
+        m_Transient->ScopeActive = false;
+        m_Transient->KeptAlive = false;
+    }
+
+    bool RenderGraph::IsPassCulled(std::string_view passName) const {
+        for (const auto& pass : m_Passes) {
+            if (pass.Name == passName) return pass.Culled;
+        }
+        return false;
+    }
+
+    bool RenderGraph::IsPassCulled(uint32_t passIndex) const {
+        return passIndex < m_Passes.size() ? m_Passes[passIndex].Culled : false;
+    }
+
+    uint32_t RenderGraph::GetCulledPassCount() const {
+        return m_CompileStats.CulledPasses;
+    }
+
+    std::vector<std::string> RenderGraph::GetCulledPassNames() const {
+        std::vector<std::string> out;
+        for (const auto& pass : m_Passes) {
+            if (pass.Culled) out.push_back(pass.Name);
+        }
+        return out;
+    }
+
+    RenderGraph::CompileStats RenderGraph::GetCompileStats() const {
+        return m_CompileStats;
     }
 }

@@ -12,6 +12,7 @@ namespace Kite {
         m_Passes.clear();
         m_OwnedPasses.clear();
         m_Disabled.clear();
+        m_PassGraphRanges.clear();
         m_Diagnostic.clear();
     }
 
@@ -61,8 +62,14 @@ namespace Kite {
     }
 
     void RenderPassScheduler::Declare(RenderGraph& graph) {
-        for (size_t i = 0; i < m_Passes.size(); ++i)
-            if (!m_Disabled[i]) m_Passes[i]->Declare(graph);
+        m_PassGraphRanges.assign(m_Passes.size(), {0u, 0u});
+        for (size_t i = 0; i < m_Passes.size(); ++i) {
+            if (!m_Disabled[i]) {
+                const size_t start = graph.GetPassCount();
+                m_Passes[i]->Declare(graph);
+                m_PassGraphRanges[i] = {start, graph.GetPassCount()};
+            }
+        }
     }
 
     RenderPassResult RenderPassScheduler::Prepare(const RenderPassContext& context) {
@@ -70,7 +77,34 @@ namespace Kite {
     }
 
     RenderPassResult RenderPassScheduler::Record(const RenderPassContext& context) {
-        return Run([](IRenderPass& pass, const RenderPassContext& ctx) { return pass.Record(ctx); }, context);
+        m_Diagnostic.clear();
+        RenderPassResult aggregate;
+        for (size_t i = 0; i < m_Passes.size(); ++i) {
+            if (m_Disabled[i]) continue;
+            if (context.Graph && i < m_PassGraphRanges.size()) {
+                const auto [startIdx, endIdx] = m_PassGraphRanges[i];
+                if (endIdx > startIdx) {
+                    bool allCulled = true;
+                    for (size_t p = startIdx; p < endIdx; ++p) {
+                        if (!context.Graph->IsPassCulled(static_cast<uint32_t>(p))) {
+                            allCulled = false;
+                            break;
+                        }
+                    }
+                    if (allCulled) continue;
+                }
+            }
+            const auto& pass = m_Passes[i];
+            auto result = pass->Record(context);
+            if (result.Status == RenderPassStatus::Disabled)
+                result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
+            if (!result) {
+                m_Diagnostic = std::string(pass->GetName()) + ": " + result.Diagnostic;
+                return result;
+            }
+            if (result.Status == RenderPassStatus::Fallback) aggregate = result;
+        }
+        return aggregate;
     }
 
     void RenderPassScheduler::Finalize(const RenderPassContext& context, const RenderPassResult& result) {
@@ -84,6 +118,7 @@ namespace Kite {
             m_Passes.clear();
             m_OwnedPasses.clear();
             m_Disabled.clear();
+            m_PassGraphRanges.clear();
         };
         std::unique_ptr<RenderPassScheduler, decltype(finish)> cleanup(this, finish);
         if (!context.Graph) {
