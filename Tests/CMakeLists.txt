@@ -541,6 +541,25 @@ add_test(
 )
 set_tests_properties(KiteM29CCompressionAndVertex48BTests PROPERTIES LABELS "m29c;animation;gpu;validation" TIMEOUT 240)
 
+add_executable(KiteM29CSIMDPoseAndCrowdTests
+    src/Test_M29CSIMDPoseAndCrowd.cpp
+)
+target_link_libraries(KiteM29CSIMDPoseAndCrowdTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29CSIMDPoseAndCrowdTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29CSIMDPoseAndCrowdTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29CSIMDPoseAndCrowdTests
+    COMMAND KiteM29CSIMDPoseAndCrowdTests
+)
+set_tests_properties(KiteM29CSIMDPoseAndCrowdTests PROPERTIES LABELS "cpu;animation;m29c" TIMEOUT 120)
+
 add_executable(KiteM29ECpuVfxConcurrencyTests
     src/Test_M29ECpuVfxConcurrency.cpp
 )
