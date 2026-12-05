@@ -263,7 +263,7 @@ namespace {
             ok &= Check(memReg.GetDomainStats(MemoryDomain::VSMPhysicalPagePool).CurrentBytes == baselinePoolBytes + kPoolBytes,
                         std::string(tag) + ": Main view VSM pool must report 64 MB telemetry");
 
-            // 1b. Verify GPU dirty-tile Standard-Z clear (0x3F800000u) + DirtyPyramid clean/dirty flags + Edit-Mode move + VPAG upgrade
+            // 1b. Verify GPU dirty-tile Standard-Z clear (0x3F800000u) + DirtyPyramid clean/dirty flags + VSMClusterCull + Edit-Mode move + VPAG upgrade
             if (auto* vsmMgr = renderer.GetVSMManagerForTest(0ull)) {
                 std::vector<uint32_t> cleanRoots;
                 bool anyCleanDirty = false;
@@ -271,8 +271,11 @@ namespace {
                 for (uint32_t f : cleanRoots) {
                     if (f != 0u) anyCleanDirty = true;
                 }
-                ok &= Check(cleanPyrOk && !anyCleanDirty,
-                            std::string(tag) + ": VSMDirtyPyramid mip7 roots must all be 0 on clean static frame 3");
+                VSMCullTelemetry cleanCull{};
+                const bool cleanCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(cleanCull);
+                ok &= Check(cleanPyrOk && !anyCleanDirty && cleanCullOk &&
+                            cleanCull.SWBinnedTiles == 0u && cleanCull.HWBinnedTiles == 0u,
+                            std::string(tag) + ": VSMDirtyPyramid mip7 roots & VSMClusterCull bins must be 0 on clean static frame 3");
 
                 const auto& pt = vsmMgr->GetCPUPageTable();
                 uint32_t sampleTileIdx = kVSMInvalidPageIndex;
@@ -300,11 +303,16 @@ namespace {
                 for (uint32_t f : moveRoots) {
                     if (f != 0u) anyMoveDirty = true;
                 }
+                VSMCullTelemetry moveCull{};
+                const bool moveCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(moveCull);
                 ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
                             vsmMgr->GetLastInvalidationSummary().MovedOrResizedCasters >= 1u &&
                             vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u &&
-                            movePyrOk && anyMoveDirty,
-                            std::string(tag) + ": Edit-Mode caster move must invalidate cached VSM pages and flag VSMDirtyPyramid mip7");
+                            movePyrOk && anyMoveDirty && moveCullOk &&
+                            (moveCull.SWBinnedTiles + moveCull.HWBinnedTiles) > 0u &&
+                            moveCull.SWBinnedTiles <= kVSMMaxTileBins &&
+                            moveCull.HWBinnedTiles <= kVSMMaxTileBins,
+                            std::string(tag) + ": Edit-Mode caster move must invalidate cached VSM pages and bin dirty shadow tiles");
 
                 // VPAG page upgrade invalidation hook
                 vsmMgr->NotifyVPAGPageUpgraded({ 1.5f, -1.0f, -4.0f }, { 3.5f, 1.0f, -2.0f });
@@ -315,11 +323,14 @@ namespace {
                 for (uint32_t f : vpagRoots) {
                     if (f != 0u) anyVpagDirty = true;
                 }
+                VSMCullTelemetry vpagCull{};
+                const bool vpagCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(vpagCull);
                 ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
                             vsmMgr->GetLastInvalidationSummary().VPAGUpgradesApplied == 1u &&
                             vsmMgr->GetTelemetry().DirtyPagesInvalidated > 0u &&
-                            vpagPyrOk && anyVpagDirty,
-                            std::string(tag) + ": NotifyVPAGPageUpgraded must invalidate overlapping VSM pages and flag VSMDirtyPyramid mip7");
+                            vpagPyrOk && anyVpagDirty && vpagCullOk &&
+                            (vpagCull.SWBinnedTiles + vpagCull.HWBinnedTiles) > 0u,
+                            std::string(tag) + ": NotifyVPAGPageUpgraded must invalidate overlapping VSM pages and bin dirty shadow tiles");
             } else {
                 ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
             }

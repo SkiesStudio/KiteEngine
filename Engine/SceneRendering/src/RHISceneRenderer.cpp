@@ -4,6 +4,7 @@
 #include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/VSMRenderPass.hpp"
+#include "Passes/VSMClusterCull.hpp"
 #include <Kite/VirtualShadowMapManager.hpp>
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
@@ -152,6 +153,7 @@ namespace Kite {
           m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()),
           m_DecalBufferPass(std::make_unique<Passes::DecalBufferPass>()),
           m_VSMRenderPass(std::make_unique<Passes::VSMRenderPass>()),
+          m_VSMClusterCull(std::make_unique<Passes::VSMClusterCull>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -327,6 +329,9 @@ namespace Kite {
             KITE_CORE_WARN("RHISceneRenderer: VSMRenderPass init failed ({0}); VSM will fall back to M23 shadows",
                            m_VSMRenderPass->GetDiagnostic());
         }
+        if (m_VSMClusterCull && !m_VSMClusterCull->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: VSMClusterCull init failed ({0})", m_VSMClusterCull->GetDiagnostic());
+        }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
             skinPoolDesc.DebugName = "SceneRendererSkinningPool";
@@ -456,6 +461,7 @@ namespace Kite {
         if (m_DecalBufferPass) m_DecalBufferPass->Shutdown();
         m_VSMManagersByView.clear();
         if (m_VSMRenderPass) m_VSMRenderPass->Shutdown();
+        if (m_VSMClusterCull) m_VSMClusterCull->Shutdown();
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
@@ -720,6 +726,9 @@ namespace Kite {
         }
         if (flags.VSM && m_VSMRenderPass) {
             (void)m_VSMRenderPass->ReloadShaders(*m_Device);
+        }
+        if (flags.VSM && m_VSMClusterCull) {
+            (void)m_VSMClusterCull->ReloadShaders(*m_Device);
         }
         if (flags.VisibilityBuffer && m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->Shutdown();
@@ -1319,6 +1328,18 @@ namespace Kite {
             return it->second->GetTelemetry();
         }
         return {};
+    }
+
+    VSMCullTelemetry RHISceneRenderer::GetVSMCullTelemetry() const {
+        if (m_VSMClusterCull) {
+            m_VSMClusterCull->PollCompletedTelemetry();
+            return m_VSMClusterCull->GetLastTelemetry();
+        }
+        return {};
+    }
+
+    bool RHISceneRenderer::ReadbackLastVSMCullTelemetryForTest(VSMCullTelemetry& outTelemetry) const {
+        return m_VSMClusterCull && m_VSMClusterCull->ReadbackLastTelemetryNowForTest(outTelemetry);
     }
 
     VirtualShadowMapManager* RHISceneRenderer::GetVSMManagerForTest(uint64_t viewKey) {

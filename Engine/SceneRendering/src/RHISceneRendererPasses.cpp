@@ -3,6 +3,7 @@
 #include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/VSMRenderPass.hpp"
+#include "Passes/VSMClusterCull.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -2307,12 +2308,30 @@ namespace Kite {
             }
             m_VSMRenderPass->SetFrameInputs(vsmBind);
         }
+        if (m_VSMClusterCull) {
+            Passes::VSMClusterCullBinding cullBind{};
+            cullBind.Enabled = useVSM && (activeVSMManager != nullptr) && m_VSMClusterCull->IsComputeReady();
+            if (cullBind.Enabled) {
+                cullBind.Manager = activeVSMManager;
+                cullBind.GeometryArenaBuffer = (fs.GeometryArena && fs.GeometryArena->IsValid())
+                    ? fs.GeometryArena->GetBuffer()
+                    : nullptr;
+                cullBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
+                cullBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
+                cullBind.SWThresholdPx = settings.NaniteSWThresholdPx;
+                cullBind.VPAGPageRequestBuffer = nullptr;
+                cullBind.DispatchCount = &fs.DispatchCount;
+            }
+            m_VSMClusterCull->SetFrameInputs(cullBind);
+        }
         struct VSMScopeGuard {
             Passes::VSMRenderPass* Pass = nullptr;
+            Passes::VSMClusterCull* CullPass = nullptr;
             ~VSMScopeGuard() {
                 if (Pass) Pass->ClearFrameInputs();
+                if (CullPass) CullPass->ClearFrameInputs();
             }
-        } vsmScopeGuard{ m_VSMRenderPass.get() };
+        } vsmScopeGuard{ m_VSMRenderPass.get(), m_VSMClusterCull.get() };
 
         m_DDGIPass->SetFrameInputs({
             useDDGI, &fs.DDGIPlanData,
@@ -2603,6 +2622,9 @@ namespace Kite {
         if (useVSM && m_VSMRenderPass) {
             m_PassScheduler.AddBorrowed(m_VSMRenderPass->MarkPagesStage());
             m_PassScheduler.AddBorrowed(m_VSMRenderPass->DirtyPyramidStage());
+            if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
+                m_PassScheduler.AddBorrowed(m_VSMClusterCull->StagePass());
+            }
         }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
@@ -2733,6 +2755,9 @@ namespace Kite {
             }
             m29Order.push_back(P9::VSMMarkPages);
             m29Order.push_back(P9::VSMDirtyPyramid);
+            if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
+                m29Order.push_back(P9::VSMClusterCull);
+            }
             m29Order.push_back(P9::ForwardOpaque);
             if (useVisibilityBuffer && m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
                 m29Order.push_back(P9::VisMaterialEvaluate);
@@ -2865,6 +2890,9 @@ namespace Kite {
         if (useVSM && activeVSMManager && m_VSMRenderPass) {
             activeVSMManager->MarkSlotSubmitted(frameCompletion);
             m_VSMRenderPass->MarkSubmitted(frameCompletion);
+            if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
+                m_VSMClusterCull->MarkSubmitted(frameCompletion);
+            }
         }
         if (m_VisibilityBufferScenePass) {
             if (useVisibilityBuffer) {

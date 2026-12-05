@@ -577,9 +577,9 @@ namespace Kite {
             readbackBuf.Shutdown();
             return false;
         }
-        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
+        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::ShaderResourceRead, RHI::RHIAccess::CopySource);
         cmd.CopyBuffer(*readbackBuf.GetNative(), 0ull, *m_DirtyPyramidBuffer.GetNative(), 0ull, totalBytes);
-        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+        cmd.TransitionBuffer(m_DirtyPyramidBuffer.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceRead);
         if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle()) {
             cmd.Shutdown();
             readbackBuf.Shutdown();

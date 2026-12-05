@@ -217,6 +217,30 @@ namespace Kite {
     };
     static_assert(sizeof(VSMTileBinRecord) == 16u, "VSMTileBinRecord must be 16 bytes");
 
+    inline constexpr uint32_t kVSMMaxSelectedClusters = 65536u;
+    inline constexpr uint32_t kVSMMaxTileBins         = 131072u;
+    inline constexpr uint32_t kVSMMaxCullQueueNodes   = 65536u;
+    inline constexpr uint32_t kVSMMaxBVHDepth         = 8u;
+
+    constexpr uint32_t VSMPackCoord16(uint32_t x, uint32_t y) noexcept {
+        return (x & 0xFFFFu) | ((y & 0xFFFFu) << 16u);
+    }
+    constexpr uint32_t VSMUnpackCoord16X(uint32_t packed) noexcept {
+        return packed & 0xFFFFu;
+    }
+    constexpr uint32_t VSMUnpackCoord16Y(uint32_t packed) noexcept {
+        return (packed >> 16u) & 0xFFFFu;
+    }
+
+    struct VSMCullTelemetry {
+        uint32_t CulledNodes = 0u;
+        uint32_t DirtyPyramidRejected = 0u;
+        uint32_t SurvivedClusters = 0u;
+        uint32_t SWBinnedTiles = 0u;
+        uint32_t HWBinnedTiles = 0u;
+        uint32_t VPAGRequestsEmitted = 0u;
+    };
+
     struct VSMRenderTelemetry {
         bool Active = false;
         uint32_t PhysicalPoolBudgetMB = 64u;
