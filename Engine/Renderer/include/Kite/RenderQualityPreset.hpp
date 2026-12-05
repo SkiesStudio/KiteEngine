@@ -40,6 +40,10 @@ namespace Kite {
         bool ExperimentalDDGIOptIn = false;
         bool SupportsOptionalDDGI = false;
         bool RayTracingEnabled = false;
+        uint32_t VSMDirectionalClipmapCount = 4u;
+        uint32_t VSMPhysicalPoolBudgetMB = 64u;
+        VSMFilterMode VSMFilter = VSMFilterMode::SoftPCF;
+        uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
     };
 
     struct RenderQualityBudgetReport {
@@ -65,6 +69,7 @@ namespace Kite {
         uint64_t FroxelMemoryBytes = 0ull;
         uint64_t DDGIMemoryBytes = 0ull;
         uint64_t ViewTargetEstimatedBytes = 0ull;
+        uint64_t VSMPoolMemoryBytes = 0ull;
         uint64_t TotalEstimatedBudgetBytes = 0ull;
         std::string DDGIPolicy;
         std::string RayTracingPolicy;

@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/ViewportDebugDrawSettings.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
@@ -172,6 +173,10 @@ namespace Kite {
         uint32_t VSMDirectionalClipmapCount = 4u;
         float VSMClipmap0WorldExtent = 16.0f;
         uint32_t VSMPhysicalPoolBudgetMB = 64u;
+        VSMFilterMode VSMFilter = VSMFilterMode::SoftPCF;
+        float VSMClipmapTransitionFraction = 0.10f;
+        uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
+        bool VSMAllowM23ExhaustionFallback = true;
     };
 
 }

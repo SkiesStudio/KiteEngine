@@ -106,7 +106,14 @@ namespace Kite {
         const glm::ivec2 originPages(
             static_cast<int32_t>(std::floor(camLightSpace.x / pageWorldSize)),
             static_cast<int32_t>(std::floor(camLightSpace.y / pageWorldSize)));
-        const int32_t originDepthPage = static_cast<int32_t>(std::floor(camLightSpace.z / pageWorldSize));
+
+        const bool dirChanged = !prev.Valid || (glm::dot(normLightDir, SafeNormalize(prev.LightDirection, normLightDir)) < 0.999999f);
+        const double prevSnappedZ = (static_cast<double>(prev.OriginDepthPage) + 0.5) * pageWorldSize;
+        const bool depthReanchor = !prev.Valid || dirChanged ||
+                                   (std::abs(camLightSpace.z - prevSnappedZ) > (safeDepthRange * 0.25));
+        const int32_t originDepthPage = depthReanchor
+            ? static_cast<int32_t>(std::floor(camLightSpace.z / pageWorldSize))
+            : prev.OriginDepthPage;
 
         const glm::dvec2 snappedXY = (glm::dvec2(originPages) + 0.5) * pageWorldSize;
         const double snappedZ = (static_cast<double>(originDepthPage) + 0.5) * pageWorldSize;
@@ -122,18 +129,20 @@ namespace Kite {
             nearPlane,
             farPlane);
 
-        const bool dirChanged = !prev.Valid || (glm::dot(normLightDir, SafeNormalize(prev.LightDirection, normLightDir)) < 0.999999f);
         const glm::ivec2 rawDelta = prev.Valid ? (originPages - prev.OriginPages) : glm::ivec2(0);
+        // Screen-space V in shadow UV space flips Y (`v = 0.5 - ndc.y * 0.5`), so +Y in light view
+        // corresponds to -Y in virtual page table rows.
+        const glm::ivec2 toroidalDelta(rawDelta.x, -rawDelta.y);
         const bool jumpTooLarge = std::abs(rawDelta.x) >= static_cast<int32_t>(kVSMDirectionalPageTableDim) ||
                                   std::abs(rawDelta.y) >= static_cast<int32_t>(kVSMDirectionalPageTableDim);
 
         result.OriginPages = originPages;
         result.OriginDepthPage = originDepthPage;
-        result.FullInvalidation = dirChanged || jumpTooLarge;
-        result.DeltaPages = result.FullInvalidation ? glm::ivec2(0) : rawDelta;
+        result.FullInvalidation = dirChanged || jumpTooLarge || depthReanchor;
+        result.DeltaPages = result.FullInvalidation ? glm::ivec2(0) : toroidalDelta;
         result.NewToroidalOffset = result.FullInvalidation
             ? glm::ivec2(0)
-            : WrapToroidalPageCoord(rawDelta, prev.ToroidalOffset, kVSMDirectionalPageTableDim);
+            : WrapToroidalPageCoord(toroidalDelta, prev.ToroidalOffset, kVSMDirectionalPageTableDim);
 
         const VSMPagePriorityTier prio = (levelIndex == 0u)
             ? VSMPagePriorityTier::DirectionalNear
@@ -217,6 +226,21 @@ namespace Kite {
         return invalidated;
     }
 
+    uint32_t FreeVSMPageTableRange(uint32_t beginEntry,
+                                   uint32_t endEntry,
+                                   std::vector<uint32_t>& ioPageTable,
+                                   std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) noexcept {
+        const uint32_t limit = std::min<uint32_t>(endEntry, static_cast<uint32_t>(ioPageTable.size()));
+        uint32_t freed = 0u;
+        for (uint32_t idx = beginEntry; idx < limit; ++idx) {
+            if (ioPageTable[idx] != 0u) {
+                FreeTileMapping(idx, ioPageTable, ioPhysicalTiles);
+                ++freed;
+            }
+        }
+        return freed;
+    }
+
     void BuildLocalShadowViews(const RenderWorld& world,
                                const PerspectiveCamera& camera,
                                uint32_t viewportWidth,
@@ -224,10 +248,16 @@ namespace Kite {
                                uint32_t directionalCount,
                                std::vector<VSMViewDesc>& ioViews,
                                VSMReceiverConstants& ioReceiverConstants,
-                               std::vector<VSMPagePriorityTier>& ioViewPriorities) {
+                               std::vector<VSMPagePriorityTier>& ioViewPriorities,
+                               const VSMLocalBudgetPolicy& budgetPolicy) {
         (void)viewportWidth;
         for (auto& v : ioReceiverConstants.SpotLightViewIndex) v = glm::uvec4(kVSMInvalidPageIndex);
         for (auto& v : ioReceiverConstants.PointLightBaseViewIndex) v = glm::uvec4(kVSMInvalidPageIndex);
+
+        const uint32_t maxLocalViews = std::min(budgetPolicy.MaxActiveLocalViews, kVSMMaxLocalViews);
+        if (maxLocalViews == 0u) {
+            return;
+        }
 
         uint32_t nextTableOffset = directionalCount * kVSMDirectionalPageTableDim * kVSMDirectionalPageTableDim;
         uint32_t localViewsAdded = 0u;
@@ -244,7 +274,7 @@ namespace Kite {
                                  VSMPagePriorityTier prio,
                                  int32_t lightOrFaceIdx) -> uint32_t {
             const uint32_t entryCount = pageTableDim * pageTableDim;
-            if (localViewsAdded >= kVSMMaxLocalViews ||
+            if (localViewsAdded >= maxLocalViews ||
                 ioViews.size() >= kVSMMaxTotalViews ||
                 nextTableOffset + entryCount > kVSMPageTableMaxEntries) {
                 return kVSMInvalidPageIndex;
@@ -288,29 +318,69 @@ namespace Kite {
             return VSMPagePriorityTier::LocalFar;
         };
 
-        for (size_t i = 0; i < world.SpotLights.size() && localViewsAdded < kVSMMaxLocalViews; ++i) {
+        struct LocalCandidate {
+            bool IsPoint = false;
+            size_t Index = 0u;
+            float ScreenPx = 0.0f;
+            VSMPagePriorityTier Priority = VSMPagePriorityTier::LocalFar;
+        };
+        std::vector<LocalCandidate> candidates;
+        candidates.reserve(world.SpotLights.size() + world.PointLights.size());
+        uint32_t totalCandidateViews = 0u;
+
+        for (size_t i = 0; i < world.SpotLights.size(); ++i) {
             const auto& spot = world.SpotLights[i];
             if (!spot.Shadows.CastShadows || spot.Range <= 0.1f) continue;
-
             const float screenPx = ProjectSphereDiameterPixels(spot.Position, spot.Range * 0.5f, camera, viewportHeight);
-            const uint32_t dim = SelectLocalLightPageTableDim(screenPx);
-            const float outerFov = std::clamp(spot.OuterAngle * 2.0f + 4.0f, 10.0f, 170.0f);
-            const uint32_t viewIdx = pushLocalView(
-                spot.Position,
-                spot.Direction,
-                glm::vec3(0.0f, 1.0f, 0.0f),
-                outerFov,
-                spot.Shadows.NearPlane,
-                spot.Range,
-                std::max(spot.Shadows.NormalBias, 0.001f),
-                dim,
-                VSMViewType::SpotLight,
-                tierForPixels(screenPx),
-                static_cast<int32_t>(i));
-            if (viewIdx != kVSMInvalidPageIndex && i < 16u) {
-                ioReceiverConstants.SpotLightViewIndex[i / 4u][i % 4u] = viewIdx;
-            }
+            candidates.push_back({ false, i, screenPx, tierForPixels(screenPx) });
+            totalCandidateViews += 1u;
         }
+        for (size_t i = 0; i < world.PointLights.size(); ++i) {
+            const auto& pt = world.PointLights[i];
+            if (!pt.Shadows.CastShadows || pt.Radius <= 0.1f) continue;
+            const float screenPx = ProjectSphereDiameterPixels(pt.Position, pt.Radius, camera, viewportHeight);
+            candidates.push_back({ true, i, screenPx, tierForPixels(screenPx) });
+            totalCandidateViews += 6u;
+        }
+
+        if (candidates.empty()) {
+            return;
+        }
+
+        if (totalCandidateViews > maxLocalViews) {
+            std::stable_sort(candidates.begin(), candidates.end(), [](const LocalCandidate& a, const LocalCandidate& b) {
+                return a.ScreenPx > b.ScreenPx;
+            });
+        }
+
+        const uint32_t reqMaxSpotPagesPerAxis = std::clamp(budgetPolicy.MaxLocalVirtualDim / kVSMPageSizeTexels, 4u, kVSMLocalMaxPageTableDim);
+        uint32_t maxSpotDim = 4u;
+        while ((maxSpotDim * 2u) <= reqMaxSpotPagesPerAxis) {
+            maxSpotDim *= 2u;
+        }
+        const uint32_t maxPointDim = std::min(maxSpotDim, 16u);
+
+        const uint32_t budgetedViews = std::min(totalCandidateViews, maxLocalViews);
+        const uint32_t localPageBudget = std::max(32u, budgetPolicy.MaxPhysicalPages / 2u);
+        const uint32_t avgPagesPerView = localPageBudget / std::max(budgetedViews, 1u);
+
+        uint32_t proactiveNonHeroShift = 0u;
+        if (avgPagesPerView < 10u) proactiveNonHeroShift = 3u;
+        else if (avgPagesPerView < 20u) proactiveNonHeroShift = 2u;
+        else if (avgPagesPerView < 48u) proactiveNonHeroShift = 1u;
+
+        uint32_t proactiveGlobalShift = 0u;
+        if (avgPagesPerView < 12u) proactiveGlobalShift = 2u;
+        else if (avgPagesPerView < 24u) proactiveGlobalShift = 1u;
+
+        const uint32_t effectiveGlobalShift = std::max(budgetPolicy.GlobalMipBias, proactiveGlobalShift);
+        const uint32_t effectiveNonHeroShift = std::max(budgetPolicy.NonHeroMipBias, proactiveNonHeroShift);
+
+        auto applyDimBudget = [&](uint32_t baseDim, VSMPagePriorityTier prio) -> uint32_t {
+            const uint32_t extra = (prio != VSMPagePriorityTier::LocalHeroNear) ? effectiveNonHeroShift : 0u;
+            const uint32_t totalShift = std::min(3u, effectiveGlobalShift + extra);
+            return std::max(4u, baseDim >> totalShift);
+        };
 
         static constexpr std::array<glm::vec3, 6> kCubeDirs{
             glm::vec3( 1,  0,  0),
@@ -329,34 +399,53 @@ namespace Kite {
             glm::vec3(0,  1,  0)
         };
 
-        for (size_t i = 0; i < world.PointLights.size() && (localViewsAdded + 6u) <= kVSMMaxLocalViews; ++i) {
-            const auto& pt = world.PointLights[i];
-            if (!pt.Shadows.CastShadows || pt.Radius <= 0.1f) continue;
-
-            const float screenPx = ProjectSphereDiameterPixels(pt.Position, pt.Radius, camera, viewportHeight);
-            const uint32_t dim = SelectLocalLightPageTableDim(screenPx, 16u);
-            if (nextTableOffset + 6u * dim * dim > kVSMPageTableMaxEntries) {
-                break;
-            }
-            const VSMPagePriorityTier prio = tierForPixels(screenPx);
-            uint32_t baseViewIdx = kVSMInvalidPageIndex;
-            for (uint32_t face = 0u; face < 6u; ++face) {
-                const uint32_t vIdx = pushLocalView(
-                    pt.Position,
-                    kCubeDirs[face],
-                    kCubeUps[face],
-                    90.0f,
-                    pt.Shadows.NearPlane,
-                    pt.Radius,
-                    std::max(pt.Shadows.NormalBias, 0.001f),
+        for (const auto& cand : candidates) {
+            if (!cand.IsPoint) {
+                if (localViewsAdded >= maxLocalViews) continue;
+                const auto& spot = world.SpotLights[cand.Index];
+                const uint32_t dim = applyDimBudget(SelectLocalLightPageTableDim(cand.ScreenPx, maxSpotDim), cand.Priority);
+                const float outerFov = std::clamp(spot.OuterAngle * 2.0f + 4.0f, 10.0f, 170.0f);
+                const uint32_t viewIdx = pushLocalView(
+                    spot.Position,
+                    spot.Direction,
+                    glm::vec3(0.0f, 1.0f, 0.0f),
+                    outerFov,
+                    spot.Shadows.NearPlane,
+                    spot.Range,
+                    std::max(spot.Shadows.NormalBias, 0.001f),
                     dim,
-                    VSMViewType::PointLightFace,
-                    prio,
-                    static_cast<int32_t>(i * 6u + face));
-                if (face == 0u) baseViewIdx = vIdx;
-            }
-            if (baseViewIdx != kVSMInvalidPageIndex && i < 16u) {
-                ioReceiverConstants.PointLightBaseViewIndex[i / 4u][i % 4u] = baseViewIdx;
+                    VSMViewType::SpotLight,
+                    cand.Priority,
+                    static_cast<int32_t>(cand.Index));
+                if (viewIdx != kVSMInvalidPageIndex && cand.Index < 16u) {
+                    ioReceiverConstants.SpotLightViewIndex[cand.Index / 4u][cand.Index % 4u] = viewIdx;
+                }
+            } else {
+                if ((localViewsAdded + 6u) > maxLocalViews) continue;
+                const auto& pt = world.PointLights[cand.Index];
+                const uint32_t dim = applyDimBudget(SelectLocalLightPageTableDim(cand.ScreenPx, maxPointDim), cand.Priority);
+                if (nextTableOffset + 6u * dim * dim > kVSMPageTableMaxEntries) {
+                    continue;
+                }
+                uint32_t baseViewIdx = kVSMInvalidPageIndex;
+                for (uint32_t face = 0u; face < 6u; ++face) {
+                    const uint32_t vIdx = pushLocalView(
+                        pt.Position,
+                        kCubeDirs[face],
+                        kCubeUps[face],
+                        90.0f,
+                        pt.Shadows.NearPlane,
+                        pt.Radius,
+                        std::max(pt.Shadows.NormalBias, 0.001f),
+                        dim,
+                        VSMViewType::PointLightFace,
+                        cand.Priority,
+                        static_cast<int32_t>(cand.Index * 6u + face));
+                    if (face == 0u) baseViewIdx = vIdx;
+                }
+                if (baseViewIdx != kVSMInvalidPageIndex && cand.Index < 16u) {
+                    ioReceiverConstants.PointLightBaseViewIndex[cand.Index / 4u][cand.Index % 4u] = baseViewIdx;
+                }
             }
         }
     }
@@ -371,6 +460,13 @@ namespace Kite {
 
         VSMPageAllocationStats stats{};
         const uint32_t tileCap = std::min<uint32_t>(maxPhysicalPages, static_cast<uint32_t>(ioPhysicalTiles.size()));
+        const uint32_t pinnedCap = std::max(16u, tileCap / 4u);
+        uint32_t currentPinnedCount = 0u;
+        for (uint32_t t = 0u; t < tileCap; ++t) {
+            if (ioPhysicalTiles[t].Allocated && ioPhysicalTiles[t].Pinned) {
+                ++currentPinnedCount;
+            }
+        }
 
         struct RequestCandidate {
             uint32_t EntryIndex = 0u;
@@ -411,12 +507,20 @@ namespace Kite {
                     const uint32_t tileIdx = VSMGetPhysicalPageIndex(existing);
                     if (tileIdx < tileCap && ioPhysicalTiles[tileIdx].Allocated &&
                         ioPhysicalTiles[tileIdx].BoundEntryIndex == idx) {
+                        const bool allowPin = ioPhysicalTiles[tileIdx].Pinned ||
+                                              (isPinnedView && currentPinnedCount < pinnedCap);
+                        if (!ioPhysicalTiles[tileIdx].Pinned && allowPin) {
+                            ++currentPinnedCount;
+                        }
+                        const VSMPagePriorityTier storedPrio = (isPinnedView && !allowPin)
+                            ? VSMPagePriorityTier::DirectionalMidFar
+                            : viewPrio;
                         ioPhysicalTiles[tileIdx].LastUsedFrame = currentFrame;
-                        ioPhysicalTiles[tileIdx].Priority = viewPrio;
-                        ioPhysicalTiles[tileIdx].Pinned = ioPhysicalTiles[tileIdx].Pinned || isPinnedView;
+                        ioPhysicalTiles[tileIdx].Priority = storedPrio;
+                        ioPhysicalTiles[tileIdx].Pinned = allowPin;
                         const bool wasValid = VSMIsPageValid(existing) && !VSMIsPageDirty(existing);
                         ioPageTable[idx] = VSMMakePageEntry(
-                            tileIdx, true, requested, !wasValid, wasValid, ioPhysicalTiles[tileIdx].Pinned, viewPrio);
+                            tileIdx, true, requested, !wasValid, wasValid, allowPin, storedPrio);
                         if (wasValid) ++stats.ReusedPages;
                         else ++stats.DirtyPages;
                         continue;
@@ -445,17 +549,16 @@ namespace Kite {
                 chosenTile = freeTiles.back();
                 freeTiles.pop_back();
             } else {
-                // Evict lowest priority (largest numeric tier) + oldest LastUsedFrame
+                // Evict stale unpinned tiles first (oldest LastUsedFrame), breaking ties by lowest priority tier.
                 uint64_t worstScore = 0ull;
                 uint32_t victimTile = kVSMInvalidPageIndex;
                 for (uint32_t t = 0u; t < tileCap; ++t) {
                     const auto& meta = ioPhysicalTiles[t];
                     if (meta.Pinned || meta.LastUsedFrame >= currentFrame) continue;
                     const uint32_t metaPrio = static_cast<uint32_t>(meta.Priority);
-                    const uint32_t reqPrio = static_cast<uint32_t>(req.Priority);
-                    if (!req.Pinned && metaPrio < reqPrio) continue;
-                    const uint64_t age = (currentFrame >= meta.LastUsedFrame) ? (currentFrame - meta.LastUsedFrame) : 0ull;
-                    const uint64_t score = (static_cast<uint64_t>(metaPrio) << 40u) | std::min<uint64_t>(age, (1ull << 40u) - 1ull);
+                    const uint64_t age = currentFrame - meta.LastUsedFrame;
+                    const uint64_t score = (std::min<uint64_t>(age, (1ull << 40u) - 1ull) << 8u) |
+                                           static_cast<uint64_t>(metaPrio & 0xFFu);
                     if (victimTile == kVSMInvalidPageIndex || score > worstScore) {
                         worstScore = score;
                         victimTile = t;
@@ -473,12 +576,20 @@ namespace Kite {
                 continue;
             }
 
+            const bool grantPinned = req.Pinned && (currentPinnedCount < pinnedCap);
+            if (grantPinned) {
+                ++currentPinnedCount;
+            }
+            const VSMPagePriorityTier storedPrio = (req.Pinned && !grantPinned)
+                ? VSMPagePriorityTier::DirectionalMidFar
+                : req.Priority;
+
             ioPhysicalTiles[chosenTile].BoundEntryIndex = req.EntryIndex;
             ioPhysicalTiles[chosenTile].LastUsedFrame = currentFrame;
-            ioPhysicalTiles[chosenTile].Priority = req.Priority;
-            ioPhysicalTiles[chosenTile].Pinned = req.Pinned;
+            ioPhysicalTiles[chosenTile].Priority = storedPrio;
+            ioPhysicalTiles[chosenTile].Pinned = grantPinned;
             ioPhysicalTiles[chosenTile].Allocated = true;
-            ioPageTable[req.EntryIndex] = VSMMakePageEntry(chosenTile, true, true, true, false, req.Pinned, req.Priority);
+            ioPageTable[req.EntryIndex] = VSMMakePageEntry(chosenTile, true, true, true, false, grantPinned, storedPrio);
             ++stats.NewlyAllocatedPages;
             ++stats.DirtyPages;
         }

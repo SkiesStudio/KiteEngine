@@ -1,5 +1,6 @@
 #include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -16,7 +17,8 @@ namespace Kite {
                 false, 0.25f, false, true, FroxelFogQuality::Low, 0.0f,
                 false, 0u, false, true, false, 1u,
                 1u, 2u, 16ull * 1024ull * 1024ull,
-                false, false, false
+                false, false, false,
+                3u, 16u, VSMFilterMode::HardPCF, 1024u
             },
             // M15-U10-05.2: Medium - half-res AO, raster SSR/probes, reduced fog/post history
             RenderQualityTierBudget{
@@ -25,7 +27,8 @@ namespace Kite {
                 false, 0.35f, true, true, FroxelFogQuality::Medium, 0.50f,
                 true, 6u, true, true, false, 1u,
                 1u, 6u, 32ull * 1024ull * 1024ull,
-                false, false, false
+                false, false, false,
+                4u, 16u, VSMFilterMode::SoftPCF, 2048u
             },
             // M15-U10-05.3: High - declared raster quality, dynamic probe scheduling & temporal quality
             RenderQualityTierBudget{
@@ -34,7 +37,8 @@ namespace Kite {
                 true, 0.50f, true, true, FroxelFogQuality::High, 0.80f,
                 true, 6u, true, false, true, 1u,
                 2u, 12u, 64ull * 1024ull * 1024ull,
-                false, false, false
+                false, false, false,
+                4u, 64u, VSMFilterMode::SoftPCF, 4096u
             },
             // M15-U10-05.4: Ultra - optional DDGI in M15; RT tiers gated by M16
             RenderQualityTierBudget{
@@ -43,7 +47,8 @@ namespace Kite {
                 true, 0.75f, true, true, FroxelFogQuality::Ultra, 0.85f,
                 true, 6u, true, false, true, 1u,
                 4u, 24u, 128ull * 1024ull * 1024ull,
-                false, true, false
+                false, true, false,
+                6u, 64u, VSMFilterMode::PCSS, 4096u
             },
             // Custom fallback descriptor (reports declared default raster envelopes)
             RenderQualityTierBudget{
@@ -52,7 +57,8 @@ namespace Kite {
                 true, 0.50f, true, true, FroxelFogQuality::High, 0.80f,
                 true, 6u, false, true, false, 1u,
                 2u, 12u, 64ull * 1024ull * 1024ull,
-                false, true, false
+                false, true, false,
+                4u, 64u, VSMFilterMode::SoftPCF, 4096u
             }
         }};
 
@@ -102,6 +108,13 @@ namespace Kite {
                 return false;
             }
             if (!b.SupportsOptionalDDGI && s.EnableDDGI) return false;
+            if (s.EnableVirtualShadowMaps &&
+                (s.VSMDirectionalClipmapCount != b.VSMDirectionalClipmapCount ||
+                 s.VSMPhysicalPoolBudgetMB != b.VSMPhysicalPoolBudgetMB ||
+                 s.VSMFilter != b.VSMFilter ||
+                 s.VSMLocalLightMaxResolution != b.VSMLocalLightMaxResolution)) {
+                return false;
+            }
             return true;
         }
     } // namespace
@@ -161,6 +174,10 @@ namespace Kite {
         settings.ReflectionCaptureMaxFacesPerFrame = b.ReflectionMaxFacesPerFrame;
         settings.ReflectionCaptureCacheBudgetBytes = b.ReflectionCacheBudgetBytes;
         settings.EnableDDGI = b.SupportsOptionalDDGI ? enableOptionalDDGI : false;
+        settings.VSMDirectionalClipmapCount = b.VSMDirectionalClipmapCount;
+        settings.VSMPhysicalPoolBudgetMB = b.VSMPhysicalPoolBudgetMB;
+        settings.VSMFilter = b.VSMFilter;
+        settings.VSMLocalLightMaxResolution = b.VSMLocalLightMaxResolution;
     }
 
     RenderQualityPreset DetectRenderQualityPreset(const SceneRenderSettings& settings) {
@@ -343,11 +360,15 @@ namespace Kite {
         }
 
         report.RayTracingPolicy = "Disabled in M15 (deferred to M16)";
+        if (effective.EnableVirtualShadowMaps && !isCompat) {
+            report.VSMPoolMemoryBytes = ComputeVSMPhysicalPoolConfig(effective.VSMPhysicalPoolBudgetMB).PoolBytes;
+        }
         report.TotalEstimatedBudgetBytes =
             report.ViewTargetEstimatedBytes +
             report.FroxelMemoryBytes +
             report.DDGIMemoryBytes +
-            report.ReflectionCacheBudgetBytes;
+            report.ReflectionCacheBudgetBytes +
+            report.VSMPoolMemoryBytes;
 
         char buf[512];
         const double totalMiB = static_cast<double>(report.TotalEstimatedBudgetBytes) / (1024.0 * 1024.0);

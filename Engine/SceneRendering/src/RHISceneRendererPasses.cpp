@@ -1938,6 +1938,7 @@ namespace Kite {
             sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
             sceneDepthWrapper != nullptr && sceneDepthWrapper->IsValid() && sceneDepthWrapper->GetSRV() != nullptr &&
             m_VSMRenderPass && m_VSMRenderPass->IsInitialized() && m_VSMRenderPass->SupportsVSM();
+        bool vsmExhaustionFallback = false;
         if (useVSM) {
             auto& mgrSlotPtr = m_VSMManagersByView[vsmViewKey];
             if (!mgrSlotPtr) {
@@ -1946,6 +1947,9 @@ namespace Kite {
             if (!mgrSlotPtr->Init(*m_Device, settings.VSMPhysicalPoolBudgetMB) ||
                 !mgrSlotPtr->BeginFrame(world, camera, settings, width, height, viewCtx.Diagnostics().GetFrame().FrameIndex)) {
                 useVSM = false;
+            } else if (settings.VSMAllowM23ExhaustionFallback && mgrSlotPtr->IsExhaustionM23FallbackRecommended()) {
+                useVSM = false;
+                vsmExhaustionFallback = true;
             } else {
                 activeVSMManager = mgrSlotPtr.get();
             }
@@ -1953,9 +1957,13 @@ namespace Kite {
         if (!useVSM && m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps) {
             m_LastEffectiveViewRoute.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
             m_LastEffectiveViewRoute.ForwardDepthPrepassRequired = false;
-            m_LastEffectiveViewRoute.ShadowRouteReason = !sceneDepthHasSRV
-                ? "vsm_depth_srv_unavailable"
-                : "vsm_route_prerequisites_unavailable";
+            if (vsmExhaustionFallback) {
+                m_LastEffectiveViewRoute.ShadowRouteReason = "vsm_pool_exhaustion_m23_fallback";
+            } else {
+                m_LastEffectiveViewRoute.ShadowRouteReason = !sceneDepthHasSRV
+                    ? "vsm_depth_srv_unavailable"
+                    : "vsm_route_prerequisites_unavailable";
+            }
             viewCtx.Diagnostics().AddFallback(
                 "VirtualShadowMaps fell back to M23CascadedAndLocal: " + m_LastEffectiveViewRoute.ShadowRouteReason);
         }

@@ -86,10 +86,14 @@ namespace Kite {
     };
 
     enum class VSMFilterMode : uint32_t {
-        SoftPCF = 0u,
-        PCSS    = 1u,
-        SMRT    = 2u
+        HardPCF = 0u,
+        SoftPCF = 1u,
+        PCSS    = 2u,
+        SMRT    = 3u
     };
+
+    inline constexpr uint32_t kVSMMarkTransitionMask          = 0x0000FFFFu; // transitionFrac * 1000
+    inline constexpr uint32_t kVSMMarkFlagRequestCoarseBackup = 1u << 16u;
 
     inline constexpr uint32_t kVSMViewFlagActive           = 1u << 0u;
     inline constexpr uint32_t kVSMViewFlagPinnedFallback   = 1u << 1u;
@@ -196,7 +200,7 @@ namespace Kite {
         };
         glm::vec4 ViewportParams{ 0.0f };       // x: width, y: height, z: 1/width, w: 1/height
         glm::vec4 SoftShadowParams{ 0.0f };     // x: angularRadius, y: smrtRays, z: coarseFallbackFlag, w: filterMode
-        glm::vec4 Reserved[2]{};
+        glm::vec4 Reserved[2]{};                // Reserved[0].x: clipmapTransitionFraction [0..0.25]
     };
     static_assert(sizeof(VSMReceiverConstants) == 256u, "VSMReceiverConstants must be 256 bytes");
 
@@ -255,6 +259,8 @@ namespace Kite {
         uint32_t ActiveLocalVSMViews = 0u;
         uint32_t MarkedDirectionalPagesGPU = 0u;
         uint32_t MarkedLocalPagesGPU = 0u;
+        uint32_t ActiveLocalMipBias = 0u;
+        bool ExhaustionFallbackActive = false;
     };
 
 } // namespace Kite

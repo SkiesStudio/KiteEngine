@@ -8,6 +8,7 @@
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/VSMPageCache.hpp>
@@ -68,6 +69,12 @@ namespace {
                     kVSMConsumerPageTableBindPoint == 15u &&
                     kVSMConsumerViewsBindPoint == 16u,
                     "VSM consumer space2 bindings must sit at b13 / t14..t16 to avoid Vulkan collisions");
+
+        ok &= Check(static_cast<uint32_t>(VSMFilterMode::HardPCF) == 0u &&
+                    static_cast<uint32_t>(VSMFilterMode::SoftPCF) == 1u &&
+                    static_cast<uint32_t>(VSMFilterMode::PCSS) == 2u &&
+                    static_cast<uint32_t>(VSMFilterMode::SMRT) == 3u,
+                    "VSMFilterMode numeric values must match VSMCommon.hlsli ABI");
 
         return ok;
     }
@@ -596,14 +603,35 @@ namespace {
                     frameSubPage.ViewDesc.LightViewProjection == frame0.ViewDesc.LightViewProjection,
                     "Sub-page camera movement must leave LightViewProjection & toroidal offset unchanged");
 
-        // Multi-meter jump (e.g., 2m along X, still < 16m clipmap) scrolls modularly without full invalidation
+        // Multi-meter jump (e.g., 2m along X, -1.5m along Y/Z, still within clipmap depth corridor)
+        // must preserve exact toroidal wrapped page coordinates AND depth for static world points.
+        const glm::vec3 staticPoint{ 1.25f, -0.5f, -1.75f };
+        auto projectWrappedPageAndDepth = [&](const VSMViewDesc& view, glm::ivec2& outWrappedPage, float& outNdcZ) {
+            const glm::vec4 clip = view.LightViewProjection * glm::vec4(staticPoint, 1.0f);
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            const glm::vec2 uv(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+            const int32_t dim = static_cast<int32_t>(view.TableLayoutAndFlags.y);
+            const glm::ivec2 page(
+                static_cast<int32_t>(std::floor(uv.x * static_cast<float>(dim))),
+                static_cast<int32_t>(std::floor(uv.y * static_cast<float>(dim))));
+            outWrappedPage = WrapToroidalPageCoord(
+                page, glm::ivec2(view.ToroidalPageOffset.x, view.ToroidalPageOffset.y), static_cast<uint32_t>(dim));
+            outNdcZ = ndc.z;
+        };
+        glm::ivec2 page0{}, pageScroll{};
+        float z0 = 0.0f, zScroll = 0.0f;
+        projectWrappedPageAndDepth(frame0.ViewDesc, page0, z0);
+
         const auto frameScroll = ComputeToroidalClipmapLevel(
-            glm::dvec3(2.05, 0.02, 0.03), lightDir, 0u, extent0, depthRange, prevState);
+            glm::dvec3(2.05, -1.48, -1.22), lightDir, 0u, extent0, depthRange, prevState);
+        projectWrappedPageAndDepth(frameScroll.ViewDesc, pageScroll, zScroll);
         ok &= Check(!frameScroll.FullInvalidation &&
                     (frameScroll.DeltaPages.x != 0 || frameScroll.DeltaPages.y != 0) &&
                     frameScroll.NewToroidalOffset.x >= 0 && frameScroll.NewToroidalOffset.x < 128 &&
-                    frameScroll.NewToroidalOffset.y >= 0 && frameScroll.NewToroidalOffset.y < 128,
-                    "In-window camera scroll must shift toroidal page offset modularly without full invalidation");
+                    frameScroll.NewToroidalOffset.y >= 0 && frameScroll.NewToroidalOffset.y < 128 &&
+                    page0 == pageScroll &&
+                    std::abs(z0 - zScroll) < 1e-5f,
+                    "In-window 3D camera scroll must preserve toroidal wrapped X/Y page coords and NDC depth");
 
         // Light direction rotation forces full invalidation and resets toroidal offset
         const auto frameDirFlip = ComputeToroidalClipmapLevel(
@@ -840,6 +868,93 @@ namespace {
         return ok;
     }
 
+    bool TestRenderQualityPresetsAndLocalBudget() {
+        using namespace Kite;
+        bool ok = true;
+
+        // 1. Quality presets populate VSM budgets and ComputeRenderQualityBudgetReport includes VSMPoolMemoryBytes
+        SceneRenderSettings sLow{};
+        sLow.EnableVirtualShadowMaps = true;
+        ApplyRenderQualityPreset(sLow, RenderQualityPreset::Low);
+        ok &= Check(sLow.VSMDirectionalClipmapCount == 3u &&
+                    sLow.VSMPhysicalPoolBudgetMB == 16u &&
+                    sLow.VSMFilter == VSMFilterMode::HardPCF &&
+                    sLow.VSMLocalLightMaxResolution == 1024u &&
+                    DetectRenderQualityPreset(sLow) == RenderQualityPreset::Low,
+                    "Low quality preset must apply and round-trip VSM budget settings");
+
+        SceneRenderSettings sUltra{};
+        sUltra.EnableVirtualShadowMaps = true;
+        ApplyRenderQualityPreset(sUltra, RenderQualityPreset::Ultra);
+        ok &= Check(sUltra.VSMDirectionalClipmapCount == 6u &&
+                    sUltra.VSMPhysicalPoolBudgetMB == 64u &&
+                    sUltra.VSMFilter == VSMFilterMode::PCSS &&
+                    sUltra.VSMLocalLightMaxResolution == 4096u,
+                    "Ultra quality preset must configure 6 clipmaps, 64 MB pool, and PCSS");
+
+        const auto budgetUltra = ComputeRenderQualityBudgetReport(1920u, 1080u, sUltra);
+        ok &= Check(budgetUltra.VSMPoolMemoryBytes == 64ull * 1024ull * 1024ull &&
+                    budgetUltra.TotalEstimatedBudgetBytes >= budgetUltra.VSMPoolMemoryBytes,
+                    "ComputeRenderQualityBudgetReport must include VSMPoolMemoryBytes when VSM is enabled");
+
+        // 2. Proactive + hero-ranked local VSM budgeting under tight 256-page pool
+        RenderWorld heavyWorld{};
+        for (int i = 0; i < 16; ++i) {
+            RenderSpotLight spot{};
+            spot.Position = { -15.0f + static_cast<float>(i) * 2.0f, 3.0f, (i == 12) ? 1.5f : -35.0f };
+            spot.Direction = { 0.0f, -1.0f, 0.0f };
+            spot.Range = (i == 12) ? 20.0f : 8.0f;
+            spot.OuterAngle = 35.0f;
+            spot.Shadows.CastShadows = true;
+            heavyWorld.SpotLights.push_back(spot);
+        }
+        for (int i = 0; i < 2; ++i) {
+            RenderPointLight pt{};
+            pt.Position = { (i == 0) ? 0.0f : -20.0f, 2.0f, (i == 0) ? 1.0f : -40.0f };
+            pt.Radius = 10.0f;
+            pt.Shadows.CastShadows = true;
+            heavyWorld.PointLights.push_back(pt);
+        }
+
+        PerspectiveCamera cam(45.0f, 16.0f / 9.0f, 0.1f, 500.0f);
+        cam.SetPosition({ 0.0f, 2.0f, 5.0f });
+
+        std::vector<VSMViewDesc> views(4u);
+        std::vector<VSMPagePriorityTier> prios(4u, VSMPagePriorityTier::DirectionalMidFar);
+        VSMReceiverConstants recCB{};
+        const glm::vec3 lightDir{ 0.45f, 1.0f, 0.65f };
+        for (uint32_t c = 0u; c < 4u; ++c) {
+            const auto clip = ComputeToroidalClipmapLevel(
+                glm::dvec3(cam.GetPosition()), lightDir, c, 16.0f, 256.0f, VSMClipmapPrevState{});
+            views[c] = clip.ViewDesc;
+        }
+        VSMLocalBudgetPolicy tightPolicy{};
+        tightPolicy.MaxPhysicalPages = 256u;
+        tightPolicy.MaxLocalVirtualDim = 4096u;
+        tightPolicy.MaxActiveLocalViews = 12u; // Force candidate competition (16 + 12 = 28 > 12)
+        BuildLocalShadowViews(heavyWorld, cam, 1920u, 1080u, 4u, views, recCB, prios, tightPolicy);
+
+        bool allBoundsValid = true;
+        bool allDimsSteppedDown = true;
+        for (size_t vi = 4u; vi < views.size(); ++vi) {
+            const uint32_t base = views[vi].TableLayoutAndFlags.x;
+            const uint32_t dim = views[vi].TableLayoutAndFlags.y;
+            if (dim == 0u || (base + dim * dim) > kVSMPageTableMaxEntries) {
+                allBoundsValid = false;
+            }
+            if (dim > 8u) {
+                allDimsSteppedDown = false;
+            }
+        }
+        ok &= Check((views.size() - 4u) <= tightPolicy.MaxActiveLocalViews &&
+                    recCB.SpotLightViewIndex[12 / 4u][12 % 4u] != kVSMInvalidPageIndex &&
+                    allBoundsValid &&
+                    allDimsSteppedDown,
+                    "Tight VSMLocalBudgetPolicy must prioritize hero spot light, step down dims, and stay within page table");
+
+        return ok;
+    }
+
 } // namespace
 
 int main() {
@@ -852,6 +967,7 @@ int main() {
     ok &= TestMaterialGraphSpace2VSMWhitelisting();
     ok &= TestToroidalClipmapAndTieredLocalLayout();
     ok &= TestVSMPageCacheEditPlayInvalidationAndCacheHit();
+    ok &= TestRenderQualityPresetsAndLocalBudget();
     if (!ok) {
         std::cerr << "KiteM29ContractAndPolicyTests FAILED\n";
         return 1;

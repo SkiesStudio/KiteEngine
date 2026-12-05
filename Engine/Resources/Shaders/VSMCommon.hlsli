@@ -421,6 +421,11 @@ float KiteVSMSunShadowVisibilityWithDerivs(float3 worldPos, float3 N, float3 L, 
     }
 
     uint dirCount = min(u_VSMConfig.y, u_VSMConfig.w);
+    float transBand = clamp(u_VSMReserved[0].x, 0.0, 0.25);
+    bool hasFine = false;
+    float fineVis = 1.0;
+    float fineWeight = 1.0;
+
     [loop]
     for (uint c = 0u; c < dirCount; ++c) {
         VSMViewDesc view = g_VSMViews[c];
@@ -429,17 +434,26 @@ float KiteVSMSunShadowVisibilityWithDerivs(float3 worldPos, float3 N, float3 L, 
         if (!KiteVSMProjectToView(view, worldPos, uv, depth)) {
             continue;
         }
-        if (uv.x < 0.015 || uv.x > 0.985 || uv.y < 0.015 || uv.y > 0.985) {
-            if ((c + 1u) < dirCount) {
-                continue;
-            }
+        float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if (!hasFine && edgeDist < 0.015 && (c + 1u) < dirCount) {
+            continue;
         }
         float vis = 1.0;
-        if (KiteVSMSampleView(c, worldPos, N, L, screenPx, dPdx, dPdy, vis)) {
-            return vis;
+        if (!KiteVSMSampleView(c, worldPos, N, L, screenPx, dPdx, dPdy, vis)) {
+            continue;
         }
+        if (hasFine) {
+            return lerp(vis, fineVis, fineWeight);
+        }
+        if ((c + 1u) < dirCount && transBand > 0.015 && edgeDist < transBand) {
+            hasFine = true;
+            fineVis = vis;
+            fineWeight = smoothstep(0.015, transBand, edgeDist);
+            continue;
+        }
+        return vis;
     }
-    return 1.0;
+    return hasFine ? fineVis : 1.0;
 }
 
 float KiteVSMSunShadowVisibility(float3 worldPos, float3 N, float3 L, float2 screenPx) {

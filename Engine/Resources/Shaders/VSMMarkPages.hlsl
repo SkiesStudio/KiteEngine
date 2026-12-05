@@ -87,6 +87,35 @@ void MarkPageEntry(uint entryIndex, uint counterSlot) {
     }
 }
 
+bool MarkDirectionalClipmapPage(uint clipIdx, float3 worldPos, out float2 outUV) {
+    outUV = float2(0.0, 0.0);
+    VSMViewDesc v = g_VSMViews[clipIdx];
+    uint dim = v.TableLayoutAndFlags.y;
+    if (dim == 0u || (v.TableLayoutAndFlags.w & 1u) == 0u) {
+        return false;
+    }
+    float4 lightClip = mul(v.LightViewProjection, float4(worldPos, 1.0));
+    if (abs(lightClip.w) <= 1e-6) {
+        return false;
+    }
+    float3 lightNdc = lightClip.xyz / lightClip.w;
+    if (lightNdc.x < -1.0 || lightNdc.x > 1.0 ||
+        lightNdc.y < -1.0 || lightNdc.y > 1.0 ||
+        lightNdc.z < 0.0 || lightNdc.z > 1.0) {
+        return false;
+    }
+    outUV = float2(lightNdc.x * 0.5 + 0.5, 0.5 - lightNdc.y * 0.5);
+    int pageX = clamp(int(floor(outUV.x * float(dim))), 0, int(dim) - 1);
+    int pageY = clamp(int(floor(outUV.y * float(dim))), 0, int(dim) - 1);
+    int tx = PositiveMod(pageX + v.ToroidalPageOffset.x, int(dim));
+    int ty = PositiveMod(pageY + v.ToroidalPageOffset.y, int(dim));
+    uint entryIdx = v.TableLayoutAndFlags.x + uint(ty) * dim + uint(tx);
+    if (entryIdx < u_VSMMark.PoolBudgetParams.z) {
+        MarkPageEntry(entryIdx, 0u);
+    }
+    return true;
+}
+
 [numthreads(64, 1, 1)]
 void CSClearRequests(uint3 dtid : SV_DispatchThreadID) {
     uint entryCount = u_VSMMark.PoolBudgetParams.z;
@@ -135,35 +164,27 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     InterlockedAdd(g_VSMMarkStats[2], 1u);
 
     uint dirCount = u_VSMMark.ViewportAndCounts.z;
+    float transBand = clamp(float(u_VSMMark.PoolBudgetParams.w & 0xFFFFu) * 0.001, 0.0, 0.25);
+    bool requestCoarseBackup = (u_VSMMark.PoolBudgetParams.w & 0x00010000u) != 0u;
 
-    // 1. Mark finest directional clipmap page matching pixel footprint (falls back to coarsest clipmap)
+    // 1. Mark finest directional clipmap page matching pixel footprint (plus cascade blend band / coarse backup)
     for (uint c = 0u; c < dirCount; ++c) {
         VSMViewDesc v = g_VSMViews[c];
-        uint dim = v.TableLayoutAndFlags.y;
-        if (dim == 0u || (v.TableLayoutAndFlags.w & 1u) == 0u) {
-            continue;
-        }
         if ((c + 1u) < dirCount && (v.ProjectionParams.x * 6.0) < pixelWorldFootprint) {
             continue;
         }
-        float4 lightClip = mul(v.LightViewProjection, float4(worldPos, 1.0));
-        if (abs(lightClip.w) <= 1e-6) {
+        float2 uv;
+        if (!MarkDirectionalClipmapPage(c, worldPos, uv)) {
             continue;
         }
-        float3 lightNdc = lightClip.xyz / lightClip.w;
-        if (lightNdc.x < -1.0 || lightNdc.x > 1.0 ||
-            lightNdc.y < -1.0 || lightNdc.y > 1.0 ||
-            lightNdc.z < 0.0 || lightNdc.z > 1.0) {
-            continue;
+        float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if ((c + 1u) < dirCount && transBand > 0.015 && edgeDist < transBand) {
+            float2 dummyUV;
+            MarkDirectionalClipmapPage(c + 1u, worldPos, dummyUV);
         }
-        float2 uv = float2(lightNdc.x * 0.5 + 0.5, 0.5 - lightNdc.y * 0.5);
-        int pageX = clamp(int(floor(uv.x * float(dim))), 0, int(dim) - 1);
-        int pageY = clamp(int(floor(uv.y * float(dim))), 0, int(dim) - 1);
-        int tx = PositiveMod(pageX + v.ToroidalPageOffset.x, int(dim));
-        int ty = PositiveMod(pageY + v.ToroidalPageOffset.y, int(dim));
-        uint entryIdx = v.TableLayoutAndFlags.x + uint(ty) * dim + uint(tx);
-        if (entryIdx < u_VSMMark.PoolBudgetParams.z) {
-            MarkPageEntry(entryIdx, 0u);
+        if (requestCoarseBackup && (c + 1u) < dirCount) {
+            float2 coarseUV;
+            MarkDirectionalClipmapPage(dirCount - 1u, worldPos, coarseUV);
         }
         break;
     }

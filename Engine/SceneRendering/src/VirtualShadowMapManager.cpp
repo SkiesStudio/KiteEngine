@@ -54,6 +54,12 @@ namespace Kite {
         for (auto& prev : m_PrevClipmaps) {
             prev = {};
         }
+        m_PrevLocalViewLayout.clear();
+        m_LocalNonHeroMipBias = 0u;
+        m_LocalGlobalMipBias = 0u;
+        m_CalmPoolFrames = 0u;
+        m_SevereOverflowStreak = 0u;
+        m_ExhaustionM23FallbackRecommended = false;
         m_HasGPURequestSnapshot = false;
         m_PageTableUploadPending = true;
         m_PageTableUploadedOnGPU = false;
@@ -171,6 +177,12 @@ namespace Kite {
         m_PhysicalTiles.clear();
         for (auto& prev : m_PrevClipmaps) prev = {};
         m_PrevDirectionalCount = 0u;
+        m_PrevLocalViewLayout.clear();
+        m_LocalNonHeroMipBias = 0u;
+        m_LocalGlobalMipBias = 0u;
+        m_CalmPoolFrames = 0u;
+        m_SevereOverflowStreak = 0u;
+        m_ExhaustionM23FallbackRecommended = false;
         m_Telemetry = {};
         m_PoolConfig = {};
         m_Device = nullptr;
@@ -329,6 +341,21 @@ namespace Kite {
         m_PrevDirectionalCount = clipmapCount;
         m_PrevClipmap0Extent = extent0;
 
+        if (clipmapCount > 0u) {
+            auto& coarseView = m_Views[clipmapCount - 1u];
+            coarseView.TableLayoutAndFlags.w =
+                (coarseView.TableLayoutAndFlags.w & ~kVSMViewPriorityMask) |
+                kVSMViewFlagPinnedFallback |
+                ((static_cast<uint32_t>(VSMPagePriorityTier::PinnedCoarseFallback) & 0x7u) << kVSMViewPriorityShift);
+            m_ViewPriorities[clipmapCount - 1u] = VSMPagePriorityTier::PinnedCoarseFallback;
+        }
+
+        const VSMFilterMode clampedFilter =
+            (static_cast<uint32_t>(settings.VSMFilter) <= static_cast<uint32_t>(VSMFilterMode::SMRT))
+                ? settings.VSMFilter
+                : VSMFilterMode::SoftPCF;
+        const float transitionFraction = std::clamp(settings.VSMClipmapTransitionFraction, 0.0f, 0.25f);
+
         m_ReceiverConstants = {};
         m_ReceiverConstants.Config = glm::uvec4(
             1u,
@@ -359,7 +386,15 @@ namespace Kite {
             dirLight.SolarAngularRadius,
             static_cast<float>(std::max(dirLight.ShadowQuality, 1)),
             0.0f,
-            static_cast<float>(static_cast<uint32_t>(VSMFilterMode::SoftPCF)));
+            static_cast<float>(static_cast<uint32_t>(clampedFilter)));
+        m_ReceiverConstants.Reserved[0].x = transitionFraction;
+
+        VSMLocalBudgetPolicy localPolicy{};
+        localPolicy.MaxPhysicalPages = m_PoolConfig.MaxPhysicalPages;
+        localPolicy.MaxLocalVirtualDim = std::clamp(settings.VSMLocalLightMaxResolution, 512u, kVSMLocalMaxVirtualDim);
+        localPolicy.GlobalMipBias = m_LocalGlobalMipBias;
+        localPolicy.NonHeroMipBias = m_LocalNonHeroMipBias;
+        localPolicy.MaxActiveLocalViews = kVSMMaxLocalViews;
 
         BuildLocalShadowViews(
             world,
@@ -369,17 +404,34 @@ namespace Kite {
             clipmapCount,
             m_Views,
             m_ReceiverConstants,
-            m_ViewPriorities);
+            m_ViewPriorities,
+            localPolicy);
 
         const uint32_t totalViews = static_cast<uint32_t>(m_Views.size());
         const uint32_t localViews = totalViews >= clipmapCount ? (totalViews - clipmapCount) : 0u;
         m_ReceiverConstants.Config.z = localViews;
         m_ReceiverConstants.Config.w = totalViews;
 
+        // Track local view table offset/dim changes (e.g. hysteresis step-down or added/removed lights)
+        // and cleanly recycle local physical tile bindings without discarding directional clipmaps.
+        std::vector<glm::uvec2> currLocalLayout;
+        currLocalLayout.reserve(localViews);
+        for (uint32_t vi = clipmapCount; vi < totalViews; ++vi) {
+            currLocalLayout.emplace_back(m_Views[vi].TableLayoutAndFlags.x, m_Views[vi].TableLayoutAndFlags.y);
+        }
+        const bool localLayoutChanged = (currLocalLayout != m_PrevLocalViewLayout);
+        const uint32_t dirEntriesEnd = clipmapCount * kVSMDirectionalPageTableDim * kVSMDirectionalPageTableDim;
+        uint32_t freedLocalEntries = 0u;
+        if (localLayoutChanged) {
+            freedLocalEntries = FreeVSMPageTableRange(
+                dirEntriesEnd, static_cast<uint32_t>(m_PageTable.size()), m_PageTable, m_PhysicalTiles);
+            m_PrevLocalViewLayout = std::move(currLocalLayout);
+        }
+
         // 1. Diff Edit+Play shadow caster bounds & VPAG upgrades -> dirty overlapping cached tiles
         m_LastInvalidation = m_PageCache.DiffAndInvalidate(world, m_Views, m_PageTable);
 
-        // 2. Merge latest GPU SceneDepth requests with Frame-0 / full-invalidation bootstrap requests
+        // 2. Merge latest GPU SceneDepth requests with Frame-0 / full-invalidation / local-relayout bootstrap requests
         if (m_MergedRequestBits.size() != m_PageTable.size()) {
             m_MergedRequestBits.assign(m_PageTable.size(), 0u);
         }
@@ -392,12 +444,24 @@ namespace Kite {
         }
         if (m_HasGPURequestSnapshot && !anyFullClipmapInvalidation && m_LastGPURequestBits.size() == m_PageTable.size()) {
             std::memcpy(m_MergedRequestBits.data(), m_LastGPURequestBits.data(), m_MergedRequestBits.size() * sizeof(uint32_t));
+            if (localLayoutChanged && dirEntriesEnd < m_MergedRequestBits.size()) {
+                std::fill(m_MergedRequestBits.begin() + dirEntriesEnd, m_MergedRequestBits.end(), 0u);
+                if (localViews > 0u) {
+                    VSMPageCache::BuildBootstrapPageRequests(
+                        world,
+                        std::span<const VSMViewDesc>(m_Views).subspan(clipmapCount),
+                        m_PageTable,
+                        m_MergedRequestBits);
+                }
+            }
         } else {
             std::fill(m_MergedRequestBits.begin(), m_MergedRequestBits.end(), 0u);
         }
-        if (!m_HasGPURequestSnapshot || anyFullClipmapInvalidation || !anyExistingMapped) {
+        const bool usedFullBootstrap = !m_HasGPURequestSnapshot || anyFullClipmapInvalidation || !anyExistingMapped;
+        if (usedFullBootstrap) {
             VSMPageCache::BuildBootstrapPageRequests(world, m_Views, m_PageTable, m_MergedRequestBits);
         }
+        const bool usedAnyBootstrap = usedFullBootstrap || localLayoutChanged;
 
         // 3. Priority-tiered LRU physical allocation & dirty tile collection
         const auto allocStats = AllocatePhysicalPagesPriorityTiered(
@@ -410,7 +474,51 @@ namespace Kite {
 
         VSMPageCache::CollectDirtyPhysicalTiles(m_Views, m_PageTable, m_DirtyPhysicalTiles);
 
-        const uint32_t dirtyTotal = allocStats.DirtyPages + toroidalStripsInvalidated + m_LastInvalidation.InvalidatedPages;
+        // 4. Adaptive hysteresis step-down / recovery + sustained exhaustion detection
+        // Only react to genuine GPU-marked overflow on settled view layouts so Frame-0 CPU pre-warm does not oscillate dims.
+        const float occupancy = static_cast<float>(allocStats.AllocatedPages) /
+                                static_cast<float>(std::max(m_PoolConfig.MaxPhysicalPages, 1u));
+        if (allocStats.OverflowPages > 0u) {
+            if (!usedAnyBootstrap) {
+                m_CalmPoolFrames = 0u;
+                if (m_LocalNonHeroMipBias < 3u) {
+                    ++m_LocalNonHeroMipBias;
+                } else if (m_LocalGlobalMipBias < 3u) {
+                    ++m_LocalGlobalMipBias;
+                }
+                const uint32_t severeThreshold = std::max(8u, m_PoolConfig.MaxPhysicalPages / 4u);
+                if (m_LocalNonHeroMipBias >= 3u && m_LocalGlobalMipBias >= 3u &&
+                    allocStats.OverflowPages > severeThreshold) {
+                    ++m_SevereOverflowStreak;
+                    if (m_SevereOverflowStreak >= 4u) {
+                        m_ExhaustionM23FallbackRecommended = true;
+                    }
+                } else {
+                    m_SevereOverflowStreak = 0u;
+                    m_ExhaustionM23FallbackRecommended = false;
+                }
+            }
+        } else {
+            m_SevereOverflowStreak = 0u;
+            m_ExhaustionM23FallbackRecommended = false;
+            if (occupancy < 0.65f && (m_LocalGlobalMipBias > 0u || m_LocalNonHeroMipBias > 0u)) {
+                if (++m_CalmPoolFrames >= 16u) {
+                    if (m_LocalGlobalMipBias > 0u) {
+                        --m_LocalGlobalMipBias;
+                    } else if (m_LocalNonHeroMipBias > 0u) {
+                        --m_LocalNonHeroMipBias;
+                    }
+                    m_CalmPoolFrames = 0u;
+                }
+            } else {
+                m_CalmPoolFrames = 0u;
+            }
+        }
+        m_ReceiverConstants.SoftShadowParams.z =
+            (m_LocalGlobalMipBias > 0u || allocStats.OverflowPages > 0u) ? 1.0f : 0.0f;
+
+        const uint32_t dirtyTotal = allocStats.DirtyPages + toroidalStripsInvalidated +
+                                    m_LastInvalidation.InvalidatedPages + freedLocalEntries;
         if (!m_PageTableUploadedOnGPU ||
             !m_DirtyPhysicalTiles.empty() ||
             allocStats.NewlyAllocatedPages > 0u ||
@@ -432,6 +540,8 @@ namespace Kite {
             : 0.0f;
         m_Telemetry.ActiveDirectionalClipmaps = clipmapCount;
         m_Telemetry.ActiveLocalVSMViews = localViews;
+        m_Telemetry.ActiveLocalMipBias = std::max(m_LocalGlobalMipBias, m_LocalNonHeroMipBias);
+        m_Telemetry.ExhaustionFallbackActive = m_ExhaustionM23FallbackRecommended;
 
         const glm::mat4 invVP = glm::inverse(camera.GetViewProjectionMatrixZO());
         m_MarkPagesConstants = {};
@@ -446,11 +556,16 @@ namespace Kite {
             totalViews);
         m_MarkPagesConstants.ClipmapParams = glm::vec4(
             extent0, 2.0f, camera.GetNearClip(), camera.GetFarClip());
+        const uint32_t transPacked =
+            static_cast<uint32_t>(transitionFraction * 1000.0f + 0.5f) & kVSMMarkTransitionMask;
+        const bool needCoarseBackup =
+            settings.EnableVolumetricFog || m_LocalNonHeroMipBias > 0u ||
+            m_LocalGlobalMipBias > 0u || allocStats.OverflowPages > 0u;
         m_MarkPagesConstants.PoolBudgetParams = glm::uvec4(
             m_PoolConfig.MaxPhysicalPages,
             clipmapCount,
             static_cast<uint32_t>(m_PageTable.size()),
-            0u);
+            transPacked | (needCoarseBackup ? kVSMMarkFlagRequestCoarseBackup : 0u));
 
         auto& slot = m_Slots[m_ActiveSlot];
         slot.FrameIndex = frameIndex;

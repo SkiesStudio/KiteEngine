@@ -42,6 +42,14 @@ namespace Kite {
         bool Allocated = false;
     };
 
+    struct VSMLocalBudgetPolicy {
+        uint32_t MaxPhysicalPages = kVSMMaxPhysicalPages;
+        uint32_t MaxLocalVirtualDim = kVSMLocalMaxVirtualDim;
+        uint32_t GlobalMipBias = 0u;
+        uint32_t NonHeroMipBias = 0u;
+        uint32_t MaxActiveLocalViews = kVSMMaxLocalViews;
+    };
+
     struct VSMPageAllocationStats {
         uint32_t RequestedPages = 0u;
         uint32_t AllocatedPages = 0u;
@@ -75,6 +83,11 @@ namespace Kite {
                                                       std::vector<uint32_t>& ioPageTable,
                                                       std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) noexcept;
 
+    KITE_API uint32_t FreeVSMPageTableRange(uint32_t beginEntry,
+                                            uint32_t endEntry,
+                                            std::vector<uint32_t>& ioPageTable,
+                                            std::vector<VSMPhysicalTileMeta>& ioPhysicalTiles) noexcept;
+
     KITE_API void BuildLocalShadowViews(const RenderWorld& world,
                                         const PerspectiveCamera& camera,
                                         uint32_t viewportWidth,
@@ -82,7 +95,8 @@ namespace Kite {
                                         uint32_t directionalCount,
                                         std::vector<VSMViewDesc>& ioViews,
                                         VSMReceiverConstants& ioReceiverConstants,
-                                        std::vector<VSMPagePriorityTier>& ioViewPriorities);
+                                        std::vector<VSMPagePriorityTier>& ioViewPriorities,
+                                        const VSMLocalBudgetPolicy& budgetPolicy = {});
 
     KITE_API VSMPageAllocationStats AllocatePhysicalPagesPriorityTiered(
         uint32_t maxPhysicalPages,
@@ -155,6 +169,7 @@ namespace Kite {
         const std::vector<uint32_t>& GetCPUPageTable() const { return m_PageTable; }
         const std::vector<uint32_t>& GetDirtyPhysicalTiles() const { return m_DirtyPhysicalTiles; }
         uint32_t GetDirtyTileCount() const { return static_cast<uint32_t>(m_DirtyPhysicalTiles.size()); }
+        bool IsExhaustionM23FallbackRecommended() const { return m_ExhaustionM23FallbackRecommended; }
         VSMPageCache& GetPageCache() { return m_PageCache; }
         const VSMPageCache& GetPageCache() const { return m_PageCache; }
 
@@ -199,6 +214,12 @@ namespace Kite {
         std::array<VSMClipmapPrevState, kVSMMaxDirectionalClipmaps> m_PrevClipmaps{};
         uint32_t m_PrevDirectionalCount = 0u;
         float m_PrevClipmap0Extent = 16.0f;
+        std::vector<glm::uvec2> m_PrevLocalViewLayout;
+        uint32_t m_LocalNonHeroMipBias = 0u;
+        uint32_t m_LocalGlobalMipBias = 0u;
+        uint32_t m_CalmPoolFrames = 0u;
+        uint32_t m_SevereOverflowStreak = 0u;
+        bool m_ExhaustionM23FallbackRecommended = false;
 
         VSMPageCache m_PageCache;
         VSMInvalidationSummary m_LastInvalidation{};
