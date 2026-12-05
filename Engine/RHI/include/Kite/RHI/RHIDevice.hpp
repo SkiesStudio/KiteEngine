@@ -32,8 +32,15 @@ namespace Kite::RHI {
     struct RHICompletionToken {
         uint64_t Epoch = 0;
         uint64_t Value = 0;
+        RHIQueueType Queue = RHIQueueType::Graphics;
         explicit operator bool() const { return Epoch && Value; }
         bool operator==(const RHICompletionToken&) const = default;
+    };
+
+    struct RHIQueueWaitDesc {
+        nri::Fence* Fence = nullptr;
+        uint64_t Value = 0;
+        nri::StageBits Stages = nri::StageBits::ALL;
     };
 
     class RHIDevice {
@@ -58,15 +65,22 @@ namespace Kite::RHI {
         KITE_API bool WaitForFence(nri::Fence* fence, uint64_t value, uint32_t timeoutMilliseconds = 2000);
         KITE_API bool Submit(const nri::QueueSubmitDesc& desc, nri::Queue* queue = nullptr, RHICompletionToken* completion = nullptr,
                     RHIRecordingLease externalUses = {});
+        KITE_API bool SubmitWithWaits(const std::vector<const nri::CommandBuffer*>& commandBuffers,
+                             nri::Queue* queue,
+                             const std::vector<RHIQueueWaitDesc>& waits,
+                             RHICompletionToken* completion = nullptr,
+                             RHIRecordingLease externalUses = {});
         KITE_API bool RetainExternalSubmission(RHIRecordingLease uses, RHICompletionToken* completion = nullptr);
         KITE_API nri::Result UploadData(const nri::TextureUploadDesc* textures, uint32_t textureNum,
                         const nri::BufferUploadDesc* buffers, uint32_t bufferNum);
         KITE_API bool WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds = 2000);
         KITE_API uint64_t PollCompletedSubmissions();
         KITE_API bool IsCompleted(RHICompletionToken token);
-        uint64_t GetCompletedSubmissionValue() const { return m_CompletedValue; }
+        KITE_API uint64_t GetCompletedSubmissionValue(RHIQueueType type = RHIQueueType::Graphics) const;
         uint64_t GetQueueDrainCount() const { return m_QueueDrainCount; }
-        RHICompletionToken GetLastSubmittedToken() const { return {GetEpoch(), m_SubmittedValue}; }
+        KITE_API RHICompletionToken GetLastSubmittedToken(RHIQueueType type = RHIQueueType::Graphics) const;
+        KITE_API nri::Fence* GetQueueTimelineFence(RHIQueueType type);
+        KITE_API uint64_t GetQueueSubmittedValue(RHIQueueType type) const;
         KITE_API bool ObserveResult(nri::Result result, std::string_view operation, std::string_view resource = {}, bool timedOut = false);
         KITE_API RHIStateSnapshot GetStateSnapshot() const;
         RHIDeviceState GetState() const { return GetStateSnapshot().State; }
@@ -102,7 +116,13 @@ namespace Kite::RHI {
 
         // Access underlying NRI device and interfaces
         nri::Device* GetNRIDevice() const { return m_Device; }
+        KITE_API nri::Queue* GetQueue(RHIQueueType type) const;
         nri::Queue* GetGraphicsQueue() const { return m_GraphicsQueue; }
+        nri::Queue* GetComputeQueue() const { return m_ComputeQueue ? m_ComputeQueue : m_GraphicsQueue; }
+        nri::Queue* GetCopyQueue() const { return m_CopyQueue ? m_CopyQueue : m_GraphicsQueue; }
+        bool HasHardwareComputeQueue() const { return m_ComputeQueue && m_ComputeQueue != m_GraphicsQueue; }
+        bool HasHardwareCopyQueue() const { return m_CopyQueue && m_CopyQueue != m_GraphicsQueue; }
+        KITE_API RHIQueueType ResolveQueueType(const nri::Queue* queue) const;
         const nri::CoreInterface& GetNRICore() const { return m_NRI.Core; }
         const nri::HelperInterface& GetNRIHelper() const { return m_NRI.Helper; }
         const nri::MeshShaderInterface& GetNRIMeshShader() const { return m_NRI.MeshShader; }
@@ -143,14 +163,21 @@ namespace Kite::RHI {
 
         nri::Device* m_Device = nullptr;
         nri::Queue* m_GraphicsQueue = nullptr;
+        nri::Queue* m_ComputeQueue = nullptr;
+        nri::Queue* m_CopyQueue = nullptr;
         NRIInterfaces m_NRI;
         RHIResourceService m_Resources;
         struct PendingSubmission { RHICompletionToken Token; RHIRecordingLease Uses; };
-        nri::Fence* m_SubmissionFence = nullptr;
-        uint64_t m_SubmittedValue = 0;
-        uint64_t m_CompletedValue = 0;
+        struct QueueTimelineState {
+            nri::Queue* Queue = nullptr;
+            nri::Fence* Fence = nullptr;
+            uint64_t SubmittedValue = 0;
+            uint64_t CompletedValue = 0;
+            std::vector<PendingSubmission> PendingSubmissions;
+        };
+        static constexpr size_t QueueIndex(RHIQueueType type) { return static_cast<size_t>(type); }
+        QueueTimelineState m_QueueTimelines[3]{};
         uint64_t m_QueueDrainCount = 0;
-        std::vector<PendingSubmission> m_PendingSubmissions;
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
         RHIDriverPipelineCache m_DriverPipelineCache;
     };

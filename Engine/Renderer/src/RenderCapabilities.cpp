@@ -20,7 +20,8 @@ namespace Kite {
 
         RendererCapabilities BuildCapabilitiesFromPolicy(const RenderBackendPolicy& policy,
                                                          bool supportsParallelCommandRecording,
-                                                         bool supportsCompute) {
+                                                         bool supportsCompute,
+                                                         bool supportsAsyncCompute) {
             RendererCapabilities caps;
             caps.Backend = MapBackendType(policy.GetBackend());
             caps.BackendName = policy.GetBackendName();
@@ -42,7 +43,7 @@ namespace Kite {
             caps.SupportsCustomHLSLShaders = true;
             caps.SupportsRefractionCopy = true;
             caps.SupportsComputeShaders = supportsCompute;
-            caps.SupportsAsyncCompute = false;
+            caps.SupportsAsyncCompute = supportsAsyncCompute;
             caps.SupportsRayTracing = policy.Supports(BackendFeature::RayTracing);
             caps.SupportsIndexedIndirect = policy.Supports(BackendFeature::IndexedIndirect);
             caps.SupportsDrawIndirectCount = policy.Supports(BackendFeature::DrawIndirectCount);
@@ -64,7 +65,7 @@ namespace Kite {
 
     RendererCapabilities QueryRendererCapabilities(RendererBackendType backend) {
         const auto policy = RenderBackendPolicy::FromBackend(backend);
-        return BuildCapabilitiesFromPolicy(policy, false, policy.Supports(BackendFeature::Compute));
+        return BuildCapabilitiesFromPolicy(policy, false, policy.Supports(BackendFeature::Compute), false);
     }
 
     RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps,
@@ -72,7 +73,8 @@ namespace Kite {
         return BuildCapabilitiesFromPolicy(
             policy,
             deviceCaps.SupportsParallelCommandRecording,
-            policy.Supports(BackendFeature::Compute) || deviceCaps.SupportsComputeShaders);
+            policy.Supports(BackendFeature::Compute) || deviceCaps.SupportsComputeShaders,
+            deviceCaps.SupportsAsyncCompute);
     }
 
     RendererCapabilities QueryRendererCapabilities(const RHI::RHIDeviceCapabilities& deviceCaps) {

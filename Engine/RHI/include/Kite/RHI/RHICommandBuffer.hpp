@@ -162,6 +162,8 @@ namespace Kite::RHI {
         nri::CommandBuffer* GetNative() const { return IsValid() ? m_CommandBuffer : nullptr; }
         operator nri::CommandBuffer*() const { return GetNative(); }
         nri::CommandAllocator* GetCommandAllocator() const { return IsValid() ? m_CommandAllocator : nullptr; }
+        nri::Queue* GetQueue() const { return m_Queue; }
+        RHIQueueType GetQueueType() const { return m_QueueType; }
 
     private:
         bool CanRecord() const { return IsRecording() && RHIDevice::Get().CanSubmit(); }
@@ -171,6 +173,8 @@ namespace Kite::RHI {
         RHIResourceLease m_Lease;
         nri::CommandBuffer* m_CommandBuffer = nullptr;
         nri::CommandAllocator* m_CommandAllocator = nullptr;
+        nri::Queue* m_Queue = nullptr;
+        RHIQueueType m_QueueType = RHIQueueType::Graphics;
         bool m_OwnsAllocator = false;
         bool m_IsRecording = false;
         bool m_IsExecutable = false;

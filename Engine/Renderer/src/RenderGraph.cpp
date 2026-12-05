@@ -141,7 +141,7 @@ namespace Kite {
 
         RenderTransientBorrowScope Scope;
         bool ScopeActive = false;
-        bool KeptAlive = false;
+        std::vector<RHI::RHIResourceHandle> KeptAliveCommandHandles;
         std::vector<RenderTransientGraph::Resource> TextureToTGraph;
         std::vector<RenderTransientGraph::Resource> BufferToTGraph;
         RenderGraph::TransientStats LastStats{};
@@ -149,7 +149,7 @@ namespace Kite {
         void ClearRealized() {
             Scope.Abandon();
             ScopeActive = false;
-            KeptAlive = false;
+            KeptAliveCommandHandles.clear();
             TextureToTGraph.clear();
             BufferToTGraph.clear();
             for (auto& buf : Buffers) {
@@ -169,7 +169,7 @@ namespace Kite {
             Mode = RenderGraph::TransientAllocationMode::AliasingIfValidated;
             CallerSignature = 0;
             ScopeActive = false;
-            KeptAlive = false;
+            KeptAliveCommandHandles.clear();
             TextureToTGraph.clear();
             BufferToTGraph.clear();
             LastStats = {};
@@ -205,6 +205,9 @@ namespace Kite {
         m_SideEffectPassNames.clear();
         m_EnableDeadPassCulling = false;
         m_ViewKindValue = 0;
+        m_AsyncComputeOverride.reset();
+        m_AsyncCopyOverride.reset();
+        m_CrossQueueSyncs.clear();
         m_CompileStats = {};
         if (m_Transient) {
             m_Transient->Reset();
@@ -221,9 +224,15 @@ namespace Kite {
         m_PassOpen = false;
         m_ActiveCommands = nullptr;
         if (m_Commands && !IsComplete()) Fail("Incomplete graph recording cannot become executable");
-        if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        if (m_Commands) resources.ClearAccessValidator(m_Commands, this);
+        for (const void* cmdPtr : m_RecordedCommandPointers) {
+            if (cmdPtr) resources.ClearAccessValidator(cmdPtr, this);
+        }
         m_Commands = nullptr;
         m_CommandLease.Reset();
+        m_RecordedCommandPointers.clear();
+        m_RecordedCommandLeases.clear();
     }
 
     void RenderGraph::SetViewKind(RenderViewKind kind) {
@@ -492,19 +501,57 @@ namespace Kite {
     }
 
     void RenderGraph::AddPass(std::string name, std::vector<Use> uses, std::vector<std::string> dependencies) {
+        AddPass(std::move(name), PassQueue::Graphics, std::move(uses), std::move(dependencies));
+    }
+
+    void RenderGraph::AddPass(std::string name, PassQueue queue, std::vector<Use> uses, std::vector<std::string> dependencies) {
         if (m_Sealed) { Fail("Pass declaration after graph compile"); return; }
         m_Compiled = false;
         Pass pass{};
         pass.Name = std::move(name);
         pass.Uses = std::move(uses);
         pass.Required = std::move(dependencies);
+        pass.RequestedQueue = queue;
+        pass.EffectiveQueue = queue;
         m_Passes.push_back(std::move(pass));
+    }
+
+    bool RenderGraph::SetPassQueue(std::string_view passName, PassQueue queue) {
+        if (m_Sealed) return Fail("Queue declaration after graph compile");
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == passName; });
+        if (pass == m_Passes.end()) return Fail(std::string(passName) + ": queue declaration references unknown pass");
+        m_Compiled = false;
+        pass->RequestedQueue = queue;
+        pass->EffectiveQueue = queue;
+        return true;
+    }
+
+    RenderGraph::PassQueue RenderGraph::GetPassQueue(std::string_view passName) const {
+        for (const auto& pass : m_Passes) {
+            if (pass.Name == passName) return pass.RequestedQueue;
+        }
+        return PassQueue::Graphics;
+    }
+
+    RenderGraph::PassQueue RenderGraph::GetEffectivePassQueue(std::string_view passName) const {
+        for (const auto& pass : m_Passes) {
+            if (pass.Name == passName) return pass.EffectiveQueue;
+        }
+        return PassQueue::Graphics;
+    }
+
+    RenderGraph::PassQueue RenderGraph::GetEffectivePassQueue(uint32_t passIndex) const {
+        return passIndex < m_Passes.size() ? m_Passes[passIndex].EffectiveQueue : PassQueue::Graphics;
     }
 
     bool RenderGraph::Fail(std::string error) {
         if (m_Error.empty()) m_Error = std::move(error);
         m_Compiled = false;
-        if (m_Commands) RHI::RHIDevice::Get().GetResources().EndRecording(m_Commands, false);
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        if (m_Commands) resources.EndRecording(m_Commands, false);
+        for (const void* cmdPtr : m_RecordedCommandPointers) {
+            if (cmdPtr && cmdPtr != m_Commands) resources.EndRecording(cmdPtr, false);
+        }
         return false;
     }
 
@@ -762,6 +809,7 @@ namespace Kite {
         m_Compiled = false;
         m_NextPass = 0;
         m_LivePassOrder.clear();
+        m_CrossQueueSyncs.clear();
         m_CompileStats = {};
 
         struct BufferState {
@@ -1032,6 +1080,72 @@ namespace Kite {
         m_CompileStats.TotalPasses = static_cast<uint32_t>(m_Passes.size());
         m_CompileStats.LivePasses = static_cast<uint32_t>(m_LivePassOrder.size());
 
+        {
+            const auto& rhiCaps = RHI::RHIDevice::Get().GetCapabilities();
+            const bool allowAsyncCompute = m_AsyncComputeOverride.value_or(rhiCaps.SupportsAsyncCompute);
+            const bool allowAsyncCopy = m_AsyncCopyOverride.value_or(rhiCaps.SupportsAsyncCopy);
+
+            for (uint32_t p : m_LivePassOrder) {
+                auto& pass = m_Passes[p];
+                switch (pass.RequestedQueue) {
+                    case PassQueue::AsyncCompute:
+                        pass.EffectiveQueue = allowAsyncCompute ? PassQueue::AsyncCompute : PassQueue::Graphics;
+                        break;
+                    case PassQueue::AsyncCopy:
+                        pass.EffectiveQueue = allowAsyncCopy ? PassQueue::AsyncCopy : PassQueue::Graphics;
+                        break;
+                    case PassQueue::Graphics:
+                    default:
+                        pass.EffectiveQueue = PassQueue::Graphics;
+                        break;
+                }
+                if (pass.EffectiveQueue == PassQueue::AsyncCompute) {
+                    ++m_CompileStats.AsyncComputePasses;
+                } else if (pass.EffectiveQueue == PassQueue::AsyncCopy) {
+                    ++m_CompileStats.AsyncCopyPasses;
+                }
+            }
+
+            std::vector<std::array<int32_t, 3>> knownQueuePass(m_Passes.size(), {-1, -1, -1});
+            for (uint32_t p : m_LivePassOrder) {
+                const auto& pass = m_Passes[p];
+                const size_t waitQIdx = static_cast<size_t>(pass.EffectiveQueue);
+                std::array<int32_t, 3> latestDepOnQueue = {-1, -1, -1};
+                for (uint32_t depIdx : pass.Dependencies) {
+                    if (depIdx >= m_Passes.size() || m_Passes[depIdx].Culled) continue;
+                    const size_t depQIdx = static_cast<size_t>(m_Passes[depIdx].EffectiveQueue);
+                    for (size_t q = 0; q < 3; ++q) {
+                        knownQueuePass[p][q] = std::max(knownQueuePass[p][q], knownQueuePass[depIdx][q]);
+                    }
+                    knownQueuePass[p][depQIdx] = std::max(knownQueuePass[p][depQIdx], static_cast<int32_t>(depIdx));
+                    if (depQIdx != waitQIdx) {
+                        latestDepOnQueue[depQIdx] = std::max(latestDepOnQueue[depQIdx], static_cast<int32_t>(depIdx));
+                    }
+                }
+                for (size_t sq = 0; sq < 3; ++sq) {
+                    if (sq == waitQIdx || latestDepOnQueue[sq] < 0) continue;
+                    bool alreadyCoveredBySameQueue = false;
+                    for (uint32_t depIdx : pass.Dependencies) {
+                        if (depIdx >= m_Passes.size() || m_Passes[depIdx].Culled) continue;
+                        if (static_cast<size_t>(m_Passes[depIdx].EffectiveQueue) == waitQIdx &&
+                            knownQueuePass[depIdx][sq] >= latestDepOnQueue[sq]) {
+                            alreadyCoveredBySameQueue = true;
+                            break;
+                        }
+                    }
+                    if (!alreadyCoveredBySameQueue) {
+                        m_CrossQueueSyncs.push_back({
+                            static_cast<uint32_t>(latestDepOnQueue[sq]),
+                            p,
+                            static_cast<PassQueue>(sq),
+                            pass.EffectiveQueue
+                        });
+                    }
+                }
+            }
+            m_CompileStats.CrossQueueSyncEdges = static_cast<uint32_t>(m_CrossQueueSyncs.size());
+        }
+
         if (!RealizeTransients(strictPhysicalResources)) {
             return false;
         }
@@ -1100,22 +1214,32 @@ namespace Kite {
         }
         m_PassOpen = false;
         const auto commandLease = commands.AcquireLease();
-        if (m_CommandLease && m_CommandLease.GetHandle() != commandLease.GetHandle())
-            return Fail(std::string(name) + ": graph recording cannot switch command generations");
-        m_ActivePass = passIndex;
         const auto* native = commands.GetNative();
+        m_ActivePass = passIndex;
 
-        if (m_Transient && m_Transient->ScopeActive && !m_Transient->KeptAlive) {
-            if (!m_Transient->Scope.KeepAliveAll(commands)) {
-                return Fail(std::string(name) + ": transient KeepAliveAll failed");
+        if (m_Transient && m_Transient->ScopeActive) {
+            const auto cmdHandle = commandLease.GetHandle();
+            if (std::find(m_Transient->KeptAliveCommandHandles.begin(),
+                          m_Transient->KeptAliveCommandHandles.end(),
+                          cmdHandle) == m_Transient->KeptAliveCommandHandles.end()) {
+                if (!m_Transient->Scope.KeepAliveAll(commands)) {
+                    return Fail(std::string(name) + ": transient KeepAliveAll failed");
+                }
+                m_Transient->KeptAliveCommandHandles.push_back(cmdHandle);
             }
-            m_Transient->KeptAlive = true;
+        }
+
+        if (std::find(m_RecordedCommandPointers.begin(), m_RecordedCommandPointers.end(), native) == m_RecordedCommandPointers.end()) {
+            m_RecordedCommandPointers.push_back(native);
+            m_RecordedCommandLeases.push_back(commandLease);
         }
 
         const bool needTextureAliasHook = (m_PrePassAliasHook || (m_Transient && m_Transient->ScopeActive));
         const bool needBufferAliasHook = (m_PrePassBufferAliasHook || (m_Transient && m_Transient->ScopeActive));
 
-        if (needTextureAliasHook || needBufferAliasHook) {
+        if (m_Commands && m_Commands != native) {
+            RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
+        } else if (needTextureAliasHook || needBufferAliasHook) {
             if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
         }
 
@@ -1265,7 +1389,7 @@ namespace Kite {
         if (!m_Transient || !m_Transient->ScopeActive) return;
         m_Transient->Scope.Abandon();
         m_Transient->ScopeActive = false;
-        m_Transient->KeptAlive = false;
+        m_Transient->KeptAliveCommandHandles.clear();
     }
 
     bool RenderGraph::IsPassCulled(std::string_view passName) const {

@@ -306,10 +306,35 @@ namespace Kite::RHI {
             creationDesc.vkBindingOffsets.uRegister = 0;
         }
 
+        std::vector<nri::QueueFamilyDesc> queueFamilies;
+        const float normalQueuePriority = 0.0f;
+        queueFamilies.push_back({&normalQueuePriority, 1, nri::QueueType::GRAPHICS});
+        const bool wantComputeQueue = desc.EnableAsyncComputeQueue &&
+            (!adapterDesc || adapterDesc->queueNum[static_cast<size_t>(nri::QueueType::COMPUTE)] > 0);
+        const bool wantCopyQueue = desc.EnableAsyncCopyQueue &&
+            (!adapterDesc || adapterDesc->queueNum[static_cast<size_t>(nri::QueueType::COPY)] > 0);
+        if (wantComputeQueue) {
+            queueFamilies.push_back({&normalQueuePriority, 1, nri::QueueType::COMPUTE});
+        }
+        if (wantCopyQueue) {
+            queueFamilies.push_back({&normalQueuePriority, 1, nri::QueueType::COPY});
+        }
+        creationDesc.queueFamilies = queueFamilies.data();
+        creationDesc.queueFamilyNum = static_cast<uint32_t>(queueFamilies.size());
+
         nri::Device* device = nullptr;
         NRIInterfaces interfaces;
         nri::Queue* queue = nullptr;
         auto res = ScopedRHIFault::Invoke("CreateDevice", [&] { return nri::nriCreateDevice(creationDesc, device); });
+        if ((res != nri::Result::SUCCESS || !device) && queueFamilies.size() > 1) {
+            if (device) {
+                nri::nriDestroyDevice(device);
+                device = nullptr;
+            }
+            creationDesc.queueFamilies = nullptr;
+            creationDesc.queueFamilyNum = 0;
+            res = ScopedRHIFault::Invoke("CreateDevice", [&] { return nri::nriCreateDevice(creationDesc, device); });
+        }
         if (res != nri::Result::SUCCESS || !device) {
             if (device) nri::nriDestroyDevice(device);
             return false;
@@ -364,9 +389,28 @@ namespace Kite::RHI {
         }
         res = ScopedRHIFault::Invoke("GetGraphicsQueue", [&] { return interfaces.Core.GetQueue(*device, nri::QueueType::GRAPHICS, 0, queue); });
         if (res != nri::Result::SUCCESS || !queue) return reject("GraphicsQueue");
+        nri::Queue* computeQueue = nullptr;
+        if (wantComputeQueue &&
+            interfaces.Core.GetQueue(*device, nri::QueueType::COMPUTE, 0, computeQueue) == nri::Result::SUCCESS &&
+            computeQueue) {
+            m_ComputeQueue = computeQueue;
+        } else {
+            m_ComputeQueue = queue;
+        }
+        nri::Queue* copyQueue = nullptr;
+        if (wantCopyQueue &&
+            interfaces.Core.GetQueue(*device, nri::QueueType::COPY, 0, copyQueue) == nri::Result::SUCCESS &&
+            copyQueue) {
+            m_CopyQueue = copyQueue;
+        } else {
+            m_CopyQueue = queue;
+        }
         m_Device = device;
         m_NRI = interfaces;
         m_GraphicsQueue = queue;
+        m_QueueTimelines[0] = {m_GraphicsQueue, nullptr, 0, 0, {}};
+        m_QueueTimelines[1] = {m_ComputeQueue, nullptr, 0, 0, {}};
+        m_QueueTimelines[2] = {m_CopyQueue, nullptr, 0, 0, {}};
         m_Capabilities.ActiveBackend = backend;
         const auto& deviceDesc = interfaces.Core.GetDeviceDesc(*device);
         m_Capabilities.TimestampFrequencyHz = deviceDesc.other.timestampFrequencyHz;
@@ -469,6 +513,8 @@ namespace Kite::RHI {
             m_Capabilities.WaveLaneMinCount >= 4u && m_Capabilities.WaveLaneMaxCount >= m_Capabilities.WaveLaneMinCount;
         m_Capabilities.SupportsPipelineCache = modernBackend && desc.features.pipelineCache;
         m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
+        m_Capabilities.SupportsAsyncCompute = modernBackend && HasHardwareComputeQueue();
+        m_Capabilities.SupportsAsyncCopy = modernBackend && HasHardwareCopyQueue();
         m_Capabilities.SupportsShaderModel66 = modernBackend && desc.shaderModel >= 66u;
         m_Capabilities.SupportsInt64BufferAtomics = modernBackend && desc.shaderFeatures.atomicsBufferI64;
         m_Capabilities.SupportsInt64SharedAtomics = modernBackend && desc.shaderFeatures.atomicsSharedI64;
@@ -513,6 +559,9 @@ namespace Kite::RHI {
         KITE_CORE_INFO("  Placed Resource Primitives: {0}; Transient Aliasing: {1}",
             m_Capabilities.HasPlacedResourcePrimitives ? "AVAILABLE" : "UNSUPPORTED",
             m_Capabilities.SupportsTransientResourceAliasing ? "AVAILABLE" : "PROBE REQUIRED");
+        KITE_CORE_INFO("  Hardware Queues: Graphics=YES, AsyncCompute={0}, AsyncCopy={1}",
+            m_Capabilities.SupportsAsyncCompute ? "HARDWARE" : "FALLBACK_GRAPHICS",
+            m_Capabilities.SupportsAsyncCopy ? "HARDWARE" : "FALLBACK_GRAPHICS");
         KITE_CORE_INFO("  Max Texture 2D: {0}x{0}", m_Capabilities.MaxTextureDimension2D);
         KITE_CORE_INFO("  Max Compute Group Invocations: {0}", m_Capabilities.MaxComputeWorkGroupInvocations);
         KITE_CORE_INFO("  Max Compute Shared Memory: {0} KB", m_Capabilities.MaxComputeSharedMemorySize / 1024);
@@ -606,6 +655,49 @@ namespace Kite::RHI {
         return ObserveResult(nri::Result::NOT_READY, "WaitFence", "completion deadline", true);
     }
 
+    nri::Queue* RHIDevice::GetQueue(RHIQueueType type) const {
+        switch (type) {
+            case RHIQueueType::AsyncCompute: return GetComputeQueue();
+            case RHIQueueType::AsyncCopy:    return GetCopyQueue();
+            case RHIQueueType::Graphics:
+            default:                         return m_GraphicsQueue;
+        }
+    }
+
+    RHIQueueType RHIDevice::ResolveQueueType(const nri::Queue* queue) const {
+        if (!queue || queue == m_GraphicsQueue) return RHIQueueType::Graphics;
+        if (queue == m_ComputeQueue) return RHIQueueType::AsyncCompute;
+        if (queue == m_CopyQueue) return RHIQueueType::AsyncCopy;
+        return RHIQueueType::Graphics;
+    }
+
+    nri::Fence* RHIDevice::GetQueueTimelineFence(RHIQueueType type) {
+        if (!m_Device) return nullptr;
+        const RHIQueueType resolved = ResolveQueueType(GetQueue(type));
+        auto& tl = m_QueueTimelines[QueueIndex(resolved)];
+        if (!tl.Fence && CanCreateResources()) {
+            ScopedRHIFault::Invoke("CreateSubmissionFence", [&] {
+                return m_NRI.Core.CreateFence(*m_Device, 0, tl.Fence);
+            });
+        }
+        return tl.Fence;
+    }
+
+    uint64_t RHIDevice::GetQueueSubmittedValue(RHIQueueType type) const {
+        const RHIQueueType resolved = ResolveQueueType(GetQueue(type));
+        return m_QueueTimelines[QueueIndex(resolved)].SubmittedValue;
+    }
+
+    uint64_t RHIDevice::GetCompletedSubmissionValue(RHIQueueType type) const {
+        const RHIQueueType resolved = ResolveQueueType(GetQueue(type));
+        return m_QueueTimelines[QueueIndex(resolved)].CompletedValue;
+    }
+
+    RHICompletionToken RHIDevice::GetLastSubmittedToken(RHIQueueType type) const {
+        const RHIQueueType resolved = ResolveQueueType(GetQueue(type));
+        return {GetEpoch(), m_QueueTimelines[QueueIndex(resolved)].SubmittedValue, resolved};
+    }
+
     bool RHIDevice::WaitIdle(uint32_t timeoutMilliseconds) {
         if (!m_Device) return true;
         if (!m_Resources.IsOwnerThread()) return false;
@@ -614,17 +706,33 @@ namespace Kite::RHI {
             const auto result = ScopedRHIFault::Invoke("CreateIdleFence", [&] { return m_NRI.Core.CreateFence(*m_Device, 0, m_IdleFence); });
             if (result != nri::Result::SUCCESS || !m_IdleFence) return false;
         }
-        nri::FenceSubmitDesc signal{};
-        signal.fence = m_IdleFence; signal.value = m_IdleValue + 1; signal.stages = nri::StageBits::ALL;
-        nri::QueueSubmitDesc submit{}; submit.signalFences = &signal; submit.signalFenceNum = 1;
+        nri::Queue* queues[3] = {m_GraphicsQueue, nullptr, nullptr};
+        uint32_t queueCount = 1;
+        if (m_ComputeQueue && m_ComputeQueue != m_GraphicsQueue) {
+            queues[queueCount++] = m_ComputeQueue;
+        }
+        if (m_CopyQueue && m_CopyQueue != m_GraphicsQueue && m_CopyQueue != m_ComputeQueue) {
+            queues[queueCount++] = m_CopyQueue;
+        }
         ++m_QueueDrainCount;
-        const auto result = ScopedRHIFault::Invoke("QueueDrain", [&] { return m_NRI.Core.QueueSubmit(*m_GraphicsQueue, submit); });
-        if (result != nri::Result::SUCCESS) return false;
-        m_IdleValue = signal.value;
-        if (!WaitForFence(m_IdleFence, m_IdleValue, timeoutMilliseconds)) return false;
+        for (uint32_t qi = 0; qi < queueCount; ++qi) {
+            nri::FenceSubmitDesc signal{};
+            signal.fence = m_IdleFence;
+            signal.value = m_IdleValue + 1;
+            signal.stages = nri::StageBits::ALL;
+            nri::QueueSubmitDesc submit{};
+            submit.signalFences = &signal;
+            submit.signalFenceNum = 1;
+            const auto result = ScopedRHIFault::Invoke("QueueDrain", [&] { return m_NRI.Core.QueueSubmit(*queues[qi], submit); });
+            if (result != nri::Result::SUCCESS) return false;
+            m_IdleValue = signal.value;
+            if (!WaitForFence(m_IdleFence, m_IdleValue, timeoutMilliseconds)) return false;
+        }
         m_UnresolvedWork = false;
-        m_CompletedValue = m_SubmittedValue;
-        m_PendingSubmissions.clear();
+        for (auto& tl : m_QueueTimelines) {
+            tl.CompletedValue = tl.SubmittedValue;
+            tl.PendingSubmissions.clear();
+        }
         m_AmbiguousSubmissions.clear();
         while (!m_DeferredCleanup.empty()) {
             auto releases = std::move(m_DeferredCleanup);
@@ -637,26 +745,32 @@ namespace Kite::RHI {
 
     bool RHIDevice::Submit(const nri::QueueSubmitDesc& desc, nri::Queue* queue, RHICompletionToken* completion, RHIRecordingLease externalUses) {
         if (completion) *completion = {};
-        if (!CanSubmit() || (queue && queue != m_GraphicsQueue) || m_SubmittedValue == UINT64_MAX ||
+        if (!queue) queue = m_GraphicsQueue;
+        const bool knownQueue = queue && (queue == m_GraphicsQueue || queue == m_ComputeQueue || queue == m_CopyQueue);
+        if (!CanSubmit() || !knownQueue ||
             (desc.commandBufferNum && !desc.commandBuffers) || (desc.signalFenceNum && !desc.signalFences) ||
             (desc.waitFenceNum && !desc.waitFences) || (!externalUses.Empty() && !externalUses.IsLive())) return false;
-        if (!queue) queue = m_GraphicsQueue;
+        const RHIQueueType qType = ResolveQueueType(queue);
+        auto& timeline = m_QueueTimelines[QueueIndex(qType)];
+        if (timeline.SubmittedValue == UINT64_MAX) return false;
         std::vector<const void*> commands;
         for (uint32_t i = 0; i < desc.commandBufferNum; ++i) commands.push_back(desc.commandBuffers[i]);
         RHIRecordingLease uses = std::move(externalUses);
         if (!m_Resources.SnapshotSubmission(commands.data(), desc.commandBufferNum, uses)) return false;
         auto states = m_Resources.PrepareSubmissionStates(commands.data(), desc.commandBufferNum);
         if (!states) return ObserveResult(nri::Result::INVALID_ARGUMENT, "SubmitResourceStates", "stale recording state");
-        if (!m_SubmissionFence) {
-            const auto result = ScopedRHIFault::Invoke("CreateSubmissionFence", [&] { return m_NRI.Core.CreateFence(*m_Device, 0, m_SubmissionFence); });
-            if (result != nri::Result::SUCCESS || !m_SubmissionFence) return false;
+        if (!timeline.Fence) {
+            const auto result = ScopedRHIFault::Invoke("CreateSubmissionFence", [&] { return m_NRI.Core.CreateFence(*m_Device, 0, timeline.Fence); });
+            if (result != nri::Result::SUCCESS || !timeline.Fence) return false;
         }
         std::vector<nri::FenceSubmitDesc> signals;
         if (desc.signalFenceNum) signals.assign(desc.signalFences, desc.signalFences + desc.signalFenceNum);
         nri::FenceSubmitDesc signal{};
-        signal.fence = m_SubmissionFence; signal.value = m_SubmittedValue + 1; signal.stages = nri::StageBits::ALL;
+        signal.fence = timeline.Fence;
+        signal.value = timeline.SubmittedValue + 1;
+        signal.stages = nri::StageBits::ALL;
         signals.push_back(signal);
-        m_PendingSubmissions.reserve(m_PendingSubmissions.size() + 1);
+        timeline.PendingSubmissions.reserve(timeline.PendingSubmissions.size() + 1);
         m_AmbiguousSubmissions.reserve(m_AmbiguousSubmissions.size() + 1);
         auto submit = desc; submit.signalFences = signals.data(); submit.signalFenceNum = static_cast<uint32_t>(signals.size());
         const auto result = ScopedRHIFault::Invoke("QueueSubmit", [&] { return m_NRI.Core.QueueSubmit(*queue, submit); });
@@ -664,13 +778,38 @@ namespace Kite::RHI {
             m_AmbiguousSubmissions.push_back(std::move(uses));
             return false;
         }
-        m_SubmittedValue = signal.value;
-        RHICompletionToken token{GetEpoch(), signal.value};
-        m_PendingSubmissions.push_back({token, std::move(uses)});
+        timeline.SubmittedValue = signal.value;
+        RHICompletionToken token{GetEpoch(), signal.value, qType};
+        timeline.PendingSubmissions.push_back({token, std::move(uses)});
         m_Resources.CommitSubmissionStates(states);
         m_Resources.MarkSubmitted(commands.data(), desc.commandBufferNum);
         if (completion) *completion = token;
         return true;
+    }
+
+    bool RHIDevice::SubmitWithWaits(const std::vector<const nri::CommandBuffer*>& commandBuffers,
+                                    nri::Queue* queue,
+                                    const std::vector<RHIQueueWaitDesc>& waits,
+                                    RHICompletionToken* completion,
+                                    RHIRecordingLease externalUses) {
+        if (completion) *completion = {};
+        if (!queue) queue = m_GraphicsQueue;
+        std::vector<nri::FenceSubmitDesc> nriWaits;
+        nriWaits.reserve(waits.size());
+        for (const auto& w : waits) {
+            if (!w.Fence || w.Value == 0) continue;
+            nri::FenceSubmitDesc fd{};
+            fd.fence = w.Fence;
+            fd.value = w.Value;
+            fd.stages = w.Stages;
+            nriWaits.push_back(fd);
+        }
+        nri::QueueSubmitDesc submitDesc{};
+        submitDesc.commandBuffers = commandBuffers.empty() ? nullptr : commandBuffers.data();
+        submitDesc.commandBufferNum = static_cast<uint32_t>(commandBuffers.size());
+        submitDesc.waitFences = nriWaits.empty() ? nullptr : nriWaits.data();
+        submitDesc.waitFenceNum = static_cast<uint32_t>(nriWaits.size());
+        return Submit(submitDesc, queue, completion, std::move(externalUses));
     }
 
     bool RHIDevice::RetainExternalSubmission(RHIRecordingLease uses, RHICompletionToken* completion) {
@@ -690,34 +829,39 @@ namespace Kite::RHI {
     }
 
     uint64_t RHIDevice::PollCompletedSubmissions() {
-        if (m_SubmissionFence && m_NRI.Core.GetFenceValue && IsNativeReady()) {
-            const uint64_t value = m_NRI.Core.GetFenceValue(*m_SubmissionFence);
-            if (value != UINT64_MAX && value > m_CompletedValue) {
-                m_CompletedValue = value;
-            }
-        }
         const uint64_t epoch = GetEpoch();
-        std::erase_if(m_PendingSubmissions, [&](const PendingSubmission& pending) {
-            return pending.Token.Epoch != epoch || pending.Token.Value <= m_CompletedValue;
-        });
+        for (auto& tl : m_QueueTimelines) {
+            if (tl.Fence && m_NRI.Core.GetFenceValue && IsNativeReady()) {
+                const uint64_t value = m_NRI.Core.GetFenceValue(*tl.Fence);
+                if (value != UINT64_MAX && value > tl.CompletedValue) {
+                    tl.CompletedValue = value;
+                }
+            }
+            std::erase_if(tl.PendingSubmissions, [&](const PendingSubmission& pending) {
+                return pending.Token.Epoch != epoch || pending.Token.Value <= tl.CompletedValue;
+            });
+        }
         if (IsNativeReady() && m_Resources.IsOwnerThread()) {
             m_Resources.CollectAfterDrain();
         }
-        return m_CompletedValue;
+        return m_QueueTimelines[0].CompletedValue;
     }
 
     bool RHIDevice::IsCompleted(RHICompletionToken token) {
         if (!token) return true;
         if (token.Epoch != GetEpoch()) return true;
-        if (token.Value <= m_CompletedValue) return true;
+        auto& tl = m_QueueTimelines[QueueIndex(token.Queue)];
+        if (token.Value <= tl.CompletedValue) return true;
         PollCompletedSubmissions();
-        return token.Value <= m_CompletedValue;
+        return token.Value <= tl.CompletedValue;
     }
 
     bool RHIDevice::WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds) {
-        if (!token || token.Epoch != GetEpoch() || token.Value > m_SubmittedValue || !m_SubmissionFence) return false;
-        if (!WaitForFence(m_SubmissionFence, token.Value, timeoutMilliseconds)) return false;
-        if (token.Value > m_CompletedValue) m_CompletedValue = token.Value;
+        if (!token || token.Epoch != GetEpoch()) return false;
+        auto& tl = m_QueueTimelines[QueueIndex(token.Queue)];
+        if (token.Value > tl.SubmittedValue || !tl.Fence) return false;
+        if (!WaitForFence(tl.Fence, token.Value, timeoutMilliseconds)) return false;
+        if (token.Value > tl.CompletedValue) tl.CompletedValue = token.Value;
         PollCompletedSubmissions();
         return true;
     }
@@ -790,8 +934,10 @@ namespace Kite::RHI {
             }
         }
         m_UnresolvedWork = false;
-        m_CompletedValue = m_SubmittedValue;
-        m_PendingSubmissions.clear();
+        for (auto& tl : m_QueueTimelines) {
+            tl.CompletedValue = tl.SubmittedValue;
+            tl.PendingSubmissions.clear();
+        }
         m_AmbiguousSubmissions.clear();
         while (!m_DeferredCleanup.empty()) {
             auto releases = std::move(m_DeferredCleanup); m_DeferredCleanup.clear();
@@ -813,15 +959,21 @@ namespace Kite::RHI {
         m_DriverPipelineCache.Shutdown(m_NRI.Core);
 
         if (m_IdleFence) { m_NRI.Core.DestroyFence(m_IdleFence); m_IdleFence = nullptr; }
-        if (m_SubmissionFence) { m_NRI.Core.DestroyFence(m_SubmissionFence); m_SubmissionFence = nullptr; }
-        m_SubmittedValue = 0;
-        m_CompletedValue = 0;
+        for (auto& tl : m_QueueTimelines) {
+            if (tl.Fence) { m_NRI.Core.DestroyFence(tl.Fence); tl.Fence = nullptr; }
+            tl.Queue = nullptr;
+            tl.SubmittedValue = 0;
+            tl.CompletedValue = 0;
+            tl.PendingSubmissions.clear();
+        }
         m_IdleValue = 0;
         m_QueueDrainCount = 0;
         m_Resources.CloseAfterDrain();
         m_Device = nullptr;
 
         m_GraphicsQueue = nullptr;
+        m_ComputeQueue = nullptr;
+        m_CopyQueue = nullptr;
         m_NRI = {};
         m_Capabilities = {};
         m_Adapters.clear();

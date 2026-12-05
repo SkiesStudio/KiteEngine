@@ -17,6 +17,8 @@ namespace Kite::RHI {
         : m_Lease(std::move(other.m_Lease))
         , m_CommandBuffer(other.m_CommandBuffer)
         , m_CommandAllocator(other.m_CommandAllocator)
+        , m_Queue(other.m_Queue)
+        , m_QueueType(other.m_QueueType)
         , m_OwnsAllocator(other.m_OwnsAllocator)
         , m_IsRecording(other.m_IsRecording)
         , m_IsExecutable(other.m_IsExecutable)
@@ -25,6 +27,8 @@ namespace Kite::RHI {
     {
         other.m_CommandBuffer = nullptr;
         other.m_CommandAllocator = nullptr;
+        other.m_Queue = nullptr;
+        other.m_QueueType = RHIQueueType::Graphics;
         other.m_OwnsAllocator = false;
         other.m_IsRecording = false;
         other.m_IsExecutable = false;
@@ -38,6 +42,8 @@ namespace Kite::RHI {
             m_Lease = std::move(other.m_Lease);
             m_CommandBuffer = other.m_CommandBuffer;
             m_CommandAllocator = other.m_CommandAllocator;
+            m_Queue = other.m_Queue;
+            m_QueueType = other.m_QueueType;
             m_OwnsAllocator = other.m_OwnsAllocator;
             m_IsRecording = other.m_IsRecording;
             m_IsExecutable = other.m_IsExecutable;
@@ -46,6 +52,8 @@ namespace Kite::RHI {
 
             other.m_CommandBuffer = nullptr;
             other.m_CommandAllocator = nullptr;
+            other.m_Queue = nullptr;
+            other.m_QueueType = RHIQueueType::Graphics;
             other.m_OwnsAllocator = false;
             other.m_IsRecording = false;
             other.m_IsExecutable = false;
@@ -60,6 +68,8 @@ namespace Kite::RHI {
         if (!allocator || !device.CanCreateResources()) return false;
         RHICommandBuffer candidate;
         candidate.m_CommandAllocator = allocator;
+        candidate.m_Queue = device.GetGraphicsQueue();
+        candidate.m_QueueType = RHIQueueType::Graphics;
         const auto result = ScopedRHIFault::Invoke("CreateCommandBuffer", [&] { return device.GetNRICore().CreateCommandBuffer(*allocator, candidate.m_CommandBuffer); });
         if (result != nri::Result::SUCCESS || !candidate.m_CommandBuffer) return false;
         if (!candidate.Publish()) return false;
@@ -73,6 +83,8 @@ namespace Kite::RHI {
         if (!queue) queue = device.GetGraphicsQueue();
         RHICommandBuffer candidate;
         const auto& core = device.GetNRICore();
+        candidate.m_Queue = queue;
+        candidate.m_QueueType = device.ResolveQueueType(queue);
         candidate.m_OwnsAllocator = true;
         auto result = ScopedRHIFault::Invoke("CreateCommandAllocator", [&] { return core.CreateCommandAllocator(*queue, candidate.m_CommandAllocator); });
         if (result != nri::Result::SUCCESS || !candidate.m_CommandAllocator) return false;
@@ -113,6 +125,7 @@ namespace Kite::RHI {
             });
         }
         m_CommandBuffer = nullptr; m_CommandAllocator = nullptr;
+        m_Queue = nullptr; m_QueueType = RHIQueueType::Graphics;
         m_OwnsAllocator = m_IsRecording = m_IsExecutable = m_NeedsRecreation = false;
         m_Counters = {};
     }
@@ -210,6 +223,46 @@ namespace Kite::RHI {
                 rhiDevice.GetResources().EndRecording(m_CommandBuffer, false);
                 rhiDevice.ObserveResult(nri::Result::INVALID_ARGUMENT, "TextureState", "invalid resource range or queue ownership transfer");
                 return;
+            }
+        }
+
+        if (m_QueueType != RHIQueueType::Graphics) {
+            auto sanitizeStages = [&](nri::StageBits stages, bool isBefore) -> nri::StageBits {
+                if (stages == nri::StageBits::NONE) return nri::StageBits::NONE;
+                const uint32_t raw = static_cast<uint32_t>(stages);
+                uint32_t allowed = static_cast<uint32_t>(nri::StageBits::COPY | nri::StageBits::HOST);
+                if (m_QueueType == RHIQueueType::AsyncCompute) {
+                    allowed |= static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER | nri::StageBits::INDIRECT);
+                }
+                const uint32_t filtered = raw & allowed;
+                if (filtered != 0u) return static_cast<nri::StageBits>(filtered);
+                if (isBefore) return nri::StageBits::NONE;
+                return m_QueueType == RHIQueueType::AsyncCompute ? nri::StageBits::COMPUTE_SHADER : nri::StageBits::COPY;
+            };
+            auto sanitizeAccess = [&](nri::AccessBits access) -> nri::AccessBits {
+                if (m_QueueType != RHIQueueType::AsyncCopy || access == nri::AccessBits::NONE) return access;
+                const uint32_t allowed = static_cast<uint32_t>(
+                    nri::AccessBits::COPY_SOURCE | nri::AccessBits::COPY_DESTINATION |
+                    nri::AccessBits::HOST_READ | nri::AccessBits::HOST_WRITE);
+                return static_cast<nri::AccessBits>(static_cast<uint32_t>(access) & allowed);
+            };
+            for (auto& g : nriGlobals) {
+                g.before.stages = sanitizeStages(g.before.stages, true);
+                g.after.stages = sanitizeStages(g.after.stages, false);
+                g.before.access = sanitizeAccess(g.before.access);
+                g.after.access = sanitizeAccess(g.after.access);
+            }
+            for (auto& b : nriBuffers) {
+                b.before.stages = sanitizeStages(b.before.stages, true);
+                b.after.stages = sanitizeStages(b.after.stages, false);
+                b.before.access = sanitizeAccess(b.before.access);
+                b.after.access = sanitizeAccess(b.after.access);
+            }
+            for (auto& t : nriTextures) {
+                t.before.stages = sanitizeStages(t.before.stages, true);
+                t.after.stages = sanitizeStages(t.after.stages, false);
+                t.before.access = sanitizeAccess(t.before.access);
+                t.after.access = sanitizeAccess(t.after.access);
             }
         }
 
@@ -752,7 +805,7 @@ namespace Kite::RHI {
     bool RHICommandBuffer::Submit(nri::Queue* queue, nri::Fence* waitFence, uint64_t waitValue, nri::Fence* signalFence, uint64_t signalValue) {
         if (!IsExecutable() || m_IsRecording) return false;
         const nri::CommandBuffer* commands = m_CommandBuffer;
-        return SubmitBatch(&commands, 1, queue, waitFence, waitValue, signalFence, signalValue);
+        return SubmitBatch(&commands, 1, queue ? queue : m_Queue, waitFence, waitValue, signalFence, signalValue);
     }
 
     bool RHICommandBuffer::SubmitBatch(const std::vector<RHICommandBuffer*>& commandBuffers,
@@ -831,7 +884,7 @@ namespace Kite::RHI {
             if (rhiDevice.GetResources().IsInUse(m_Lease)) return false;
         }
         if (m_NeedsRecreation) {
-            const bool initialized = m_OwnsAllocator ? Init() : Init(m_CommandAllocator);
+            const bool initialized = m_OwnsAllocator ? Init(m_Queue) : Init(m_CommandAllocator);
             if (!initialized) return false;
         }
         if (m_OwnsAllocator && core.ResetCommandAllocator) {

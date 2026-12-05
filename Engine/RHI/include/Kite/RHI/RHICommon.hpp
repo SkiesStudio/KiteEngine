@@ -12,6 +12,12 @@ namespace Kite::RHI {
         Vulkan
     };
 
+    enum class RHIQueueType : uint8_t {
+        Graphics = 0,
+        AsyncCompute = 1,
+        AsyncCopy = 2
+    };
+
     inline const char* RHITypeToString(RHIType type) {
         switch (type) {
             case RHIType::Direct3D12: return "Direct3D 12";
@@ -93,6 +99,8 @@ namespace Kite::RHI {
         bool SupportsWaveOpsCompute = false;
         bool SupportsPipelineCache = false;
         bool SupportsPipelineCacheControl = false;
+        bool SupportsAsyncCompute = false;
+        bool SupportsAsyncCopy = false;
         bool SupportsInt64BufferAtomics = false;
         bool SupportsInt64ImageAtomics = false;
         bool SupportsInt64SharedAtomics = false;
@@ -129,6 +137,8 @@ namespace Kite::RHI {
         bool EnableDriverPipelineCache = true;
         std::string DriverPipelineCacheDirectory;
         bool ProbeTransientAliasingOnInit = true;
+        bool EnableAsyncComputeQueue = true;
+        bool EnableAsyncCopyQueue = true;
     };
 
 }

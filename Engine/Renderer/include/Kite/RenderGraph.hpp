@@ -4,9 +4,11 @@
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RHI/RHIBarrier.hpp>
 #include <Kite/RHI/RHIResource.hpp>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +48,13 @@ namespace Kite {
         enum class Load { None, Load, Clear, Discard };
         enum class Store { Preserve, Discard };
         enum class TransientAllocationMode : uint8_t { Committed, PlacedUnaliased, AliasingIfValidated };
+        enum class PassQueue : uint8_t { Graphics = 0, AsyncCompute = 1, AsyncCopy = 2 };
+        struct CrossQueueSync {
+            uint32_t SignalPassIndex = UINT32_MAX;
+            uint32_t WaitPassIndex = UINT32_MAX;
+            PassQueue SignalQueue = PassQueue::Graphics;
+            PassQueue WaitQueue = PassQueue::Graphics;
+        };
         struct Use {
             Resource Texture;
             RHI::RHIResourceLayout Layout;
@@ -63,6 +72,9 @@ namespace Kite {
             uint32_t BatchedBarrierGroups = 0;
             uint32_t EmittedTextureBarriers = 0;
             uint32_t EmittedBufferBarriers = 0;
+            uint32_t AsyncComputePasses = 0;
+            uint32_t AsyncCopyPasses = 0;
+            uint32_t CrossQueueSyncEdges = 0;
         };
         struct TransientStats {
             bool Valid = false;
@@ -84,6 +96,17 @@ namespace Kite {
         KITE_API BufferResource CreateBuffer(std::string name, const RHI::RHIBufferDesc& desc, bool allowAlias = true);
         KITE_API void AddPass(std::string name, std::vector<Use> uses,
                               std::vector<std::string> dependencies = {});
+        KITE_API void AddPass(std::string name, PassQueue queue, std::vector<Use> uses,
+                              std::vector<std::string> dependencies = {});
+        KITE_API bool SetPassQueue(std::string_view passName, PassQueue queue);
+        KITE_API PassQueue GetPassQueue(std::string_view passName) const;
+        KITE_API PassQueue GetEffectivePassQueue(std::string_view passName) const;
+        KITE_API PassQueue GetEffectivePassQueue(uint32_t passIndex) const;
+        const std::vector<CrossQueueSync>& GetCrossQueueSyncs() const { return m_CrossQueueSyncs; }
+        void SetQueueCapabilitiesOverride(std::optional<bool> asyncCompute, std::optional<bool> asyncCopy) {
+            m_AsyncComputeOverride = asyncCompute;
+            m_AsyncCopyOverride = asyncCopy;
+        }
         // Prepare may add exact immutable external inputs before Compile. Record
         // only consumes them; binding never expands the declared resource set.
         void SetBackendPolicy(const RenderBackendPolicy* policy) { m_BackendPolicy = policy; }
@@ -165,6 +188,8 @@ namespace Kite {
             };
             std::vector<BufferUse> Buffers;
             std::vector<BackendFeature> RequiredFeatures;
+            PassQueue RequestedQueue = PassQueue::Graphics;
+            PassQueue EffectiveQueue = PassQueue::Graphics;
             bool Culled = false;
         };
         struct TransientState;
@@ -182,6 +207,9 @@ namespace Kite {
         std::vector<std::string> m_SideEffectPassNames;
         bool m_EnableDeadPassCulling = false;
         uint8_t m_ViewKindValue = 0;
+        std::optional<bool> m_AsyncComputeOverride;
+        std::optional<bool> m_AsyncCopyOverride;
+        std::vector<CrossQueueSync> m_CrossQueueSyncs;
         CompileStats m_CompileStats{};
         std::unique_ptr<TransientState> m_Transient;
         PrePassAliasHook m_PrePassAliasHook;
@@ -196,6 +224,8 @@ namespace Kite {
         bool m_ValidateBindings = true;
         const void* m_Commands = nullptr;
         RHI::RHIResourceLease m_CommandLease;
+        std::vector<const void*> m_RecordedCommandPointers;
+        std::vector<RHI::RHIResourceLease> m_RecordedCommandLeases;
         size_t m_ActivePass = 0;
     };
 }
