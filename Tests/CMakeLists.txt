@@ -582,6 +582,25 @@ add_test(
 )
 set_tests_properties(KiteM29BFeatureModularityTests PROPERTIES LABELS "m29b;renderer;gpu;validation" TIMEOUT 240)
 
+add_executable(KiteM29BExtractionAndDeltaUploadTests
+    src/Test_M29BExtractionAndDeltaUpload.cpp
+)
+target_link_libraries(KiteM29BExtractionAndDeltaUploadTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29BExtractionAndDeltaUploadTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29BExtractionAndDeltaUploadTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29BExtractionAndDeltaUploadTests
+    COMMAND KiteM29BExtractionAndDeltaUploadTests
+)
+set_tests_properties(KiteM29BExtractionAndDeltaUploadTests PROPERTIES LABELS "m29b;renderer;gpu;validation" TIMEOUT 240)
+
 add_executable(KiteM29ECpuVfxConcurrencyTests
     src/Test_M29ECpuVfxConcurrency.cpp
 )

@@ -45,7 +45,8 @@ namespace Kite {
             return kDefaultAutoBudgetBytes;
         }
         void UpdateTelemetryLocked(Cache& cache) {
-            if (cache.TelemetryDomainId == UINT32_MAX) {
+            if (cache.TelemetryDomainId == UINT32_MAX ||
+                MemoryTelemetryRegistry::Get().GetDomainStats(cache.TelemetryDomainId).Name != "ImageTextureCache") {
                 cache.TelemetryDomainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
                     "ImageTextureCache", MemoryDomainKind::LogicalBreakdown);
             }

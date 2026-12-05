@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <cstdint>
 #include <memory>
@@ -52,23 +53,23 @@ namespace Kite {
     // payload destructors execute after unlocking (and may query the queue).
     class RenderSnapshotQueue {
     public:
-        explicit RenderSnapshotQueue(uint32_t capacity = 3);
-        ~RenderSnapshotQueue();
+        KITE_API explicit RenderSnapshotQueue(uint32_t capacity = 3);
+        KITE_API ~RenderSnapshotQueue();
 
         RenderSnapshotQueue(const RenderSnapshotQueue&) = delete;
         RenderSnapshotQueue& operator=(const RenderSnapshotQueue&) = delete;
 
-        RenderSnapshotPushResult Push(RenderSnapshotTicket ticket);
-        std::optional<RenderSnapshotTicket> Pop();
-        std::optional<RenderSnapshotTicket> PopLatest();
+        KITE_API RenderSnapshotPushResult Push(RenderSnapshotTicket ticket);
+        KITE_API std::optional<RenderSnapshotTicket> Pop();
+        KITE_API std::optional<RenderSnapshotTicket> PopLatest();
 
-        void Stop();
-        bool IsStopping() const;
+        KITE_API void Stop();
+        KITE_API bool IsStopping() const;
         uint32_t Capacity() const { return m_Capacity; }
-        RenderSnapshotQueueStats GetStats() const;
-        uint64_t Drain();
-        bool AcquireRecycledWorld(RenderWorld& outWorld);
-        void RecycleWorld(RenderWorld&& world);
+        KITE_API RenderSnapshotQueueStats GetStats() const;
+        KITE_API uint64_t Drain();
+        KITE_API bool AcquireRecycledWorld(RenderWorld& outWorld);
+        KITE_API void RecycleWorld(RenderWorld&& world);
 
     private:
         uint32_t LogicalIndex(uint32_t offset) const;

@@ -308,11 +308,12 @@ namespace Kite {
             SurfaceType surf = SurfaceType::Opaque;
             CullMode cull = CullMode::None;
             uint32_t matGen = 0u;
+            uint64_t matGen64 = 0ull;
             if (matRec.RHIMaterialAsset) {
                 const auto& rhiMat = matRec.RHIMaterialAsset;
                 surf = rhiMat->GetSurfaceType();
                 cull = rhiMat->GetDesc().CullMode;
-                const uint64_t matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
+                matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
                 matGen = static_cast<uint32_t>(matGen64 ^ (matGen64 >> 32u));
                 retainedMaterials.push_back(rhiMat);
             }
@@ -333,11 +334,12 @@ namespace Kite {
             const float maxWPO = std::max(0.0f, meshInst.MaxWPOExtent);
             uint32_t maxWPOBits = 0u;
             std::memcpy(&maxWPOBits, &maxWPO, sizeof(maxWPOBits));
-            const uint32_t geomGen = static_cast<uint32_t>(nativeView->GetGeometryGeneration() & 0xFFFFFFFFull);
+            const uint64_t geomGen64 = nativeView->GetGeometryGeneration();
+            const uint32_t geomGen = static_cast<uint32_t>(geomGen64 & 0xFFFFFFFFull);
             const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(nativeView->GetLODCount(), 255u));
             const uint32_t packedSurfCull = PackLODSurfaceCull(lodCount, selectedLOD, surf, cull);
-            const uintptr_t nativeViewPtr = reinterpret_cast<uintptr_t>(nativeView.get());
-            const uintptr_t materialPtr = reinterpret_cast<uintptr_t>(matRec.RHIMaterialAsset.get());
+            const uintptr_t vertexBufNative = reinterpret_cast<uintptr_t>(nativeView->GetVertexBufferNative());
+            const uintptr_t indexBufNative = reinterpret_cast<uintptr_t>(nativeView->GetIndexBufferNative());
 
             const size_t slotOut = instCursor++;
             ensureCapacityForIndex(slotOut);
@@ -360,10 +362,10 @@ namespace Kite {
                 meta.EntityID == meshInst.EntityID &&
                 meta.StableUUID == meshInst.StableUUID &&
                 transformMatches &&
-                meta.NativeViewPtr == nativeViewPtr &&
-                meta.GeomGen == geomGen &&
-                meta.MaterialPtr == materialPtr &&
-                meta.MatGen == matGen &&
+                meta.VertexBufNative == vertexBufNative &&
+                meta.IndexBufNative == indexBufNative &&
+                meta.GeomGen64 == geomGen64 &&
+                meta.MatGen64 == matGen64 &&
                 meta.SurfaceAndCullPacked == packedSurfCull &&
                 meta.DecalMask == meshInst.DecalReceiverMask &&
                 meta.MaxWPOBits == maxWPOBits &&
@@ -464,10 +466,10 @@ namespace Kite {
                 meta.DecalMask = meshInst.DecalReceiverMask;
                 meta.MaxWPOBits = maxWPOBits;
                 meta.SelectedLOD = selectedLOD;
-                meta.MatGen = matGen;
-                meta.GeomGen = geomGen;
-                meta.NativeViewPtr = nativeViewPtr;
-                meta.MaterialPtr = materialPtr;
+                meta.MatGen64 = matGen64;
+                meta.GeomGen64 = geomGen64;
+                meta.VertexBufNative = vertexBufNative;
+                meta.IndexBufNative = indexBufNative;
                 meta.SurfaceAndCullPacked = packedSurfCull;
                 meta.ArenaHandle = geo;
                 meta.LastWorldTransform = meshInst.WorldTransform;

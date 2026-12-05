@@ -22,10 +22,10 @@ namespace Kite::Detail {
         uint32_t DecalMask = 0u;
         uint32_t MaxWPOBits = 0u;
         uint8_t SelectedLOD = 0u;
-        uint32_t MatGen = 0u;
-        uint32_t GeomGen = 0u;
-        uintptr_t NativeViewPtr = 0u;
-        uintptr_t MaterialPtr = 0u;
+        uint64_t MatGen64 = 0ull;
+        uint64_t GeomGen64 = 0ull;
+        uintptr_t VertexBufNative = 0u;
+        uintptr_t IndexBufNative = 0u;
         uint32_t SurfaceAndCullPacked = 0u;
         ArenaGeometryHandle ArenaHandle{};
         glm::mat4 LastWorldTransform{ 1.0f };
