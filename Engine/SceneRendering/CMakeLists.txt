@@ -28,10 +28,16 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/CaptureCoordinator_DynamicProbes.cpp
     src/Passes/CaptureCoordinator_Planar.cpp
     src/Passes/ForwardOpaquePass.cpp
+    src/Passes/ForwardOpaquePass_PipelinesAndLighting.cpp
+    src/Passes/ForwardOpaquePass_IndirectAndPrepass.cpp
+    src/Passes/ForwardOpaquePass_Stages.cpp
     src/Passes/TransparentAndRefractionPass.cpp
     src/Passes/VFXSimulationPass.cpp
     src/Passes/VFXViewPreparePass.cpp
     src/Passes/VFXTranslucentPass.cpp
+    src/Passes/VFXTranslucentPass_Prepare.cpp
+    src/Passes/VFXTranslucentPass_PrepareViewAndDraw.cpp
+    src/Passes/VFXTranslucentPass_Stages.cpp
     src/Passes/SkyboxAndResolvePass.cpp
     src/Passes/SceneFrameState.cpp
     src/Passes/GTAOPass.cpp
@@ -45,6 +51,8 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/DDGIPass.cpp
     src/Passes/ShadowPass.cpp
     src/Passes/SceneDrawListBuilder.cpp
+    src/Passes/SceneDrawListBuilder_SortAndPrepare.cpp
+    src/Passes/SceneDrawListBuilder_FinalizeAndDraw.cpp
     src/Passes/GeometrySurfacePass.cpp
     src/RHILocalShadows.cpp
     src/RHIShadowDepthAtlas.cpp
@@ -67,9 +75,17 @@ add_library(KiteSceneRendering OBJECT
     src/GPUClusterDAGSelector.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
+    src/VisibilityBufferPass_SlotsAndBinInit.cpp
+    src/VisibilityBufferPass_Raster.cpp
+    src/VisibilityBufferPass_MeshRasterAndStage1.cpp
+    src/VisibilityBufferPass_TwoStageAndBinning.cpp
     src/VisBufferSWRasterizer.cpp
     src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
+    src/Passes/VisibilityBufferScenePass_DAGSelect.cpp
+    src/Passes/VisibilityBufferScenePass_RasterStages.cpp
+    src/Passes/VisibilityBufferScenePass_SWDepthStage1.cpp
+    src/Passes/VisibilityBufferScenePass_ResolveAndVisualize.cpp
     src/Passes/DecalBufferPass.cpp
     src/Passes/VSMRenderPass.cpp
     src/Passes/VSMClusterCull.cpp

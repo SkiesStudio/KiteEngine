@@ -1,0 +1,882 @@
+#include "SceneDrawListBuilderInternal.hpp"
+
+namespace Kite::Passes {
+    using namespace RHI;
+    using namespace Kite::Passes::Detail;
+
+
+    void SceneDrawListBuilder::SortOpaqueQueue(SceneDrawList& list) {
+        std::sort(list.OpaqueQueue.begin(), list.OpaqueQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (a.HandledByVisibilityBuffer != b.HandledByVisibilityBuffer) return !a.HandledByVisibilityBuffer;
+            if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
+            if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.IsSkinned != b.IsSkinned) return !a.IsSkinned;
+            if (a.PreparedPipeline != b.PreparedPipeline) {
+                return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
+            }
+            if (a.UseCustomShader) {
+                const uint64_t aGen = a.CustomGeneration ? a.CustomGeneration->GenerationID : 0ull;
+                const uint64_t bGen = b.CustomGeneration ? b.CustomGeneration->GenerationID : 0ull;
+                if (aGen != bGen) return aGen < bGen;
+            }
+            if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
+            const auto aVert = a.IsSkinned ? (a.SkinnedMesh ? a.SkinnedMesh->GetVertexHandle().Slot : UINT32_MAX) : (a.Mesh ? a.Mesh->GetVertexHandle().Slot : UINT32_MAX);
+            const auto bVert = b.IsSkinned ? (b.SkinnedMesh ? b.SkinnedMesh->GetVertexHandle().Slot : UINT32_MAX) : (b.Mesh ? b.Mesh->GetVertexHandle().Slot : UINT32_MAX);
+            if (aVert != bVert) return aVert < bVert;
+            const auto aIdx = a.IsSkinned ? (a.SkinnedMesh ? a.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (a.Mesh ? a.Mesh->GetIndexHandle().Slot : UINT32_MAX);
+            const auto bIdx = b.IsSkinned ? (b.SkinnedMesh ? b.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (b.Mesh ? b.Mesh->GetIndexHandle().Slot : UINT32_MAX);
+            if (aIdx != bIdx) return aIdx < bIdx;
+            if (!a.IsSkinned && a.LODIndex != b.LODIndex) return a.LODIndex < b.LODIndex;
+            if (a.SubmeshIndex != b.SubmeshIndex) return a.SubmeshIndex < b.SubmeshIndex;
+            if (a.DistanceSq != b.DistanceSq) return a.DistanceSq < b.DistanceSq;
+            return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
+        });
+    }
+
+    void SceneDrawListBuilder::SortTransparentQueue(SceneDrawList& list) {
+        std::sort(list.TransparentQueue.begin(), list.TransparentQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
+            if (a.DistanceSq != b.DistanceSq) return a.DistanceSq > b.DistanceSq;
+            if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.IsSkinned != b.IsSkinned) return !a.IsSkinned;
+            if (a.PreparedPipeline != b.PreparedPipeline) {
+                return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
+            }
+            if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
+            if (a.SubmeshIndex != b.SubmeshIndex) return a.SubmeshIndex < b.SubmeshIndex;
+            return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
+        });
+    }
+
+    bool SceneDrawListBuilder::PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list) {
+        list.OpaqueBatches.clear();
+        list.Stats.OpaqueBatchCount = 0;
+        list.Stats.OpaqueInstancedDrawsSaved = 0;
+        const size_t total = list.OpaqueQueue.size();
+        size_t i = 0;
+        uint32_t batchBufferSlot = 0;
+        while (i < total) {
+            const auto& first = list.OpaqueQueue[i];
+            if (first.HandledByVisibilityBuffer || first.HandledByGPUIndirect) {
+                ++i;
+                continue;
+            }
+            size_t end = i + 1;
+            while (end < total && CanShareInstanceBatch(first, list.OpaqueQueue[end], static_cast<uint32_t>(end - i))) {
+                ++end;
+            }
+            const uint32_t count = static_cast<uint32_t>(end - i);
+            RHIBuffer* instanceCB = nullptr;
+            if (count > 1) {
+                instanceCB = viewCtx.PreparePassUniform("InstanceBatch_" + std::to_string(batchBufferSlot++), sizeof(RHIBatchInstanceConstants));
+                if (!instanceCB) return false;
+                RHIBatchInstanceConstants data{};
+                data.BatchInfo.x = count;
+                for (uint32_t inst = 0; inst < count; ++inst) {
+                    data.Models[inst] = list.OpaqueQueue[i + inst].PushConsts.Model;
+                }
+                if (!instanceCB->UpdateData(&data, sizeof(data))) return false;
+                list.Stats.OpaqueInstancedDrawsSaved += (count - 1u);
+            }
+            list.OpaqueBatches.push_back({static_cast<uint32_t>(i), count, instanceCB});
+            i = end;
+        }
+        list.Stats.OpaqueBatchCount = static_cast<uint32_t>(list.OpaqueBatches.size());
+        return true;
+    }
+
+    bool SceneDrawListBuilder::DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list) {
+        for (const auto& batch : list.OpaqueBatches) {
+            if (batch.InstanceCB && !graph.DeclareRead(passName, batch.InstanceCB->GetCBV())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool SceneDrawListBuilder::DeclarePreOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list) {
+        return DeclareOpaqueBatches(graph, passName, list);
+    }
+
+    bool SceneDrawListBuilder::PopulateBuiltinMaterialResource(ResolvedSurface& surface,
+                                                             MaterialDrawResources& resource,
+                                                             bool refractionReady,
+                                                             const BuiltinMaterialBindContext& ctx,
+                                                             const RHIObjectPushConstants* cutoutParams,
+                                                             float subsurfaceObjectKey,
+                                                             const glm::vec4& lodDitherParams,
+                                                             uint32_t decalReceiverMask,
+                                                             bool isSkinned) const {
+        if (!ctx.ForwardDescriptorPool || !ctx.MaterialTextures ||
+            !ctx.IrradianceSRV || !ctx.PrefilterSRV || !ctx.BrdfLUTSRV ||
+            !ctx.CascadeShadowSRV || !ctx.LocalShadowSRV) {
+            return false;
+        }
+        RHIMaterialConstants materialData = surface.ToMaterialConstants();
+        materialData.Reserved[0] = lodDitherParams;
+        std::memcpy(&materialData.Reserved[1].x, &decalReceiverMask, sizeof(uint32_t));
+        materialData.Reserved[1].y = isSkinned ? 2.0f : 1.0f;
+        const float emissiveStrength =
+            glm::max(surface.EmissionColor.r, std::max(surface.EmissionColor.g, surface.EmissionColor.b)) *
+            surface.EmissionIntensity;
+        if (cutoutParams) {
+            materialData.Reserved[2] = glm::vec4(cutoutParams->MaterialExtra.x, cutoutParams->MaterialExtra.y, emissiveStrength, 0.0f);
+            materialData.Reserved[3] = glm::vec4(cutoutParams->ColorPrimary.a, cutoutParams->MaterialExtra.z,
+                                                 cutoutParams->MaterialExtra.w, cutoutParams->Params.x);
+        } else {
+            materialData.Reserved[2] = glm::vec4(0.0f, 0.0f, emissiveStrength, 0.0f);
+            materialData.Reserved[3] = glm::vec4(surface.BaseColor.a, surface.AlphaCutoff,
+                                                 static_cast<float>(surface.Surface), 1.0f);
+        }
+        materialData.Reserved[2].w = subsurfaceObjectKey;
+        resource.IsReactive = (surface.Surface == SurfaceType::Transparent ||
+                               surface.Surface == SurfaceType::Additive ||
+                               emissiveStrength > 1.0f ||
+                               std::abs(lodDitherParams.x) > 0.5f);
+
+        std::vector<nri::Descriptor*> srvs(kForwardTextureCount);
+        uint32_t effectiveFlags = materialData.Flags.x;
+        if (!ResolveBuiltinTextureBindings(surface, ctx.MaterialTextures, ctx.FeedbackFilter, resource.Textures, effectiveFlags)) {
+            return false;
+        }
+        materialData.Flags.x = effectiveFlags;
+        for (uint32_t slot = 0; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
+            srvs[slot < 6 ? slot : slot + 3] = resource.Textures[slot]->GetSRV();
+        }
+        srvs[6] = ctx.IrradianceSRV;
+        srvs[7] = ctx.PrefilterSRV;
+        srvs[8] = ctx.BrdfLUTSRV;
+        srvs[13] = (refractionReady && ctx.OpaqueSceneColor) ? ctx.OpaqueSceneColor->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        srvs[14] = (refractionReady && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+        srvs[15] = ctx.CascadeShadowSRV;
+        srvs[16] = ctx.LocalShadowSRV;
+        materialData.RefractionFrame = glm::vec4(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
+                                                 refractionReady ? 1.0f : 0.0f, 0.0f);
+        if (!ctx.ForwardDescriptorPool->UpdateTextureRange(resource.Set, 0, 0, srvs)) return false;
+        if (!resource.Constants.UpdateData(&materialData, sizeof(materialData))) return false;
+        return true;
+    }
+
+    bool SceneDrawListBuilder::PrepareQueueResources(RenderGraph& graph,
+                                                     std::string_view passName,
+                                                     std::vector<DrawItem>& queue,
+                                                     bool refractionReady,
+                                                     const SceneDrawPrepareContext& ctx,
+                                                     ViewContext& viewCtx,
+                                                     std::string* outError) {
+        if (!ctx.Device || !ctx.ForwardPipelineLayout || !ctx.ForwardDescriptorPool ||
+            !ctx.MaterialTextures || !ctx.CreateBuiltinPipeline) {
+            if (outError) *outError = "invalid scene draw preparation context";
+            return false;
+        }
+        BuiltinMaterialBindContext builtinCtx;
+        builtinCtx.MaterialTextures = ctx.MaterialTextures;
+        builtinCtx.FeedbackFilter = ctx.FeedbackFilter;
+        builtinCtx.ForwardDescriptorPool = ctx.ForwardDescriptorPool;
+        builtinCtx.IrradianceSRV = ctx.IrradianceSRV;
+        builtinCtx.PrefilterSRV = ctx.PrefilterSRV;
+        builtinCtx.BrdfLUTSRV = ctx.BrdfLUTSRV;
+        builtinCtx.OpaqueSceneColor = ctx.OpaqueSceneColor;
+        builtinCtx.OpaqueSceneDepth = ctx.OpaqueSceneDepth;
+        builtinCtx.CascadeShadowSRV = ctx.CascadeShadowSRV;
+        builtinCtx.LocalShadowSRV = ctx.LocalShadowSRV;
+        builtinCtx.Width = ctx.Width;
+        builtinCtx.Height = ctx.Height;
+
+        const bool reflectionMRT = ctx.UseSSR || ctx.UsePlanarResolve;
+        const bool transparent = (passName == "Transparent");
+        const bool stage1PassActive = (ctx.Stage1PreOpaqueActive || ctx.DepthPrepassActive) && !transparent;
+        const std::string_view kStage1PassName = ctx.Stage1PreOpaqueActive
+            ? std::string_view("PreOpaqueReceiverPrep")
+            : std::string_view("ForwardDepthPrepass");
+        std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
+
+        for (auto& item : queue) {
+            item.Stage1PreparedPipeline = nullptr;
+            item.Stage1PipelineLease = {};
+            item.Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
+            item.SkipStage1OrDepthPrepass = false;
+            const bool useStage1Item = stage1PassActive && item.DepthWrite;
+
+            if (item.IsSkinned) {
+                if (!item.SkinnedMesh || !DeclareSkinnedMesh(graph, *ctx.Device, passName, *item.SkinnedMesh) ||
+                    (useStage1Item && !DeclareSkinnedMesh(graph, *ctx.Device, kStage1PassName, *item.SkinnedMesh))) {
+                    if (outError) *outError = graph.GetError().empty() ? "skinned mesh unavailable" : graph.GetError();
+                    return false;
+                }
+            } else if (!item.Mesh || !DeclareMesh(graph, *ctx.Device, passName, *item.Mesh) ||
+                       (useStage1Item && !DeclareMesh(graph, *ctx.Device, kStage1PassName, *item.Mesh))) {
+                if (outError) *outError = graph.GetError().empty() ? "mesh unavailable" : graph.GetError();
+                return false;
+            }
+
+            bool customReady = false;
+            if (item.UseCustomShader && item.CustomGeneration) {
+                auto prepareCustom = [&](bool forceFixedSlot) -> bool {
+                    const auto& generation = *item.CustomGeneration;
+                    const bool supportsFog = std::any_of(generation.Reflection.ConstantBuffers.begin(),
+                        generation.Reflection.ConstantBuffers.end(), [](const auto& buffer) {
+                            return buffer.Name == "VolumetricFogConstants" && IsMaterialSurfaceEngineBuffer(buffer);
+                        });
+                    if (ctx.UseFog && transparent && !supportsFog) {
+                        viewCtx.Diagnostics().AddFallback("froxel_custom_transparency_unsupported: custom shader has no fog surface contract");
+                    }
+                    const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
+
+                    auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+                    bool tryBindless = !forceFixedSlot && ctx.EnableBindlessMaterials && bindlessReg.IsInitialized() &&
+                        generation.HasBindlessPass && !item.IsSkinned &&
+                        item.SurfaceType != SurfaceType::Additive && !reflectionMRT && !sssMRT;
+                    if (!forceFixedSlot && ctx.EnableBindlessMaterials &&
+                        item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph && !item.IsSkinned &&
+                        item.SurfaceType != SurfaceType::Additive && !tryBindless) {
+                        viewCtx.Diagnostics().AddFallback(
+                            "BINDLESS_GRAPH_INELIGIBLE: Material Graph routed to fixed-slot space1 Forward path");
+                    } else if (tryBindless) {
+                        const uint32_t maxAllowed = RHI::RHIBindlessRegistry::MaxMaterialGraphTexturesForTier(
+                            bindlessReg.GetTierBudget().Tier);
+                        if (item.TextureRequests.size() > maxAllowed || item.TextureRequests.size() > 8u) {
+                            tryBindless = false;
+                            viewCtx.Diagnostics().AddFallback(
+                                "BINDLESS_TIER_DOWNGRADE: Material Graph texture count exceeds active bindless tier; using fixed-slot space1");
+                        }
+                    }
+
+                    std::vector<std::shared_ptr<const RHITexture>> resolvedTextures;
+                    if (!ResolveCustomTextureRequests(item.Surface, item.TextureRequests, ctx.MaterialTextures,
+                                                      ctx.FeedbackFilter, viewCtx, resolvedTextures)) {
+                        return false;
+                    }
+
+                    struct alignas(16) BindlessGraphIndicesCBData {
+                        uint32_t Tex[8]{};
+                        uint32_t Smp[8]{};
+                    } bindlessIndices{};
+                    if (tryBindless && !item.TextureRequests.empty()) {
+                        auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
+                        nri::Descriptor* whiteSRV = whiteTex ? whiteTex->GetSRV() : nullptr;
+                        for (size_t ti = 0; ti < item.TextureRequests.size() && ti < 8u; ++ti) {
+                            const auto& req = item.TextureRequests[ti];
+                            const auto& texPtr = resolvedTextures[ti];
+                            const uint32_t prevExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
+                            const auto handle = (texPtr && texPtr->IsValid())
+                                ? bindlessReg.RegisterTextureHandle(*texPtr)
+                                : RHI::BindlessResourceHandle{};
+                            const uint32_t postExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
+                            if (!handle.IsValid() || postExh > prevExh ||
+                                (texPtr && texPtr->GetSRV() != whiteSRV && handle.Index == RHI::RHIBindlessRegistry::FallbackWhiteIndex)) {
+                                tryBindless = false;
+                                viewCtx.Diagnostics().AddFallback(
+                                    "BINDLESS_SLOT_EXHAUSTION: space9 texture slots exhausted; falling back to fixed-slot space1");
+                                break;
+                            }
+                            const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, 7u);
+                            bindlessIndices.Tex[slot] = handle.Index;
+                            uint32_t smpIdx = RHI::RHIBindlessRegistry::SamplerAniso16xIndex;
+                            for (const auto& sp : generation.BindingPlan.Samplers) {
+                                if (sp.Address == ShaderAddress{ 1u, req.Address.RegisterIndex }) {
+                                    switch (sp.Policy) {
+                                        case ShaderSamplerPolicy::LinearClamp:  smpIdx = RHI::RHIBindlessRegistry::SamplerLinearClampIndex; break;
+                                        case ShaderSamplerPolicy::LinearRepeat: smpIdx = RHI::RHIBindlessRegistry::SamplerLinearRepeatIndex; break;
+                                        case ShaderSamplerPolicy::PointClamp:   smpIdx = RHI::RHIBindlessRegistry::SamplerPointClampIndex; break;
+                                        case ShaderSamplerPolicy::PointRepeat:  smpIdx = RHI::RHIBindlessRegistry::SamplerPointRepeatIndex; break;
+                                        default:                                smpIdx = RHI::RHIBindlessRegistry::SamplerAniso16xIndex; break;
+                                    }
+                                    break;
+                                }
+                            }
+                            bindlessIndices.Smp[slot] = smpIdx;
+                        }
+                    }
+
+                    nri::Pipeline* prepPipeline = nullptr;
+                    std::shared_ptr<RHI::RHIPipelineLayout> prepLayout;
+                    const RHI::RHIAutoPipelineLayout* prepLayoutDesc = nullptr;
+                    bool prepUseBindless = false;
+                    if (useStage1Item) {
+                        if (ctx.Stage1PreOpaqueActive) {
+                            if (tryBindless && generation.HasBindlessReceiverPrepPass &&
+                                generation.BindlessReceiverPrepPipelineLayout &&
+                                generation.BindlessReceiverPrepPipelineLayout->IsValid()) {
+                                prepPipeline = CreateCustomReceiverPrepPipeline(
+                                    generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
+                                    ctx.ReverseWinding, false, true);
+                                if (prepPipeline) {
+                                    prepLayout = generation.BindlessReceiverPrepPipelineLayout;
+                                    prepLayoutDesc = &generation.BindlessReceiverPrepLayoutDescription;
+                                    prepUseBindless = true;
+                                }
+                            }
+                            if (!prepPipeline && generation.HasReceiverPrepPass) {
+                                const auto& candidatePrepLayout = item.IsSkinned
+                                    ? generation.SkinnedReceiverPrepPipelineLayout
+                                    : generation.ReceiverPrepPipelineLayout;
+                                if (candidatePrepLayout && candidatePrepLayout->IsValid()) {
+                                    prepPipeline = CreateCustomReceiverPrepPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.CullMode,
+                                        ctx.ReverseWinding, item.IsSkinned, false);
+                                    if (prepPipeline) {
+                                        prepLayout = candidatePrepLayout;
+                                        prepLayoutDesc = item.IsSkinned
+                                            ? &generation.SkinnedReceiverPrepLayoutDescription
+                                            : &generation.ReceiverPrepLayoutDescription;
+                                        prepUseBindless = false;
+                                    }
+                                }
+                            }
+                        } else if (ctx.DepthPrepassActive) {
+                            const bool isCutout = (item.SurfaceType == SurfaceType::Cutout);
+                            if (tryBindless) {
+                                const bool hasBindlessDepth = !isCutout
+                                    ? (generation.HasBindlessPass &&
+                                       generation.BindlessPipelineLayout &&
+                                       generation.BindlessPipelineLayout->IsValid())
+                                    : (generation.HasBindlessDepthOnlyPass &&
+                                       generation.BindlessDepthOnlyPipelineLayout &&
+                                       generation.BindlessDepthOnlyPipelineLayout->IsValid());
+                                if (hasBindlessDepth) {
+                                    prepPipeline = CreateCustomDepthOnlyPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.SurfaceType,
+                                        item.CullMode, ctx.ReverseWinding, false, true);
+                                    if (prepPipeline) {
+                                        prepLayout = isCutout
+                                            ? generation.BindlessDepthOnlyPipelineLayout
+                                            : generation.BindlessPipelineLayout;
+                                        prepLayoutDesc = isCutout
+                                            ? &generation.BindlessDepthOnlyLayoutDescription
+                                            : &generation.BindlessLayoutDescription;
+                                        prepUseBindless = true;
+                                    }
+                                }
+                            }
+                            if (!prepPipeline) {
+                                const bool hasNonBindlessDepth = !isCutout
+                                    ? (!item.IsSkinned || generation.HasSkinnedPass)
+                                    : generation.HasDepthOnlyPass;
+                                const auto& candidatePrepLayout = isCutout
+                                    ? (item.IsSkinned ? generation.SkinnedDepthOnlyPipelineLayout : generation.DepthOnlyPipelineLayout)
+                                    : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
+                                if (hasNonBindlessDepth && candidatePrepLayout && candidatePrepLayout->IsValid()) {
+                                    prepPipeline = CreateCustomDepthOnlyPipeline(
+                                        generation, ctx.DepthFormat, ctx.SampleCount, item.SurfaceType,
+                                        item.CullMode, ctx.ReverseWinding, item.IsSkinned, false);
+                                    if (prepPipeline) {
+                                        prepLayout = candidatePrepLayout;
+                                        prepLayoutDesc = isCutout
+                                            ? (item.IsSkinned
+                                                ? &generation.SkinnedDepthOnlyLayoutDescription
+                                                : &generation.DepthOnlyLayoutDescription)
+                                            : (item.IsSkinned
+                                                ? &generation.SkinnedLayoutDescription
+                                                : &generation.LayoutDescription);
+                                        prepUseBindless = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    nri::Pipeline* pipeline = nullptr;
+                    bool useBindlessGraph = false;
+                    const bool stage1Equal = useStage1Item && prepPipeline != nullptr;
+                    if (tryBindless) {
+                        nri::Pipeline* candidateBindless = CreateCustomMaterialPipeline(
+                            generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                            item.SurfaceType, item.CullMode, useStage1Item ? false : item.DepthWrite,
+                            false, false, ctx.ReverseWinding, false, false, true, stage1Equal);
+                        if (candidateBindless && generation.BindlessPipelineLayout && generation.BindlessPipelineLayout->IsValid()) {
+                            pipeline = candidateBindless;
+                            useBindlessGraph = true;
+                        }
+                    }
+                    if (!useBindlessGraph) {
+                        pipeline = CreateCustomMaterialPipeline(
+                            generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                            item.SurfaceType, item.CullMode, useStage1Item ? false : item.DepthWrite,
+                            false, reflectionMRT && item.SurfaceType < SurfaceType::Transparent,
+                            ctx.ReverseWinding, sssMRT, item.IsSkinned, false, stage1Equal);
+                    }
+                    const auto& customLayout = useBindlessGraph ? generation.BindlessPipelineLayout
+                                                                : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
+                    const auto& customLayoutDesc = useBindlessGraph ? generation.BindlessLayoutDescription
+                                                                    : (item.IsSkinned ? generation.SkinnedLayoutDescription : generation.LayoutDescription);
+                    const auto& customReflection = useBindlessGraph ? generation.BindlessReflection : generation.Reflection;
+                    if (!pipeline || !customLayout || !customLayout->IsValid()) return false;
+
+                    auto& customDraws = ActiveCustomDraws();
+                    if (m_CustomDrawCursor == customDraws.size()) {
+                        customDraws.push_back(std::make_unique<CustomDrawResources>());
+                    }
+                    item.DrawResourceIndex = static_cast<uint32_t>(m_CustomDrawCursor);
+                    auto& resource = *customDraws[m_CustomDrawCursor++];
+                    auto* customPool = m_CustomDescriptorRing.GetActivePool();
+                    if (!customPool || !customPool->IsValid()) return false;
+                    resource.Generation = item.CustomGeneration;
+                    resource.Textures = std::move(resolvedTextures);
+                    resource.Sets.clear();
+                    resource.Stage1Sets.clear();
+                    resource.Stage1Pipeline = nullptr;
+                    resource.Stage1Layout = nullptr;
+                    resource.Stage1PipelineLease = {};
+                    resource.Stage1UsesFallback = false;
+
+                    auto buffers = item.PackedConstants.Buffers;
+                    for (const auto& reflected : customReflection.ConstantBuffers) {
+                        if (reflected.Name == "EngineRefraction" && reflected.Space == 0 && reflected.BindPoint == 9) {
+                            const bool exists = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                                return b.Address == ShaderAddress{0, 9};
+                            });
+                            if (!exists) {
+                                const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
+                                                          refractionReady ? 1.0f : 0.0f,
+                                                          static_cast<float>(static_cast<uint8_t>(item.SurfaceType)));
+                                std::vector<uint8_t> bytes(sizeof(frameData), 0);
+                                std::memcpy(bytes.data(), &frameData, sizeof(frameData));
+                                buffers.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});
+                            }
+                            break;
+                        }
+                    }
+                    if (item.IsSkinned) {
+                        const bool hasSkinCB = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                            return b.Address == ShaderAddress{0, 10};
+                        });
+                        if (!hasSkinCB) {
+                            RHI::RHISkinnedDrawConstants skinCB{};
+                            skinCB.CurrPaletteOffset = item.SkinCurrPaletteOffset;
+                            skinCB.PrevPaletteOffset = item.SkinPrevPaletteOffset;
+                            skinCB.JointCount = item.SkinJointCount;
+                            skinCB.Flags = item.SkinFlags;
+                            std::vector<uint8_t> bytes(sizeof(skinCB), 0);
+                            std::memcpy(bytes.data(), &skinCB, sizeof(skinCB));
+                            buffers.push_back({"SkinnedDrawConstants", ShaderAddress{0, 10}, std::move(bytes)});
+                        }
+                    }
+                    resource.ConstantBuffers.resize(buffers.size());
+                    for (size_t i = 0; i < buffers.size(); ++i) {
+                        const auto size = (buffers[i].Bytes.size() + 255u) & ~size_t(255u);
+                        auto& buffer = resource.ConstantBuffers[i];
+                        if ((!buffer.IsValid() || buffer.GetDesc().Size < size) &&
+                            !buffer.Init(RHIBufferDesc::Constant(size, RHIMemoryLocation::HostUpload, "CustomMaterialBuffer"))) {
+                            return false;
+                        }
+                        if (!buffer.UpdateData(buffers[i].Bytes.data(), buffers[i].Bytes.size())) return false;
+                    }
+                    if ((useBindlessGraph || prepUseBindless) && !item.TextureRequests.empty()) {
+                        if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
+                            !resource.BindlessIndicesCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "BindlessGraphIndices"))) {
+                            return false;
+                        }
+                        if (!resource.BindlessIndicesCB.UpdateData(&bindlessIndices, sizeof(bindlessIndices))) return false;
+                    }
+                    if (ctx.Stage1PreOpaqueActive && useStage1Item && prepPipeline) {
+                        if ((!resource.DecalReceiverCB.IsValid() || resource.DecalReceiverCB.GetDesc().Size < 256u) &&
+                            !resource.DecalReceiverCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "CustomDecalReceiverCB"))) {
+                            return false;
+                        }
+                        const glm::uvec4 receiverData(item.DecalReceiverMask, item.IsSkinned ? 2u : 1u, 0u, 0u);
+                        if (!resource.DecalReceiverCB.UpdateData(&receiverData, sizeof(receiverData))) return false;
+                    }
+
+                    auto populateSets = [&](const RHIPipelineLayout& targetLayout,
+                                            const RHIAutoPipelineLayout& targetLayoutDesc,
+                                            std::vector<nri::DescriptorSet*>& outSets,
+                                            bool targetUsesBindless,
+                                            bool forStage1,
+                                            bool safePrepassSpace4,
+                                            const std::vector<nri::DescriptorSet*>* reuseNonSpace4 = nullptr) -> bool {
+                        for (size_t setIndex = 0; setIndex < targetLayoutDesc.DescriptorSets.size(); ++setIndex) {
+                            const auto& description = targetLayoutDesc.DescriptorSets[setIndex];
+                            if (reuseNonSpace4 && description.RegisterSpace != 4u &&
+                                !(forStage1 && description.RegisterSpace == 2u) &&
+                                setIndex < reuseNonSpace4->size()) {
+                                outSets.push_back((*reuseNonSpace4)[setIndex]);
+                                continue;
+                            }
+                            if (description.RegisterSpace == 9u && targetUsesBindless) {
+                                const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+                                if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
+                                auto& cached = m_CustomSpace9Sets[ringSlot][&targetLayout];
+                                const uint32_t currentTexCount = bindlessReg.GetDiagnostics().ActiveTextures2D;
+                                if (!cached.Set) {
+                                    cached.Set = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                                    if (!cached.Set) {
+                                        return false;
+                                    }
+                                    cached.ActiveTexCount = UINT32_MAX;
+                                }
+                                if (cached.ActiveTexCount != currentTexCount) {
+                                    if (!bindlessReg.PopulateSpace9DescriptorSet(*customPool, cached.Set)) {
+                                        return false;
+                                    }
+                                    cached.ActiveTexCount = currentTexCount;
+                                }
+                                outSets.push_back(cached.Set);
+                                continue;
+                            }
+                            auto* set = customPool->AllocateDescriptorSet(targetLayout, static_cast<uint32_t>(setIndex));
+                            if (!set) return false;
+                            outSets.push_back(set);
+                            for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
+                                const auto& range = description.Ranges[rangeIndex];
+                                nri::Descriptor* descriptor = nullptr;
+                                const ShaderAddress address{ description.RegisterSpace, range.baseRegisterIndex };
+                                if (range.descriptorType == nri::DescriptorType::CONSTANT_BUFFER) {
+                                    if (forStage1 && address == ShaderAddress{0, 9}) {
+                                        descriptor = resource.DecalReceiverCB.GetCBV();
+                                    } else {
+                                        for (size_t i = 0; i < buffers.size(); ++i) {
+                                            if (buffers[i].Address == address) descriptor = resource.ConstantBuffers[i].GetCBV();
+                                        }
+                                    }
+                                    if (!descriptor && targetUsesBindless && address == ShaderAddress{0, 3}) {
+                                        descriptor = resource.BindlessIndicesCB.GetCBV();
+                                    }
+                                    if (!descriptor && address == ShaderAddress{3, 0}) descriptor = ctx.LightCBV;
+                                    if (!descriptor && address == ShaderAddress{0, 4}) descriptor = ctx.CascadeShadowCBV;
+                                    if (!descriptor && address == ShaderAddress{0, 5}) descriptor = ctx.LocalShadowCBV;
+                                    if (!descriptor && address == ShaderAddress{0, 6}) descriptor = ctx.ReflectionProbeCBV;
+                                    if (!descriptor && address == ShaderAddress{0, 8}) descriptor = ctx.ActiveForwardDDGICBV;
+                                    if (!descriptor && address == ShaderAddress{0, 12}) descriptor = ctx.WindCBV;
+                                    if (!descriptor && address == ShaderAddress{2, 13}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMCBV : ctx.VSMReceiverCBV;
+                                    }
+                                    if (!descriptor && supportsFog && address == ShaderAddress{0, 7}) {
+                                        descriptor = !transparent ? ctx.DisabledFogCBV
+                                            : (item.SurfaceType == SurfaceType::Additive ? ctx.AdditiveFogCBV : ctx.TransparentFogCBV);
+                                    }
+                                } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER) {
+                                    if (item.IsSkinned && address == ShaderAddress{6, 0}) {
+                                        descriptor = ctx.SkinningPaletteSRV;
+                                    } else if (address.RegisterSpace == 3) {
+                                        if (address.RegisterIndex == 1) descriptor = ctx.ClusterHeaderSRV;
+                                        else if (address.RegisterIndex == 2) descriptor = ctx.ClusterGridSRV;
+                                        else if (address.RegisterIndex == 3) descriptor = ctx.ClusterIndicesSRV;
+                                        else if (address.RegisterIndex == 4) descriptor = ctx.ClusterLightsSRV;
+                                    } else if (address == ShaderAddress{2, 15}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMBufferSRV : ctx.VSMPageTableSRV;
+                                    } else if (address == ShaderAddress{2, 16}) {
+                                        descriptor = forStage1 ? ctx.FallbackVSMBufferSRV : ctx.VSMViewsSRV;
+                                    }
+                                } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
+                                    for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
+                                        if (item.TextureRequests[i].Address == address) descriptor = resource.Textures[i]->GetSRV();
+                                    }
+                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 2) {
+                                        if (transparent && ctx.UseFog) {
+                                            descriptor = address.RegisterIndex == 0 ? ctx.FroxelIntegratedSRV : ctx.FroxelResolvedSRV;
+                                        } else {
+                                            const auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
+                                            descriptor = emptyFog ? emptyFog->GetSRV() : nullptr;
+                                        }
+                                    }
+                                    if (!descriptor && address.RegisterSpace == 4) {
+                                        if (address.RegisterIndex == 0) descriptor = (!safePrepassSpace4 && ctx.UseGTAO) ? ctx.GTAOResolvedSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 1) descriptor = (!safePrepassSpace4 && ctx.UseGTAO && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 6) descriptor = ctx.AreaLightLTC ? ctx.AreaLightLTC->GetSRV() : nullptr;
+                                        else if (address.RegisterIndex == 7) descriptor = ctx.UseDDGI ? ctx.DDGIIrradianceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 8) descriptor = ctx.UseDDGI ? ctx.DDGIDistanceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        else if (address.RegisterIndex >= 9 && address.RegisterIndex <= 12) {
+                                            const uint32_t probeIdx = address.RegisterIndex - 9u;
+                                            const auto& octTex = probeIdx < ctx.ActiveReflectionProbeOctahedrals.size()
+                                                ? ctx.ActiveReflectionProbeOctahedrals[probeIdx]
+                                                : std::shared_ptr<RHI::RHITexture>{};
+                                            auto resolvedOct = (octTex && octTex->IsValid() && !ctx.FeedbackFilter.IsFeedbackTexture(*octTex))
+                                                ? octTex : std::shared_ptr<RHI::RHITexture>{};
+                                            descriptor = resolvedOct ? resolvedOct->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                        }
+                                        else if (address.RegisterIndex == 13) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferBaseColorSRV) ? ctx.DecalDBufferBaseColorSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 14) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferNormalSRV) ? ctx.DecalDBufferNormalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 15) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferRoughMetalSRV) ? ctx.DecalDBufferRoughMetalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex >= 2 && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
+                                            const uint32_t probeIdx = address.RegisterIndex - 2u;
+                                            const auto& probeTex = probeIdx < ctx.ActiveReflectionProbePrefilters.size()
+                                                ? ctx.ActiveReflectionProbePrefilters[probeIdx]
+                                                : std::shared_ptr<RHI::RHITexture>{};
+                                            auto resolvedProbe = (probeTex && probeTex->IsValid() && !ctx.FeedbackFilter.IsFeedbackTexture(*probeTex))
+                                                ? probeTex : RHIMaterial::GetDefaultPrefilterCubemap();
+                                            descriptor = resolvedProbe ? resolvedProbe->GetSRV() : nullptr;
+                                        }
+                                    }
+                                    if (!descriptor && address.RegisterSpace == 2) {
+                                        if (address.RegisterIndex == 0) descriptor = ctx.IrradianceSRV;
+                                        else if (address.RegisterIndex == 1) descriptor = ctx.PrefilterSRV;
+                                        else if (address.RegisterIndex == 2) descriptor = ctx.BrdfLUTSRV;
+                                        else if (address.RegisterIndex == 3) descriptor = ctx.CascadeShadowSRV;
+                                        else if (address.RegisterIndex == 4) descriptor = ctx.LocalShadowSRV;
+                                        else if (address.RegisterIndex == 5) descriptor = (!forStage1 && refractionReady && ctx.OpaqueSceneColor) ? ctx.OpaqueSceneColor->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 6) descriptor = (!forStage1 && refractionReady && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : ctx.CascadeShadowSRV;
+                                        else if (address.RegisterIndex == 14) descriptor = forStage1 ? ctx.FallbackVSMPhysicalPagesSRV : ctx.VSMPhysicalPagesSRV;
+                                    }
+                                } else if (range.descriptorType == nri::DescriptorType::SAMPLER) {
+                                    descriptor = m_CustomSampler.GetNative();
+                                    if (address.RegisterSpace == 2 && address.RegisterIndex == 1) {
+                                        descriptor = m_CustomShadowSampler.GetNative();
+                                    } else if (address.RegisterSpace == 2 && (address.RegisterIndex == 0 || address.RegisterIndex == 2)) {
+                                        descriptor = m_CustomPolicySamplers.at(ShaderSamplerPolicy::LinearClamp).GetNative();
+                                    }
+                                    for (const auto& sampler : generation.BindingPlan.Samplers) {
+                                        if (sampler.Address == address && sampler.Policy != ShaderSamplerPolicy::Default) {
+                                            const auto found = m_CustomPolicySamplers.find(sampler.Policy);
+                                            if (found == m_CustomPolicySamplers.end()) return false;
+                                            descriptor = found->second.GetNative();
+                                        }
+                                    }
+                                }
+                                if (!descriptor || range.descriptorNum != 1) return false;
+                                const bool updated = (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER)
+                                    ? customPool->UpdateStructuredBuffer(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)
+                                    : customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor);
+                                if (!updated) return false;
+                            }
+                        }
+                        return true;
+                    };
+
+                    if (!populateSets(*customLayout, customLayoutDesc, resource.Sets, useBindlessGraph, false, false)) {
+                        return false;
+                    }
+                    if (!useStage1Item && !transparent && !useBindlessGraph && ctx.UseGTAO &&
+                        generation.HasNormalPass && item.DepthWrite && item.SurfaceType < SurfaceType::Transparent) {
+                        if (!populateSets(*customLayout, customLayoutDesc, resource.Stage1Sets, false, false, true, &resource.Sets)) {
+                            return false;
+                        }
+                    }
+                    if (useStage1Item) {
+                        if (prepPipeline && prepLayout && prepLayoutDesc) {
+                            const bool reuseMainSets = !ctx.Stage1PreOpaqueActive &&
+                                prepLayout.get() == customLayout.get() &&
+                                prepUseBindless == useBindlessGraph;
+                            if (!populateSets(*prepLayout, *prepLayoutDesc, resource.Stage1Sets, prepUseBindless,
+                                    ctx.Stage1PreOpaqueActive, true, reuseMainSets ? &resource.Sets : nullptr)) {
+                                return false;
+                            }
+                            resource.Stage1Pipeline = prepPipeline;
+                            resource.Stage1Layout = prepLayout.get();
+                            resource.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(prepPipeline);
+                            if (!resource.Stage1PipelineLease.IsLive()) return false;
+                            if (ctx.Stage1PreOpaqueActive &&
+                                !graph.DeclareRead(kStage1PassName, resource.DecalReceiverCB.GetCBV())) {
+                                return false;
+                            }
+                            if (prepUseBindless && resource.BindlessIndicesCB.IsValid() &&
+                                !graph.DeclareRead(kStage1PassName, resource.BindlessIndicesCB.GetCBV())) {
+                                return false;
+                            }
+                            for (const auto& buffer : resource.ConstantBuffers) {
+                                if (!graph.DeclareRead(kStage1PassName, buffer.GetCBV())) return false;
+                            }
+                            for (auto* set : resource.Stage1Sets) {
+                                if (!graph.DeclareRead(kStage1PassName, set)) return false;
+                            }
+                        } else if (!ctx.Stage1PreOpaqueActive) {
+                            item.SkipStage1OrDepthPrepass = true;
+                        } else {
+                            if (!ctx.Stage1CreateBuiltinPipeline) return false;
+                            nri::Pipeline* stage1FallbackPipe = ctx.Stage1CreateBuiltinPipeline(
+                                ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned);
+                            if (!stage1FallbackPipe) return false;
+                            auto& materialDraws = ActiveMaterialDraws();
+                            if (m_MaterialDrawCursor == materialDraws.size()) {
+                                auto fbRes = std::make_unique<MaterialDrawResources>();
+                                if (!fbRes->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "MaterialConstants"))) {
+                                    return false;
+                                }
+                                fbRes->Set = ctx.ForwardDescriptorPool->AllocateDescriptorSet(*ctx.ForwardPipelineLayout, 0);
+                                if (!fbRes->Set) return false;
+                                materialDraws.push_back(std::move(fbRes));
+                            }
+                            item.Stage1FallbackBuiltinResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
+                            auto& fbRes = *materialDraws[m_MaterialDrawCursor++];
+                            if (!PopulateBuiltinMaterialResource(
+                                    item.Surface, fbRes, false, builtinCtx, &item.PushConsts,
+                                    0.0f, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
+                                return false;
+                            }
+                            resource.Stage1UsesFallback = true;
+                            item.Stage1PreparedPipeline = stage1FallbackPipe;
+                            item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(stage1FallbackPipe);
+                            if (!item.Stage1PipelineLease.IsLive() ||
+                                !graph.DeclareRead(kStage1PassName, fbRes.Constants.GetCBV()) ||
+                                !graph.DeclareRead(kStage1PassName, fbRes.Set)) {
+                                return false;
+                            }
+                        }
+                    }
+
+                    item.UseBindlessMaterialGraph = useBindlessGraph;
+                    item.PreparedPipeline = pipeline;
+                    item.PipelineLease = ctx.Device->GetResources().AcquireNative(pipeline);
+                    if (!item.HandledByVisibilityBuffer) {
+                        if (useBindlessGraph) {
+                            if (ctx.AnyBindlessGraphDraws) *ctx.AnyBindlessGraphDraws = true;
+                            if (ctx.BindlessGraphDrawCount) ++(*ctx.BindlessGraphDrawCount);
+                        } else if (ctx.EnableBindlessMaterials && item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) {
+                            if (ctx.BindlessGraphFallbackCount) ++(*ctx.BindlessGraphFallbackCount);
+                        }
+                    }
+                    if (useBindlessGraph && resource.BindlessIndicesCB.IsValid() &&
+                        !graph.DeclareRead(passName, resource.BindlessIndicesCB.GetCBV())) {
+                        return false;
+                    }
+                    for (const auto& buffer : resource.ConstantBuffers) {
+                        if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
+                    }
+                    for (auto* set : resource.Sets) {
+                        if (!graph.DeclareRead(passName, set)) return false;
+                    }
+                    return item.PipelineLease.IsLive();
+                };
+
+                const size_t savedCustomCursor = m_CustomDrawCursor;
+                const size_t savedMaterialCursor = m_MaterialDrawCursor;
+                customReady = prepareCustom(false);
+                if (!customReady && ctx.EnableBindlessMaterials && item.CustomGeneration->HasBindlessPass && graph.GetError().empty()) {
+                    m_CustomDrawCursor = savedCustomCursor;
+                    m_MaterialDrawCursor = savedMaterialCursor;
+                    customReady = prepareCustom(true);
+                }
+                if (!customReady) {
+                    m_CustomDrawCursor = savedCustomCursor;
+                    m_MaterialDrawCursor = savedMaterialCursor;
+                }
+                if (!customReady) {
+                    if (!graph.GetError().empty()) {
+                        if (outError) *outError = graph.GetError();
+                        return false;
+                    }
+                    item.UseCustomShader = false;
+                    item.Surface.Valid = true;
+                    item.Surface.Fallback = true;
+                    item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                    item.Surface.ShaderGeneration = 0;
+                    item.Surface.UnsupportedFeatures = 0;
+                    item.Surface.Generation = item.BaseSurfaceGeneration;
+                    item.Surface.Diagnostic = "CUSTOM_DRAW_FALLBACK: pipeline/resource preparation failed; using built-in material";
+                    const auto entity = static_cast<uint32_t>(item.DiagnosticEntity);
+                    m_MaterialDiagnostics[entity] = item.Surface.Diagnostic;
+                    if (auto feedback = m_MaterialFeedback.find(entity); feedback != m_MaterialFeedback.end()) {
+                        feedback->second.Generation = 0;
+                    }
+                }
+            }
+            if (customReady) continue;
+
+            const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
+            const bool mainDepthWrite = useStage1Item ? false : item.DepthWrite;
+            const bool mainStage1Equal = useStage1Item;
+            nri::Pipeline* needed =
+                (!useStage1Item && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
+                 item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
+                 ctx.SampleCount == 1 && ctx.DefaultPipelineHDR)
+                    ? ctx.DefaultPipelineHDR
+                    : (!useStage1Item && !item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
+                       item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
+                       ctx.SampleCount == 1 && ctx.DefaultPipelineSDR)
+                        ? ctx.DefaultPipelineSDR
+                        : ctx.CreateBuiltinPipeline(ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                              item.SurfaceType, item.CullMode, mainDepthWrite,
+                              reflectionMRT && item.SurfaceType < SurfaceType::Transparent, ctx.ReverseWinding, sssMRT, item.IsSkinned,
+                              mainStage1Equal);
+
+            if (!needed) {
+                if (outError) *outError = "built-in pipeline creation failed";
+                return false;
+            }
+            nri::Pipeline* neededStage1 = nullptr;
+            if (useStage1Item) {
+                if (ctx.Stage1PreOpaqueActive) {
+                    if (!ctx.Stage1CreateBuiltinPipeline ||
+                        !(neededStage1 = ctx.Stage1CreateBuiltinPipeline(
+                              ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned))) {
+                        if (outError) *outError = "built-in Stage 1 receiver prep pipeline creation failed";
+                        return false;
+                    }
+                } else if (ctx.DepthPrepassActive) {
+                    if (!ctx.DepthOnlyCreateBuiltinPipeline ||
+                        !(neededStage1 = ctx.DepthOnlyCreateBuiltinPipeline(
+                              ctx.DepthFormat, ctx.SampleCount, item.CullMode, ctx.ReverseWinding, item.IsSkinned))) {
+                        if (outError) *outError = "built-in depth prepass pipeline creation failed";
+                        return false;
+                    }
+                }
+            }
+            const MaterialDedupeKey dedupeKey = MakeMaterialDedupeKey(item, refractionReady);
+            if (const auto cached = builtinCache.find(dedupeKey); cached != builtinCache.end()) {
+                item.DrawResourceIndex = cached->second.DrawResourceIndex;
+                for (size_t slot = 0; slot < cached->second.Textures.size(); ++slot) {
+                    item.Surface.Textures[slot].Native = cached->second.Textures[slot];
+                }
+                item.Surface.TextureFlags = cached->second.FinalTextureFlags;
+                item.Surface.Generation = cached->second.FinalizedGeneration;
+                if (cached->second.Fallback && item.Surface.Diagnostic.empty()) {
+                    item.Surface.Fallback = true;
+                    item.Surface.Diagnostic = cached->second.Diagnostic;
+                }
+                item.PreparedPipeline = needed;
+                item.PipelineLease = ctx.Device->GetResources().AcquireNative(needed);
+                if (!item.PipelineLease.IsLive()) {
+                    if (outError) *outError = "pipeline lease expired";
+                    return false;
+                }
+                if (useStage1Item) {
+                    const auto& cachedRes = *ActiveMaterialDraws()[item.DrawResourceIndex];
+                    item.Stage1PreparedPipeline = neededStage1;
+                    item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(neededStage1);
+                    if (!item.Stage1PipelineLease.IsLive() ||
+                        !graph.DeclareRead(kStage1PassName, cachedRes.Constants.GetCBV()) ||
+                        !graph.DeclareRead(kStage1PassName, cachedRes.Set)) {
+                        if (outError) *outError = graph.GetError().empty() ? "Stage 1 cached pipeline/resource lease failed" : graph.GetError();
+                        return false;
+                    }
+                }
+                continue;
+            }
+
+            auto& materialDraws = ActiveMaterialDraws();
+            if (m_MaterialDrawCursor == materialDraws.size()) {
+                auto resource = std::make_unique<MaterialDrawResources>();
+                if (!resource->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "MaterialConstants"))) {
+                    if (outError) *outError = "material constant buffer init failed";
+                    return false;
+                }
+                resource->Set = ctx.ForwardDescriptorPool->AllocateDescriptorSet(*ctx.ForwardPipelineLayout, 0);
+                if (!resource->Set) {
+                    KITE_CORE_ERROR("Material descriptor capacity exhausted; view rejected.");
+                    if (outError) *outError = "material descriptor capacity exhausted";
+                    return false;
+                }
+                materialDraws.push_back(std::move(resource));
+            }
+            item.DrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
+            auto& resource = *materialDraws[m_MaterialDrawCursor++];
+            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams, item.DecalReceiverMask, item.IsSkinned)) {
+                if (outError) *outError = "built-in material descriptor update failed";
+                return false;
+            }
+            item.PreparedPipeline = needed;
+            item.PipelineLease = ctx.Device->GetResources().AcquireNative(needed);
+            if (!item.PipelineLease.IsLive() ||
+                !graph.DeclareRead(passName, resource.Constants.GetCBV()) ||
+                !graph.DeclareRead(passName, resource.Set)) {
+                if (outError) *outError = graph.GetError();
+                return false;
+            }
+            if (useStage1Item) {
+                item.Stage1PreparedPipeline = neededStage1;
+                item.Stage1PipelineLease = ctx.Device->GetResources().AcquireNative(neededStage1);
+                if (!item.Stage1PipelineLease.IsLive() ||
+                    !graph.DeclareRead(kStage1PassName, resource.Constants.GetCBV()) ||
+                    !graph.DeclareRead(kStage1PassName, resource.Set)) {
+                    if (outError) *outError = graph.GetError().empty() ? "Stage 1 pipeline/resource lease failed" : graph.GetError();
+                    return false;
+                }
+            }
+            builtinCache.emplace(dedupeKey, CachedBuiltinSlot{
+                item.DrawResourceIndex, item.Surface.Fallback, item.Surface.Diagnostic,
+                resource.Textures, item.Surface.TextureFlags, item.Surface.Generation});
+        }
+        return true;
+    }
+
+} // namespace Kite::Passes
