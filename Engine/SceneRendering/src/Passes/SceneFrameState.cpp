@@ -4,6 +4,7 @@
 #include "SkyboxAndResolvePass.hpp"
 #include <Kite/ClusterLightCuller.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/ViewContext.hpp>
 #include <algorithm>
@@ -103,6 +104,21 @@ namespace Kite::Passes {
         ctx.ClusterGridSRV = ClusterGridSRV;
         ctx.ClusterIndicesSRV = ClusterIndicesSRV;
         ctx.ClusterLightsSRV = ClusterLightsSRV;
+        const bool hasLiveVSM = UseVSM && ActiveVSMManager && ActiveVSMManager->IsInitialized();
+        ctx.FallbackVSMCBV = ForwardPass->GetFallbackVSMCBV();
+        ctx.FallbackVSMPhysicalPagesSRV = ForwardPass->GetFallbackVSMTextureSRV();
+        ctx.FallbackVSMBufferSRV = ForwardPass->GetFallbackVSMBufferSRV();
+        if (hasLiveVSM) {
+            ctx.VSMReceiverCBV = ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV();
+            ctx.VSMPhysicalPagesSRV = ActiveVSMManager->GetPhysicalPagePoolTexture().GetSRV();
+            ctx.VSMPageTableSRV = ActiveVSMManager->GetVirtualPageTableBuffer().GetSRV();
+            ctx.VSMViewsSRV = ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer.GetSRV();
+        } else {
+            ctx.VSMReceiverCBV = ctx.FallbackVSMCBV;
+            ctx.VSMPhysicalPagesSRV = ctx.FallbackVSMPhysicalPagesSRV;
+            ctx.VSMPageTableSRV = ctx.FallbackVSMBufferSRV;
+            ctx.VSMViewsSRV = ctx.FallbackVSMBufferSRV;
+        }
         ctx.EnableBindlessMaterials = EnableBindlessMaterials;
         ctx.AnyBindlessGraphDraws = const_cast<bool*>(&AnyBindlessGraphDraws);
         ctx.BindlessGraphDrawCount = const_cast<uint32_t*>(&BindlessGraphDrawCount);
@@ -198,6 +214,17 @@ namespace Kite::Passes {
             : ForwardPass->GetClusteredLightFallbackDescriptorSet();
         if (clusterSet && !graph.DeclareRead(passName, clusterSet)) return false;
         if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, passName, UseClusteredLighting)) return false;
+        const bool hasLiveVSM = !isPreOpaque && UseVSM && ActiveVSMManager && ActiveVSMManager->IsInitialized();
+        if (hasLiveVSM) {
+            if (!graph.DeclareRead(passName, ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV())) return false;
+            if (!graph.DeclareRead(passName, ActiveVSMManager->GetPhysicalPagePoolTexture().GetSRV())) return false;
+            if (!graph.DeclareBuffer(passName, ActiveVSMManager->GetVirtualPageTableBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) return false;
+            if (!graph.DeclareBuffer(passName, ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) return false;
+        } else {
+            if (!graph.DeclareRead(passName, ForwardPass->GetFallbackVSMCBV())) return false;
+            if (!graph.DeclareRead(passName, ForwardPass->GetFallbackVSMTextureSRV())) return false;
+            if (!graph.DeclareRead(passName, ForwardPass->GetFallbackVSMBufferSRV())) return false;
+        }
         const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
         for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
             const auto& probeTex = activeProbes[slot];
@@ -273,7 +300,8 @@ namespace Kite::Passes {
             ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
             Skinning.ForwardSkinningSet,
             Skinning.DrawConstantsCBV,
-            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet()};
+            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet(),
+            ForwardPass->GetVSMFallbackDescriptorSet()};
 
         if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
@@ -301,7 +329,8 @@ namespace Kite::Passes {
             ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
             Skinning.ForwardSkinningSet,
             Skinning.DrawConstantsCBV,
-            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet()};
+            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet(),
+            ForwardPass->GetVSMFallbackDescriptorSet()};
 
         if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, "DDGICapture", false)) {
             return false;

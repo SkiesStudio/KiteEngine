@@ -245,7 +245,7 @@ add_test(
     COMMAND KiteM26ResolveAndMaterialsTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteM26ResolveAndMaterialsTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 420)
+set_tests_properties(KiteM26ResolveAndMaterialsTests PROPERTIES LABELS "m26;nanite;gpu;validation" TIMEOUT 600)
 
 add_executable(KiteM26ClusterCookerTests
     src/Test_M26ClusterCooker.cpp

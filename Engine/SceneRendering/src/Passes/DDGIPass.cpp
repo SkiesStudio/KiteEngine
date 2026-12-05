@@ -550,10 +550,10 @@ namespace Kite::Passes {
             return false;
         }
         if (!b.CaptureOcclusionSet || !b.ForwardOcclusionSet ||
-            !b.ForwardDescriptorPool->UpdateTextureRange(b.CaptureOcclusionSet, 3, 0,
+            !b.ForwardDescriptorPool->UpdateTextureRange(b.CaptureOcclusionSet, 0, 7,
                 {plan.HasHistory ? irradAtlas->GetSRV() : neutral->GetSRV(),
                  plan.HasHistory ? distAtlas->GetSRV() : neutral->GetSRV()}) ||
-            !b.ForwardDescriptorPool->UpdateTextureRange(b.ForwardOcclusionSet, 3, 0,
+            !b.ForwardDescriptorPool->UpdateTextureRange(b.ForwardOcclusionSet, 0, 7,
                 {irradAtlas->GetSRV(), distAtlas->GetSRV()})) {
             return false;
         }
@@ -568,7 +568,8 @@ namespace Kite::Passes {
             (b.DefaultInstanceCBV && !graph.DeclareRead("DDGICapture", b.DefaultInstanceCBV)) ||
             (b.SkinningPaletteSet && !graph.DeclareRead("DDGICapture", b.SkinningPaletteSet)) ||
             (b.SkinDrawConstantsCBV && !graph.DeclareRead("DDGICapture", b.SkinDrawConstantsCBV)) ||
-            (b.ClusteredLightFallbackSet && !graph.DeclareRead("DDGICapture", b.ClusteredLightFallbackSet))) {
+            (b.ClusteredLightFallbackSet && !graph.DeclareRead("DDGICapture", b.ClusteredLightFallbackSet)) ||
+            (b.VSMFallbackSet && !graph.DeclareRead("DDGICapture", b.VSMFallbackSet))) {
             return false;
         }
         for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
@@ -688,7 +689,9 @@ namespace Kite::Passes {
             if (!recorder.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS) ||
                 (inputs.ClusteredLightFallbackSet &&
-                 !recorder.BindDescriptor(4, inputs.ClusteredLightFallbackSet, nri::BindPoint::GRAPHICS))) {
+                 !recorder.BindDescriptor(4, inputs.ClusteredLightFallbackSet, nri::BindPoint::GRAPHICS)) ||
+                (inputs.VSMFallbackSet &&
+                 !recorder.BindDescriptor(5, inputs.VSMFallbackSet, nri::BindPoint::GRAPHICS))) {
                 recorder.EndRendering();
                 return false;
             }

@@ -250,6 +250,13 @@ namespace Kite::Passes {
         nri::Descriptor* ClusterGridSRV = nullptr;
         nri::Descriptor* ClusterIndicesSRV = nullptr;
         nri::Descriptor* ClusterLightsSRV = nullptr;
+        nri::Descriptor* VSMReceiverCBV = nullptr;
+        nri::Descriptor* VSMPhysicalPagesSRV = nullptr;
+        nri::Descriptor* VSMPageTableSRV = nullptr;
+        nri::Descriptor* VSMViewsSRV = nullptr;
+        nri::Descriptor* FallbackVSMCBV = nullptr;
+        nri::Descriptor* FallbackVSMPhysicalPagesSRV = nullptr;
+        nri::Descriptor* FallbackVSMBufferSRV = nullptr;
         bool EnableBindlessMaterials = false;
         bool* AnyBindlessGraphDraws = nullptr;
         uint32_t* BindlessGraphDrawCount = nullptr;
@@ -274,6 +281,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         nri::DescriptorSet* ClusteredLightSet = nullptr;
+        nri::DescriptorSet* VSMDescriptorSet = nullptr;
     };
 
     class SceneDrawListBuilder {

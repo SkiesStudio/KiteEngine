@@ -31,6 +31,8 @@ namespace Kite::Passes {
         bool HasHistory = false;
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
+        RenderGraph::Resource VSMPhysicalPages{};
+        bool UseVSM = false;
     };
 
     struct FroxelFogRecordInputs {
@@ -152,6 +154,9 @@ namespace Kite::Passes {
         RHI::RHISampler m_FogSampler;
         RHI::RHISampler m_FogShadowSampler;
         RHI::RHIDescriptorRing m_FogDescriptorRing;
+        RHI::RHIBuffer m_FallbackVSMCB;
+        RHI::RHITexture m_FallbackVSMTexture;
+        RHI::RHIBuffer m_FallbackVSMBuffer;
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;

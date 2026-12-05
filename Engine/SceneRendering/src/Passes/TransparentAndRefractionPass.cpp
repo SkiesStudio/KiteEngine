@@ -3,6 +3,7 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "ShadowPass.hpp"
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 
@@ -60,6 +61,13 @@ namespace Kite::Passes {
             uses.push_back({b.DDGIOutput, Layout::ShaderResource});
             uses.push_back({b.DDGIDistanceOutput, Layout::ShaderResource});
         }
+        if (fs.UseVSM && fs.ActiveVSMManager && fs.ActiveVSMManager->IsInitialized()) {
+            const auto& vsmPoolTex = fs.ActiveVSMManager->GetPhysicalPagePoolTexture();
+            if (vsmPoolTex.IsValid()) {
+                const auto vsmRes = graph.Import("VSMPhysicalPagePool", vsmPoolTex.GetNative(), true);
+                uses.push_back({vsmRes, Layout::ShaderResource, Access::Read});
+            }
+        }
         graph.AddPass("Transparent", std::move(uses));
     }
 
@@ -111,6 +119,15 @@ namespace Kite::Passes {
         }
         if (!graph.DeclareRead("Transparent", b.ForwardPass->GetDefaultInstanceBuffer().GetCBV())) {
             return RenderPassResult::Failed("Transparent: default instance buffer declaration failed");
+        }
+        if (!b.ForwardPass->UpdateActiveVSMDescriptors(fs.UseVSM ? fs.ActiveVSMManager : nullptr)) {
+            return RenderPassResult::Failed("Transparent: failed updating VSM descriptors");
+        }
+        nri::DescriptorSet* activeVsmSet = (fs.UseVSM && fs.ActiveVSMManager)
+            ? b.ForwardPass->GetVSMDescriptorSet()
+            : b.ForwardPass->GetVSMFallbackDescriptorSet();
+        if (activeVsmSet && !graph.DeclareRead("Transparent", activeVsmSet)) {
+            return RenderPassResult::Failed("Transparent: VSM descriptor set declaration failed");
         }
         return {};
     }
@@ -205,7 +222,8 @@ namespace Kite::Passes {
                 activeFogSet,
                 fs.Skinning.ForwardSkinningSet,
                 fs.Skinning.DrawConstantsCBV,
-                fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : b.ForwardPass->GetClusteredLightFallbackDescriptorSet()};
+                fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : b.ForwardPass->GetClusteredLightFallbackDescriptorSet(),
+                (fs.UseVSM && fs.ActiveVSMManager) ? b.ForwardPass->GetVSMDescriptorSet() : b.ForwardPass->GetVSMFallbackDescriptorSet()};
 
             uint32_t localDraws = 0, localEntities = 0;
             uint64_t localBytes = 0;

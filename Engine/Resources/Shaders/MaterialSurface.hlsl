@@ -109,6 +109,9 @@ cbuffer EngineRefraction : register(b9, space0) {
 #define KITE_HAS_REFRACTION_RESOURCES 1
 #define KITE_FOG_SAMPLER u_EnvironmentSampler
 #include "ClusteredLightingCommon.hlsli"
+#define KITE_VSM_ENABLED 1
+#define KITE_VSM_FRAGMENT_CALLER 1
+#include "VSMCommon.hlsli"
 #include "SurfaceLightingCommon.hlsli"
 #include "WindCommon.hlsli"
 

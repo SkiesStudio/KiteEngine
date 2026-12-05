@@ -161,6 +161,7 @@ namespace Kite {
         RHI::RHITexture& GetPhysicalPagePoolTexture() { return m_PhysicalPagePool; }
         const RHI::RHITexture& GetPhysicalPagePoolTexture() const { return m_PhysicalPagePool; }
         RHI::RHIBuffer& GetVirtualPageTableBuffer() { return m_VirtualPageTableBuffer; }
+        const RHI::RHIBuffer& GetVirtualPageTableBuffer() const { return m_VirtualPageTableBuffer; }
         RHI::RHIBuffer& GetPageRequestBuffer() { return m_PageRequestBuffer; }
         RHI::RHIBuffer& GetMarkStatsBuffer() { return m_MarkStatsBuffer; }
         RHI::RHIBuffer& GetDirtyTileListBuffer() { return m_DirtyTileListBuffer; }

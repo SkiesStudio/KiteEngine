@@ -40,6 +40,23 @@ namespace {
         return true;
     }
 
+    Kite::RHI::RHIResourceLayout FromNRILayout(nri::Layout layout) {
+        using Kite::RHI::RHIResourceLayout;
+        switch (layout) {
+            case nri::Layout::COLOR_ATTACHMENT:        return RHIResourceLayout::ColorAttachment;
+            case nri::Layout::DEPTH_STENCIL_ATTACHMENT:return RHIResourceLayout::DepthStencilWrite;
+            case nri::Layout::DEPTH_STENCIL_READONLY:  return RHIResourceLayout::DepthStencilRead;
+            case nri::Layout::SHADER_RESOURCE:         return RHIResourceLayout::ShaderResource;
+            case nri::Layout::SHADER_RESOURCE_STORAGE: return RHIResourceLayout::ShaderResourceStorage;
+            case nri::Layout::COPY_SOURCE:             return RHIResourceLayout::CopySource;
+            case nri::Layout::COPY_DESTINATION:        return RHIResourceLayout::CopyDest;
+            case nri::Layout::RESOLVE_SOURCE:          return RHIResourceLayout::ResolveSource;
+            case nri::Layout::RESOLVE_DESTINATION:     return RHIResourceLayout::ResolveDest;
+            case nri::Layout::PRESENT:                 return RHIResourceLayout::Present;
+            default:                                   return RHIResourceLayout::Undefined;
+        }
+    }
+
     void WriteTextFile(const std::filesystem::path& path, const std::string& content) {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -496,6 +513,99 @@ namespace {
                 }
                 ok &= Check(hwFbOk,
                             std::string(tag) + ": Forced HW VSFallback VSM raster must write Cutout depths+holes with parity");
+
+                // 1f. Verify VSM receiver shading produces visibly darker floor pixels in directional umbra vs lit floor
+                RenderWorld shadowProbeWorld = world;
+                shadowProbeWorld.Meshes[1].WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
+                shadowProbeWorld.Meshes[1].PrevWorldTransform = shadowProbeWorld.Meshes[1].WorldTransform;
+                shadowProbeWorld.SpotLights.clear();
+                shadowProbeWorld.PointLights.clear();
+                if (shadowProbeWorld.DirectionalLight.has_value()) {
+                    shadowProbeWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
+                    shadowProbeWorld.DirectionalLight->Intensity = 2.0f;
+                    shadowProbeWorld.DirectionalLight->AmbientIntensity = 0.05f;
+                }
+                for (int pf = 0; pf < 2; ++pf) {
+                    renderer.RenderWorldView(shadowProbeWorld, cam, &col, &dep, settings, nullptr, viewTargets, pf == 0);
+                    ok &= Check(device.WaitIdle() && renderer.WasLastRenderSuccessful(),
+                                std::string(tag) + ": Directional shadow probe VSM frame must succeed");
+                }
+                {
+                    const auto colLease = device.GetResources().AcquireNative(col.GetNative());
+                    const auto colState = colLease
+                        ? device.GetResources().GetTextureState(colLease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                        : std::nullopt;
+                    const RHI::RHIResourceLayout curLayout = colState.has_value()
+                        ? FromNRILayout(colState->layout)
+                        : RHI::RHIResourceLayout::ShaderResource;
+                    const uint64_t rowPitch = static_cast<uint64_t>(kW) * sizeof(uint32_t);
+                    const uint64_t byteSize = rowPitch * kH;
+                    RHI::RHIBuffer rb;
+                    RHI::RHIBufferDesc rbDesc{};
+                    rbDesc.Size = byteSize;
+                    rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+                    rbDesc.DebugName = "M29VSMColorReadback";
+                    bool rbOk = rb.Init(rbDesc);
+                    std::vector<uint32_t> colorPixels;
+                    if (rbOk) {
+                        RHI::RHICommandBuffer cmd;
+                        if (cmd.Init(device.GetGraphicsQueue()) && cmd.Begin()) {
+                            cmd.KeepAlive(col.AcquireLease());
+                            cmd.KeepAlive(rb.AcquireLease());
+                            if (curLayout != RHI::RHIResourceLayout::CopySource) {
+                                cmd.TransitionTexture(col.GetNative(), curLayout, RHI::RHIResourceLayout::CopySource);
+                            }
+                            nri::TextureDataLayoutDesc dl{};
+                            dl.rowPitch = static_cast<uint32_t>(rowPitch);
+                            dl.slicePitch = static_cast<uint32_t>(byteSize);
+                            nri::TextureRegionDesc region{};
+                            region.width = static_cast<nri::Dim_t>(kW);
+                            region.height = static_cast<nri::Dim_t>(kH);
+                            region.depth = 1u;
+                            cmd.ReadbackTextureToBuffer(*rb.GetNative(), dl, *col.GetNative(), region);
+                            if (curLayout != RHI::RHIResourceLayout::CopySource) {
+                                cmd.TransitionTexture(col.GetNative(), RHI::RHIResourceLayout::CopySource, curLayout);
+                            }
+                            cmd.End();
+                            if (cmd.Submit() && device.WaitIdle()) {
+                                if (const auto* mapped = static_cast<const uint32_t*>(rb.Map())) {
+                                    colorPixels.assign(mapped, mapped + (static_cast<size_t>(kW) * kH));
+                                    rb.Unmap();
+                                }
+                            }
+                        }
+                    }
+                    auto samplePatchLuma = [&](const glm::vec3& wp, int& outPx, int& outPy) -> float {
+                        const glm::vec4 clip = cam.GetViewProjectionMatrixZO() * glm::vec4(wp, 1.0f);
+                        if (clip.w <= 1e-5f) return -1.0f;
+                        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                        outPx = std::clamp(static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(kW)), 1, static_cast<int>(kW) - 2);
+                        outPy = std::clamp(static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(kH)), 1, static_cast<int>(kH) - 2);
+                        if (colorPixels.size() < static_cast<size_t>(kW) * kH) return -1.0f;
+                        float lumaSum = 0.0f;
+                        int count = 0;
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                const uint32_t rgba = colorPixels[static_cast<size_t>(outPy + dy) * kW + static_cast<size_t>(outPx + dx)];
+                                const float r = static_cast<float>((rgba >> 0u) & 0xFFu) / 255.0f;
+                                const float g = static_cast<float>((rgba >> 8u) & 0xFFu) / 255.0f;
+                                const float b = static_cast<float>((rgba >> 16u) & 0xFFu) / 255.0f;
+                                lumaSum += 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                                ++count;
+                            }
+                        }
+                        return count > 0 ? (lumaSum / static_cast<float>(count)) : -1.0f;
+                    };
+                    int shPx = 0, shPy = 0, litPx = 0, litPy = 0;
+                    const float shadowedMeanLuma = samplePatchLuma({ -0.65f, -0.75f, -3.11f }, shPx, shPy);
+                    const float litMeanLuma = samplePatchLuma({ 1.25f, -0.75f, -3.00f }, litPx, litPy);
+                    std::cout << "[DIAG-1F] " << tag
+                              << " Shadowed(" << shPx << "," << shPy << ")=" << shadowedMeanLuma
+                              << " Lit(" << litPx << "," << litPy << ")=" << litMeanLuma << "\n";
+                    ok &= Check(shadowedMeanLuma >= 0.0f && litMeanLuma > 0.05f &&
+                                litMeanLuma > shadowedMeanLuma * 1.15f,
+                                std::string(tag) + ": VSM receiver sampling must visibly darken shadowed floor pixels vs lit floor");
+                }
             } else {
                 ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
             }

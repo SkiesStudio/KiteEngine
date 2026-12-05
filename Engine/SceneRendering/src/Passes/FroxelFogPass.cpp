@@ -3,6 +3,8 @@
 #include "SceneFrameState.hpp"
 #include <Kite/RenderContracts.hpp>
 #include <Kite/ScenePassConstants.hpp>
+#include <Kite/VirtualShadowMapData.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <cmath>
@@ -29,6 +31,36 @@ namespace Kite::Passes {
             Shutdown();
             return false;
         }
+        {
+            std::vector<uint8_t> zeros(1024u, 0u);
+            RHITextureDesc fallbackTexDesc{};
+            fallbackTexDesc.Width = 1u;
+            fallbackTexDesc.Height = 1u;
+            fallbackTexDesc.Format = RHITextureFormat::R32_UINT;
+            fallbackTexDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            fallbackTexDesc.DebugName = "FogFallbackVSMTex";
+            if (!m_FallbackVSMCB.Init(RHIBufferDesc::Constant(sizeof(VSMReceiverConstants), RHIMemoryLocation::HostUpload, "FogFallbackVSMCB"), zeros.data()) ||
+                !m_FallbackVSMBuffer.Init(RHIBufferDesc::Structured(4u, 256u, false, RHIMemoryLocation::HostUpload, "FogFallbackVSMBuf"), zeros.data()) ||
+                !m_FallbackVSMTexture.Init(fallbackTexDesc)) {
+                Shutdown();
+                return false;
+            }
+            uint32_t zeroTexel = 0u;
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = &zeroTexel;
+            sub.sliceNum = 1u;
+            sub.rowPitch = sizeof(uint32_t);
+            sub.slicePitch = sizeof(uint32_t);
+            nri::TextureUploadDesc up{};
+            up.texture = m_FallbackVSMTexture.GetNative();
+            up.subresources = &sub;
+            up.planes = nri::PlaneBits::COLOR;
+            up.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::COMPUTE_SHADER };
+            if (RHIDevice::Get().UploadData(&up, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                Shutdown();
+                return false;
+            }
+        }
         m_Initialized = true;
         return true;
     }
@@ -53,6 +85,9 @@ namespace Kite::Passes {
         m_ApplyPixelShader = {};
         m_FogShadowSampler.Shutdown();
         m_FogSampler.Shutdown();
+        m_FallbackVSMCB.Shutdown();
+        m_FallbackVSMTexture.Shutdown();
+        m_FallbackVSMBuffer.Shutdown();
         m_Initialized = false;
     }
 
@@ -132,17 +167,23 @@ namespace Kite::Passes {
             makeRange(5, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
             makeRange(1, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
         };
-        nri::DescriptorRangeDesc injectStorageRange = makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER);
+        nri::DescriptorRangeDesc injectStorageRanges[4] = {
+            makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER),
+            makeRange(13, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER),
+            makeRange(14, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
+            makeRange(15, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER),
+        };
+        injectStorageRanges[3].descriptorNum = 2;
+        const bool injectShadows = m_FogShadowSampler.IsValid();
         nri::DescriptorSetDesc injectDescSets[2]{};
         injectDescSets[0].registerSpace = 1;
         injectDescSets[0].ranges = injectTexRanges;
         injectDescSets[0].rangeNum = std::size(injectTexRanges);
         injectDescSets[1].registerSpace = 2;
-        injectDescSets[1].ranges = &injectStorageRange;
-        injectDescSets[1].rangeNum = 1;
+        injectDescSets[1].ranges = injectStorageRanges;
+        injectDescSets[1].rangeNum = injectShadows ? 4u : 1u;
 
         nri::PipelineLayoutDesc injectLayoutDesc{};
-        const bool injectShadows = m_FogShadowSampler.IsValid();
         injectLayoutDesc.rootRegisterSpace = 0;
         injectLayoutDesc.rootDescriptors = injectRoots;
         injectLayoutDesc.rootDescriptorNum = injectShadows ? std::size(injectRoots) : 2;
@@ -262,10 +303,11 @@ namespace Kite::Passes {
             RHIDescriptorRingDesc ringDesc{};
             ringDesc.PoolDesc.DebugName = "FogDescriptorPool";
             ringDesc.PoolDesc.MaxDescriptorSets = 16;
-            ringDesc.PoolDesc.MaxTextures = 64;
+            ringDesc.PoolDesc.MaxTextures = 80;
             ringDesc.PoolDesc.MaxSamplers = 16;
             ringDesc.PoolDesc.MaxStorageTextures = 16;
-            ringDesc.PoolDesc.MaxConstantBuffers = 16;
+            ringDesc.PoolDesc.MaxConstantBuffers = 32;
+            ringDesc.PoolDesc.MaxStructuredBuffers = 16;
             ringDesc.MinSlots = 3;
             ringDesc.MaxSlots = 8;
             ringDesc.DebugName = "FogDescriptorRing";
@@ -317,6 +359,14 @@ namespace Kite::Passes {
             res.LocalShadowAtlas = s.LocalShadowAtlas;
             res.UseCascadeAtlas = SupportsShadowInjection() && s.SampledCascadeAtlas != nullptr;
             res.UseLocalShadowAtlas = SupportsShadowInjection() && s.SampledLocalAtlas != nullptr;
+            if (SupportsShadowInjection() && m_Frame->FrameState->UseVSM &&
+                m_Frame->FrameState->ActiveVSMManager && m_Frame->FrameState->ActiveVSMManager->IsInitialized()) {
+                const auto& vsmTex = m_Frame->FrameState->ActiveVSMManager->GetPhysicalPagePoolTexture();
+                if (vsmTex.IsValid()) {
+                    res.VSMPhysicalPages = graph.Import("VSMPhysicalPagePool", vsmTex.GetNative(), true);
+                    res.UseVSM = true;
+                }
+            }
         }
         Declare(graph, res);
     }
@@ -356,6 +406,22 @@ namespace Kite::Passes {
                     !context.Graph->DeclareRead("FogInject", m_Frame->CascadeCBV) ||
                     !context.Graph->DeclareRead("FogInject", m_Frame->LocalShadowCBV)) {
                     return RenderPassResult::Failed("FroxelFogPass: missing shadow constants");
+                }
+                const auto* fs = m_Frame->FrameState;
+                const bool liveVSM = fs && fs->UseVSM && fs->ActiveVSMManager && fs->ActiveVSMManager->IsInitialized();
+                if (liveVSM) {
+                    if (!context.Graph->DeclareRead("FogInject", fs->ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV()) ||
+                        !context.Graph->DeclareRead("FogInject", fs->ActiveVSMManager->GetPhysicalPagePoolTexture().GetSRV()) ||
+                        !context.Graph->DeclareBuffer("FogInject", fs->ActiveVSMManager->GetVirtualPageTableBuffer().AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                        !context.Graph->DeclareBuffer("FogInject", fs->ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer.AcquireLease(), RHIAccess::ShaderResourceRead)) {
+                        return RenderPassResult::Failed("FroxelFogPass: VSM resource declaration failed");
+                    }
+                } else {
+                    if (!context.Graph->DeclareRead("FogInject", m_FallbackVSMCB.GetCBV()) ||
+                        !context.Graph->DeclareRead("FogInject", m_FallbackVSMTexture.GetSRV()) ||
+                        !context.Graph->DeclareRead("FogInject", m_FallbackVSMBuffer.GetSRV())) {
+                        return RenderPassResult::Failed("FroxelFogPass: VSM fallback declaration failed");
+                    }
                 }
             }
         }
@@ -471,6 +537,9 @@ namespace Kite::Passes {
         if (r.UseLocalShadowAtlas) {
             injectUsages.push_back({r.LocalShadowAtlas, Layout::ShaderResource});
         }
+        if (r.UseVSM) {
+            injectUsages.push_back({r.VSMPhysicalPages, Layout::ShaderResource});
+        }
         injectUsages.push_back({r.FroxelScattering, Layout::ShaderResourceStorage, Access::Write});
         graph.AddPass("FogInject", std::move(injectUsages));
         if (r.Reproject) {
@@ -561,6 +630,16 @@ namespace Kite::Passes {
             }
             commands.SetRootDescriptor(2, cascadeCBV, 0, nri::BindPoint::COMPUTE);
             commands.SetRootDescriptor(3, localShadowCBV, 0, nri::BindPoint::COMPUTE);
+            const bool liveVSM = i.FrameState && i.FrameState->UseVSM && i.FrameState->ActiveVSMManager && i.FrameState->ActiveVSMManager->IsInitialized();
+            nri::Descriptor* vsmCBV = liveVSM ? i.FrameState->ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV() : m_FallbackVSMCB.GetCBV();
+            nri::Descriptor* vsmTex = liveVSM ? i.FrameState->ActiveVSMManager->GetPhysicalPagePoolTexture().GetSRV() : m_FallbackVSMTexture.GetSRV();
+            nri::Descriptor* vsmPT  = liveVSM ? i.FrameState->ActiveVSMManager->GetVirtualPageTableBuffer().GetSRV() : m_FallbackVSMBuffer.GetSRV();
+            nri::Descriptor* vsmVW  = liveVSM ? i.FrameState->ActiveVSMManager->GetActiveSlot().ViewDescUploadBuffer.GetSRV() : m_FallbackVSMBuffer.GetSRV();
+            if (!pool.UpdateBufferRange(injectStorageSet, 1, 0, { vsmCBV }) ||
+                !pool.UpdateTexture(injectStorageSet, 2, 0, vsmTex) ||
+                !pool.UpdateBufferRange(injectStorageSet, 3, 0, { vsmPT, vsmVW })) {
+                return false;
+            }
         }
         if (!recorder.BindDescriptor(injectShadows ? 1 : 0, injectStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
