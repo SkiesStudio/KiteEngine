@@ -1,6 +1,6 @@
 # Milestone 29E — VFX Performance, Concurrency & GPU Compute Hardening Plan
 
-- **Status:** Proposed — zero hard dependency on [M28](../MILESTONE_28_SCENE_RENDERING/PLAN.md) or [M29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md); **Wave 0 (CPU)** executes in parallel with [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md), [M29C](../MILESTONE_29C_ANIMATION_PERFORMANCE_AND_COMPRESSION/PLAN.md), and [M29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md), while **Wave 1–2 (GPU)** sequences cleanly with M29B around shared `VFXSimulationPass`/`VFXTranslucentPass` files ahead of [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (`(M29B || M29C || M29D || M29E-Wave0) → M29E-Wave1/2 → M30`), coordinating cleanly with M29B's `VFXTranslucentPass.cpp` decomposition & `AsyncComputeQueue` scheduling. Execution starts only when explicitly released.
+- **Status:** **Completed & Verified** (`3` Release Waves / `6` Batches `M29E-A0`..`M29E-C2` / `12` Atomic Checkpoints `M29E-A0.1`..`M29E-C2.2`; Phase `58E` — closure archived in [`docs/reviews/M29E_CLOSURE_REPORT.md`](../../../docs/reviews/M29E_CLOSURE_REPORT.md))
 - **Execution Structure:** **3 Release Waves / 6 Batches (`M29E-A0`..`M29E-C2`) / 12 Atomic Checkpoints (`M29E-A0.1` → `M29E-C2.2`)** across Phases `58E.0`–`58E.2`, covering all **10 canonical requirements (`C29E-01`..`C29E-10`)**.
 - **Baseline:** Post-M20 (pure-CPU `Kite::VFX`, `space7` vertex-pulling, `VFXGpuUberCS`, `VFXProgramIR`), M22 (`enkiTS` & significance tiers), M23 (`space3` Clustered Forward+), [M24](../MILESTONE_24_CORE_REFACTOR_AND_DIAGNOSTICS/PLAN.md) (`MemoryTelemetryRegistry`), [M25](../MILESTONE_25_REFLECTION_EDITOR_PLUGIN_REFACTOR/PLAN.md) (file decomposition discipline), and [M32](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md) (`KiteSampleEngineWind`).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -57,16 +57,16 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C29E-01` | Mechanical split of `SceneVFXSystem.cpp` (`2,114`L) & `ParticleEffectSerializer.cpp` (`1,096`L); retire `Particle.hlsl` | `M29E-A0.1`, `M29E-A0.2` | §1.1 | `KiteM29ECpuVfxConcurrencyTests` | Pending |
-| `C29E-02` | `O(1)` hash + circular ring buffer `VFXRibbonBuilder` & lazy 3D/custom/UV/color-multiplier blocks in `ParticlePool` (`43.6%` 2D savings) | `M29E-A1.1`, `M29E-A1.2` | §1.2, §4.1 | `KiteM29ECpuVfxConcurrencyTests` | Pending |
-| `C29E-03` | `enkiTS`-parallel CPU emitter `Update()`, `PackPoolParticles()`, `BuildSortedIndices()` & `VFXCompileQueue` | `M29E-A0.2`, `M29E-A1.2` | §1.1, §4.2 | `KiteM29ECpuVfxConcurrencyTests` | Pending |
-| `C29E-04` | Stage-batched `VFXSimulationPass` (`<= 4` barriers/frame), `DispatchIndirect`, wave prefix-sum & cached descriptors | `M29E-B1.2`, `M29E-B2.1`, `M29E-B2.2` | §1.3, §4.3 | `KiteM29EGpuSimAndExposedCBVTests` | Pending |
-| `C29E-05` | Live `u_VFXExposedParams[16]` CBV bindings (`0` DXC recompiles when editing/overriding parameters) | `M29E-B1.1`, `M29E-B2.2` | §1.4, §4.2 | `KiteM29EGpuSimAndExposedCBVTests` | Pending |
-| `C29E-06` | Compact-before-sort 4-pass 8-bit **GPU Radix Sort** replacing Bitonic Sort up to `131,072` particles | `M29E-C1.1`, `M29E-C2.1` | §1.5, §4.4 | `KiteM29ERadixSortAndClusteredVFXTests` | Pending |
-| `C29E-07` | M23/M29B `space3` Clustered Lighting in `VFXParticleUber.hlsl` (`<= 64` DWORDs, `0` push constants) | `M29E-C1.2`, `M29E-C2.1` | §1.6, §4.4 | `KiteM29ERadixSortAndClusteredVFXTests` | Pending |
-| `C29E-08` | Multi-light (`>= 64` Point/Spot) `PSNR >= 40 dB` D3D12/Vulkan parity & `VFXPools` telemetry accuracy | `M29E-C1.2`, `M29E-C2.1` | §1.6, §2 | `KiteM29ERadixSortAndClusteredVFXTests` | Pending |
-| `C29E-09` | Zero layer violations (`check_architecture.py`), clean validation layers & Strict VFS `verify_runtime_export.py` (`5/5`) | `M29E-C2.1` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
-| `C29E-10` | Published `docs/reviews/M29E_CLOSURE_REPORT.md` feeding **M30** and Era 6 **M39** | `M29E-C2.2` | §1.6, §4.5 | `M29E_CLOSURE_REPORT.md` | Pending |
+| `C29E-01` | Mechanical split of `SceneVFXSystem.cpp` (`2,114`L) & `ParticleEffectSerializer.cpp` (`1,096`L); retire `Particle.hlsl` | `M29E-A0.1`, `M29E-A0.2` | §1.1 | `KiteM29ECpuVfxConcurrencyTests` | Verified (`396d6c2a`) |
+| `C29E-02` | `O(1)` hash + circular ring buffer `VFXRibbonBuilder` & lazy 3D/custom/UV/color-multiplier blocks in `ParticlePool` (`43.6%` 2D savings) | `M29E-A1.1`, `M29E-A1.2` | §1.2, §4.1 | `KiteM29ECpuVfxConcurrencyTests` | Verified (`e21d1254`, `b312da91`) |
+| `C29E-03` | `enkiTS`-parallel CPU emitter `Update()`, `PackPoolParticles()`, `BuildSortedIndices()` & `VFXCompileQueue` | `M29E-A0.2`, `M29E-A1.2` | §1.1, §4.2 | `KiteM29ECpuVfxConcurrencyTests` | Verified (`566e1a42`, `b312da91`) |
+| `C29E-04` | Stage-batched `VFXSimulationPass` (`<= 4` barriers/frame), `DispatchIndirect`, wave prefix-sum & cached descriptors | `M29E-B1.2`, `M29E-B2.1`, `M29E-B2.2` | §1.3, §4.3 | `KiteM29EGpuSimAndExposedCBVTests` | Verified (`b751b78f`, `ee34f035`, `25f33e95`) |
+| `C29E-05` | Live `u_VFXExposedParams[16]` CBV bindings (`0` DXC recompiles when editing/overriding parameters) | `M29E-B1.1`, `M29E-B2.2` | §1.4, §4.2 | `KiteM29EGpuSimAndExposedCBVTests` | Verified (`a4f3d9a0`, `25f33e95`) |
+| `C29E-06` | Compact-before-sort 4-pass 8-bit **GPU Radix Sort** replacing Bitonic Sort up to `131,072` particles | `M29E-C1.1`, `M29E-C2.1` | §1.5, §4.4 | `KiteM29ERadixSortAndClusteredVFXTests` | Verified (`bd29095c`, `5d5b580f`) |
+| `C29E-07` | M23/M29B `space3` Clustered Lighting in `VFXParticleUber.hlsl` (`<= 64` DWORDs, `0` push constants) | `M29E-C1.2`, `M29E-C2.1` | §1.6, §4.4 | `KiteM29ERadixSortAndClusteredVFXTests` | Verified (`a2b6bae8`, `5d5b580f`) |
+| `C29E-08` | Multi-light (`>= 64` Point/Spot) `PSNR >= 40 dB` D3D12/Vulkan parity & `VFXPools` telemetry accuracy | `M29E-C1.2`, `M29E-C2.1` | §1.6, §2 | `KiteM29ERadixSortAndClusteredVFXTests` | Verified (`PSNR=100 dB`, `5d5b580f`) |
+| `C29E-09` | Zero layer violations (`check_architecture.py`), clean validation layers & Strict VFS `verify_runtime_export.py` (`5/5`) | `M29E-C2.1` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Verified (`969` files / `5/5` Release) |
+| `C29E-10` | Published `docs/reviews/M29E_CLOSURE_REPORT.md` feeding **M30** and Era 6 **M39** | `M29E-C2.2` | §1.6, §4.5 | `M29E_CLOSURE_REPORT.md` | Verified |
 
 ---
 
