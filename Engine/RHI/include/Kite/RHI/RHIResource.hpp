@@ -118,6 +118,10 @@ namespace Kite::RHI {
         KITE_API RHIResourceLease PublishBufferCBV(std::string name, nri::Descriptor* descriptor,
             const RHIResourceLease& backing, std::function<void()> cleanup);
         KITE_API std::vector<RHIResourceAccess> GetAccesses(const RHIResourceLease& resource) const;
+        KITE_API bool CollectDescriptorReadTargets(const void* alias,
+                                                   bool includeTextures,
+                                                   std::vector<nri::Texture*>& outTextures,
+                                                   std::vector<nri::Buffer*>& outBuffers) const;
         KITE_API bool SetAccessValidator(const void* commands, const void* owner,
             std::function<bool(const RHIResourceAccess&)> validator);
         KITE_API void ClearAccessValidator(const void* commands, const void* owner);

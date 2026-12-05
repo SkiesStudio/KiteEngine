@@ -3,9 +3,57 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 
 namespace Kite::RHI {
     namespace {
+        struct TransientReqCacheEntry {
+            RHITransientDesc Desc;
+            RHITransientRequirements Req;
+        };
+
+        struct TransientReqCacheState {
+            std::mutex Mutex;
+            uint64_t Epoch = 0;
+            size_t Count = 0;
+            std::unordered_map<uint64_t, std::vector<TransientReqCacheEntry>> Buckets;
+        };
+
+        TransientReqCacheState& GetTransientReqCache() {
+            static TransientReqCacheState cache;
+            return cache;
+        }
+
+        uint64_t MixHash(uint64_t seed, uint64_t val) {
+            seed ^= val + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2);
+            return seed;
+        }
+
+        uint64_t HashTransientDescription(const RHITransientDesc& desc) {
+            uint64_t h = static_cast<uint64_t>(desc.index()) + 0x517cc1b727220a95ull;
+            if (const auto* tex = std::get_if<RHITextureDesc>(&desc)) {
+                h = MixHash(h, tex->Width);
+                h = MixHash(h, tex->Height);
+                h = MixHash(h, tex->Depth);
+                h = MixHash(h, tex->Is3D() ? 1ull : 0ull);
+                h = MixHash(h, tex->MipLevels);
+                h = MixHash(h, tex->ArrayLayers);
+                h = MixHash(h, tex->SampleCount);
+                h = MixHash(h, tex->IsCubeMap ? 1ull : 0ull);
+                h = MixHash(h, static_cast<uint64_t>(tex->Format));
+                h = MixHash(h, static_cast<uint64_t>(tex->Usage));
+            } else {
+                const auto& buf = std::get<RHIBufferDesc>(desc);
+                h = MixHash(h, buf.Size);
+                h = MixHash(h, buf.StructureStride);
+                h = MixHash(h, static_cast<uint64_t>(buf.Usage));
+                h = MixHash(h, static_cast<uint64_t>(buf.MemoryLocation));
+                h = MixHash(h, buf.ByteAddress ? 1ull : 0ull);
+            }
+            return h;
+        }
+
         uint64_t AlignUpBytes(uint64_t value, uint64_t alignment) {
             const uint64_t effective = std::max<uint64_t>(1ull, alignment);
             const uint64_t rem = value % effective;
@@ -137,12 +185,48 @@ namespace Kite::RHI {
         return true;
     }
     bool RHITransientResources::QueryRequirements(const RHITransientDesc& description, RHITransientRequirements& requirements) {
+        auto& device = RHIDevice::Get();
+        const uint64_t epoch = device.GetEpoch();
+        const bool useCache = (epoch != 0ull) && !static_cast<bool>(ScopedRHIFault::CurrentHook());
+        const uint64_t key = useCache ? HashTransientDescription(description) : 0ull;
+        if (useCache) {
+            auto& cache = GetTransientReqCache();
+            std::lock_guard lock(cache.Mutex);
+            if (cache.Epoch != epoch) {
+                cache.Buckets.clear();
+                cache.Count = 0;
+                cache.Epoch = epoch;
+            }
+            if (const auto it = cache.Buckets.find(key); it != cache.Buckets.end()) {
+                for (const auto& entry : it->second) {
+                    if (SameTransientDescription(entry.Desc, description)) {
+                        requirements = entry.Req;
+                        return true;
+                    }
+                }
+            }
+        }
         nri::MemoryDesc queried{};
         const auto* texture = std::get_if<RHITextureDesc>(&description);
         const bool ok = texture ? RHITexture::QueryMemoryRequirements(*texture, queried) :
             RHIBuffer::QueryMemoryRequirements(std::get<RHIBufferDesc>(description), queried);
         if (!ok || !queried.size || !queried.alignment) return false;
-        requirements = BuildTransientRequirements(RHIDevice::Get(), description, queried);
+        requirements = BuildTransientRequirements(device, description, queried);
+        if (useCache) {
+            auto& cache = GetTransientReqCache();
+            std::lock_guard lock(cache.Mutex);
+            if (cache.Epoch != epoch) {
+                cache.Buckets.clear();
+                cache.Count = 0;
+                cache.Epoch = epoch;
+            }
+            if (cache.Count >= 512u) {
+                cache.Buckets.clear();
+                cache.Count = 0;
+            }
+            cache.Buckets[key].push_back({ description, requirements });
+            ++cache.Count;
+        }
         return true;
     }
     bool RHITransientResources::InitPlaced(const std::vector<RHITransientDesc>& descriptions, const std::vector<uint32_t>& blocks) {

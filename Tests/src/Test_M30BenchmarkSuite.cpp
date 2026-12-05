@@ -6,9 +6,11 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -301,6 +303,19 @@ namespace {
                       << "commandRecordMs[n=" << cmdRecSummary.SampleCount << ", p50=" << cmdRecSummary.P50
                       << ", p95=" << cmdRecSummary.P95 << ", max=" << cmdRecSummary.Max << "] "
                       << "aliasRatio=" << lastDiag.TransientAliasingRatio << "\n";
+            {
+                auto sortedPasses = lastDiag.Passes;
+                std::sort(sortedPasses.begin(), sortedPasses.end(),
+                          [](const auto& a, const auto& b) { return a.CPUTimeMilliseconds > b.CPUTimeMilliseconds; });
+                std::cout << "[INFO] Top CPU passes (" << label << "): ";
+                const size_t limit = std::min<size_t>(5u, sortedPasses.size());
+                for (size_t pi = 0; pi < limit; ++pi) {
+                    if (pi > 0u) std::cout << ", ";
+                    std::cout << sortedPasses[pi].Name << "(" << std::fixed << std::setprecision(2)
+                              << sortedPasses[pi].CPUTimeMilliseconds << "ms)";
+                }
+                std::cout << "\n";
+            }
         }
 
         if (args.EnableValidation) {

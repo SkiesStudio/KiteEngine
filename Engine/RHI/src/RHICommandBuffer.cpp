@@ -179,13 +179,15 @@ namespace Kite::RHI {
     }
     bool RHICommandBuffer::DeclareDescriptorRead(const void* descriptor) {
         auto& resources = RHIDevice::Get().GetResources();
-        auto resource = resources.AcquireNative(descriptor);
-        if (!resource) return true; // explicitly borrowed native adapter
-        const auto pins = resources.Pin(resource);
-        if (!resources.HasAccessValidator(m_CommandBuffer))
-            for (auto* texture : resources.GetPinnedTextures(pins))
-                TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
-        for (auto* buffer : resources.GetPinnedBuffers(pins))
+        std::vector<nri::Texture*> textures;
+        std::vector<nri::Buffer*> buffers;
+        if (!resources.CollectDescriptorReadTargets(
+                descriptor, !resources.HasAccessValidator(m_CommandBuffer), textures, buffers)) {
+            return true; // explicitly borrowed native adapter
+        }
+        for (auto* texture : textures)
+            TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+        for (auto* buffer : buffers)
             TransitionBuffer(buffer, RHIAccess::None, RHIAccess::ConstantBuffer, RHIPipelineStage::None, RHIPipelineStage::AllShaders);
         return CanRecord();
     }
