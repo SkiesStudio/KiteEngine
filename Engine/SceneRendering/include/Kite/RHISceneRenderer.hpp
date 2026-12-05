@@ -38,6 +38,7 @@
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/ViewContext.hpp>
 #include <Kite/RenderPass.hpp>
+#include <Kite/RenderFeature.hpp>
 #include <Kite/RenderTransientFrame.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/LightingService.hpp>
@@ -565,6 +566,7 @@ namespace Kite {
         const LightingFrame& GetLightingFrame() const { return m_LastLightingFrame; }
         const ReflectionFrame& GetReflectionFrame() const { return m_LastReflectionFrame; }
         const GIFrame& GetGIFrame() const { return m_LastGIFrame; }
+        const RenderFeatureRegistry& GetFeatureRegistry() const { return m_FeatureRegistry; }
 
         using CustomPipelineKey = Kite::CustomPipelineKey;
         using CustomPipelineKeyHash = Kite::CustomPipelineKeyHash;
@@ -783,6 +785,7 @@ namespace Kite {
         ViewContext m_CaptureViewContext;
         ViewContext m_PlanarViewContext;
         RenderPassScheduler m_PassScheduler;
+        RenderFeatureRegistry m_FeatureRegistry;
 
         LightingService m_LightingService;
         ReflectionService m_ReflectionService;

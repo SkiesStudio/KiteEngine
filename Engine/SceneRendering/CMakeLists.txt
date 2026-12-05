@@ -2,6 +2,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneViewDispatcher.cpp
     src/SceneExtraction.cpp
     src/RenderService.cpp
+    src/RenderFeature.cpp
     src/RenderRollout.cpp
     src/RenderSnapshotQueue.cpp
     src/RenderWorker.cpp

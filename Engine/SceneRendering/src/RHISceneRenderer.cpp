@@ -429,6 +429,7 @@ namespace Kite {
             (void)RHITransientResources::ProbeAliasing();
         }
 
+        RegisterBuiltInRenderFeatures(m_FeatureRegistry);
         m_Initialized = true;
         reportProgress(1.0f, "Render pipeline ready");
         KITE_CORE_INFO("RHISceneRenderer: Successfully initialized with PushConstant transform streaming, 16x Anisotropic Filtering, Descriptor Pools, Forward+ Multi-Light Buffer, Film-Grade Tone Mapping & Anti-Aliasing (FXAA/MSAA).");
@@ -437,6 +438,7 @@ namespace Kite {
 
     void RHISceneRenderer::Shutdown() {
         m_PassScheduler.Clear();
+        m_FeatureRegistry.Clear();
         m_TransientScope.ClearPublished();
         m_TransientCache.Clear();
         m_TransientGenerationByView.fill(0);

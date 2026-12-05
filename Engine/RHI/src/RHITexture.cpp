@@ -268,7 +268,8 @@ namespace Kite::RHI {
         if (desc.Usage & RHITextureUsage::Storage) {
             nri::TextureViewDesc uavView = {};
             uavView.texture = m_Texture;
-            uavView.type = desc.IsArray2D() ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
+            const bool isStorageArray = !isVolume && (desc.IsArray2D() || desc.IsCubeMap);
+            uavView.type = isStorageArray ? nri::TextureView::STORAGE_TEXTURE_ARRAY : nri::TextureView::STORAGE_TEXTURE;
             uavView.format = ToNRIFormat(desc.Format);
             uavView.mipOffset = 0;
             uavView.mipNum = 1;

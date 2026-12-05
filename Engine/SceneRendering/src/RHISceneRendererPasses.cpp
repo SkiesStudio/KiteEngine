@@ -1,4 +1,5 @@
 #include "RHISceneRendererPasses.hpp"
+#include "RHISceneRendererFrameState.hpp"
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
@@ -2680,105 +2681,51 @@ namespace Kite {
             sceneDepthDSV != nullptr, captureActive, useDDGI, exportTimestamps
         });
 
-        // Register persistent IRenderPass objects / stages cleanly with RenderPassScheduler.
-        if (m_VFXSimulationPass) {
-            m_PassScheduler.AddBorrowed(*m_VFXSimulationPass);
-        }
-        if (m_VFXViewPreparePass) {
-            m_PassScheduler.AddBorrowed(*m_VFXViewPreparePass);
-        }
-        m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->LightingAndShadowsStage());
-        if (m_ClusterLightCullPass) {
-            m_PassScheduler.AddBorrowed(*m_ClusterLightCullPass);
-        }
-        if (!useDecals) {
-            if (useGTAO) {
-                m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
-            }
-            m_PassScheduler.AddBorrowed(*m_GTAOPass);
-        }
-        m_PassScheduler.AddBorrowed(*m_DDGIPass);
-        if (m_ComputeSkinningArena && m_ComputeSkinningArena->HasActiveDispatches()) {
-            m_PassScheduler.AddBorrowed(m_ComputeSkinningArena->StagePass());
-        }
-        if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DAGSelectStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase1CullStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->RasterStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->HiZMaxStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RetestStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RasterStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->SWRasterStage());
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DepthExportStage());
-            if (useDecals) {
-                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Stage1ExtractStage());
-            }
-        }
-        m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->CameraIndirectCullStage());
-        if (useDecals) {
-            m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->PreOpaqueStage());
-            m_PassScheduler.AddBorrowed(*m_GTAOPass);
-            if (m_DecalBufferPass) {
-                m_PassScheduler.AddBorrowed(m_DecalBufferPass->TileCullStage());
-                m_PassScheduler.AddBorrowed(m_DecalBufferPass->ProjectStage());
-            }
-        } else {
-            if (useForwardDepthPrepass) {
-                m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->ForwardDepthPrepassStage());
-            }
-            if (needDecalZeroClear && m_DecalBufferPass) {
-                m_PassScheduler.AddBorrowed(m_DecalBufferPass->ClearCorrespondenceStage());
-            }
-        }
-        if (useVSM && m_VSMRenderPass) {
-            m_PassScheduler.AddBorrowed(m_VSMRenderPass->MarkPagesStage());
-            m_PassScheduler.AddBorrowed(m_VSMRenderPass->DirtyPyramidStage());
-            if (m_VSMClusterCull && m_VSMClusterCull->IsComputeReady()) {
-                m_PassScheduler.AddBorrowed(m_VSMClusterCull->StagePass());
-                if (m_VSMShadowRaster && m_VSMShadowRaster->IsRasterReady()) {
-                    m_PassScheduler.AddBorrowed(m_VSMShadowRaster->StagePass());
-                }
-            }
-        }
-        m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
-        if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->BinClassifyStage());
-            if (m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
-                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->MaterialEvaluateStage());
-                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DeferredLightingStage());
-            } else {
-                m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->ResolveStage());
-            }
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->CompositeStage());
-        }
-        if (!useSurfaceNormalPrepass) {
-            m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
-        }
-        m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->MotionVectorsStage());
-        if (useVelocity && useVisibilityBuffer && m_VisibilityBufferScenePass) {
-            m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->MotionVectorsVisCompositeStage());
-        }
-        m_PassScheduler.AddBorrowed(*m_SubsurfaceScatteringPass);
-        m_PassScheduler.AddBorrowed(*m_SSRPass);
-        m_PassScheduler.AddBorrowed(*m_PlanarReflectionPass);
-        m_PassScheduler.AddBorrowed(*m_FroxelFogPass);
-        if (m_VFXTranslucentPass) {
-            m_PassScheduler.AddBorrowed(m_VFXTranslucentPass->PreTransparentStage());
-        }
-        m_PassScheduler.AddBorrowed(*m_TransparentAndRefractionPass);
-        if (m_VFXTranslucentPass) {
-            m_PassScheduler.AddBorrowed(m_VFXTranslucentPass->PostTransparentStage());
-        }
-        m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage());
-        m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->ReactiveMaskStage());
-        m_PassScheduler.AddBorrowed(*m_PostProcessPass);
-        if (useVisibilityBuffer && m_VisibilityBufferScenePass &&
-            visBinding.VisualizeMode != NaniteVisualizeMode::None) {
-            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->NaniteVisualizeStage());
-        }
-        m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->PhysicsDebugOverlayStage());
-        m_PassScheduler.AddBorrowed(*m_ReflectionCapturePass);
-        m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ExportStage());
+        // Register persistent IRenderPass objects via RenderFeatureRegistry.
+        RHISceneRendererFeatureFrameState featureState{};
+        featureState.UseDecals = useDecals;
+        featureState.UseGTAO = useGTAO;
+        featureState.UseVisibilityBuffer = useVisibilityBuffer;
+        featureState.UseForwardDepthPrepass = useForwardDepthPrepass;
+        featureState.NeedDecalZeroClear = needDecalZeroClear;
+        featureState.UseVSM = useVSM;
+        featureState.UseSurfaceNormalPrepass = useSurfaceNormalPrepass;
+        featureState.UseVelocity = useVelocity;
+        featureState.EnableNaniteVisualize = (visBinding.VisualizeMode != NaniteVisualizeMode::None);
+        featureState.VFXSimulationPass = m_VFXSimulationPass.get();
+        featureState.VFXViewPreparePass = m_VFXViewPreparePass.get();
+        featureState.VFXTranslucentPass = m_VFXTranslucentPass.get();
+        featureState.ForwardOpaquePass = m_ForwardOpaquePass.get();
+        featureState.ClusterLightCullPass = m_ClusterLightCullPass.get();
+        featureState.GeometrySurfacePass = m_GeometrySurfacePass.get();
+        featureState.GTAOPass = m_GTAOPass.get();
+        featureState.DDGIPass = m_DDGIPass.get();
+        featureState.ComputeSkinningArenaPtr = m_ComputeSkinningArena.get();
+        featureState.VisibilityBufferScenePass = m_VisibilityBufferScenePass.get();
+        featureState.DecalBufferPass = m_DecalBufferPass.get();
+        featureState.VSMRenderPass = m_VSMRenderPass.get();
+        featureState.VSMClusterCull = m_VSMClusterCull.get();
+        featureState.VSMShadowRaster = m_VSMShadowRaster.get();
+        featureState.SubsurfaceScatteringPass = m_SubsurfaceScatteringPass.get();
+        featureState.SSRPass = m_SSRPass.get();
+        featureState.PlanarReflectionPass = m_PlanarReflectionPass.get();
+        featureState.FroxelFogPass = m_FroxelFogPass.get();
+        featureState.TransparentAndRefractionPass = m_TransparentAndRefractionPass.get();
+        featureState.SkyboxAndResolvePass = m_SkyboxAndResolvePass.get();
+        featureState.PostProcessPass = m_PostProcessPass.get();
+        featureState.ReflectionCapturePass = m_ReflectionCapturePass.get();
+
+        RenderFeatureContext featureCtx{};
+        featureCtx.Renderer = this;
+        featureCtx.View = &viewCtx;
+        featureCtx.Graph = &graph;
+        featureCtx.World = &world;
+        featureCtx.Settings = &settings;
+        featureCtx.Policy = &backendPolicy;
+        featureCtx.FrameState = &featureState;
+
+        m_FeatureRegistry.SetupAll(featureCtx);
+        m_FeatureRegistry.RegisterAllPasses(featureCtx, m_PassScheduler);
 
         RenderPassContext passContext;
         passContext.World = &world;
@@ -3283,6 +3230,7 @@ namespace Kite {
             cmdCounters.TrianglesSubmitted,
             cmdCounters.PrimitivesSubmitted,
             0ull);
+        m_FeatureRegistry.PublishAllDiagnostics(featureCtx);
         return m_LastRenderSucceeded;
     }
 }
