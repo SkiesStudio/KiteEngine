@@ -1,6 +1,6 @@
 # Milestone 35 — Production Foliage & Vegetation Ecosystem Plan (`Plugins/Foliage`, Hierarchical Wind, Grass Interaction & Impostors)
 
-**Status:** Proposed — scheduled directly atop [Milestone 33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) (parallel or post-[Milestone 34](../MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md)) in Era 5; execution starts only when explicitly released.  
+**Status:** **Completed & Verified (`feat/m33-terrain-spline`)** — built atop [Milestone 33](../MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md) and [Milestone 34](../MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md); see [Closure Report](../../reviews/M35_CLOSURE_REPORT.md) (interactive Editor GUI viewport visual inspection: `NOT RUN`).  
 **Execution Structure:** **4 Release Waves / 8 Batches (`M35-A0`..`M35-D2`) / 16 Atomic Checkpoints (`M35-A0.1` → `M35-D2.2`)** across Phases `64.0`–`64.3`, covering **12 canonical requirements (`C35-01`..`C35-12`)**.  
 **Baseline:** Post-M33 (`Plugins/Terrain`, `Plugins/Spline`, `ProceduralGeometryServiceId = 7`, `PhysicsServiceId = 4`, `NavigationServiceId = 5`, `EditorViewportToolServiceId = 8`, `WorldQueryServiceId = 9`, `PluginBusServiceId = 10`, `AssetIOServiceId = 11`, `ScriptableEntity` ABI v5), M32 (`EngineWind` `b12`), M23 (`GPUIndirectCuller`/`space8`), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), M21 (`KTDC`/`KTPK` v2), and M14/M16 `RenderMaterialData` `Subsurface`.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -65,18 +65,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C35-01` | `ExtensionInstancedBatch` (`64B` `FoliageInstancePOD`) + `GPUIndirectCuller` (`space8`) + `RG16_FLOAT` Persistent Grass Bend Map + M24 `"FoliageInstances"` | `M35-A0.1`, `M35-A0.2` | §1.1, §4.1 | `FoliageSDKTests` | Pending |
-| `C35-02` | `StructSize`-tiered `SDK::ProceduralGeometryServiceId = 7` (`UpsertInstancedBatch`, `UpdateInstancedMask`, `DestroyInstancedBatch`, `SetFoliageInteractionStamps`) | `M35-A0.2` | §1.1, §4.1 | `FoliageSDKTests`, `ArchitectureBoundaryChecks` | Pending |
-| `C35-03` | SDK-native `Plugins/Foliage` (`kite.foliage -> kite.terrain, kite.spline`), `FoliageSpeciesAsset`, `KTDC` `FOLI` `64m×64m` spatial cells | `M35-A1.1`, `M35-A1.2` | §1.2, §4.1 | `FoliageSDKTests`, `ArchitectureBoundaryChecks` | Pending |
-| `C35-04` | Deterministic Poisson-disk spacing exclusion & parent-child ecological clustering + Spline road/river exclusion corridors | `M35-B1.1`, `M35-B2.2` | §1.2, §4.2 | `FoliageScatterTests` | Pending |
-| `C35-05` | Terrain ground-albedo sampling (`GroundColorTintRGBA8`), parallel `enkiTS` cell generation & optional M34 streaming coordination | `M35-B1.2`, `M35-B2.2` | §1.2, §4.2 | `FoliageScatterTests` | Pending |
-| `C35-06` | `FoliageEditor` Paint/Erase/DensityScale/ReSeed/SinglePlace brushes, `< 64 KB` cell-delta Undo & M24 `FoliageCells`/`FoliageCollisionPool`/`GrassBendMap` | `M35-B2.1`, `M35-B2.2` | §1.2, §1.6, §4.2 | `FoliageScatterTests` | Pending |
-| `C35-07` | `FoliageWindBend` (`3-tier Hierarchical Tree Wind`, `GrassBendMap` + `BendSpheres`, Ground-Color Root Blend, Two-Sided Subsurface, `< 64` DWORDs) | `M35-C1.1`, `M35-C2.2` | §1.3, §4.3 | `FoliageRenderingTests` | Pending |
-| `C35-08` | Screen-space Dithered LOD Cross-Fade, Distance Scale-to-Zero Fade & Per-Species Shadow Policy (`Full` / `NearOnly` / `None`) | `M35-C1.2`, `M35-C2.2` | §1.4, §4.3 | `FoliageRenderingTests` | Pending |
-| `C35-09` | Automated Octahedral Impostor Baker generating `.kitetex` BC7/BC5 albedo/normal/depth atlases for far tree LODs | `M35-C2.1`, `M35-C2.2` | §1.4, §4.3 | `FoliageRenderingTests` | Pending |
-| `C35-10` | `FoliagePhysicsPool` dynamic proximity Jolt `Capsule`/`Cylinder` trunk colliders (`30–50m` pool) + optional M31 NavMesh obstacles | `M35-D1.1`, `M35-D2.2` | §1.5, §4.4 | `FoliagePhysicsAndInteractionTests` | Pending |
-| `C35-11` | `FellFoliageInstance` (`Instance-to-Entity Swap` via `ScriptableEntity` ABI v5 masking instance & spawning Dynamic Prefab) | `M35-D1.2`, `M35-D2.2` | §1.5, §4.4 | `FoliagePhysicsAndInteractionTests` | Pending |
-| `C35-12` | Headless `FoliageCooker` (`KTDC` `FOLI` + `.kitetex` impostors in `KTPK` v2), `AssetLinter` `F001`–`F004`, Strict VFS Runtime | `M35-D2.1`, `M35-D2.2` | §1.6, §4.4 | `FoliagePhysicsAndInteractionTests`, `ArchitectureBoundaryChecks` | Pending |
+| `C35-01` | `ExtensionInstancedBatch` (`64B` `FoliageInstancePOD`) + `GPUIndirectCuller` (`space8`) + `RG16_FLOAT` Persistent Grass Bend Map + M24 `"FoliageInstances"` | `M35-A0.1`, `M35-A0.2` | §1.1, §4.1 | `FoliageSDKTests` | Verified |
+| `C35-02` | `StructSize`-tiered `SDK::ProceduralGeometryServiceId = 7` (`UpsertInstancedBatch`, `UpdateInstancedMask`, `DestroyInstancedBatch`, `SetFoliageInteractionStamps`) | `M35-A0.2` | §1.1, §4.1 | `FoliageSDKTests`, `ArchitectureBoundaryChecks` | Verified |
+| `C35-03` | SDK-native `Plugins/Foliage` (`kite.foliage -> kite.terrain, kite.spline`), `FoliageSpeciesAsset`, `KTDC` `FOLI` `64m×64m` spatial cells | `M35-A1.1`, `M35-A1.2` | §1.2, §4.1 | `FoliageSDKTests`, `ArchitectureBoundaryChecks` | Verified |
+| `C35-04` | Deterministic Poisson-disk spacing exclusion & parent-child ecological clustering + Spline road/river exclusion corridors | `M35-B1.1`, `M35-B2.2` | §1.2, §4.2 | `FoliageScatterTests` | Verified |
+| `C35-05` | Terrain ground-albedo sampling (`GroundColorTintRGBA8`), parallel `enkiTS` cell generation & optional M34 streaming coordination | `M35-B1.2`, `M35-B2.2` | §1.2, §4.2 | `FoliageScatterTests` | Verified |
+| `C35-06` | `FoliageEditor` Paint/Erase/DensityScale/ReSeed/SinglePlace brushes, `< 64 KB` cell-delta Undo & M24 `FoliageCells`/`FoliageCollisionPool`/`GrassBendMap` | `M35-B2.1`, `M35-B2.2` | §1.2, §1.6, §4.2 | `FoliageScatterTests` | Verified |
+| `C35-07` | `FoliageWindBend` (`3-tier Hierarchical Tree Wind`, `GrassBendMap` + `BendSpheres`, Ground-Color Root Blend, Two-Sided Subsurface, `< 64` DWORDs) | `M35-C1.1`, `M35-C2.2` | §1.3, §4.3 | `FoliageRenderingTests` | Verified |
+| `C35-08` | Screen-space Dithered LOD Cross-Fade, Distance Scale-to-Zero Fade & Per-Species Shadow Policy (`Full` / `NearOnly` / `None`) | `M35-C1.2`, `M35-C2.2` | §1.4, §4.3 | `FoliageRenderingTests` | Verified |
+| `C35-09` | Automated Octahedral Impostor Baker generating `.kitetex` BC7/BC5 albedo/normal/depth atlases for far tree LODs | `M35-C2.1`, `M35-C2.2` | §1.4, §4.3 | `FoliageRenderingTests` | Verified |
+| `C35-10` | `FoliagePhysicsPool` dynamic proximity Jolt `Capsule`/`Cylinder` trunk colliders (`30–50m` pool) + optional M31 NavMesh obstacles | `M35-D1.1`, `M35-D2.2` | §1.5, §4.4 | `FoliagePhysicsAndInteractionTests` | Verified |
+| `C35-11` | `FellFoliageInstance` (`Instance-to-Entity Swap` via `ScriptableEntity` ABI v5 masking instance & spawning Dynamic Prefab) | `M35-D1.2`, `M35-D2.2` | §1.5, §4.4 | `FoliagePhysicsAndInteractionTests` | Verified |
+| `C35-12` | Headless `FoliageCooker` (`KTDC` `FOLI` + `.kitetex` impostors in `KTPK` v2), `AssetLinter` `F001`–`F004`, Strict VFS Runtime | `M35-D2.1`, `M35-D2.2` | §1.6, §4.4 | `FoliagePhysicsAndInteractionTests`, `ArchitectureBoundaryChecks` | Verified |
 
 ---
 
