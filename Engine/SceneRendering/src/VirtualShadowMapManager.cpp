@@ -47,6 +47,7 @@ namespace Kite {
             prev = {};
         }
         m_PageTableUploadPending = true;
+        m_PageTableUploadedOnGPU = false;
         return true;
     }
 
@@ -147,6 +148,7 @@ namespace Kite {
         m_Device = nullptr;
         m_DeviceEpoch = 0ull;
         m_ActiveSlot = 0u;
+        m_PageTableUploadedOnGPU = false;
         m_Initialized = false;
     }
 

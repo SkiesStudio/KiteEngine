@@ -56,6 +56,7 @@ add_library(KiteSceneRendering OBJECT
     src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/DecalBufferPass.cpp
+    src/Passes/VSMRenderPass.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

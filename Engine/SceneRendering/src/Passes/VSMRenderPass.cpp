@@ -1,0 +1,391 @@
+#include "VSMRenderPass.hpp"
+#include "PassShaderUtils.hpp"
+
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIShaderLibrary.hpp>
+
+#include <algorithm>
+#include <vector>
+
+namespace Kite::Passes {
+
+    VSMRenderPass::VSMRenderPass()
+        : m_MarkPagesStage(*this) {}
+
+    bool VSMRenderPass::Init(RHI::RHIDevice& device) {
+        if (m_Initialized && m_Device == &device && m_DeviceEpoch == device.GetEpoch()) {
+            return true;
+        }
+        Shutdown();
+
+        m_Device = &device;
+        m_DeviceEpoch = device.GetEpoch();
+        if (!CreateComputePipelines(device)) {
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void VSMRenderPass::Shutdown() {
+        for (auto& slot : m_Slots) {
+            slot.Pool.Shutdown();
+            slot.Space2Set = nullptr;
+            slot.Completion = {};
+            slot.InFlight = false;
+        }
+        m_ClearRequestsPSO = nullptr;
+        m_MarkPagesPSO = nullptr;
+        m_MarkPagesLayout.Shutdown();
+        m_ClearRequestsCS = {};
+        m_MarkPagesCS = {};
+        m_Frame.reset();
+        m_Device = nullptr;
+        m_DeviceEpoch = 0ull;
+        m_Initialized = false;
+        m_ComputeReady = false;
+        m_ActivePassSlot = 0u;
+        m_LastRecorded = false;
+    }
+
+    bool VSMRenderPass::ReloadShaders(RHI::RHIDevice& device) {
+        Shutdown();
+        return Init(device);
+    }
+
+    bool VSMRenderPass::CreateComputePipelines(RHI::RHIDevice& device) {
+        const auto policy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
+        if (!device.CanCreateResources() || !policy.Supports(BackendFeature::VirtualShadowMaps)) {
+            m_Diagnostic = "VSMRenderPass: R32_UINT storage atomics unavailable; VSM bypassed.";
+            m_ComputeReady = false;
+            return true;
+        }
+
+        const RHI::RHIShaderFormat fmt = (device.GetBackend() == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+
+        RHI::LoadedShaderSource loaded;
+        std::string loadErr;
+        if (!RHI::RHIShaderLibrary::Get().LoadShader("VSMMarkPages.hlsl", loaded, &loadErr)) {
+            m_Diagnostic = "VSMMarkPages.hlsl load failed: " + loadErr;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
+        RHI::RHIShaderCompileDesc cd{};
+        cd.Source = loaded.Source;
+        cd.SourcePath = loaded.VirtualPath;
+        cd.IncludeDirs = loaded.IncludeDirs;
+        cd.Stage = RHI::RHIShaderStage::Compute;
+        cd.Format = fmt;
+        cd.ShaderModel = "6_0";
+
+        cd.EntryPoint = "CSClearRequests";
+        auto clearRes = compiler.Compile(cd);
+        if (!clearRes.Success) {
+            m_Diagnostic = "VSMMarkPages CSClearRequests compile failed: " + clearRes.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_ClearRequestsCS = std::move(clearRes.Bytecode);
+
+        cd.EntryPoint = "CSMain";
+        auto markRes = compiler.Compile(cd);
+        if (!markRes.Success) {
+            m_Diagnostic = "VSMMarkPages CSMain compile failed: " + markRes.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_MarkPagesCS = std::move(markRes.Bytecode);
+
+        const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
+        nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
+
+        nri::DescriptorRangeDesc s2Ranges[3]{};
+        s2Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+        s2Ranges[1] = { 1u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+        s2Ranges[2] = { 2u, 2u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+
+        nri::DescriptorSetDesc s2Set{};
+        s2Set.registerSpace = 2u;
+        s2Set.ranges = s2Ranges;
+        s2Set.rangeNum = 3u;
+        s2Set.flags = nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET;
+
+        nri::PipelineLayoutDesc pl{};
+        pl.rootRegisterSpace = 0u;
+        pl.rootDescriptors = &rootCB;
+        pl.rootDescriptorNum = 1u;
+        pl.descriptorSets = &s2Set;
+        pl.descriptorSetNum = 1u;
+        pl.shaderStages = cs;
+
+        RHI::RHIAutoPipelineLayout autoCheck{};
+        autoCheck.ShaderStages = cs;
+        autoCheck.RootDescriptors.push_back(rootCB);
+        RHI::RHIAutoPipelineLayout::DescriptorSetStorage s2Storage{};
+        s2Storage.RegisterSpace = 2u;
+        s2Storage.Ranges.assign(s2Ranges, s2Ranges + 3u);
+        autoCheck.DescriptorSets.push_back(std::move(s2Storage));
+
+        const auto val = ValidateM23PipelineRootSignature(autoCheck, M23PipelineFamily::VSMMarkPagesCompute);
+        if (!val.Valid || !m_MarkPagesLayout.Init(pl)) {
+            m_Diagnostic = std::string("VSMMarkPages layout invalid: ") + val.Diagnostic;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
+        auto createPSO = [&](const RHI::RHIShaderBytecode& code, nri::Pipeline*& outPSO) {
+            RHI::RHIComputePipelineDesc pdesc{};
+            pdesc.Layout = &m_MarkPagesLayout;
+            pdesc.ComputeShader = code;
+            outPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(pdesc);
+            return outPSO != nullptr;
+        };
+        if (!createPSO(m_ClearRequestsCS, m_ClearRequestsPSO) ||
+            !createPSO(m_MarkPagesCS, m_MarkPagesPSO)) {
+            m_Diagnostic = "VSMMarkPages compute PSO creation failed.";
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
+        if (!EnsureDescriptorSlots()) {
+            m_Diagnostic = "VSMMarkPages descriptor slot creation failed.";
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+
+        m_ComputeReady = true;
+        m_Diagnostic.clear();
+        return true;
+    }
+
+    bool VSMRenderPass::EnsureDescriptorSlots() {
+        for (size_t i = 0u; i < m_Slots.size(); ++i) {
+            auto& slot = m_Slots[i];
+            if (slot.Pool.IsValid() && slot.Space2Set != nullptr) {
+                continue;
+            }
+            RHI::RHIDescriptorPoolDesc poolDesc{};
+            poolDesc.MaxDescriptorSets = 2u;
+            poolDesc.MaxTextures = 4u;
+            poolDesc.MaxStructuredBuffers = 4u;
+            poolDesc.MaxStorageStructuredBuffers = 4u;
+            poolDesc.MaxConstantBuffers = 0u;
+            poolDesc.MaxSamplers = 0u;
+            poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
+            poolDesc.DebugName = "VSMMarkPagesPool_" + std::to_string(i);
+            if (!slot.Pool.Init(poolDesc)) {
+                return false;
+            }
+            slot.Space2Set = slot.Pool.AllocateDescriptorSet(m_MarkPagesLayout, 0u);
+            if (!slot.Space2Set) {
+                return false;
+            }
+            slot.Completion = {};
+            slot.InFlight = false;
+        }
+        return true;
+    }
+
+    bool VSMRenderPass::AcquirePassSlot(size_t& outSlot) {
+        if (!m_Device || !EnsureDescriptorSlots()) return false;
+        for (size_t i = 0u; i < m_Slots.size(); ++i) {
+            if (!m_Slots[i].InFlight || !m_Slots[i].Completion || m_Device->IsCompleted(m_Slots[i].Completion)) {
+                m_Slots[i].InFlight = false;
+                outSlot = i;
+                return true;
+            }
+        }
+        (void)m_Device->WaitIdle();
+        for (auto& s : m_Slots) s.InFlight = false;
+        outSlot = 0u;
+        return true;
+    }
+
+    void VSMRenderPass::MarkSubmitted(RHI::RHICompletionToken completion) {
+        if (m_LastRecorded && m_ActivePassSlot < m_Slots.size()) {
+            m_Slots[m_ActivePassSlot].Completion = completion;
+        }
+        m_LastRecorded = false;
+    }
+
+    RenderPassResult VSMRenderPass::MarkPagesStagePass::Configure(const RenderPassContext& context) {
+        if (!m_Owner->m_Initialized || !m_Owner->m_ComputeReady ||
+            !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled ||
+            !m_Owner->m_Frame->Manager || !m_Owner->m_Frame->Manager->IsInitialized() ||
+            !m_Owner->m_Frame->SceneDepthTex || !m_Owner->m_Frame->SceneDepthTex->IsValid() ||
+            m_Owner->m_Frame->SceneDepthRes == UINT32_MAX ||
+            m_Owner->m_Frame->Width == 0u || m_Owner->m_Frame->Height == 0u ||
+            !context.Capabilities.Compute) {
+            return { RenderPassStatus::Disabled, "VSMMarkPages bypassed" };
+        }
+        return {};
+    }
+
+    void VSMRenderPass::MarkPagesStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled || !m_Owner->m_Frame->Manager) {
+            return;
+        }
+        const auto& f = *m_Owner->m_Frame;
+        auto* mgr = f.Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+
+        graph.AddPass(GetName(), {
+            { f.SceneDepthRes, RHI::RHIResourceLayout::ShaderResource, RenderGraph::Access::Read }
+        }, f.AfterPasses);
+
+        (void)graph.DeclareBuffer(GetName(), mgrSlot.MarkConstantsBuffer.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+        (void)graph.DeclareBuffer(GetName(), mgrSlot.ViewDescUploadBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        (void)graph.DeclareBuffer(
+            GetName(), mgr->GetPageRequestBuffer().AcquireLease(),
+            RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource,
+            RenderGraph::Access::ReadWrite, true);
+        (void)graph.DeclareBuffer(
+            GetName(), mgr->GetMarkStatsBuffer().AcquireLease(),
+            RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopySource,
+            RenderGraph::Access::ReadWrite, true);
+        (void)graph.DeclareBuffer(
+            GetName(), mgrSlot.PageRequestReadbackBuffer.AcquireLease(),
+            RHI::RHIAccess::CopyDest, RenderGraph::Access::Write, false);
+        (void)graph.DeclareBuffer(
+            GetName(), mgrSlot.MarkStatsReadbackBuffer.AcquireLease(),
+            RHI::RHIAccess::CopyDest, RenderGraph::Access::Write, false);
+        if (mgr->HasPendingPageTableUpload() && !mgr->GetCPUPageTable().empty()) {
+            (void)graph.DeclareBuffer(
+                GetName(), mgrSlot.PageTableUploadBuffer.AcquireLease(),
+                RHI::RHIAccess::CopySource, RenderGraph::Access::Read, true);
+            (void)graph.DeclareBuffer(
+                GetName(), mgr->GetVirtualPageTableBuffer().AcquireLease(),
+                RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceRead,
+                RenderGraph::Access::Write, false);
+        }
+    }
+
+    RenderPassResult VSMRenderPass::MarkPagesStagePass::Prepare(const RenderPassContext&) {
+        if (!m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled || !m_Owner->m_Frame->Manager) {
+            return RenderPassResult::Failed("VSMMarkPages: missing frame binding");
+        }
+        size_t passSlotIdx = 0u;
+        if (!m_Owner->AcquirePassSlot(passSlotIdx)) {
+            return RenderPassResult::Failed("VSMMarkPages: failed acquiring descriptor slot");
+        }
+        m_Owner->m_ActivePassSlot = passSlotIdx;
+
+        auto& passSlot = m_Owner->m_Slots[passSlotIdx];
+        auto* mgr = m_Owner->m_Frame->Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+
+        const std::vector<nri::Descriptor*> depthSRV = { m_Owner->m_Frame->SceneDepthTex->GetSRV() };
+        const std::vector<nri::Descriptor*> viewsSRV = { mgrSlot.ViewDescUploadBuffer.GetSRV() };
+        const std::vector<nri::Descriptor*> uavBufs = {
+            mgr->GetPageRequestBuffer().GetUAV(),
+            mgr->GetMarkStatsBuffer().GetUAV()
+        };
+        if (!depthSRV[0] || !viewsSRV[0] || !uavBufs[0] || !uavBufs[1] ||
+            !passSlot.Pool.UpdateTextureRange(passSlot.Space2Set, 0u, 0u, depthSRV) ||
+            !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 1u, 0u, viewsSRV) ||
+            !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 2u, 0u, uavBufs)) {
+            return RenderPassResult::Failed("VSMMarkPages: failed updating descriptor set");
+        }
+        return {};
+    }
+
+    RenderPassResult VSMRenderPass::MarkPagesStagePass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Manager) {
+            return RenderPassResult::Failed("VSMMarkPages: missing command buffer or frame binding");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VSMMarkPages: RenderGraph BeginPass failed");
+        }
+
+        auto& cmd = *context.Commands;
+        const auto& f = *m_Owner->m_Frame;
+        auto* mgr = f.Manager;
+        auto& mgrSlot = mgr->GetActiveSlot();
+        auto& passSlot = m_Owner->m_Slots[m_Owner->m_ActivePassSlot];
+
+        passSlot.InFlight = true;
+        passSlot.Completion = {};
+        m_Owner->m_LastRecorded = true;
+
+        cmd.KeepAlive(passSlot.Pool.AcquireLease());
+        cmd.KeepAlive(mgrSlot.MarkConstantsBuffer.AcquireLease());
+        cmd.KeepAlive(mgrSlot.ViewDescUploadBuffer.AcquireLease());
+        cmd.KeepAlive(mgrSlot.PageRequestReadbackBuffer.AcquireLease());
+        cmd.KeepAlive(mgrSlot.MarkStatsReadbackBuffer.AcquireLease());
+        cmd.KeepAlive(mgr->GetPageRequestBuffer().AcquireLease());
+        cmd.KeepAlive(mgr->GetMarkStatsBuffer().AcquireLease());
+
+        if (mgr->HasPendingPageTableUpload() && !mgr->GetCPUPageTable().empty()) {
+            cmd.KeepAlive(mgrSlot.PageTableUploadBuffer.AcquireLease());
+            cmd.KeepAlive(mgr->GetVirtualPageTableBuffer().AcquireLease());
+            const RHI::RHIAccess prevAccess = mgr->HasUploadedPageTable()
+                ? RHI::RHIAccess::ShaderResourceRead
+                : RHI::RHIAccess::None;
+            const uint64_t bytes = static_cast<uint64_t>(mgr->GetCPUPageTable().size()) * sizeof(uint32_t);
+            cmd.TransitionBuffer(mgr->GetVirtualPageTableBuffer().GetNative(), prevAccess, RHI::RHIAccess::CopyDest);
+            cmd.CopyBuffer(
+                *mgr->GetVirtualPageTableBuffer().GetNative(), 0ull,
+                *mgrSlot.PageTableUploadBuffer.GetNative(), 0ull,
+                bytes);
+            cmd.TransitionBuffer(
+                mgr->GetVirtualPageTableBuffer().GetNative(), RHI::RHIAccess::CopyDest, RHI::RHIAccess::ShaderResourceRead);
+            mgr->MarkPageTableUploaded();
+            mgr->ClearPendingPageTableUpload();
+        }
+
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner->m_MarkPagesLayout);
+        passSlot.Pool.Bind(cmd.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0u, passSlot.Space2Set, nri::BindPoint::COMPUTE);
+        cmd.SetRootDescriptor(0u, mgrSlot.MarkConstantsBuffer.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+
+        const uint32_t entryCount = kVSMPageTableMaxEntries;
+        const uint32_t clearGroups = std::max(1u, (entryCount + 63u) / 64u);
+        cmd.SetPipeline(m_Owner->m_ClearRequestsPSO);
+        cmd.Dispatch(clearGroups, 1u, 1u);
+
+        RHI::RHIBarrierGroup uavBarrier;
+        uavBarrier.AddGlobal({
+            RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIAccess::ShaderResourceStorage,
+            RHI::RHIPipelineStage::ComputeShader,
+            RHI::RHIPipelineStage::ComputeShader });
+        cmd.PipelineBarrier(uavBarrier);
+
+        if (!mgr->GetViews().empty()) {
+            cmd.SetPipeline(m_Owner->m_MarkPagesPSO);
+            cmd.Dispatch((f.Width + 7u) / 8u, (f.Height + 7u) / 8u, 1u);
+        }
+
+        // Copy GPU page-request bitmask and mark statistics into slot readback buffers
+        const uint64_t reqBytes = static_cast<uint64_t>(kVSMPageTableMaxEntries) * sizeof(uint32_t);
+        const uint64_t statsBytes = 4ull * sizeof(uint32_t);
+        cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
+        cmd.TransitionBuffer(mgr->GetMarkStatsBuffer().GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
+        cmd.CopyBuffer(*mgrSlot.PageRequestReadbackBuffer.GetNative(), 0ull, *mgr->GetPageRequestBuffer().GetNative(), 0ull, reqBytes);
+        cmd.CopyBuffer(*mgrSlot.MarkStatsReadbackBuffer.GetNative(), 0ull, *mgr->GetMarkStatsBuffer().GetNative(), 0ull, statsBytes);
+        cmd.TransitionBuffer(mgr->GetPageRequestBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+        cmd.TransitionBuffer(mgr->GetMarkStatsBuffer().GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
+
+        if (f.DispatchCount) {
+            *f.DispatchCount += mgr->GetViews().empty() ? 1u : 2u;
+        }
+        if (!cmd.IsRecording()) {
+            return RenderPassResult::Failed("VSMMarkPages: command recording failed: " + context.Graph->GetError());
+        }
+        return {};
+    }
+
+    void VSMRenderPass::MarkPagesStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+} // namespace Kite::Passes

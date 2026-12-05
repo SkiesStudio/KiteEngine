@@ -2231,7 +2231,11 @@ namespace Kite::Passes {
             opaqueUses.push_back({fs.DecalDBufferNormalRes, Layout::ShaderResource});
             opaqueUses.push_back({fs.DecalDBufferRoughMetalRes, Layout::ShaderResource});
         }
-        graph.AddPass("OpaqueAndSky", std::move(opaqueUses));
+        std::vector<std::string> afterPasses;
+        if (fs.UseVSM) {
+            afterPasses.emplace_back("VSMMarkPages");
+        }
+        graph.AddPass("OpaqueAndSky", std::move(opaqueUses), std::move(afterPasses));
     }
 
     RenderPassResult ForwardOpaquePass::Prepare(const RenderPassContext& context) {

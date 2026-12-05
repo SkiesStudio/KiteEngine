@@ -2,6 +2,7 @@
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
+#include "Passes/VSMRenderPass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -32,6 +33,7 @@
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
@@ -618,6 +620,7 @@ namespace Kite {
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
             !captureActive && !planarActive && activeSampleCount == 1 &&
             sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
+            sceneDepthWrapper != nullptr && sceneDepthWrapper->IsValid() && sceneDepthWrapper->GetSRV() != nullptr &&
             viewportPixelRect.IsFullTarget(width, height) &&
             m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
             m_GeometryArena && m_GeometryArena->IsValid();
@@ -1922,10 +1925,28 @@ namespace Kite {
         routeInput.ActiveDecalCount = static_cast<uint32_t>(activeDecalIndices.size());
         routeInput.BindlessTier = activeBindlessTier;
         m_LastEffectiveViewRoute = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
-        const bool useVSM =
+        const uint64_t vsmViewKey = (view.Kind == RenderViewKind::Main)
+            ? 0ull
+            : (m_ActiveViewOverrides ? m_ActiveViewOverrides->ViewInstanceKey : 0ull);
+        VirtualShadowMapManager* activeVSMManager = nullptr;
+        bool useVSM =
             m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps &&
             !captureActive && !planarActive && activeSampleCount == 1 &&
-            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV;
+            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
+            sceneDepthWrapper != nullptr && sceneDepthWrapper->IsValid() && sceneDepthWrapper->GetSRV() != nullptr &&
+            m_VSMRenderPass && m_VSMRenderPass->IsInitialized() && m_VSMRenderPass->SupportsVSM();
+        if (useVSM) {
+            auto& mgrSlotPtr = m_VSMManagersByView[vsmViewKey];
+            if (!mgrSlotPtr) {
+                mgrSlotPtr = std::make_unique<VirtualShadowMapManager>();
+            }
+            if (!mgrSlotPtr->Init(*m_Device, settings.VSMPhysicalPoolBudgetMB) ||
+                !mgrSlotPtr->BeginFrame(world, camera, settings, width, height, viewCtx.Diagnostics().GetFrame().FrameIndex)) {
+                useVSM = false;
+            } else {
+                activeVSMManager = mgrSlotPtr.get();
+            }
+        }
         if (!useVSM && m_LastEffectiveViewRoute.ShadowRoute == EffectiveShadowRoute::VirtualShadowMaps) {
             m_LastEffectiveViewRoute.ShadowRoute = EffectiveShadowRoute::M23CascadedAndLocal;
             m_LastEffectiveViewRoute.ForwardDepthPrepassRequired = false;
@@ -1967,6 +1988,7 @@ namespace Kite {
              settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
             !captureActive && !planarActive && activeSampleCount == 1 &&
             sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
+            sceneDepthWrapper != nullptr && sceneDepthWrapper->IsValid() && sceneDepthWrapper->GetSRV() != nullptr &&
             viewportPixelRect.IsFullTarget(width, height) &&
             m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
             fs.GeometryArena && fs.GeometryArena->IsValid() && fs.InstanceSlice.Valid;
@@ -2264,6 +2286,34 @@ namespace Kite {
                 width, height, &fs.DispatchCount);
         }
 
+        if (m_VSMRenderPass) {
+            Passes::VSMMarkPagesBinding vsmBind{};
+            vsmBind.Enabled = useVSM && (activeVSMManager != nullptr);
+            if (vsmBind.Enabled) {
+                vsmBind.Manager = activeVSMManager;
+                vsmBind.SceneDepthTex = sceneDepthWrapper;
+                vsmBind.SceneDepthRes = sceneDepth;
+                vsmBind.Width = width;
+                vsmBind.Height = height;
+                vsmBind.DispatchCount = &fs.DispatchCount;
+                if (useVisibilityBuffer) {
+                    vsmBind.AfterPasses.emplace_back("VisibilityDepthExport");
+                }
+                if (useDecals) {
+                    vsmBind.AfterPasses.emplace_back("DecalProject");
+                } else if (useForwardDepthPrepass) {
+                    vsmBind.AfterPasses.emplace_back("ForwardDepthPrepass");
+                }
+            }
+            m_VSMRenderPass->SetFrameInputs(vsmBind);
+        }
+        struct VSMScopeGuard {
+            Passes::VSMRenderPass* Pass = nullptr;
+            ~VSMScopeGuard() {
+                if (Pass) Pass->ClearFrameInputs();
+            }
+        } vsmScopeGuard{ m_VSMRenderPass.get() };
+
         m_DDGIPass->SetFrameInputs({
             useDDGI, &fs.DDGIPlanData,
             ddgiCaptureColorRes, ddgiCaptureDepthRes, ddgiOutput, ddgiDistanceOutput,
@@ -2550,6 +2600,9 @@ namespace Kite {
                 m_PassScheduler.AddBorrowed(m_DecalBufferPass->ClearCorrespondenceStage());
             }
         }
+        if (useVSM && m_VSMRenderPass) {
+            m_PassScheduler.AddBorrowed(m_VSMRenderPass->MarkPagesStage());
+        }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->BinClassifyStage());
@@ -2660,6 +2713,35 @@ namespace Kite {
             std::string m28Err;
             if (!M23GraphContract::ValidateM28PassOrder(m28Order, m_LastEffectiveViewRoute, m28Err)) {
                 KITE_CORE_ERROR("M28 pass order contract failed: {0}", m28Err);
+                return false;
+            }
+        }
+        if (useVSM) {
+            using P9 = M23GraphContract::M29PassKind;
+            std::vector<P9> m29Order;
+            if (useVisibilityBuffer && visBinding.EnableSWRasterAndDepthExport) {
+                m29Order.push_back(P9::VisibilityDepthExport);
+            }
+            if (useDecals) {
+                if (useVisibilityBuffer) {
+                    m29Order.push_back(P9::Stage1VisExtract);
+                }
+                m29Order.push_back(P9::PreOpaqueReceiverPrep);
+            } else if (useForwardDepthPrepass) {
+                m29Order.push_back(P9::ForwardDepthPrepass);
+            }
+            m29Order.push_back(P9::VSMMarkPages);
+            m29Order.push_back(P9::ForwardOpaque);
+            if (useVisibilityBuffer && m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsTwoStageResolveAvailable()) {
+                m29Order.push_back(P9::VisMaterialEvaluate);
+                m29Order.push_back(P9::VisDeferredLighting);
+            }
+            if (useToneMap || useBloom || useFXAA || useTAA) {
+                m29Order.push_back(P9::PostProcess);
+            }
+            std::string m29Err;
+            if (!M23GraphContract::ValidateM29PassOrder(m29Order, m_LastEffectiveViewRoute, m29Err)) {
+                KITE_CORE_ERROR("M29 pass order contract failed: {0}", m29Err);
                 return false;
             }
         }
@@ -2777,6 +2859,10 @@ namespace Kite {
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
         if (m_DecalBufferPass && (useDecals || needDecalZeroClear)) {
             m_DecalBufferPass->StampCompletion(frameCompletion);
+        }
+        if (useVSM && activeVSMManager && m_VSMRenderPass) {
+            activeVSMManager->MarkSlotSubmitted(frameCompletion);
+            m_VSMRenderPass->MarkSubmitted(frameCompletion);
         }
         if (m_VisibilityBufferScenePass) {
             if (useVisibilityBuffer) {

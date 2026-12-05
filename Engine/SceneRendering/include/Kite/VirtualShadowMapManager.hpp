@@ -130,6 +130,8 @@ namespace Kite {
 
         bool HasPendingPageTableUpload() const { return m_PageTableUploadPending; }
         void ClearPendingPageTableUpload() { m_PageTableUploadPending = false; }
+        bool HasUploadedPageTable() const { return m_PageTableUploadedOnGPU; }
+        void MarkPageTableUploaded() { m_PageTableUploadedOnGPU = true; }
 
         const VSMPhysicalPoolConfig& GetPoolConfig() const { return m_PoolConfig; }
         const VSMReceiverConstants& GetReceiverConstants() const { return m_ReceiverConstants; }
@@ -176,6 +178,7 @@ namespace Kite {
         VSMRenderTelemetry m_Telemetry{};
         uint64_t m_CurrentFrameIndex = 0ull;
         bool m_PageTableUploadPending = true;
+        bool m_PageTableUploadedOnGPU = false;
     };
 
 } // namespace Kite

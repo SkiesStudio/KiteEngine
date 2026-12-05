@@ -73,11 +73,15 @@ namespace Kite {
         class GeometrySurfacePass;
         class ClusterLightCullPass;
         class DecalBufferPass;
+        class VSMRenderPass;
         class VisibilityBufferScenePass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
         class VFXTranslucentPass;
     }
+
+    class VirtualShadowMapManager;
+    struct VSMRenderTelemetry;
 
     namespace ReflectionCaptureContract {
         struct ReflectionCapturePolicy;
@@ -410,6 +414,8 @@ namespace Kite {
         KITE_API size_t GetDecalPendingRetiredLeaseCountForTest() const;
         KITE_API RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
         KITE_API DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
+        KITE_API VSMRenderTelemetry GetVSMTelemetryForView(uint64_t viewKey = 0ull) const;
+        KITE_API size_t GetVSMViewManagerCountForTest() const;
         KITE_API bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
                                                        std::vector<uint32_t>& outTileIndices,
                                                        DecalOverflowTelemetry& outTelemetry,
@@ -668,6 +674,8 @@ namespace Kite {
         std::unique_ptr<Passes::ClusterLightCullPass> m_ClusterLightCullPass;
         std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
         std::unique_ptr<Passes::DecalBufferPass> m_DecalBufferPass;
+        std::unique_ptr<Passes::VSMRenderPass> m_VSMRenderPass;
+        std::unordered_map<uint64_t, std::unique_ptr<VirtualShadowMapManager>> m_VSMManagersByView;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};

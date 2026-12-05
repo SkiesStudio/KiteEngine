@@ -3,6 +3,8 @@
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DecalBufferPass.hpp"
+#include "Passes/VSMRenderPass.hpp"
+#include <Kite/VirtualShadowMapManager.hpp>
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -149,6 +151,7 @@ namespace Kite {
           m_ClusterLightCullPass(std::make_unique<Passes::ClusterLightCullPass>()),
           m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()),
           m_DecalBufferPass(std::make_unique<Passes::DecalBufferPass>()),
+          m_VSMRenderPass(std::make_unique<Passes::VSMRenderPass>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -320,6 +323,10 @@ namespace Kite {
             KITE_CORE_WARN("RHISceneRenderer: DecalBufferPass init failed ({0}); projected decals will fall back to base surface",
                            m_DecalBufferPass->GetDiagnostic());
         }
+        if (m_VSMRenderPass && !m_VSMRenderPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: VSMRenderPass init failed ({0}); VSM will fall back to M23 shadows",
+                           m_VSMRenderPass->GetDiagnostic());
+        }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
             skinPoolDesc.DebugName = "SceneRendererSkinningPool";
@@ -447,6 +454,8 @@ namespace Kite {
         if (m_ClusterLightCullPass) m_ClusterLightCullPass->SetFrameInputs({});
         if (m_ClusterLightCuller) m_ClusterLightCuller->Shutdown();
         if (m_DecalBufferPass) m_DecalBufferPass->Shutdown();
+        m_VSMManagersByView.clear();
+        if (m_VSMRenderPass) m_VSMRenderPass->Shutdown();
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
@@ -550,6 +559,7 @@ namespace Kite {
         std::erase_if(m_DecalViewHistories, [viewKey](const auto& kv) {
             return kv.first.ViewKey == viewKey;
         });
+        m_VSMManagersByView.erase(viewKey);
         if (m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->RetireView(viewKey);
         }
@@ -559,6 +569,7 @@ namespace Kite {
                 std::erase_if(m_DecalViewHistories, [ctxPtrKey](const auto& kv) {
                     return kv.first.ViewKey == ctxPtrKey;
                 });
+                m_VSMManagersByView.erase(ctxPtrKey);
                 if (m_VisibilityBufferScenePass) {
                     m_VisibilityBufferScenePass->RetireView(ctxPtrKey);
                 }
@@ -586,6 +597,7 @@ namespace Kite {
         struct ReloadFlags {
             bool PhysicsDebug = false;
             bool Decal = false;
+            bool VSM = false;
             bool ClusterLightCull = false;
             bool VisibilityBuffer = false;
             bool HiZ = false;
@@ -624,6 +636,7 @@ namespace Kite {
             };
             matchIf(contains("physicswireframe"), flags.PhysicsDebug);
             matchIf(contains("decal"), flags.Decal);
+            matchIf(contains("vsm"), flags.VSM);
             matchIf(contains("clusterlightcull"), flags.ClusterLightCull);
             matchIf(contains("visbuffer") || contains("gpucluster") || contains("clusterdag") || contains("gpufrustum"), flags.VisibilityBuffer);
             matchIf(contains("hiz"), flags.HiZ);
@@ -704,6 +717,9 @@ namespace Kite {
         if (flags.Decal && m_DecalBufferPass) {
             m_DecalBufferPass->Shutdown();
             (void)m_DecalBufferPass->Init(*m_Device);
+        }
+        if (flags.VSM && m_VSMRenderPass) {
+            (void)m_VSMRenderPass->ReloadShaders(*m_Device);
         }
         if (flags.VisibilityBuffer && m_VisibilityBufferScenePass) {
             m_VisibilityBufferScenePass->Shutdown();
@@ -1295,6 +1311,18 @@ namespace Kite {
 
     DecalOverflowTelemetry RHISceneRenderer::GetLastDecalOverflowTelemetry() const {
         return m_DecalBufferPass ? m_DecalBufferPass->GetLatestTelemetry() : DecalOverflowTelemetry{};
+    }
+
+    VSMRenderTelemetry RHISceneRenderer::GetVSMTelemetryForView(uint64_t viewKey) const {
+        if (const auto it = m_VSMManagersByView.find(viewKey); it != m_VSMManagersByView.end() && it->second) {
+            const_cast<VirtualShadowMapManager*>(it->second.get())->PollCompletedReadbacks();
+            return it->second->GetTelemetry();
+        }
+        return {};
+    }
+
+    size_t RHISceneRenderer::GetVSMViewManagerCountForTest() const {
+        return m_VSMManagersByView.size();
     }
 
     bool RHISceneRenderer::ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,

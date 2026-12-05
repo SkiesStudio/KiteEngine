@@ -608,6 +608,29 @@ add_test(
 )
 set_tests_properties(KiteM29ContractAndPolicyTests PROPERTIES LABELS "m29;cpu" TIMEOUT 120)
 
+add_executable(KiteM29VSMTests
+    src/Test_M29VSM.cpp
+)
+target_link_libraries(KiteM29VSMTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29VSMTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29VSMTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29VSMTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29VSMTests
+    COMMAND KiteM29VSMTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29VSMTests PROPERTIES LABELS "m29;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteWorldAuthoringSDKTests
     src/Test_WorldAuthoringSDK.cpp
 )

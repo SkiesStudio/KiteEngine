@@ -1,0 +1,100 @@
+#pragma once
+
+#include "PassShaderUtils.hpp"
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/VirtualShadowMapManager.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Kite::Passes {
+
+    struct VSMMarkPagesBinding {
+        bool Enabled = false;
+        VirtualShadowMapManager* Manager = nullptr;
+        RHI::RHITexture* SceneDepthTex = nullptr;
+        RenderGraph::Resource SceneDepthRes = UINT32_MAX;
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        uint32_t* DispatchCount = nullptr;
+        std::vector<std::string> AfterPasses;
+    };
+
+    class VSMRenderPass {
+    public:
+        class MarkPagesStagePass final : public IRenderPass {
+        public:
+            explicit MarkPagesStagePass(VSMRenderPass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VSMMarkPages"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            VSMRenderPass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        VSMRenderPass();
+        ~VSMRenderPass() { Shutdown(); }
+
+        VSMRenderPass(const VSMRenderPass&) = delete;
+        VSMRenderPass& operator=(const VSMRenderPass&) = delete;
+
+        bool Init(RHI::RHIDevice& device);
+        void Shutdown();
+        bool ReloadShaders(RHI::RHIDevice& device);
+
+        bool IsInitialized() const { return m_Initialized; }
+        bool SupportsVSM() const { return m_ComputeReady; }
+        const std::string& GetDiagnostic() const { return m_Diagnostic; }
+
+        void SetFrameInputs(const VSMMarkPagesBinding& binding) { m_Frame = binding; }
+        void ClearFrameInputs() { m_Frame.reset(); }
+        void MarkSubmitted(RHI::RHICompletionToken completion);
+
+        MarkPagesStagePass& MarkPagesStage() { return m_MarkPagesStage; }
+
+    private:
+        struct PassSlot {
+            RHI::RHIDescriptorPool Pool;
+            nri::DescriptorSet* Space2Set = nullptr;
+            RHI::RHICompletionToken Completion{};
+            bool InFlight = false;
+        };
+
+        bool CreateComputePipelines(RHI::RHIDevice& device);
+        bool EnsureDescriptorSlots();
+        bool AcquirePassSlot(size_t& outSlot);
+
+        MarkPagesStagePass m_MarkPagesStage;
+        RHI::RHIDevice* m_Device = nullptr;
+        uint64_t m_DeviceEpoch = 0ull;
+        bool m_Initialized = false;
+        bool m_ComputeReady = false;
+        std::string m_Diagnostic;
+
+        RHI::RHIShaderBytecode m_ClearRequestsCS;
+        RHI::RHIShaderBytecode m_MarkPagesCS;
+        RHI::RHIPipelineLayout m_MarkPagesLayout;
+        nri::Pipeline* m_ClearRequestsPSO = nullptr;
+        nri::Pipeline* m_MarkPagesPSO = nullptr;
+
+        std::array<PassSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
+        size_t m_ActivePassSlot = 0u;
+        bool m_LastRecorded = false;
+
+        std::optional<VSMMarkPagesBinding> m_Frame;
+    };
+
+} // namespace Kite::Passes

@@ -89,7 +89,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 - [x] **M29-A1.1 (`C29-02`) — `16K × 16K` Toroidal Clipmaps, Tiered Local Tables & `4K × 4K` Physical Pool:**
   - Allocate `128 × 128` virtual page tables per directional clipmap, tiered local spot/point virtual tables (`<= 32 × 32` pages per spot/face), and bounded `4,096 × 4,096` `R32_UINT` physical page pool (`1,024` tiles); implement page-aligned light snapping and toroidal wraparound offsets.
   - **Acceptance:** Unit tests verify deterministic toroidal coordinate wrapping and bounded page-table sizing across multi-kilometer camera translations.
-- [ ] **M29-A1.2 (`C29-02`) — Depth-Driven `VSMMarkPages` & Priority Allocation:**
+- [x] **M29-A1.2 (`C29-02`) — Depth-Driven `VSMMarkPages` & Priority Allocation:**
   - Implement `VSMMarkPages.hlsl` reading full opaque `SceneDepth` (`D32_FLOAT`) to mark visible directional clipmap and local-light virtual pages with priority-tiered physical allocation.
   - **Acceptance:** Virtual-to-physical page allocation never overflows bounded pool budgets even when dozens of local lights overlap.
 
