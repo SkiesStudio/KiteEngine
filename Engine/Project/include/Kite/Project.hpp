@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
+#include <Kite/PhysicsScalePreset.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <filesystem>
@@ -59,6 +60,7 @@ namespace Kite {
     };
 
     struct ProjectPhysicsSettings {
+        PhysicsWorldScalePreset ScalePreset = PhysicsWorldScalePreset::Standard;
         glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
         float FixedTimestep = 1.0f / 60.0f;      // clamped [1/240, 1/15]
         u32 MaxFixedSubsteps = 4;                // clamped [1, 16]
@@ -73,6 +75,18 @@ namespace Kite {
         float PenetrationSlop = 0.02f;           // clamped [0.0001f, 0.5f]
         bool AllowSleepingByDefault = true;
         bool DeterministicSimulation = true;
+
+        void ApplyScalePreset(PhysicsWorldScalePreset preset) noexcept {
+            ScalePreset = preset;
+            if (preset == PhysicsWorldScalePreset::Custom) {
+                return;
+            }
+            const PhysicsScaleBudget budget = GetPhysicsScaleBudget(preset);
+            MaxBodies = budget.MaxBodies;
+            MaxBodyPairs = budget.MaxBodyPairs;
+            MaxContactConstraints = budget.MaxContactConstraints;
+            TempAllocatorSizeMB = budget.TempAllocatorSizeMB;
+        }
     };
 
     struct ProjectCookProfileConfig {

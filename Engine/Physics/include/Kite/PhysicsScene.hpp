@@ -3,6 +3,7 @@
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/PhysicsHandles.hpp>
 #include <Kite/PhysicsMaterial.hpp>
+#include <Kite/PhysicsScalePreset.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -37,11 +38,12 @@ namespace Kite {
     class TrackedTempAllocator;
 
     struct PhysicsSettings {
+        PhysicsWorldScalePreset ScalePreset = PhysicsWorldScalePreset::Standard;
         u32 MaxBodies = 10240;
         u32 NumBodyMutexes = 0;
-        u32 MaxBodyPairs = 10240;
-        u32 MaxContactConstraints = 10240;
-        u32 TempAllocatorSizeMB = 10;
+        u32 MaxBodyPairs = 65536;
+        u32 MaxContactConstraints = 20480;
+        u32 TempAllocatorSizeMB = 32;
         glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
         i32 DefaultCollisionSteps = 1;
         u32 NumVelocitySteps = 10;
@@ -50,6 +52,18 @@ namespace Kite {
         f32 PenetrationSlop = 0.02f;
         bool AllowSleepingByDefault = true;
         bool DeterministicSimulation = true;
+
+        void ApplyScalePreset(PhysicsWorldScalePreset preset) noexcept {
+            ScalePreset = preset;
+            if (preset == PhysicsWorldScalePreset::Custom) {
+                return;
+            }
+            const PhysicsScaleBudget budget = GetPhysicsScaleBudget(preset);
+            MaxBodies = budget.MaxBodies;
+            MaxBodyPairs = budget.MaxBodyPairs;
+            MaxContactConstraints = budget.MaxContactConstraints;
+            TempAllocatorSizeMB = budget.TempAllocatorSizeMB;
+        }
     };
 
     struct StaticHeightFieldBodyDesc {

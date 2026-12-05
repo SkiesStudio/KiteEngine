@@ -444,6 +444,25 @@ add_test(
 )
 set_tests_properties(KiteM29DPhysicsHotPathAndConcurrencyTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
 
+add_executable(KiteM29DPhysicsScaleBenchmarkTests
+    src/Test_M29DPhysicsScaleBenchmark.cpp
+)
+target_link_libraries(KiteM29DPhysicsScaleBenchmarkTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DPhysicsScaleBenchmarkTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DPhysicsScaleBenchmarkTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DPhysicsScaleBenchmarkTests
+    COMMAND KiteM29DPhysicsScaleBenchmarkTests
+)
+set_tests_properties(KiteM29DPhysicsScaleBenchmarkTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )
