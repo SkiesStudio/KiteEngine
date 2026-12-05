@@ -350,6 +350,7 @@ namespace Kite {
         KITE_API TerrainSurfaceSample SampleTerrainSurface(float worldX, float worldZ) const;
         KITE_API SplineQuerySample SampleSplineAtDistance(Entity splineEntity, float distance) const;
         KITE_API SplineQuerySample ClosestPointOnSpline(Entity splineEntity, const glm::vec3& worldPos) const;
+        [[nodiscard]] KITE_API FoliageFellResult FellFoliageInstance(const glm::vec3& worldPos, float searchRadius = 2.0f) const;
 
         virtual void OnCreate() {}
         virtual void OnEnable() {}

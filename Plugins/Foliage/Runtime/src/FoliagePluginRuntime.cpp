@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,120 @@ std::vector<Data*> g_TrackedVolumes;
 std::atomic<std::uint32_t> g_SubmittedAsyncJobs{0u};
 std::atomic<std::uint32_t> g_CompletedAsyncJobs{0u};
 constexpr std::uint64_t kFoliageNavProviderId = 0x464F4C4E41563031ull;
+constexpr std::uint64_t kFoliageInteractProviderId = 0x464F4C46454C4C31ull;
+
+void ExtractYawQuatFromRows(const Kite::SDK::FoliageInstancePOD& pod, float outWxyz[4]) noexcept {
+    // Normalize columns 0 and 2 yaw estimate around +Y
+    const float sx = std::sqrt(pod.TransformRow0[0] * pod.TransformRow0[0] +
+                               pod.TransformRow1[0] * pod.TransformRow1[0] +
+                               pod.TransformRow2[0] * pod.TransformRow2[0]);
+    const float c = (sx > 1e-5f) ? (pod.TransformRow0[0] / sx) : 1.0f;
+    const float s = (sx > 1e-5f) ? (pod.TransformRow2[0] / sx) : 0.0f;
+    const float halfYaw = 0.5f * std::atan2(s, c);
+    outWxyz[0] = std::cos(halfYaw);
+    outWxyz[1] = 0.0f;
+    outWxyz[2] = std::sin(halfYaw);
+    outWxyz[3] = 0.0f;
+}
+
+bool OnFellFoliageInstance(void*,
+                           std::uint64_t sceneId,
+                           const float* worldPos3,
+                           float searchRadius,
+                           Kite::SDK::WorldFoliageFellResultPOD* outResult) {
+    if (!worldPos3 || !outResult || !(searchRadius > 0.0f)) return false;
+    std::lock_guard<std::mutex> lock(g_VolumesMutex);
+
+    Data* bestVol = nullptr;
+    KiteFoliage::FoliageSpatialCell* bestCell = nullptr;
+    KiteFoliage::FoliageCellSpeciesGroup* bestGroup = nullptr;
+    const KiteFoliage::FoliageSpeciesRuntimeDesc* bestDesc = nullptr;
+    std::uint32_t bestIdx = 0u;
+    float bestDistSq = searchRadius * searchRadius;
+
+    for (Data* d : g_TrackedVolumes) {
+        if (!d || d->SceneId != sceneId || !d->Visible) continue;
+        for (auto& cell : d->Cells) {
+            if (!cell.Resident && d->EnableStreaming) continue;
+            for (auto& g : cell.Species) {
+                const KiteFoliage::FoliageSpeciesRuntimeDesc* spDesc = nullptr;
+                for (const auto& s : d->SpeciesPalette) {
+                    if (s.SpeciesId == g.SpeciesId) {
+                        spDesc = &s;
+                        break;
+                    }
+                }
+                if (!spDesc || !spDesc->Destructible) continue;
+
+                for (std::uint32_t i = 0u; i < static_cast<std::uint32_t>(g.Instances.size()); ++i) {
+                    const auto& inst = g.Instances[i];
+                    if ((inst.DensityAndMaskFlags & 1u) == 0u) continue;
+                    if (!g.VisibilityBitmask.empty()) {
+                        const std::size_t w = i / 64u;
+                        const std::size_t b = i % 64u;
+                        if (w < g.VisibilityBitmask.size() && ((g.VisibilityBitmask[w] >> b) & 1ull) == 0ull) {
+                            continue;
+                        }
+                    }
+                    const float dx = inst.TransformRow0[3] - worldPos3[0];
+                    const float dy = inst.TransformRow1[3] - worldPos3[1];
+                    const float dz = inst.TransformRow2[3] - worldPos3[2];
+                    const float dSq = dx * dx + dy * dy + dz * dz;
+                    if (dSq <= bestDistSq) {
+                        bestDistSq = dSq;
+                        bestVol = d;
+                        bestCell = &cell;
+                        bestGroup = &g;
+                        bestDesc = spDesc;
+                        bestIdx = i;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!bestVol || !bestCell || !bestGroup || !bestDesc) return false;
+
+    const std::size_t reqWords = (bestGroup->Instances.size() + 63u) / 64u;
+    if (bestGroup->VisibilityBitmask.size() < reqWords) {
+        bestGroup->VisibilityBitmask.resize(reqWords, ~0ull);
+    }
+    bestGroup->VisibilityBitmask[bestIdx / 64u] &= ~(1ull << (bestIdx % 64u));
+    auto& inst = bestGroup->Instances[bestIdx];
+    inst.DensityAndMaskFlags &= ~1u;
+
+    if (procGeoService && procGeoService->UpdateInstancedMask && g_Owner != 0ull && bestGroup->BatchId != 0ull) {
+        procGeoService->UpdateInstancedMask(
+            procGeoService->User, g_Owner, bestVol->SceneId, bestGroup->BatchId,
+            bestGroup->VisibilityBitmask.data(), static_cast<std::uint32_t>(bestGroup->VisibilityBitmask.size()));
+    }
+
+    bestVol->PhysicsPool.ReleaseInstanceCollider(
+        bestCell->CellX, bestCell->CellZ, bestGroup->SpeciesId, bestIdx, physicsService, g_Owner, bestVol->SceneId);
+
+    if (bestDesc->EnableNavObstacle && navService && navService->InvalidateWalkableBounds && g_Owner != 0ull) {
+        const float r = std::max(1.0f, bestDesc->TrunkColliderRadius * 2.0f);
+        const float bMin[3]{ inst.TransformRow0[3] - r, inst.TransformRow1[3] - 1.0f, inst.TransformRow2[3] - r };
+        const float bMax[3]{ inst.TransformRow0[3] + r, inst.TransformRow1[3] + bestDesc->TrunkColliderHeight + 1.0f, inst.TransformRow2[3] + r };
+        navService->InvalidateWalkableBounds(navService->User, g_Owner, bestVol->SceneId, bMin, bMax);
+    }
+
+    outResult->Felled = 1u;
+    outResult->HasSpawnedEntity = 0u;
+    outResult->MissingPrefabWarning = bestDesc->DynamicFellingPrefabPath.empty() ? 1u : 0u;
+    outResult->WorldPosition[0] = inst.TransformRow0[3];
+    outResult->WorldPosition[1] = inst.TransformRow1[3];
+    outResult->WorldPosition[2] = inst.TransformRow2[3];
+    ExtractYawQuatFromRows(inst, outResult->WorldRotationWxyz);
+    outResult->Scale = inst.ScaleBias;
+    outResult->CellX = bestCell->CellX;
+    outResult->CellZ = bestCell->CellZ;
+    outResult->InstanceIndex = bestIdx;
+    std::snprintf(outResult->SpeciesId, sizeof(outResult->SpeciesId), "%s", bestGroup->SpeciesId.c_str());
+    std::snprintf(outResult->DynamicPrefabPath, sizeof(outResult->DynamicPrefabPath), "%s",
+                  bestDesc->DynamicFellingPrefabPath.c_str());
+    return true;
+}
 
 void OnNavWalkableGeometryRequest(void*,
                                   std::uint64_t sceneId,
@@ -536,6 +651,12 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             (void)navService->RegisterWalkableGeometryProvider(
                 navService->User, g_Owner, kFoliageNavProviderId, &OnNavWalkableGeometryRequest, nullptr);
         }
+        if (worldQueryService &&
+            worldQueryService->StructSize >= sizeof(Kite::SDK::WorldQueryService) &&
+            worldQueryService->RegisterFoliageInteractionProvider) {
+            (void)worldQueryService->RegisterFoliageInteractionProvider(
+                worldQueryService->User, g_Owner, kFoliageInteractProviderId, &OnFellFoliageInstance, nullptr);
+        }
 
         Kite::SDK::ComponentType type{};
         type.StructSize = sizeof(type);
@@ -557,6 +678,13 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
 }
 
 KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
+    if (worldQueryService &&
+        worldQueryService->StructSize >= sizeof(Kite::SDK::WorldQueryService) &&
+        worldQueryService->UnregisterFoliageInteractionProvider &&
+        g_Owner != 0ull) {
+        worldQueryService->UnregisterFoliageInteractionProvider(
+            worldQueryService->User, g_Owner, kFoliageInteractProviderId);
+    }
     if (navService && navService->UnregisterWalkableGeometryProvider && g_Owner != 0ull) {
         navService->UnregisterWalkableGeometryProvider(navService->User, g_Owner, kFoliageNavProviderId);
     }
