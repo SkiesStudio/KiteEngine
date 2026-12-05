@@ -119,7 +119,7 @@ namespace Kite {
             }
         } steppingGuard(m_IsStepping);
 
-        m_ContactCollector.BeginDebugStep();
+        m_ContactCollector.PrepareForStep();
         const auto stepStart = std::chrono::steady_clock::now();
         const JPH::EPhysicsUpdateError updateErr =
             m_PhysicsSystem.Update(dt, effectiveCollisionSteps, m_TempAllocator.get(), m_JobSystem.get());
