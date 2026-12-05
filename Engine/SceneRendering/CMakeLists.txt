@@ -1,6 +1,9 @@
 add_library(KiteSceneRendering OBJECT
     src/SceneViewDispatcher.cpp
     src/SceneExtraction.cpp
+    src/SceneExtraction_Materials.cpp
+    src/SceneExtraction_Resources.cpp
+    src/SceneExtraction_Entities.cpp
     src/RenderService.cpp
     src/RenderFeature.cpp
     src/RenderRollout.cpp
@@ -10,7 +13,14 @@ add_library(KiteSceneRendering OBJECT
     src/SceneMeshResourceResolver.cpp
     src/MaterialTextureCache.cpp
     src/RHISceneRenderer.cpp
+    src/RHISceneRendererAccessors.cpp
+    src/RHISceneRendererView.cpp
     src/RHISceneRendererPasses.cpp
+    src/RHISceneRendererPasses_RouteAndTargets.cpp
+    src/RHISceneRendererPasses_TransientPlan.cpp
+    src/RHISceneRendererPasses_SlotsAndSkinning.cpp
+    src/RHISceneRendererPasses_PassBindings.cpp
+    src/RHISceneRendererPasses_ExecuteAndFinalize.cpp
     src/Passes/EnvironmentCoordinator.cpp
     src/Passes/CaptureCoordinator.cpp
     src/Passes/CaptureCoordinator_Stamps.cpp
@@ -48,6 +58,8 @@ add_library(KiteSceneRendering OBJECT
     src/UnifiedGeometryArena.cpp
     src/FixedSlotPagePool.cpp
     src/VirtualGeometryStreamer.cpp
+    src/VirtualGeometryStreamer_Streaming.cpp
+    src/VirtualGeometryStreamer_QueriesAndTest.cpp
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
     src/PersistentGrassBendMap.cpp
