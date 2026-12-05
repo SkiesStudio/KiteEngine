@@ -501,6 +501,29 @@ add_test(
 )
 set_tests_properties(KiteM29ECpuVfxConcurrencyTests PROPERTIES LABELS "cpu;vfx;m29e" TIMEOUT 120)
 
+add_executable(KiteM29EGpuSimAndExposedCBVTests
+    src/Test_M29EGpuSimAndExposedCBV.cpp
+)
+target_link_libraries(KiteM29EGpuSimAndExposedCBVTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29EGpuSimAndExposedCBVTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29EGpuSimAndExposedCBVTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29EGpuSimAndExposedCBVTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29EGpuSimAndExposedCBVTests
+    COMMAND KiteM29EGpuSimAndExposedCBVTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29EGpuSimAndExposedCBVTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
+
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
 )
