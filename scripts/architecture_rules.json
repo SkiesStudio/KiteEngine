@@ -7,7 +7,7 @@
       "modules": [
         "Editor",
         "Runtime",
-        "UI",
+        "EditorUI",
         "Scripts"
       ],
       "forbidden_spellings": [
@@ -29,7 +29,7 @@
     "VFX": "Engine/VFX",
     "Project": "Engine/Project",
     "UI2D": "Engine/UI2D",
-    "UI": "Engine/UI",
+    "EditorUI": "Editor/UI",
     "Scene": "Engine/Scene",
     "ScriptTooling": "Engine/ScriptTooling",
     "Spline": "Plugins/Spline",
@@ -86,7 +86,7 @@
       "Foliage"
     ],
     "Level5_Applications": [
-      "UI",
+      "EditorUI",
       "ScriptTooling",
       "Editor",
       "Scripts",
@@ -183,7 +183,7 @@
       "KiteSDK::Editor",
       "TerrainRuntime"
     ],
-    "UI": [
+    "EditorUI": [
       "Kite::Engine",
       "glfw",
       "d3d12",
@@ -199,7 +199,7 @@
     "Editor": [
       "Kite::Engine",
       "Kite::Cooker",
-      "Kite::UI",
+      "Kite::EditorUI",
       "Kite::PluginServices",
       "Kite::EditorHost",
       "Kite::ScriptTooling"
@@ -311,7 +311,7 @@
         "Project",
         "UI2D",
         "Scene",
-        "UI",
+        "EditorUI",
         "Spline",
         "Terrain",
         "Foliage",
@@ -339,7 +339,7 @@
         "RHI",
         "Navigation",
         "Scene",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "SceneData",
@@ -365,7 +365,7 @@
         "Asset",
         "Scene",
         "Navigation",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "SceneData",
@@ -396,7 +396,7 @@
         "VFX",
         "Project",
         "UI2D",
-        "UI",
+        "EditorUI",
         "Scene",
         "Spline",
         "Terrain",
@@ -426,7 +426,7 @@
         "Renderer",
         "RHI",
         "Scene",
-        "UI",
+        "EditorUI",
         "UI2D",
         "Editor",
         "Runtime",
@@ -453,7 +453,7 @@
         "Renderer",
         "RHI",
         "Scene",
-        "UI",
+        "EditorUI",
         "UI2D",
         "Editor",
         "Runtime",
@@ -477,7 +477,7 @@
     {
       "from": "Scene",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "PluginServices",
@@ -493,7 +493,7 @@
     {
       "from": "Spline",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Cooker",
@@ -505,7 +505,7 @@
     {
       "from": "Terrain",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Cooker",
@@ -517,7 +517,7 @@
     {
       "from": "Runtime",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Spline",
         "Terrain",
@@ -543,7 +543,7 @@
         "VFX",
         "Project",
         "UI2D",
-        "UI",
+        "EditorUI",
         "Scene",
         "Spline",
         "Terrain",
@@ -578,7 +578,7 @@
         "VFX",
         "Project",
         "UI2D",
-        "UI",
+        "EditorUI",
         "Scene",
         "Spline",
         "Terrain",
@@ -613,7 +613,7 @@
         "VFX",
         "Project",
         "UI2D",
-        "UI",
+        "EditorUI",
         "Scene",
         "Spline",
         "Terrain",
@@ -647,7 +647,7 @@
         "VFX",
         "Project",
         "UI2D",
-        "UI",
+        "EditorUI",
         "Scene",
         "Spline",
         "Terrain",
@@ -671,7 +671,7 @@
     {
       "from": "Vehicle",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Cooker",
@@ -695,7 +695,7 @@
       "from": "PhysicsDebug",
       "forbidden_to": [
         "Scene",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Vehicle",
@@ -722,7 +722,7 @@
         "Physics",
         "Navigation",
         "PhysicsDebug",
-        "UI",
+        "EditorUI",
         "UI2D",
         "Editor",
         "Runtime",
@@ -744,7 +744,7 @@
         "Physics",
         "Navigation",
         "PhysicsDebug",
-        "UI",
+        "EditorUI",
         "UI2D",
         "Vehicle",
         "Spline",
@@ -766,7 +766,7 @@
       "forbidden_to": [
         "Navigation",
         "Scene",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Vehicle",
@@ -790,7 +790,7 @@
         "Navigation",
         "Scene",
         "SceneData",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Vehicle",
@@ -809,7 +809,7 @@
     {
       "from": "Scripts",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "ScriptTooling",
@@ -823,7 +823,7 @@
     {
       "from": "ScriptTooling",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scene",
@@ -841,7 +841,7 @@
     {
       "from": "UI2D",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Scene",
         "Editor",
         "Runtime",
@@ -862,7 +862,7 @@
         "Navigation",
         "Scene",
         "SceneData",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Vehicle",
@@ -881,7 +881,7 @@
     {
       "from": "Cooker",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scripts",
@@ -898,7 +898,7 @@
     {
       "from": "KiteCooker",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scripts",
@@ -927,7 +927,7 @@
         "Audio",
         "Animation",
         "VFX",
-        "UI",
+        "EditorUI",
         "UI2D",
         "Editor",
         "Runtime",
@@ -950,7 +950,7 @@
     {
       "from": "SceneRendering",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scripts",
@@ -971,7 +971,7 @@
       "forbidden_to": [
         "SceneRendering",
         "PhysicsDebug",
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scripts",
@@ -984,7 +984,7 @@
     {
       "from": "EngineBundle",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Scripts",
@@ -1002,7 +1002,7 @@
     {
       "from": "Foliage",
       "forbidden_to": [
-        "UI",
+        "EditorUI",
         "Editor",
         "Runtime",
         "Cooker",
@@ -1110,7 +1110,7 @@
       "Detour",
       "recastnavigation/"
     ],
-    "UI": [
+    "EditorUI": [
       "Jolt/",
       "Recast",
       "Detour",

@@ -148,8 +148,8 @@ if(KITE_BUILD_EDITOR OR KITE_BUILD_TESTS OR KITE_BUILD_COOKER)
 endif()
 
 # Load Kite Editor UI & Kite Editor (Level 5)
-add_subdirectory(Engine/UI)
 if(KITE_BUILD_EDITOR)
+    add_subdirectory(Editor/UI)
     add_subdirectory(Editor)
 endif()
 

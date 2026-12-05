@@ -145,11 +145,11 @@ def main():
                             "terrain": ["TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
         if (product_build / "KiteEngine.sln").is_file():
             solution = (product_build / "KiteEngine.sln").read_text(encoding="utf-8-sig")
-            assert not re.search(r'"(?:KiteUI|KiteEditor|KiteEditorHost|KiteScriptTooling|KiteScripts|KiteCookerLib|KiteCooker|KiteBCnEncode|KiteSplineRuntime|KiteTerrainRuntime|\w+Editor)"', solution)
+            assert not re.search(r'"(?:KiteEditorUI|KiteUI|KiteEditor|KiteEditorHost|KiteScriptTooling|KiteScripts|KiteCookerLib|KiteCooker|KiteBCnEncode|KiteSplineRuntime|KiteTerrainRuntime|\w+Editor)"', solution)
             for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
                 assert ('"' + name + '"' in solution) == (name in selected_modules), (case, name)
             runtime_project = (product_build / "Runtime/KiteRuntime.vcxproj").read_text(encoding="utf-8-sig")
-            assert not re.search(r"KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_project, re.I)
+            assert not re.search(r"KiteEditorUI\.lib|KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_project, re.I)
         else:
             ninja_config_file = product_build / f"build-{configuration}.ninja"
             ninja_impl_file = product_build / "CMakeFiles" / f"impl-{configuration}.ninja"
@@ -160,7 +160,7 @@ def main():
                 + ninja_impl_file.read_text(encoding="utf-8", errors="replace")
             )
             defined_targets = set(re.findall(r"^build ([^\s:]+): phony ", ninja_text, re.M))
-            for forbidden in ("KiteUI", "KiteEditor", "KiteEditorHost", "KiteScriptTooling", "KiteScripts", "KiteCookerLib", "KiteCooker", "KiteBCnEncode", "KiteSplineRuntime", "KiteTerrainRuntime"):
+            for forbidden in ("KiteEditorUI", "KiteUI", "KiteEditor", "KiteEditorHost", "KiteScriptTooling", "KiteScripts", "KiteCookerLib", "KiteCooker", "KiteBCnEncode", "KiteSplineRuntime", "KiteTerrainRuntime"):
                 assert forbidden not in defined_targets, (case, forbidden)
             assert not any(t.endswith("Editor") for t in defined_targets), (case, sorted(t for t in defined_targets if t.endswith("Editor")))
             for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
@@ -171,7 +171,7 @@ def main():
                 re.M,
             )
             assert runtime_rule, (case, configuration)
-            assert not re.search(r"KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_rule.group(0), re.I)
+            assert not re.search(r"KiteEditorUI\.lib|KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_rule.group(0), re.I)
         linkmap = product_build / "Runtime" / configuration / "KiteRuntime.map"
         symbols = linkmap.read_text(encoding="utf-8", errors="replace")
         assert "ProfilerSession" not in symbols, f"{case}: ProfilerSession symbol leaked into static KiteRuntime.map"

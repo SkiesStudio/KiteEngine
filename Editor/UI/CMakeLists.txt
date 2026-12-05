@@ -1,10 +1,10 @@
 # ==============================================================================
-# KiteUI Static Library (Editor Tooling UI via Dear ImGui - Level 5)
+# KiteEditorUI Static Library (Editor Tooling UI via Dear ImGui - Level 5)
 # ==============================================================================
 if(NOT KITE_BUILD_EDITOR)
     return()
 endif()
-add_library(KiteUI STATIC
+add_library(KiteEditorUI STATIC
     src/ImGuiLayer.cpp
     src/EditorTheme.cpp
     src/EditorWidgets.cpp
@@ -55,9 +55,9 @@ add_library(KiteUI STATIC
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_glfw.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
 )
-add_library(Kite::UI ALIAS KiteUI)
+add_library(Kite::EditorUI ALIAS KiteEditorUI)
 
-target_include_directories(KiteUI PUBLIC
+target_include_directories(KiteEditorUI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/imgui>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends>
@@ -65,7 +65,7 @@ target_include_directories(KiteUI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_link_libraries(KiteUI
+target_link_libraries(KiteEditorUI
     PUBLIC
         Kite::Engine
     PRIVATE
@@ -73,29 +73,29 @@ target_link_libraries(KiteUI
 )
 
 if (MSVC)
-    target_compile_options(KiteUI PRIVATE /bigobj /FS)
+    target_compile_options(KiteEditorUI PRIVATE /bigobj /FS)
 endif()
 
 if (WIN32)
-    target_sources(KiteUI PRIVATE
+    target_sources(KiteEditorUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_dx12.cpp
     )
-    target_link_libraries(KiteUI PRIVATE
+    target_link_libraries(KiteEditorUI PRIVATE
         d3d12
         dxgi
         d3dcompiler
     )
-    target_compile_definitions(KiteUI PUBLIC KITE_HAS_D3D12=1)
+    target_compile_definitions(KiteEditorUI PUBLIC KITE_HAS_D3D12=1)
 endif()
 
 find_package(Vulkan QUIET)
 if (Vulkan_FOUND)
-    target_sources(KiteUI PRIVATE
+    target_sources(KiteEditorUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
     )
-    target_link_libraries(KiteUI PRIVATE Vulkan::Vulkan)
-    target_include_directories(KiteUI PUBLIC ${Vulkan_INCLUDE_DIRS})
-    target_compile_definitions(KiteUI PUBLIC KITE_HAS_VULKAN=1)
+    target_link_libraries(KiteEditorUI PRIVATE Vulkan::Vulkan)
+    target_include_directories(KiteEditorUI PUBLIC ${Vulkan_INCLUDE_DIRS})
+    target_compile_definitions(KiteEditorUI PUBLIC KITE_HAS_VULKAN=1)
 elseif (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS OR vulkan_headers_SOURCE_DIR OR EXISTS "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
     if (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS)
         set(VK_HEADERS_DIR "${FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS}/include")
@@ -104,17 +104,17 @@ elseif (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS OR vulkan_headers_SOURCE_DIR OR E
     else()
         set(VK_HEADERS_DIR "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
     endif()
-    target_include_directories(KiteUI PUBLIC ${VK_HEADERS_DIR})
-    target_sources(KiteUI PRIVATE
+    target_include_directories(KiteEditorUI PUBLIC ${VK_HEADERS_DIR})
+    target_sources(KiteEditorUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
     )
-    target_compile_definitions(KiteUI PUBLIC 
+    target_compile_definitions(KiteEditorUI PUBLIC 
         KITE_HAS_VULKAN=1 
         IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
         VK_NO_PROTOTYPES=1
     )
     if (WIN32)
-        target_compile_definitions(KiteUI PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
+        target_compile_definitions(KiteEditorUI PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
     endif()
 endif()
 
@@ -130,4 +130,4 @@ set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )
-kite_target_pch(KiteUI SCENE)
+kite_target_pch(KiteEditorUI SCENE)
