@@ -17,28 +17,30 @@ namespace Kite {
 
     void VFXRibbonBuilder::Reset() {
         m_Trails.clear();
+        m_FreeSlots.clear();
+        m_ActiveSlotOrder.clear();
+        m_KeyToSlot.clear();
         m_Output.Clear();
+        m_LiveTrailCount = 0u;
         ++m_ContinuityEpoch;
         if (m_ContinuityEpoch == 0u) m_ContinuityEpoch = 1u;
     }
 
     void VFXRibbonBuilder::NotifyTeleportCut() {
+        m_KeyToSlot.clear();
         for (auto& trail : m_Trails) {
-            if (trail.OwnerAlive) {
+            if (trail.SlotActive && trail.OwnerAlive) {
                 trail.OwnerAlive = false;
                 trail.DetachedElapsed = 0.0f;
             }
         }
+        m_LiveTrailCount = 0u;
         ++m_ContinuityEpoch;
         if (m_ContinuityEpoch == 0u) m_ContinuityEpoch = 1u;
     }
 
     size_t VFXRibbonBuilder::GetActiveTrailCount() const {
-        size_t count = 0;
-        for (const auto& t : m_Trails) {
-            if (t.OwnerAlive) ++count;
-        }
-        return count;
+        return m_LiveTrailCount;
     }
 
     void VFXRibbonBuilder::Update(const ParticlePool& pool,
@@ -61,14 +63,12 @@ namespace Kite {
         const float safeDt = (std::isfinite(dt) && dt > 0.0f) ? dt : 0.0f;
 
         for (auto& trail : m_Trails) {
+            if (!trail.SlotActive) continue;
             trail.SeenThisTick = false;
-        }
-
-        // Advance sample ages on existing trails before pruning
-        if (safeDt > 0.0f) {
-            for (auto& trail : m_Trails) {
-                for (auto& sample : trail.Samples) {
-                    sample.Age += safeDt;
+            if (safeDt > 0.0f) {
+                const uint32_t sampleCount = trail.Samples.Size();
+                for (uint32_t k = 0u; k < sampleCount; ++k) {
+                    trail.Samples.At(k).Age += safeDt;
                 }
                 if (!trail.OwnerAlive) {
                     trail.DetachedElapsed += safeDt;
@@ -89,57 +89,69 @@ namespace Kite {
             if (uid == 0u) continue;
 
             const VFXRibbonTrailKey key{uid, instanceGeneration, m_ContinuityEpoch};
-            auto it = std::find_if(m_Trails.begin(), m_Trails.end(),
-                [&](const TrailState& t) { return t.OwnerAlive && t.Key == key; });
-
             const glm::vec3 pos = positions[i];
             const glm::vec4 col = colors[i];
             const float halfWidth = 0.5f * std::max(0.0f, rc.Width) * std::max(0.0f, sizes[i]);
             const float life = std::max(1e-5f, lifetimes[i]);
             const float ageNorm = std::clamp(ages[i] / life, 0.0f, 1.0f);
 
-            if (it == m_Trails.end()) {
-                TrailState fresh;
+            const auto foundIt = m_KeyToSlot.find(key);
+            if (foundIt == m_KeyToSlot.end()) {
+                uint32_t slotIdx = 0u;
+                if (!m_FreeSlots.empty()) {
+                    slotIdx = m_FreeSlots.back();
+                    m_FreeSlots.pop_back();
+                } else {
+                    slotIdx = static_cast<uint32_t>(m_Trails.size());
+                    m_Trails.emplace_back();
+                }
+                TrailState& fresh = m_Trails[slotIdx];
                 fresh.Key = key;
+                fresh.SlotActive = true;
                 fresh.OwnerAlive = true;
                 fresh.SeenThisTick = true;
+                fresh.DetachedElapsed = 0.0f;
                 fresh.DeathFadeDuration = std::clamp(maxLife * 0.5f, 0.05f, 0.5f);
-                fresh.Samples.reserve(std::min<uint32_t>(maxNodes, 32u));
-                fresh.Samples.push_back(TrailSample{pos, col, halfWidth, 0.0f, 0.0f, ageNorm});
-                m_Trails.push_back(std::move(fresh));
+                fresh.Samples.Clear();
+                fresh.Samples.PushBack(TrailSample{pos, col, halfWidth, 0.0f, 0.0f, ageNorm}, maxNodes);
+                m_KeyToSlot.emplace(key, slotIdx);
+                ++m_LiveTrailCount;
                 continue;
             }
 
-            TrailState& trail = *it;
+            TrailState& trail = m_Trails[foundIt->second];
             trail.SeenThisTick = true;
+            trail.Samples.EnsureCapacity(maxNodes);
 
-            if (trail.Samples.empty()) {
-                trail.Samples.push_back(TrailSample{pos, col, halfWidth, 0.0f, 0.0f, ageNorm});
-            } else if (trail.Samples.size() == 1u) {
-                const float segLen = glm::length(pos - trail.Samples[0].Position);
+            const uint32_t curSize = trail.Samples.Size();
+            if (curSize == 0u) {
+                trail.Samples.PushBack(TrailSample{pos, col, halfWidth, 0.0f, 0.0f, ageNorm}, maxNodes);
+            } else if (curSize == 1u) {
+                TrailSample& first = trail.Samples.At(0u);
+                const float segLen = glm::length(pos - first.Position);
                 if (segLen >= 1e-5f) {
-                    trail.Samples.push_back(TrailSample{
+                    trail.Samples.PushBack(TrailSample{
                         pos, col, halfWidth,
-                        trail.Samples[0].CumulativeDist + segLen,
+                        first.CumulativeDist + segLen,
                         0.0f, ageNorm
-                    });
+                    }, maxNodes);
                 } else {
-                    trail.Samples[0].Color = col;
-                    trail.Samples[0].HalfWidth = halfWidth;
-                    trail.Samples[0].Age = 0.0f;
-                    trail.Samples[0].ParticleAgeNorm = ageNorm;
+                    first.Color = col;
+                    first.HalfWidth = halfWidth;
+                    first.Age = 0.0f;
+                    first.ParticleAgeNorm = ageNorm;
                 }
             } else {
-                TrailSample& tip = trail.Samples.back();
+                TrailSample& tip = trail.Samples.Back();
                 const float stepFromTip = glm::length(pos - tip.Position);
                 if (stepFromTip >= minDist) {
-                    trail.Samples.push_back(TrailSample{
+                    trail.Samples.PushBack(TrailSample{
                         pos, col, halfWidth,
                         tip.CumulativeDist + stepFromTip,
                         0.0f, ageNorm
-                    });
+                    }, maxNodes);
                 } else {
-                    const TrailSample& prevCommitted = trail.Samples[trail.Samples.size() - 2u];
+                    const TrailSample& prevCommitted = trail.Samples.At(curSize - 2u);
                     const float stepFromPrev = glm::length(pos - prevCommitted.Position);
                     tip.Position = pos;
                     tip.Color = col;
@@ -149,31 +161,55 @@ namespace Kite {
                     tip.ParticleAgeNorm = ageNorm;
                 }
             }
-
-            while (trail.Samples.size() > maxNodes) {
-                trail.Samples.erase(trail.Samples.begin());
-            }
         }
 
-        // Detach any live trail whose owning particle died or disappeared; prune expired trails
-        for (auto& trail : m_Trails) {
+        // Detach any live trail whose owning particle died or disappeared; prune expired trails in O(1)
+        m_ActiveSlotOrder.clear();
+        m_LiveTrailCount = 0u;
+        for (uint32_t slotIdx = 0u; slotIdx < static_cast<uint32_t>(m_Trails.size()); ++slotIdx) {
+            TrailState& trail = m_Trails[slotIdx];
+            if (!trail.SlotActive) continue;
+
             if (trail.OwnerAlive && !trail.SeenThisTick) {
+                m_KeyToSlot.erase(trail.Key);
                 trail.OwnerAlive = false;
                 trail.DetachedElapsed = 0.0f;
             }
             // Drop expired tail nodes while preserving at least 2 nodes until entire trail expires
-            while (trail.Samples.size() > 2u && trail.Samples.front().Age > maxLife) {
-                trail.Samples.erase(trail.Samples.begin());
+            while (trail.Samples.Size() > 2u && trail.Samples.Front().Age > maxLife) {
+                trail.Samples.PopFront();
             }
+
+            bool retired = trail.Samples.Empty();
+            if (!retired && !trail.OwnerAlive) {
+                if (trail.Samples.Size() < 2u || trail.DetachedElapsed >= trail.DeathFadeDuration) {
+                    retired = true;
+                }
+            }
+            if (retired) {
+                if (trail.OwnerAlive) {
+                    m_KeyToSlot.erase(trail.Key);
+                }
+                trail.Samples.Clear();
+                trail.SlotActive = false;
+                trail.OwnerAlive = false;
+                m_FreeSlots.push_back(slotIdx);
+                continue;
+            }
+            if (trail.OwnerAlive) {
+                ++m_LiveTrailCount;
+            }
+            m_ActiveSlotOrder.push_back(slotIdx);
         }
-        std::erase_if(m_Trails, [&](const TrailState& t) {
-            if (t.Samples.empty()) return true;
-            if (!t.OwnerAlive) {
-                if (t.Samples.size() < 2u) return true;
-                if (t.DetachedElapsed >= t.DeathFadeDuration) return true;
-            }
-            return false;
-        });
+
+        std::sort(m_ActiveSlotOrder.begin(), m_ActiveSlotOrder.end(),
+            [&](uint32_t a, uint32_t b) {
+                const auto& ka = m_Trails[a].Key;
+                const auto& kb = m_Trails[b].Key;
+                if (ka.ContinuityEpoch != kb.ContinuityEpoch) return ka.ContinuityEpoch < kb.ContinuityEpoch;
+                if (ka.InstanceGeneration != kb.InstanceGeneration) return ka.InstanceGeneration < kb.InstanceGeneration;
+                return ka.ParticleUID < kb.ParticleUID;
+            });
 
         // Build contiguous output nodes, indices, and conservative bounds
         m_Output.Clear();
@@ -183,8 +219,9 @@ namespace Kite {
         const bool isLocal = (config.SimulationSpace == ParticleSimulationSpace::Local);
         const bool isAxial = (rc.Alignment == VFXRibbonAlignment::Axial);
 
-        for (const auto& trail : m_Trails) {
-            const size_t n = trail.Samples.size();
+        for (uint32_t slotIdx : m_ActiveSlotOrder) {
+            const TrailState& trail = m_Trails[slotIdx];
+            const size_t n = trail.Samples.Size();
             if (n < 2u) continue;
 
             const uint32_t baseNode = static_cast<uint32_t>(m_Output.Nodes.size());
@@ -194,16 +231,17 @@ namespace Kite {
 
             glm::vec3 prevTangent(0.0f, 1.0f, 0.0f);
             for (size_t k = 0; k < n; ++k) {
+                const uint32_t ku = static_cast<uint32_t>(k);
                 glm::vec3 tangent(0.0f, 1.0f, 0.0f);
                 float miterScale = 1.0f;
 
                 if (k == 0u) {
-                    tangent = SafeNormalize(trail.Samples[1].Position - trail.Samples[0].Position, prevTangent);
+                    tangent = SafeNormalize(trail.Samples.At(1u).Position - trail.Samples.At(0u).Position, prevTangent);
                 } else if (k + 1u == n) {
-                    tangent = SafeNormalize(trail.Samples[k].Position - trail.Samples[k - 1u].Position, prevTangent);
+                    tangent = SafeNormalize(trail.Samples.At(ku).Position - trail.Samples.At(ku - 1u).Position, prevTangent);
                 } else {
-                    const glm::vec3 tIn = SafeNormalize(trail.Samples[k].Position - trail.Samples[k - 1u].Position, prevTangent);
-                    const glm::vec3 tOut = SafeNormalize(trail.Samples[k + 1u].Position - trail.Samples[k].Position, tIn);
+                    const glm::vec3 tIn = SafeNormalize(trail.Samples.At(ku).Position - trail.Samples.At(ku - 1u).Position, prevTangent);
+                    const glm::vec3 tOut = SafeNormalize(trail.Samples.At(ku + 1u).Position - trail.Samples.At(ku).Position, tIn);
                     const glm::vec3 avg = tIn + tOut;
                     const float avgLenSq = glm::dot(avg, avg);
                     if (avgLenSq > 1e-8f) {
@@ -218,15 +256,16 @@ namespace Kite {
                 }
                 prevTangent = tangent;
 
+                const TrailSample& curSample = trail.Samples.At(ku);
                 const float uStrip = static_cast<float>(k) / static_cast<float>(n - 1u);
                 const float widthTaper = rc.TaperTailWidth ? (0.15f + 0.85f * uStrip) : 1.0f;
-                const float ageFade = std::clamp(1.0f - (trail.Samples[k].Age / maxLife), 0.0f, 1.0f);
+                const float ageFade = std::clamp(1.0f - (curSample.Age / maxLife), 0.0f, 1.0f);
                 const float tailAlpha = (rc.FadeTailAlpha ? uStrip : 1.0f) * ageFade * deathFactor;
-                const float effHalfWidth = trail.Samples[k].HalfWidth * widthTaper * miterScale;
+                const float effHalfWidth = curSample.HalfWidth * widthTaper * miterScale;
 
                 const float vCoord = (rc.UVMode == VFXRibbonUVMode::Stretch)
                     ? uStrip
-                    : (trail.Samples[k].CumulativeDist / uvTileLen);
+                    : (curSample.CumulativeDist / uvTileLen);
 
                 uint32_t segFlags = 0u;
                 if (k == 0u) segFlags |= VFXRibbonSegmentFlag_StripStart;
@@ -234,12 +273,12 @@ namespace Kite {
                 if (isAxial) segFlags |= VFXRibbonSegmentFlag_AxialAlign;
 
                 VFXRibbonOutputNode outNode{};
-                outNode.Position = trail.Samples[k].Position;
+                outNode.Position = curSample.Position;
                 outNode.HalfWidth = effHalfWidth;
                 outNode.Tangent = tangent;
                 outNode.VCoord = vCoord;
-                outNode.Color = trail.Samples[k].Color;
-                outNode.AgeNorm = trail.Samples[k].ParticleAgeNorm;
+                outNode.Color = curSample.Color;
+                outNode.AgeNorm = curSample.ParticleAgeNorm;
                 outNode.TailFade = tailAlpha;
                 outNode.SegmentFlags = segFlags;
                 m_Output.Nodes.push_back(outNode);
