@@ -1864,7 +1864,7 @@ namespace Kite {
                 SceneJointBridge::SyncEntityJoints(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
                 SceneRagdollBridge::SyncEntityRagdoll(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
             }
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
         }
         return true;
     }

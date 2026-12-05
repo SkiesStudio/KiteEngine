@@ -1,6 +1,6 @@
 # KiteEngine Milestones Directory
 
-This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M39`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
+This directory organizes the active upcoming milestone plans and technical architecture specifications (`M24`–`M26`, `M28`–`M29E`, `M30`–`M40`). Completed milestones (`M01`–`M23`, `M27`) and historical reviews are archived in Git history.
 
 Each active milestone owns two canonical planning documents:
 
@@ -9,7 +9,7 @@ Each active milestone owns two canonical planning documents:
 
 Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of truth for milestone execution order.
 
-## Active Milestones (`M24`–`M39`)
+## Active Milestones (`M24`–`M40`)
 
 | Milestone | Phase | Plan | Architecture |
 | --- | :---: | --- | --- |
@@ -32,6 +32,7 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0 *(Post-M28/M29/M30/M32)* | 66 | [Plan](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md) | [Architecture](MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/ARCHITECTURE.md) |
 | M38 Character Animation & Deformation 2.0 *(Era 6 — Post-M29/M29C/M30/M32)* | 67 | [Plan](MILESTONE_38_ANIMATION_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_38_ANIMATION_SYSTEM_2_0/ARCHITECTURE.md) |
 | M39 Visual FX 2.0 (Full GPU Parity, Depth Collision, Half-Res, Particle Lights & Beams) *(Era 6 — Post-M29B/M29E/M30/M32)* | 68 | [Plan](MILESTONE_39_VFX_SYSTEM_2_0/PLAN.md) | [Architecture](MILESTONE_39_VFX_SYSTEM_2_0/ARCHITECTURE.md) |
+| M40 Editor UI Architecture Extraction, `nanosvg` Icon Pipeline & High-Depth Visual Overhaul *(Post-M24/M25 — Zero Hard M26–M39 Deps)* | 69 | [Plan](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/PLAN.md) | [Architecture](MILESTONE_40_EDITOR_UI_ARCHITECTURE_AND_REDESIGN/ARCHITECTURE.md) |
 
 ## Previous Numbering Traceability
 
@@ -41,6 +42,6 @@ Root [`ROADMAP.md`](../../ROADMAP.md) is the master index and single source of t
 | Former M26 Component Reflection, Editor/UI Split & Batch `PluginServices` (`C26-01..09`, Phase 55) | **M25 Component Property Reflection, Editor/UI Split & Data-Oriented `PluginServices`** (`C25-01..09`, Phases `54.0`–`54.3`) |
 | Former M28 Production Nanite Virtual Geometry (`C28-01..18`, Phase 57) | **M26 Production Nanite Virtual Geometry** (`C26-01..18`, Phases `55.0`–`55.5`; `M27 Physics` remains completed at `09bf7f75`, Phase 56) |
 | Former M24 Advanced Scene Rendering (`M24-01..03`, `C24-01..09`, Phase 53) | **M28 Advanced Scene Rendering** (`M28-01..03`, `C28-01..09`, Phases `57.0`–`57.3`) — runs cleanly atop `M26` Nanite's two-stage `VisMaterialEvaluate` + `VisDeferredLighting` |
-| Former M20 / M26 Performance Rollout (`C20-01..06`, `C26-01..06`, Phase 55) | **M30 Performance and Rollout** (`C30-01..06`, Phase 59) |
+| Former M20 / M26 Performance Rollout (`C20-01..06`, `C26-01..06`, Phase 55) | **M30 Performance and Rollout** (`C30-01..12`, Phases `59.0`–`59.3`; preserving `C30-01..06` themes) |
 | Former M28 Waves 5–6 (`C28-14..17` — Virtual Shadow Maps & Compute Skeletal Nanite) | **M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite** (`C29-01..14`, Phase 58) |
 | Former M25 `M25-05..08` (Navigation System, later M30) & `M25-04` (`WindField`, later M31) | **M31 Navigation System** (`C31-01..10`, Phase 60) & **M32 Unified Wind & Environment** (`C32-01..06`, Phase 61) |

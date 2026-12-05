@@ -37,6 +37,7 @@ namespace Kite {
     static std::mutex s_LifecycleMutex;
     static std::thread::id s_OwnerThreadId{};
     static std::atomic<u32> s_Epoch{0};
+    static std::atomic<bool> s_IsRunning{false};
 
     struct ThreadTaskContext {
         u32 Epoch = 0;
@@ -44,6 +45,8 @@ namespace Kite {
     };
     static thread_local ThreadTaskContext t_TaskContext{};
     static thread_local bool t_PumpingCompletions = false;
+    static thread_local u32 t_CachedThreadIndex = enki::NO_THREAD_NUM;
+    static thread_local u32 t_CachedThreadEpoch = 0;
 
     static std::shared_ptr<JobSystemData> GetJobSystemData() {
         std::lock_guard<std::mutex> lock(s_LifecycleMutex);
@@ -241,7 +244,8 @@ namespace Kite {
         data->State.store(JobSystemState::Running, std::memory_order_release);
 
         s_Data = data;
-        s_Epoch.fetch_add(1, std::memory_order_relaxed);
+        s_Epoch.fetch_add(1, std::memory_order_release);
+        s_IsRunning.store(true, std::memory_order_release);
 
         KITE_CORE_INFO("JobSystem initialized (epoch {0}) with {1} total scheduler threads ({2} dedicated worker threads, hardware concurrency: {3})",
             s_Epoch.load(), totalThreads, dedicatedWorkers, hwThreads);
@@ -271,6 +275,7 @@ namespace Kite {
         KITE_CORE_INFO("JobSystem shutting down (epoch {0})...", s_Epoch.load());
 
         // 1. Quiescing: reject new application work under admission lock
+        s_IsRunning.store(false, std::memory_order_release);
         {
             std::unique_lock<std::mutex> lock(data->AdmissionMutex);
             data->State.store(JobSystemState::Quiescing, std::memory_order_release);
@@ -341,11 +346,23 @@ namespace Kite {
     }
 
     u32 JobSystem::GetCurrentThreadIndex() {
+        if (!s_IsRunning.load(std::memory_order_acquire)) {
+            return enki::NO_THREAD_NUM;
+        }
+        const u32 epoch = s_Epoch.load(std::memory_order_acquire);
+        if (t_CachedThreadEpoch == epoch && t_CachedThreadIndex != enki::NO_THREAD_NUM) {
+            return t_CachedThreadIndex;
+        }
         auto data = GetJobSystemData();
         if (!data || data->State.load(std::memory_order_acquire) != JobSystemState::Running) {
             return enki::NO_THREAD_NUM;
         }
-        return data->Scheduler.GetThreadNum();
+        const u32 idx = data->Scheduler.GetThreadNum();
+        if (idx != enki::NO_THREAD_NUM) {
+            t_CachedThreadIndex = idx;
+            t_CachedThreadEpoch = epoch;
+        }
+        return idx;
     }
 
     bool JobSystem::IsMainThread() {

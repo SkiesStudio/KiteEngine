@@ -6,6 +6,7 @@
 #include <chrono>
 #include <Kite/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include <Kite/EditorAssetSpawnHelper.hpp>
 #include "RuntimeBuildConfig.hpp"
 #include <Kite/ProjectRenderSettingsSync.hpp>
 #include <Kite/Application.hpp>
@@ -75,6 +76,14 @@ EditorLayer::EditorLayer(const std::filesystem::path& startupProject)
 void EditorLayer::OnAttach() {
     KITE_INFO("EditorLayer attached - Initializing Kite Editor Environment");
 
+    auto reportStartup = [this](float fraction, std::string_view stage, std::string_view detail = {}) {
+        if (m_StartupProgressCallback) {
+            m_StartupProgressCallback(fraction, stage, detail);
+        }
+    };
+
+    reportStartup(0.22f, "Initializing audio & physics...", "AudioEngine & Jolt PhysicsScene");
+
     // Initialize Audio Subsystem
     Kite::AudioEngine::Init();
 
@@ -96,7 +105,19 @@ void EditorLayer::OnAttach() {
     ApplyProjectPhysicsSettingsToEditor();
 
     // 3. Decoupled Multi-Pass Scene Renderer (Phase 21)
+    reportStartup(0.28f, "Initializing render pipeline & shaders...", {});
+    struct RenderProgressGuard {
+        ~RenderProgressGuard() { Kite::RenderService::Get().SetInitProgressCallback({}); }
+    } renderProgressGuard;
+    Kite::RenderService::Get().SetInitProgressCallback([this](float renderFrac, std::string_view stageLabel) {
+        if (m_StartupProgressCallback) {
+            const float mapped = 0.28f + std::clamp(renderFrac, 0.0f, 1.0f) * (0.82f - 0.28f);
+            m_StartupProgressCallback(mapped, stageLabel, {});
+        }
+    });
     if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
+
+    reportStartup(0.83f, "Creating editor viewport & panels...", {});
 
 
     // 4. Offscreen RHI Viewport Target (Direct3D 12 / Vulkan)
@@ -258,65 +279,11 @@ void EditorLayer::OnAttach() {
     });
 
     m_SceneHierarchyPanel.SetSpawnAssetCallback([this](const std::filesystem::path& path) {
-        std::string ext = Kite::PathToUtf8(path.extension());
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".kiteasset" && Kite::PrefabSerializer::IsPrefabFile(path)) {
-            auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
-            if (ent) {
-                m_SceneHierarchyPanel.SetSelectedEntity(ent);
-            }
-        } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-            std::filesystem::path kitePath = path;
-            if (ext != ".kitemesh" && ext != ".kite") {
-                kitePath = path.parent_path() / (Kite::PathToUtf8(path.stem()) + ".kitemesh");
-                if (!std::filesystem::exists(kitePath)) {
-                    Kite::AssetSerializer::AutoConvertModel(path, kitePath, true);
-                }
-            }
-            auto pkg = Kite::AssetSerializer::LoadPackage(kitePath);
-            if (pkg.Success) {
-                glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                if (pkg.IsPackage) {
-                    std::string rootTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
-                    auto rootEntity = m_Scene->CreateEntity(rootTag);
-                    rootEntity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto& rootHierarchy = rootEntity.AddComponent<Kite::HierarchyComponent>();
-
-                    for (const auto& part : pkg.Parts) {
-                        auto childEntity = m_Scene->CreateEntity(part.Name);
-                        auto& ct = childEntity.AddComponent<Kite::TransformComponent>(part.LocalTranslation, part.LocalScale);
-                        ct.Rotation = part.LocalRotation;
-
-                        auto partFullPath = kitePath.parent_path() / part.RelativePath;
-                        auto& mc = childEntity.AddComponent<Kite::MeshInstance3D>(
-                            Kite::PathToUtf8(partFullPath),
-                            part.LoadedMesh.SourceData.PatternMode,
-                            part.LoadedMesh.SourceData.TileScale,
-                            part.LoadedMesh.SourceData.ColorPrimary,
-                            part.LoadedMesh.SourceData.ColorSecondary
-                        );
-                        mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                        childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
-                        rootHierarchy.Children.push_back((entt::entity)childEntity);
-                    }
-                    m_SceneHierarchyPanel.SetSelectedEntity(rootEntity);
-                } else if (!pkg.Parts.empty()) {
-                    const auto& part = pkg.Parts[0];
-                    std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
-                    auto newEnt = m_Scene->CreateEntity(entityTag);
-                    newEnt.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto& mc = newEnt.AddComponent<Kite::MeshInstance3D>(
-                        Kite::PathToUtf8(kitePath),
-                        part.LoadedMesh.SourceData.PatternMode,
-                        part.LoadedMesh.SourceData.TileScale,
-                        part.LoadedMesh.SourceData.ColorPrimary,
-                        part.LoadedMesh.SourceData.ColorSecondary
-                    );
-                    mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-                    m_SceneHierarchyPanel.SetSelectedEntity(newEnt);
-                }
-            }
+        if (!m_Scene) return;
+        const auto spawnRes = Kite::InstantiateSceneAsset(
+            *m_Scene, m_PhysicsScene.get(), path, glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext, "Editor Spawn");
+        if (spawnRes.SpawnedEntity) {
+            m_SceneHierarchyPanel.SetSelectedEntity(spawnRes.SpawnedEntity);
         }
     });
 
@@ -385,6 +352,7 @@ void EditorLayer::OnAttach() {
     });
     m_PluginsPanel.SetActiveProject(Kite::Project::GetActive(), m_CurrentProjectPath);
 
+    reportStartup(0.88f, "Loading project & startup scene...", Kite::PathToUtf8(m_CurrentProjectPath.filename()));
     if (!m_CurrentProjectPath.empty()) OpenProject(m_CurrentProjectPath);
     else {
         SyncProjectScriptEnvironment();
@@ -392,6 +360,7 @@ void EditorLayer::OnAttach() {
         ApplyProjectRenderSettingsToEditor();
     }
 
+    reportStartup(0.94f, "Loading project plugins...", {});
     m_PluginSession = std::make_unique<Kite::PluginProjectSession>(Kite::GetPluginSessionEnvironment());
     std::string pluginError;
     if (!m_PluginSession->Bind(pluginError)) throw std::runtime_error(pluginError);
@@ -407,6 +376,7 @@ void EditorLayer::OnAttach() {
         [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
     m_SceneSavedData = SerializeEditorScene();
     m_Attaching = false;
+    reportStartup(0.97f, "Finalizing editor workspace...", {});
     Kite::Application::Get().GetWindow().SetWindowCloseCallback([this](const Kite::WindowCloseEvent&) {
         Kite::Application::Get().GetWindow().CancelCloseRequest(); RequestClose();
     });

@@ -31,6 +31,8 @@ namespace Kite {
         props.Height = spec.Height;
         props.VSync = spec.VSync;
         props.Maximized = spec.Maximized;
+        props.StartHidden = spec.StartHidden;
+        props.CustomTitlebar = spec.CustomTitlebar;
         props.GraphicsBackend = spec.GraphicsBackend;
 
         try {

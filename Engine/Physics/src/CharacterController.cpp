@@ -74,6 +74,12 @@ namespace Kite {
                                              const glm::vec3& position,
                                              const glm::quat& rotation,
                                              const CharacterControllerSettings& settings)
+        : CharacterController(scene, glm::dvec3(position), rotation, settings) {}
+
+    CharacterController::CharacterController(PhysicsScene& scene,
+                                             const glm::dvec3& position,
+                                             const glm::quat& rotation,
+                                             const CharacterControllerSettings& settings)
         : m_Scene(scene),
           m_Settings(settings),
           m_StandingHalfHeight(std::max(0.01f, settings.HalfHeight)),
@@ -128,7 +134,7 @@ namespace Kite {
             isTrigger);
     }
 
-    void CharacterController::CreateJoltCharacter(const glm::vec3& position, const glm::quat& rotation) {
+    void CharacterController::CreateJoltCharacter(const glm::dvec3& position, const glm::quat& rotation) {
         JPH::ShapeRefC standShape = BuildStandCapsuleShape(m_Settings.HalfHeight, m_Settings.Radius);
         if (!standShape) {
             return;
@@ -339,7 +345,15 @@ namespace Kite {
         return m_Character ? ToGlm(m_Character->GetPosition()) : glm::vec3(0.0f);
     }
 
+    glm::dvec3 CharacterController::GetPositionD() const {
+        return m_Character ? ToGlmDVec3(m_Character->GetPosition()) : glm::dvec3(0.0);
+    }
+
     void CharacterController::SetPosition(const glm::vec3& position) {
+        SetPositionD(glm::dvec3(position));
+    }
+
+    void CharacterController::SetPositionD(const glm::dvec3& position) {
         m_TimeSinceGrounded = 999.0f;
         m_HasJumpedSinceGrounded = false;
         if (m_Character) {

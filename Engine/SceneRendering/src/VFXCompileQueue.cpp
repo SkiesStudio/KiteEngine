@@ -1,6 +1,8 @@
 #include <Kite/VFXCompileQueue.hpp>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <thread>
 
 namespace Kite {
 
@@ -9,41 +11,75 @@ namespace Kite {
     }
 
     uint64_t VFXCompileQueue::Enqueue(VFXCompileRequest request) {
-        std::scoped_lock lock(m_Mutex);
-        if (m_Stop) {
-            return 0ull;
-        }
-        if (request.SessionID != 0ull) {
-            m_CancelledSessions.erase(request.SessionID);
-        }
+        uint64_t jobId = 0ull;
+        bool shouldDispatch = false;
+        bool useJobSystem = false;
+        {
+            std::scoped_lock lock(m_Mutex);
+            if (m_Stop) {
+                return 0ull;
+            }
+            if (request.SessionID != 0ull) {
+                m_CancelledSessions.erase(request.SessionID);
+            }
 
-        const StreamKey sk{request.AssetUUID, request.EmitterId};
-        const auto revIt = m_LatestRevisionByStream.find(sk);
-        if (revIt != m_LatestRevisionByStream.end() && request.SemanticRevision < revIt->second) {
-            m_DiscardedStaleCount.fetch_add(1ull, std::memory_order_relaxed);
-            return 0ull;
-        }
-        m_LatestRevisionByStream[sk] = request.SemanticRevision;
-
-        // Coalesce/supersede any queued unstarted job for the same (AssetUUID, EmitterId) stream.
-        for (auto it = m_PendingQueue.begin(); it != m_PendingQueue.end();) {
-            if (it->Request.AssetUUID == request.AssetUUID &&
-                it->Request.EmitterId == request.EmitterId) {
+            const StreamKey sk{request.AssetUUID, request.EmitterId};
+            const auto revIt = m_LatestRevisionByStream.find(sk);
+            if (revIt != m_LatestRevisionByStream.end() && request.SemanticRevision < revIt->second) {
                 m_DiscardedStaleCount.fetch_add(1ull, std::memory_order_relaxed);
-                it = m_PendingQueue.erase(it);
-            } else {
-                ++it;
+                return 0ull;
+            }
+            m_LatestRevisionByStream[sk] = request.SemanticRevision;
+
+            // Coalesce/supersede any queued unstarted job for the same (AssetUUID, EmitterId) stream.
+            for (auto it = m_PendingQueue.begin(); it != m_PendingQueue.end();) {
+                if (it->Request.AssetUUID == request.AssetUUID &&
+                    it->Request.EmitterId == request.EmitterId) {
+                    m_DiscardedStaleCount.fetch_add(1ull, std::memory_order_relaxed);
+                    it = m_PendingQueue.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+
+            std::erase_if(m_InFlightHandles, [](const JobHandle& h) { return !h.IsValid() || h.IsComplete(); });
+
+            jobId = ++m_NextJobID;
+            m_LatestJobID.store(jobId, std::memory_order_release);
+            m_PendingQueue.push_back(PendingJob{jobId, std::move(request)});
+
+            useJobSystem = JobSystem::IsInitialized();
+            const uint32_t dedicatedWorkers = useJobSystem ? JobSystem::GetDedicatedWorkerThreadCount() : 0u;
+            const uint32_t maxWorkers = useJobSystem
+                ? ((dedicatedWorkers > 0u) ? std::clamp(dedicatedWorkers, 1u, 4u) : 1u)
+                : 1u;
+            if (m_ActiveWorkers < maxWorkers) {
+                ++m_ActiveWorkers;
+                shouldDispatch = true;
             }
         }
 
-        const uint64_t jobId = ++m_NextJobID;
-        m_LatestJobID.store(jobId, std::memory_order_release);
-        m_PendingQueue.push_back(PendingJob{jobId, std::move(request)});
-
-        if (!m_Worker.joinable()) {
-            m_Worker = std::thread(&VFXCompileQueue::WorkerLoop, this);
+        if (shouldDispatch) {
+            if (useJobSystem) {
+                JobHandle handle = JobSystem::Dispatch([this]() { WorkerLoop(); });
+                if (handle.IsValid()) {
+                    std::scoped_lock lock(m_Mutex);
+                    if (!m_Stop) {
+                        m_InFlightHandles.push_back(std::move(handle));
+                    }
+                } else {
+                    {
+                        std::scoped_lock lock(m_Mutex);
+                        if (m_ActiveWorkers > 0u) --m_ActiveWorkers;
+                        m_IdleCV.notify_all();
+                    }
+                    WorkerLoop();
+                }
+            } else {
+                // Active worker count was already incremented under m_Mutex; WorkerLoop()'s ActiveGuard decrements it on exit.
+                WorkerLoop();
+            }
         }
-        m_WorkCV.notify_one();
         return jobId;
     }
 
@@ -91,7 +127,7 @@ namespace Kite {
     }
 
     void VFXCompileQueue::Shutdown() {
-        std::thread toJoin;
+        std::vector<JobHandle> handles;
         {
             std::scoped_lock lock(m_Mutex);
             m_DiscardedStaleCount.fetch_add(m_PendingQueue.size() + m_Completed.size(), std::memory_order_relaxed);
@@ -100,17 +136,21 @@ namespace Kite {
             m_BytecodeCache.clear();
             m_LatestJobID.store(++m_NextJobID, std::memory_order_release);
             m_Stop = true;
-            toJoin = std::move(m_Worker);
-            m_WorkCV.notify_all();
+            handles.swap(m_InFlightHandles);
         }
-        if (toJoin.joinable()) {
-            toJoin.join();
+        for (auto& h : handles) {
+            if (h.IsValid()) {
+                h.Wait();
+            }
         }
+        std::unique_lock lock(m_Mutex);
+        m_IdleCV.wait(lock, [&] { return m_ActiveWorkers == 0u; });
     }
 
     bool VFXCompileQueue::PollCompleted(std::vector<VFXCompileResult>& outResults) {
         outResults.clear();
         std::scoped_lock lock(m_Mutex);
+        std::erase_if(m_InFlightHandles, [](const JobHandle& h) { return !h.IsValid() || h.IsComplete(); });
         if (m_Completed.empty()) {
             return false;
         }
@@ -119,15 +159,35 @@ namespace Kite {
     }
 
     void VFXCompileQueue::WaitForIdle() {
-        std::unique_lock lock(m_Mutex);
-        m_IdleCV.wait(lock, [&] {
-            return m_Stop || (m_PendingQueue.empty() && !m_WorkerActive);
-        });
+        while (true) {
+            std::vector<JobHandle> handles;
+            {
+                std::scoped_lock lock(m_Mutex);
+                std::erase_if(m_InFlightHandles, [](const JobHandle& h) { return !h.IsValid() || h.IsComplete(); });
+                if (m_Stop || (m_PendingQueue.empty() && m_ActiveWorkers == 0u && m_InFlightHandles.empty())) {
+                    return;
+                }
+                handles = m_InFlightHandles;
+            }
+            for (auto& h : handles) {
+                if (h.IsValid() && !h.IsComplete()) {
+                    h.Wait();
+                }
+            }
+            std::unique_lock lock(m_Mutex);
+            if (!m_PendingQueue.empty() && m_ActiveWorkers == 0u && !m_Stop) {
+                continue;
+            }
+            m_IdleCV.wait(lock, [&] {
+                return m_Stop || (m_PendingQueue.empty() && m_ActiveWorkers == 0u);
+            });
+            return;
+        }
     }
 
     bool VFXCompileQueue::HasPendingWork() const {
         std::scoped_lock lock(m_Mutex);
-        return !m_PendingQueue.empty() || m_WorkerActive || !m_Completed.empty();
+        return !m_PendingQueue.empty() || m_ActiveWorkers > 0u || !m_Completed.empty();
     }
 
     bool VFXCompileQueue::IsJobStaleLocked(const PendingJob& job) const {
@@ -145,19 +205,30 @@ namespace Kite {
     }
 
     void VFXCompileQueue::WorkerLoop() {
+        struct ActiveGuard {
+            VFXCompileQueue* Self;
+            ~ActiveGuard() {
+                std::scoped_lock lock(Self->m_Mutex);
+                if (Self->m_ActiveWorkers > 0u) {
+                    --Self->m_ActiveWorkers;
+                }
+                Self->m_IdleCV.notify_all();
+            }
+        } activeGuard{ this };
+
         while (true) {
             PendingJob job;
             {
-                std::unique_lock lock(m_Mutex);
-                m_WorkCV.wait(lock, [&] { return m_Stop || !m_PendingQueue.empty(); });
-                if (m_Stop) {
-                    m_WorkerActive = false;
-                    m_IdleCV.notify_all();
+                std::scoped_lock lock(m_Mutex);
+                if (m_Stop || m_PendingQueue.empty()) {
                     return;
                 }
                 job = std::move(m_PendingQueue.front());
                 m_PendingQueue.pop_front();
-                m_WorkerActive = true;
+                if (IsJobStaleLocked(job)) {
+                    m_DiscardedStaleCount.fetch_add(1ull, std::memory_order_relaxed);
+                    continue;
+                }
             }
 
             bool discarded = false;
@@ -172,8 +243,6 @@ namespace Kite {
                         m_Completed.push_back(std::move(res));
                     }
                 }
-                m_WorkerActive = false;
-                m_IdleCV.notify_all();
             }
         }
     }

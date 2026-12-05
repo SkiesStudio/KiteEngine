@@ -91,6 +91,7 @@ namespace Kite {
         float MaxLinearVelocity = 500.0f;
         float MaxAngularVelocity = 0.25f * 3.14159265359f * 60.0f;
         bool AllowSleeping = true;
+        bool IsDebris = false;
         float WindDragCoefficient = 0.0f;
 
         RigidBody3D() = default;

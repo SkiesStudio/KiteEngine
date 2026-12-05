@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/Export.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsMath.hpp>
@@ -45,67 +46,73 @@ namespace Kite {
 
     class CharacterController {
     public:
-        CharacterController(PhysicsScene& scene,
-                            const glm::vec3& position,
-                            const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-                            const CharacterControllerSettings& settings = CharacterControllerSettings{});
-        ~CharacterController();
+        KITE_API CharacterController(PhysicsScene& scene,
+                                     const glm::vec3& position,
+                                     const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                     const CharacterControllerSettings& settings = CharacterControllerSettings{});
+        KITE_API CharacterController(PhysicsScene& scene,
+                                     const glm::dvec3& position,
+                                     const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                     const CharacterControllerSettings& settings = CharacterControllerSettings{});
+        KITE_API ~CharacterController();
 
         // Target movement & jump control
-        void SetTargetVelocity(const glm::vec3& horizontalVelocity);
+        KITE_API void SetTargetVelocity(const glm::vec3& horizontalVelocity);
         const glm::vec3& GetTargetVelocity() const { return m_TargetHorizontalVelocity; }
 
-        void Jump(float jumpSpeed);
+        KITE_API void Jump(float jumpSpeed);
         // Queue an instantaneous velocity impulse (m/s) applied on the next Update() before ExtendedUpdate
-        void AddImpulse(const glm::vec3& impulse);
+        KITE_API void AddImpulse(const glm::vec3& impulse);
 
         // Simulation update step
-        void Update(float dt, bool bypassAcceleration = false);
+        KITE_API void Update(float dt, bool bypassAcceleration = false);
 
         // Transform queries & mutations
-        glm::vec3 GetPosition() const;
-        void SetPosition(const glm::vec3& position);
+        KITE_API glm::vec3 GetPosition() const;
+        KITE_API glm::dvec3 GetPositionD() const;
+        KITE_API void SetPosition(const glm::vec3& position);
+        KITE_API void SetPositionD(const glm::dvec3& position);
 
-        glm::quat GetRotation() const;
-        void SetRotation(const glm::quat& rotation);
+        KITE_API glm::quat GetRotation() const;
+        KITE_API void SetRotation(const glm::quat& rotation);
 
-        glm::vec3 GetLinearVelocity() const;
-        void SetLinearVelocity(const glm::vec3& velocity);
+        KITE_API glm::vec3 GetLinearVelocity() const;
+        KITE_API void SetLinearVelocity(const glm::vec3& velocity);
 
         // Ground & collision state queries
-        CharacterGroundState GetGroundState() const;
-        bool IsOnGround() const;
-        bool IsInAir() const;
-        bool IsOnSteepGround() const;
+        KITE_API CharacterGroundState GetGroundState() const;
+        KITE_API bool IsOnGround() const;
+        KITE_API bool IsInAir() const;
+        KITE_API bool IsOnSteepGround() const;
 
-        glm::vec3 GetGroundNormal() const;
-        glm::vec3 GetGroundPosition() const;
-        glm::vec3 GetGroundVelocity() const;
-        BodyID GetGroundBodyID() const;
-        BodyID GetInnerBodyID() const;
+        KITE_API glm::vec3 GetGroundNormal() const;
+        KITE_API glm::vec3 GetGroundPosition() const;
+        KITE_API glm::vec3 GetGroundVelocity() const;
+        KITE_API BodyID GetGroundBodyID() const;
+        KITE_API BodyID GetInnerBodyID() const;
 
         // Settings configuration
         const CharacterControllerSettings& GetSettings() const { return m_Settings; }
         CharacterControllerSettings& GetSettings() { return m_Settings; }
 
-        void SetMaxSlopeAngle(float radians);
-        void SetStepOffset(float stepOffset);
-        void SetStickToFloorStepDown(float stepDown);
-        void SetEnabledInSimulation(bool enabled);
+        KITE_API void SetMaxSlopeAngle(float radians);
+        KITE_API void SetStepOffset(float stepOffset);
+        KITE_API void SetStickToFloorStepDown(float stepDown);
+        KITE_API void SetEnabledInSimulation(bool enabled);
         bool IsEnabledInSimulation() const { return m_EnabledInSimulation; }
-        void SetLayerIndex(u8 layerIndex);
+        KITE_API void SetLayerIndex(u8 layerIndex);
         u8 GetLayerIndex() const { return m_Settings.LayerIndex; }
 
         // Capsule crouch / resize with optional ceiling clearance check
-        bool CanStandUp(float standingHalfHeight = -1.0f, float standingRadius = -1.0f) const;
-        bool SetCapsuleDimensions(float halfHeight, float radius, bool checkHeadroom = true);
+        KITE_API bool CanStandUp(float standingHalfHeight = -1.0f, float standingRadius = -1.0f) const;
+        KITE_API bool SetCapsuleDimensions(float halfHeight, float radius, bool checkHeadroom = true);
 
         // Raw Jolt CharacterVirtual
         JPH::CharacterVirtual* GetJoltCharacter() { return m_Character.GetPtr(); }
         const JPH::CharacterVirtual* GetJoltCharacter() const { return m_Character.GetPtr(); }
 
     private:
-        void CreateJoltCharacter(const glm::vec3& position, const glm::quat& rotation);
+        void CreateJoltCharacter(const glm::dvec3& position, const glm::quat& rotation);
 
     private:
         PhysicsScene& m_Scene;

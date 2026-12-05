@@ -47,6 +47,7 @@
 #include <Kite/DecalData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <glm/glm.hpp>
@@ -170,6 +171,8 @@ namespace Kite {
         RHISceneRenderer& operator=(const RHISceneRenderer&) = delete;
 
         // Initialize shader compilation, pipeline layouts, and graphics pipelines
+        using InitProgressCallback = std::function<void(float fraction, std::string_view stageLabel)>;
+        KITE_API void SetInitProgressCallback(InitProgressCallback callback) { m_InitProgressCallback = std::move(callback); }
         KITE_API bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get(), bool enablePhysicsDebug = true);
 
         // Release GPU pipelines, shaders, and command buffers
@@ -526,12 +529,21 @@ namespace Kite {
         Passes::VFXSimulationPass* GetVFXSimulationPass() const { return m_VFXSimulationPass.get(); }
         Passes::VFXViewPreparePass* GetVFXViewPreparePass() const { return m_VFXViewPreparePass.get(); }
         Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
-        bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
-        bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
+        KITE_API bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+        KITE_API bool InspectVFXRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const;
+        KITE_API bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
         uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
-        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
-        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
-        void UnregisterVFXCustomGeneration(uint64_t customKey);
+        KITE_API uint32_t GetLastVFXSimulationBarrierCount() const;
+        KITE_API uint32_t GetLastVFXSimulationDispatchCount() const;
+        KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);
+        KITE_API void SetClusterLimitsOverrideForTest(std::optional<uint32_t> maxPerCluster,
+                                                      std::optional<uint32_t> maxTotalIndices = std::nullopt);
+        KITE_API bool GetVFXRootSignatureAuditForTest(uint32_t& outRootConstants,
+                                                      uint32_t& outRootDescriptors,
+                                                      uint32_t& outDescriptorSets,
+                                                      uint32_t& outTotalDwords) const;
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
@@ -748,6 +760,8 @@ namespace Kite {
         std::unique_ptr<Passes::VFXViewPreparePass> m_VFXViewPreparePass;
         std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
         uint64_t m_LastVFXViewKey = 0ull;
+        std::optional<uint32_t> m_TestClusterMaxPerClusterOverride;
+        std::optional<uint32_t> m_TestClusterMaxTotalIndicesOverride;
         std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
         std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
@@ -796,6 +810,7 @@ namespace Kite {
         uint64_t m_LastLoggedSkinningRTEpoch = 0;
         uint64_t m_LastLoggedSkinningRTRevision = UINT64_MAX;
 
+        InitProgressCallback m_InitProgressCallback;
         bool m_Initialized = false;
     };
 

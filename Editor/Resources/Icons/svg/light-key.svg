@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#E3B977" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Key Light">
+  <title>Key Light</title>
+  <circle cx="12" cy="12" r="4.2" fill="currentColor" fill-opacity=".32"/>
+  <path d="M12 3.4v2.3m0 12.6v2.3M3.4 12h2.3m12.6 0h2.3"/>
+</svg>

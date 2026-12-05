@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#7ECCAB" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="RigidBody">
+  <title>RigidBody</title>
+  <rect x="4.5" y="4.5" width="15" height="15" rx="2.2" fill="currentColor" fill-opacity=".18"/>
+  <path d="M12 8.2v7.6M8.2 12h7.6"/>
+  <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
+</svg>

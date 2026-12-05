@@ -61,6 +61,15 @@ namespace Kite {
         }
     };
 
+    inline constexpr uint32_t kVFXMaxExposedParamSlots = 16u;
+
+    struct VFXExposedParamBinding {
+        std::string ParamId;
+        VFXValueType Type = VFXValueType::Float;
+        uint32_t SlotIndex = 0u;
+        glm::vec4 DefaultPacked{0.0f};
+    };
+
     struct VFXCompiledEmitterIR {
         std::string EmitterId;
         uint64_t SemanticRevision = 0;
@@ -70,6 +79,7 @@ namespace Kite {
         bool Valid = false;
         VFXIrStageProgram InitStage;
         VFXIrStageProgram UpdateStage;
+        std::vector<VFXExposedParamBinding> ExposedParamBindings;
     };
 
     struct VFXIrEvalContext {
@@ -112,6 +122,9 @@ namespace Kite {
 
     class VFXEffectCompiler {
     public:
+        KITE_API static glm::vec4 PackExposedParamValue(const VFXTypedValue& val);
+        KITE_API static std::vector<VFXExposedParamBinding> BuildExposedParamBindings(const ParticleEffectDefinition& effect);
+
         KITE_API static bool CompileEmitter(const ParticleEffectDefinition& effect,
                                    const EmitterDefinition& emitter,
                                    uint64_t semanticRevision,

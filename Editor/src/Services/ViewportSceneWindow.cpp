@@ -142,7 +142,7 @@ void EditorLayer::RenderSceneViewportWindow() {
 
             if (ext == ".kitescene" || ext == ".scene") {
                 OpenScene(assetPath);
-            } else if (ext == ".kiteasset" && Kite::PrefabSerializer::IsPrefabFile(assetPath)) {
+            } else if (Kite::IsSpawnableSceneAsset(assetPath)) {
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
                 ImVec2 mousePos = ImGui::GetMousePos();
                 float mouseX = mousePos.x - viewportMin.x;
@@ -171,8 +171,7 @@ void EditorLayer::RenderSceneViewportWindow() {
                         if (std::abs(rayDir.y) > 1e-4f) {
                             float t = -rayOrigin.y / rayDir.y;
                             if (t > 0.0f && t < 150.0f) {
-                                glm::vec3 groundHit = rayOrigin + rayDir * t;
-                                spawnPos = groundHit;
+                                spawnPos = rayOrigin + rayDir * t;
                             } else {
                                 spawnPos = rayOrigin + rayDir * 10.0f;
                             }
@@ -182,109 +181,10 @@ void EditorLayer::RenderSceneViewportWindow() {
                     }
                 }
 
-                auto spawned = m_Scene->InstantiatePrefab(assetPath, m_PhysicsScene.get(), spawnPos, &m_SerializerContext);
-                if (spawned) {
-                    m_SceneHierarchyPanel.SetSelectedEntity(spawned);
-                    KITE_INFO("Instantiated Prefab '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
-                        Kite::PathToUtf8(assetPath.stem()), spawnPos.x, spawnPos.y, spawnPos.z);
-                }
-            } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                if (ext != ".kitemesh" && ext != ".kite") {
-                    std::filesystem::path kitePath = assetPath.parent_path() / (Kite::PathToUtf8(assetPath.stem()) + ".kitemesh");
-                    if (!std::filesystem::exists(kitePath)) {
-                        Kite::AssetSerializer::AutoConvertModel(assetPath, kitePath, true);
-                    }
-                    assetPath = kitePath;
-                }
-
-                auto pkg = Kite::AssetSerializer::LoadPackage(assetPath);
-                if (pkg.Success) {
-                    glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                    ImVec2 mousePos = ImGui::GetMousePos();
-                    float mouseX = mousePos.x - viewportMin.x;
-                    float mouseY = mousePos.y - viewportMin.y;
-
-                    if (mouseX >= 0.0f && mouseX < viewportBounds.x && mouseY >= 0.0f && mouseY < viewportBounds.y) {
-                        float ndcX = (2.0f * (mouseX / viewportBounds.x)) - 1.0f;
-                        float ndcY = 1.0f - (2.0f * (mouseY / viewportBounds.y));
-
-                        glm::mat4 invVP = glm::inverse(m_CameraController->GetCamera().GetViewProjectionMatrix());
-                        glm::vec4 nearPointNDC(ndcX, ndcY, -1.0f, 1.0f);
-                        glm::vec4 farPointNDC(ndcX, ndcY, 1.0f, 1.0f);
-
-                        glm::vec4 nearW = invVP * nearPointNDC;
-                        glm::vec4 farW = invVP * farPointNDC;
-                        if (std::abs(nearW.w) > 1e-6f) nearW /= nearW.w;
-                        if (std::abs(farW.w) > 1e-6f) farW /= farW.w;
-
-                        glm::vec3 rayOrigin = glm::vec3(nearW);
-                        glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
-
-                        Kite::RayCastHit hit;
-                        if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
-                            spawnPos = hit.Position;
-                        } else {
-                            if (std::abs(rayDir.y) > 1e-4f) {
-                                float t = -rayOrigin.y / rayDir.y;
-                                if (t > 0.0f && t < 150.0f) {
-                                    glm::vec3 groundHit = rayOrigin + rayDir * t;
-                                    spawnPos = groundHit;
-                                } else {
-                                    spawnPos = rayOrigin + rayDir * 10.0f;
-                                }
-                            } else {
-                                spawnPos = rayOrigin + rayDir * 10.0f;
-                            }
-                        }
-                    }
-
-                    if (pkg.IsPackage) {
-                        std::string rootTag = pkg.Name.empty() ? Kite::PathToUtf8(assetPath.stem()) : pkg.Name;
-                        auto rootEntity = m_Scene->CreateEntity(rootTag);
-                        rootEntity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                        auto& rootHierarchy = rootEntity.AddComponent<Kite::HierarchyComponent>();
-
-                        for (const auto& part : pkg.Parts) {
-                            auto childEntity = m_Scene->CreateEntity(part.Name);
-                            auto& ct = childEntity.AddComponent<Kite::TransformComponent>(part.LocalTranslation, part.LocalScale);
-                            ct.Rotation = part.LocalRotation;
-
-                            auto partFullPath = assetPath.parent_path() / part.RelativePath;
-                            auto& mc = childEntity.AddComponent<Kite::MeshInstance3D>(
-                                Kite::PathToUtf8(partFullPath),
-                                part.LoadedMesh.SourceData.PatternMode,
-                                part.LoadedMesh.SourceData.TileScale,
-                                part.LoadedMesh.SourceData.ColorPrimary,
-                                part.LoadedMesh.SourceData.ColorSecondary
-                            );
-                            mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                            childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
-                            rootHierarchy.Children.push_back((entt::entity)childEntity);
-                        }
-
-                        m_SceneHierarchyPanel.SetSelectedEntity(rootEntity);
-                        KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) into Viewport at ({2:.2f}, {3:.2f}, {4:.2f})",
-                            rootTag, pkg.Parts.size(), spawnPos.x, spawnPos.y, spawnPos.z);
-                    } else if (!pkg.Parts.empty()) {
-                        const auto& part = pkg.Parts[0];
-                        std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(assetPath.stem()) : pkg.Name;
-                        auto entity = m_Scene->CreateEntity(entityTag);
-                        entity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
-
-                        auto& mc = entity.AddComponent<Kite::MeshInstance3D>(
-                            Kite::PathToUtf8(assetPath),
-                            part.LoadedMesh.SourceData.PatternMode,
-                            part.LoadedMesh.SourceData.TileScale,
-                            part.LoadedMesh.SourceData.ColorPrimary,
-                            part.LoadedMesh.SourceData.ColorSecondary
-                        );
-                        mc.Source = std::make_shared<Kite::KiteMeshSource>(part.LoadedMesh.SourceData);
-
-                        m_SceneHierarchyPanel.SetSelectedEntity(entity);
-                        KITE_INFO("Instantiated 3D model '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
-                            entityTag, spawnPos.x, spawnPos.y, spawnPos.z);
-                    }
+                const auto spawnRes = Kite::InstantiateSceneAsset(
+                    *m_Scene, m_PhysicsScene.get(), assetPath, spawnPos, &m_SerializerContext, "Viewport");
+                if (spawnRes.SpawnedEntity) {
+                    m_SceneHierarchyPanel.SetSelectedEntity(spawnRes.SpawnedEntity);
                 }
             } else if (ext == ".kiteasset" ||
                        ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {

@@ -3,6 +3,7 @@
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/PhysicsHandles.hpp>
 #include <Kite/PhysicsMaterial.hpp>
+#include <Kite/PhysicsScalePreset.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -37,11 +38,12 @@ namespace Kite {
     class TrackedTempAllocator;
 
     struct PhysicsSettings {
+        PhysicsWorldScalePreset ScalePreset = PhysicsWorldScalePreset::Standard;
         u32 MaxBodies = 10240;
         u32 NumBodyMutexes = 0;
-        u32 MaxBodyPairs = 10240;
-        u32 MaxContactConstraints = 10240;
-        u32 TempAllocatorSizeMB = 10;
+        u32 MaxBodyPairs = 65536;
+        u32 MaxContactConstraints = 20480;
+        u32 TempAllocatorSizeMB = 32;
         glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
         i32 DefaultCollisionSteps = 1;
         u32 NumVelocitySteps = 10;
@@ -50,6 +52,18 @@ namespace Kite {
         f32 PenetrationSlop = 0.02f;
         bool AllowSleepingByDefault = true;
         bool DeterministicSimulation = true;
+
+        void ApplyScalePreset(PhysicsWorldScalePreset preset) noexcept {
+            ScalePreset = preset;
+            if (preset == PhysicsWorldScalePreset::Custom) {
+                return;
+            }
+            const PhysicsScaleBudget budget = GetPhysicsScaleBudget(preset);
+            MaxBodies = budget.MaxBodies;
+            MaxBodyPairs = budget.MaxBodyPairs;
+            MaxContactConstraints = budget.MaxContactConstraints;
+            TempAllocatorSizeMB = budget.TempAllocatorSizeMB;
+        }
     };
 
     struct StaticHeightFieldBodyDesc {
@@ -126,6 +140,17 @@ namespace Kite {
         bool IsTrigger = false;
     };
     using ShapeCastHit = RayCastHit;
+
+    struct RayCastHitD {
+        BodyID HitBodyID;
+        glm::dvec3 Position{ 0.0 };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        double Distance = 0.0;
+        f32 Fraction = 0.0f;
+        u32 SubShapeIndex = 0;
+        u32 SurfaceTagId = 0;
+        bool IsTrigger = false;
+    };
 
     enum class QueryTriggerMode : u8 {
         Ignore = 0,
@@ -291,6 +316,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -311,6 +337,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -332,6 +359,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -353,6 +381,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         bool IsKinematic = false;
         glm::vec3 ShapeOffset{ 0.0f };
@@ -389,6 +418,7 @@ namespace Kite {
         f32 AngularDamping = 0.05f;
         f32 GravityFactor = 1.0f;
         bool IsSensor = false;
+        bool IsDebris = false;
         bool AllowSleeping = true;
         CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
         u8 AllowedDOFs = PhysicsDOFFlags::DOF_All;
@@ -409,6 +439,8 @@ namespace Kite {
     struct BodyDesc {
         ShapeDesc Shape;
         glm::vec3 Position{ 0.0f };
+        glm::dvec3 PositionD{ 0.0 };
+        bool UseDoublePosition = false;
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         bool IsDynamic = true;
         bool IsKinematic = false;
@@ -428,6 +460,7 @@ namespace Kite {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        bool IsDebris = false;
         u64 UserData = 0;
         std::string SurfaceTag;
         std::span<const glm::vec3> MeshVertices;
@@ -456,6 +489,11 @@ namespace Kite {
         glm::vec3 Position{ 0.0f };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         bool Valid = false;
+    };
+
+    struct WindBodyForceEntry {
+        PhysicsBodyHandle Body;
+        f32 DragCoefficient = 1.0f;
     };
 
     class PhysicsScene {
@@ -519,15 +557,24 @@ namespace Kite {
         KITE_API BodyID CreatePlane(const glm::vec3& position, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f), f32 halfExtent = 100.0f, f32 friction = 0.6f, f32 restitution = 0.0f);
 
         KITE_API void DestroyBody(BodyID bodyID);
+        KITE_API void MarkBroadPhaseDirty();
+        KITE_API bool FlushBroadPhaseIfDirty();
         KITE_API void OptimizeBroadPhase();
+        u64 GetBroadPhaseOptimizeCount() const { return m_BroadPhaseOptimizeCount.load(std::memory_order_acquire); }
+        KITE_API u32 ApplyWindForcesBatch(std::span<const WindBodyForceEntry> entries,
+                                          const std::function<glm::vec3(const glm::vec3&)>& sampleWindVelocityFn,
+                                          f32 wakeForceThreshold = 0.5f,
+                                          f32 maxWindDragForce = 1.0e5f);
 
         // Transform and motion queries / mutations
         KITE_API glm::vec3 GetBodyPosition(BodyID bodyID) const;
+        KITE_API glm::dvec3 GetBodyPositionD(BodyID bodyID) const;
         KITE_API glm::vec3 GetCenterOfMassPosition(BodyID bodyID) const;
         KITE_API glm::quat GetBodyRotation(BodyID bodyID) const;
         KITE_API glm::mat4 GetBodyTransform(BodyID bodyID) const;
 
         KITE_API void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void SetBodyPositionAndRotationD(BodyID bodyID, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         KITE_API glm::vec3 GetAngularVelocity(BodyID bodyID) const;
@@ -606,10 +653,12 @@ namespace Kite {
                                                     u32 sizeZ);
         KITE_API PhysicsBodyHandle CreateStaticMeshBody(const StaticMeshBodyDesc& desc);
         KITE_API glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
+        KITE_API glm::dvec3 GetBodyPositionD(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
         KITE_API glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;
         KITE_API glm::mat4 GetBodyTransform(PhysicsBodyHandle handle) const;
         KITE_API void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        KITE_API void SetBodyPositionAndRotationD(PhysicsBodyHandle handle, const glm::dvec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         KITE_API void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         KITE_API glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
         KITE_API glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
@@ -657,6 +706,12 @@ namespace Kite {
                      f32 maxDistance,
                      RayCastHit& outHit,
                      const PhysicsQueryFilter& filter) const;
+
+        KITE_API bool CastRayD(const glm::dvec3& origin,
+                      const glm::vec3& direction,
+                      double maxDistance,
+                      RayCastHitD& outHit,
+                      const PhysicsQueryFilter& filter = {}) const;
 
         KITE_API bool CastRayAll(const glm::vec3& origin,
                         const glm::vec3& direction,
@@ -895,6 +950,14 @@ namespace Kite {
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
         std::atomic<bool> m_IsStepping{ false };
+        std::atomic<bool> m_BroadPhaseDirty{ false };
+        std::atomic<u64> m_BroadPhaseOptimizeCount{ 0 };
+        struct PendingWindWake {
+            BodyID Body;
+            glm::vec3 Force{ 0.0f };
+        };
+        std::vector<PendingWindWake> m_WindPendingWakeScratch;
+        std::vector<BodyID> m_WindWakeIDsScratch;
         std::shared_ptr<std::atomic<bool>> m_AliveToken = std::make_shared<std::atomic<bool>>(true);
         std::atomic<u32> m_NextCollisionGroupID{ 100000u };
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };

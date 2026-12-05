@@ -1,4 +1,5 @@
 #pragma once
+#include <Kite/JobSystem.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsMath.hpp>
@@ -89,11 +90,18 @@ namespace Kite {
     /**
      * @brief Thread-safe Jolt contact & trigger collector drained on the owner thread in PostStepSync.
      *
-     * Jolt worker callbacks only record lightweight POD structs under a narrow mutex
-     * and never lock BodyInterface or mutate EnTT/Scene state off-thread.
+     * Jolt worker callbacks write into cache-line-aligned per-worker slots indexed by
+     * JobSystem::GetCurrentThreadIndex() without mutex locks, and fall back to a guarded
+     * slot for external non-enkiTS threads. DrainAndReconcile() merges and sorts events
+     * deterministically on the owner thread and never locks BodyInterface off-thread.
      */
     class PhysicsContactCollector final : public JPH::ContactListener {
     public:
+        PhysicsContactCollector() {
+            const size_t initialSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetTotalThreadCount()));
+            m_WorkerSlots.resize(initialSlots);
+        }
+
         void SetContactValidateCallback(ContactValidateCallback callback) {
             std::shared_ptr<const ContactValidateCallback> next;
             if (callback) {
@@ -190,8 +198,9 @@ namespace Kite {
 
         void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
             const PairKey key = MakePairKey(inSubShapePair.GetBody1ID(), inSubShapePair.GetBody2ID(), false);
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_PendingJoltRemovals.push_back(key);
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                slot.JoltRemovals.push_back(key);
+            });
         }
 
         void PushCharacterContact(u64 characterKey,
@@ -215,24 +224,28 @@ namespace Kite {
             rec.NormalImpulse = 0.0f;
             rec.IsTrigger = isTrigger;
 
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_CurrentCharPairs[key] = rec;
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                slot.CharPairs.emplace_back(key, rec);
+            });
         }
 
         void NotifyBodyRemoved(JPH::BodyID bodyID) {
             if (bodyID.IsInvalid()) return;
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_RemovedBodyRawIDs.push_back(bodyID.GetIndexAndSequenceNumber());
+            const uint32_t rawID = bodyID.GetIndexAndSequenceNumber();
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                slot.RemovedBodyRawIDs.push_back(rawID);
+            });
         }
 
         void NotifyCharacterRemoved(u64 characterKey, JPH::BodyID innerBodyID = JPH::BodyID()) {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            if (characterKey != 0) {
-                m_RemovedCharKeys.push_back(characterKey);
-            }
-            if (!innerBodyID.IsInvalid()) {
-                m_RemovedBodyRawIDs.push_back(innerBodyID.GetIndexAndSequenceNumber());
-            }
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                if (characterKey != 0) {
+                    slot.RemovedCharKeys.push_back(characterKey);
+                }
+                if (!innerBodyID.IsInvalid()) {
+                    slot.RemovedBodyRawIDs.push_back(innerBodyID.GetIndexAndSequenceNumber());
+                }
+            });
         }
 
         void DrainAndReconcile(const JPH::PhysicsSystem& system, std::vector<PhysicsContactEvent>& outEvents) {
@@ -247,19 +260,43 @@ namespace Kite {
             m_DrainUniqueRemovalsScratch.clear();
             m_DrainTriggerEraseScratch.clear();
 
+            auto drainSlot = [&](WorkerSlot& slot) {
+                if (!slot.JoltEvents.empty()) {
+                    m_DrainJoltEventsScratch.insert(
+                        m_DrainJoltEventsScratch.end(), slot.JoltEvents.begin(), slot.JoltEvents.end());
+                    slot.JoltEvents.clear();
+                }
+                if (!slot.JoltRemovals.empty()) {
+                    m_DrainJoltRemovalsScratch.insert(
+                        m_DrainJoltRemovalsScratch.end(), slot.JoltRemovals.begin(), slot.JoltRemovals.end());
+                    slot.JoltRemovals.clear();
+                }
+                if (!slot.CharPairs.empty()) {
+                    for (const auto& [k, rec] : slot.CharPairs) {
+                        m_DrainCurrentCharPairsScratch[k] = rec;
+                    }
+                    slot.CharPairs.clear();
+                }
+                if (!slot.RemovedBodyRawIDs.empty()) {
+                    for (uint32_t raw : slot.RemovedBodyRawIDs) {
+                        m_DrainRemovedBodiesScratch.insert(raw);
+                    }
+                    slot.RemovedBodyRawIDs.clear();
+                }
+                if (!slot.RemovedCharKeys.empty()) {
+                    for (u64 charKey : slot.RemovedCharKeys) {
+                        m_DrainRemovedCharKeysScratch.insert(charKey);
+                    }
+                    slot.RemovedCharKeys.clear();
+                }
+            };
+
+            for (WorkerSlot& slot : m_WorkerSlots) {
+                drainSlot(slot);
+            }
             {
-                std::lock_guard<std::mutex> lock(m_Mutex);
-                m_DrainJoltEventsScratch.swap(m_PendingJoltEvents);
-                m_DrainJoltRemovalsScratch.swap(m_PendingJoltRemovals);
-                m_DrainCurrentCharPairsScratch.swap(m_CurrentCharPairs);
-                for (uint32_t raw : m_RemovedBodyRawIDs) {
-                    m_DrainRemovedBodiesScratch.insert(raw);
-                }
-                m_RemovedBodyRawIDs.clear();
-                for (u64 charKey : m_RemovedCharKeys) {
-                    m_DrainRemovedCharKeysScratch.insert(charKey);
-                }
-                m_RemovedCharKeys.clear();
+                std::lock_guard<std::mutex> lock(m_FallbackMutex);
+                drainSlot(m_FallbackSlot);
             }
 
             auto isCharPairRemoved = [&](const CharPairKey& k, const PendingRecord& rec) {
@@ -296,32 +333,71 @@ namespace Kite {
             }
 
             // 2. Deduplicate Jolt rigid/sensor contacts recorded during this PhysicsSystem::Update
+            auto pairKeyLess = [](const PairKey& a, const PairKey& b) {
+                if (a.Low != b.Low) return a.Low < b.Low;
+                if (a.High != b.High) return a.High < b.High;
+                return a.IsTrigger < b.IsTrigger;
+            };
+            auto isBetterRecord = [](const PendingRecord& cand, const PendingRecord& cur) {
+                if (cand.NormalImpulse != cur.NormalImpulse) {
+                    return cand.NormalImpulse > cur.NormalImpulse;
+                }
+                if (cand.RelativeImpactSpeed != cur.RelativeImpactSpeed) {
+                    return cand.RelativeImpactSpeed > cur.RelativeImpactSpeed;
+                }
+                if (cand.SubShapeIndexA != cur.SubShapeIndexA) {
+                    return cand.SubShapeIndexA < cur.SubShapeIndexA;
+                }
+                if (cand.SubShapeIndexB != cur.SubShapeIndexB) {
+                    return cand.SubShapeIndexB < cur.SubShapeIndexB;
+                }
+                if (cand.Point.x != cur.Point.x) return cand.Point.x < cur.Point.x;
+                if (cand.Point.y != cur.Point.y) return cand.Point.y < cur.Point.y;
+                return cand.Point.z < cur.Point.z;
+            };
+
             for (const auto& rec : m_DrainJoltEventsScratch) {
                 if (m_DrainRemovedBodiesScratch.contains(rec.Key.Low) || m_DrainRemovedBodiesScratch.contains(rec.Key.High)) {
                     continue;
                 }
-                auto [it, inserted] = m_DrainStepJoltPairsScratch.emplace(rec.Key, rec);
-                if (!inserted &&
-                    (rec.NormalImpulse > it->second.NormalImpulse ||
-                     (rec.NormalImpulse == it->second.NormalImpulse && rec.RelativeImpactSpeed > it->second.RelativeImpactSpeed))) {
-                    it->second = rec;
-                }
+                m_DrainStepJoltPairsScratch.push_back(rec);
             }
+            std::sort(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(),
+                      [&](const PendingRecord& a, const PendingRecord& b) {
+                          if (a.Key != b.Key) {
+                              return pairKeyLess(a.Key, b.Key);
+                          }
+                          return isBetterRecord(a, b);
+                      });
+            m_DrainStepJoltPairsScratch.erase(
+                std::unique(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(),
+                            [](const PendingRecord& a, const PendingRecord& b) { return a.Key == b.Key; }),
+                m_DrainStepJoltPairsScratch.end());
 
-            for (const auto& [key, rec] : m_DrainStepJoltPairsScratch) {
-                auto activeIt = m_ActiveJoltPairs.find(key);
+            auto stepContainsKey = [&](const PairKey& k) {
+                auto it = std::lower_bound(m_DrainStepJoltPairsScratch.begin(), m_DrainStepJoltPairsScratch.end(), k,
+                                           [&](const PendingRecord& rec, const PairKey& needle) {
+                                               return pairKeyLess(rec.Key, needle);
+                                           });
+                return it != m_DrainStepJoltPairsScratch.end() && it->Key == k;
+            };
+
+            for (const PendingRecord& rec : m_DrainStepJoltPairsScratch) {
+                auto activeIt = m_ActiveJoltPairs.find(rec.Key);
                 const bool alreadyActive = (activeIt != m_ActiveJoltPairs.end());
-                m_ActiveJoltPairs[key] = rec;
+                m_ActiveJoltPairs[rec.Key] = rec;
                 outEvents.push_back(MakeEvent(rec, alreadyActive ? PhysicsContactEventType::Stay : PhysicsContactEventType::Enter));
             }
 
             // 3. Process Jolt OnContactRemoved notifications (deferring triggers to sleeping-sensor overlap check)
             if (!m_DrainJoltRemovalsScratch.empty()) {
-                for (const auto& k : m_DrainJoltRemovalsScratch) {
-                    m_DrainUniqueRemovalsScratch.insert(k);
-                }
+                m_DrainUniqueRemovalsScratch.assign(m_DrainJoltRemovalsScratch.begin(), m_DrainJoltRemovalsScratch.end());
+                std::sort(m_DrainUniqueRemovalsScratch.begin(), m_DrainUniqueRemovalsScratch.end(), pairKeyLess);
+                m_DrainUniqueRemovalsScratch.erase(
+                    std::unique(m_DrainUniqueRemovalsScratch.begin(), m_DrainUniqueRemovalsScratch.end()),
+                    m_DrainUniqueRemovalsScratch.end());
                 for (const auto& key : m_DrainUniqueRemovalsScratch) {
-                    if (m_DrainStepJoltPairsScratch.contains(key)) continue;
+                    if (stepContainsKey(key)) continue;
                     auto activeIt = m_ActiveJoltPairs.find(key);
                     if (activeIt == m_ActiveJoltPairs.end()) continue;
                     if (activeIt->second.IsTrigger) continue;
@@ -334,7 +410,7 @@ namespace Kite {
 
             // 3.5. Maintain OnTriggerStay for active sensor pairs even when the dynamic body sleeps inside the trigger
             for (auto& [key, rec] : m_ActiveJoltPairs) {
-                if (!rec.IsTrigger || m_DrainStepJoltPairsScratch.contains(key)) continue;
+                if (!rec.IsTrigger || stepContainsKey(key)) continue;
                 if (AreSensorPairStillOverlapping(system, rec.BodyA, rec.BodyB)) {
                     rec.RelativeImpactSpeed = 0.0f;
                     rec.NormalImpulse = 0.0f;
@@ -360,25 +436,77 @@ namespace Kite {
             }
             m_ActiveCharPairs.swap(m_DrainCurrentCharPairsScratch);
             m_DrainCurrentCharPairsScratch.clear();
+
+            // 5. Sort output deterministically so multi-worker scheduling cannot perturb event order
+            std::sort(outEvents.begin(), outEvents.end(), [](const PhysicsContactEvent& a, const PhysicsContactEvent& b) {
+                if (a.Type != b.Type) return static_cast<u8>(a.Type) < static_cast<u8>(b.Type);
+                if (a.IsTrigger != b.IsTrigger) return a.IsTrigger < b.IsTrigger;
+                const u32 a0 = a.BodyA.GetIndexAndSequenceNumber();
+                const u32 b0 = b.BodyA.GetIndexAndSequenceNumber();
+                if (a0 != b0) return a0 < b0;
+                const u32 a1 = a.BodyB.GetIndexAndSequenceNumber();
+                const u32 b1 = b.BodyB.GetIndexAndSequenceNumber();
+                if (a1 != b1) return a1 < b1;
+                if (a.SubShapeIndexA != b.SubShapeIndexA) return a.SubShapeIndexA < b.SubShapeIndexA;
+                if (a.SubShapeIndexB != b.SubShapeIndexB) return a.SubShapeIndexB < b.SubShapeIndexB;
+                if (a.UserDataA != b.UserDataA) return a.UserDataA < b.UserDataA;
+                return a.UserDataB < b.UserDataB;
+            });
         }
 
-        void BeginDebugStep() {
-            std::lock_guard<std::mutex> lock(m_Mutex);
+        void PrepareForStep() {
+            const size_t desiredSlots = std::max<size_t>(1u, static_cast<size_t>(JobSystem::GetTotalThreadCount()));
+            if (m_WorkerSlots.size() < desiredSlots) {
+                m_WorkerSlots.resize(desiredSlots);
+            }
+            for (WorkerSlot& slot : m_WorkerSlots) {
+                slot.DebugContacts.clear();
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_FallbackMutex);
+                m_FallbackSlot.DebugContacts.clear();
+            }
             m_StepDebugContacts.clear();
         }
 
+        void BeginDebugStep() {
+            PrepareForStep();
+        }
+
         void CopyDebugContacts(std::vector<PhysicsDebugContactSample>& outSamples) const {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            outSamples.assign(m_StepDebugContacts.begin(), m_StepDebugContacts.end());
+            outSamples.clear();
+            for (const WorkerSlot& slot : m_WorkerSlots) {
+                for (const auto& sample : slot.DebugContacts) {
+                    if (outSamples.size() >= 1024) break;
+                    outSamples.push_back(sample);
+                }
+                if (outSamples.size() >= 1024) break;
+            }
+            if (outSamples.size() < 1024) {
+                std::lock_guard<std::mutex> lock(m_FallbackMutex);
+                for (const auto& sample : m_FallbackSlot.DebugContacts) {
+                    if (outSamples.size() >= 1024) break;
+                    outSamples.push_back(sample);
+                }
+            }
         }
 
         void Clear() {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_PendingJoltEvents.clear();
-            m_PendingJoltRemovals.clear();
-            m_CurrentCharPairs.clear();
-            m_RemovedBodyRawIDs.clear();
-            m_RemovedCharKeys.clear();
+            auto clearSlot = [](WorkerSlot& slot) {
+                slot.JoltEvents.clear();
+                slot.JoltRemovals.clear();
+                slot.CharPairs.clear();
+                slot.RemovedBodyRawIDs.clear();
+                slot.RemovedCharKeys.clear();
+                slot.DebugContacts.clear();
+            };
+            for (WorkerSlot& slot : m_WorkerSlots) {
+                clearSlot(slot);
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_FallbackMutex);
+                clearSlot(m_FallbackSlot);
+            }
             m_ActiveJoltPairs.clear();
             m_ActiveCharPairs.clear();
             m_StepDebugContacts.clear();
@@ -555,11 +683,12 @@ namespace Kite {
                 : glm::vec3(0.0f, 1.0f, 0.0f);
             rec.Normal = body1IsLow ? worldNormal : -worldNormal;
 
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_PendingJoltEvents.push_back(rec);
-            if (m_StepDebugContacts.size() < 1024) {
-                m_StepDebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
-            }
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                slot.JoltEvents.push_back(rec);
+                if (slot.DebugContacts.size() < 1024) {
+                    slot.DebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
+                }
+            });
         }
 
         void RecordJoltContact(const JPH::Body& inBody1,
@@ -641,11 +770,32 @@ namespace Kite {
                 rec.NormalImpulse = totalNormalImpulse;
             }
 
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            m_PendingJoltEvents.push_back(rec);
-            if (m_StepDebugContacts.size() < 1024) {
-                m_StepDebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
+            WithCurrentWriteSlot([&](WorkerSlot& slot) {
+                slot.JoltEvents.push_back(rec);
+                if (slot.DebugContacts.size() < 1024) {
+                    slot.DebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
+                }
+            });
+        }
+
+        struct alignas(64) WorkerSlot {
+            std::vector<PendingRecord> JoltEvents;
+            std::vector<PairKey> JoltRemovals;
+            std::vector<std::pair<CharPairKey, PendingRecord>> CharPairs;
+            std::vector<uint32_t> RemovedBodyRawIDs;
+            std::vector<u64> RemovedCharKeys;
+            std::vector<PhysicsDebugContactSample> DebugContacts;
+        };
+
+        template <typename Fn>
+        void WithCurrentWriteSlot(Fn&& fn) {
+            const u32 tid = JobSystem::GetCurrentThreadIndex();
+            if (tid < m_WorkerSlots.size()) {
+                fn(m_WorkerSlots[tid]);
+                return;
             }
+            std::lock_guard<std::mutex> lock(m_FallbackMutex);
+            fn(m_FallbackSlot);
         }
 
         std::shared_ptr<const ContactValidateCallback> GetValidateCallbackSnapshot() const {
@@ -660,13 +810,10 @@ namespace Kite {
         std::shared_ptr<const ContactValidateCallback> m_ValidateCallback;
         std::atomic<bool> m_HasValidateCallback{ false };
 
-        mutable std::mutex m_Mutex;
-        std::vector<PendingRecord> m_PendingJoltEvents;
-        std::vector<PairKey> m_PendingJoltRemovals;
+        std::vector<WorkerSlot> m_WorkerSlots;
+        mutable std::mutex m_FallbackMutex;
+        WorkerSlot m_FallbackSlot;
         std::vector<PhysicsDebugContactSample> m_StepDebugContacts;
-        std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_CurrentCharPairs;
-        std::vector<uint32_t> m_RemovedBodyRawIDs;
-        std::vector<u64> m_RemovedCharKeys;
 
         std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_ActiveJoltPairs;
         std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_ActiveCharPairs;
@@ -677,8 +824,8 @@ namespace Kite {
         std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_DrainCurrentCharPairsScratch;
         std::unordered_set<uint32_t> m_DrainRemovedBodiesScratch;
         std::unordered_set<u64> m_DrainRemovedCharKeysScratch;
-        std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_DrainStepJoltPairsScratch;
-        std::unordered_set<PairKey, PairKeyHash> m_DrainUniqueRemovalsScratch;
+        std::vector<PendingRecord> m_DrainStepJoltPairsScratch;
+        std::vector<PairKey> m_DrainUniqueRemovalsScratch;
         std::vector<PairKey> m_DrainTriggerEraseScratch;
     };
 

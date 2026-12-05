@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/ParticleEffectDefinition.hpp>
 #include <Kite/ParticleEmitter.hpp>
 #include <Kite/ParticlePool.hpp>
@@ -22,7 +23,7 @@ namespace Kite {
 
     class VFXRenderPlanner {
     public:
-        static VFXEmitterHeader BuildEmitterHeader(
+        KITE_API static VFXEmitterHeader BuildEmitterHeader(
             const ParticleEmitterConfig& config,
             const VFXMaterialSettings& material,
             const glm::vec3& emitterWorldPos,
@@ -31,14 +32,14 @@ namespace Kite {
 
         // Appends packed 64B VFXRenderParticles directly from const ParticlePool
         // without copying ParticlePool or retaining any simulation state.
-        static uint32_t PackPoolParticles(
+        KITE_API static uint32_t PackPoolParticles(
             const ParticlePool& pool,
             const ParticleEmitterConfig& config,
             std::vector<VFXRenderParticle>& outParticles,
             std::vector<glm::vec4>* outCustomData = nullptr);
 
         // Converts pure-CPU VFXRibbonBuildOutput into 48B VFXRibbonNodes + index spans.
-        static void PackRibbonOutput(
+        KITE_API static void PackRibbonOutput(
             const VFXRibbonBuildOutput& ribbonOut,
             std::vector<VFXRibbonNode>& outNodes,
             std::vector<uint32_t>& outIndices,
@@ -49,7 +50,7 @@ namespace Kite {
 
         // Sorts visible particle indices [0..batch.ParticleCount) for one view
         // into outIndices without heap allocations when scratch is reused.
-        static void BuildSortedIndices(
+        KITE_API static void BuildSortedIndices(
             const VFXRenderParticle* particles,
             const VFXEmitterHeader& header,
             const RenderVFXEmitterBatch& batch,
@@ -58,13 +59,13 @@ namespace Kite {
             std::vector<uint32_t>& outIndices);
 
         // Returns true if batch bounds intersect camera frustum and are within MaxRenderDistance.
-        static bool IsBatchVisibleForCamera(
+        KITE_API static bool IsBatchVisibleForCamera(
             const RenderVFXEmitterBatch& batch,
             const PerspectiveCamera& camera);
 
         // Computes deterministic emitter batch order for two-stage rendering
         // (PreTransparent: SortLayer < 0, PostTransparent: SortLayer >= 0).
-        static void OrderBatchesForView(
+        KITE_API static void OrderBatchesForView(
             const RenderVFXSnapshot& snapshot,
             const PerspectiveCamera& camera,
             bool preTransparentOnly,

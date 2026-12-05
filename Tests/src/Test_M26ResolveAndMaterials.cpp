@@ -965,7 +965,7 @@ namespace {
                 MaterialGraphNode tex{};
                 tex.ID = 5u;
                 tex.Type = "SampleTexture2D";
-                tex.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+                tex.Properties.push_back({ "texturePath", std::string("Samples/VFXDemo/assets/textures/vfx_flare_core.png") });
                 tex.Properties.push_back({ "colorSpace", std::string("sRGB") });
                 tex.Properties.push_back({ "sampler", std::string("LinearRepeat") });
                 tex.Properties.push_back({ "fallback", std::string("White") });
@@ -1538,7 +1538,7 @@ namespace {
             MaterialGraphNode n{};
             n.ID = 13u;
             n.Type = "SampleTexture2D";
-            n.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            n.Properties.push_back({ "texturePath", std::string("Samples/VFXDemo/assets/textures/vfx_flare_core.png") });
             n.Properties.push_back({ "colorSpace", std::string("sRGB") });
             n.Properties.push_back({ "sampler", std::string("LinearRepeat") });
             n.Properties.push_back({ "fallback", std::string("White") });
@@ -2032,7 +2032,7 @@ namespace {
             MaterialGraphNode texLod{};
             texLod.ID = 20u;
             texLod.Type = "SampleTexture2DLOD";
-            texLod.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            texLod.Properties.push_back({ "texturePath", std::string("Samples/VFXDemo/assets/textures/vfx_flare_core.png") });
             texLod.Properties.push_back({ "colorSpace", std::string("Linear") });
             texLod.Properties.push_back({ "sampler", std::string("LinearRepeat") });
             texLod.Properties.push_back({ "fallback", std::string("White") });
@@ -2065,7 +2065,7 @@ namespace {
             MaterialGraphNode tex{};
             tex.ID = 21u;
             tex.Type = "SampleTexture2D";
-            tex.Properties.push_back({ "texturePath", std::string("Engine/Resources/Icons/icon_mesh_cube.png") });
+            tex.Properties.push_back({ "texturePath", std::string("Samples/VFXDemo/assets/textures/vfx_flare_core.png") });
             tex.Properties.push_back({ "colorSpace", std::string("Linear") });
             tex.Properties.push_back({ "sampler", std::string("LinearRepeat") });
             tex.Properties.push_back({ "fallback", std::string("White") });

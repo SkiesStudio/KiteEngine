@@ -1874,7 +1874,9 @@ namespace Kite {
                     camera.GetFarClip(),
                     true,
                     static_cast<float>(viewportPixelRect.X),
-                    static_cast<float>(viewportPixelRect.Y))) {
+                    static_cast<float>(viewportPixelRect.Y),
+                    m_TestClusterMaxPerClusterOverride,
+                    m_TestClusterMaxTotalIndicesOverride)) {
                 clusterCullGuard.Prepared = true;
             } else {
                 useClusteredLighting = false;

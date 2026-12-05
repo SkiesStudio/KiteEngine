@@ -7,6 +7,7 @@ add_library(KiteVFX OBJECT
     src/ParticleForceField.cpp
     src/ParticleEffectDefinition.cpp
     src/ParticleEffectSerializer.cpp
+    src/ParticleEffectDeserializer.cpp
     src/VFXAssetCodec.cpp
     src/VFXBlackboard.cpp
     src/VFXParameterDistribution.cpp

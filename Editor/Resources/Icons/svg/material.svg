@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#7ECCAB" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Material">
+  <title>Material</title>
+  <circle cx="12" cy="12" r="7.8" fill="currentColor" fill-opacity=".18"/>
+  <path d="M8.6 8.6a4.8 4.8 0 0 1 6.8 0" stroke-opacity=".85"/>
+  <circle cx="9.4" cy="9.4" r="1.2" fill="currentColor" stroke="none"/>
+</svg>

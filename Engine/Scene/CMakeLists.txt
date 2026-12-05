@@ -27,7 +27,9 @@ add_library(KiteScene OBJECT
     src/ScriptRegistry.cpp
     src/ScriptHotReloadManager.cpp
     src/CharacterVFX.cpp
-    src/SceneVFXSystem.cpp
+    src/VFXInstanceRegistry.cpp
+    src/VFXSimulationDriver.cpp
+    src/VFXTelemetryCollector.cpp
     src/VFXSceneBinding.cpp
     src/SimulationClock.cpp
     src/SimulationInput.cpp

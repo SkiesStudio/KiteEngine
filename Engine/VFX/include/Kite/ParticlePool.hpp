@@ -47,16 +47,26 @@ namespace Kite {
         KITE_API void Reset();
 
         // Spawns a particle into the pool. Returns index, or INVALID_INDEX if full.
-        uint32_t Spawn(const ParticleSpawnData& data);
+        KITE_API uint32_t Spawn(const ParticleSpawnData& data);
 
         // Kills particle at index by swapping with the last active particle (O(1)).
-        void Kill(uint32_t index);
+        KITE_API void Kill(uint32_t index);
 
         uint32_t GetActiveCount() const { return m_ActiveCount; }
         uint32_t GetCapacity() const { return m_Capacity; }
         bool IsFull() const { return m_ActiveCount >= m_Capacity; }
         bool IsEmpty() const { return m_ActiveCount == 0; }
         KITE_API uint64_t GetMemoryUsageBytes() const;
+
+        bool HasUVFlipbookStorage() const { return m_HasUVFlipbookStorage; }
+        bool HasColorMultiplierStorage() const { return m_HasColorMultiplierStorage; }
+        bool HasCustomDataStorage() const { return m_HasCustomDataStorage; }
+        bool Has3DTransformStorage() const { return m_Has3DTransformStorage; }
+
+        KITE_API void EnsureUVFlipbookStorage();
+        KITE_API void EnsureColorMultiplierStorage();
+        KITE_API void EnsureCustomDataStorage();
+        KITE_API void Ensure3DTransformStorage();
 
         // Contiguous SoA data buffers for cache-friendly SIMD operations & GPU streaming
         std::vector<glm::vec3>& GetPositions() { return m_Positions; }
@@ -86,19 +96,20 @@ namespace Kite {
         std::vector<float>& GetLifetimes() { return m_Lifetimes; }
         const std::vector<float>& GetLifetimes() const { return m_Lifetimes; }
 
-        std::vector<glm::vec4>& GetUVOffsetScales() { return m_UVOffsetScales; }
+        std::vector<glm::vec4>& GetUVOffsetScales() { EnsureUVFlipbookStorage(); return m_UVOffsetScales; }
         const std::vector<glm::vec4>& GetUVOffsetScales() const { return m_UVOffsetScales; }
 
-        std::vector<glm::vec4>& GetUVSubFrames() { return m_UVSubFrames; }
+        std::vector<glm::vec4>& GetUVSubFrames() { EnsureUVFlipbookStorage(); return m_UVSubFrames; }
         const std::vector<glm::vec4>& GetUVSubFrames() const { return m_UVSubFrames; }
 
         std::vector<glm::vec4>& GetStartColors() { return m_StartColors; }
         const std::vector<glm::vec4>& GetStartColors() const { return m_StartColors; }
 
-        const std::vector<glm::vec4>& GetColorMultipliers() const { return m_ColorMultipliers; }
-
         std::vector<glm::vec4>& GetEndColors() { return m_EndColors; }
         const std::vector<glm::vec4>& GetEndColors() const { return m_EndColors; }
+
+        std::vector<glm::vec4>& GetColorMultipliers() { EnsureColorMultiplierStorage(); return m_ColorMultipliers; }
+        const std::vector<glm::vec4>& GetColorMultipliers() const { return m_ColorMultipliers; }
 
         std::vector<float>& GetStartSizes() { return m_StartSizes; }
         const std::vector<float>& GetStartSizes() const { return m_StartSizes; }
@@ -115,30 +126,36 @@ namespace Kite {
         std::vector<glm::vec4>& GetRandomFractions() { return m_RandomFractions; }
         const std::vector<glm::vec4>& GetRandomFractions() const { return m_RandomFractions; }
 
-        std::vector<glm::vec4>& GetCustomData() { return m_CustomData; }
+        std::vector<glm::vec4>& GetCustomData() { EnsureCustomDataStorage(); return m_CustomData; }
         const std::vector<glm::vec4>& GetCustomData() const { return m_CustomData; }
 
-        std::vector<glm::vec3>& GetScale3D() { return m_Scale3D; }
+        std::vector<glm::vec3>& GetScale3D() { Ensure3DTransformStorage(); return m_Scale3D; }
         const std::vector<glm::vec3>& GetScale3D() const { return m_Scale3D; }
 
-        std::vector<glm::quat>& GetOrientations3D() { return m_Orientations3D; }
+        std::vector<glm::quat>& GetOrientations3D() { Ensure3DTransformStorage(); return m_Orientations3D; }
         const std::vector<glm::quat>& GetOrientations3D() const { return m_Orientations3D; }
 
-        std::vector<glm::vec3>& GetAngularVelocities3D() { return m_AngularVelocities3D; }
+        std::vector<glm::vec3>& GetAngularVelocities3D() { Ensure3DTransformStorage(); return m_AngularVelocities3D; }
         const std::vector<glm::vec3>& GetAngularVelocities3D() const { return m_AngularVelocities3D; }
 
-        std::vector<uint8_t>& GetHas3DTransforms() { return m_Has3DTransforms; }
+        std::vector<uint8_t>& GetHas3DTransforms() { Ensure3DTransformStorage(); return m_Has3DTransforms; }
         const std::vector<uint8_t>& GetHas3DTransforms() const { return m_Has3DTransforms; }
 
         uint32_t GetNextParticleUID() const { return m_NextParticleUID; }
 
     private:
+        void SyncMemoryTelemetry();
+
         uint32_t m_Capacity = 0;
         uint32_t m_ActiveCount = 0;
         uint32_t m_NextParticleUID = 1;
         uint64_t m_TrackedMemoryBytes = 0;
+        bool m_HasUVFlipbookStorage = false;
+        bool m_HasColorMultiplierStorage = false;
+        bool m_HasCustomDataStorage = false;
+        bool m_Has3DTransformStorage = false;
 
-        // SoA contiguous vectors pre-allocated to m_Capacity
+        // Core 2D SoA contiguous vectors (136 B/particle) eagerly allocated to m_Capacity
         std::vector<glm::vec3> m_Positions;
         std::vector<glm::vec3> m_Velocities;
         std::vector<glm::vec3> m_Accelerations;
@@ -148,16 +165,18 @@ namespace Kite {
         std::vector<float> m_AngularVelocities;
         std::vector<float> m_Ages;
         std::vector<float> m_Lifetimes;
-        std::vector<glm::vec4> m_UVOffsetScales;
-        std::vector<glm::vec4> m_UVSubFrames;
         std::vector<glm::vec4> m_StartColors;
         std::vector<glm::vec4> m_EndColors;
-        std::vector<glm::vec4> m_ColorMultipliers;
         std::vector<float> m_StartSizes;
         std::vector<float> m_EndSizes;
         std::vector<uint32_t> m_CustomFlags;
         std::vector<uint32_t> m_ParticleUIDs;
         std::vector<glm::vec4> m_RandomFractions;
+
+        // Optional auxiliary SoA blocks (105 B/particle combined) allocated lazily on demand
+        std::vector<glm::vec4> m_UVOffsetScales;
+        std::vector<glm::vec4> m_UVSubFrames;
+        std::vector<glm::vec4> m_ColorMultipliers;
         std::vector<glm::vec4> m_CustomData;
         std::vector<glm::vec3> m_Scale3D;
         std::vector<glm::quat> m_Orientations3D;

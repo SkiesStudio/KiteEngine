@@ -12,6 +12,7 @@
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -76,6 +77,8 @@ namespace Kite {
 
         KITE_API bool Init();
         KITE_API void Shutdown();
+        using InitProgressCallback = std::function<void(float fraction, std::string_view stageLabel)>;
+        KITE_API void SetInitProgressCallback(InitProgressCallback callback);
         bool IsInitialized() const { return m_Initialized; }
         KITE_API RenderServiceState GetState() const;
         KITE_API RenderStateSnapshot GetStateSnapshot() const;
@@ -146,6 +149,7 @@ namespace Kite {
         std::unique_ptr<RHISceneRenderer> m_RHIRenderer;
         std::shared_ptr<RHI::RHIViewTargets> m_DefaultMainTargets;
         mutable std::mutex m_DiagnosticsMutex;
+        InitProgressCallback m_InitProgressCallback;
         RenderFrameDiagnostics m_PublishedMainDiagnostics{};
         RenderResult m_LastRenderResult{};
         RenderQualityBudgetReport m_LastBudgetReport{};

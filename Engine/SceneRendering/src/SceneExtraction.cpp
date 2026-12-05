@@ -18,6 +18,7 @@
 #include <Kite/WindRenderTypes.hpp>
 #include <Kite/VFXMaterialBinding.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/VFXProgramIR.hpp>
 #include <Kite/VFXHashPRNG.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
@@ -2533,6 +2534,24 @@ namespace Kite {
                     std::max(1u, stack.Config.TotalFrames),
                     static_cast<uint32_t>(std::max(0.0f, stack.Config.AnimationCycles) * 1000.0f),
                     flipFlags);
+
+                uint32_t exposedCount = 0u;
+                if (parentInst) {
+                    const auto bindings = VFXEffectCompiler::BuildExposedParamBindings(parentInst->EffectiveDefinition);
+                    exposedCount = static_cast<uint32_t>(std::min<size_t>(bindings.size(), kVFXMaxExposedParamSlots));
+                    for (uint32_t bi = 0u; bi < exposedCount; ++bi) {
+                        const auto& binding = bindings[bi];
+                        glm::vec4 packedVal = binding.DefaultPacked;
+                        VFXTypedValue resolvedVal;
+                        if (parentInst->ResolvedBlackboard.GetValue(binding.ParamId, resolvedVal)) {
+                            packedVal = VFXEffectCompiler::PackExposedParamValue(resolvedVal);
+                        }
+                        if (binding.SlotIndex < kVFXMaxExposedParamSlots) {
+                            params.ExposedParams[binding.SlotIndex] = packedVal;
+                        }
+                    }
+                }
+                params.BridgeSliceAndReserved = glm::uvec4(step.BridgeSpawnOffset, exposedCount, 0u, 0u);
 
                 world.VFX.GpuEmitters.push_back(std::move(step));
             }

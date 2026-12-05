@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Reflection Probe">
+  <title>Reflection Probe</title>
+  <circle cx="12" cy="12" r="6.2" fill="currentColor" fill-opacity=".18"/>
+  <path d="M12 3.2v2.2m0 13.2v2.2M3.2 12h2.2m13.2 0h2.2"/>
+  <path d="M9.5 9.6a3.6 3.6 0 0 1 4.8 0"/>
+</svg>

@@ -30,6 +30,8 @@ namespace Kite {
         u32 Height = 720;
         bool VSync = true;
         bool Maximized = true;
+        bool StartHidden = false;
+        bool CustomTitlebar = false;
 #ifdef _WIN32
         GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
 #else

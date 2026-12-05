@@ -44,6 +44,38 @@ namespace Kite {
             return true;
         }
 
+        struct SortedContactDispatch {
+            u64 LowUUID = 0;
+            u64 HighUUID = 0;
+            u64 SenderUUID = 0;
+            u64 ReceiverUUID = 0;
+            glm::vec3 Point{ 0.0f };
+            glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+            float RelativeImpactSpeed = 0.0f;
+            float NormalImpulse = 0.0f;
+            uint32_t SelfSurfaceTag = 0;
+            uint32_t OtherSurfaceTag = 0;
+            uint32_t SelfSubShapeIndex = 0;
+            uint32_t OtherSubShapeIndex = 0;
+            bool IsTrigger = false;
+            PhysicsContactEventType Type = PhysicsContactEventType::Enter;
+        };
+
+        struct ScenePhysicsBridgeScratch {
+            std::vector<PhysicsContactEvent> RawEvents;
+            std::vector<SortedContactDispatch> Dispatches;
+            std::vector<UUID> SlotIDs;
+            std::vector<WindBodyForceEntry> WindEntries;
+        };
+
+        ScenePhysicsBridgeScratch& GetPhysicsBridgeScratch(SceneData& scene) {
+            auto& registry = scene.GetRegistry();
+            if (auto* existing = registry.ctx().find<ScenePhysicsBridgeScratch>()) {
+                return *existing;
+            }
+            return registry.ctx().emplace<ScenePhysicsBridgeScratch>();
+        }
+
         glm::quat ExtractRotationFromMatrix(const glm::mat4& m, glm::vec3* outAbsScale = nullptr) {
             auto axes = glm::mat3(m);
             glm::vec3 absScale(1.0f);
@@ -886,7 +918,7 @@ namespace Kite {
             KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; rejecting Dynamic/Kinematic body creation.",
                             static_cast<u32>(entityID));
             TeardownEntityPhysics(scene, entityID, physicsScene);
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
             return;
         }
 
@@ -900,6 +932,7 @@ namespace Kite {
         bodyDesc.Rotation = rotation;
         bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+        bodyDesc.IsDebris = rb.IsDebris;
         bodyDesc.ApplyMaterial(collected[0].ResolvedMaterial, collected[0].ResolvedMaterialAssetID);
         bodyDesc.Mass = (hasPlaneShape || hasMeshShape)
             ? 0.0f
@@ -958,7 +991,7 @@ namespace Kite {
             CreateBodyForEntity(scene, entityID, physicsScene);
             SceneJointBridge::SyncEntityJoints(scene, entityID, physicsScene);
         }
-        physicsScene->OptimizeBroadPhase();
+        physicsScene->MarkBroadPhaseDirty();
     }
 
     void ScenePhysicsBridge::SyncBodyProperties(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
@@ -971,7 +1004,7 @@ namespace Kite {
 
         if (!HasAnyColliderShape(scene, entityID)) {
             TeardownEntityPhysics(scene, entityID, physicsScene);
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
             return;
         }
 
@@ -987,13 +1020,13 @@ namespace Kite {
             KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; tearing down invalid body.",
                             static_cast<u32>(entityID));
             TeardownEntityPhysics(scene, entityID, physicsScene);
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
             return;
         }
 
         if (rb.RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
             CreateBodyForEntity(scene, entityID, physicsScene);
-            physicsScene->OptimizeBroadPhase();
+            physicsScene->MarkBroadPhaseDirty();
             return;
         }
 
@@ -1035,6 +1068,7 @@ namespace Kite {
         desc.IsSensor = physicsScene->IsCompoundBody(rb.RuntimeBodyID)
             ? physicsScene->IsBodyValid(rb.RuntimeBodyID) && rootIsSensor
             : rootIsSensor;
+        desc.IsDebris = rb.IsDebris;
 
         if (!physicsScene->UpdateBodyProperties(rb.RuntimeBodyID, desc)) {
             RebuildBodyForEntity(scene, entityID, physicsScene);
@@ -1050,7 +1084,7 @@ namespace Kite {
 
         InitializeBodyIndex(scene);
         registry.patch<RigidBody3D>(entityID);
-        physicsScene->OptimizeBroadPhase();
+        physicsScene->MarkBroadPhaseDirty();
     }
 
     void ScenePhysicsBridge::SyncBodyTransformFromECS(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
@@ -1138,35 +1172,10 @@ namespace Kite {
     void ScenePhysicsBridge::DispatchContactEvents(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
 
-        std::vector<PhysicsContactEvent> rawEvents;
-        physicsScene->DrainContactEvents(rawEvents);
-        if (rawEvents.empty()) return;
-
-        struct SortedContact {
-            u64 LowUUID = 0;
-            u64 HighUUID = 0;
-            u64 SenderUUID = 0;
-            u64 ReceiverUUID = 0;
-            glm::vec3 Point{ 0.0f };
-            glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
-            float RelativeImpactSpeed = 0.0f;
-            float NormalImpulse = 0.0f;
-            uint32_t SelfSurfaceTag = 0;
-            uint32_t OtherSurfaceTag = 0;
-            uint32_t SelfSubShapeIndex = 0;
-            uint32_t OtherSubShapeIndex = 0;
-            bool IsTrigger = false;
-            PhysicsContactEventType Type = PhysicsContactEventType::Enter;
-        };
-
-        struct ContactDispatchKeyHash {
-            size_t operator()(const ContactDispatchKey& k) const noexcept {
-                size_t h = std::hash<u64>{}(k.LowUUID);
-                h ^= std::hash<u64>{}(k.HighUUID) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
-                h ^= (static_cast<size_t>(k.Type) << 1) | static_cast<size_t>(k.IsTrigger);
-                return h;
-            }
-        };
+        auto& scratch = GetPhysicsBridgeScratch(scene);
+        scratch.RawEvents.clear();
+        physicsScene->DrainContactEvents(scratch.RawEvents);
+        if (scratch.RawEvents.empty()) return;
 
         auto resolveEntity = [&](u64 userData, BodyID bodyID) -> Entity {
             if (userData != 0) {
@@ -1176,11 +1185,8 @@ namespace Kite {
             return FindEntityByBodyID(scene, bodyID);
         };
 
-        std::vector<SortedContact> dispatches;
-        dispatches.reserve(rawEvents.size() * 2);
-        std::unordered_set<ContactDispatchKey, ContactDispatchKeyHash> seenPairEvents;
-
-        for (const auto& ev : rawEvents) {
+        scratch.Dispatches.clear();
+        for (const auto& ev : scratch.RawEvents) {
             Entity entA = resolveEntity(ev.UserDataA, ev.BodyA);
             Entity entB = resolveEntity(ev.UserDataB, ev.BodyB);
             const u64 uuidA = entA ? static_cast<u64>(entA.GetUUID()) : ev.UserDataA;
@@ -1189,16 +1195,9 @@ namespace Kite {
 
             const u64 low = std::min(uuidA, uuidB);
             const u64 high = std::max(uuidA, uuidB);
-            const ContactDispatchKey dispatchKey{
-                low,
-                high,
-                static_cast<u8>(ev.Type),
-                static_cast<u8>(ev.IsTrigger ? 1u : 0u)
-            };
-            if (!seenPairEvents.insert(dispatchKey).second) continue;
 
             if (entA) {
-                dispatches.push_back(SortedContact{
+                scratch.Dispatches.push_back(SortedContactDispatch{
                     low,
                     high,
                     uuidA,
@@ -1216,7 +1215,7 @@ namespace Kite {
                 });
             }
             if (entB) {
-                dispatches.push_back(SortedContact{
+                scratch.Dispatches.push_back(SortedContactDispatch{
                     low,
                     high,
                     uuidB,
@@ -1235,19 +1234,33 @@ namespace Kite {
             }
         }
 
-        std::sort(dispatches.begin(), dispatches.end(), [](const SortedContact& a, const SortedContact& b) {
+        std::sort(scratch.Dispatches.begin(), scratch.Dispatches.end(), [](const SortedContactDispatch& a, const SortedContactDispatch& b) {
             const auto ta = static_cast<u8>(a.Type);
             const auto tb = static_cast<u8>(b.Type);
-            return std::tie(a.LowUUID, a.HighUUID, a.SenderUUID, a.IsTrigger, ta) <
-                   std::tie(b.LowUUID, b.HighUUID, b.SenderUUID, b.IsTrigger, tb);
+            if (std::tie(a.LowUUID, a.HighUUID, a.SenderUUID, a.IsTrigger, ta) !=
+                std::tie(b.LowUUID, b.HighUUID, b.SenderUUID, b.IsTrigger, tb)) {
+                return std::tie(a.LowUUID, a.HighUUID, a.SenderUUID, a.IsTrigger, ta) <
+                       std::tie(b.LowUUID, b.HighUUID, b.SenderUUID, b.IsTrigger, tb);
+            }
+            if (a.NormalImpulse != b.NormalImpulse) return a.NormalImpulse > b.NormalImpulse;
+            return a.RelativeImpactSpeed > b.RelativeImpactSpeed;
         });
+        scratch.Dispatches.erase(
+            std::unique(scratch.Dispatches.begin(), scratch.Dispatches.end(), [](const SortedContactDispatch& a, const SortedContactDispatch& b) {
+                return a.LowUUID == b.LowUUID &&
+                       a.HighUUID == b.HighUUID &&
+                       a.SenderUUID == b.SenderUUID &&
+                       a.IsTrigger == b.IsTrigger &&
+                       a.Type == b.Type;
+            }),
+            scratch.Dispatches.end());
 
         SceneData::IterationScope iteration(scene);
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto* runtimeScene = scene.GetRuntimeScene();
 
-        for (const auto& d : dispatches) {
+        for (const auto& d : scratch.Dispatches) {
             Entity selfEntity = scene.GetEntityByUUID(UUID(d.SenderUUID));
             if (!selfEntity) continue;
             const entt::entity handle = static_cast<entt::entity>(selfEntity);
@@ -1269,11 +1282,10 @@ namespace Kite {
             if (!registry.all_of<ScriptStackComponent>(handle)) continue;
 
             Entity otherEntity = scene.GetEntityByUUID(UUID(d.ReceiverUUID));
-            std::vector<UUID> slotIDs;
+            scratch.SlotIDs.clear();
             {
                 const auto& stack = registry.get<ScriptStackComponent>(handle);
-                slotIDs.reserve(stack.Slots.size());
-                for (const auto& s : stack.Slots) slotIDs.push_back(s.SlotID);
+                for (const auto& s : stack.Slots) scratch.SlotIDs.push_back(s.SlotID);
             }
 
             CollisionDetail detail;
@@ -1288,7 +1300,7 @@ namespace Kite {
             detail.SelfSubShapeIndex = d.SelfSubShapeIndex;
             detail.IsTrigger = d.IsTrigger;
 
-            for (const UUID slotID : slotIDs) {
+            for (const UUID slotID : scratch.SlotIDs) {
                 if (!registry.valid(handle) || !registry.all_of<ScriptStackComponent>(handle)) break;
                 auto* slot = registry.get<ScriptStackComponent>(handle).FindSlot(slotID);
                 if (!slot || !slot->Enabled) continue;
@@ -1337,9 +1349,8 @@ namespace Kite {
         const WindField& windField = runtimeScene->GetWindField();
         const double simTime = runtimeScene->GetDeterministicSimTimeSeconds();
 
-        constexpr float kWakeForceThreshold = 0.5f;
-        constexpr float kWakeForceThresholdSq = kWakeForceThreshold * kWakeForceThreshold;
-        constexpr float kMaxWindDragForce = 1.0e5f;
+        auto& scratch = GetPhysicsBridgeScratch(scene);
+        scratch.WindEntries.clear();
 
         for (auto entityID : registry.view<RigidBody3D>()) {
             const auto& rb = registry.get<RigidBody3D>(entityID);
@@ -1348,29 +1359,17 @@ namespace Kite {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             if (runtimeScene->IsSimulationDormant(entityID)) continue;
             if (rb.RuntimeBodyID.IsInvalid()) continue;
-            if (!physicsScene->IsBodyAlive(rb.RuntimeBodyID)) continue;
-            if (!physicsScene->IsBodyInSimulation(rb.RuntimeBodyID)) continue;
-            if (!physicsScene->IsBodyDynamic(rb.RuntimeBodyID)) continue;
+            scratch.WindEntries.push_back(WindBodyForceEntry{ rb.RuntimeBodyID, rb.WindDragCoefficient });
+        }
 
-            const glm::vec3 com = physicsScene->GetCenterOfMassPosition(rb.RuntimeBodyID);
-            if (!IsFiniteVec3(com)) continue;
-
-            const WindSample ws = windField.Sample(com, simTime, 0xFFFFFFFFu);
-            const glm::vec3 bodyVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
-            glm::vec3 force = rb.WindDragCoefficient * (ws.Velocity - bodyVel);
-            if (!IsFiniteVec3(force)) continue;
-
-            const float forceMagSq = glm::dot(force, force);
-            if (forceMagSq <= 1e-8f) continue;
-
-            if (forceMagSq > kMaxWindDragForce * kMaxWindDragForce) {
-                force *= (kMaxWindDragForce / std::sqrt(forceMagSq));
-            }
-
-            if (!physicsScene->IsActive(rb.RuntimeBodyID) && forceMagSq < kWakeForceThresholdSq) {
-                continue;
-            }
-            physicsScene->AddForce(rb.RuntimeBodyID, force);
+        if (!scratch.WindEntries.empty()) {
+            physicsScene->ApplyWindForcesBatch(
+                scratch.WindEntries,
+                [&windField, simTime](const glm::vec3& com) {
+                    return windField.Sample(com, simTime, 0xFFFFFFFFu).Velocity;
+                },
+                0.5f,
+                1.0e5f);
         }
     }
 

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Scale">
+  <title>Scale</title>
+  <path d="M5 12V5h7m0 14h7v-7M5 5l5 5m9 9-5-5"/>
+  <rect x="10.1" y="10.1" width="3.8" height="3.8" rx=".65" transform="rotate(45 12 12)"/>
+</svg>

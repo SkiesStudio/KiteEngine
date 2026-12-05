@@ -64,12 +64,29 @@ if(KITE_BUILD_SHARED_ENGINE)
     set_tests_properties(KiteEngineHostBoundaryTests PROPERTIES LABELS "boundary;cpu" TIMEOUT 120)
 endif()
 
+add_executable(KiteShaderCacheAndParallelTests
+    src/Test_ShaderCacheAndParallel.cpp
+)
+target_link_libraries(KiteShaderCacheAndParallelTests PRIVATE
+    Kite::Engine
+)
+kite_stage_runtime_dlls(KiteShaderCacheAndParallelTests WITH_DXC)
+if(MSVC)
+    target_compile_options(KiteShaderCacheAndParallelTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteShaderCacheAndParallelTests
+    COMMAND KiteShaderCacheAndParallelTests
+)
+set_tests_properties(KiteShaderCacheAndParallelTests PROPERTIES LABELS "rhi;cpu" TIMEOUT 120)
+
 add_executable(KiteRenderDiagnosticsTests
     src/Test_RenderDiagnostics.cpp
     src/Test_ProfilerPanelHeaderGuard.cpp
 )
 target_include_directories(KiteRenderDiagnosticsTests PRIVATE
-    ${CMAKE_SOURCE_DIR}/Engine/UI/include
+    ${CMAKE_SOURCE_DIR}/Editor/UI/include
 )
 target_link_libraries(KiteRenderDiagnosticsTests PRIVATE
     Kite::Engine
@@ -424,6 +441,128 @@ add_test(
     COMMAND KiteWindFieldTests
 )
 set_tests_properties(WindFieldUnitTests PROPERTIES LABELS "wind;cpu" TIMEOUT 120)
+
+add_executable(KiteM29DPhysicsHotPathAndConcurrencyTests
+    src/Test_M29DPhysicsHotPathAndConcurrency.cpp
+)
+target_link_libraries(KiteM29DPhysicsHotPathAndConcurrencyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DPhysicsHotPathAndConcurrencyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DPhysicsHotPathAndConcurrencyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DPhysicsHotPathAndConcurrencyTests
+    COMMAND KiteM29DPhysicsHotPathAndConcurrencyTests
+)
+set_tests_properties(KiteM29DPhysicsHotPathAndConcurrencyTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
+add_executable(KiteM29DPhysicsScaleBenchmarkTests
+    src/Test_M29DPhysicsScaleBenchmark.cpp
+)
+target_link_libraries(KiteM29DPhysicsScaleBenchmarkTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DPhysicsScaleBenchmarkTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DPhysicsScaleBenchmarkTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DPhysicsScaleBenchmarkTests
+    COMMAND KiteM29DPhysicsScaleBenchmarkTests
+)
+set_tests_properties(KiteM29DPhysicsScaleBenchmarkTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
+add_executable(KiteM29DDoublePrecisionTests
+    src/Test_M29DDoublePrecision.cpp
+)
+target_link_libraries(KiteM29DDoublePrecisionTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29DDoublePrecisionTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29DDoublePrecisionTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29DDoublePrecisionTests
+    COMMAND KiteM29DDoublePrecisionTests
+)
+set_tests_properties(KiteM29DDoublePrecisionTests PROPERTIES LABELS "cpu;physics;m29d" TIMEOUT 120)
+
+add_executable(KiteM29ECpuVfxConcurrencyTests
+    src/Test_M29ECpuVfxConcurrency.cpp
+)
+target_link_libraries(KiteM29ECpuVfxConcurrencyTests PRIVATE
+    Kite::Engine
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ECpuVfxConcurrencyTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ECpuVfxConcurrencyTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ECpuVfxConcurrencyTests
+    COMMAND KiteM29ECpuVfxConcurrencyTests
+)
+set_tests_properties(KiteM29ECpuVfxConcurrencyTests PROPERTIES LABELS "cpu;vfx;m29e" TIMEOUT 120)
+
+add_executable(KiteM29EGpuSimAndExposedCBVTests
+    src/Test_M29EGpuSimAndExposedCBV.cpp
+)
+target_link_libraries(KiteM29EGpuSimAndExposedCBVTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29EGpuSimAndExposedCBVTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29EGpuSimAndExposedCBVTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29EGpuSimAndExposedCBVTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29EGpuSimAndExposedCBVTests
+    COMMAND KiteM29EGpuSimAndExposedCBVTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29EGpuSimAndExposedCBVTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
+
+add_executable(KiteM29ERadixSortAndClusteredVFXTests
+    src/Test_M29ERadixSortAndClusteredVFX.cpp
+)
+target_link_libraries(KiteM29ERadixSortAndClusteredVFXTests PRIVATE
+    Kite::Engine
+)
+target_compile_definitions(KiteM29ERadixSortAndClusteredVFXTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM29ERadixSortAndClusteredVFXTests)
+endif()
+if(MSVC)
+    target_compile_options(KiteM29ERadixSortAndClusteredVFXTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteM29ERadixSortAndClusteredVFXTests
+    COMMAND KiteM29ERadixSortAndClusteredVFXTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM29ERadixSortAndClusteredVFXTests PROPERTIES LABELS "gpu;vfx;m29e;validation" TIMEOUT 300)
 
 add_executable(KiteM28ContractAndPolicyTests
     src/Test_M28ContractAndPolicy.cpp
@@ -1350,4 +1489,29 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(FoliagePhysicsAndInteractionTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
+endif()
+
+if(KITE_BUILD_EDITOR)
+    add_executable(KiteM40EditorIconRasterTests
+        src/Test_M40EditorIconRaster.cpp
+    )
+    target_link_libraries(KiteM40EditorIconRasterTests PRIVATE
+        Kite::EditorUI
+    )
+    target_compile_definitions(KiteM40EditorIconRasterTests PRIVATE
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM40EditorIconRasterTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteM40EditorIconRasterTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteM40EditorIconRasterTests
+        COMMAND KiteM40EditorIconRasterTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM40EditorIconRasterTests PROPERTIES LABELS "editor-ui;cpu;m40" TIMEOUT 60)
 endif()

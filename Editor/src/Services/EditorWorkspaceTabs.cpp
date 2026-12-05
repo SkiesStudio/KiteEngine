@@ -22,7 +22,7 @@ void EditorLayer::OpenUICanvasDesigner(const std::filesystem::path& path) {
 namespace {
     struct WorkspaceTabVisualTraits {
         const char* DomainLabel;
-        const char* Icon;
+        Kite::EditorIconId IconId;
         ImVec4 AccentColor;
         const char* DocumentKeyPrefix;
     };
@@ -30,17 +30,17 @@ namespace {
     WorkspaceTabVisualTraits GetWorkspaceTabTraits(EditorLayer::WorkspaceTabKind kind) {
         switch (kind) {
             case EditorLayer::WorkspaceTabKind::Scene:
-                return {"Scene", KITE_ICON_GLOBE, Kite::EditorTheme::CatScene, "scene"};
+                return {"Scene", Kite::EditorIconId::Globe, Kite::EditorTheme::AccentPrimary, "scene"};
             case EditorLayer::WorkspaceTabKind::MaterialGraph:
-                return {"Material Graph", KITE_ICON_PALETTE, Kite::EditorTheme::CatMaterial, "material-graph"};
+                return {"Material Graph", Kite::EditorIconId::Material, Kite::EditorTheme::AccentPrimary, "material-graph"};
             case EditorLayer::WorkspaceTabKind::CanvasStudio:
-                return {"UI Canvas", KITE_ICON_LAYOUT_GRID, Kite::EditorTheme::CatUI, "canvas-studio"};
+                return {"UI Canvas", Kite::EditorIconId::UICanvas, Kite::EditorTheme::AccentPrimary, "canvas-studio"};
             case EditorLayer::WorkspaceTabKind::VFX:
-                return {"VFX", KITE_ICON_SPARKLES, Kite::EditorTheme::CatVFX, "vfx-studio"};
+                return {"VFX", Kite::EditorIconId::VFX, Kite::EditorTheme::AccentPrimary, "vfx-studio"};
             case EditorLayer::WorkspaceTabKind::Animation:
-                return {"Animation", KITE_ICON_FILM, Kite::EditorTheme::CatAnimation, "animation-studio"};
+                return {"Animation", Kite::EditorIconId::Animation, Kite::EditorTheme::AccentPrimary, "animation-studio"};
         }
-        return {"Studio", KITE_ICON_LAYERS, Kite::EditorTheme::AccentBlue, "studio"};
+        return {"Studio", Kite::EditorIconId::Layout, Kite::EditorTheme::AccentPrimary, "studio"};
     }
 }
 
@@ -834,7 +834,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     const float textOffsetY = (tabH - ImGui::GetTextLineHeight()) * 0.5f;
     uint64_t pendingCloseTabID = 0;
 
-    auto drawWorkspaceTab = [&](const char* idStr, const char* icon, const std::string& title,
+    auto drawWorkspaceTab = [&](const char* idStr, Kite::EditorIconId iconId, const std::string& title,
                                 bool active, bool dirty, bool closable, const ImVec4& accentCol,
                                 const char* tooltip, bool& outActivate, bool& outClose) {
         outActivate = false;
@@ -844,11 +844,11 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         if (displayTitle.size() > 24) {
             displayTitle = displayTitle.substr(0, 21) + "...";
         }
-        const float iconW = ImGui::CalcTextSize(icon).x;
+        const float iconSize = 14.0f;
         const float textW = ImGui::CalcTextSize(displayTitle.c_str()).x;
         const float dirtyW = dirty ? ImGui::CalcTextSize("*").x + 3.0f : 0.0f;
         const float closeW = closable ? 20.0f : 0.0f;
-        const float bodyW = std::clamp(12.0f + iconW + 6.0f + textW + dirtyW + 10.0f, 82.0f, 220.0f);
+        const float bodyW = std::clamp(12.0f + iconSize + 6.0f + textW + dirtyW + 10.0f, 82.0f, 220.0f);
         const float totalW = bodyW + closeW;
 
         const ImVec2 tabMin(ImGui::GetCursorScreenPos().x, tabY);
@@ -891,7 +891,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         if (active) {
             draw->AddRectFilled(
                 ImVec2(tabMin.x + 1.0f, tabMin.y),
-                ImVec2(tabMax.x - 1.0f, tabMin.y + 2.5f),
+                ImVec2(tabMax.x - 1.0f, tabMin.y + 2.0f),
                 Kite::EditorTheme::ToU32(accentCol),
                 3.0f, ImDrawFlags_RoundCornersTop);
             draw->AddLine(
@@ -902,9 +902,10 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
 
         float cursorX = tabMin.x + 10.0f;
         const float textY = tabMin.y + textOffsetY;
-        const ImVec4 iconColor = active ? accentCol : Kite::EditorTheme::WithAlpha(accentCol, 0.72f);
-        draw->AddText(ImVec2(cursorX, textY), Kite::EditorTheme::ToU32(iconColor), icon);
-        cursorX += iconW + 6.0f;
+        const float iconY = tabMin.y + (tabH - iconSize) * 0.5f;
+        const ImVec4 iconColor = active ? Kite::EditorTheme::AccentPrimaryHover : Kite::EditorTheme::IconMuted;
+        Kite::EditorIconAtlas::Get().Draw(draw, ImVec2(cursorX, iconY), iconSize, iconId, Kite::EditorTheme::ToU32(iconColor));
+        cursorX += iconSize + 6.0f;
 
         const ImVec4 labelColor = active ? Kite::EditorTheme::TextPrimary : Kite::EditorTheme::TextSecondary;
         draw->AddText(ImVec2(cursorX, textY), Kite::EditorTheme::ToU32(labelColor), displayTitle.c_str());
@@ -942,7 +943,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         const auto sceneTraits = GetWorkspaceTabTraits(WorkspaceTabKind::Scene);
         bool activateScene = false;
         bool unusedClose = false;
-        drawWorkspaceTab("ws_scene", sceneTraits.Icon, sceneTraits.DomainLabel,
+        drawWorkspaceTab("ws_scene", sceneTraits.IconId, sceneTraits.DomainLabel,
             m_ActiveWorkspaceTabID == 0, false, false,
             sceneTraits.AccentColor,
             "Active 3D Level & Scene Workspace",
@@ -964,7 +965,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
 
         bool activate = false;
         bool close = false;
-        drawWorkspaceTab(tabId.c_str(), traits.Icon, title,
+        drawWorkspaceTab(tabId.c_str(), traits.IconId, title,
             m_ActiveWorkspaceTabID == tab.TabID, IsWorkspaceTabDirty(tab), true,
             traits.AccentColor, tooltip.c_str(),
             activate, close);
@@ -978,15 +979,25 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     }
 
     // "+" button to open a new Studio tab (left-click: Material Graph; right-click: domain selector)
-    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + 2.0f, tabY + 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Kite::EditorTheme::BgHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Kite::EditorTheme::BgActive);
-    ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::TextSecondary);
-    if (ImGui::Button(KITE_ICON_PLUS "##NewStudioWorkspaceTab", ImVec2(24.0f, tabH - 2.0f))) {
-        CreateMaterialGraphTab(true);
+    {
+        const ImVec2 plusMin(ImGui::GetCursorScreenPos().x + 2.0f, tabY + 1.0f);
+        const ImVec2 plusSize(24.0f, tabH - 2.0f);
+        ImGui::SetCursorScreenPos(plusMin);
+        if (ImGui::InvisibleButton("##NewStudioWorkspaceTab", plusSize)) {
+            CreateMaterialGraphTab(true);
+        }
+        const bool plusHovered = ImGui::IsItemHovered();
+        const bool plusHeld = ImGui::IsItemActive();
+        if (plusHovered || plusHeld) {
+            draw->AddRectFilled(plusMin, ImVec2(plusMin.x + plusSize.x, plusMin.y + plusSize.y),
+                                Kite::EditorTheme::ToU32(plusHeld ? Kite::EditorTheme::BgActive : Kite::EditorTheme::BgHover), 4.0f);
+        }
+        Kite::EditorIconAtlas::Get().DrawCentered(
+            draw,
+            ImVec2(plusMin.x + plusSize.x * 0.5f, plusMin.y + plusSize.y * 0.5f),
+            14.0f, Kite::EditorIconId::Plus,
+            Kite::EditorTheme::ToU32(plusHovered ? Kite::EditorTheme::TextPrimary : Kite::EditorTheme::TextSecondary));
     }
-    ImGui::PopStyleColor(4);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("New Material Graph tab\nRight-click for Studio tab types (Material / UI Canvas / VFX / Animation)");
     }
@@ -1007,17 +1018,13 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     }
 
     if (!m_WorkspaceTabs.empty()) {
-        const auto* activeTab = FindWorkspaceTab(m_ActiveWorkspaceTabID);
-        const ImVec4 badgeCol = activeTab
-            ? GetWorkspaceTabTraits(activeTab->Kind).AccentColor
-            : Kite::EditorTheme::CatMaterial;
         const std::string badgeText = std::to_string(m_WorkspaceTabs.size()) +
             (m_WorkspaceTabs.size() == 1 ? " Studio Tab" : " Studio Tabs");
         const float badgeW = ImGui::CalcTextSize(badgeText.c_str()).x + 14.0f;
         if (ImGui::GetCursorScreenPos().x + badgeW < winPos.x + winSize.x - 10.0f) {
             ImGui::SameLine();
             ImGui::SetCursorScreenPos(ImVec2(winPos.x + winSize.x - badgeW - 8.0f, tabY + 3.0f));
-            Kite::EditorWidgets::CategoryBadge(badgeText.c_str(), badgeCol, false);
+            Kite::EditorWidgets::CategoryBadge(badgeText.c_str(), Kite::EditorTheme::TextSecondary, false);
         }
     }
 

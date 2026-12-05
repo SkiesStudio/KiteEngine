@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Camera">
+  <title>Camera</title>
+  <rect x="4" y="8" width="10.8" height="9.5" rx="1.5"/>
+  <path d="m14.8 11 4.8-2.7v8.8l-4.8-2.7M7.2 5.5h4.4"/>
+</svg>

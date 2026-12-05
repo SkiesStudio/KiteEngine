@@ -64,6 +64,9 @@ cbuffer VFXGpuUberParams : register(b0, space0) {
     uint4    u_CountsAndSeed;           // x = capacity, y = pendingRateSpawns, z = instanceSeed, w = emitterSalt
     uint4    u_FlagsAndBridge;          // x = simSpace(1=Local), y = shapeType, z = bridgeSpawnCount, w = simFlags
     uint4    u_IndirectAndFlipbook;     // x = drawIndexCount, y = totalFrames, z = animCycles1000, w = flipbookPacked
+    uint4    u_BridgeSliceAndReserved;  // x = bridgeSpawnOffset, y = exposedParamCount
+    float4   u_VFXExposedParams[16];
+    float4   u_ReservedPad[15];
 };
 
 RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
@@ -74,6 +77,7 @@ RWStructuredBuffer<uint>                g_AliveB          : register(u4, space1)
 RWStructuredBuffer<uint>                g_Counters        : register(u5, space1);
 RWStructuredBuffer<VFXRenderParticle>   g_RenderParticles : register(u6, space1);
 RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u7, space1);
+RWStructuredBuffer<uint>                g_SimDispatchArgs : register(u8, space1); // Used ONLY by InitPoolCS/PrepareTickCS/ReserveSpawnCS
 
 StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns    : register(t0, space2);
 
@@ -214,6 +218,16 @@ void InitPoolCS(uint3 tid : SV_DispatchThreadID) {
         cmd.baseVertex = 0;
         cmd.baseInstance = 0u;
         g_IndirectArgs[0] = cmd;
+
+        g_SimDispatchArgs[0] = 0u;
+        g_SimDispatchArgs[1] = 1u;
+        g_SimDispatchArgs[2] = 1u;
+        g_SimDispatchArgs[3] = 0u;
+        g_SimDispatchArgs[4] = 1u;
+        g_SimDispatchArgs[5] = 1u;
+        g_SimDispatchArgs[6] = 1u;
+        g_SimDispatchArgs[7] = 1u;
+        g_SimDispatchArgs[8] = 1u;
     }
 }
 
@@ -222,66 +236,132 @@ void PrepareTickCS(uint3 tid : SV_DispatchThreadID) {
     uint prevAlive = min(g_Counters[0], u_CountsAndSeed.x);
     g_Counters[2] = prevAlive; // Update input count
     g_Counters[1] = 0u;        // Compacted output alive count
+
+    g_SimDispatchArgs[0] = (prevAlive + 63u) / 64u;
+    g_SimDispatchArgs[1] = 1u;
+    g_SimDispatchArgs[2] = 1u;
+    g_SimDispatchArgs[3] = 0u;
+    g_SimDispatchArgs[4] = 1u;
+    g_SimDispatchArgs[5] = 1u;
+    g_SimDispatchArgs[6] = max(1u, (prevAlive + 63u) / 64u);
+    g_SimDispatchArgs[7] = 1u;
+    g_SimDispatchArgs[8] = 1u;
 }
 
+#if defined(KITE_VFX_NO_WAVE_INTRINSICS)
+groupshared uint s_UpdateDiedFlags[64];
+groupshared uint s_UpdateSurvFlags[64];
+groupshared uint s_UpdateDiedBase;
+groupshared uint s_UpdateSurvBase;
+groupshared uint s_SpawnActiveFlags[64];
+groupshared uint s_SpawnAliveBase;
+#endif
+
 [numthreads(64, 1, 1)]
-void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID) {
+void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
     uint idx = tid.x;
     uint prevAlive = g_Counters[2];
-    if (idx >= prevAlive) return;
+    bool inBounds = (idx < prevAlive);
+    uint slot = inBounds ? g_AliveA[idx] : 0xFFFFFFFFu;
+    bool valid = inBounds && (slot < u_CountsAndSeed.x);
 
-    uint slot = g_AliveA[idx];
-    if (slot >= u_CountsAndSeed.x) return;
+    bool died = false;
+    bool survived = false;
+    VFXGpuParticleState s = (VFXGpuParticleState)0;
+    if (valid) {
+        s = g_StateBuffer[slot];
+        if ((s.AliveFlags & 1u) != 0u) {
+            float dt = max(u_TimeAndDrag.x, 0.0);
+            s.Age += dt;
+            if (s.Age >= s.Lifetime) {
+                died = true;
+            } else {
+                float3 accel = float3(
+                    u_ConstantAccelAndGravity.x,
+                    u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
+                    u_ConstantAccelAndGravity.z);
+                if ((u_FlagsAndBridge.w & 16u) != 0u) {
+                    float windInf = float(u_FlagsAndBridge.w >> 16u) / 4095.0;
+                    bool isLocalSim = (u_FlagsAndBridge.x != 0u);
+                    float3 pWorld = isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
+                    float3 windWS = KiteSampleEngineWind(pWorld, g_WindSimTime);
+                    float3 windSim = windWS;
+                    if (isLocalSim) {
+                        float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
+                        float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
+                        float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
+                        windSim = float3(
+                            dot(windWS, c0) / max(dot(c0, c0), 1e-6),
+                            dot(windWS, c1) / max(dot(c1, c1), 1e-6),
+                            dot(windWS, c2) / max(dot(c2, c2), 1e-6));
+                    }
+                    accel += (windSim - s.Velocity) * windInf;
+                }
+                s.Velocity += accel * dt;
+                float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
+                s.Velocity *= dragFactor;
+                s.Position += s.Velocity * dt;
+                s.Rotation += s.AngularVelocity * dt;
+                survived = true;
+            }
+        }
+    }
 
-    VFXGpuParticleState s = g_StateBuffer[slot];
-    if ((s.AliveFlags & 1u) == 0u) return;
-
-    float dt = max(u_TimeAndDrag.x, 0.0);
-    s.Age += dt;
-    if (s.Age >= s.Lifetime) {
+    if (died) {
         s.AliveFlags = 0u;
         g_StateBuffer[slot] = s;
-        uint pushIdx = 0u;
-        InterlockedAdd(g_FreeCount[0], 1u, pushIdx);
-        if (pushIdx < u_CountsAndSeed.x) {
-            g_FreeStack[pushIdx] = slot;
-        }
-        return;
+    } else if (survived) {
+        g_StateBuffer[slot] = s;
+        g_RenderParticles[slot] = PackRenderParticle(s);
     }
 
-    float3 accel = float3(
-        u_ConstantAccelAndGravity.x,
-        u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
-        u_ConstantAccelAndGravity.z);
-    if ((u_FlagsAndBridge.w & 16u) != 0u) {
-        float windInf = float(u_FlagsAndBridge.w >> 16u) / 4095.0;
-        bool isLocalSim = (u_FlagsAndBridge.x != 0u);
-        float3 pWorld = isLocalSim ? mul(u_LocalToWorld, float4(s.Position, 1.0)).xyz : s.Position;
-        float3 windWS = KiteSampleEngineWind(pWorld, g_WindSimTime);
-        float3 windSim = windWS;
-        if (isLocalSim) {
-            float3 c0 = float3(u_LocalToWorld[0][0], u_LocalToWorld[1][0], u_LocalToWorld[2][0]);
-            float3 c1 = float3(u_LocalToWorld[0][1], u_LocalToWorld[1][1], u_LocalToWorld[2][1]);
-            float3 c2 = float3(u_LocalToWorld[0][2], u_LocalToWorld[1][2], u_LocalToWorld[2][2]);
-            windSim = float3(
-                dot(windWS, c0) / max(dot(c0, c0), 1e-6),
-                dot(windWS, c1) / max(dot(c1, c1), 1e-6),
-                dot(windWS, c2) / max(dot(c2, c2), 1e-6));
-        }
-        accel += (windSim - s.Velocity) * windInf;
+#if defined(KITE_VFX_NO_WAVE_INTRINSICS)
+    s_UpdateDiedFlags[gtid] = died ? 1u : 0u;
+    s_UpdateSurvFlags[gtid] = survived ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint diedRank = 0u;
+    uint survRank = 0u;
+    for (uint j = 0u; j < gtid; ++j) {
+        diedRank += s_UpdateDiedFlags[j];
+        survRank += s_UpdateSurvFlags[j];
     }
-    s.Velocity += accel * dt;
-    float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
-    s.Velocity *= dragFactor;
-    s.Position += s.Velocity * dt;
-    s.Rotation += s.AngularVelocity * dt;
+    if (gtid == 63u) {
+        uint totalDied = diedRank + s_UpdateDiedFlags[63];
+        uint totalSurv = survRank + s_UpdateSurvFlags[63];
+        uint dBase = 0u;
+        uint aBase = 0u;
+        if (totalDied > 0u) InterlockedAdd(g_FreeCount[0], totalDied, dBase);
+        if (totalSurv > 0u) InterlockedAdd(g_Counters[1], totalSurv, aBase);
+        s_UpdateDiedBase = dBase;
+        s_UpdateSurvBase = aBase;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint pushIdx = s_UpdateDiedBase + diedRank;
+    uint outIdx = s_UpdateSurvBase + survRank;
+#else
+    uint waveDiedCount = WaveActiveCountBits(died);
+    uint diedRank = WavePrefixCountBits(died);
+    uint waveDiedBase = 0u;
+    if (WaveIsFirstLane() && waveDiedCount > 0u) {
+        InterlockedAdd(g_FreeCount[0], waveDiedCount, waveDiedBase);
+    }
+    waveDiedBase = WaveReadLaneFirst(waveDiedBase);
+    uint pushIdx = waveDiedBase + diedRank;
 
-    g_StateBuffer[slot] = s;
-    g_RenderParticles[slot] = PackRenderParticle(s);
+    uint waveSurvCount = WaveActiveCountBits(survived);
+    uint survRank = WavePrefixCountBits(survived);
+    uint waveSurvBase = 0u;
+    if (WaveIsFirstLane() && waveSurvCount > 0u) {
+        InterlockedAdd(g_Counters[1], waveSurvCount, waveSurvBase);
+    }
+    waveSurvBase = WaveReadLaneFirst(waveSurvBase);
+    uint outIdx = waveSurvBase + survRank;
+#endif
 
-    uint outIdx = 0u;
-    InterlockedAdd(g_Counters[1], 1u, outIdx);
-    if (outIdx < u_CountsAndSeed.x) {
+    if (died && pushIdx < u_CountsAndSeed.x) {
+        g_FreeStack[pushIdx] = slot;
+    }
+    if (survived && outIdx < u_CountsAndSeed.x) {
         g_AliveB[outIdx] = slot;
     }
 }
@@ -298,75 +378,106 @@ void ReserveSpawnCS(uint3 tid : SV_DispatchThreadID) {
     uint uidBase = 0u;
     InterlockedAdd(g_FreeCount[2], actualSpawns, uidBase);
     g_FreeCount[1] = uidBase;
+
+    g_SimDispatchArgs[3] = (actualSpawns + 63u) / 64u;
+    g_SimDispatchArgs[4] = 1u;
+    g_SimDispatchArgs[5] = 1u;
+    uint estFinalAlive = min(g_Counters[1] + actualSpawns, u_CountsAndSeed.x);
+    g_SimDispatchArgs[6] = max(1u, (estFinalAlive + 63u) / 64u);
+    g_SimDispatchArgs[7] = 1u;
+    g_SimDispatchArgs[8] = 1u;
 }
 
 [numthreads(64, 1, 1)]
-void SpawnCS(uint3 tid : SV_DispatchThreadID) {
+void SpawnCS(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
     uint spawnIdx = tid.x;
     uint actualSpawns = g_Counters[3];
-    if (spawnIdx >= actualSpawns) return;
-
     uint popIdx = g_Counters[2] + spawnIdx;
-    if (popIdx >= u_CountsAndSeed.x) return;
+    bool inRange = (spawnIdx < actualSpawns) && (popIdx < u_CountsAndSeed.x);
+    uint slot = inRange ? g_FreeStack[popIdx] : 0xFFFFFFFFu;
+    bool activeSpawn = inRange && (slot < u_CountsAndSeed.x);
 
-    uint slot = g_FreeStack[popIdx];
-    if (slot >= u_CountsAndSeed.x) return;
+    if (activeSpawn) {
+        uint uid = g_FreeCount[1] + spawnIdx;
+        uint seed = u_CountsAndSeed.z;
+        uint salt = u_CountsAndSeed.w;
+        bool simLocal = (u_FlagsAndBridge.x != 0u);
+        uint bridgeCount = u_FlagsAndBridge.z;
 
-    uint uid = g_FreeCount[1] + spawnIdx;
-    uint seed = u_CountsAndSeed.z;
-    uint salt = u_CountsAndSeed.w;
-    bool simLocal = (u_FlagsAndBridge.x != 0u);
-    uint bridgeCount = u_FlagsAndBridge.z;
+        float3 localOffset = float3(0.0, 0.0, 0.0);
+        float3 localDir = float3(0.0, 1.0, 0.0);
+        SampleEmitterShape(seed, salt, uid, localOffset, localDir);
 
-    float3 localOffset = float3(0.0, 0.0, 0.0);
-    float3 localDir = float3(0.0, 1.0, 0.0);
-    SampleEmitterShape(seed, salt, uid, localOffset, localDir);
+        float speed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt, uid, VFX_SALT_INITIAL_SPEED, 0u);
+        float life = max(0.01, VFXRandRange(u_Ranges0.x, u_Ranges0.y, seed, salt, uid, VFX_SALT_LIFETIME, 0u));
+        float startSize = VFXRandRange(u_Ranges1.x, u_Ranges1.y, seed, salt, uid, VFX_SALT_START_SIZE, 0u);
+        float endSize = VFXRandRange(u_Ranges1.z, u_Ranges1.w, seed, salt, uid, VFX_SALT_END_SIZE, 0u);
+        float startRot = VFXRandRange(u_RotRanges.x, u_RotRanges.y, seed, salt, uid, VFX_SALT_START_ROTATION, 0u);
+        float angVel = VFXRandRange(u_RotRanges.z, u_RotRanges.w, seed, salt, uid, VFX_SALT_ANGULAR_VELOCITY, 0u);
 
-    float speed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt, uid, VFX_SALT_INITIAL_SPEED, 0u);
-    float life = max(0.01, VFXRandRange(u_Ranges0.x, u_Ranges0.y, seed, salt, uid, VFX_SALT_LIFETIME, 0u));
-    float startSize = VFXRandRange(u_Ranges1.x, u_Ranges1.y, seed, salt, uid, VFX_SALT_START_SIZE, 0u);
-    float endSize = VFXRandRange(u_Ranges1.z, u_Ranges1.w, seed, salt, uid, VFX_SALT_END_SIZE, 0u);
-    float startRot = VFXRandRange(u_RotRanges.x, u_RotRanges.y, seed, salt, uid, VFX_SALT_START_ROTATION, 0u);
-    float angVel = VFXRandRange(u_RotRanges.z, u_RotRanges.w, seed, salt, uid, VFX_SALT_ANGULAR_VELOCITY, 0u);
+        VFXGpuParticleState s;
+        s.Age = 0.0;
+        s.Lifetime = life;
+        s.StartSize = startSize;
+        s.EndSize = endSize;
+        s.Rotation = startRot;
+        s.AngularVelocity = angVel;
+        s.StartColor = u_StartColor;
+        s.CustomData = float4(0.0, 0.0, 0.0, 0.0);
+        s.SeedUID = uid;
+        s.AliveFlags = 1u;
+        s.Pad0 = 0u;
+        s.Pad1 = 0u;
 
-    VFXGpuParticleState s;
-    s.Age = 0.0;
-    s.Lifetime = life;
-    s.StartSize = startSize;
-    s.EndSize = endSize;
-    s.Rotation = startRot;
-    s.AngularVelocity = angVel;
-    s.StartColor = u_StartColor;
-    s.CustomData = float4(0.0, 0.0, 0.0, 0.0);
-    s.SeedUID = uid;
-    s.AliveFlags = 1u;
-    s.Pad0 = 0u;
-    s.Pad1 = 0u;
+        if (spawnIdx < bridgeCount) {
+            VFXGpuBridgeSpawn b = g_BridgeSpawns[u_BridgeSliceAndReserved.x + spawnIdx];
+            uint bridgeUid = uid ^ b.SeedSalt;
+            SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);
+            float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);
+            s.Position = b.Position + localOffset;
+            s.Velocity = b.Velocity + localDir * bSpeed;
+            s.StartColor = b.Color * u_StartColor;
+            s.StartSize *= max(b.Scale, 0.01);
+            s.EndSize *= max(b.Scale, 0.01);
+        } else if (simLocal) {
+            s.Position = localOffset;
+            s.Velocity = localDir * speed;
+        } else {
+            s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
+            s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);
+        }
 
-    if (spawnIdx < bridgeCount) {
-        VFXGpuBridgeSpawn b = g_BridgeSpawns[spawnIdx];
-        uint bridgeUid = uid ^ b.SeedSalt;
-        SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);
-        float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);
-        s.Position = b.Position + localOffset;
-        s.Velocity = b.Velocity + localDir * bSpeed;
-        s.StartColor = b.Color * u_StartColor;
-        s.StartSize *= max(b.Scale, 0.01);
-        s.EndSize *= max(b.Scale, 0.01);
-    } else if (simLocal) {
-        s.Position = localOffset;
-        s.Velocity = localDir * speed;
-    } else {
-        s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
-        s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);
+        g_StateBuffer[slot] = s;
+        g_RenderParticles[slot] = PackRenderParticle(s);
     }
 
-    g_StateBuffer[slot] = s;
-    g_RenderParticles[slot] = PackRenderParticle(s);
+#if defined(KITE_VFX_NO_WAVE_INTRINSICS)
+    s_SpawnActiveFlags[gtid] = activeSpawn ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint spawnRank = 0u;
+    for (uint j = 0u; j < gtid; ++j) {
+        spawnRank += s_SpawnActiveFlags[j];
+    }
+    if (gtid == 63u) {
+        uint totalSpawn = spawnRank + s_SpawnActiveFlags[63];
+        uint base = 0u;
+        if (totalSpawn > 0u) InterlockedAdd(g_Counters[1], totalSpawn, base);
+        s_SpawnAliveBase = base;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint outIdx = s_SpawnAliveBase + spawnRank;
+#else
+    uint waveSpawnCount = WaveActiveCountBits(activeSpawn);
+    uint spawnRank = WavePrefixCountBits(activeSpawn);
+    uint waveSpawnBase = 0u;
+    if (WaveIsFirstLane() && waveSpawnCount > 0u) {
+        InterlockedAdd(g_Counters[1], waveSpawnCount, waveSpawnBase);
+    }
+    waveSpawnBase = WaveReadLaneFirst(waveSpawnBase);
+    uint outIdx = waveSpawnBase + spawnRank;
+#endif
 
-    uint outIdx = 0u;
-    InterlockedAdd(g_Counters[1], 1u, outIdx);
-    if (outIdx < u_CountsAndSeed.x) {
+    if (activeSpawn && outIdx < u_CountsAndSeed.x) {
         g_AliveB[outIdx] = slot;
     }
 }

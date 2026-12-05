@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#7ECCAB" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Sphere Collider">
+  <title>Sphere Collider</title>
+  <circle cx="12" cy="12" r="8"/>
+  <ellipse cx="12" cy="12" rx="8" ry="3.5"/>
+  <path d="M12 4c-2 2-3 4.7-3 8s1 6 3 8" stroke-opacity=".65"/>
+</svg>

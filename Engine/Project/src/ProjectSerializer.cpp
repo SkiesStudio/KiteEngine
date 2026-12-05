@@ -120,6 +120,7 @@ namespace Kite {
         ProjectPhysicsSettings ps = raw;
         ClampPhysicsSettings(ps);
         out << "  PhysicsSettings:\n";
+        out << "    ScalePreset: " << PhysicsScalePresetToString(ps.ScalePreset) << "\n";
         out << "    Gravity: " << ps.Gravity.x << " " << ps.Gravity.y << " " << ps.Gravity.z << "\n";
         out << "    FixedTimestep: " << ps.FixedTimestep << "\n";
         out << "    MaxFixedSubsteps: " << ps.MaxFixedSubsteps << "\n";
@@ -542,7 +543,9 @@ namespace Kite {
                     const std::string key = Trim(trimmed.substr(0, colon));
                     const std::string val = Trim(trimmed.substr(colon + 1));
                     try {
-                        if (key == "Gravity") {
+                        if (key == "ScalePreset") {
+                            ps.ApplyScalePreset(PhysicsScalePresetFromString(val));
+                        } else if (key == "Gravity") {
                             std::istringstream gss(val);
                             glm::vec3 g = ps.Gravity;
                             if (gss >> g.x >> g.y >> g.z) ps.Gravity = g;

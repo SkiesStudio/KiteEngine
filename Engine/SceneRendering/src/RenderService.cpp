@@ -54,15 +54,22 @@ namespace Kite {
         }
     }
 
+    void RenderService::SetInitProgressCallback(InitProgressCallback callback) {
+        std::lock_guard lock(m_OwnerMutex);
+        m_InitProgressCallback = std::move(callback);
+    }
+
     bool RenderService::Init() {
         bool initialized = false;
         bool canStart = false;
         std::thread::id owner;
+        InitProgressCallback progressCallback;
         {
             std::lock_guard lock(m_OwnerMutex);
             initialized = m_Initialized.load(std::memory_order_acquire);
             owner = m_Owner;
             canStart = m_ProductRollout.CanStart;
+            progressCallback = m_InitProgressCallback;
         }
         if (!canStart) { SetState(RenderServiceState::Failed); return false; }
         auto& device = RHI::RHIDevice::Get();
@@ -87,6 +94,7 @@ namespace Kite {
         if (device.IsNativeReady()) {
             if (!device.CanCreateResources()) return failInitialization();
             auto candidate = std::make_unique<RHISceneRenderer>();
+            candidate->SetInitProgressCallback(std::move(progressCallback));
             if (!candidate->Init()) return failInitialization();
             m_RHIRenderer = std::move(candidate); m_Epoch = device.GetEpoch();
             std::weak_ptr<int> alive = m_Lifetime;

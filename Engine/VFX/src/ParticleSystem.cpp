@@ -641,8 +641,12 @@ namespace Kite {
         auto& angVels = m_Pool.GetAngularVelocities();
         auto& startSizes = m_Pool.GetStartSizes();
         auto& endSizes = m_Pool.GetEndSizes();
-        auto& uvOffsets = m_Pool.GetUVOffsetScales();
-        auto& uvSubFrames = m_Pool.GetUVSubFrames();
+        const bool useFlipbook = (m_Config.Modules.TextureSheet && m_Config.TotalFrames > 1 && m_Config.TextureCols > 0 && m_Config.TextureRows > 0);
+        if (useFlipbook) {
+            m_Pool.EnsureUVFlipbookStorage();
+        }
+        glm::vec4* uvOffsetsData = m_Pool.HasUVFlipbookStorage() ? m_Pool.GetUVOffsetScales().data() : nullptr;
+        glm::vec4* uvSubFramesData = m_Pool.HasUVFlipbookStorage() ? m_Pool.GetUVSubFrames().data() : nullptr;
 
         glm::vec3 gravityAccel = glm::vec3(0.0f, -9.81f, 0.0f) * m_Config.GravityModifier;
         glm::vec3 baseAccel = gravityAccel + (m_Config.Modules.Forces ? m_Config.ConstantAcceleration : glm::vec3(0));
@@ -911,14 +915,17 @@ namespace Kite {
             positions[i] = nextPos;
             if (m_Config.Modules.Rotation) {
                 rotations[i] += angVels[i] * dt;
-                auto& has3D = m_Pool.GetHas3DTransforms();
-                if (i < has3D.size() && has3D[i] != 0u) {
-                    const glm::vec3& av3 = m_Pool.GetAngularVelocities3D()[i];
-                    const float avLenSq = glm::dot(av3, av3);
-                    if (avLenSq > 1e-10f) {
-                        const float avLen = std::sqrt(avLenSq);
-                        const glm::quat dq = glm::angleAxis(avLen * dt, av3 / avLen);
-                        m_Pool.GetOrientations3D()[i] = glm::normalize(dq * m_Pool.GetOrientations3D()[i]);
+                if (m_Pool.Has3DTransformStorage()) {
+                    const auto& has3D = m_Pool.GetHas3DTransforms();
+                    if (i < has3D.size() && has3D[i] != 0u) {
+                        const glm::vec3& av3 = m_Pool.GetAngularVelocities3D()[i];
+                        const float avLenSq = glm::dot(av3, av3);
+                        if (avLenSq > 1e-10f) {
+                            const float avLen = std::sqrt(avLenSq);
+                            const glm::quat dq = glm::angleAxis(avLen * dt, av3 / avLen);
+                            auto& orientations3D = m_Pool.GetOrientations3D();
+                            orientations3D[i] = glm::normalize(dq * orientations3D[i]);
+                        }
                     }
                 }
             }
@@ -933,7 +940,10 @@ namespace Kite {
             const glm::vec4 evalColor = m_Config.UseLinearColorGradient
                 ? m_Config.LinearColorGradient.EvaluateLinear(t)
                 : m_Config.ColorOverLifetime.Evaluate(t);
-            colors[i] = m_Config.StartColor * (m_Config.Modules.Color ? evalColor : glm::vec4(1)) * m_Pool.GetColorMultipliers()[i];
+            const glm::vec4 colorMul = m_Pool.HasColorMultiplierStorage()
+                ? m_Pool.GetColorMultipliers()[i]
+                : glm::vec4(1.0f);
+            colors[i] = m_Config.StartColor * (m_Config.Modules.Color ? evalColor : glm::vec4(1)) * colorMul;
             const float evalAlpha = m_Config.UseAlphaDistribution
                 ? m_Config.AlphaDistribution.Evaluate(t, evalFracs.z)
                 : m_Config.AlphaOverLifetime.Evaluate(t);
@@ -941,7 +951,7 @@ namespace Kite {
 
             // Flipbook UV frame interpolation & sub-frame blending
             float lightingFlag = m_Config.LightingEnabled ? 1.0f : 0.0f;
-            if (m_Config.Modules.TextureSheet && m_Config.TotalFrames > 1 && m_Config.TextureCols > 0 && m_Config.TextureRows > 0) {
+            if (useFlipbook && uvOffsetsData && uvSubFramesData) {
                 const float rawProgress = t * m_Config.AnimationCycles;
                 uint32_t frameA = 0;
                 uint32_t frameB = 0;
@@ -967,18 +977,18 @@ namespace Kite {
 
                 float scaleU = 1.0f / static_cast<float>(m_Config.TextureCols);
                 float scaleV = 1.0f / static_cast<float>(m_Config.TextureRows);
-                uvOffsets[i] = glm::vec4(colA * scaleU, rowA * scaleV, scaleU, scaleV);
+                uvOffsetsData[i] = glm::vec4(colA * scaleU, rowA * scaleV, scaleU, scaleV);
 
                 if (m_Config.SubFrameBlending) {
                     uint32_t colB = frameB % m_Config.TextureCols;
                     uint32_t rowB = frameB / m_Config.TextureCols;
-                    uvSubFrames[i] = glm::vec4(colB * scaleU, rowB * scaleV, subFrameBlend, lightingFlag);
+                    uvSubFramesData[i] = glm::vec4(colB * scaleU, rowB * scaleV, subFrameBlend, lightingFlag);
                 } else {
-                    uvSubFrames[i] = glm::vec4(colA * scaleU, rowA * scaleV, 0.0f, lightingFlag);
+                    uvSubFramesData[i] = glm::vec4(colA * scaleU, rowA * scaleV, 0.0f, lightingFlag);
                 }
-            } else {
-                uvOffsets[i] = glm::vec4(0, 0, 1, 1);
-                uvSubFrames[i] = glm::vec4(0.0f, 0.0f, 0.0f, lightingFlag);
+            } else if (uvOffsetsData && uvSubFramesData) {
+                uvOffsetsData[i] = glm::vec4(0, 0, 1, 1);
+                uvSubFramesData[i] = glm::vec4(0.0f, 0.0f, 0.0f, lightingFlag);
             }
 
             ++i;

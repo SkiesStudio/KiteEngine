@@ -297,7 +297,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     // 1. Safe Mode Notification
     if (m_SafeMode) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::ErrorRed);
         ImGui::TextWrapped("SAFE MODE: External plugins were not loaded automatically. Review selections or revert changes.");
         ImGui::PopStyleColor();
         ImGui::Separator();
@@ -305,7 +305,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     // 2. Simulation Active Warning
     if (isSimulationActive) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::WarningAmber);
         ImGui::TextWrapped("NOTICE: Simulation is active. Plugin selections are read-only. Stop Play mode (F7) to make changes.");
         ImGui::PopStyleColor();
         ImGui::Separator();
@@ -313,7 +313,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     // 3. Error Banner
     if (!m_ErrorMessage.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::ErrorRed);
         ImGui::TextWrapped("Error: %s", m_ErrorMessage.c_str());
         ImGui::PopStyleColor();
         ImGui::SameLine();
@@ -359,7 +359,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     // 5. Diagnostics if Draft Resolution is invalid
     if (m_SelectionModel && !m_SelectionModel->DraftResolution().IsValid()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::ErrorRed);
         for (const auto& diag : m_SelectionModel->DraftResolution().Diagnostics) {
             ImGui::BulletText("%s", diag.Message.c_str());
         }
@@ -418,7 +418,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
             ImGui::SameLine();
             ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(ImVec4(0.3f, 0.85f, 1.0f, 1.0f), "%s", plugin.Name.c_str());
+            ImGui::TextColored(EditorTheme::AccentPrimaryHover, "%s", plugin.Name.c_str());
             if (!isNarrow) ImGui::SameLine();
             ImGui::TextDisabled("v%s (%s)", plugin.Version.c_str(), plugin.Id.c_str());
             ImGui::PopTextWrapPos();
@@ -477,7 +477,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
     const bool canApply = CanApply();
 
     if (hasChanges) {
-        ImGui::PushTextWrapPos(0.0f); ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Pending draft changes to plugin selection."); ImGui::PopTextWrapPos();
+        ImGui::PushTextWrapPos(0.0f); ImGui::TextColored(EditorTheme::WarningAmber, "Pending draft changes to plugin selection."); ImGui::PopTextWrapPos();
     } else {
         ImGui::TextDisabled("Plugin selections are up to date.");
     }
@@ -519,7 +519,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
     // 8. Restart Notification
     if (m_NeedsRestart) {
         ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f, 0.95f, 0.55f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::PlayGreen);
         ImGui::TextWrapped("Changes applied. Restart required to load native modules.");
         ImGui::PopStyleColor();
         if (!isNarrow) ImGui::SameLine();

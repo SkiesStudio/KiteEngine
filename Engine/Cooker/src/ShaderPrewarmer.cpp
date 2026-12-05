@@ -154,9 +154,10 @@ namespace Kite {
                 { "VFXViewPrepareCS.hlsl", {
                     { "ResetViewCountersCS", S::Compute },
                     { "ViewCullAndKeyCS", S::Compute },
-                    { "BitonicSortLocalCS", S::Compute },
-                    { "BitonicSortGlobalStepCS", S::Compute },
-                    { "BitonicSortLocalMergeCS", S::Compute },
+                    { "BuildRadixArgsCS", S::Compute },
+                    { "RadixHistogramCS", S::Compute },
+                    { "RadixPrefixScanCS", S::Compute },
+                    { "RadixScatterCS", S::Compute },
                     { "EmitSortedIndirectCS", S::Compute }
                 } },
                 { "DDGI.hlsl", {

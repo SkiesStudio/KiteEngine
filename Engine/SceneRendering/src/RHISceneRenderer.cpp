@@ -210,13 +210,24 @@ namespace Kite {
 
         m_Device = &device;
 
+        auto reportProgress = [this](float fraction, std::string_view label) {
+            if (m_InitProgressCallback) {
+                m_InitProgressCallback(fraction, label);
+            }
+        };
+
+        reportProgress(0.02f, "Initializing mesh registry & view contexts...");
         if (!RHIMeshRegistry::Get().Init()) {
             Shutdown();
             return false;
         }
 
-        if (!m_ViewContext.Init() || !m_CaptureViewContext.Init(65536u, 1048576u, 6u) || !m_PlanarViewContext.Init() ||
-            !m_ShadowPass->Init(device)) {
+        if (!m_ViewContext.Init() || !m_CaptureViewContext.Init(65536u, 1048576u, 6u) || !m_PlanarViewContext.Init()) {
+            Shutdown();
+            return false;
+        }
+        reportProgress(0.06f, "Loading shadow pass shaders...");
+        if (!m_ShadowPass->Init(device)) {
             Shutdown();
             return false;
         }
@@ -250,6 +261,7 @@ namespace Kite {
             }
         }
 
+        reportProgress(0.10f, "Loading Forward PBR shader permutations...");
         if (!m_EnvironmentCoordinator->Init() ||
             !m_ForwardOpaquePass->Init(device, *m_ShadowPass, *m_EnvironmentCoordinator) ||
             !m_SkyboxAndResolvePass->Init(device, m_ForwardOpaquePass->GetDescriptorPool()) ||
@@ -258,6 +270,7 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        reportProgress(0.48f, "Initializing cluster light culler...");
         if (!m_ClusterLightCuller || !m_ClusterLightCuller->Init() ||
             !m_ForwardOpaquePass->SetClusteredLightFallbackSRVs(
                 m_ClusterLightCuller->GetDisabledHeaderSRV(),
@@ -273,6 +286,7 @@ namespace Kite {
             m_ShadowPass.get(), m_DrawListBuilder.get(),
             m_SkyboxAndResolvePass.get(), m_EnvironmentCoordinator.get());
 
+        reportProgress(0.54f, "Initializing GTAO, SSR & Hi-Z passes...");
         if (!m_GTAOPass->Init(device) ||
             !m_SSRPass->Init(device) ||
             !m_PlanarReflectionPass->Init(device) ||
@@ -302,6 +316,7 @@ namespace Kite {
                 m_LastLightingFrame, m_LastReflectionFrame, m_LastGIFrame,
                 m_LastDrawCallCount, m_LastRenderedEntityCount, m_LastStreamedTransformBytes,
                 m_LastRenderSucceeded, m_LastCompletion, m_LastProductViewCompletion, m_Initialized));
+        reportProgress(0.60f, "Initializing Post-Process & Volumetric Fog...");
         if (!m_CaptureCoordinator->Init(device)) {
             Shutdown();
             return false;
@@ -314,6 +329,7 @@ namespace Kite {
         if (!m_FroxelFogPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
+        reportProgress(0.64f, "Initializing DDGI, SSS & Geometry passes...");
         if (!m_DDGIPass->Init(device) ||
             !m_SubsurfaceScatteringPass->Init(device) ||
             !m_GeometrySurfacePass->Init(device, m_ForwardOpaquePass->GetPipelineLayout(),
@@ -322,9 +338,11 @@ namespace Kite {
             Shutdown();
             return false;
         }
+        reportProgress(0.66f, "Loading Visibility Buffer & Deferred Lighting shaders...");
         if (!m_VisibilityBufferScenePass || !m_VisibilityBufferScenePass->Init()) {
             KITE_CORE_WARN("RHISceneRenderer: VisibilityBuffer GPU resources are unavailable; using Forward fallback");
         }
+        reportProgress(0.88f, "Initializing Decal & Virtual Shadow Maps...");
         if (m_DecalBufferPass && !m_DecalBufferPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: DecalBufferPass init failed ({0}); projected decals will fall back to base surface",
                            m_DecalBufferPass->GetDiagnostic());
@@ -352,6 +370,7 @@ namespace Kite {
                            m_ComputeSkinningArena->GetDiagnostic());
         }
 
+        reportProgress(0.92f, "Initializing GPU VFX simulation & translucent passes...");
         m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
         if (!m_VFXSimulationPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXSimulationPass!");
@@ -373,6 +392,7 @@ namespace Kite {
             return false;
         }
 
+        reportProgress(0.96f, "Initializing GPU picker & geometry arena...");
         (void)enablePhysicsDebug;
         m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
         if (!m_PhysicsDebugRenderer->Init(device)) {
@@ -410,6 +430,7 @@ namespace Kite {
         }
 
         m_Initialized = true;
+        reportProgress(1.0f, "Render pipeline ready");
         KITE_CORE_INFO("RHISceneRenderer: Successfully initialized with PushConstant transform streaming, 16x Anisotropic Filtering, Descriptor Pools, Forward+ Multi-Light Buffer, Film-Grade Tone Mapping & Anti-Aliasing (FXAA/MSAA).");
         return true;
     }
@@ -1254,6 +1275,26 @@ namespace Kite {
             return false;
         }
         return m_VFXSimulationPass->ReadbackPoolDiagnosticsForTest(poolKey, out);
+    }
+
+    bool RHISceneRenderer::InspectVFXRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const {
+        if (!m_VFXSimulationPass || !m_VFXSimulationPass->IsInitialized()) {
+            outParticles.clear();
+            return false;
+        }
+        return m_VFXSimulationPass->ReadbackRenderParticlesForTest(poolKey, outParticles);
+    }
+
+    uint32_t RHISceneRenderer::GetLastVFXSimulationBarrierCount() const {
+        return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
+            ? m_VFXSimulationPass->GetLastFrameBarrierCount()
+            : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetLastVFXSimulationDispatchCount() const {
+        return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
+            ? m_VFXSimulationPass->GetLastFrameDispatchCount()
+            : 0u;
     }
 
     bool RHISceneRenderer::InspectVFXViewSortForTest(uint64_t viewKey,
@@ -2423,5 +2464,26 @@ namespace Kite {
         if (m_VFXSimulationPass) {
             m_VFXSimulationPass->UnregisterCustomGeneration(customKey);
         }
+    }
+
+    void RHISceneRenderer::SetClusterLimitsOverrideForTest(std::optional<uint32_t> maxPerCluster,
+                                                           std::optional<uint32_t> maxTotalIndices) {
+        m_TestClusterMaxPerClusterOverride = maxPerCluster;
+        m_TestClusterMaxTotalIndicesOverride = maxTotalIndices;
+    }
+
+    bool RHISceneRenderer::GetVFXRootSignatureAuditForTest(uint32_t& outRootConstants,
+                                                           uint32_t& outRootDescriptors,
+                                                           uint32_t& outDescriptorSets,
+                                                           uint32_t& outTotalDwords) const {
+        if (!m_VFXTranslucentPass || !m_VFXTranslucentPass->IsInitialized()) {
+            return false;
+        }
+        const auto& audit = m_VFXTranslucentPass->GetReflectionAudit();
+        outRootConstants = audit.RootConstantCount;
+        outRootDescriptors = audit.RootDescriptorCount;
+        outDescriptorSets = audit.DescriptorSetCount;
+        outTotalDwords = audit.TotalRootSignatureDwords;
+        return audit.Valid;
     }
 }

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Preview Cube">
+  <title>Preview Cube</title>
+  <path d="M12 3.8 19.2 8v8L12 20.2 4.8 16V8L12 3.8Z" fill="currentColor" fill-opacity=".22"/>
+  <path d="m4.8 8 7.2 4.2L19.2 8M12 12.2v8"/>
+</svg>
