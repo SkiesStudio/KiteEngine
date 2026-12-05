@@ -4,7 +4,10 @@ add_library(KiteAnimation OBJECT
     src/AnimationPose.cpp
     src/BlendSpace1D.cpp
     src/BlendSpace2D.cpp
-    src/CompiledControllerProgram.cpp
+    src/ControllerCompiler.cpp
+    src/ActionLayerRuntime.cpp
+    src/PoseInertializer.cpp
+    src/PoseVMExecutor.cpp
     src/AnimationStateMachine.cpp
     src/Animator.cpp
     src/AnimationIK.cpp
