@@ -57,11 +57,31 @@ namespace Kite {
         std::lock_guard lock(m_Mutex);
         if (m_Thread.joinable() || m_OwnsDevice || m_State != RenderWorkerState::Stopped || !config.QueueCapacity ||
             !m_Results.empty() || (m_Frames && !m_Frames->empty())) return false;
+        const size_t poolCap = static_cast<size_t>(config.QueueCapacity) + 2u;
         try {
             if (!m_Frames) m_Frames = std::make_unique<FrameQueue>();
-            m_Frames->reserve(config.QueueCapacity); m_Results.reserve(config.QueueCapacity);
+            m_Frames->reserve(poolCap);
+            m_Results.reserve(poolCap);
+            m_FreeFrames.clear();
+            m_FreeFrames.reserve(poolCap);
+            m_FreeResults.clear();
+            m_FreeResults.reserve(poolCap * 2u);
+            m_RecycledWorlds.clear();
+            m_RecycledWorlds.reserve(poolCap);
+            for (size_t i = 0; i < poolCap; ++i) {
+                auto qf = std::make_unique<QueuedFrame>();
+                qf->Result = std::make_unique<RenderWorkerResult>();
+                qf->Cancelled = std::make_unique<RenderWorkerResult>();
+                m_FreeFrames.push_back(std::move(qf));
+                m_FreeResults.push_back(std::make_unique<RenderWorkerResult>());
+            }
             m_LastError.reserve(192);
-        } catch (...) { return false; }
+        } catch (...) {
+            m_FreeFrames.clear();
+            m_FreeResults.clear();
+            m_RecycledWorlds.clear();
+            return false;
+        }
         m_Config = config;
         m_StopRequested = false;
         m_AcceptedFrames = 0;
@@ -73,7 +93,24 @@ namespace Kite {
         ++m_StateEpoch;
         m_State = RenderWorkerState::Starting;
         try { m_Thread = std::thread(&RenderWorker::ThreadMain, this, config); }
-        catch (...) { m_State = RenderWorkerState::Stopped; ++m_StateEpoch; return false; }
+        catch (...) {
+            m_State = RenderWorkerState::Stopped;
+            ++m_StateEpoch;
+            m_FreeFrames.clear();
+            m_FreeResults.clear();
+            m_RecycledWorlds.clear();
+            return false;
+        }
+        return true;
+    }
+
+    bool RenderWorker::AcquireRecycledWorld(RenderWorld& outWorld) {
+        std::lock_guard lock(m_Mutex);
+        if (m_RecycledWorlds.empty()) {
+            return false;
+        }
+        outWorld = std::move(m_RecycledWorlds.back());
+        m_RecycledWorlds.pop_back();
         return true;
     }
 
@@ -117,10 +154,18 @@ namespace Kite {
         m_Condition.notify_all();
         retired.reset();
         m_Thread.join();
-        std::lock_guard lock(m_Mutex);
-        const auto state = m_OwnsDevice ? RenderWorkerState::Failed : RenderWorkerState::Stopped;
-        if (m_State != state) ++m_StateEpoch;
-        m_State = state;
+        FrameQueue retiredFreeFrames;
+        std::vector<std::unique_ptr<RenderWorkerResult>> retiredFreeResults;
+        std::vector<RenderWorld> retiredWorlds;
+        {
+            std::lock_guard lock(m_Mutex);
+            const auto state = m_OwnsDevice ? RenderWorkerState::Failed : RenderWorkerState::Stopped;
+            if (m_State != state) ++m_StateEpoch;
+            m_State = state;
+            retiredFreeFrames.swap(m_FreeFrames);
+            retiredFreeResults.swap(m_FreeResults);
+            retiredWorlds.swap(m_RecycledWorlds);
+        }
     }
 
     bool RenderWorker::Submit(RenderWorkerFrame frame) {
@@ -137,10 +182,47 @@ namespace Kite {
             return false;
         }
         std::unique_ptr<QueuedFrame> queued;
+        if (!m_FreeFrames.empty()) {
+            queued = std::move(m_FreeFrames.back());
+            m_FreeFrames.pop_back();
+        }
+        auto takeResultSlot = [&]() -> std::unique_ptr<RenderWorkerResult> {
+            if (!m_FreeResults.empty()) {
+                auto ptr = std::move(m_FreeResults.back());
+                m_FreeResults.pop_back();
+                ptr->Result = {};
+                ptr->Diagnostic.clear();
+                ptr->Image.Width = 0;
+                ptr->Image.Height = 0;
+                ptr->Image.Rgba8.clear();
+                ptr->Timings = {};
+                return ptr;
+            }
+            return std::make_unique<RenderWorkerResult>();
+        };
         try {
-            queued = std::make_unique<QueuedFrame>();
-            queued->Result = std::make_unique<RenderWorkerResult>();
-            queued->Cancelled = std::make_unique<RenderWorkerResult>();
+            if (!queued) {
+                queued = std::make_unique<QueuedFrame>();
+            }
+            if (!queued->Result) {
+                queued->Result = takeResultSlot();
+            } else {
+                queued->Result->Result = {};
+                queued->Result->Diagnostic.clear();
+                queued->Result->Image.Width = 0;
+                queued->Result->Image.Height = 0;
+                queued->Result->Image.Rgba8.clear();
+                queued->Result->Timings = {};
+            }
+            if (!queued->Cancelled) {
+                queued->Cancelled = takeResultSlot();
+            } else {
+                queued->Cancelled->Result = {};
+                queued->Cancelled->Image.Width = 0;
+                queued->Cancelled->Image.Height = 0;
+                queued->Cancelled->Image.Rgba8.clear();
+                queued->Cancelled->Timings = {};
+            }
             queued->Cancelled->RequestId = frame.RequestId;
             queued->Cancelled->Diagnostic = "render worker cancelled before completion";
             queued->Cancelled->Result.ErrorMessage = queued->Cancelled->Diagnostic;
@@ -158,11 +240,24 @@ namespace Kite {
     }
 
     bool RenderWorker::Poll(RenderWorkerResult& result) {
-        std::lock_guard lock(m_Mutex);
-        if (m_Results.empty()) return false;
-        result = std::move(*m_Results.front());
-        m_Results.erase(m_Results.begin());
-        if (m_InFlight) --m_InFlight;
+        std::unique_ptr<RenderWorkerResult> recycled;
+        {
+            std::lock_guard lock(m_Mutex);
+            if (m_Results.empty()) return false;
+            recycled = std::move(m_Results.front());
+            m_Results.erase(m_Results.begin());
+            result = std::move(*recycled);
+            recycled->Result = {};
+            recycled->Diagnostic.clear();
+            recycled->Image.Width = 0;
+            recycled->Image.Height = 0;
+            recycled->Image.Rgba8.clear();
+            recycled->Timings = {};
+            if (m_FreeResults.size() < static_cast<size_t>(m_Config.QueueCapacity) * 2u + 4u) {
+                m_FreeResults.push_back(std::move(recycled));
+            }
+            if (m_InFlight) --m_InFlight;
+        }
         return true;
     }
 
@@ -189,7 +284,7 @@ namespace Kite {
         }
         result.RequestId = frame.RequestId;
         result.Timings.EnqueuedAtNs = result.Timings.StartedAtNs = WorkerNowNs();
-        result.Result = service.RenderView(frame.World, frame.Request);
+        result.Result = service.RenderView(std::move(frame.World), frame.Request);
         result.Timings.RenderFinishedAtNs = WorkerNowNs();
         if (result.Result.Success && frame.CaptureRgba8 &&
             !Detail::CaptureWorkerRgba8(service, result.Image, result.Result.CompletionToken)) {
@@ -243,7 +338,7 @@ namespace Kite {
                 auto& result = *active->Result;
                 result.RequestId = active->Frame.RequestId;
                 result.Timings.StartedAtNs = WorkerNowNs();
-                result.Result = service->RenderView(active->Frame.World, active->Frame.Request);
+                result.Result = service->RenderView(std::move(active->Frame.World), active->Frame.Request);
                 result.Timings.RenderFinishedAtNs = WorkerNowNs();
                 if (result.Result.Success && active->Frame.CaptureRgba8 &&
                     !Detail::CaptureWorkerRgba8(*service, result.Image, result.Result.CompletionToken)) {
@@ -270,7 +365,27 @@ namespace Kite {
                         m_State == RenderWorkerState::Draining;
                     if (stop) CancelPendingLocked(retired);
                 }
-                // Payloads (including plugin code leases) may query the worker.
+                // Payloads (including plugin code leases) release outside lock.
+                active->Frame.LeaseAnchor.reset();
+                active->Frame.World.ResetForReuse();
+                active->Frame.Request.ExtraDebugLines.clear();
+                {
+                    std::lock_guard lock(m_Mutex);
+                    if (m_RecycledWorlds.size() < static_cast<size_t>(config.QueueCapacity) + 2u) {
+                        m_RecycledWorlds.push_back(std::move(active->Frame.World));
+                    }
+                    if (!m_FreeResults.empty()) {
+                        active->Result = std::move(m_FreeResults.back());
+                        m_FreeResults.pop_back();
+                    }
+                    if (!active->Cancelled && !m_FreeResults.empty()) {
+                        active->Cancelled = std::move(m_FreeResults.back());
+                        m_FreeResults.pop_back();
+                    }
+                    if (m_FreeFrames.size() < static_cast<size_t>(config.QueueCapacity) + 2u) {
+                        m_FreeFrames.push_back(std::move(active));
+                    }
+                }
                 active.reset();
                 if (stop) break;
             }

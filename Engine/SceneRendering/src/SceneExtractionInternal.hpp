@@ -132,19 +132,29 @@ namespace Kite::Detail::SceneExtract {
 
     bool PassesCullingMask(const entt::registry& registry, entt::entity entity, uint32_t cullingMask);
 
+    struct PresentationMotionResolver {
+        const Scene* ScenePtr = nullptr;
+        const entt::registry* Registry = nullptr;
+        float PresentationAlpha = 1.0f;
+
+        bool HasInterpolatedRigAncestor(entt::entity e) const;
+        glm::mat4 ResolveWorld(entt::entity e, int depth = 0) const;
+        void ResolveMotion(entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev, int depth = 0) const;
+    };
+
     void ExtractProceduralAndFoliage(const Scene& scene,
                                      const SceneExtractionOptions& options,
                                      bool isGameplayView,
                                      bool hasFrustumCullMatrix,
                                      const glm::mat4& cameraFrustumVPZO,
-                                     const std::function<void(entt::entity, glm::mat4&, glm::mat4&, bool&)>& resolvePresentationEntityMotion,
+                                     const PresentationMotionResolver& motionResolver,
                                      RenderWorld& world);
 
     void ExtractSkeletalAndVFX(const Scene& scene,
                                const SceneExtractionOptions& options,
                                bool isGameplayView,
                                float presentationAlpha,
-                               const std::function<glm::mat4(entt::entity)>& resolvePresentationEntityWorld,
+                               const PresentationMotionResolver& motionResolver,
                                RenderWorld& world);
 
     void ExtractDebugOverlayLines(const Scene& scene,

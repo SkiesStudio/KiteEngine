@@ -116,6 +116,7 @@ namespace Kite {
         if (m_RHIRenderer) RuntimeRenderTargetRegistry::Get().ReleaseAllNative();
         m_DefaultMainTargets.reset(); m_NativeSourceMeshes.clear();
         m_RHIRenderer.reset();
+        m_ScratchWorld.ResetForReuse();
         m_LastRenderResult = {};
         m_LastBudgetReport = {};
         {
@@ -476,6 +477,10 @@ namespace Kite {
         return RenderViewInternal(&world, nullptr, request);
     }
 
+    RenderResult RenderService::RenderView(RenderWorld&& world, const ViewRequest& request) {
+        return RenderViewInternal(nullptr, &world, request);
+    }
+
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
         const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
         SceneExtractionOptions options;
@@ -496,9 +501,27 @@ namespace Kite {
         } else {
             options.DebugDraw = ViewportDebugDrawSettings::Disabled();
         }
-        auto world = ExtractRenderWorld(scene, options);
-        auto result = RenderViewInternal(nullptr, &world, request);
-        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
+        std::optional<RenderWorld> fallbackWorld;
+        RenderWorld* targetWorld = &m_ScratchWorld;
+        bool usingScratch = false;
+        if (IsOwnerThread() && !m_ScratchWorldInUse) {
+            m_ScratchWorldInUse = true;
+            usingScratch = true;
+        } else {
+            fallbackWorld.emplace();
+            targetWorld = &*fallbackWorld;
+        }
+        struct ScratchGuard {
+            bool& Flag;
+            bool Active;
+            ~ScratchGuard() {
+                if (Active) Flag = false;
+            }
+        } scratchGuard{ m_ScratchWorldInUse, usingScratch };
+
+        ExtractRenderWorldInto(scene, *targetWorld, options);
+        auto result = RenderViewInternal(nullptr, targetWorld, request);
+        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, *targetWorld);
         return result;
     }
 
@@ -523,10 +546,28 @@ namespace Kite {
         } else {
             options.DebugDraw = ViewportDebugDrawSettings::Disabled();
         }
-        auto world = ExtractRenderWorld(scene, options);
-        auto result = RenderViewInternal(nullptr, &world, request,
+        std::optional<RenderWorld> fallbackWorld;
+        RenderWorld* targetWorld = &m_ScratchWorld;
+        bool usingScratch = false;
+        if (IsOwnerThread() && !m_ScratchWorldInUse) {
+            m_ScratchWorldInUse = true;
+            usingScratch = true;
+        } else {
+            fallbackWorld.emplace();
+            targetWorld = &*fallbackWorld;
+        }
+        struct ScratchGuard {
+            bool& Flag;
+            bool Active;
+            ~ScratchGuard() {
+                if (Active) Flag = false;
+            }
+        } scratchGuard{ m_ScratchWorldInUse, usingScratch };
+
+        ExtractRenderWorldInto(scene, *targetWorld, options);
+        auto result = RenderViewInternal(nullptr, targetWorld, request,
                                          std::static_pointer_cast<const void>(studioPreviewGeneration));
-        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
+        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, *targetWorld);
         return result;
     }
 

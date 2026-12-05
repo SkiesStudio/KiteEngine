@@ -587,6 +587,10 @@ namespace Kite {
             TotalEntities = 0;
         }
 
+        void ResetForReuse() {
+            Clear();
+        }
+
         uint32_t AddMeshRecord(RenderMeshRecord record) {
             const uint32_t index = static_cast<uint32_t>(MeshTable.size());
             MeshTable.push_back(std::move(record));

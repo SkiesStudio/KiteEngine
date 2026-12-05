@@ -91,6 +91,7 @@ namespace Kite {
 
         // Primary rendering entry points
         KITE_API RenderResult RenderView(const RenderWorld& world, const ViewRequest& request);
+        KITE_API RenderResult RenderView(RenderWorld&& world, const ViewRequest& request);
         KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request);
         KITE_API RenderResult RenderView(Scene& scene, const ViewRequest& request,
                                 const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
@@ -153,6 +154,8 @@ namespace Kite {
         RenderFrameDiagnostics m_PublishedMainDiagnostics{};
         RenderResult m_LastRenderResult{};
         RenderQualityBudgetReport m_LastBudgetReport{};
+        RenderWorld m_ScratchWorld{};
+        bool m_ScratchWorldInUse = false;
     };
 
 }

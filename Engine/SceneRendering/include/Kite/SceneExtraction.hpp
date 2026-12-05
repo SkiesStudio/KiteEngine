@@ -32,6 +32,23 @@ namespace Kite {
     KITE_API std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene);
     KITE_API bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount = 1u);
 
+    struct SceneExtractionScratchStats {
+        uint64_t CapacityBytes = 0;
+        uint64_t LastUsedBytes = 0;
+        uint64_t PeakUsedBytes = 0;
+        uint64_t CurrentUsedBytes = 0;
+        uint64_t OverflowCount = 0;
+        uint64_t ExtractCount = 0;
+    };
+
+    KITE_API SceneExtractionScratchStats GetSceneExtractionScratchStats();
+    KITE_API void ResetSceneExtractionScratchStatsForTest();
+
+    // Extracts an immutable RenderWorld snapshot into a caller-reused destination
+    // to eliminate steady-state per-frame heap allocations on owner threads.
+    KITE_API void ExtractRenderWorldInto(Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options = {});
+    KITE_API void ExtractRenderWorldInto(const Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options = {});
+
     // Extracts an immutable RenderWorld snapshot from a Scene.
     // Captures owned material/pose/particle values on the scene owner thread.
     // Does not allocate GPU resources during ECS iteration and does not retain mutable ECS pointers.

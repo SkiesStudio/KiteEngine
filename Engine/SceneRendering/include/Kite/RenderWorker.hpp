@@ -72,6 +72,7 @@ namespace Kite {
         bool Submit(RenderWorkerFrame frame);
         bool Poll(RenderWorkerResult& result);
         bool RenderSynchronously(RenderWorkerFrame frame, RenderWorkerResult& result);
+        bool AcquireRecycledWorld(RenderWorld& outWorld);
 
         RenderWorkerState GetState() const;
         uint64_t GetStateEpoch() const;
@@ -93,7 +94,10 @@ namespace Kite {
         std::condition_variable m_Condition;
         // Capacity allocated at Start; cancellation/Stop never allocates.
         std::unique_ptr<FrameQueue> m_Frames;
+        FrameQueue m_FreeFrames;
         std::vector<std::unique_ptr<RenderWorkerResult>> m_Results;
+        std::vector<std::unique_ptr<RenderWorkerResult>> m_FreeResults;
+        std::vector<RenderWorld> m_RecycledWorlds;
         std::thread m_Thread;
         RenderWorkerState m_State = RenderWorkerState::Stopped;
         RenderWorkerConfig m_Config{};

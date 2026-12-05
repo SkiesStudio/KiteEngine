@@ -98,6 +98,7 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::RHI_Buffers, "RHI_Buffers", MemoryDomainKind::PhysicalBacking);
                 AddBuiltin(MemoryDomain::RHI_Textures, "RHI_Textures", MemoryDomainKind::PhysicalBacking);
                 AddBuiltin(MemoryDomain::RHI_MemoryBlocks, "RHI_MemoryBlocks", MemoryDomainKind::PhysicalBacking);
+                AddBuiltin(MemoryDomain::RenderExtractionScratch, "RenderExtractionScratch", MemoryDomainKind::PhysicalBacking);
 
                 AddBuiltin(MemoryDomain::UnifiedGeometryArena, "UnifiedGeometryArena", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::NaniteFixedSlotPagePool, "NaniteFixedSlotPagePool", MemoryDomainKind::LogicalBreakdown);

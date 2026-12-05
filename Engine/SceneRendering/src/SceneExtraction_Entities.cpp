@@ -63,7 +63,7 @@ namespace Kite::Detail::SceneExtract {
                                      bool isGameplayView,
                                      bool hasFrustumCullMatrix,
                                      const glm::mat4& cameraFrustumVPZO,
-                                     const std::function<void(entt::entity, glm::mat4&, glm::mat4&, bool&)>& resolvePresentationEntityMotion,
+                                     const PresentationMotionResolver& motionResolver,
                                      RenderWorld& world) {
         const auto& registry = scene.GetRegistry();
         // 6b. Procedural plugin meshes & textures (active in both Edit and Play modes)
@@ -138,7 +138,7 @@ namespace Kite::Detail::SceneExtract {
                     }
 
                     if (pm.UseEntityTransform && hasLinkedEntity && registry.all_of<TransformComponent>(linkedEntity)) {
-                        resolvePresentationEntityMotion(linkedEntity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+                        motionResolver.ResolveMotion(linkedEntity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
                     } else {
                         glm::quat q(pm.RotationWxyz[0], pm.RotationWxyz[1], pm.RotationWxyz[2], pm.RotationWxyz[3]);
                         if (glm::dot(q, q) > 1e-8f) {
@@ -390,7 +390,7 @@ namespace Kite::Detail::SceneExtract {
                                const SceneExtractionOptions& options,
                                bool isGameplayView,
                                float presentationAlpha,
-                               const std::function<glm::mat4(entt::entity)>& resolvePresentationEntityWorld,
+                               const PresentationMotionResolver& motionResolver,
                                RenderWorld& world) {
         const auto& registry = scene.GetRegistry();
         // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).
@@ -472,7 +472,7 @@ namespace Kite::Detail::SceneExtract {
                 ? resolvedLOD.JointBounds
                 : mesh.Mesh->GetJointBounds();
 
-            skin.WorldTransform = resolvePresentationEntityWorld(entity);
+            skin.WorldTransform = motionResolver.ResolveWorld(entity);
             if (animator && animator->AnimatorInstance) {
                 skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
                 skin.ContinuityEpoch = animator->ContinuityEpoch;
@@ -934,7 +934,7 @@ namespace Kite::Detail::SceneExtract {
             if (registry.all_of<IDComponent>(entity)) {
                 world.EntityToStableUUID.Set(static_cast<uint32_t>(entity), registry.get<IDComponent>(entity).ID);
             }
-            const auto owner = resolvePresentationEntityWorld(entity);
+            const auto owner = motionResolver.ResolveWorld(entity);
             glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
             auto axes = glm::mat3(owner);
             for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);

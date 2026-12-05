@@ -32,6 +32,7 @@
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/ResolvedSurface.hpp>
 #include <Kite/MemoryTelemetry.hpp>
+#include <Kite/TrackedTempArena.hpp>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
 #include <Kite/Log.hpp>
@@ -46,6 +47,7 @@
 #include <Kite/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -59,17 +61,172 @@
 namespace Kite {
     using namespace Detail::SceneExtract;
 
-    namespace Detail::SceneExtract {
-        bool PassesCullingMask(const entt::registry& registry, entt::entity entity, uint32_t cullingMask) {
-        if (cullingMask == 0xFFFFFFFFu) return true;
-        const uint8_t layer = GetEntityLayerIndex(registry, entity);
-        return (cullingMask & (1u << (layer & 31u))) != 0u;
-    }
+    namespace {
+        struct AtomicScratchStats {
+            std::atomic<uint64_t> CapacityBytes{ TrackedTempArena::kDefaultCapacityBytes };
+            std::atomic<uint64_t> LastUsedBytes{ 0ull };
+            std::atomic<uint64_t> PeakUsedBytes{ 0ull };
+            std::atomic<uint64_t> CurrentUsedBytes{ 0ull };
+            std::atomic<uint64_t> OverflowCount{ 0ull };
+            std::atomic<uint64_t> ExtractCount{ 0ull };
+        };
+        AtomicScratchStats& GetAtomicScratchStats() {
+            static AtomicScratchStats s_Stats;
+            return s_Stats;
+        }
+        TrackedTempArena& GetThreadLocalExtractionScratch() {
+            thread_local TrackedTempArena s_Arena(TrackedTempArena::kDefaultCapacityBytes, MemoryDomain::RenderExtractionScratch);
+            return s_Arena;
+        }
     }
 
-    static RenderWorld ExtractInternal(const Scene& scene, const SceneExtractionOptions& options) {
-        RenderWorld world;
-        if (!scene.CanMutate()) { world.ErrorMessage = "Extraction requires the scene owner boundary"; return world; }
+    namespace Detail::SceneExtract {
+        bool PassesCullingMask(const entt::registry& registry, entt::entity entity, uint32_t cullingMask) {
+            if (cullingMask == 0xFFFFFFFFu) return true;
+            const uint8_t layer = GetEntityLayerIndex(registry, entity);
+            return (cullingMask & (1u << (layer & 31u))) != 0u;
+        }
+
+        bool PresentationMotionResolver::HasInterpolatedRigAncestor(entt::entity e) const {
+            if (!Registry) return false;
+            entt::entity cur = e;
+            for (int depth = 0; depth < 64 && Registry->valid(cur); ++depth) {
+                const auto* hc = Registry->try_get<HierarchyComponent>(cur);
+                if (!hc || hc->Parent == entt::null || !Registry->valid(hc->Parent)) break;
+                cur = hc->Parent;
+                if (const auto* bsc = Registry->try_get<BoneSocketComponent>(cur); bsc && bsc->Enabled) return true;
+                if (const auto* ac = Registry->try_get<AnimatorComponent>(cur); ac && ac->AnimatorInstance) return true;
+            }
+            return false;
+        }
+
+        glm::mat4 PresentationMotionResolver::ResolveWorld(entt::entity e, int depth) const {
+            if (!ScenePtr || !Registry || !Registry->valid(e) || depth > 64) {
+                return ScenePtr ? ScenePtr->GetWorldTransform(e) : glm::mat4(1.0f);
+            }
+            if (const auto* bsc = Registry->try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
+                glm::mat4 socketWorld(1.0f);
+                if (SceneAnimationSystem::ResolvePresentationSocketTransform(*ScenePtr, e, PresentationAlpha, socketWorld)) {
+                    return socketWorld;
+                }
+            }
+            if (const auto* ac = Registry->try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
+                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(*ScenePtr, e, PresentationAlpha)) {
+                    return cached->WorldTransform;
+                }
+            }
+            if (!HasInterpolatedRigAncestor(e)) {
+                glm::mat4 sampledWorld(1.0f);
+                if (ScenePtr->SamplePresentationWorldTransform(e, PresentationAlpha, sampledWorld)) {
+                    return sampledWorld;
+                }
+            }
+            if (const auto* hc = Registry->try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && Registry->valid(hc->Parent) && Registry->all_of<TransformComponent>(e)) {
+                const glm::mat4 parentWorld = ResolveWorld(hc->Parent, depth + 1);
+                return InheritedParentTransform(parentWorld, *hc) * Registry->get<TransformComponent>(e).GetTransform();
+            }
+            return ScenePtr->GetWorldTransform(e);
+        }
+
+        void PresentationMotionResolver::ResolveMotion(entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev, int depth) const {
+            if (!ScenePtr || !Registry || !Registry->valid(e) || depth > 64) {
+                outCurr = ScenePtr ? ScenePtr->GetWorldTransform(e) : glm::mat4(1.0f);
+                outPrev = outCurr;
+                outHasPrev = false;
+                return;
+            }
+            if (const auto* bsc = Registry->try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
+                glm::mat4 socketWorld(1.0f);
+                if (SceneAnimationSystem::ResolvePresentationSocketTransform(*ScenePtr, e, PresentationAlpha, socketWorld)) {
+                    outCurr = socketWorld;
+                    outPrev = socketWorld;
+                    outHasPrev = false;
+                    return;
+                }
+            }
+            if (const auto* ac = Registry->try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
+                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(*ScenePtr, e, PresentationAlpha)) {
+                    outCurr = cached->WorldTransform;
+                    outPrev = cached->PrevWorldTransform;
+                    outHasPrev = true;
+                    return;
+                }
+            }
+            if (!HasInterpolatedRigAncestor(e)) {
+                glm::mat4 sampledCurr(1.0f);
+                glm::mat4 sampledPrev(1.0f);
+                bool hasPair = false;
+                if (ScenePtr->SamplePresentationWorldTransform(e, PresentationAlpha, sampledCurr, &sampledPrev, &hasPair)) {
+                    outCurr = sampledCurr;
+                    outPrev = hasPair ? sampledPrev : sampledCurr;
+                    outHasPrev = hasPair;
+                    return;
+                }
+            }
+            if (const auto* hc = Registry->try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && Registry->valid(hc->Parent) && Registry->all_of<TransformComponent>(e)) {
+                glm::mat4 parentCurr(1.0f), parentPrev(1.0f);
+                bool parentHasPrev = false;
+                ResolveMotion(hc->Parent, parentCurr, parentPrev, parentHasPrev, depth + 1);
+                const glm::mat4 localMat = Registry->get<TransformComponent>(e).GetTransform();
+                outCurr = InheritedParentTransform(parentCurr, *hc) * localMat;
+                outPrev = InheritedParentTransform(parentPrev, *hc) * localMat;
+                outHasPrev = parentHasPrev;
+                return;
+            }
+            outCurr = ScenePtr->GetWorldTransform(e);
+            outPrev = outCurr;
+            outHasPrev = false;
+        }
+    }
+
+    SceneExtractionScratchStats GetSceneExtractionScratchStats() {
+        const auto& s = GetAtomicScratchStats();
+        SceneExtractionScratchStats out{};
+        out.CapacityBytes = s.CapacityBytes.load(std::memory_order_relaxed);
+        out.LastUsedBytes = s.LastUsedBytes.load(std::memory_order_relaxed);
+        out.PeakUsedBytes = s.PeakUsedBytes.load(std::memory_order_relaxed);
+        out.CurrentUsedBytes = s.CurrentUsedBytes.load(std::memory_order_relaxed);
+        out.OverflowCount = s.OverflowCount.load(std::memory_order_relaxed);
+        out.ExtractCount = s.ExtractCount.load(std::memory_order_relaxed);
+        return out;
+    }
+
+    void ResetSceneExtractionScratchStatsForTest() {
+        auto& s = GetAtomicScratchStats();
+        s.LastUsedBytes.store(0ull, std::memory_order_relaxed);
+        s.PeakUsedBytes.store(0ull, std::memory_order_relaxed);
+        s.CurrentUsedBytes.store(0ull, std::memory_order_relaxed);
+        s.OverflowCount.store(0ull, std::memory_order_relaxed);
+        s.ExtractCount.store(0ull, std::memory_order_relaxed);
+    }
+
+    static void ExtractInternalInto(const Scene& scene, RenderWorld& world, const SceneExtractionOptions& options) {
+        world.ResetForReuse();
+        if (!scene.CanMutate()) { world.ErrorMessage = "Extraction requires the scene owner boundary"; return; }
+        TrackedTempArena& scratch = GetThreadLocalExtractionScratch();
+        const uint64_t overflowBefore = scratch.OverflowAllocCount();
+        TrackedTempArena::Scope scratchScope(scratch);
+        struct ScratchTelemetryGuard {
+            TrackedTempArena& Arena;
+            uint64_t OverflowBefore;
+            ~ScratchTelemetryGuard() {
+                auto& s = GetAtomicScratchStats();
+                s.CapacityBytes.store(static_cast<uint64_t>(Arena.CapacityBytes()), std::memory_order_relaxed);
+                const uint64_t used = static_cast<uint64_t>(Arena.UsedBytes());
+                s.LastUsedBytes.store(used, std::memory_order_relaxed);
+                uint64_t prevPeak = s.PeakUsedBytes.load(std::memory_order_relaxed);
+                while (used > prevPeak && !s.PeakUsedBytes.compare_exchange_weak(prevPeak, used, std::memory_order_relaxed)) {}
+                const uint64_t overflows = Arena.OverflowAllocCount() - OverflowBefore;
+                if (overflows > 0ull) {
+                    s.OverflowCount.fetch_add(overflows, std::memory_order_relaxed);
+                }
+                s.ExtractCount.fetch_add(1ull, std::memory_order_relaxed);
+                s.CurrentUsedBytes.store(0ull, std::memory_order_relaxed);
+            }
+        } scratchTelemetryGuard{ scratch, overflowBefore };
+
         const auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeActive();
         const bool isGameplayView = options.IsGameplayViewOverride.value_or(isRuntime);
@@ -85,100 +242,7 @@ namespace Kite {
         }
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
-        auto hasInterpolatedRigAncestor = [&](entt::entity e) -> bool {
-            entt::entity cur = e;
-            for (int depth = 0; depth < 64 && registry.valid(cur); ++depth) {
-                const auto* hc = registry.try_get<HierarchyComponent>(cur);
-                if (!hc || hc->Parent == entt::null || !registry.valid(hc->Parent)) break;
-                cur = hc->Parent;
-                if (const auto* bsc = registry.try_get<BoneSocketComponent>(cur); bsc && bsc->Enabled) return true;
-                if (const auto* ac = registry.try_get<AnimatorComponent>(cur); ac && ac->AnimatorInstance) return true;
-            }
-            return false;
-        };
-        auto resolvePresentationEntityWorldImpl = [&](auto& self, entt::entity e, int depth) -> glm::mat4 {
-            if (!registry.valid(e) || depth > 64) return scene.GetWorldTransform(e);
-            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
-                glm::mat4 socketWorld(1.0f);
-                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
-                    return socketWorld;
-                }
-            }
-            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
-                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
-                    return cached->WorldTransform;
-                }
-            }
-            if (!hasInterpolatedRigAncestor(e)) {
-                glm::mat4 sampledWorld(1.0f);
-                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledWorld)) {
-                    return sampledWorld;
-                }
-            }
-            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
-                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
-                const glm::mat4 parentWorld = self(self, hc->Parent, depth + 1);
-                return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
-            }
-            return scene.GetWorldTransform(e);
-        };
-        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
-            return resolvePresentationEntityWorldImpl(resolvePresentationEntityWorldImpl, e, 0);
-        };
-        auto resolvePresentationEntityMotionImpl = [&](auto& self, entt::entity e, int depth,
-                                                       glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev) -> void {
-            if (!registry.valid(e) || depth > 64) {
-                outCurr = scene.GetWorldTransform(e);
-                outPrev = outCurr;
-                outHasPrev = false;
-                return;
-            }
-            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
-                glm::mat4 socketWorld(1.0f);
-                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
-                    outCurr = socketWorld;
-                    outPrev = socketWorld;
-                    outHasPrev = false;
-                    return;
-                }
-            }
-            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
-                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
-                    outCurr = cached->WorldTransform;
-                    outPrev = cached->PrevWorldTransform;
-                    outHasPrev = true;
-                    return;
-                }
-            }
-            if (!hasInterpolatedRigAncestor(e)) {
-                glm::mat4 sampledCurr(1.0f);
-                glm::mat4 sampledPrev(1.0f);
-                bool hasPair = false;
-                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledCurr, &sampledPrev, &hasPair)) {
-                    outCurr = sampledCurr;
-                    outPrev = hasPair ? sampledPrev : sampledCurr;
-                    outHasPrev = hasPair;
-                    return;
-                }
-            }
-            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
-                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
-                glm::mat4 parentCurr(1.0f), parentPrev(1.0f);
-                bool parentHasPrev = false;
-                self(self, hc->Parent, depth + 1, parentCurr, parentPrev, parentHasPrev);
-                const glm::mat4 localMat = registry.get<TransformComponent>(e).GetTransform();
-                outCurr = InheritedParentTransform(parentCurr, *hc) * localMat;
-                outPrev = InheritedParentTransform(parentPrev, *hc) * localMat;
-                outHasPrev = parentHasPrev;
-                return;
-            }
-            outCurr = scene.GetWorldTransform(e);
-            outPrev = outCurr;
-            outHasPrev = false;
-        };
-        auto resolvePresentationEntityMotion = [&](entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev) {
-            resolvePresentationEntityMotionImpl(resolvePresentationEntityMotionImpl, e, 0, outCurr, outPrev, outHasPrev);
-        };
+        const PresentationMotionResolver motionResolver{ &scene, &registry, presentationAlpha };
 
         // 1. Camera extraction
         bool hasFrustumCullMatrix = false;
@@ -229,7 +293,7 @@ namespace Kite {
                 const auto& cam = cameraView.get<CameraComponent>(bestEntity);
                 PerspectiveCamera extractedCam;
                 cam.ApplyToCamera(extractedCam, options.FallbackAspectRatio);
-                extractedCam.SetWorldTransform(resolvePresentationEntityWorld(bestEntity));
+                extractedCam.SetWorldTransform(motionResolver.ResolveWorld(bestEntity));
                 world.Camera.Position = extractedCam.GetPosition();
                 world.Camera.ViewMatrix = extractedCam.GetViewMatrix();
                 world.Camera.ProjectionMatrix = extractedCam.GetProjectionMatrix();
@@ -261,7 +325,7 @@ namespace Kite {
             rdl.Gamma = dl.Gamma; rdl.ToneMappingMode = dl.ToneMappingMode;
 
             if (registry.all_of<TransformComponent>(entity)) {
-                glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+                glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
                 rdl.Direction = glm::normalize(glm::mat3(worldMat) * dl.GetDirection());
             } else {
                 rdl.Direction = dl.GetDirection();
@@ -280,7 +344,7 @@ namespace Kite {
         for (auto entity : pointLightView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pl = pointLightView.get<PointLightComponent>(entity);
-            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+            glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
             RenderPointLight rpl;
             rpl.Shadows = pl.Shadows;
             rpl.EntityID = static_cast<uint32_t>(entity);
@@ -298,7 +362,7 @@ namespace Kite {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& sl = spotLightView.get<SpotLightComponent>(entity);
             if (!sl.Enabled) continue;
-            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+            glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
             RenderSpotLight rsl;
             rsl.Shadows = sl.Shadows;
             rsl.EntityID = static_cast<uint32_t>(entity);
@@ -318,7 +382,7 @@ namespace Kite {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& probe = probeView.get<ReflectionProbeComponent>(entity);
             if (!probe.Enabled) continue;
-            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+            glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
             RenderReflectionProbe rprobe;
             rprobe.EntityID = static_cast<uint32_t>(entity);
             if (registry.all_of<IDComponent>(entity)) {
@@ -351,7 +415,7 @@ namespace Kite {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pr = planarView.get<PlanarReflectionComponent>(entity);
             if (!pr.Enabled) continue;
-            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+            glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
             auto safeNormalize = [](const glm::vec3& v, const glm::vec3& fallback) {
                 const float lenSq = glm::dot(v, v);
                 return (std::isfinite(lenSq) && lenSq > 1e-12f) ? (v * (1.0f / std::sqrt(lenSq))) : fallback;
@@ -409,7 +473,7 @@ namespace Kite {
             if (isGameplayView && decal.EditorOnly) continue;
             SanitizeDecalVolumeComponent(decal);
 
-            const glm::mat4 entityWorld = resolvePresentationEntityWorld(entity);
+            const glm::mat4 entityWorld = motionResolver.ResolveWorld(entity);
             const glm::mat4 scaledWorld = entityWorld * glm::scale(glm::mat4(1.0f), decal.BoxExtents);
             if (std::abs(glm::determinant(scaledWorld)) <= 1e-8f) continue;
 
@@ -475,7 +539,7 @@ namespace Kite {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& rl = rectLightView.get<RectLightComponent>(entity);
             if (!rl.Enabled) continue;
-            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
+            glm::mat4 worldMat = motionResolver.ResolveWorld(entity);
             auto safeNormalize = [](const glm::vec3& v, const glm::vec3& fallback) {
                 const float lenSq = glm::dot(v, v);
                 return (std::isfinite(lenSq) && lenSq > 1e-12f) ? (v * (1.0f / std::sqrt(lenSq))) : fallback;
@@ -569,10 +633,10 @@ namespace Kite {
                 return h;
             }
         };
-        std::unordered_map<SnapshotMeshKey, uint32_t, SnapshotMeshKeyHasher> snapshotMeshTable;
-        std::unordered_map<MaterialHash128, uint32_t, MaterialHash128Hasher> snapshotMaterialTable;
-        snapshotMeshTable.reserve(std::min<size_t>(meshHint, 256u));
-        snapshotMaterialTable.reserve(std::min<size_t>(meshHint, 256u));
+        TrackedArenaFlatMap<SnapshotMeshKey, uint32_t, SnapshotMeshKeyHasher> snapshotMeshTable(
+            scratch, std::clamp<size_t>(meshHint, 16u, 512u));
+        TrackedArenaFlatMap<MaterialHash128, uint32_t, MaterialHash128Hasher> snapshotMaterialTable(
+            scratch, std::clamp<size_t>(meshHint, 16u, 512u));
 
         auto computePlainMaterialHash = [](const MeshInstance3D& mc) -> MaterialHash128 {
             MaterialHash128 h;
@@ -611,8 +675,8 @@ namespace Kite {
                 reinterpret_cast<uintptr_t>(mc.Source.get()),
                 std::string_view(mc.AssetPath)
             };
-            if (const auto mIt = snapshotMeshTable.find(meshKey); mIt != snapshotMeshTable.end()) {
-                rmi.MeshIndex = mIt->second;
+            if (const uint32_t* mIt = snapshotMeshTable.Find(meshKey); mIt != nullptr) {
+                rmi.MeshIndex = *mIt;
             } else {
                 RenderMeshRecord meshRec{};
                 meshRec.MeshURI = mc.AssetPath;
@@ -621,7 +685,7 @@ namespace Kite {
                 if (meshRec.NativeMesh) meshRec.NativeView = meshRec.NativeMesh->CaptureView();
                 meshRec.Source = mc.Source;
                 const uint32_t newMeshIdx = world.AddMeshRecord(std::move(meshRec));
-                snapshotMeshTable.emplace(SnapshotMeshKey{
+                snapshotMeshTable.Emplace(SnapshotMeshKey{
                     meshKey.NativePtr,
                     meshKey.SourcePtr,
                     std::string_view(world.MeshTable[newMeshIdx].MeshURI)
@@ -629,15 +693,15 @@ namespace Kite {
                 rmi.MeshIndex = newMeshIdx;
             }
 
-            resolvePresentationEntityMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
+            motionResolver.ResolveMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (deduplicated once per unique material per snapshot)
             if (registry.all_of<MaterialComponent>(entity)) {
                 const auto& srcMat = registry.get<MaterialComponent>(entity);
                 const MaterialHash128 hash = ComputeEffectiveMaterialHash(srcMat, mc);
-                if (const auto matIt = snapshotMaterialTable.find(hash); matIt != snapshotMaterialTable.end()) {
-                    rmi.MaterialIndex = matIt->second;
+                if (const uint32_t* matIt = snapshotMaterialTable.Find(hash); matIt != nullptr) {
+                    rmi.MaterialIndex = *matIt;
                 } else {
                     auto* matCache = getMatCache();
                     auto& entry = matCache->Entities[rmi.EntityID];
@@ -655,13 +719,13 @@ namespace Kite {
                         entry.Hash = hash;
                     }
                     const uint32_t newMatIdx = world.AddMaterialRecord(entry.Data);
-                    snapshotMaterialTable.emplace(hash, newMatIdx);
+                    snapshotMaterialTable.Emplace(hash, newMatIdx);
                     rmi.MaterialIndex = newMatIdx;
                 }
             } else if (mc.RHIMaterialAsset) {
                 const MaterialHash128 hash = ComputeMeshRHIMaterialHash(mc);
-                if (const auto matIt = snapshotMaterialTable.find(hash); matIt != snapshotMaterialTable.end()) {
-                    rmi.MaterialIndex = matIt->second;
+                if (const uint32_t* matIt = snapshotMaterialTable.Find(hash); matIt != nullptr) {
+                    rmi.MaterialIndex = *matIt;
                 } else {
                     auto* matCache = getMatCache();
                     auto& entry = matCache->Entities[rmi.EntityID];
@@ -684,13 +748,13 @@ namespace Kite {
                         entry.Data = std::move(data);
                     }
                     const uint32_t newMatIdx = world.AddMaterialRecord(entry.Data);
-                    snapshotMaterialTable.emplace(hash, newMatIdx);
+                    snapshotMaterialTable.Emplace(hash, newMatIdx);
                     rmi.MaterialIndex = newMatIdx;
                 }
             } else {
                 const MaterialHash128 hash = computePlainMaterialHash(mc);
-                if (const auto matIt = snapshotMaterialTable.find(hash); matIt != snapshotMaterialTable.end()) {
-                    rmi.MaterialIndex = matIt->second;
+                if (const uint32_t* matIt = snapshotMaterialTable.Find(hash); matIt != nullptr) {
+                    rmi.MaterialIndex = *matIt;
                 } else {
                     RenderMaterialRecord data;
                     data.AlbedoColor = mc.Color1;
@@ -698,7 +762,7 @@ namespace Kite {
                     data.TileScale = glm::vec2(mc.TileScale);
                     data.PatternMode = mc.PatternMode;
                     const uint32_t newMatIdx = world.AddMaterialRecord(std::move(data));
-                    snapshotMaterialTable.emplace(hash, newMatIdx);
+                    snapshotMaterialTable.Emplace(hash, newMatIdx);
                     rmi.MaterialIndex = newMatIdx;
                 }
             }
@@ -709,8 +773,8 @@ namespace Kite {
             world.Meshes.push_back(rmi);
         }
 
-        ExtractProceduralAndFoliage(scene, options, isGameplayView, hasFrustumCullMatrix, cameraFrustumVPZO, resolvePresentationEntityMotion, world);
-        ExtractSkeletalAndVFX(scene, options, isGameplayView, presentationAlpha, resolvePresentationEntityWorld, world);
+        ExtractProceduralAndFoliage(scene, options, isGameplayView, hasFrustumCullMatrix, cameraFrustumVPZO, motionResolver, world);
+        ExtractSkeletalAndVFX(scene, options, isGameplayView, presentationAlpha, motionResolver, world);
 
         // Pack deterministic Wind environment & top-16 spatial zones into RenderWorld::Wind.
         {
@@ -734,36 +798,35 @@ namespace Kite {
                     float DistSqToCamera = 0.0f;
                     uint64_t UUID = 0;
                 };
-                std::vector<RankedWindZone> ranked;
-                ranked.reserve(allZones.size());
-                for (size_t i = 0; i < allZones.size(); ++i) {
+                const size_t zoneCount = allZones.size();
+                RankedWindZone* ranked = scratch.AllocateArray<RankedWindZone>(zoneCount);
+                for (size_t i = 0; i < zoneCount; ++i) {
                     const auto& z = allZones[i];
                     const glm::vec3 diff = z.WorldPos - world.Camera.Position;
-                    ranked.push_back(RankedWindZone{
+                    ranked[i] = RankedWindZone{
                         i,
                         z.Priority,
                         glm::dot(diff, diff),
                         z.EntityUUID
-                    });
+                    };
                 }
-                const size_t keepCount = std::min<size_t>(ranked.size(), kMaxRenderWindZones);
-                if (ranked.size() > keepCount) {
-                    std::nth_element(ranked.begin(), ranked.begin() + keepCount, ranked.end(),
+                const size_t keepCount = std::min<size_t>(zoneCount, kMaxRenderWindZones);
+                if (zoneCount > keepCount) {
+                    std::nth_element(ranked, ranked + keepCount, ranked + zoneCount,
                         [](const RankedWindZone& a, const RankedWindZone& b) {
                             if (a.Priority != b.Priority) return a.Priority > b.Priority;
                             if (a.DistSqToCamera != b.DistSqToCamera) return a.DistSqToCamera < b.DistSqToCamera;
                             return a.UUID < b.UUID;
                         });
-                    ranked.resize(keepCount);
                 }
                 // Re-sort the retained zones in ascending Priority (+ UUID tie-break) so GPU evaluation order matches CPU.
-                std::sort(ranked.begin(), ranked.end(), [](const RankedWindZone& a, const RankedWindZone& b) {
+                std::sort(ranked, ranked + keepCount, [](const RankedWindZone& a, const RankedWindZone& b) {
                     if (a.Priority != b.Priority) return a.Priority < b.Priority;
                     return a.UUID < b.UUID;
                 });
 
-                world.Wind.ZoneCount = static_cast<uint32_t>(ranked.size());
-                for (size_t i = 0; i < ranked.size(); ++i) {
+                world.Wind.ZoneCount = static_cast<uint32_t>(keepCount);
+                for (size_t i = 0; i < keepCount; ++i) {
                     const WindZoneSnapshot& src = allZones[ranked[i].Index];
                     RenderWindZoneGPU& dst = world.Wind.Zones[i];
                     dst.WorldPosAndRadius = glm::vec4(src.WorldPos, src.Radius);
@@ -796,8 +859,6 @@ namespace Kite {
             }
         }
         world.TotalEntities = registry.storage<entt::entity>() ? static_cast<uint32_t>(registry.storage<entt::entity>()->size()) : 0;
-
-        return world;
     }
 
     bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI) {
@@ -833,14 +894,26 @@ namespace Kite {
         return false;
     }
 
-    RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options) {
-        if (!scene.CanMutate()) { RenderWorld rejected; rejected.ErrorMessage = "Extraction requires the scene owner boundary"; return rejected; }
+    void ExtractRenderWorldInto(Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options) {
+        if (!scene.CanMutate()) { outWorld.ResetForReuse(); outWorld.ErrorMessage = "Extraction requires the scene owner boundary"; return; }
         if (options.UpdateTransforms) scene.UpdateWorldTransforms();
-        return ExtractInternal(scene, options);
+        ExtractInternalInto(scene, outWorld, options);
+    }
+
+    void ExtractRenderWorldInto(const Scene& scene, RenderWorld& outWorld, const SceneExtractionOptions& options) {
+        ExtractInternalInto(scene, outWorld, options);
+    }
+
+    RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options) {
+        RenderWorld world;
+        ExtractRenderWorldInto(scene, world, options);
+        return world;
     }
 
     RenderWorld ExtractRenderWorld(const Scene& scene, const SceneExtractionOptions& options) {
-        return ExtractInternal(scene, options);
+        RenderWorld world;
+        ExtractRenderWorldInto(scene, world, options);
+        return world;
     }
 
 }

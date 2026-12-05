@@ -67,6 +67,8 @@ namespace Kite {
         uint32_t Capacity() const { return m_Capacity; }
         RenderSnapshotQueueStats GetStats() const;
         uint64_t Drain();
+        bool AcquireRecycledWorld(RenderWorld& outWorld);
+        void RecycleWorld(RenderWorld&& world);
 
     private:
         uint32_t LogicalIndex(uint32_t offset) const;
@@ -77,6 +79,7 @@ namespace Kite {
         const uint32_t m_Capacity;
         std::vector<std::optional<RenderSnapshotTicket>> m_Entries;
         std::vector<RenderSnapshotTicket> m_Scratch;
+        std::vector<RenderWorld> m_RecycledWorlds;
         uint32_t m_ReadIndex = 0;
         uint32_t m_WriteIndex = 0;
         uint32_t m_Count = 0;

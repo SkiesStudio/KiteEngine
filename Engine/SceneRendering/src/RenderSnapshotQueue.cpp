@@ -12,6 +12,7 @@ namespace Kite {
     RenderSnapshotQueue::RenderSnapshotQueue(uint32_t capacity)
         : m_Capacity(capacity), m_Entries(capacity), m_Scratch() {
         m_Scratch.reserve(capacity);
+        m_RecycledWorlds.reserve(static_cast<size_t>(capacity) + 1u);
     }
 
     RenderSnapshotQueue::~RenderSnapshotQueue() {
@@ -24,7 +25,7 @@ namespace Kite {
             m_Count = m_ReadIndex = m_WriteIndex = 0;
             m_Stopping = true; m_OldestExtractedAtNs = 0;
         }
-        m_Entries.clear(); m_Scratch.clear();
+        m_Entries.clear(); m_Scratch.clear(); m_RecycledWorlds.clear();
     }
 
     uint32_t RenderSnapshotQueue::LogicalIndex(uint32_t offset) const {
@@ -197,6 +198,29 @@ namespace Kite {
         m_Drained += count;
         RefreshOldestAnchor();
         return count;
+    }
+
+    bool RenderSnapshotQueue::AcquireRecycledWorld(RenderWorld& outWorld) {
+        std::lock_guard lock(m_Mutex);
+        if (m_RecycledWorlds.empty()) {
+            return false;
+        }
+        outWorld = std::move(m_RecycledWorlds.back());
+        m_RecycledWorlds.pop_back();
+        return true;
+    }
+
+    void RenderSnapshotQueue::RecycleWorld(RenderWorld&& world) {
+        world.ResetForReuse();
+        std::optional<RenderWorld> excess;
+        {
+            std::lock_guard lock(m_Mutex);
+            if (m_Stopping || m_RecycledWorlds.size() >= static_cast<size_t>(m_Capacity) + 1u) {
+                excess.emplace(std::move(world));
+            } else {
+                m_RecycledWorlds.push_back(std::move(world));
+            }
+        }
     }
 
 }
