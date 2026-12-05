@@ -1,6 +1,7 @@
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
@@ -502,6 +503,7 @@ namespace Kite {
             RHI::RHIDevice::Get().GetResources().BeforeDeviceClose([owner] {
                 if (auto state = owner.lock(); state && state->Owner) state->Owner->Shutdown();
             });
+            EditorIconAtlas::Get().Initialize(this, 1.0f);
         } catch (...) {
             Shutdown();
             throw;
@@ -726,6 +728,7 @@ namespace Kite {
     }
 
     void ImGuiLayer::Shutdown() {
+        EditorIconAtlas::Get().Shutdown();
         m_ComposedPresentation = false;
         if (m_GuiFrame) {
             m_GuiFrame->Closing = true;

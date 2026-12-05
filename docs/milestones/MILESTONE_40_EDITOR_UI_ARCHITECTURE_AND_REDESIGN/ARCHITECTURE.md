@@ -19,7 +19,7 @@ Direct source auditing of KiteEngine's Editor UI layer (`117` files / `46,416` l
 2. **Fragmented 4-Way Icon System Replaced by Runtime `nanosvg` DPI-Aware Atlas (`C40-04`):**
    - Current icon rendering mixes 4 incompatible mechanisms: bundled font glyphs ([`EditorIcons.hpp`](../../../Engine/UI/include/Kite/EditorIcons.hpp)), 549 lines of hand-coded `ImDrawList` primitives ([`UIVectorIcons.hpp`](../../../Engine/UI/include/Kite/UIVectorIcons.hpp)), ~400 lines of saturated neon procedural drawing inside [`ContentBrowserPanel.cpp`](../../../Engine/UI/src/ContentBrowserPanel.cpp#L159-L241), and legacy static PNGs (`Engine/Resources/Icons/icon_*.png`).
    - Meanwhile, the curated 21-icon `24×24` SVG set in `axleengine-editor-icons/icons/` provides clean, uniform technical linework (`stroke-width="1.65"`, rounded caps/joins) and subtle faceted fills (`mesh.svg`).
-   - *Resolution:* Vendor **`nanosvg`** (`ThirdParty/nanosvg/nanosvg.h` + `nanosvgrast.h`, zlib license) privately inside `KiteEditorUI` (strictly forbidden in `Engine/` and `Runtime/`), move the 21 SVGs into `Editor/Resources/Icons/svg/`, and build `EditorIconAtlas` to normalize `currentColor` → `#FFFFFF` in memory (preserving `fill-opacity` shading), rasterize at exact physical pixel sizes (`14/16/18/20/24 × dpiScale`), and upload a single RGBA8 atlas via `ImGuiLayer` (`GuiTextureLease`) supporting dynamic GPU tinting.
+   - *Resolution:* Vendor **`nanosvg`** (`ThirdParty/nanosvg/nanosvg.h` + `nanosvgrast.h`, zlib license) privately inside `KiteEditorUI` (strictly forbidden in `Engine/` and `Runtime/`), populate `Editor/Resources/Icons/svg/` with all **61 curated `24×24` SVGs** (the 21 user SVGs plus 40 matching SVGs covering transport, preview primitives, component badges, and chrome/diagnostics) while deleting all 37 legacy `.png` icons, and build `EditorIconAtlas` to normalize `currentColor` → `#FFFFFF` in memory (preserving `fill-opacity` shading), rasterize at exact physical pixel sizes (`14/16/18/24 × dpiScale`), and upload a single RGBA8 atlas via `ImGuiLayer` (`GuiTextureLease`) supporting dynamic GPU tinting.
 
 3. **"AI Purple-Blue" Flat Palette & White Native Win32 Titlebar (`C40-05`):**
    - [`EditorTheme.hpp`](../../../Engine/UI/include/Kite/EditorTheme.hpp#L15-L30) encodes a noticeable indigo/blue bias across every background and border token (`B > R,G` by ~20–25%, e.g., `BgPanel #16161B`, `BgElevated #1E1E25`, `BorderSubtle #272730`), paired with pervasive saturated blue/cyan (`AccentBlue #2D7DFF`, `CompileCyan #35B8E6`) across buttons, badges, tabs, and filter pills—while [`Window.cpp`](../../../Engine/Platform/src/Window.cpp#L43) leaves the Win32 window caption bright white.
@@ -104,10 +104,14 @@ flowchart LR
 
 ### 4.2 Runtime `nanosvg` SVG Icon Pipeline (`M40-A1.1`, `M40-B0.1`)
 - **Vendoring:** Add `ThirdParty/nanosvg/` containing upstream `nanosvg.h`, `nanosvgrast.h`, and `LICENSE.txt`. Implement `NANOSVG_IMPLEMENTATION` and `NANOSVGRAST_IMPLEMENTATION` in a single private TU (`Editor/UI/src/EditorIconAtlas.cpp`) so `nanosvg` symbols never leak into public headers.
-- **Canonical Icon Enum (`EditorIconId`):** Covers all 21 SVGs:
-  - *Viewport Tools:* `Select`, `Move`, `Rotate`, `Scale`, `Transform`, `Space`, `Layout`
-  - *Scene Components:* `SkyLight`, `PointLight`, `SpotLight`, `Controller`, `Script`, `Camera`, `Mesh`
-  - *Physics & Visibility:* `BoxCollider`, `SphereCollider`, `Trigger`, `Joint`, `Entity`, `Visible`, `Hidden`
+- **Canonical Icon Enum (`EditorIconId`):** Covers all **61 SVGs** (21 original + 40 matching authored SVGs; zero legacy `.png` icons remaining):
+  - *Viewport Tools (7):* `Select`, `Move`, `Rotate`, `Scale`, `Transform`, `Space`, `Layout`
+  - *Scene Components & Visibility (14):* `SkyLight`, `PointLight`, `SpotLight`, `Controller`, `Script`, `Camera`, `Mesh`, `BoxCollider`, `SphereCollider`, `Trigger`, `Joint`, `Entity`, `Visible`, `Hidden`
+  - *Transport (4):* `Play`, `Pause`, `Stop`, `StepForward`
+  - *Additional Viewport & Tools (6):* `RectTool`, `Snap`, `Grid`, `Globe`, `ResetView`, `Sparkles`
+  - *Additional Scene Components & Assets (11):* `DirectionalLight`, `AreaLight`, `Audio`, `VFX`, `Decal`, `Material`, `Animation`, `UICanvas`, `Prefab`, `ReflectionProbe`, `RigidBody`
+  - *Asset Preview Primitives (5):* `MeshSphere`, `MeshCube`, `MeshPlane`, `LightKey`, `LightFill`
+  - *Chrome, Content Browser & Console (14):* `Save`, `Plus`, `Compile`, `Search`, `Folder`, `FolderOpen`, `Settings`, `Plugins`, `Info`, `Warning`, `Error`, `Undo`, `Lock`, `Unlock`
 - **White-Mask Tinting & Multi-Size DPI Packing:**
   - Before calling `nsvgParse`, preprocess each loaded SVG string in memory to normalize `currentColor` (or explicit theme strokes) to `#FFFFFF`, preserving original `fill-opacity` / `stroke-opacity` attributes (e.g., `mesh.svg`'s `.88`, `.44`, `.34` cube faces).
   - Rasterize each icon into discrete logical size buckets (`14px` Hierarchy inline, `16px` compact buttons/menus, `18px` Viewport segmented tools, `24px` inspector/cards) scaled by active `dpiScale` (`1.0f`, `1.25f`, `1.5f`, `2.0f`) with 1px transparent padding to eliminate bilinear UV bleeding.

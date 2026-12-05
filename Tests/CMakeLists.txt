@@ -1278,3 +1278,28 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(FoliagePhysicsAndInteractionTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
 endif()
+
+if(KITE_BUILD_EDITOR)
+    add_executable(KiteM40EditorIconRasterTests
+        src/Test_M40EditorIconRaster.cpp
+    )
+    target_link_libraries(KiteM40EditorIconRasterTests PRIVATE
+        Kite::EditorUI
+    )
+    target_compile_definitions(KiteM40EditorIconRasterTests PRIVATE
+        KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM40EditorIconRasterTests)
+    endif()
+    if(MSVC)
+        target_compile_options(KiteM40EditorIconRasterTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME KiteM40EditorIconRasterTests
+        COMMAND KiteM40EditorIconRasterTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(KiteM40EditorIconRasterTests PROPERTIES LABELS "editor-ui;cpu;m40" TIMEOUT 60)
+endif()

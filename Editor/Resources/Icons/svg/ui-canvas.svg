@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#B9A6EA" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="UI Canvas">
+  <title>UI Canvas</title>
+  <rect x="3.8" y="4.8" width="16.4" height="14.4" rx="1.6"/>
+  <path d="M3.8 9.2h16.4M9.5 9.2v10"/>
+  <rect x="12" y="11.8" width="5.5" height="4.5" rx=".8" fill="currentColor" fill-opacity=".22"/>
+</svg>

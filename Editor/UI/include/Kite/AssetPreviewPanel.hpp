@@ -31,11 +31,6 @@ namespace Kite {
         MatchScene = 1
     };
 
-    struct IconTextureRegion {
-        glm::vec2 UV0{0.0f}, UV1{1.0f};
-        glm::vec2 ContentSize{1.0f};
-    };
-
     class AssetPreviewPanel {
     public:
         AssetPreviewPanel();
@@ -78,13 +73,6 @@ namespace Kite {
 
         void RenderPreviewViewport();
         void OnImGuiRender(bool* p_open = nullptr);
-
-        // UI Icon Texture Cache
-        uint64_t GetOrCreateIconTexture(const std::string& iconFilename);
-        IconTextureRegion GetIconRegion(const std::string& filename) const {
-            auto found = m_IconRegions.find(filename);
-            return found != m_IconRegions.end() ? found->second : IconTextureRegion{};
-        }
 
     private:
         std::string m_RenderDiagnostic;
@@ -171,11 +159,6 @@ namespace Kite {
         bool m_EnableKeyLight = true;
         bool m_EnableSecondaryLight = true;
         void UpdatePreviewLighting();
-
-        // UI Icon Texture Cache
-        void FreeIconTextures();
-        std::unordered_map<std::string, IconTextureRegion> m_IconRegions;
-        std::unordered_map<std::string, std::pair<std::shared_ptr<RHI::RHITexture>, GuiTextureLease>> m_IconCache;
     };
 
 }

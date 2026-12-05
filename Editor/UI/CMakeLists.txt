@@ -7,6 +7,7 @@ endif()
 add_library(KiteEditorUI STATIC
     src/ImGuiLayer.cpp
     src/EditorTheme.cpp
+    src/EditorIconAtlas.cpp
     src/EditorWidgets.cpp
     src/ProfilerPanel.cpp
     src/NavMeshBakerPanel.cpp

@@ -11,6 +11,7 @@
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -55,7 +56,6 @@ namespace Kite {
     AssetPreviewPanel::AssetPreviewPanel() = default;
 
     AssetPreviewPanel::~AssetPreviewPanel() {
-        FreeIconTextures();
         ShutdownPreview();
     }
     void AssetPreviewPanel::ShutdownPreview() {
@@ -67,58 +67,6 @@ namespace Kite {
             m_PreviewScene->Clear();
             m_PreviewScene.reset();
         }
-    }
-
-    uint64_t AssetPreviewPanel::GetOrCreateIconTexture(const std::string& iconFilename) {
-        if (!RHI::RHIDevice::Get().IsNativeReady()) return 0;
-        if (auto it = m_IconCache.find(iconFilename); it != m_IconCache.end() && it->second.second.IsValid()) {
-            return it->second.second.GetID();
-        }
-
-        auto path = FileSystem::ResolveAssetPath(std::filesystem::path("Icons") / iconFilename);
-        if (!FileSystem::Exists(path)) {
-#ifdef _WIN32
-            wchar_t executable[32768]{};
-            const auto length = GetModuleFileNameW(nullptr, executable, 32768);
-            if (length && length < 32768) path = std::filesystem::path(executable).parent_path() / "Resources" / "Icons" / iconFilename;
-#endif
-        }
-        if (!FileSystem::Exists(path)) {
-            std::error_code ec;
-            std::filesystem::path probe = std::filesystem::current_path(ec);
-            for (int depth = 0; depth < 6 && !probe.empty(); ++depth) {
-                const auto candidate = probe / "Editor" / "Resources" / "Icons" / iconFilename;
-                if (std::filesystem::exists(candidate, ec)) { path = candidate; break; }
-                probe = probe.parent_path();
-            }
-        }
-        ImageDecodeOptions options; options.GenerateMips = options.AlphaWeighted = true;
-        const auto source = LoadImageSource(path, options);
-        if (!source.Image || source.Image->HDR) return 0;
-        const auto& mip = source.Image->Mips.front();
-        const int width = mip.Width, height = mip.Height;
-        int left = width, top = height, right = -1, bottom = -1;
-        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
-            if (mip.Pixels[(static_cast<size_t>(y) * width + x) * 4 + 3] <= 16) continue;
-            left = (std::min)(left, x); top = (std::min)(top, y); right = (std::max)(right, x); bottom = (std::max)(bottom, y);
-        }
-        if (right >= left && bottom >= top) {
-            left = (std::max)(0, left - 1); top = (std::max)(0, top - 1);
-            right = (std::min)(width, right + 2); bottom = (std::min)(height, bottom + 2);
-            m_IconRegions[iconFilename] = {glm::vec2(left, top) / glm::vec2(width, height),
-                glm::vec2(right, bottom) / glm::vec2(width, height), glm::vec2(right - left, bottom - top)};
-        }
-        auto texture = ImageTextureCache::GetNative(source); if (!texture) return 0;
-        auto old = m_IconCache.find(iconFilename);
-        if (old != m_IconCache.end() && old->second.first == texture && old->second.second.IsValid()) return old->second.second.GetID();
-        auto token = m_TextureRegistrar ? m_TextureRegistrar(*texture) : GuiTextureLease{};
-        if (!token.IsValid()) return 0;
-        const auto id = token.GetID(); m_IconCache[iconFilename] = {std::move(texture), std::move(token)}; return id;
-    }
-
-    void AssetPreviewPanel::FreeIconTextures() {
-        m_IconCache.clear();
-        m_IconRegions.clear();
     }
 
     void AssetPreviewPanel::UpdatePreviewLighting() {
@@ -1085,7 +1033,7 @@ namespace Kite {
         const float iconSize = 16.0f * uiScale;
         drawList->PushClipRect(p0, p1, true);
         const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
-        auto DrawPreviewIcon = [&](const char* id, const char* icon, const char* fallback,
+        auto DrawPreviewIcon = [&](const char* id, EditorIconId iconId, const char* fallback,
                                    ImVec2 position, bool enabled, const char* tooltip) {
             ImGui::SetCursorScreenPos(position);
             ImGui::PushID(id);
@@ -1107,21 +1055,11 @@ namespace Kite {
             drawList->AddRectFilled(position, pMax, EditorTheme::ToU32(pillBg), 5.0f * uiScale);
             drawList->AddRect(position, pMax, EditorTheme::ToU32(pillBorder), 5.0f * uiScale, 0, 1.0f);
 
-            uint64_t texture = GetOrCreateIconTexture(icon);
-            ImU32 tint = enabled ? IM_COL32(255, 255, 255, 255)
-                                 : (hovered ? IM_COL32(235, 240, 250, 245) : IM_COL32(205, 212, 226, 225));
+            ImU32 tint = enabled ? EditorTheme::ToU32(GetEditorIconSemanticColor(iconId))
+                                 : (hovered ? IM_COL32(235, 235, 235, 245) : IM_COL32(190, 190, 190, 225));
             ImVec2 iconPos(position.x + (buttonSize - iconSize) * 0.5f,
                            position.y + (buttonSize - iconSize) * 0.5f);
-            if (texture) {
-                const auto region = GetIconRegion(icon);
-                const float scale = iconSize / std::max(1.0f, std::max(region.ContentSize.x, region.ContentSize.y));
-                const ImVec2 glyphSize(region.ContentSize.x * scale, region.ContentSize.y * scale);
-                ImVec2 gMin(position.x + (buttonSize - glyphSize.x) * 0.5f,
-                            position.y + (buttonSize - glyphSize.y) * 0.5f);
-                ImVec2 gMax(gMin.x + glyphSize.x, gMin.y + glyphSize.y);
-                drawList->AddImage((ImTextureID)(intptr_t)texture, gMin, gMax,
-                                  ImVec2(region.UV0.x, region.UV0.y), ImVec2(region.UV1.x, region.UV1.y), tint);
-            } else {
+            if (!EditorIconAtlas::Get().Draw(drawList, iconPos, iconSize, iconId, tint)) {
                 ImVec2 textSize = ImGui::CalcTextSize(fallback);
                 drawList->AddText(ImVec2(position.x + (buttonSize - textSize.x) * 0.5f,
                                          position.y + (buttonSize - textSize.y) * 0.5f), tint, fallback);
@@ -1133,21 +1071,21 @@ namespace Kite {
         if (isMaterial) {
             float left = p0.x + inset;
             float right = p1.x - inset - buttonSize;
-            if (DrawPreviewIcon("sphere", "icon_mesh_sphere.png", "O", ImVec2(left, p0.y + inset),
+            if (DrawPreviewIcon("sphere", EditorIconId::MeshSphere, "O", ImVec2(left, p0.y + inset),
                                 m_PreviewMeshType == PreviewMeshType::Sphere, "Preview on sphere"))
                 SetPreviewMeshType(PreviewMeshType::Sphere);
-            if (DrawPreviewIcon("cube", "icon_mesh_cube.png", "#", ImVec2(left, p0.y + inset + rowStep),
+            if (DrawPreviewIcon("cube", EditorIconId::MeshCube, "#", ImVec2(left, p0.y + inset + rowStep),
                                 m_PreviewMeshType == PreviewMeshType::Cube, "Preview on cube"))
                 SetPreviewMeshType(PreviewMeshType::Cube);
-            if (DrawPreviewIcon("plane", "icon_mesh_plane.png", "-", ImVec2(left, p0.y + inset + rowStep * 2.0f),
+            if (DrawPreviewIcon("plane", EditorIconId::MeshPlane, "-", ImVec2(left, p0.y + inset + rowStep * 2.0f),
                                 m_PreviewMeshType == PreviewMeshType::Plane, "Preview on quad"))
                 SetPreviewMeshType(PreviewMeshType::Plane);
-            if (DrawPreviewIcon("light1", "icon_light_1.png", "1", ImVec2(right, p0.y + inset),
+            if (DrawPreviewIcon("light1", EditorIconId::LightKey, "1", ImVec2(right, p0.y + inset),
                                 m_EnableKeyLight, "Toggle first light")) {
                 m_EnableKeyLight = !m_EnableKeyLight;
                 UpdatePreviewLighting();
             }
-            if (DrawPreviewIcon("light2", "icon_light_2.png", "2", ImVec2(right, p0.y + inset + rowStep),
+            if (DrawPreviewIcon("light2", EditorIconId::LightFill, "2", ImVec2(right, p0.y + inset + rowStep),
                                 m_EnableSecondaryLight, "Toggle second light")) {
                 m_EnableSecondaryLight = !m_EnableSecondaryLight;
                 UpdatePreviewLighting();
@@ -1225,13 +1163,10 @@ namespace Kite {
         ImVec2 textSize = ImGui::CalcTextSize(badgeText.c_str());
         float labelWidth = textSize.x + iconSize + 6.0f * uiScale;
         float labelX = p0.x + (availW - labelWidth) * 0.5f;
-        uint64_t typeIcon = GetOrCreateIconTexture("icon_mesh_cube.png");
-        if (typeIcon) {
-            ImVec2 iconPos(labelX, footer0.y + (footerHeight - iconSize) * 0.5f);
-            drawList->AddImage((ImTextureID)(intptr_t)typeIcon, iconPos,
-                              ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
-                              ImVec2(0, 0), ImVec2(1, 1), IM_COL32(165, 165, 165, 255));
-        }
+        const EditorIconId footerIcon = isMaterial ? EditorIconId::Material : (m_IsPrefab ? EditorIconId::Prefab : EditorIconId::Mesh);
+        ImVec2 iconPos(labelX, footer0.y + (footerHeight - iconSize) * 0.5f);
+        EditorIconAtlas::Get().Draw(drawList, iconPos, iconSize, footerIcon,
+                                    EditorTheme::ToU32(GetEditorIconSemanticColor(footerIcon)));
         drawList->AddText(ImVec2(labelX + iconSize + 6.0f * uiScale, footer0.y + (footerHeight - textSize.y) * 0.5f),
                           IM_COL32(210, 210, 210, 255), badgeText.c_str());
         ImGui::SetCursorScreenPos(footer0);

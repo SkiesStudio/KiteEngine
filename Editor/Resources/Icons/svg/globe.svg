@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Globe">
+  <title>Globe</title>
+  <circle cx="12" cy="12" r="8.2"/>
+  <ellipse cx="12" cy="12" rx="3.6" ry="8.2"/>
+  <path d="M4.2 9.4h15.6M4.2 14.6h15.6"/>
+</svg>

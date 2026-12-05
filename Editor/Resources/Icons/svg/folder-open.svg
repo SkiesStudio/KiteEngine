@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#D7DFE8" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Folder Open">
+  <title>Folder Open</title>
+  <path d="M3.6 7.2a1.4 1.4 0 0 1 1.4-1.4h4.2l1.7 1.8h7a1.4 1.4 0 0 1 1.4 1.4v1.4H6.2l-2.6 7V7.2Z"/>
+  <path d="M5.8 10.4h14.4l-2.2 7.8a1.2 1.2 0 0 1-1.2.9H4.8a1 1 0 0 1-1-1.3l2-7.4Z" fill="currentColor" fill-opacity=".22"/>
+</svg>
