@@ -1732,3 +1732,19 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(KiteInspectorTransactionScopingTests PROPERTIES LABELS "editor-ui;cpu" TIMEOUT 60)
 endif()
+
+add_executable(KiteM30ParityHelperTests
+    src/Test_M30ParityHelper.cpp
+)
+target_include_directories(KiteM30ParityHelperTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/ThirdParty/glfw/deps"
+)
+if(MSVC)
+    target_compile_options(KiteM30ParityHelperTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM30ParityHelperTests
+    COMMAND KiteM30ParityHelperTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM30ParityHelperTests PROPERTIES LABELS "m30;parity;cpu" TIMEOUT 60)
