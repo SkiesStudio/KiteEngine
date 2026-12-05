@@ -191,13 +191,22 @@ namespace Kite::Passes {
     public:
         void Reset(const RenderPassContext* context = nullptr) {
             m_Context = context;
+            m_ActiveCommandBuffer = context ? context->Commands : nullptr;
             m_ActivePass.clear();
             m_Uniforms.clear();
             m_RenderingActive = false;
         }
 
-        void SetContext(const RenderPassContext* context) { m_Context = context; }
+        void SetContext(const RenderPassContext* context) {
+            m_Context = context;
+            if (!m_ActiveCommandBuffer && context) {
+                m_ActiveCommandBuffer = context->Commands;
+            }
+        }
         const RenderPassContext* GetContext() const { return m_Context; }
+        RHI::RHICommandBuffer& Commands() const {
+            return m_ActiveCommandBuffer ? *m_ActiveCommandBuffer : *m_Context->Commands;
+        }
         const std::string& GetActivePass() const { return m_ActivePass; }
 
         bool PrepareUniform(const std::string& passName, size_t size) {
@@ -215,7 +224,19 @@ namespace Kite::Passes {
         bool BeginPass(std::string_view passName) {
             if (!m_Context || !m_Context->Graph || !m_Context->Commands) return false;
             m_ActivePass = std::string(passName);
-            if (m_Context->Graph->BeginPass(passName, *m_Context->Commands)) {
+            m_Context->Graph->PrepareForQueueSwitch();
+            RHI::RHICommandBuffer* activeCmd = m_Context->Commands;
+            if (m_Context->View) {
+                if (auto* switched = m_Context->View->EnsureQueueForGraphPass(*m_Context->Graph, passName)) {
+                    activeCmd = switched;
+                } else {
+                    m_Context->View->Diagnostics().AddError("queue_switch_failed:" + m_ActivePass);
+                    KITE_CORE_ERROR("PassRecorder::BeginPass('{0}') queue switch failed", m_ActivePass);
+                    return false;
+                }
+            }
+            m_ActiveCommandBuffer = activeCmd;
+            if (m_Context->Graph->BeginPass(passName, *activeCmd)) {
                 return true;
             }
             if (m_Context->View) {
@@ -229,28 +250,33 @@ namespace Kite::Passes {
 
         bool BindDescriptor(uint32_t setIndex, nri::DescriptorSet* set,
                             nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS) const {
-            if (!m_Context || !m_Context->Graph || !m_Context->Commands || !set) return false;
-            if (!m_Context->Graph->DeclareDescriptorRead(set, *m_Context->Commands)) return false;
-            RHI::RHIDescriptorPool::BindDescriptorSet(m_Context->Commands->GetNative(), setIndex, set, bindPoint);
-            return m_Context->Commands->IsRecording();
+            if (!m_Context || !m_Context->Graph || !set) return false;
+            auto* cmd = m_ActiveCommandBuffer ? m_ActiveCommandBuffer : m_Context->Commands;
+            if (!cmd) return false;
+            if (!m_Context->Graph->DeclareDescriptorRead(set, *cmd)) return false;
+            RHI::RHIDescriptorPool::BindDescriptorSet(cmd->GetNative(), setIndex, set, bindPoint);
+            return cmd->IsRecording();
         }
 
         void BeginRendering(const nri::RenderingDesc& desc) {
-            if (m_Context && m_Context->Commands) {
-                m_Context->Commands->BeginRendering(desc);
+            auto* cmd = m_ActiveCommandBuffer ? m_ActiveCommandBuffer : (m_Context ? m_Context->Commands : nullptr);
+            if (cmd) {
+                cmd->BeginRendering(desc);
                 m_RenderingActive = true;
             }
         }
 
         void EndRendering() {
-            if (m_Context && m_Context->Commands && m_RenderingActive) {
-                m_Context->Commands->EndRendering();
+            auto* cmd = m_ActiveCommandBuffer ? m_ActiveCommandBuffer : (m_Context ? m_Context->Commands : nullptr);
+            if (cmd && m_RenderingActive) {
+                cmd->EndRendering();
                 m_RenderingActive = false;
             }
         }
 
     private:
         const RenderPassContext* m_Context = nullptr;
+        RHI::RHICommandBuffer* m_ActiveCommandBuffer = nullptr;
         std::string m_ActivePass;
         std::unordered_map<std::string, RHI::RHIBuffer*> m_Uniforms;
         bool m_RenderingActive = false;

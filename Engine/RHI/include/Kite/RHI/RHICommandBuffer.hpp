@@ -164,6 +164,10 @@ namespace Kite::RHI {
         nri::CommandAllocator* GetCommandAllocator() const { return IsValid() ? m_CommandAllocator : nullptr; }
         nri::Queue* GetQueue() const { return m_Queue; }
         RHIQueueType GetQueueType() const { return m_QueueType; }
+        KITE_API static void SanitizeBarriersForQueue(RHIQueueType queueType,
+                                                     std::vector<nri::GlobalBarrierDesc>& globals,
+                                                     std::vector<nri::BufferBarrierDesc>& buffers,
+                                                     std::vector<nri::TextureBarrierDesc>& textures);
 
     private:
         bool CanRecord() const { return IsRecording() && RHIDevice::Get().CanSubmit(); }

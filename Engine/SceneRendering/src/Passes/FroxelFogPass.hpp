@@ -157,6 +157,10 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_FallbackVSMCB;
         RHI::RHITexture m_FallbackVSMTexture;
         RHI::RHIBuffer m_FallbackVSMBuffer;
+        RHI::RHIBuffer m_FallbackClusterHeader;
+        RHI::RHIBuffer m_FallbackClusterGrid;
+        RHI::RHIBuffer m_FallbackClusterIndices;
+        RHI::RHIBuffer m_FallbackClusterLights;
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;

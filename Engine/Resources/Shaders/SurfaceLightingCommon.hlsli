@@ -171,13 +171,35 @@ float CascadeVisibility(uint cascade, float3 world, float3 normal, float3 sun) {
     float2 uv = tile + local * .5;
     float halfTexel = u_CascadeAtlas.y * .5;
     float reference = clip.z - u_CascadeBias.x - u_CascadeBias.y * (1 - ndl);
+    static const float2 kPoisson12[12] = {
+        float2(-0.326212, -0.405810),
+        float2(-0.840144, -0.073580),
+        float2(-0.695914,  0.457137),
+        float2(-0.203345,  0.620716),
+        float2( 0.962340, -0.194983),
+        float2( 0.473434, -0.480026),
+        float2( 0.519456,  0.767022),
+        float2( 0.185461, -0.893124),
+        float2( 0.507431,  0.064425),
+        float2( 0.896420,  0.412458),
+        float2(-0.321940, -0.932615),
+        float2(-0.791559, -0.597710)
+    };
+    float2 texel = uv / max(u_CascadeAtlas.y, 1e-6);
+    float ign = frac(52.9829189 * frac(dot(floor(texel), float2(0.06711056, 0.00583715))));
+    float angle = 6.2831853 * ign;
+    float s = sin(angle);
+    float c = cos(angle);
+    float radius = 2.0 * u_CascadeAtlas.y * u_CascadeBias.w;
     float visibility = 0;
-    [unroll] for (int y = -2; y <= 2; ++y) [unroll] for (int x = -2; x <= 2; ++x) {
-        float2 tap = clamp(uv + float2(x, y) * u_CascadeAtlas.y * u_CascadeBias.w,
+    [unroll] for (int i = 0; i < 12; ++i) {
+        float2 o = kPoisson12[i];
+        float2 rot = float2(o.x * c - o.y * s, o.x * s + o.y * c);
+        float2 tap = clamp(uv + rot * radius,
                            tile + halfTexel, tile + .5 - halfTexel);
         visibility += u_CascadeDepth.SampleCmpLevelZero(u_ShadowSampler, tap, reference);
     }
-    return visibility / 25;
+    return visibility / 12.0;
 }
 
 float SunShadowVisibility(float3 world, float3 normal, float3 sun, float depth) {

@@ -823,6 +823,63 @@ bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::T
     if (changed) ++state.Version;
     return true;
 }
+bool RHIResourceService::NeedsGraphicsQueueTransition(const void* commands, nri::Texture* texture,
+    uint16_t mipOffset, uint16_t mipNum, uint16_t layerOffset, uint16_t layerNum,
+    nri::PlaneBits planes, nri::Layout targetLayout) const {
+    if (!texture) return false;
+    auto command = AcquireNative(commands);
+    auto resource = AcquireNative(texture);
+    if (!command.IsLive() || !resource.IsLive() || !resource.m_Generation->State.Defined) return false;
+    auto* target = resource.m_Generation.get();
+    const RHITrackedState* statePtr = &target->State;
+    if (const auto found = command.m_Generation->PendingStates.find(target);
+        found != command.m_Generation->PendingStates.end()) {
+        statePtr = &found->second.State;
+    }
+    std::vector<size_t> indices;
+    if (!TextureRange(*statePtr, mipOffset, mipNum, layerOffset, layerNum, planes, indices)) return false;
+
+    auto& device = RHIDevice::Get();
+    const bool currentDevice = device.IsNativeReady() && resource.GetHandle().Epoch == device.GetEpoch();
+    bool d3d12NeedsInitOnGraphics = false;
+    if (currentDevice && device.GetBackend() == RHIType::Direct3D12 &&
+        targetLayout != nri::Layout::UNDEFINED && targetLayout != nri::Layout::COPY_DESTINATION) {
+        const auto& desc = device.GetNRICore().GetTextureDesc(*texture);
+        if (desc.usage & (nri::TextureUsageBits::COLOR_ATTACHMENT | nri::TextureUsageBits::DEPTH_STENCIL_ATTACHMENT)) {
+            if (desc.usage & nri::TextureUsageBits::COLOR_ATTACHMENT) {
+                d3d12NeedsInitOnGraphics = (targetLayout != nri::Layout::COLOR_ATTACHMENT);
+            } else {
+                d3d12NeedsInitOnGraphics = (targetLayout != nri::Layout::DEPTH_STENCIL_ATTACHMENT);
+            }
+        }
+    }
+
+    auto isGraphicsOnlyLayout = [](nri::Layout l) {
+        switch (l) {
+            case nri::Layout::COLOR_ATTACHMENT:
+            case nri::Layout::DEPTH_STENCIL_ATTACHMENT:
+            case nri::Layout::DEPTH_READONLY_STENCIL_ATTACHMENT:
+            case nri::Layout::DEPTH_ATTACHMENT_STENCIL_READONLY:
+            case nri::Layout::DEPTH_STENCIL_READONLY:
+            case nri::Layout::SHADING_RATE_ATTACHMENT:
+            case nri::Layout::INPUT_ATTACHMENT:
+            case nri::Layout::RESOLVE_SOURCE:
+            case nri::Layout::RESOLVE_DESTINATION:
+            case nri::Layout::PRESENT:
+                return true;
+            default:
+                return false;
+        }
+    };
+
+    for (size_t idx : indices) {
+        const auto beforeLayout = statePtr->Textures[idx].layout;
+        if (beforeLayout == targetLayout) continue;
+        if (isGraphicsOnlyLayout(beforeLayout)) return true;
+        if (d3d12NeedsInitOnGraphics && beforeLayout == nri::Layout::UNDEFINED) return true;
+    }
+    return false;
+}
 bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::BufferBarrierDesc& request,
     std::vector<nri::BufferBarrierDesc>& barriers) {
     auto command = AcquireNative(commands), resource = AcquireNative(request.buffer);

@@ -1202,6 +1202,108 @@ namespace Kite {
         return true;
     }
 
+    void RenderGraph::PrepareForQueueSwitch() {
+        if (m_PassOpen && m_PassObserver && m_ActiveCommands && m_ActivePass < m_Passes.size()) {
+            m_PassObserver->OnPassEnd(m_Passes[m_ActivePass].Name, *m_ActiveCommands);
+        }
+        m_PassOpen = false;
+        m_ActiveCommands = nullptr;
+        if (m_Commands) {
+            RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
+        }
+    }
+
+    bool RenderGraph::PrepareTexturesForComputeQueue(uint32_t startPassIndex, RHI::RHICommandBuffer& graphicsCommands) {
+        if (!m_Compiled) return false;
+        if (graphicsCommands.GetQueueType() != RHI::RHIQueueType::Graphics) return true;
+        if (!graphicsCommands.IsRecording()) return false;
+
+        size_t livePos = m_LivePassOrder.size();
+        for (size_t idx = 0; idx < m_LivePassOrder.size(); ++idx) {
+            if (m_LivePassOrder[idx] == startPassIndex) {
+                livePos = idx;
+                break;
+            }
+        }
+        if (livePos >= m_LivePassOrder.size()) return true;
+
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        std::vector<bool> seenTextures(m_Textures.size(), false);
+        struct PendingTex {
+            nri::Texture* Native = nullptr;
+            RHI::RHIResourceLease Lease;
+            RHI::RHIResourceLayout Layout = RHI::RHIResourceLayout::Undefined;
+            RHI::RHISubresourceRange Subresource{};
+        };
+        std::vector<PendingTex> pending;
+        std::vector<nri::Texture*> aliasTextures;
+        std::vector<RHI::RHIResourceLayout> aliasLayouts;
+
+        for (size_t pos = livePos; pos < m_LivePassOrder.size(); ++pos) {
+            const uint32_t pIdx = m_LivePassOrder[pos];
+            if (GetEffectivePassQueue(pIdx) != PassQueue::AsyncCompute) break;
+            for (const auto& use : m_Passes[pIdx].Uses) {
+                if (use.Texture >= m_Textures.size() || seenTextures[use.Texture]) continue;
+                seenTextures[use.Texture] = true;
+                const bool computeCompatible =
+                    use.Layout == RHI::RHIResourceLayout::ShaderResource ||
+                    use.Layout == RHI::RHIResourceLayout::ShaderResourceStorage ||
+                    use.Layout == RHI::RHIResourceLayout::CopySource ||
+                    use.Layout == RHI::RHIResourceLayout::CopyDest;
+                if (!computeCompatible) continue;
+                const auto& tex = m_Textures[use.Texture];
+                if (!tex.Native || !tex.Lease.IsLive()) continue;
+                if (resources.NeedsGraphicsQueueTransition(
+                        graphicsCommands.GetNative(),
+                        tex.Native,
+                        use.Subresource.MipOffset, use.Subresource.MipNum,
+                        use.Subresource.LayerOffset, use.Subresource.LayerNum,
+                        use.Subresource.Planes,
+                        RHI::ToNRILayout(use.Layout))) {
+                    pending.push_back({tex.Native, tex.Lease, use.Layout, use.Subresource});
+                    aliasTextures.push_back(tex.Native);
+                    aliasLayouts.push_back(use.Layout);
+                }
+            }
+        }
+
+        if (pending.empty()) return true;
+
+        const auto commandLease = graphicsCommands.AcquireLease();
+        if (m_Transient && m_Transient->ScopeActive) {
+            const auto cmdHandle = commandLease.GetHandle();
+            if (std::find(m_Transient->KeptAliveCommandHandles.begin(),
+                          m_Transient->KeptAliveCommandHandles.end(),
+                          cmdHandle) == m_Transient->KeptAliveCommandHandles.end()) {
+                if (!m_Transient->Scope.KeepAliveAll(graphicsCommands)) {
+                    return Fail("PrepareTexturesForComputeQueue: transient KeepAliveAll failed");
+                }
+                m_Transient->KeptAliveCommandHandles.push_back(cmdHandle);
+            }
+            if (!m_Transient->Scope.EmitAliasesForTextures(graphicsCommands, aliasTextures, aliasLayouts)) {
+                return Fail("PrepareTexturesForComputeQueue: transient texture alias barrier failed: " + m_Transient->Scope.GetError());
+            }
+        }
+        if (m_PrePassAliasHook && !m_PrePassAliasHook(GetPassName(startPassIndex), aliasTextures, aliasLayouts, graphicsCommands)) {
+            return Fail("PrepareTexturesForComputeQueue: pre-pass alias hook failed");
+        }
+
+        RHI::RHIBarrierGroup group;
+        for (const auto& item : pending) {
+            if (!graphicsCommands.KeepAlive(item.Lease)) {
+                return Fail("PrepareTexturesForComputeQueue: dead texture lease");
+            }
+            group.AddTexture(item.Native, RHI::RHIResourceLayout::Undefined, item.Layout, item.Subresource);
+        }
+        if (!group.IsEmpty()) {
+            graphicsCommands.PipelineBarrier(group);
+            if (!graphicsCommands.IsRecording()) {
+                return Fail("PrepareTexturesForComputeQueue: barrier recording failed");
+            }
+        }
+        return true;
+    }
+
     bool RenderGraph::BeginPass(std::string_view name, RHI::RHICommandBuffer& commands) {
         if (!m_Compiled || m_NextPass >= m_LivePassOrder.size())
             return Fail("Pass recording differs from compiled order: " + std::string(name));
@@ -1417,5 +1519,18 @@ namespace Kite {
 
     RenderGraph::CompileStats RenderGraph::GetCompileStats() const {
         return m_CompileStats;
+    }
+
+    int32_t RenderGraph::FindPassIndex(std::string_view passName) const {
+        for (size_t i = 0; i < m_Passes.size(); ++i) {
+            if (m_Passes[i].Name == passName) {
+                return static_cast<int32_t>(i);
+            }
+        }
+        return -1;
+    }
+
+    std::string_view RenderGraph::GetPassName(uint32_t passIndex) const {
+        return passIndex < m_Passes.size() ? std::string_view(m_Passes[passIndex].Name) : std::string_view{};
     }
 }

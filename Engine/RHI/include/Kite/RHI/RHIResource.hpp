@@ -144,6 +144,10 @@ namespace Kite::RHI {
                              uint16_t layer = 0, nri::PlaneBits plane = nri::PlaneBits::ALL) const;
         KITE_API std::optional<nri::AccessStage> GetBufferState(RHIResourceHandle resource) const;
         KITE_API bool IsHostBackedBuffer(const RHIResourceLease& resource) const;
+        KITE_API bool NeedsGraphicsQueueTransition(const void* commands, nri::Texture* texture,
+                                                   uint16_t mipOffset, uint16_t mipNum,
+                                                   uint16_t layerOffset, uint16_t layerNum,
+                                                   nri::PlaneBits planes, nri::Layout targetLayout) const;
         KITE_API bool BuildTextureBarriers(const void* commands, const nri::TextureBarrierDesc& request, std::vector<nri::TextureBarrierDesc>& barriers);
         KITE_API bool BuildBufferBarrier(const void* commands, const nri::BufferBarrierDesc& request, std::vector<nri::BufferBarrierDesc>& barriers);
         KITE_API std::shared_ptr<RHIStateSubmission> PrepareSubmissionStates(const void* const* commands, uint32_t count) const;

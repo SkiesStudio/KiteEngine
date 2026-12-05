@@ -27,6 +27,8 @@ namespace Kite {
 
     inline constexpr uint32_t kClusterModeEnabled                = 1u << 0;
     inline constexpr uint32_t kClusterModeOverflowFallback       = 1u << 1;
+    inline constexpr uint32_t kClusterModeDepthActiveMask        = 1u << 2;
+    inline constexpr uint32_t kClusterModeDisableTelemetry       = 1u << 3;
 
     inline constexpr uint32_t kClusterFlagPerClusterOverflow     = 1u << 0;
     inline constexpr uint32_t kClusterFlagGlobalPoolOverflow     = 1u << 1;

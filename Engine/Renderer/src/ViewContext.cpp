@@ -1,4 +1,5 @@
 #include <Kite/ViewContext.hpp>
+#include <Kite/RenderGraph.hpp>
 
 namespace Kite {
 
@@ -588,9 +589,90 @@ namespace Kite {
     bool ViewContext::BeginFrame(uint32_t timeoutMilliseconds) {
         if (!m_Initialized || m_FrameActive || !m_Frame.Begin(timeoutMilliseconds)) return false;
         m_FrameActive = true;
+        m_CurrentBatchPasses.clear();
+        m_PassSubmittedTokens.clear();
+        for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+                m_WaitedFenceValues[i][j] = 0ull;
+            }
+        }
         const auto targets = m_Input.Targets;
         m_Diagnostics.BeginFrame(m_FrameIndex, targets ? targets->GetGeneration() : 0);
         return true;
+    }
+
+    RHI::RHICommandBuffer* ViewContext::EnsureQueueForGraphPass(RenderGraph& graph, std::string_view passName) {
+        if (!m_FrameActive) return nullptr;
+        auto& device = RHI::RHIDevice::Get();
+        const int32_t signedIdx = graph.FindPassIndex(passName);
+        if (signedIdx < 0) return m_Frame.GetCommands();
+        const uint32_t passIdx = static_cast<uint32_t>(signedIdx);
+        if (!m_CurrentBatchPasses.empty() && m_CurrentBatchPasses.back() == passIdx) {
+            return m_Frame.GetCommands();
+        }
+        if (m_PassSubmittedTokens.size() < graph.GetPassCount()) {
+            m_PassSubmittedTokens.resize(graph.GetPassCount(), {});
+        }
+        auto mapQueue = [&](RenderGraph::PassQueue pq) -> RHI::RHIQueueType {
+            if (pq == RenderGraph::PassQueue::AsyncCompute && m_AllowAsyncCompute && device.HasHardwareComputeQueue()) {
+                return RHI::RHIQueueType::AsyncCompute;
+            }
+            return RHI::RHIQueueType::Graphics;
+        };
+        const RHI::RHIQueueType targetQueue = mapQueue(graph.GetEffectivePassQueue(passIdx));
+        if (targetQueue != m_Frame.GetActiveQueueType()) {
+            if (m_Frame.GetActiveQueueType() == RHI::RHIQueueType::Graphics &&
+                targetQueue == RHI::RHIQueueType::AsyncCompute) {
+                auto* gfxCmd = m_Frame.GetCommands();
+                if (!gfxCmd || !graph.PrepareTexturesForComputeQueue(passIdx, *gfxCmd)) {
+                    return nullptr;
+                }
+            }
+            RHI::RHICompletionToken prevToken{};
+            if (!m_Frame.SwitchQueue(targetQueue, {}, &prevToken)) {
+                return nullptr;
+            }
+            for (uint32_t p : m_CurrentBatchPasses) {
+                if (p < m_PassSubmittedTokens.size()) {
+                    m_PassSubmittedTokens[p] = prevToken;
+                }
+            }
+            m_CurrentBatchPasses.clear();
+        }
+
+        std::vector<RHI::RHIQueueWaitDesc> newWaits;
+        const size_t tIdx = static_cast<size_t>(targetQueue);
+        for (const auto& sync : graph.GetCrossQueueSyncs()) {
+            if (sync.WaitPassIndex != passIdx || sync.SignalPassIndex >= m_PassSubmittedTokens.size()) continue;
+            const auto sigToken = m_PassSubmittedTokens[sync.SignalPassIndex];
+            if (!sigToken) continue;
+            const size_t sIdx = static_cast<size_t>(sigToken.Queue);
+            if (sIdx == tIdx) continue;
+            if (sigToken.Value > m_WaitedFenceValues[tIdx][sIdx]) {
+                if (auto* fence = device.GetQueueTimelineFence(sigToken.Queue)) {
+                    newWaits.push_back({fence, sigToken.Value, nri::StageBits::ALL});
+                    m_WaitedFenceValues[tIdx][sIdx] = sigToken.Value;
+                }
+            }
+        }
+        if (!newWaits.empty()) {
+            if (!m_CurrentBatchPasses.empty()) {
+                RHI::RHICompletionToken flushedToken{};
+                if (!m_Frame.FlushCurrentBatchAndWait(newWaits, &flushedToken)) {
+                    return nullptr;
+                }
+                for (uint32_t p : m_CurrentBatchPasses) {
+                    if (p < m_PassSubmittedTokens.size()) {
+                        m_PassSubmittedTokens[p] = flushedToken;
+                    }
+                }
+                m_CurrentBatchPasses.clear();
+            } else {
+                m_Frame.AddPendingWaits(targetQueue, newWaits);
+            }
+        }
+        m_CurrentBatchPasses.push_back(passIdx);
+        return m_Frame.GetCommands();
     }
 
     RHI::RHIBuffer* ViewContext::PreparePassUniform(const std::string& passName, uint64_t bytes) {

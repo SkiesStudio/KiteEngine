@@ -22,13 +22,15 @@ namespace Kite {
         const uint32_t slots = std::max(2u, desc.SlotCount);
 
         // Compute pipeline layout matching ClusterLightCull.hlsl
-        // Set 0 (space2): u0..u4 StorageStructuredBuffers, t5..t6 StructuredBuffers
+        // Set 0 (space2): u0..u6 StorageStructuredBuffers, t7..t8 StructuredBuffers, t9 Depth Texture
         nri::RootConstantDesc pushConst{ 0u, sizeof(PushConstants), nri::StageBits::COMPUTE_SHADER };
-        nri::DescriptorRangeDesc space2Ranges[2]{};
-        space2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
-        space2Ranges[1] = { 5u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        nri::DescriptorRangeDesc space2Ranges[3]{};
+        space2Ranges[0] = { 0u, 7u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        space2Ranges[1] = { 7u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        space2Ranges[2] = { 9u, 1u, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER,
+                            nri::DescriptorRangeBits::PARTIALLY_BOUND };
 
-        nri::DescriptorSetDesc space2Set{ 2u, space2Ranges, 2u };
+        nri::DescriptorSetDesc space2Set{ 2u, space2Ranges, 3u };
         nri::PipelineLayoutDesc plDesc{};
         plDesc.rootRegisterSpace = 0u;
         plDesc.rootConstants = &pushConst;
@@ -79,8 +81,10 @@ namespace Kite {
             return true;
         };
 
-        RHI::RHIShaderBytecode countBC, scanBC, writeBC;
-        if (!compileCS("ClusterLightCountCS", countBC) ||
+        RHI::RHIShaderBytecode clearMaskBC, markMaskBC, countBC, scanBC, writeBC;
+        if (!compileCS("ClusterClearActiveMaskCS", clearMaskBC) ||
+            !compileCS("ClusterMarkActiveCS", markMaskBC) ||
+            !compileCS("ClusterLightCountCS", countBC) ||
             !compileCS("ClusterLightScanBlocksCS", scanBC) ||
             !compileCS("ClusterLightWriteCS", writeBC)) {
             Shutdown();
@@ -89,13 +93,17 @@ namespace Kite {
 
         RHI::RHIComputePipelineDesc cp{};
         cp.Layout = &m_ComputeLayout;
+        cp.ComputeShader = clearMaskBC;
+        m_ClearMaskPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+        cp.ComputeShader = markMaskBC;
+        m_MarkMaskPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
         cp.ComputeShader = countBC;
         m_CountPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
         cp.ComputeShader = scanBC;
         m_ScanPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
         cp.ComputeShader = writeBC;
         m_WritePSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
-        if (!m_CountPSO || !m_ScanPSO || !m_WritePSO) {
+        if (!m_ClearMaskPSO || !m_MarkMaskPSO || !m_CountPSO || !m_ScanPSO || !m_WritePSO) {
             Shutdown();
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_INIT: compute PSO creation failed.";
             return false;
@@ -103,8 +111,9 @@ namespace Kite {
 
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.PoolDesc.MaxDescriptorSets = 4u;
+        ringDesc.PoolDesc.MaxTextures = 4u;
         ringDesc.PoolDesc.MaxStructuredBuffers = 8u;
-        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 12u;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
         ringDesc.MinSlots = slots;
         ringDesc.MaxSlots = std::max(16u, slots);
         ringDesc.DebugName = desc.DebugName + "_Ring";
@@ -138,12 +147,40 @@ namespace Kite {
             return false;
         }
 
+        {
+            RHI::RHITextureDesc fbDepthDesc{};
+            fbDepthDesc.Width = 1u;
+            fbDepthDesc.Height = 1u;
+            fbDepthDesc.Format = RHI::RHITextureFormat::R32_FLOAT;
+            fbDepthDesc.Usage = RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopyDest;
+            fbDepthDesc.DebugName = desc.DebugName + "_FallbackDepth";
+            const float oneDepth = 1.0f;
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = &oneDepth;
+            sub.sliceNum = 1u;
+            sub.rowPitch = sizeof(float);
+            sub.slicePitch = sizeof(float);
+            nri::TextureUploadDesc up{};
+            if (!m_FallbackDepthTex.Init(fbDepthDesc)) {
+                Shutdown();
+                return false;
+            }
+            up.texture = m_FallbackDepthTex.GetNative();
+            up.subresources = &sub;
+            up.planes = nri::PlaneBits::COLOR;
+            up.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::COMPUTE_SHADER };
+            if (device.UploadData(&up, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                Shutdown();
+                return false;
+            }
+        }
+
         m_SlotScratch.resize(slots);
         const uint32_t initialClusters = 1920u / kClusterTileSizePx * (1080u / kClusterTileSizePx + 1u) * kClusterDepthSlices;
         const uint32_t initialIndices = std::max(4096u, desc.MaxTotalIndices);
         const uint32_t initialLights = std::min(std::max(64u, desc.MaxLights), kClusterMaxLights);
         for (size_t i = 0u; i < m_SlotScratch.size(); ++i) {
-            if (!EnsureSlotCapacity(i, initialClusters, initialIndices, initialLights)) {
+            if (!EnsureSlotCapacity(i, initialClusters, initialIndices, initialLights, desc.MaxLightsPerCluster)) {
                 Shutdown();
                 return false;
             }
@@ -162,22 +199,33 @@ namespace Kite {
             sc.ScratchCountsBuffer.Shutdown();
             sc.BlockSumsBuffer.Shutdown();
             sc.TelemetryBuffer.Shutdown();
+            sc.ScratchIndicesBuffer.Shutdown();
+            sc.ActiveClusterMaskBuffer.Shutdown();
             sc.Space2Set = nullptr;
             sc.ClusterCapacity = 0u;
             sc.IndexCapacity = 0u;
             sc.LightCapacity = 0u;
+            sc.ScratchIndexCapacity = 0u;
+            sc.MaskWordCapacity = 0u;
         }
         m_SlotScratch.clear();
         m_DisabledHeaderBuffer.Shutdown();
         m_DisabledGridBuffer.Shutdown();
         m_DisabledIndicesBuffer.Shutdown();
         m_DisabledLightsBuffer.Shutdown();
+        m_FallbackDepthTex.Shutdown();
         m_DescriptorRing.Shutdown();
+        m_ClearMaskPSO = nullptr;
+        m_MarkMaskPSO = nullptr;
         m_CountPSO = nullptr;
         m_ScanPSO = nullptr;
         m_WritePSO = nullptr;
         m_ComputeLayout.Shutdown();
         m_LastLights.clear();
+        m_DepthTexture = nullptr;
+        m_DepthGraphResource = UINT32_MAX;
+        m_DepthWidth = 0u;
+        m_DepthHeight = 0u;
         m_ActiveSlot = 0u;
         m_GridGeneration = 0u;
         m_ActiveClusterCount = 0u;
@@ -186,12 +234,15 @@ namespace Kite {
         m_Initialized = false;
     }
 
-    bool ClusterLightCuller::EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount, uint32_t lightCount) {
+    bool ClusterLightCuller::EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount,
+                                                uint32_t lightCount, uint32_t maxPerCluster) {
         if (slotIdx >= m_SlotScratch.size()) return false;
         SlotScratch& sc = m_SlotScratch[slotIdx];
         const uint32_t reqClusters = std::clamp(clusterCount, 256u, kClusterMaxClusters);
         const uint32_t reqIndices = std::max(1024u, indexCount);
         const uint32_t reqLights = std::max(64u, lightCount);
+        const uint32_t reqScratchIndices = std::max(1024u, reqClusters * std::max(1u, maxPerCluster));
+        const uint32_t reqMaskWords = std::max(8u, (reqClusters + 31u) / 32u);
 
         if (!sc.HeaderBuffer.IsValid()) {
             if (!sc.HeaderBuffer.Init(RHI::RHIBufferDesc::Structured(
@@ -244,6 +295,24 @@ namespace Kite {
             }
             sc.IndexCapacity = newCap;
         }
+        if (sc.ScratchIndexCapacity < reqScratchIndices) {
+            const uint32_t newCap = std::max(reqScratchIndices, sc.ScratchIndexCapacity * 2u);
+            if (!sc.ScratchIndicesBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    newCap, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_ScrIdx_" + std::to_string(slotIdx)))) {
+                return false;
+            }
+            sc.ScratchIndexCapacity = newCap;
+        }
+        if (sc.MaskWordCapacity < reqMaskWords) {
+            const uint32_t newCap = std::max(reqMaskWords, sc.MaskWordCapacity * 2u);
+            if (!sc.ActiveClusterMaskBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    newCap, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_Mask_" + std::to_string(slotIdx)))) {
+                return false;
+            }
+            sc.MaskWordCapacity = newCap;
+        }
         return true;
     }
 
@@ -290,10 +359,11 @@ namespace Kite {
 
         const uint32_t totalClusters = std::clamp(
             header.GridDims.x * header.GridDims.y * header.GridDims.z, 1u, kClusterMaxClusters);
+        const uint32_t maxPerCluster = std::max(1u, header.CapacityParams.x);
         const uint32_t maxTotalIndices = std::max(1u, header.CapacityParams.y);
         const uint32_t lightCount = std::min(static_cast<uint32_t>(lights.size()), m_Desc.MaxLights);
 
-        if (!EnsureSlotCapacity(slotIdx, totalClusters, maxTotalIndices, std::max(1u, lightCount))) {
+        if (!EnsureSlotCapacity(slotIdx, totalClusters, maxTotalIndices, std::max(1u, lightCount), maxPerCluster)) {
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_PREPARE: failed resizing slot buffers.";
             return false;
         }
@@ -302,6 +372,22 @@ namespace Kite {
         m_ActiveHeader = header;
         m_ActiveHeader.LightAndMode.x = lightCount;
         m_ActiveHeader.CapacityParams.w = totalClusters;
+        if ((m_ActiveHeader.LightAndMode.y & kClusterModeEnabled) != 0u) {
+            if (m_DepthTexture && m_DepthTexture->IsValid() && m_DepthTexture->GetSRV()) {
+                m_ActiveHeader.LightAndMode.y |= kClusterModeDepthActiveMask;
+                m_DepthWidth = m_DepthTexture->GetWidth();
+                m_DepthHeight = m_DepthTexture->GetHeight();
+            } else {
+                m_ActiveHeader.LightAndMode.y &= ~kClusterModeDepthActiveMask;
+                m_DepthWidth = 0u;
+                m_DepthHeight = 0u;
+            }
+            if (!m_EnableTelemetry) {
+                m_ActiveHeader.LightAndMode.y |= kClusterModeDisableTelemetry;
+            } else {
+                m_ActiveHeader.LightAndMode.y &= ~kClusterModeDisableTelemetry;
+            }
+        }
         if (m_ActiveHeader.LightAndMode.w == 0u) {
             m_ActiveHeader.LightAndMode.w = ++m_GridGeneration;
         }
@@ -319,18 +405,24 @@ namespace Kite {
         if (!sc.Space2Set) sc.Space2Set = pool->AllocateDescriptorSet(m_ComputeLayout, 0u);
         if (!sc.Space2Set) return false;
 
+        nri::Descriptor* depthSRV = (m_DepthTexture && m_DepthTexture->IsValid() && m_DepthTexture->GetSRV())
+            ? m_DepthTexture->GetSRV()
+            : m_FallbackDepthTex.GetSRV();
         const bool updOk =
             pool->UpdateBufferRange(sc.Space2Set, 0u, 0u, {
                 sc.GridBuffer.GetUAV(),
                 sc.IndicesBuffer.GetUAV(),
                 sc.ScratchCountsBuffer.GetUAV(),
                 sc.BlockSumsBuffer.GetUAV(),
-                sc.TelemetryBuffer.GetUAV()
+                sc.TelemetryBuffer.GetUAV(),
+                sc.ScratchIndicesBuffer.GetUAV(),
+                sc.ActiveClusterMaskBuffer.GetUAV()
             }) &&
             pool->UpdateBufferRange(sc.Space2Set, 1u, 0u, {
                 sc.HeaderBuffer.GetSRV(),
                 sc.LightsBuffer.GetSRV()
-            });
+            }) &&
+            pool->UpdateTexture(sc.Space2Set, 2u, 0u, depthSRV);
         if (!updOk) {
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_PREPARE: descriptor update failed.";
             return false;
@@ -346,7 +438,20 @@ namespace Kite {
     bool ClusterLightCuller::DeclareCullPass(RenderGraph& graph, std::string_view passName) const {
         if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
         const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
-        graph.AddPass(std::string(passName), {});
+        std::vector<RenderGraph::Use> texUses;
+        nri::Descriptor* depthSRV = nullptr;
+        if ((m_ActiveHeader.LightAndMode.y & kClusterModeDepthActiveMask) != 0u &&
+            m_DepthGraphResource != UINT32_MAX) {
+            texUses.push_back({m_DepthGraphResource, RHI::RHIResourceLayout::ShaderResource});
+        } else {
+            depthSRV = (m_DepthTexture && m_DepthTexture->IsValid() && m_DepthTexture->GetSRV())
+                ? m_DepthTexture->GetSRV()
+                : m_FallbackDepthTex.GetSRV();
+        }
+        graph.AddPass(std::string(passName), RenderGraph::PassQueue::AsyncCompute, std::move(texUses));
+        if (depthSRV && !graph.DeclareRead(passName, depthSRV)) {
+            return false;
+        }
         return
             graph.RequirePassFeatures(passName,
                 M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterLightCulling)) &&
@@ -363,6 +468,10 @@ namespace Kite {
             graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                 RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.TelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, sc.ScratchIndicesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, sc.ActiveClusterMaskBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
                                 RenderGraph::Access::Write, false);
     }
 
@@ -407,6 +516,17 @@ namespace Kite {
         uavBarrier.AddGlobal({ RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
                                RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader });
 
+        if ((push.ModeFlags & kClusterModeDepthActiveMask) != 0u && m_DepthWidth > 0u && m_DepthHeight > 0u) {
+            const uint32_t maskWords = std::max(1u, (m_ActiveClusterCount + 31u) / 32u);
+            commands.SetPipeline(m_ClearMaskPSO);
+            commands.Dispatch((maskWords + 255u) / 256u, 1u, 1u);
+            commands.PipelineBarrier(uavBarrier);
+
+            commands.SetPipeline(m_MarkMaskPSO);
+            commands.Dispatch((m_DepthWidth + 7u) / 8u, (m_DepthHeight + 7u) / 8u, 1u);
+            commands.PipelineBarrier(uavBarrier);
+        }
+
         commands.SetPipeline(m_CountPSO);
         commands.Dispatch(m_ActiveBlockCount, 1u, 1u);
         commands.PipelineBarrier(uavBarrier);
@@ -431,7 +551,15 @@ namespace Kite {
 
     void ClusterLightCuller::StampCompletion(RHI::RHICompletionToken token) {
         m_DescriptorRing.StampActiveCompletion(token);
+        m_DepthTexture = nullptr;
+        m_DepthGraphResource = UINT32_MAX;
+        m_DepthWidth = 0u;
+        m_DepthHeight = 0u;
         m_Prepared = false;
+    }
+
+    const RHI::RHIBuffer* ClusterLightCuller::GetActiveClusterMaskBuffer() const {
+        return (m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].ActiveClusterMaskBuffer : nullptr;
     }
 
     nri::Descriptor* ClusterLightCuller::GetActiveHeaderSRV() const {

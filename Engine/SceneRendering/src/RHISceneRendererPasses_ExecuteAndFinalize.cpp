@@ -73,7 +73,7 @@ namespace Kite {
                 if (m_ViewCtx) {
                     m_ViewCtx->Diagnostics().BeginPass(std::string(passName));
                 }
-                if (m_RecordTimestamps && m_BeginFn) {
+                if (m_RecordTimestamps && m_BeginFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
                     m_BeginFn(m_Ctx, passName);
                 }
             }
@@ -94,7 +94,7 @@ namespace Kite {
                 const uint64_t trianglesSub = deltaU64(endCounters.TrianglesSubmitted, m_StartCounters.TrianglesSubmitted);
                 const uint64_t primitivesSub = deltaU64(endCounters.PrimitivesSubmitted, m_StartCounters.PrimitivesSubmitted);
 
-                if (m_RecordTimestamps && m_EndFn) {
+                if (m_RecordTimestamps && m_EndFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
                     m_EndFn(m_Ctx, cpuMs, drawCalls, indirectDraws, dispatches, trianglesSub, primitivesSub);
                 }
                 if (m_ViewCtx && m_ViewCtx->Diagnostics().IsPassActive()) {
@@ -312,6 +312,9 @@ namespace Kite {
                     Graph.SetPassObserver(nullptr);
                 }
             } clearObserver{graph};
+            const bool allowAsyncCompute = settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
+            viewCtx.SetAllowAsyncCompute(allowAsyncCompute);
+            graph.SetQueueCapabilitiesOverride(allowAsyncCompute, m_Device && m_Device->HasHardwareCopyQueue());
             return m_PassScheduler.Execute(passContext, true);
         }();
         if (!frameResult) {
@@ -680,7 +683,7 @@ namespace Kite {
             slot.Pending = true;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
-        const auto& cmdCounters = Commands().GetCounters();
+        const auto cmdCounters = viewCtx.Frame().GetTotalCounters();
         viewCtx.Diagnostics().SetCounters(
             std::max(m_LastDrawCallCount, cmdCounters.DrawCalls),
             std::max(fs.DispatchCount, cmdCounters.Dispatches),

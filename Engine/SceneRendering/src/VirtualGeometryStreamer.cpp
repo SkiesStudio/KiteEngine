@@ -148,6 +148,11 @@ namespace Kite {
         m_TotalReadbackCompleted = 0ull;
         m_TotalOverflowDroppedRequests = 0ull;
         m_TotalUploadBackpressureFrames = 0ull;
+        m_TotalAsyncCopySubmissions = 0ull;
+        m_NextAsyncCopySlot = 0u;
+        m_PagePoolNeedsShaderBarrier = false;
+        m_EndedUploadStreamerThisFrame = false;
+        m_AsyncCopyTokens = {};
         m_Initialized = true;
         m_Diagnostic.clear();
         return true;
@@ -489,6 +494,14 @@ namespace Kite {
         m_PageReqHashKeysBuf.Shutdown();
         m_PageReqRecordsBuf.Shutdown();
         m_PageReqHeaderBuf.Shutdown();
+
+        for (auto& copyCmd : m_AsyncCopyCmds) {
+            copyCmd.Shutdown();
+        }
+        m_AsyncCopyTokens = {};
+        m_NextAsyncCopySlot = 0u;
+        m_PagePoolNeedsShaderBarrier = false;
+        m_EndedUploadStreamerThisFrame = false;
 
         m_UploadStreamer.Shutdown();
     }

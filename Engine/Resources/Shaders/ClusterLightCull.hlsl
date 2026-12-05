@@ -34,6 +34,8 @@ struct ClusteredLightRecord {
 #define KITE_CL_TYPE_RECT        3u
 #define KITE_CL_FLAG_PER_CLUSTER_OVF 1u
 #define KITE_CL_FLAG_GLOBAL_POOL_OVF 2u
+#define KITE_CL_MODE_DEPTH_ACTIVE_MASK 4u
+#define KITE_CL_MODE_DISABLE_TELEMETRY 8u
 #define KITE_CL_NO_OVERFLOW      0xFFFFFFFFu
 
 #if defined(__spirv__)
@@ -61,10 +63,15 @@ RWStructuredBuffer<uint>                 g_ClusterLightIndices  : register(u1, s
 RWStructuredBuffer<uint4>                g_ClusterScratchCounts : register(u2, space2); // x=clamped, y=localPrefix, z=rawCount, w=overflowStartIdx
 RWStructuredBuffer<uint>                 g_BlockSums            : register(u3, space2);
 RWStructuredBuffer<uint>                 g_ClusterTelemetry     : register(u4, space2); // 8 uints matching ClusterCullTelemetry
-StructuredBuffer<ClusterLightHeader>     g_ClusterHeader        : register(t5, space2);
-StructuredBuffer<ClusteredLightRecord>   g_ClusteredLights      : register(t6, space2);
+RWStructuredBuffer<uint>                 g_ClusterScratchIndices : register(u5, space2);
+RWStructuredBuffer<uint>                 g_ActiveClusterMask    : register(u6, space2);
+StructuredBuffer<ClusterLightHeader>     g_ClusterHeader        : register(t7, space2);
+StructuredBuffer<ClusteredLightRecord>   g_ClusteredLights      : register(t8, space2);
+Texture2D<float>                         g_SceneDepthTex        : register(t9, space2);
 
 groupshared uint gs_Scan[256];
+groupshared uint gs_TelSum[6];
+groupshared uint gs_TelMax;
 
 float3 KiteUnprojectClusterCorner(float ndcX, float ndcY, float targetViewZ, ClusterLightHeader hdr, bool isOrtho) {
     float4 p0h = hdr.InvProjCol0 * ndcX + hdr.InvProjCol1 * ndcY + hdr.InvProjCol3;
@@ -177,6 +184,65 @@ bool KiteLightIntersectsClusterAABB(ClusteredLightRecord light, ClusterLightHead
 }
 
 [numthreads(256, 1, 1)]
+void ClusterClearActiveMaskCS(uint3 dtid : SV_DispatchThreadID) {
+    uint wordCount = (u_TotalClusters + 31u) >> 5u;
+    if (dtid.x < wordCount) {
+        g_ActiveClusterMask[dtid.x] = 0u;
+    }
+}
+
+[numthreads(8, 8, 1)]
+void ClusterMarkActiveCS(uint3 dtid : SV_DispatchThreadID) {
+    ClusterLightHeader hdr = g_ClusterHeader[0];
+    uint texW = 0u, texH = 0u;
+    g_SceneDepthTex.GetDimensions(texW, texH);
+    if (dtid.x >= texW || dtid.y >= texH) return;
+
+    float depth = g_SceneDepthTex.Load(int3(dtid.xy, 0));
+    if (depth <= 0.0 || depth >= 0.999999) return;
+
+    float w = max(hdr.ViewportAndDepth.x, 1.0);
+    float h = max(hdr.ViewportAndDepth.y, 1.0);
+    float localX = float(dtid.x) + 0.5 - hdr.DepthSliceParams.z;
+    float localY = float(dtid.y) + 0.5 - hdr.DepthSliceParams.w;
+    if (localX < 0.0 || localY < 0.0 || localX >= w || localY >= h) return;
+
+    float ndcX = (localX / w) * 2.0 - 1.0;
+    float ndcY = 1.0 - (localY / h) * 2.0;
+    float4 viewH = hdr.InvProjCol0 * ndcX + hdr.InvProjCol1 * ndcY + hdr.InvProjCol2 * depth + hdr.InvProjCol3;
+    float wSafe = (abs(viewH.w) > 1e-6) ? viewH.w : 1.0;
+    float linearViewZ = -(viewH.z / wSafe);
+
+    uint nx = max(hdr.GridDims.x, 1u);
+    uint ny = max(hdr.GridDims.y, 1u);
+    uint nz = max(hdr.GridDims.z, 1u);
+    uint tileSize = max(hdr.GridDims.w, 1u);
+    uint tx = min(nx - 1u, (uint)floor(localX / (float)tileSize));
+    uint ty = min(ny - 1u, (uint)floor(localY / (float)tileSize));
+
+    float nearZ = hdr.ViewportAndDepth.z;
+    float farZ = hdr.ViewportAndDepth.w;
+    float logRatio = hdr.DepthSliceParams.x;
+    float norm = 0.0;
+    if (hdr.DepthSliceParams.y > 0.5) {
+        norm = abs(logRatio) > 1e-6 ? ((linearViewZ - nearZ) / logRatio) : 0.0;
+    } else {
+        float zClamped = clamp(linearViewZ, nearZ, farZ);
+        norm = logRatio > 1e-6 ? (log(zClamped / nearZ) / logRatio) : 0.0;
+    }
+    norm = clamp(norm, 0.0, 0.999999);
+    uint tz = min(nz - 1u, (uint)floor(norm * (float)nz));
+    uint clusterIdx = (tz * ny + ty) * nx + tx;
+    if (clusterIdx < hdr.CapacityParams.w) {
+        uint word = clusterIdx >> 5u;
+        uint bit = 1u << (clusterIdx & 31u);
+        if ((g_ActiveClusterMask[word] & bit) == 0u) {
+            InterlockedOr(g_ActiveClusterMask[word], bit);
+        }
+    }
+}
+
+[numthreads(256, 1, 1)]
 void ClusterLightCountCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
     uint blockIdx = groupId.x;
     uint localIdx = groupThreadId.x;
@@ -192,13 +258,21 @@ void ClusterLightCountCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
     uint clamped = 0u;
     uint firstOverflowIdx = KITE_CL_NO_OVERFLOW;
 
-    if (clusterIdx < totalClusters) {
+    bool clusterActive = (clusterIdx < totalClusters);
+    if (clusterActive && (u_ModeFlags & KITE_CL_MODE_DEPTH_ACTIVE_MASK) != 0u) {
+        clusterActive = (g_ActiveClusterMask[clusterIdx >> 5u] & (1u << (clusterIdx & 31u))) != 0u;
+    }
+
+    if (clusterActive) {
         float3 bMin, bMax;
         KiteComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
+        uint scratchBase = clusterIdx * maxPerCluster;
         [loop]
         for (uint li = 0u; li < lightCount; ++li) {
             if (KiteLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
-                if (rawCount == maxPerCluster) {
+                if (rawCount < maxPerCluster) {
+                    g_ClusterScratchIndices[scratchBase + rawCount] = li;
+                } else if (rawCount == maxPerCluster) {
                     firstOverflowIdx = li;
                 }
                 ++rawCount;
@@ -265,67 +339,81 @@ void ClusterLightWriteCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
     uint localIdx = groupThreadId.x;
     if (blockIdx >= u_BlockCount) return;
 
+    bool enableTelemetry = (u_ModeFlags & KITE_CL_MODE_DISABLE_TELEMETRY) == 0u;
+    if (enableTelemetry && localIdx < 6u) {
+        gs_TelSum[localIdx] = 0u;
+    }
+    if (enableTelemetry && localIdx == 0u) {
+        gs_TelMax = 0u;
+    }
+    if (enableTelemetry) {
+        GroupMemoryBarrierWithGroupSync();
+    }
+
     ClusterLightHeader hdr = g_ClusterHeader[0];
     uint totalClusters = min(u_TotalClusters, hdr.CapacityParams.w);
     uint clusterIdx = blockIdx * 256u + localIdx;
-    if (clusterIdx >= totalClusters) return;
+    if (clusterIdx < totalClusters) {
+        uint4 sc = g_ClusterScratchCounts[clusterIdx];
+        uint clamped = sc.x;
+        uint localPrefix = sc.y;
+        uint rawCount = sc.z;
+        uint overflowStart = sc.w;
 
-    uint4 sc = g_ClusterScratchCounts[clusterIdx];
-    uint clamped = sc.x;
-    uint localPrefix = sc.y;
-    uint rawCount = sc.z;
-    uint overflowStart = sc.w;
+        uint maxPerCluster = max(hdr.CapacityParams.x, 1u);
+        uint maxTotal = max(hdr.CapacityParams.y, 1u);
 
-    uint maxPerCluster = max(hdr.CapacityParams.x, 1u);
-    uint maxTotal = max(hdr.CapacityParams.y, 1u);
-    uint lightCount = hdr.LightAndMode.x;
+        uint offset = g_BlockSums[blockIdx] + localPrefix;
+        uint allocated = (offset < maxTotal) ? min(clamped, maxTotal - offset) : 0u;
 
-    uint offset = g_BlockSums[blockIdx] + localPrefix;
-    uint allocated = (offset < maxTotal) ? min(clamped, maxTotal - offset) : 0u;
-
-    uint flags = 0u;
-    if (rawCount > maxPerCluster) {
-        flags |= KITE_CL_FLAG_PER_CLUSTER_OVF;
-        InterlockedAdd(g_ClusterTelemetry[1], 1u);
-    }
-    if (allocated < clamped) {
-        flags |= KITE_CL_FLAG_GLOBAL_POOL_OVF;
-        InterlockedAdd(g_ClusterTelemetry[2], 1u);
-    }
-
-    if (rawCount > 0u) {
-        InterlockedAdd(g_ClusterTelemetry[5], 1u);
-        InterlockedMax(g_ClusterTelemetry[4], rawCount);
-
-        float3 bMin, bMax;
-        KiteComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
-        uint written = 0u;
-        uint firstDroppedIdx = KITE_CL_NO_OVERFLOW;
-        [loop]
-        for (uint li = 0u; li < lightCount; ++li) {
-            if (KiteLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
-                if (written < allocated) {
-                    g_ClusterLightIndices[offset + written] = li;
-                    ++written;
-                } else {
-                    firstDroppedIdx = li;
-                    break;
-                }
-            }
+        uint flags = 0u;
+        if (rawCount > maxPerCluster) {
+            flags |= KITE_CL_FLAG_PER_CLUSTER_OVF;
+            if (enableTelemetry) InterlockedAdd(gs_TelSum[1], 1u);
         }
-        if (allocated < rawCount) {
-            overflowStart = firstDroppedIdx;
-            InterlockedAdd(g_ClusterTelemetry[3], rawCount - allocated);
-            InterlockedMax(g_ClusterTelemetry[6], 1u);
+        if (allocated < clamped) {
+            flags |= KITE_CL_FLAG_GLOBAL_POOL_OVF;
+            if (enableTelemetry) InterlockedAdd(gs_TelSum[2], 1u);
+        }
+
+        if (rawCount > 0u) {
+            if (enableTelemetry) {
+                InterlockedAdd(gs_TelSum[4], 1u);
+                InterlockedMax(gs_TelMax, rawCount);
+            }
+            uint scratchBase = clusterIdx * maxPerCluster;
+            for (uint k = 0u; k < allocated; ++k) {
+                g_ClusterLightIndices[offset + k] = g_ClusterScratchIndices[scratchBase + k];
+            }
+            if (allocated < rawCount) {
+                overflowStart = (allocated < clamped) ? g_ClusterScratchIndices[scratchBase + allocated] : sc.w;
+                if (enableTelemetry) {
+                    InterlockedAdd(gs_TelSum[3], rawCount - allocated);
+                    InterlockedOr(gs_TelSum[5], 1u);
+                }
+            } else {
+                overflowStart = KITE_CL_NO_OVERFLOW;
+            }
+            if (allocated > 0u && enableTelemetry) {
+                InterlockedAdd(gs_TelSum[0], allocated);
+            }
         } else {
             overflowStart = KITE_CL_NO_OVERFLOW;
         }
-        if (allocated > 0u) {
-            InterlockedAdd(g_ClusterTelemetry[0], allocated);
-        }
-    } else {
-        overflowStart = KITE_CL_NO_OVERFLOW;
+
+        g_ClusterGrid[clusterIdx] = uint4(offset, allocated, overflowStart, flags);
     }
 
-    g_ClusterGrid[clusterIdx] = uint4(offset, allocated, overflowStart, flags);
+    if (enableTelemetry) {
+        GroupMemoryBarrierWithGroupSync();
+        if (localIdx == 0u) {
+            if (gs_TelSum[0] > 0u) InterlockedAdd(g_ClusterTelemetry[0], gs_TelSum[0]);
+            if (gs_TelSum[1] > 0u) InterlockedAdd(g_ClusterTelemetry[1], gs_TelSum[1]);
+            if (gs_TelSum[2] > 0u) InterlockedAdd(g_ClusterTelemetry[2], gs_TelSum[2]);
+            if (gs_TelSum[3] > 0u) InterlockedAdd(g_ClusterTelemetry[3], gs_TelSum[3]);
+            if (gs_TelMax > 0u)    InterlockedMax(g_ClusterTelemetry[4], gs_TelMax);
+            if (gs_TelSum[4] > 0u) InterlockedAdd(g_ClusterTelemetry[5], gs_TelSum[4]);
+            if (gs_TelSum[5] > 0u) InterlockedMax(g_ClusterTelemetry[6], 1u);
+        }
+    }
 }

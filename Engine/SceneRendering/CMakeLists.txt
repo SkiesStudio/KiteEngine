@@ -73,6 +73,7 @@ add_library(KiteSceneRendering OBJECT
     src/FixedSlotPagePool.cpp
     src/VirtualGeometryStreamer.cpp
     src/VirtualGeometryStreamer_Streaming.cpp
+    src/VirtualGeometryStreamer_AsyncCopy.cpp
     src/VirtualGeometryStreamer_QueriesAndTest.cpp
     src/GPUInstanceStream.cpp
     src/GPUInstanceStream_Delta.cpp

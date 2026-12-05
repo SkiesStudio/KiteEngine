@@ -190,6 +190,147 @@ namespace Kite::RHI {
         return CanRecord();
     }
 
+    void RHICommandBuffer::SanitizeBarriersForQueue(RHIQueueType queueType,
+                                                   std::vector<nri::GlobalBarrierDesc>& globals,
+                                                   std::vector<nri::BufferBarrierDesc>& buffers,
+                                                   std::vector<nri::TextureBarrierDesc>& textures) {
+        if (queueType == RHIQueueType::Graphics) return;
+
+        const uint32_t allowedStages = (queueType == RHIQueueType::AsyncCompute)
+            ? static_cast<uint32_t>(
+                nri::StageBits::COMPUTE_SHADER |
+                nri::StageBits::COPY |
+                nri::StageBits::CLEAR_STORAGE |
+                nri::StageBits::INDIRECT |
+                nri::StageBits::ACCELERATION_STRUCTURE)
+            : static_cast<uint32_t>(nri::StageBits::COPY);
+
+        const uint32_t allowedAccess = (queueType == RHIQueueType::AsyncCompute)
+            ? static_cast<uint32_t>(
+                nri::AccessBits::CONSTANT_BUFFER |
+                nri::AccessBits::ARGUMENT_BUFFER |
+                nri::AccessBits::SHADER_RESOURCE |
+                nri::AccessBits::SHADER_RESOURCE_STORAGE |
+                nri::AccessBits::COPY_SOURCE |
+                nri::AccessBits::COPY_DESTINATION |
+                nri::AccessBits::CLEAR_STORAGE |
+                nri::AccessBits::ACCELERATION_STRUCTURE_READ |
+                nri::AccessBits::ACCELERATION_STRUCTURE_WRITE)
+            : static_cast<uint32_t>(
+                nri::AccessBits::COPY_SOURCE |
+                nri::AccessBits::COPY_DESTINATION);
+
+        const nri::StageBits fallbackStage = (queueType == RHIQueueType::AsyncCompute)
+            ? nri::StageBits::COMPUTE_SHADER
+            : nri::StageBits::COPY;
+
+        auto sanitizeState = [&](nri::AccessBits& access, nri::StageBits& stages, bool isBefore) {
+            const nri::AccessBits origAccess = access;
+            const bool wasAllStages = (stages == nri::StageBits::ALL);
+            // In NRI, StageBits::ALL == 0 and StageBits::NONE == 0x7FFFFFFF.
+            if (stages == nri::StageBits::NONE) {
+                access = nri::AccessBits::NONE;
+                return;
+            }
+            if (wasAllStages) {
+                stages = static_cast<nri::StageBits>(allowedStages);
+            } else {
+                const uint32_t filteredStages = static_cast<uint32_t>(stages) & allowedStages;
+                if (filteredStages != 0u) {
+                    stages = static_cast<nri::StageBits>(filteredStages);
+                } else if (isBefore) {
+                    stages = nri::StageBits::NONE;
+                } else {
+                    stages = fallbackStage;
+                }
+            }
+
+            if (stages == nri::StageBits::NONE) {
+                access = nri::AccessBits::NONE;
+                return;
+            }
+
+            const uint32_t s = static_cast<uint32_t>(stages);
+            uint32_t a = static_cast<uint32_t>(access) & allowedAccess;
+            if ((s & static_cast<uint32_t>(nri::StageBits::INDIRECT)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::ARGUMENT_BUFFER);
+            }
+            if ((s & static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::CONSTANT_BUFFER | nri::AccessBits::SHADER_RESOURCE);
+            }
+            if ((s & static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER | nri::StageBits::CLEAR_STORAGE)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::SHADER_RESOURCE_STORAGE);
+            }
+            if ((s & static_cast<uint32_t>(nri::StageBits::CLEAR_STORAGE)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::CLEAR_STORAGE);
+            }
+            if ((s & static_cast<uint32_t>(nri::StageBits::COPY)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::COPY_SOURCE | nri::AccessBits::COPY_DESTINATION);
+            }
+            if ((s & static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER | nri::StageBits::ACCELERATION_STRUCTURE)) == 0u) {
+                a &= ~static_cast<uint32_t>(nri::AccessBits::ACCELERATION_STRUCTURE_READ | nri::AccessBits::ACCELERATION_STRUCTURE_WRITE);
+            }
+
+            access = static_cast<nri::AccessBits>(a);
+            if (isBefore && access == nri::AccessBits::NONE) {
+                stages = nri::StageBits::NONE;
+                return;
+            }
+            if (!isBefore && access == nri::AccessBits::NONE && origAccess != nri::AccessBits::NONE) {
+                if (queueType == RHIQueueType::AsyncCopy) {
+                    access = nri::AccessBits::COPY_DESTINATION;
+                    stages = nri::StageBits::COPY;
+                } else {
+                    access = nri::AccessBits::SHADER_RESOURCE_STORAGE;
+                    stages = nri::StageBits::COMPUTE_SHADER;
+                }
+                return;
+            }
+
+            if (a != 0u) {
+                uint32_t compatibleStages = 0u;
+                if (a & static_cast<uint32_t>(nri::AccessBits::ARGUMENT_BUFFER)) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::INDIRECT);
+                }
+                if (a & static_cast<uint32_t>(nri::AccessBits::CONSTANT_BUFFER |
+                                              nri::AccessBits::SHADER_RESOURCE |
+                                              nri::AccessBits::SHADER_RESOURCE_STORAGE)) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER);
+                }
+                if (!wasAllStages && (a & static_cast<uint32_t>(nri::AccessBits::SHADER_RESOURCE_STORAGE |
+                                                                nri::AccessBits::CLEAR_STORAGE))) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::CLEAR_STORAGE);
+                } else if (a & static_cast<uint32_t>(nri::AccessBits::CLEAR_STORAGE)) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::CLEAR_STORAGE);
+                }
+                if (a & static_cast<uint32_t>(nri::AccessBits::COPY_SOURCE | nri::AccessBits::COPY_DESTINATION)) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::COPY);
+                }
+                if (!wasAllStages && (a & static_cast<uint32_t>(nri::AccessBits::ACCELERATION_STRUCTURE_READ |
+                                                                nri::AccessBits::ACCELERATION_STRUCTURE_WRITE))) {
+                    compatibleStages |= static_cast<uint32_t>(nri::StageBits::ACCELERATION_STRUCTURE);
+                }
+                const uint32_t narrowedStages = s & compatibleStages;
+                if (narrowedStages != 0u) {
+                    stages = static_cast<nri::StageBits>(narrowedStages);
+                }
+            }
+        };
+
+        for (auto& g : globals) {
+            sanitizeState(g.before.access, g.before.stages, true);
+            sanitizeState(g.after.access, g.after.stages, false);
+        }
+        for (auto& b : buffers) {
+            sanitizeState(b.before.access, b.before.stages, true);
+            sanitizeState(b.after.access, b.after.stages, false);
+        }
+        for (auto& t : textures) {
+            sanitizeState(t.before.access, t.before.stages, true);
+            sanitizeState(t.after.access, t.after.stages, false);
+        }
+    }
+
     void RHICommandBuffer::PipelineBarrier(const RHIBarrierGroup& barrierGroup) {
         if (!CanRecord() || barrierGroup.IsEmpty()) return;
 
@@ -226,45 +367,7 @@ namespace Kite::RHI {
             }
         }
 
-        if (m_QueueType != RHIQueueType::Graphics) {
-            auto sanitizeStages = [&](nri::StageBits stages, bool isBefore) -> nri::StageBits {
-                if (stages == nri::StageBits::NONE) return nri::StageBits::NONE;
-                const uint32_t raw = static_cast<uint32_t>(stages);
-                uint32_t allowed = static_cast<uint32_t>(nri::StageBits::COPY | nri::StageBits::HOST);
-                if (m_QueueType == RHIQueueType::AsyncCompute) {
-                    allowed |= static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER | nri::StageBits::INDIRECT);
-                }
-                const uint32_t filtered = raw & allowed;
-                if (filtered != 0u) return static_cast<nri::StageBits>(filtered);
-                if (isBefore) return nri::StageBits::NONE;
-                return m_QueueType == RHIQueueType::AsyncCompute ? nri::StageBits::COMPUTE_SHADER : nri::StageBits::COPY;
-            };
-            auto sanitizeAccess = [&](nri::AccessBits access) -> nri::AccessBits {
-                if (m_QueueType != RHIQueueType::AsyncCopy || access == nri::AccessBits::NONE) return access;
-                const uint32_t allowed = static_cast<uint32_t>(
-                    nri::AccessBits::COPY_SOURCE | nri::AccessBits::COPY_DESTINATION |
-                    nri::AccessBits::HOST_READ | nri::AccessBits::HOST_WRITE);
-                return static_cast<nri::AccessBits>(static_cast<uint32_t>(access) & allowed);
-            };
-            for (auto& g : nriGlobals) {
-                g.before.stages = sanitizeStages(g.before.stages, true);
-                g.after.stages = sanitizeStages(g.after.stages, false);
-                g.before.access = sanitizeAccess(g.before.access);
-                g.after.access = sanitizeAccess(g.after.access);
-            }
-            for (auto& b : nriBuffers) {
-                b.before.stages = sanitizeStages(b.before.stages, true);
-                b.after.stages = sanitizeStages(b.after.stages, false);
-                b.before.access = sanitizeAccess(b.before.access);
-                b.after.access = sanitizeAccess(b.after.access);
-            }
-            for (auto& t : nriTextures) {
-                t.before.stages = sanitizeStages(t.before.stages, true);
-                t.after.stages = sanitizeStages(t.after.stages, false);
-                t.before.access = sanitizeAccess(t.before.access);
-                t.after.access = sanitizeAccess(t.after.access);
-            }
-        }
+        SanitizeBarriersForQueue(m_QueueType, nriGlobals, nriBuffers, nriTextures);
 
         nri::BarrierDesc desc = {};
         desc.globals = nriGlobals.empty() ? nullptr : nriGlobals.data();

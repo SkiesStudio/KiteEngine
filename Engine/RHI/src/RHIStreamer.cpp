@@ -7,6 +7,51 @@
 
 namespace Kite::RHI {
 
+    namespace {
+        void CmdCopyStreamedDataImpl(RHIDevice* device,
+                                     RHIResourceLease streamerLease,
+                                     nri::Streamer* streamer,
+                                     std::unordered_map<RHICopyBatch, std::vector<RHIResourceLease>>& copyResources,
+                                     nri::CommandBuffer& cmdBuffer,
+                                     RHICopyBatch copyBatch,
+                                     RHIQueueType queueType) {
+            if (!streamerLease.IsLive() || !streamer || !device || copyBatch == 0) return;
+            auto& resources = device->GetResources();
+            if (!resources.RecordNativeUse(&cmdBuffer, streamer)) return;
+            auto found = copyResources.find(copyBatch);
+            if (found != copyResources.end() && resources.AcquireNative(&cmdBuffer))
+                for (const auto& resource : found->second) if (!resources.RecordUse(&cmdBuffer, resource)) return;
+            std::vector<nri::TextureBarrierDesc> textures;
+            std::vector<nri::BufferBarrierDesc> buffers;
+            if (found != copyResources.end()) for (const auto& resource : found->second) {
+                const auto pinned = resources.Pin(resource);
+                for (auto* texture : resources.GetPinnedTextures(pinned)) {
+                    nri::TextureBarrierDesc request{}; request.texture = texture;
+                    request.after = {nri::AccessBits::COPY_DESTINATION, nri::Layout::COPY_DESTINATION, nri::StageBits::COPY};
+                    request.mipNum = request.layerNum = nri::REMAINING;
+                    if (!resources.BuildTextureBarriers(&cmdBuffer, request, textures)) { resources.EndRecording(&cmdBuffer, false); return; }
+                }
+                for (auto* buffer : resources.GetPinnedBuffers(pinned)) {
+                    nri::BufferBarrierDesc request{}; request.buffer = buffer;
+                    request.after = {nri::AccessBits::COPY_DESTINATION, nri::StageBits::COPY};
+                    if (!resources.BuildBufferBarrier(&cmdBuffer, request, buffers)) { resources.EndRecording(&cmdBuffer, false); return; }
+                }
+            }
+            if (queueType != RHIQueueType::Graphics) {
+                std::vector<nri::GlobalBarrierDesc> globals;
+                RHICommandBuffer::SanitizeBarriersForQueue(queueType, globals, buffers, textures);
+            }
+            nri::BarrierDesc barriers{}; barriers.textures = textures.data(); barriers.textureNum = static_cast<uint32_t>(textures.size());
+            barriers.buffers = buffers.data(); barriers.bufferNum = static_cast<uint32_t>(buffers.size());
+            if (barriers.textureNum || barriers.bufferNum) device->GetNRICore().CmdBarrier(cmdBuffer, barriers);
+            const auto& streamerInterface = device->GetNRIStreamer();
+            if (streamerInterface.CmdCopyStreamedData) {
+                streamerInterface.CmdCopyStreamedData(cmdBuffer, *streamer, copyBatch);
+                copyResources.erase(copyBatch);
+            }
+        }
+    } // namespace
+
     RHIStreamer::~RHIStreamer() {
         Shutdown();
     }
@@ -326,40 +371,13 @@ namespace Kite::RHI {
 
     void RHIStreamer::CmdCopyStreamedData(nri::CommandBuffer& cmdBuffer, RHICopyBatch copyBatch) {
         if (!IsValid() || !m_Device || copyBatch == 0) return;
-        auto& resources = m_Device->GetResources();
-        if (!resources.RecordNativeUse(&cmdBuffer, m_Streamer)) return;
-        auto found = m_CopyResources.find(copyBatch);
-        if (found != m_CopyResources.end() && resources.AcquireNative(&cmdBuffer))
-            for (const auto& resource : found->second) if (!resources.RecordUse(&cmdBuffer, resource)) return;
-        std::vector<nri::TextureBarrierDesc> textures;
-        std::vector<nri::BufferBarrierDesc> buffers;
-        if (found != m_CopyResources.end()) for (const auto& resource : found->second) {
-            const auto pinned = resources.Pin(resource);
-            for (auto* texture : resources.GetPinnedTextures(pinned)) {
-                nri::TextureBarrierDesc request{}; request.texture = texture;
-                request.after = {nri::AccessBits::COPY_DESTINATION, nri::Layout::COPY_DESTINATION, nri::StageBits::COPY};
-                request.mipNum = request.layerNum = nri::REMAINING;
-                if (!resources.BuildTextureBarriers(&cmdBuffer, request, textures)) { resources.EndRecording(&cmdBuffer, false); return; }
-            }
-            for (auto* buffer : resources.GetPinnedBuffers(pinned)) {
-                nri::BufferBarrierDesc request{}; request.buffer = buffer;
-                request.after = {nri::AccessBits::COPY_DESTINATION, nri::StageBits::COPY};
-                if (!resources.BuildBufferBarrier(&cmdBuffer, request, buffers)) { resources.EndRecording(&cmdBuffer, false); return; }
-            }
-        }
-        nri::BarrierDesc barriers{}; barriers.textures = textures.data(); barriers.textureNum = static_cast<uint32_t>(textures.size());
-        barriers.buffers = buffers.data(); barriers.bufferNum = static_cast<uint32_t>(buffers.size());
-        if (barriers.textureNum || barriers.bufferNum) m_Device->GetNRICore().CmdBarrier(cmdBuffer, barriers);
-        const auto& streamerInterface = m_Device->GetNRIStreamer();
-        if (streamerInterface.CmdCopyStreamedData) {
-            streamerInterface.CmdCopyStreamedData(cmdBuffer, *m_Streamer, copyBatch);
-            m_CopyResources.erase(copyBatch);
-        }
+        CmdCopyStreamedDataImpl(m_Device, m_Lease, m_Streamer, m_CopyResources, cmdBuffer, copyBatch, RHIQueueType::Graphics);
     }
 
     void RHIStreamer::CmdCopyStreamedData(RHICommandBuffer& cmdBuffer, RHICopyBatch copyBatch) {
-        if (cmdBuffer.GetNative()) {
-            CmdCopyStreamedData(*cmdBuffer.GetNative(), copyBatch);
+        if (!IsValid() || !m_Device || copyBatch == 0) return;
+        if (auto* native = cmdBuffer.GetNative()) {
+            CmdCopyStreamedDataImpl(m_Device, m_Lease, m_Streamer, m_CopyResources, *native, copyBatch, cmdBuffer.GetQueueType());
         }
     }
 

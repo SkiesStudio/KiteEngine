@@ -79,14 +79,15 @@ namespace Kite {
     RenderPassResult RenderPassScheduler::Record(const RenderPassContext& context) {
         m_Diagnostic.clear();
         RenderPassResult aggregate;
+        RenderPassContext passContext = context;
         for (size_t i = 0; i < m_Passes.size(); ++i) {
             if (m_Disabled[i]) continue;
-            if (context.Graph && i < m_PassGraphRanges.size()) {
+            if (passContext.Graph && i < m_PassGraphRanges.size()) {
                 const auto [startIdx, endIdx] = m_PassGraphRanges[i];
                 if (endIdx > startIdx) {
                     bool allCulled = true;
                     for (size_t p = startIdx; p < endIdx; ++p) {
-                        if (!context.Graph->IsPassCulled(static_cast<uint32_t>(p))) {
+                        if (!passContext.Graph->IsPassCulled(static_cast<uint32_t>(p))) {
                             allCulled = false;
                             break;
                         }
@@ -94,8 +95,38 @@ namespace Kite {
                     if (allCulled) continue;
                 }
             }
+            if (passContext.View && passContext.Graph && i < m_PassGraphRanges.size()) {
+                const auto [startIdx, endIdx] = m_PassGraphRanges[i];
+                uint32_t firstLivePass = UINT32_MAX;
+                for (size_t p = startIdx; p < endIdx; ++p) {
+                    if (!passContext.Graph->IsPassCulled(static_cast<uint32_t>(p))) {
+                        firstLivePass = static_cast<uint32_t>(p);
+                        break;
+                    }
+                }
+                if (firstLivePass != UINT32_MAX) {
+                    passContext.Graph->PrepareForQueueSwitch();
+                    auto* queueCmd = passContext.View->EnsureQueueForGraphPass(
+                        *passContext.Graph, passContext.Graph->GetPassName(firstLivePass));
+                    if (!queueCmd) {
+                        m_Diagnostic = std::string(m_Passes[i]->GetName()) + ": queue switch failed";
+                        return RenderPassResult::Failed(m_Diagnostic);
+                    }
+                    passContext.Commands = queueCmd;
+                }
+            }
+            if (passContext.View) {
+                if (auto* activeCmd = passContext.View->Commands()) {
+                    passContext.Commands = activeCmd;
+                }
+            }
             const auto& pass = m_Passes[i];
-            auto result = pass->Record(context);
+            auto result = pass->Record(passContext);
+            if (passContext.View) {
+                if (auto* activeCmd = passContext.View->Commands()) {
+                    passContext.Commands = activeCmd;
+                }
+            }
             if (result.Status == RenderPassStatus::Disabled)
                 result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
             if (!result) {

@@ -58,9 +58,12 @@ namespace Kite {
         }
         m_CurrentFrameUploads.clear();
 
-        if (!m_UploadStreamer.EndFrameAsync(frameToken)) {
-            m_TotalUploadBackpressureFrames += 1ull;
+        if (!m_EndedUploadStreamerThisFrame) {
+            if (!m_UploadStreamer.EndFrameAsync(frameToken)) {
+                m_TotalUploadBackpressureFrames += 1ull;
+            }
         }
+        m_EndedUploadStreamerThisFrame = false;
 
         m_FrameClock += 1ull;
     }
@@ -147,6 +150,7 @@ namespace Kite {
         stats.TotalReadbackCompleted = m_TotalReadbackCompleted;
         stats.TotalOverflowDroppedRequests = m_TotalOverflowDroppedRequests;
         stats.TotalUploadBackpressureFrames = m_TotalUploadBackpressureFrames;
+        stats.TotalAsyncCopySubmissions = m_TotalAsyncCopySubmissions;
         stats.DeviceEpoch = m_DeviceEpoch;
         stats.DeviceResetCount = m_DeviceResetCount;
         return stats;

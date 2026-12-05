@@ -184,6 +184,9 @@ namespace Kite {
         uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
         bool VSMAllowM23ExhaustionFallback = true;
         uint32_t SkeletalDeformedArenaBudgetMB = 32u;
+
+        // M29B Multi-Queue Scheduling Controls
+        bool EnableAsyncCompute = true;
     };
 
 }

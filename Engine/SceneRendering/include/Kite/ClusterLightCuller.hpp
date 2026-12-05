@@ -7,6 +7,7 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDescriptorRing.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -66,6 +67,15 @@ namespace Kite {
         bool DeclareConsumerReads(RenderGraph& graph, std::string_view passName, bool activeClustered = true) const;
         bool RecordCull(RHI::RHICommandBuffer& commands);
 
+        void SetDepthTexture(const RHI::RHITexture* depthTex, RenderGraph::Resource depthGraphRes = UINT32_MAX) {
+            m_DepthTexture = depthTex;
+            m_DepthGraphResource = depthGraphRes;
+        }
+        void SetEnableTelemetry(bool enable) { m_EnableTelemetry = enable; }
+        bool IsTelemetryEnabled() const { return m_EnableTelemetry; }
+        bool UsesDepthActiveMask() const { return (m_ActiveHeader.LightAndMode.y & kClusterModeDepthActiveMask) != 0u; }
+        const RHI::RHIBuffer* GetActiveClusterMaskBuffer() const;
+
         void StampCompletion(RHI::RHICompletionToken token);
 
         nri::Descriptor* GetActiveHeaderSRV() const;
@@ -94,10 +104,14 @@ namespace Kite {
             RHI::RHIBuffer ScratchCountsBuffer;
             RHI::RHIBuffer BlockSumsBuffer;
             RHI::RHIBuffer TelemetryBuffer;
+            RHI::RHIBuffer ScratchIndicesBuffer;
+            RHI::RHIBuffer ActiveClusterMaskBuffer;
             nri::DescriptorSet* Space2Set = nullptr;
             uint32_t ClusterCapacity = 0u;
             uint32_t IndexCapacity = 0u;
             uint32_t LightCapacity = 0u;
+            uint32_t ScratchIndexCapacity = 0u;
+            uint32_t MaskWordCapacity = 0u;
         };
 
         struct PushConstants {
@@ -108,22 +122,31 @@ namespace Kite {
         };
         static_assert(sizeof(PushConstants) == 16, "ClusterLightCuller PushConstants must be 16 bytes");
 
-        bool EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount, uint32_t lightCount);
+        bool EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount,
+                                uint32_t lightCount, uint32_t maxPerCluster);
 
         ClusterLightCullerDesc m_Desc{};
         bool m_Initialized = false;
         bool m_Prepared = false;
+        bool m_EnableTelemetry = true;
         size_t m_ActiveSlot = 0u;
         uint32_t m_GridGeneration = 0u;
         uint32_t m_ActiveClusterCount = 0u;
         uint32_t m_ActiveBlockCount = 0u;
+        const RHI::RHITexture* m_DepthTexture = nullptr;
+        RenderGraph::Resource m_DepthGraphResource = UINT32_MAX;
+        uint32_t m_DepthWidth = 0u;
+        uint32_t m_DepthHeight = 0u;
 
         RHI::RHIPipelineLayout m_ComputeLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_ClearMaskPSO;
+        RHI::RHIResourceRef<nri::Pipeline> m_MarkMaskPSO;
         RHI::RHIResourceRef<nri::Pipeline> m_CountPSO;
         RHI::RHIResourceRef<nri::Pipeline> m_ScanPSO;
         RHI::RHIResourceRef<nri::Pipeline> m_WritePSO;
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotScratch> m_SlotScratch;
+        RHI::RHITexture m_FallbackDepthTex;
 
         // Permanent zero-mode fallback buffers bound when clustered lighting is disabled or bypassed (e.g. DDGI capture).
         RHI::RHIBuffer m_DisabledHeaderBuffer;

@@ -9,6 +9,11 @@
 #endif
 
 #include "FroxelFogCommon.hlsli"
+#include "ClusteredLightingCommon.hlsli"
+
+float FogIGN(float2 p) {
+    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
 
 static const float LOCAL_INTENSITY_SCALE = 0.05;
 
@@ -251,21 +256,10 @@ float PointShadowVisibilityVolumetric(int first, float3 lightPos, float3 worldPo
 
 float AverageCascadeVisibility(FroxelShadowSamples samples) {
     if (KiteVSMIsActive()) {
-        float vsmVis = 0.0;
-        [unroll]
-        for (uint k = 0u; k < 4u; ++k) {
-            vsmVis += KiteVSMVolumetricSunShadow(samples.FirstPosition + float(k) * samples.PositionStep);
-        }
-        return vsmVis * 0.25;
+        return KiteVSMVolumetricSunShadow(samples.FirstPosition);
     }
     if (u_CascadeAtlas.x <= 0.0) return 1.0;
-    float visibility = 0.0;
-    [unroll]
-    for (uint k = 0u; k < 4u; ++k) {
-        visibility += EvaluateCascadeVolumetricShadow(
-            samples.FirstPosition + float(k) * samples.PositionStep, samples.FirstDepth + float(k) * samples.DepthStep);
-    }
-    return visibility * 0.25;
+    return EvaluateCascadeVolumetricShadow(samples.FirstPosition, samples.FirstDepth);
 }
 
 float AverageVSMLocalShadowVisibility(uint baseViewIdx,
@@ -277,23 +271,19 @@ float AverageVSMLocalShadowVisibility(uint baseViewIdx,
                                       float3 spotDirection,
                                       float cosOuter) {
     if (baseViewIdx >= u_VSMConfig.w) return 1.0;
-    float visibility = 0.0;
-    uint sampleCount = 0u;
-    [unroll]
-    for (uint k = 0u; k < 4u; ++k) {
-        float3 worldPos = samples.FirstPosition + float(k) * samples.PositionStep;
-        float3 towardLight = lightPos - worldPos;
-        float lenSq = dot(towardLight, towardLight);
-        if (lenSq <= 1e-8 || lenSq >= range * range) continue;
-        float3 L = towardLight * rsqrt(lenSq);
-        if (!isPointLight && dot(-L, spotDirection) <= cosOuter) continue;
-        uint viewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(worldPos - lightPos)) : baseViewIdx;
-        visibility += KiteVSMVolumetricLocalShadow(viewIdx, worldPos);
-        ++sampleCount;
+    float3 worldPos = samples.FirstPosition;
+    float3 towardLight = lightPos - worldPos;
+    float lenSq = dot(towardLight, towardLight);
+    if (lenSq <= 1e-8 || lenSq >= range * range) {
+        uint centerViewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(center - lightPos)) : baseViewIdx;
+        return KiteVSMVolumetricLocalShadow(centerViewIdx, center);
     }
-    if (sampleCount > 0u) return visibility / float(sampleCount);
-    uint centerViewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(center - lightPos)) : baseViewIdx;
-    return KiteVSMVolumetricLocalShadow(centerViewIdx, center);
+    float3 L = towardLight * rsqrt(lenSq);
+    if (!isPointLight && dot(-L, spotDirection) <= cosOuter) {
+        return KiteVSMVolumetricLocalShadow(baseViewIdx, center);
+    }
+    uint viewIdx = isPointLight ? (baseViewIdx + KiteVSMSelectPointCubeFace(worldPos - lightPos)) : baseViewIdx;
+    return KiteVSMVolumetricLocalShadow(viewIdx, worldPos);
 }
 
 float AverageLocalShadowVisibility(int first, float3 lightPos, FroxelShadowSamples samples,
@@ -301,23 +291,19 @@ float AverageLocalShadowVisibility(int first, float3 lightPos, FroxelShadowSampl
                                    bool isPointLight, float3 spotDirection, float cosOuter) {
     int last = first + (isPointLight ? 5 : 0);
     if (first < 0 || last >= (int)u_LocalShadowAtlas.y) return 1.0;
-    float visibility = 0.0;
-    uint sampleCount = 0u;
-    [unroll]
-    for (uint k = 0u; k < 4u; ++k) {
-        float3 worldPos = samples.FirstPosition + float(k) * samples.PositionStep;
-        float3 towardLight = lightPos - worldPos;
-        float lenSq = dot(towardLight, towardLight);
-        if (lenSq <= 1e-8 || lenSq >= range * range) continue;
-        float3 L = towardLight * rsqrt(lenSq);
-        if (!isPointLight && dot(-L, spotDirection) <= cosOuter) continue;
-        visibility += isPointLight ? PointShadowVisibilityVolumetric(first, lightPos, worldPos, L)
-                                   : LocalShadowVisibilityVolumetric(first, worldPos, L);
-        ++sampleCount;
+    float3 worldPos = samples.FirstPosition;
+    float3 towardLight = lightPos - worldPos;
+    float lenSq = dot(towardLight, towardLight);
+    if (lenSq <= 1e-8 || lenSq >= range * range) {
+        return isPointLight ? PointShadowVisibilityVolumetric(first, lightPos, center, centerToLight)
+                            : LocalShadowVisibilityVolumetric(first, center, centerToLight);
     }
-    if (sampleCount > 0u) return visibility / float(sampleCount);
-    return isPointLight ? PointShadowVisibilityVolumetric(first, lightPos, center, centerToLight)
-                        : LocalShadowVisibilityVolumetric(first, center, centerToLight);
+    float3 L = towardLight * rsqrt(lenSq);
+    if (!isPointLight && dot(-L, spotDirection) <= cosOuter) {
+        return LocalShadowVisibilityVolumetric(first, center, centerToLight);
+    }
+    return isPointLight ? PointShadowVisibilityVolumetric(first, lightPos, worldPos, L)
+                        : LocalShadowVisibilityVolumetric(first, worldPos, L);
 }
 #endif
 
@@ -456,7 +442,147 @@ void AccumulateRectLights(float3 sampleWS, float3 unitRayWS, float g, inout floa
     }
 }
 
-float3 EvaluateVolumetricLighting(float3 sampleWS, float3 unitRayWS, float g, FroxelShadowSamples shadowSamples) {
+void AccumulateClusteredFogLightRecord(
+    ClusteredLightRecord rec,
+    float3 sampleWS,
+    float3 unitRayWS,
+    float g,
+    FroxelShadowSamples shadowSamples,
+    inout float3 incomingRadiance) {
+    uint lType = rec.Meta.x;
+    uint shadowSlot = rec.Meta.y;
+    if (lType == KITE_CLUSTER_LIGHT_TYPE_DIRECTIONAL) {
+        float lLenSq = dot(rec.DirectionAndIntensity.xyz, rec.DirectionAndIntensity.xyz);
+        if (lLenSq <= 1e-12) return;
+        float3 L = rec.DirectionAndIntensity.xyz * rsqrt(lLenSq);
+        float phase = HenyeyGreenstein(dot(unitRayWS, L), g);
+        incomingRadiance += max(rec.ColorAndParam0.rgb, float3(0.0, 0.0, 0.0)) *
+            (max(rec.DirectionAndIntensity.w, 0.0) * phase);
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_POINT) {
+        float radius = rec.PositionAndRange.w;
+        if (radius <= 0.0) return;
+        float3 lightVec = rec.PositionAndRange.xyz - sampleWS;
+        float dist = length(lightVec);
+        if (dist >= radius || dist <= 1e-4) return;
+        float3 L = lightVec / dist;
+        float minRadius = max(0.0025, rec.AuxAndParam1.w);
+        float distSq = max(dist * dist, minRadius);
+        float ratio = dist / radius;
+        float ratio4 = ratio * ratio * ratio * ratio;
+        float window = saturate(1.0 - ratio4);
+        float attenuation = (window * window) / distSq;
+        float falloffExp = rec.ColorAndParam0.w;
+        if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
+            attenuation = pow(max(attenuation, 0.0), falloffExp);
+        }
+        float vis = 1.0;
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
+        if (shadowSlot < 16u) {
+            if (KiteVSMIsActive()) {
+                vis = AverageVSMLocalShadowVisibility(u_VSMPointLightBaseViewIndex[shadowSlot / 4u][shadowSlot % 4u],
+                    rec.PositionAndRange.xyz, shadowSamples, sampleWS, radius, true, 0.0, 0.0);
+            } else {
+                vis = AverageLocalShadowVisibility(u_LocalShadowViews[shadowSlot / 4u][shadowSlot % 4u],
+                    rec.PositionAndRange.xyz, shadowSamples, sampleWS, L, radius, true, 0.0, 0.0);
+            }
+        }
+#endif
+        if (vis <= 0.0) return;
+        float phase = HenyeyGreenstein(dot(unitRayWS, L), g);
+        incomingRadiance += max(rec.ColorAndParam0.rgb, float3(0.0, 0.0, 0.0)) *
+            (max(rec.DirectionAndIntensity.w, 0.0) * attenuation * LOCAL_INTENSITY_SCALE * phase * vis);
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_SPOT) {
+        float range = rec.PositionAndRange.w;
+        if (range <= 0.0) return;
+        float3 lightVec = rec.PositionAndRange.xyz - sampleWS;
+        float dist = length(lightVec);
+        if (dist >= range || dist <= 1e-4) return;
+        float3 L = lightVec / dist;
+        float dirLenSq = dot(rec.DirectionAndIntensity.xyz, rec.DirectionAndIntensity.xyz);
+        if (dirLenSq <= 1e-10) return;
+        float3 spotDir = rec.DirectionAndIntensity.xyz * rsqrt(dirLenSq);
+        float cosTheta = dot(-L, spotDir);
+        float cosInner = rec.ColorAndParam0.w;
+        float cosOuter = rec.AuxAndParam1.w;
+        if (cosTheta <= cosOuter) return;
+        float spotAtten = saturate((cosTheta - cosOuter) / max(1e-4, cosInner - cosOuter));
+        spotAtten = spotAtten * spotAtten;
+        float distSq = max(dist * dist, 0.0025);
+        float ratio = dist / range;
+        float ratio4 = ratio * ratio * ratio * ratio;
+        float window = saturate(1.0 - ratio4);
+        float distAtten = (window * window) / distSq;
+        float vis = 1.0;
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
+        if (shadowSlot < 16u) {
+            if (KiteVSMIsActive()) {
+                vis = AverageVSMLocalShadowVisibility(u_VSMSpotLightViewIndex[shadowSlot / 4u][shadowSlot % 4u],
+                    rec.PositionAndRange.xyz, shadowSamples, sampleWS, range, false, spotDir, cosOuter);
+            } else {
+                vis = AverageLocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u],
+                    rec.PositionAndRange.xyz, shadowSamples, sampleWS, L, range, false, spotDir, cosOuter);
+            }
+        }
+#endif
+        if (vis <= 0.0) return;
+        float phase = HenyeyGreenstein(dot(unitRayWS, L), g);
+        incomingRadiance += max(rec.ColorAndParam0.rgb, float3(0.0, 0.0, 0.0)) *
+            (max(rec.DirectionAndIntensity.w, 0.0) * distAtten * spotAtten * LOCAL_INTENSITY_SCALE * phase * vis);
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_RECT) {
+        float range = rec.PositionAndRange.w;
+        float rawIntensity = rec.DirectionAndIntensity.w;
+        float intensity = abs(rawIntensity);
+        if (range <= 1e-3 || intensity <= 0.0) return;
+        float3 lightVec = rec.PositionAndRange.xyz - sampleWS;
+        float dist = length(lightVec);
+        if (dist >= range || dist <= 1e-4) return;
+        float3 L = lightVec / dist;
+        float dirLenSq = dot(rec.DirectionAndIntensity.xyz, rec.DirectionAndIntensity.xyz);
+        float3 lightDir = (dirLenSq > 1e-12) ? (rec.DirectionAndIntensity.xyz * rsqrt(dirLenSq)) : float3(0.0, 0.0, -1.0);
+        bool twoSided = (rawIntensity < 0.0);
+        float signedForward = dot(-L, lightDir);
+        if (!twoSided && signedForward <= 0.0) return;
+        float emitCos = twoSided ? abs(signedForward) : max(signedForward, 0.0);
+        bool isDisk = (rec.AuxAndParam1.w < 0.0);
+        float w = max(rec.ColorAndParam0.w, 0.01);
+        float h = max(abs(rec.AuxAndParam1.w), 0.01);
+        float area = w * h * (isDisk ? (float(M_PI) * 0.25) : 1.0);
+        float eqRadiusSq = area / float(M_PI);
+        float slant = sqrt(dist * dist + eqRadiusSq);
+        float solidAngleFactor = 2.0 * eqRadiusSq / (slant * (slant + dist)) * emitCos;
+        float ratio = saturate(dist / range);
+        float ratio4 = ratio * ratio * ratio * ratio;
+        float win = saturate(1.0 - ratio4);
+        float rangeAtten = win * win;
+        float phase = HenyeyGreenstein(dot(unitRayWS, L), g);
+        incomingRadiance += max(rec.ColorAndParam0.rgb, float3(0.0, 0.0, 0.0)) *
+            (intensity * rangeAtten * LOCAL_INTENSITY_SCALE * solidAngleFactor * phase);
+    }
+}
+
+void AccumulateClusteredFogLights(float2 pixelXY, float3 sampleWS, float3 unitRayWS, float g,
+                                  FroxelShadowSamples shadowSamples, inout float3 incomingRadiance) {
+    ClusterLightHeader hdr = g_ClusterLightHeader[0];
+    uint clusterIdx = KiteComputeClusterIndexFromFragment(pixelXY, sampleWS);
+    uint4 cell = (clusterIdx < hdr.CapacityParams.w) ? g_ClusterGrid[clusterIdx] : uint4(0u, 0u, KITE_CLUSTER_NO_OVERFLOW, 0u);
+    uint lightOffset = cell.x;
+    uint lightCount = cell.y;
+    for (uint ci = 0u; ci < lightCount; ++ci) {
+        uint li = g_ClusterLightIndices[lightOffset + ci];
+        if (li < hdr.LightAndMode.x) {
+            AccumulateClusteredFogLightRecord(g_ClusteredLights[li], sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
+        }
+    }
+    if ((hdr.LightAndMode.y & KITE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u &&
+        cell.z != KITE_CLUSTER_NO_OVERFLOW) {
+        uint totalLights = min(hdr.LightAndMode.x, max(hdr.CapacityParams.z, 1u));
+        for (uint li = cell.z; li < totalLights; ++li) {
+            AccumulateClusteredFogLightRecord(g_ClusteredLights[li], sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
+        }
+    }
+}
+
+float3 EvaluateVolumetricLighting(float2 pixelXY, float3 sampleWS, float3 unitRayWS, float g, FroxelShadowSamples shadowSamples) {
     float3 incomingRadiance = max(u_AmbientRadiance.rgb, float3(0.0, 0.0, 0.0));
     if (u_SunDirectionIntensity.w > 0.5) {
         float sunVis = 1.0;
@@ -470,9 +596,13 @@ float3 EvaluateVolumetricLighting(float3 sampleWS, float3 unitRayWS, float g, Fr
         }
     }
 
-    AccumulatePointLights(sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
-    AccumulateSpotLights(sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
-    AccumulateRectLights(sampleWS, unitRayWS, g, incomingRadiance);
+    if (KiteClusteredLightingEnabled()) {
+        AccumulateClusteredFogLights(pixelXY, sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
+    } else {
+        AccumulatePointLights(sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
+        AccumulateSpotLights(sampleWS, unitRayWS, g, shadowSamples, incomingRadiance);
+        AccumulateRectLights(sampleWS, unitRayWS, g, incomingRadiance);
+    }
 
     return incomingRadiance;
 }
@@ -516,12 +646,16 @@ void CSInjectMedia(uint3 dtid : SV_DispatchThreadID) {
     // unoccluded attenuation retain the same center evaluation for every view.
     float z0 = SliceDepth(float(dtid.z), float(gridDims.z));
     float z1 = SliceDepth(float(dtid.z + 1u), float(gridDims.z));
+    float jitterT = (u_TemporalParams.x > 0.001)
+        ? frac(FogIGN(float2(dtid.xy) + float(dtid.z) * 17.0) + u_TemporalParams.y)
+        : 0.5;
+    float zSample = lerp(z0, z1, jitterT);
     FroxelShadowSamples shadowSamples;
-    shadowSamples.DepthStep = (z1 - z0) * 0.25;
-    shadowSamples.FirstDepth = z0 + shadowSamples.DepthStep * 0.5;
-    shadowSamples.FirstPosition = originWS + rayDirWorldPerUnitZ * shadowSamples.FirstDepth;
+    shadowSamples.DepthStep = z1 - z0;
+    shadowSamples.FirstDepth = zSample;
+    shadowSamples.FirstPosition = originWS + rayDirWorldPerUnitZ * zSample;
     shadowSamples.PositionStep = rayDirWorldPerUnitZ * shadowSamples.DepthStep;
-    float3 incoming = EvaluateVolumetricLighting(sampleWS, unitRayWS, g, shadowSamples);
+    float3 incoming = EvaluateVolumetricLighting(uv * u_ScreenSize.xy, sampleWS, unitRayWS, g, shadowSamples);
     u_FroxelOutput[dtid] = float4(min(fogAlbedo * density * incoming, 65504.0), density);
 }
 

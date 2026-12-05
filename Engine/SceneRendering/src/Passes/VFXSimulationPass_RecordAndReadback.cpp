@@ -46,7 +46,7 @@ namespace Kite::Passes {
         });
         if (!anyWork) return;
 
-        graph.AddPass(GetName(), {});
+        graph.AddPass(GetName(), RenderGraph::PassQueue::AsyncCompute, {});
         const auto& slot = m_Slots[m_ActiveSlot];
         (void)graph.DeclareRead(GetName(), slot.ParamsCBVBuffer.GetCBV());
         (void)graph.DeclareRead(GetName(), slot.WindCB.GetCBV());
@@ -90,7 +90,7 @@ namespace Kite::Passes {
         }
 
         if (hasAsyncReadback) {
-            graph.AddPass("VFXSimReadback", {});
+            graph.AddPass("VFXSimReadback", RenderGraph::PassQueue::AsyncCompute, {});
             (void)graph.DeclareBuffer("VFXSimReadback", slot.AsyncCountersReadbackBuffer.AcquireLease(),
                                       RHIAccess::CopyDest, RenderGraph::Access::Write, false);
             for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
@@ -131,7 +131,7 @@ namespace Kite::Passes {
         m_LastFrameBarrierCount = 0u;
         m_LastFrameDispatchCount = 0u;
 
-        auto& cmd = *context.Commands;
+        auto& cmd = m_Recorder.Commands();
         auto& slot = m_Slots[m_ActiveSlot];
         slot.DescriptorPool.Bind(cmd.GetNative());
 
@@ -395,13 +395,14 @@ namespace Kite::Passes {
             if (!m_Recorder.BeginPass("VFXSimReadback")) {
                 return RenderPassResult::Failed("VFXSimReadback: BeginPass failed");
             }
+            auto& rbCmd = m_Recorder.Commands();
             for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
                 const auto& step = m_PreparedSteps[i];
                 if (!step.NeedsInit && !step.NeedsSimulate) continue;
                 auto it = m_Pools.find(step.PoolKey);
                 if (it == m_Pools.end()) continue;
 
-                cmd.CopyBuffer(
+                rbCmd.CopyBuffer(
                     *slot.AsyncCountersReadbackBuffer.GetNative(),
                     static_cast<uint64_t>(i) * 16ull,
                     *it->second.CountersBuffer.GetNative(),
@@ -416,7 +417,7 @@ namespace Kite::Passes {
                 slot.AsyncReadbackCapacities[i] = step.PoolCapacity;
                 slot.AsyncReadbackPending = true;
             }
-            if (!cmd.IsRecording()) {
+            if (!rbCmd.IsRecording()) {
                 return RenderPassResult::Failed("VFXSimReadback: copy recording failed");
             }
         }

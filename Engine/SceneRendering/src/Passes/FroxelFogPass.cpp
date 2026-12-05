@@ -1,6 +1,8 @@
 #include "FroxelFogPass.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "SceneFrameState.hpp"
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/ClusteredLightData.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/ScenePassConstants.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
@@ -60,6 +62,17 @@ namespace Kite::Passes {
                 Shutdown();
                 return false;
             }
+            const ClusterLightHeader disabledHdr{};
+            const uint32_t zeroCell[4]{ 0u, 0u, kClusterNoOverflow, 0u };
+            const uint32_t zeroIndex = 0u;
+            const ClusteredLightRecord zeroLight{};
+            if (!m_FallbackClusterHeader.Init(RHIBufferDesc::Structured(1u, sizeof(ClusterLightHeader), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterHdr"), &disabledHdr) ||
+                !m_FallbackClusterGrid.Init(RHIBufferDesc::Structured(1u, sizeof(ClusterGridCell), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterGrid"), zeroCell) ||
+                !m_FallbackClusterIndices.Init(RHIBufferDesc::Structured(1u, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterIdx"), &zeroIndex) ||
+                !m_FallbackClusterLights.Init(RHIBufferDesc::Structured(1u, sizeof(ClusteredLightRecord), false, RHIMemoryLocation::HostUpload, "FogFallbackClusterLights"), &zeroLight)) {
+                Shutdown();
+                return false;
+            }
         }
         m_Initialized = true;
         return true;
@@ -88,6 +101,10 @@ namespace Kite::Passes {
         m_FallbackVSMCB.Shutdown();
         m_FallbackVSMTexture.Shutdown();
         m_FallbackVSMBuffer.Shutdown();
+        m_FallbackClusterHeader.Shutdown();
+        m_FallbackClusterGrid.Shutdown();
+        m_FallbackClusterIndices.Shutdown();
+        m_FallbackClusterLights.Shutdown();
         m_Initialized = false;
     }
 
@@ -174,21 +191,29 @@ namespace Kite::Passes {
             makeRange(15, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER),
         };
         injectStorageRanges[3].descriptorNum = 2;
+        nri::DescriptorRangeDesc injectClusterRange{};
+        injectClusterRange.baseRegisterIndex = 1;
+        injectClusterRange.descriptorNum = 4;
+        injectClusterRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        injectClusterRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
         const bool injectShadows = m_FogShadowSampler.IsValid();
-        nri::DescriptorSetDesc injectDescSets[2]{};
+        nri::DescriptorSetDesc injectDescSets[3]{};
         injectDescSets[0].registerSpace = 1;
         injectDescSets[0].ranges = injectTexRanges;
         injectDescSets[0].rangeNum = std::size(injectTexRanges);
         injectDescSets[1].registerSpace = 2;
         injectDescSets[1].ranges = injectStorageRanges;
         injectDescSets[1].rangeNum = injectShadows ? 4u : 1u;
+        injectDescSets[2].registerSpace = 3;
+        injectDescSets[2].ranges = &injectClusterRange;
+        injectDescSets[2].rangeNum = 1;
 
         nri::PipelineLayoutDesc injectLayoutDesc{};
         injectLayoutDesc.rootRegisterSpace = 0;
         injectLayoutDesc.rootDescriptors = injectRoots;
         injectLayoutDesc.rootDescriptorNum = injectShadows ? std::size(injectRoots) : 2;
         injectLayoutDesc.descriptorSets = injectShadows ? injectDescSets : &injectDescSets[1];
-        injectLayoutDesc.descriptorSetNum = injectShadows ? std::size(injectDescSets) : 1;
+        injectLayoutDesc.descriptorSetNum = injectShadows ? 3u : 2u;
         injectLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
         if (!m_InjectPipelineLayout.Init(injectLayoutDesc)) return false;
 
@@ -302,23 +327,24 @@ namespace Kite::Passes {
         if (!m_FogDescriptorRing.IsValid()) {
             RHIDescriptorRingDesc ringDesc{};
             ringDesc.PoolDesc.DebugName = "FogDescriptorPool";
-            ringDesc.PoolDesc.MaxDescriptorSets = 16;
+            ringDesc.PoolDesc.MaxDescriptorSets = 24;
             ringDesc.PoolDesc.MaxTextures = 80;
             ringDesc.PoolDesc.MaxSamplers = 16;
             ringDesc.PoolDesc.MaxStorageTextures = 16;
             ringDesc.PoolDesc.MaxConstantBuffers = 32;
-            ringDesc.PoolDesc.MaxStructuredBuffers = 16;
+            ringDesc.PoolDesc.MaxStructuredBuffers = 48;
             ringDesc.MinSlots = 3;
             ringDesc.MaxSlots = 8;
             ringDesc.DebugName = "FogDescriptorRing";
             return m_FogDescriptorRing.Init(ringDesc, [this, injectShadows](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
-                sets.assign(7, nullptr);
+                sets.assign(8, nullptr);
                 sets[0] = injectShadows ? pool.AllocateDescriptorSet(m_InjectPipelineLayout, 0) : nullptr;
                 sets[1] = pool.AllocateDescriptorSet(m_InjectPipelineLayout, injectShadows ? 1 : 0);
+                sets[7] = pool.AllocateDescriptorSet(m_InjectPipelineLayout, injectShadows ? 2 : 1);
                 sets[4] = pool.AllocateDescriptorSet(m_IntegratePipelineLayout, 0);
                 sets[5] = pool.AllocateDescriptorSet(m_IntegratePipelineLayout, 1);
                 sets[6] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
-                if (!sets[1] || !sets[4] || !sets[5] || !sets[6] ||
+                if (!sets[1] || !sets[7] || !sets[4] || !sets[5] || !sets[6] ||
                     (injectShadows && (!sets[0] || !pool.UpdateSampler(sets[0], 2, 0, m_FogShadowSampler.GetNative()))) ||
                     !pool.UpdateSampler(sets[6], 4, 0, m_FogSampler.GetNative())) {
                     return false;
@@ -401,6 +427,20 @@ namespace Kite::Passes {
             if (!m_Frame->LightCBV || !context.Graph->DeclareRead("FogInject", m_Frame->LightCBV)) {
                 return RenderPassResult::Failed("FroxelFogPass: missing light constants");
             }
+            if (m_Frame->FrameState && m_Frame->FrameState->ClusterCuller &&
+                m_Frame->FrameState->ClusterCuller->IsValid()) {
+                if (!m_Frame->FrameState->ClusterCuller->DeclareConsumerReads(
+                        *context.Graph, "FogInject", m_Frame->FrameState->UseClusteredLighting)) {
+                    return RenderPassResult::Failed("FroxelFogPass: clustered light read declaration failed");
+                }
+            } else {
+                if (!context.Graph->DeclareBuffer("FogInject", m_FallbackClusterHeader.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !context.Graph->DeclareBuffer("FogInject", m_FallbackClusterGrid.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !context.Graph->DeclareBuffer("FogInject", m_FallbackClusterIndices.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !context.Graph->DeclareBuffer("FogInject", m_FallbackClusterLights.AcquireLease(), RHIAccess::ShaderResourceRead)) {
+                    return RenderPassResult::Failed("FroxelFogPass: fallback cluster declaration failed");
+                }
+            }
             if (SupportsShadowInjection()) {
                 if (!m_Frame->CascadeCBV || !m_Frame->LocalShadowCBV ||
                     !context.Graph->DeclareRead("FogInject", m_Frame->CascadeCBV) ||
@@ -444,7 +484,11 @@ namespace Kite::Passes {
             const bool reuseFog = historyRead && m_Frame->FrameState->ViewCtx->GetFroxelHistory().Valid;
             if (!reuseFog) {
                 constants.TemporalParams.x = 0.0f;
+                constants.TemporalParams.y = 0.0f;
                 historyRead = nullptr;
+            } else {
+                constants.TemporalParams.y = std::fmod(
+                    static_cast<float>(m_Frame->FrameState->ViewCtx->GetFrameIndex()) * 0.61803398875f, 1.0f);
             }
         }
         RHI::RHITexture* cascadeAtlas = m_Frame->CascadeAtlas;
@@ -541,16 +585,16 @@ namespace Kite::Passes {
             injectUsages.push_back({r.VSMPhysicalPages, Layout::ShaderResource});
         }
         injectUsages.push_back({r.FroxelScattering, Layout::ShaderResourceStorage, Access::Write});
-        graph.AddPass("FogInject", std::move(injectUsages));
+        graph.AddPass("FogInject", RenderGraph::PassQueue::AsyncCompute, std::move(injectUsages));
         if (r.Reproject) {
             std::vector<RenderGraph::Use> reprojectUsages{
                 {r.FroxelScattering, Layout::ShaderResource},
                 {r.HistoryWrite, Layout::ShaderResourceStorage, Access::Write}};
             if (r.HasHistory) reprojectUsages.push_back({r.HistoryRead, Layout::ShaderResource});
-            graph.AddPass("FogReproject", std::move(reprojectUsages));
+            graph.AddPass("FogReproject", RenderGraph::PassQueue::AsyncCompute, std::move(reprojectUsages));
         }
         const auto media = r.Reproject ? r.HistoryWrite : r.FroxelScattering;
-        graph.AddPass("FogIntegrate", {
+        graph.AddPass("FogIntegrate", RenderGraph::PassQueue::AsyncCompute, {
             {media, Layout::ShaderResource},
             {r.FroxelIntegrated, Layout::ShaderResourceStorage, Access::Write}});
         graph.AddPass("FogApply", {
@@ -586,24 +630,25 @@ namespace Kite::Passes {
 
         if (i.NeedsColorCopy || i.NeedsDepthCopy) {
             if (!recorder.BeginPass("FogCopy")) return false;
-            if (i.NeedsColorCopy) commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
-            if (i.NeedsDepthCopy) commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+            if (i.NeedsColorCopy) recorder.Commands().CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
+            if (i.NeedsDepthCopy) recorder.Commands().CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
         }
 
         if (!EnsureDescriptorSets()) return false;
         auto* poolPtr = m_FogDescriptorRing.GetActivePool();
         auto& sets = m_FogDescriptorRing.GetActiveSets();
-        if (!poolPtr || sets.size() < 7u) return false;
+        if (!poolPtr || sets.size() < 8u) return false;
         auto& pool = *poolPtr;
         auto* injectTextureSet = sets[0];
         auto* injectStorageSet = sets[1];
+        auto* injectClusterSet = sets[7];
         auto* reprojectTextureSet = sets[2];
         auto* reprojectStorageSet = sets[3];
         auto* integrateTextureSet = sets[4];
         auto* integrateStorageSet = sets[5];
         auto* applyDescriptorSet = sets[6];
         nri::Descriptor* lightCBV = i.LightCBV;
-        if (!lightCBV || !injectStorageSet) {
+        if (!lightCBV || !injectStorageSet || !injectClusterSet) {
             return false;
         }
 
@@ -611,11 +656,12 @@ namespace Kite::Passes {
             !pool.UpdateStorageTexture(injectStorageSet, 0, 0, scattering->GetUAV())) {
             return false;
         }
-        commands.SetPipeline(m_InjectPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_InjectPipelineLayout);
-        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        commands.SetRootDescriptor(1, lightCBV, 0, nri::BindPoint::COMPUTE);
-        pool.Bind(commands.GetNative());
+        auto& injectCmd = recorder.Commands();
+        injectCmd.SetPipeline(m_InjectPipeline);
+        injectCmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_InjectPipelineLayout);
+        injectCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        injectCmd.SetRootDescriptor(1, lightCBV, 0, nri::BindPoint::COMPUTE);
+        pool.Bind(injectCmd.GetNative());
         const bool injectShadows = m_FogShadowSampler.IsValid();
         if (injectShadows) {
             auto* cascadeCBV = i.CascadeCBV;
@@ -628,8 +674,8 @@ namespace Kite::Passes {
                 !recorder.BindDescriptor(0, injectTextureSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
-            commands.SetRootDescriptor(2, cascadeCBV, 0, nri::BindPoint::COMPUTE);
-            commands.SetRootDescriptor(3, localShadowCBV, 0, nri::BindPoint::COMPUTE);
+            injectCmd.SetRootDescriptor(2, cascadeCBV, 0, nri::BindPoint::COMPUTE);
+            injectCmd.SetRootDescriptor(3, localShadowCBV, 0, nri::BindPoint::COMPUTE);
             const bool liveVSM = i.FrameState && i.FrameState->UseVSM && i.FrameState->ActiveVSMManager && i.FrameState->ActiveVSMManager->IsInitialized();
             nri::Descriptor* vsmCBV = liveVSM ? i.FrameState->ActiveVSMManager->GetActiveSlot().ReceiverConstantsBuffer.GetCBV() : m_FallbackVSMCB.GetCBV();
             nri::Descriptor* vsmTex = liveVSM ? i.FrameState->ActiveVSMManager->GetPhysicalPagePoolTexture().GetSRV() : m_FallbackVSMTexture.GetSRV();
@@ -641,10 +687,21 @@ namespace Kite::Passes {
                 return false;
             }
         }
+        {
+            nri::Descriptor* clHdr = (i.FrameState && i.FrameState->ClusterHeaderSRV) ? i.FrameState->ClusterHeaderSRV : m_FallbackClusterHeader.GetSRV();
+            nri::Descriptor* clGrid = (i.FrameState && i.FrameState->ClusterGridSRV) ? i.FrameState->ClusterGridSRV : m_FallbackClusterGrid.GetSRV();
+            nri::Descriptor* clIdx = (i.FrameState && i.FrameState->ClusterIndicesSRV) ? i.FrameState->ClusterIndicesSRV : m_FallbackClusterIndices.GetSRV();
+            nri::Descriptor* clLights = (i.FrameState && i.FrameState->ClusterLightsSRV) ? i.FrameState->ClusterLightsSRV : m_FallbackClusterLights.GetSRV();
+            if (!clHdr || !clGrid || !clIdx || !clLights ||
+                !pool.UpdateBufferRange(injectClusterSet, 0, 0, { clHdr, clGrid, clIdx, clLights }) ||
+                !recorder.BindDescriptor(injectShadows ? 2u : 1u, injectClusterSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
+        }
         if (!recorder.BindDescriptor(injectShadows ? 1 : 0, injectStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
-        commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
+        injectCmd.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
         ++i.DispatchCount;
 
         const auto* resolved = scattering;
@@ -658,15 +715,16 @@ namespace Kite::Passes {
                 !pool.UpdateStorageTexture(reprojectStorageSet, 0, 0, i.HistoryWrite->GetUAV())) {
                 return false;
             }
-            commands.SetPipeline(m_ReprojectPipeline);
-            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ReprojectPipelineLayout);
-            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            pool.Bind(commands.GetNative());
+            auto& reprojectCmd = recorder.Commands();
+            reprojectCmd.SetPipeline(m_ReprojectPipeline);
+            reprojectCmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ReprojectPipelineLayout);
+            reprojectCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+            pool.Bind(reprojectCmd.GetNative());
             if (!recorder.BindDescriptor(0, reprojectTextureSet, nri::BindPoint::COMPUTE) ||
                 !recorder.BindDescriptor(1, reprojectStorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
-            commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
+            reprojectCmd.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
             ++i.DispatchCount;
             resolved = i.HistoryWrite;
         }
@@ -676,15 +734,16 @@ namespace Kite::Passes {
             !pool.UpdateStorageTexture(integrateStorageSet, 0, 0, integrated->GetUAV())) {
             return false;
         }
-        commands.SetPipeline(m_IntegratePipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IntegratePipelineLayout);
-        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(commands.GetNative());
+        auto& integrateCmd = recorder.Commands();
+        integrateCmd.SetPipeline(m_IntegratePipeline);
+        integrateCmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IntegratePipelineLayout);
+        integrateCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        pool.Bind(integrateCmd.GetNative());
         if (!recorder.BindDescriptor(0, integrateTextureSet, nri::BindPoint::COMPUTE) ||
             !recorder.BindDescriptor(1, integrateStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
-        commands.Dispatch((gridW + 7u) / 8u, (gridH + 7u) / 8u, 1u);
+        integrateCmd.Dispatch((gridW + 7u) / 8u, (gridH + 7u) / 8u, 1u);
         ++i.DispatchCount;
 
         if (!recorder.BeginPass("FogApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
@@ -694,6 +753,7 @@ namespace Kite::Passes {
             !pool.UpdateTexture(applyDescriptorSet, 3, 0, resolved->GetSRV())) {
             return false;
         }
+        auto& applyCmd = recorder.Commands();
         nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
 
@@ -706,18 +766,18 @@ namespace Kite::Passes {
         rendering.colors = &attachment;
         rendering.colorNum = 1;
         recorder.BeginRendering(rendering);
-        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f });
-        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) });
-        commands.SetPipeline(applyPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
-        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        pool.Bind(commands.GetNative());
+        applyCmd.SetViewport({ 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f });
+        applyCmd.SetScissor({ 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) });
+        applyCmd.SetPipeline(applyPipeline);
+        applyCmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
+        applyCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+        pool.Bind(applyCmd.GetNative());
         if (!recorder.BindDescriptor(0, applyDescriptorSet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }
-        commands.Draw(3, 1, 0, 0);
+        applyCmd.Draw(3, 1, 0, 0);
         recorder.EndRendering();
-        return commands.IsRecording();
+        return applyCmd.IsRecording();
     }
 }

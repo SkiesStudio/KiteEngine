@@ -37,6 +37,7 @@ namespace Kite {
         uint32_t MaxFixupCommandsPerFrame = kVGMaxFixupCommandsPerFrame;
         uint32_t MaxCutEvaluationNodes = 65536u;
         bool EnableAutoDependencyRequests = true;
+        bool UseAsyncCopyQueue = true;
         std::string DebugName = "VirtualGeometryStreamer";
     };
 
@@ -58,6 +59,7 @@ namespace Kite {
         uint64_t TotalReadbackCompleted = 0ull;
         uint64_t TotalOverflowDroppedRequests = 0ull;
         uint64_t TotalUploadBackpressureFrames = 0ull;
+        uint64_t TotalAsyncCopySubmissions = 0ull;
         uint64_t DeviceEpoch = 0ull;
         uint32_t DeviceResetCount = 0u;
     };
@@ -110,6 +112,7 @@ namespace Kite {
         /// Reclaims finished uploads, activates dependency-ready pages, runs weighted LRU eviction under pressure,
         /// records bounded NRIStreamer copy batches, and flushes atomic GPU PageTable/GroupMask fixup patches.
         KITE_API bool RecordPendingPageUploads(RHI::RHICommandBuffer& cmd);
+        KITE_API bool SubmitPendingPageUploadsAsyncCopy(RHI::RHICompletionToken* outCopyToken = nullptr);
 
         /// Flushes any pending GPU PageTable and GroupResidencyMask fixup commands (plus initial table clear).
         KITE_API bool RecordApplyPageFixups(RHI::RHICommandBuffer& cmd);
@@ -325,6 +328,13 @@ namespace Kite {
         uint64_t m_TotalReadbackCompleted = 0ull;
         uint64_t m_TotalOverflowDroppedRequests = 0ull;
         uint64_t m_TotalUploadBackpressureFrames = 0ull;
+        uint64_t m_TotalAsyncCopySubmissions = 0ull;
+
+        std::array<RHI::RHICommandBuffer, 3> m_AsyncCopyCmds{};
+        std::array<RHI::RHICompletionToken, 3> m_AsyncCopyTokens{};
+        uint32_t m_NextAsyncCopySlot = 0u;
+        bool m_PagePoolNeedsShaderBarrier = false;
+        bool m_EndedUploadStreamerThisFrame = false;
 
         std::string m_Diagnostic;
         uint64_t m_DeviceEpoch = 0ull;

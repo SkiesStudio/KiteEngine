@@ -132,6 +132,8 @@ namespace Kite {
         // must have a native resource and live generation lease (transients are realized here).
         KITE_API bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
         KITE_API bool BeginPass(std::string_view name, RHI::RHICommandBuffer& commands);
+        KITE_API void PrepareForQueueSwitch();
+        KITE_API bool PrepareTexturesForComputeQueue(uint32_t startPassIndex, RHI::RHICommandBuffer& graphicsCommands);
         void SetPassObserver(IRenderGraphPassObserver* observer) { m_PassObserver = observer; }
         // Validate and retain a descriptor's actual transitive inputs against
         // the compiled pass. This never adds inputs or injects a late barrier.
@@ -159,6 +161,8 @@ namespace Kite {
         KITE_API uint32_t GetCulledPassCount() const;
         KITE_API std::vector<std::string> GetCulledPassNames() const;
         KITE_API CompileStats GetCompileStats() const;
+        KITE_API int32_t FindPassIndex(std::string_view passName) const;
+        KITE_API std::string_view GetPassName(uint32_t passIndex) const;
         size_t GetPassCount() const { return m_Passes.size(); }
         const std::string& GetError() const { return m_Error; }
         const std::vector<uint32_t>& GetDependencies(uint32_t pass) const { return m_Passes.at(pass).Dependencies; }

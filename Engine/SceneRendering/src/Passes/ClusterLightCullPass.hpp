@@ -57,15 +57,15 @@ namespace Kite::Passes {
             if (!context.Commands || !m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Culler) {
                 return RenderPassResult::Failed("ClusterLightCull: missing frame inputs");
             }
-            m_Recorder.SetContext(&context);
+            m_Recorder.Reset(&context);
             if (!m_Recorder.BeginPass(GetName())) {
                 return RenderPassResult::Failed("ClusterLightCull: render graph BeginPass failed");
             }
-            if (!m_Frame->Culler->RecordCull(*context.Commands)) {
+            if (!m_Frame->Culler->RecordCull(m_Recorder.Commands())) {
                 return RenderPassResult::Failed("ClusterLightCull: GPU dispatch recording failed");
             }
             if (m_Frame->DispatchCount) {
-                *m_Frame->DispatchCount += 3u;
+                *m_Frame->DispatchCount += m_Frame->Culler->UsesDepthActiveMask() ? 5u : 3u;
             }
             return {};
         }

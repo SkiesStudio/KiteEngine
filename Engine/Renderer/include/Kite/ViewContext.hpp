@@ -20,6 +20,7 @@
 #include <vector>
 
 namespace Kite {
+    class RenderGraph;
 
     enum class ViewResetReason : uint32_t {
         None = 0,
@@ -159,6 +160,9 @@ namespace Kite {
         RHI::RHIFrameContext& Frame() { return m_Frame; }
         const RHI::RHIFrameContext& Frame() const { return m_Frame; }
         RHI::RHICommandBuffer* Commands() { return m_Frame.GetCommands(); }
+        RHI::RHICommandBuffer* EnsureQueueForGraphPass(RenderGraph& graph, std::string_view passName);
+        void SetAllowAsyncCompute(bool enable) { m_AllowAsyncCompute = enable; }
+        bool IsAsyncComputeAllowed() const { return m_AllowAsyncCompute; }
         RHI::RHICompletionToken GetCompletion() const { return m_Frame.GetCompletion(); }
         uint64_t GetFrameIndex() const { return m_FrameIndex; }
 
@@ -222,6 +226,10 @@ namespace Kite {
     private:
         bool m_Initialized = false;
         bool m_FrameActive = false;
+        bool m_AllowAsyncCompute = true;
+        std::vector<uint32_t> m_CurrentBatchPasses;
+        std::vector<RHI::RHICompletionToken> m_PassSubmittedTokens;
+        uint64_t m_WaitedFenceValues[3][3]{};
         uint64_t m_FrameIndex = 0;
         uint64_t m_DeviceEpoch = 0;
         // Snapshot independently: m_Input.Targets may be reconfigured in place.

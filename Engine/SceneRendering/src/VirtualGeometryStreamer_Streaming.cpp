@@ -650,10 +650,12 @@ namespace Kite {
         m_PagePool.ReclaimCompletedSlots();
 
         // 1. Move completed GPU copy batches into UploadedWaitingDeps and stamp physical slots.
+        bool anyCompletedUpload = false;
         size_t writeIdx = 0u;
         for (size_t i = 0u; i < m_InFlightGPUUploads.size(); ++i) {
             const PendingGPUUpload& up = m_InFlightGPUUploads[i];
             if (!up.Token || device.IsCompleted(up.Token)) {
+                anyCompletedUpload = true;
                 auto assetIt = m_Assets.find(up.AssetID);
                 if (assetIt != m_Assets.end() &&
                     assetIt->second.Generation == up.AssetGeneration &&
@@ -673,8 +675,14 @@ namespace Kite {
         // 2. Activate UploadedWaitingDeps pages whose topological dependencies are all Resident.
         PromoteReadyDependentPages();
 
-        // 3. Stage ready uploads (with weighted LRU eviction when FixedSlotPagePool is full).
-        if (!m_ReadyToUpload.empty() && m_UploadStreamer.CanEndFrameAsync()) {
+        // 3. Stage ready uploads (preferring AsyncCopy DMA when available).
+        // Run AsyncCopy before cmd touches m_PagePool so CopyQueue state commits don't stale-version cmd.
+        bool emittedShaderBarrierInStep3 = false;
+        const bool cmdTouchedPagePool = m_PagePool.GetBuffer() && m_PagePool.GetBuffer()->IsValid() &&
+            device.GetResources().HasPendingState(cmd.GetNative(), m_PagePool.GetBuffer()->AcquireLease());
+        if (!m_ReadyToUpload.empty() && m_Desc.UseAsyncCopyQueue && device.HasHardwareCopyQueue() && !cmdTouchedPagePool) {
+            (void)SubmitPendingPageUploadsAsyncCopy();
+        } else if (!m_ReadyToUpload.empty() && m_UploadStreamer.CanEndFrameAsync()) {
             for (auto& page : m_ReadyToUpload) {
                 const auto assetIt = m_Assets.find(page.AssetID);
                 if (assetIt != m_Assets.end() && page.PageIndex < assetIt->second.PagePriorityWeights.size()) {
@@ -767,9 +775,21 @@ namespace Kite {
                     RHI::RHIAccess::ShaderResourceRead,
                     RHI::RHIPipelineStage::Copy,
                     RHI::RHIPipelineStage::AllShaders);
+                emittedShaderBarrierInStep3 = true;
             }
         } else if (!m_ReadyToUpload.empty() && !m_UploadStreamer.CanEndFrameAsync()) {
             m_TotalUploadBackpressureFrames += 1ull;
+        }
+
+        if (!emittedShaderBarrierInStep3 && anyCompletedUpload && m_PagePoolNeedsShaderBarrier &&
+            m_PagePool.GetBuffer() && m_PagePool.GetBuffer()->IsValid()) {
+            cmd.TransitionBuffer(
+                m_PagePool.GetBuffer()->GetNative(),
+                RHI::RHIAccess::CopyDest,
+                RHI::RHIAccess::ShaderResourceRead,
+                RHI::RHIPipelineStage::Copy,
+                RHI::RHIPipelineStage::AllShaders);
+            m_PagePoolNeedsShaderBarrier = !m_InFlightGPUUploads.empty();
         }
 
         // 4. Flush initial GPU table clear and coalesced PageTable/GroupResidencyMask fixup patches.
