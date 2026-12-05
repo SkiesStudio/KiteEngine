@@ -37,7 +37,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <map>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <span>
 
 namespace Kite::RHI {
 
@@ -416,6 +419,145 @@ namespace Kite::RHI {
         return bc;
     }
 
+    namespace {
+        bool ReadRawLocalDiskFile(const std::filesystem::path& path, std::vector<uint8_t>& outBytes) {
+            outBytes.clear();
+            if (path.empty()) {
+                return false;
+            }
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec) || ec) {
+                return false;
+            }
+            const auto fileSize = std::filesystem::file_size(path, ec);
+            if (ec || fileSize == 0) {
+                return false;
+            }
+            std::ifstream in(path, std::ios::binary);
+            if (!in.is_open()) {
+                return false;
+            }
+            outBytes.resize(static_cast<size_t>(fileSize));
+            if (!in.read(reinterpret_cast<char*>(outBytes.data()), static_cast<std::streamsize>(fileSize))) {
+                outBytes.clear();
+                return false;
+            }
+            return true;
+        }
+
+        void WriteRawLocalDiskFileAtomically(const std::filesystem::path& target, std::span<const uint8_t> bytes) {
+            if (target.empty() || bytes.empty()) {
+                return;
+            }
+            std::error_code ec;
+            if (target.has_parent_path()) {
+                std::filesystem::create_directories(target.parent_path(), ec);
+                if (ec) {
+                    return;
+                }
+            }
+
+            static std::atomic<uint64_t> s_TmpCounter{0};
+            const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+            std::filesystem::path tempPath = target;
+            tempPath += ".tmp." + std::to_string(now) + "." + std::to_string(s_TmpCounter.fetch_add(1, std::memory_order_relaxed));
+
+            {
+                std::ofstream out(tempPath, std::ios::binary);
+                if (!out.is_open()) {
+                    return;
+                }
+                out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                out.flush();
+                if (!out.good()) {
+                    out.close();
+                    std::filesystem::remove(tempPath, ec);
+                    return;
+                }
+                out.close();
+                if (out.fail()) {
+                    std::filesystem::remove(tempPath, ec);
+                    return;
+                }
+            }
+
+#ifdef _WIN32
+            if (!MoveFileExW(tempPath.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                const DWORD err = GetLastError();
+                std::filesystem::remove(tempPath, ec);
+                if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION &&
+                    !(std::filesystem::is_regular_file(target, ec) && !ec)) {
+                    KITE_CORE_WARN("RHIShaderCompiler: Failed to persist shader disk cache '{}' (win32 error {})",
+                                   PathToUtf8(target), static_cast<uint32_t>(err));
+                }
+            }
+#else
+            std::filesystem::rename(tempPath, target, ec);
+            if (ec) {
+                std::filesystem::remove(tempPath, ec);
+            }
+#endif
+        }
+
+        std::string NormalizePrewarmDirString(std::string dir) {
+            std::replace(dir.begin(), dir.end(), '\\', '/');
+            while (!dir.empty() && dir.back() == '/') {
+                dir.pop_back();
+            }
+            return dir;
+        }
+    } // namespace
+
+    class RHIShaderCompiler::ScopedDxcWorker {
+    public:
+        explicit ScopedDxcWorker(RHIShaderCompiler& owner) : m_Owner(owner) {}
+        ~ScopedDxcWorker() {
+            if (m_Acquired) {
+                std::lock_guard<std::mutex> lock(m_Owner.m_WorkerPoolMutex);
+                m_Owner.m_IdleDxcWorkers.push_back(m_Worker);
+                if (m_Owner.m_ActiveDxcWorkers > 0) {
+                    --m_Owner.m_ActiveDxcWorkers;
+                }
+                m_Owner.m_WorkerIdleCv.notify_all();
+            }
+        }
+
+        bool Acquire(DxcWorkerContext& outWorker) {
+            {
+                std::lock_guard<std::mutex> lock(m_Owner.m_WorkerPoolMutex);
+                if (!m_Owner.m_IdleDxcWorkers.empty()) {
+                    m_Worker = m_Owner.m_IdleDxcWorkers.back();
+                    m_Owner.m_IdleDxcWorkers.pop_back();
+                    ++m_Owner.m_ActiveDxcWorkers;
+                    m_Acquired = true;
+                    outWorker = m_Worker;
+                    return true;
+                }
+                ++m_Owner.m_ActiveDxcWorkers;
+            }
+
+            DxcWorkerContext fresh{};
+            if (!m_Owner.CreateWorkerContext(fresh)) {
+                std::lock_guard<std::mutex> lock(m_Owner.m_WorkerPoolMutex);
+                if (m_Owner.m_ActiveDxcWorkers > 0) {
+                    --m_Owner.m_ActiveDxcWorkers;
+                }
+                m_Owner.m_WorkerIdleCv.notify_all();
+                return false;
+            }
+
+            m_Worker = fresh;
+            m_Acquired = true;
+            outWorker = m_Worker;
+            return true;
+        }
+
+    private:
+        RHIShaderCompiler& m_Owner;
+        DxcWorkerContext m_Worker{};
+        bool m_Acquired = false;
+    };
+
     // =========================================================================
     // RHIShaderCompiler Implementation
     // =========================================================================
@@ -424,8 +566,139 @@ namespace Kite::RHI {
         return s_Instance;
     }
 
+    RHIShaderCompiler::RHIShaderCompiler() {
+#ifdef _WIN32
+        if (const wchar_t* disable = _wgetenv(L"KITE_DISABLE_SHADER_DISK_CACHE"); disable && wcscmp(disable, L"1") == 0) {
+            m_DiskCacheEnabled = false;
+        }
+#else
+        if (const char* disable = std::getenv("KITE_DISABLE_SHADER_DISK_CACHE"); disable && std::strcmp(disable, "1") == 0) {
+            m_DiskCacheEnabled = false;
+        }
+#endif
+    }
+
     RHIShaderCompiler::~RHIShaderCompiler() {
         Shutdown();
+    }
+
+    std::filesystem::path RHIShaderCompiler::GetDefaultDiskCacheDirectory() {
+#ifdef _WIN32
+        if (const wchar_t* overrideDir = _wgetenv(L"KITE_SHADER_CACHE_DIR"); overrideDir && *overrideDir) {
+            return std::filesystem::path(overrideDir);
+        }
+        if (const wchar_t* localAppData = _wgetenv(L"LOCALAPPDATA"); localAppData && *localAppData) {
+            return std::filesystem::path(localAppData) / L"KiteEngine" / L"ShaderCache";
+        }
+        if (const wchar_t* userProfile = _wgetenv(L"USERPROFILE"); userProfile && *userProfile) {
+            return std::filesystem::path(userProfile) / L"AppData" / L"Local" / L"KiteEngine" / L"ShaderCache";
+        }
+#else
+        if (const char* overrideDir = std::getenv("KITE_SHADER_CACHE_DIR"); overrideDir && *overrideDir) {
+            return PathFromUtf8(overrideDir);
+        }
+        if (const char* xdgCache = std::getenv("XDG_CACHE_HOME"); xdgCache && *xdgCache) {
+            return PathFromUtf8(xdgCache) / "KiteEngine" / "ShaderCache";
+        }
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            return PathFromUtf8(home) / ".cache" / "KiteEngine" / "ShaderCache";
+        }
+#endif
+        std::error_code ec;
+        auto tempDir = std::filesystem::temp_directory_path(ec);
+        if (!ec && !tempDir.empty()) {
+            return tempDir / "KiteEngine" / "ShaderCache";
+        }
+        return std::filesystem::path("KiteEngine") / "ShaderCache";
+    }
+
+    void RHIShaderCompiler::SetDiskCacheEnabled(bool enable) {
+        std::scoped_lock lock(m_Mutex);
+        m_DiskCacheEnabled = enable;
+    }
+
+    bool RHIShaderCompiler::IsDiskCacheEnabled() const {
+        std::scoped_lock lock(m_Mutex);
+        return m_DiskCacheEnabled;
+    }
+
+    void RHIShaderCompiler::SetDiskCacheDirectory(const std::filesystem::path& dir) {
+        std::scoped_lock lock(m_Mutex);
+        m_DiskCacheDirectory = dir;
+    }
+
+    std::filesystem::path RHIShaderCompiler::GetDiskCacheDirectory() const {
+        std::scoped_lock lock(m_Mutex);
+        return m_DiskCacheDirectory.empty() ? GetDefaultDiskCacheDirectory() : m_DiskCacheDirectory;
+    }
+
+    void RHIShaderCompiler::SetCompileEventCallback(ShaderCompileEventCallback callback) {
+        std::lock_guard<std::mutex> lock(m_EventCallbackMutex);
+        m_CompileEventCallback = std::move(callback);
+    }
+
+    void RHIShaderCompiler::NotifyCompileEvent(std::string_view shaderName, std::string_view entryPoint, bool cacheHit) const {
+        ShaderCompileEventCallback cb;
+        {
+            std::lock_guard<std::mutex> lock(m_EventCallbackMutex);
+            cb = m_CompileEventCallback;
+        }
+        if (cb) {
+            cb(shaderName, entryPoint, cacheHit);
+        }
+    }
+
+    bool RHIShaderCompiler::CreateWorkerContext(DxcWorkerContext& outWorker) {
+        outWorker = {};
+        if (!m_DxcCreateInstanceFn) {
+            return false;
+        }
+        auto fnDxcCreateInstance = reinterpret_cast<DxcCreateInstanceProc>(m_DxcCreateInstanceFn);
+
+        IDxcUtils* pUtils = nullptr;
+        IDxcCompiler3* pCompiler = nullptr;
+        IDxcIncludeHandler* pIncludeHandler = nullptr;
+        HRESULT hr = S_OK;
+        {
+            // Serialize DXC factory creation; Compile() calls themselves run fully concurrently per worker.
+            std::scoped_lock createLock(m_Mutex);
+            if (!m_DxcCreateInstanceFn) {
+                return false;
+            }
+            hr = fnDxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&pUtils));
+            if (FAILED(hr) || !pUtils) {
+                return false;
+            }
+            hr = fnDxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&pCompiler));
+            if (FAILED(hr) || !pCompiler) {
+                pUtils->Release();
+                return false;
+            }
+            hr = pUtils->CreateDefaultIncludeHandler(&pIncludeHandler);
+            if (FAILED(hr)) {
+                pIncludeHandler = nullptr;
+            }
+        }
+
+        outWorker.Utils = pUtils;
+        outWorker.Compiler = pCompiler;
+        outWorker.IncludeHandler = pIncludeHandler;
+        return true;
+    }
+
+    void RHIShaderCompiler::DestroyWorkerContext(DxcWorkerContext& worker) {
+        if (worker.IncludeHandler) {
+            static_cast<IDxcIncludeHandler*>(worker.IncludeHandler)->Release();
+            worker.IncludeHandler = nullptr;
+        }
+        if (worker.Compiler) {
+            static_cast<IDxcCompiler3*>(worker.Compiler)->Release();
+            worker.Compiler = nullptr;
+        }
+        if (worker.Utils) {
+            static_cast<IDxcUtils*>(worker.Utils)->Release();
+            worker.Utils = nullptr;
+        }
     }
 
     bool RHIShaderCompiler::Init() {
@@ -435,23 +708,26 @@ namespace Kite::RHI {
     }
 
     void RHIShaderCompiler::Shutdown() {
+        {
+            std::unique_lock<std::mutex> poolLock(m_WorkerPoolMutex);
+            m_WorkerIdleCv.wait(poolLock, [this]() { return m_ActiveDxcWorkers == 0; });
+        }
+
         std::scoped_lock lock(m_Mutex);
-        if (!m_Initialized) return;
+        if (!m_Initialized && !m_DxcDll && !m_DxilDll) return;
 
-        if (m_DxcIncludeHandler) {
-            static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler)->Release();
-            m_DxcIncludeHandler = nullptr;
+        {
+            std::lock_guard<std::mutex> poolLock(m_WorkerPoolMutex);
+            for (auto& worker : m_IdleDxcWorkers) {
+                DestroyWorkerContext(worker);
+            }
+            m_IdleDxcWorkers.clear();
         }
 
-        if (m_DxcCompiler) {
-            static_cast<IDxcCompiler3*>(m_DxcCompiler)->Release();
-            m_DxcCompiler = nullptr;
-        }
-
-        if (m_DxcUtils) {
-            static_cast<IDxcUtils*>(m_DxcUtils)->Release();
-            m_DxcUtils = nullptr;
-        }
+        m_DxcIncludeHandler = nullptr;
+        m_DxcCompiler = nullptr;
+        m_DxcUtils = nullptr;
+        m_DxcCreateInstanceFn = nullptr;
 
         if (m_DxcDll) {
             FreeLibrary(static_cast<HMODULE>(m_DxcDll));
@@ -468,7 +744,7 @@ namespace Kite::RHI {
     }
 
     bool RHIShaderCompiler::LoadDXCLibrary() {
-        if (m_DxcDll) return true;
+        if (m_DxcDll && m_Initialized) return true;
 
         std::vector<std::filesystem::path> searchPaths;
 
@@ -516,28 +792,17 @@ namespace Kite::RHI {
             return false;
         }
 
-        IDxcUtils* pUtils = nullptr;
-        HRESULT hr = fnDxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&pUtils));
-        if (FAILED(hr) || !pUtils) {
-            KITE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcUtils instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
+        m_DxcCreateInstanceFn = reinterpret_cast<void*>(fnDxcCreateInstance);
+        DxcWorkerContext initialWorker{};
+        if (!CreateWorkerContext(initialWorker)) {
+            KITE_CORE_ERROR("RHIShaderCompiler: Failed to create initial IDxcUtils/IDxcCompiler3 worker instance!");
             Shutdown();
             return false;
         }
-        m_DxcUtils = pUtils;
 
-        IDxcCompiler3* pCompiler = nullptr;
-        hr = fnDxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&pCompiler));
-        if (FAILED(hr) || !pCompiler) {
-            KITE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcCompiler3 instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
-            Shutdown();
-            return false;
-        }
-        m_DxcCompiler = pCompiler;
-
-        IDxcIncludeHandler* pIncludeHandler = nullptr;
-        hr = pUtils->CreateDefaultIncludeHandler(&pIncludeHandler);
-        if (SUCCEEDED(hr)) {
-            m_DxcIncludeHandler = pIncludeHandler;
+        {
+            std::lock_guard<std::mutex> poolLock(m_WorkerPoolMutex);
+            m_IdleDxcWorkers.push_back(initialWorker);
         }
 
         m_Initialized = true;
@@ -546,7 +811,6 @@ namespace Kite::RHI {
     }
 
     RHIShaderCompileResult RHIShaderCompiler::Compile(const RHIShaderCompileDesc& desc) {
-        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
 
         if (desc.Source.empty()) {
@@ -554,29 +818,65 @@ namespace Kite::RHI {
             return result;
         }
 
-        if (TryLoadPrewarmed(desc, result)) {
+        bool allowDXCFallback = true;
+        bool writePrewarmOnCompile = false;
+        bool diskCacheEnabled = true;
+        std::string prewarmDir;
+        std::filesystem::path diskCacheDir;
+        {
+            std::scoped_lock lock(m_Mutex);
+            allowDXCFallback = m_AllowDXCFallback;
+            writePrewarmOnCompile = m_WritePrewarmOnCompile;
+            diskCacheEnabled = m_DiskCacheEnabled;
+            prewarmDir = m_PrewarmDirectory;
+            diskCacheDir = m_DiskCacheDirectory.empty() ? GetDefaultDiskCacheDirectory() : m_DiskCacheDirectory;
+        }
+
+        const SHA256Digest contentKey = ComputeContentKey(desc);
+        const std::string shaderLabel = desc.SourcePath.empty()
+            ? std::string("inline")
+            : std::filesystem::path(desc.SourcePath).filename().generic_string();
+
+        if (TryLoadPrewarmedWithKey(desc, contentKey, prewarmDir, result)) {
+            NotifyCompileEvent(shaderLabel, desc.EntryPoint, true);
             return result;
         }
 
-        if (!m_AllowDXCFallback) {
+        if (!allowDXCFallback) {
+            const std::string normPrewarm = NormalizePrewarmDirString(prewarmDir);
+            const std::string hex = contentKey.ToHex();
+            const std::string expectedVirtPath = normPrewarm.empty() ? (hex + ".kiteshader") : (normPrewarm + "/" + hex + ".kiteshader");
             result.ErrorMessage = "Prewarmed shader cache miss and runtime DXC fallback is disabled (" +
-                GetPrewarmedVirtualPath(desc) + ").";
+                expectedVirtPath + ").";
             return result;
         }
 
-        if (!m_Initialized) {
+        const bool useLocalDiskCache = diskCacheEnabled && !FileSystem::IsStrictPackageMode();
+        if (useLocalDiskCache && TryLoadDiskCacheWithKey(desc, contentKey, diskCacheDir, result)) {
+            NotifyCompileEvent(shaderLabel, desc.EntryPoint, true);
+            return result;
+        }
+
+        if (!IsInitialized()) {
             if (!Init()) {
                 result.ErrorMessage = "RHIShaderCompiler is not initialized and dxcompiler.dll could not be loaded.";
                 return result;
             }
         }
 
-        ++m_DXCCompileCount;
+        ScopedDxcWorker workerScope(*this);
+        DxcWorkerContext worker{};
+        if (!workerScope.Acquire(worker) || !worker.Compiler || !worker.Utils) {
+            result.ErrorMessage = "RHIShaderCompiler: Failed to acquire DXC compiler worker context.";
+            return result;
+        }
 
-        auto* pCompiler = static_cast<IDxcCompiler3*>(m_DxcCompiler);
+        m_DXCCompileCount.fetch_add(1, std::memory_order_relaxed);
+
+        auto* pCompiler = static_cast<IDxcCompiler3*>(worker.Compiler);
         Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
-            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
-                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(worker.Utils),
+                                     static_cast<IDxcIncludeHandler*>(worker.IncludeHandler),
                                      desc.SourcePath,
                                      desc.IncludeDirs));
         auto* pIncludeHandler = vfsIncludeHandler.Get();
@@ -752,19 +1052,17 @@ namespace Kite::RHI {
                     StageToString(desc.Stage), desc.EntryPoint, FormatToString(desc.Format), dataSize);
             }
 
-            // Extract reflection metadata
+            // Extract reflection metadata using this worker's own DXC instances (lock-free).
             if (desc.Format == RHIShaderFormat::SPIRV) {
-                // When compiling to SPIR-V, DXC doesn't output DXIL reflection blob.
-                // We reflect using HLSL source directly to get unified spaces, registers, variables and thread groups!
-                result.Reflection = ReflectFromSource(desc);
+                result.Reflection = ReflectFromSourceWithWorker(worker, desc);
                 ReconcileSPIRVDescriptorBindings(result.Bytecode, result.Reflection);
             } else {
                 IDxcBlob* pReflBlob = nullptr;
                 if (SUCCEEDED(pCompileResult->GetOutput(DXC_OUT_REFLECTION, IID_PPV_ARGS(&pReflBlob), nullptr)) && pReflBlob) {
-                    result.Reflection = Reflect(pReflBlob->GetBufferPointer(), pReflBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
+                    result.Reflection = ReflectWithUtils(worker.Utils, pReflBlob->GetBufferPointer(), pReflBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
                     pReflBlob->Release();
                 } else if (!result.Bytecode.Data.empty()) {
-                    result.Reflection = Reflect(result.Bytecode);
+                    result.Reflection = ReflectWithUtils(worker.Utils, result.Bytecode.GetData(), result.Bytecode.GetSize(), desc.Stage, desc.Format, desc.EntryPoint);
                 }
             }
         } else {
@@ -774,32 +1072,42 @@ namespace Kite::RHI {
 
         pCompileResult->Release();
 
-        if (m_WritePrewarmOnCompile && result.Success && result.Bytecode.IsValid()) {
-            CookedShaderMetadata meta;
-            meta.Format = desc.Format;
-            meta.Stage = desc.Stage;
-            meta.Optimization = desc.Optimization;
-            meta.GenerateDebugInfo = desc.GenerateDebugInfo;
-            meta.EnableVulkanDXLayout = desc.EnableVulkanDXLayout;
-            meta.BytecodeSize = static_cast<uint32_t>(result.Bytecode.Data.size());
-            meta.ContentKey = ComputeContentKey(desc);
-            meta.EntryPoint = desc.EntryPoint;
-            meta.ShaderModel = desc.ShaderModel;
-            meta.HLSLVersion = desc.HLSLVersion;
-            meta.VulkanTargetEnv = desc.VulkanTargetEnv;
-            meta.SourcePath = desc.SourcePath;
-
-            std::vector<uint8_t> cookedBytes;
-            std::string serErr;
-            if (CookedShaderCodec::Serialize(meta, result.Bytecode.Data, result.Reflection, cookedBytes, &serErr)) {
-                const std::string virtPath = GetPrewarmedVirtualPath(desc);
-                std::string ioErr;
-                if (!FileSystem::WriteBinaryFileAtomically(PathFromUtf8(virtPath), cookedBytes.data(), cookedBytes.size(), &ioErr)) {
-                    KITE_CORE_WARN("RHIShaderCompiler: Failed to persist prewarmed shader '{}': {}", virtPath, ioErr);
-                }
-            } else {
-                KITE_CORE_WARN("RHIShaderCompiler: Failed to serialize prewarmed shader: {}", serErr);
+        if (result.Success && result.Bytecode.IsValid()) {
+            if (useLocalDiskCache) {
+                SaveDiskCacheWithKey(desc, contentKey, diskCacheDir, result.Bytecode, result.Reflection);
             }
+
+            if (writePrewarmOnCompile) {
+                CookedShaderMetadata meta;
+                meta.Format = desc.Format;
+                meta.Stage = desc.Stage;
+                meta.Optimization = desc.Optimization;
+                meta.GenerateDebugInfo = desc.GenerateDebugInfo;
+                meta.EnableVulkanDXLayout = desc.EnableVulkanDXLayout;
+                meta.BytecodeSize = static_cast<uint32_t>(result.Bytecode.Data.size());
+                meta.ContentKey = contentKey;
+                meta.EntryPoint = desc.EntryPoint;
+                meta.ShaderModel = desc.ShaderModel;
+                meta.HLSLVersion = desc.HLSLVersion;
+                meta.VulkanTargetEnv = desc.VulkanTargetEnv;
+                meta.SourcePath = desc.SourcePath;
+
+                std::vector<uint8_t> cookedBytes;
+                std::string serErr;
+                if (CookedShaderCodec::Serialize(meta, result.Bytecode.Data, result.Reflection, cookedBytes, &serErr)) {
+                    const std::string normDir = NormalizePrewarmDirString(prewarmDir);
+                    const std::string hex = contentKey.ToHex();
+                    const std::string virtPath = normDir.empty() ? (hex + ".kiteshader") : (normDir + "/" + hex + ".kiteshader");
+                    std::string ioErr;
+                    if (!FileSystem::WriteBinaryFileAtomically(PathFromUtf8(virtPath), cookedBytes.data(), cookedBytes.size(), &ioErr)) {
+                        KITE_CORE_WARN("RHIShaderCompiler: Failed to persist prewarmed shader '{}': {}", virtPath, ioErr);
+                    }
+                } else {
+                    KITE_CORE_WARN("RHIShaderCompiler: Failed to serialize prewarmed shader: {}", serErr);
+                }
+            }
+
+            NotifyCompileEvent(shaderLabel, desc.EntryPoint, false);
         }
 
         return result;
@@ -1012,21 +1320,22 @@ namespace Kite::RHI {
             std::scoped_lock lock(m_Mutex);
             dir = m_PrewarmDirectory;
         }
-        std::replace(dir.begin(), dir.end(), '\\', '/');
-        while (!dir.empty() && dir.back() == '/') {
-            dir.pop_back();
-        }
+        dir = NormalizePrewarmDirString(std::move(dir));
         const std::string hex = ComputeContentKey(desc).ToHex();
         return dir.empty() ? (hex + ".kiteshader") : (dir + "/" + hex + ".kiteshader");
     }
 
-    bool RHIShaderCompiler::TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const {
+    bool RHIShaderCompiler::TryLoadPrewarmedWithKey(const RHIShaderCompileDesc& desc,
+                                                    const SHA256Digest& contentKey,
+                                                    const std::string& prewarmDir,
+                                                    RHIShaderCompileResult& outResult) const {
         if (desc.Source.empty()) {
             return false;
         }
 
-        const SHA256Digest contentKey = ComputeContentKey(desc);
-        const std::string virtPath = GetPrewarmedVirtualPath(desc);
+        const std::string normDir = NormalizePrewarmDirString(prewarmDir);
+        const std::string hex = contentKey.ToHex();
+        const std::string virtPath = normDir.empty() ? (hex + ".kiteshader") : (normDir + "/" + hex + ".kiteshader");
 
         std::vector<uint8_t> cookedBytes;
         if (!ReadBinaryFileAny(PathFromUtf8(virtPath), cookedBytes) || cookedBytes.empty()) {
@@ -1061,15 +1370,104 @@ namespace Kite::RHI {
         outResult.Bytecode = std::move(bytecode);
         outResult.Reflection = std::move(reflection);
 
-        {
-            std::scoped_lock lock(m_Mutex);
-            ++m_PrewarmHitCount;
-        }
+        m_PrewarmHitCount.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
 
+    bool RHIShaderCompiler::TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const {
+        if (desc.Source.empty()) {
+            return false;
+        }
+        std::string prewarmDir;
+        {
+            std::scoped_lock lock(m_Mutex);
+            prewarmDir = m_PrewarmDirectory;
+        }
+        const SHA256Digest contentKey = ComputeContentKey(desc);
+        return TryLoadPrewarmedWithKey(desc, contentKey, prewarmDir, outResult);
+    }
+
+    bool RHIShaderCompiler::TryLoadDiskCacheWithKey(const RHIShaderCompileDesc& desc,
+                                                    const SHA256Digest& contentKey,
+                                                    const std::filesystem::path& diskCacheDir,
+                                                    RHIShaderCompileResult& outResult) const {
+        if (desc.Source.empty() || diskCacheDir.empty()) {
+            return false;
+        }
+
+        const std::filesystem::path cachePath = diskCacheDir / (contentKey.ToHex() + ".kiteshader");
+        std::vector<uint8_t> cookedBytes;
+        if (!ReadRawLocalDiskFile(cachePath, cookedBytes)) {
+            return false;
+        }
+
+        CookedShaderMetadata meta;
+        RHIShaderBytecode bytecode;
+        RHIShaderReflection reflection;
+        std::string error;
+        if (!CookedShaderCodec::Deserialize(cookedBytes, meta, bytecode, reflection, &error)) {
+            KITE_CORE_WARN("RHIShaderCompiler: Ignoring corrupt disk cache shader '{}': {}", PathToUtf8(cachePath), error);
+            return false;
+        }
+
+        if (meta.ContentKey != contentKey ||
+            meta.Format != desc.Format ||
+            meta.Stage != desc.Stage ||
+            meta.EntryPoint != desc.EntryPoint) {
+            KITE_CORE_WARN("RHIShaderCompiler: Metadata/key mismatch in disk cache shader '{}'", PathToUtf8(cachePath));
+            return false;
+        }
+
+        outResult = RHIShaderCompileResult{};
+        outResult.Success = true;
+        outResult.IsCacheHit = true;
+        outResult.CachedPath = cachePath;
+        if (bytecode.SourceName.empty()) {
+            const std::string& srcRef = !desc.SourcePath.empty() ? desc.SourcePath : meta.SourcePath;
+            bytecode.SourceName = std::filesystem::path(srcRef).filename().generic_string();
+        }
+        outResult.Bytecode = std::move(bytecode);
+        outResult.Reflection = std::move(reflection);
+
+        m_DiskCacheHitCount.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+
+    void RHIShaderCompiler::SaveDiskCacheWithKey(const RHIShaderCompileDesc& desc,
+                                                 const SHA256Digest& contentKey,
+                                                 const std::filesystem::path& diskCacheDir,
+                                                 const RHIShaderBytecode& bytecode,
+                                                 const RHIShaderReflection& reflection) const {
+        if (diskCacheDir.empty() || !bytecode.IsValid()) {
+            return;
+        }
+
+        CookedShaderMetadata meta;
+        meta.Format = desc.Format;
+        meta.Stage = desc.Stage;
+        meta.Optimization = desc.Optimization;
+        meta.GenerateDebugInfo = desc.GenerateDebugInfo;
+        meta.EnableVulkanDXLayout = desc.EnableVulkanDXLayout;
+        meta.BytecodeSize = static_cast<uint32_t>(bytecode.Data.size());
+        meta.ContentKey = contentKey;
+        meta.EntryPoint = desc.EntryPoint;
+        meta.ShaderModel = desc.ShaderModel;
+        meta.HLSLVersion = desc.HLSLVersion;
+        meta.VulkanTargetEnv = desc.VulkanTargetEnv;
+        meta.SourcePath = desc.SourcePath;
+
+        std::vector<uint8_t> cookedBytes;
+        std::string serErr;
+        if (!CookedShaderCodec::Serialize(meta, bytecode.Data, reflection, cookedBytes, &serErr)) {
+            KITE_CORE_WARN("RHIShaderCompiler: Failed to serialize disk cache shader: {}", serErr);
+            return;
+        }
+
+        const std::filesystem::path cachePath = diskCacheDir / (contentKey.ToHex() + ".kiteshader");
+        WriteRawLocalDiskFileAtomically(cachePath, cookedBytes);
+    }
+
     RHIShaderCompileResult RHIShaderCompiler::CompileFromFile(const std::filesystem::path& filepath, const RHIShaderCompileDesc& desc) {
-        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
         std::string source;
         if (!ReadShaderTextAny(filepath, source)) {
@@ -1085,7 +1483,6 @@ namespace Kite::RHI {
     }
 
     RHIShaderCompileResult RHIShaderCompiler::CompileForActiveBackend(const RHIShaderCompileDesc& desc) {
-        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileDesc activeDesc = desc;
         auto backend = RHIDevice::Get().GetBackend();
         if (backend == RHIType::Vulkan) {
@@ -1097,9 +1494,14 @@ namespace Kite::RHI {
     }
 
     bool RHIShaderCompiler::Preprocess(const RHIShaderCompileDesc& desc, std::string& source, std::string& error) {
-        std::scoped_lock lock(m_Mutex);
         source.clear(); error.clear();
-        if (!m_Initialized && !Init()) { error="DXC initialization failed."; return false; }
+        if (!IsInitialized() && !Init()) { error="DXC initialization failed."; return false; }
+        ScopedDxcWorker workerScope(*this);
+        DxcWorkerContext worker{};
+        if (!workerScope.Acquire(worker) || !worker.Compiler || !worker.Utils) {
+            error = "Failed to acquire DXC compiler worker context.";
+            return false;
+        }
         std::vector<std::wstring> arguments{L"-P",L"-HV",ToWide(desc.HLSLVersion)};
         arguments.push_back(L"-D"); arguments.push_back(desc.Format==RHIShaderFormat::SPIRV?L"__spirv__=1":L"__directx__=1");
         if (desc.Format!=RHIShaderFormat::SPIRV) {arguments.push_back(L"-D");arguments.push_back(L"_DX12=1");}
@@ -1110,12 +1512,12 @@ namespace Kite::RHI {
         for (auto& argument:arguments) raw.push_back(argument.c_str());
         DxcBuffer buffer{desc.Source.data(),desc.Source.size(),DXC_CP_UTF8};
         Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
-            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
-                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(worker.Utils),
+                                     static_cast<IDxcIncludeHandler*>(worker.IncludeHandler),
                                      desc.SourcePath,
                                      desc.IncludeDirs));
         Microsoft::WRL::ComPtr<IDxcResult> result;
-        HRESULT hr=static_cast<IDxcCompiler3*>(m_DxcCompiler)->Compile(&buffer,raw.data(),static_cast<UINT32>(raw.size()),vfsIncludeHandler.Get(),IID_PPV_ARGS(&result));
+        HRESULT hr=static_cast<IDxcCompiler3*>(worker.Compiler)->Compile(&buffer,raw.data(),static_cast<UINT32>(raw.size()),vfsIncludeHandler.Get(),IID_PPV_ARGS(&result));
         if (FAILED(hr) || !result) {error="DXC preprocessing failed.";return false;}
         HRESULT status; result->GetStatus(&status);
         Microsoft::WRL::ComPtr<IDxcBlobUtf8> messages,output;
@@ -1682,26 +2084,21 @@ namespace Kite::RHI {
         return merged;
     }
 
-    RHIShaderReflection RHIShaderCompiler::Reflect(
+    RHIShaderReflection RHIShaderCompiler::ReflectWithUtils(
+        void* dxcUtils,
         const void* reflectionData,
         size_t reflectionSize,
         RHIShaderStage stage,
         RHIShaderFormat format,
-        const std::string& entryPoint)
+        const std::string& entryPoint) const
     {
-        std::scoped_lock lock(m_Mutex);
         RHIShaderReflection reflection;
         reflection.Stage = stage;
         reflection.Format = format;
         reflection.EntryPoint = entryPoint;
 
-        if (!m_Initialized) {
-            if (!Init()) return reflection;
-        }
-        if (!reflectionData || reflectionSize == 0) return reflection;
-
-        auto* pUtils = static_cast<IDxcUtils*>(m_DxcUtils);
-        if (!pUtils) return reflection;
+        auto* pUtils = static_cast<IDxcUtils*>(dxcUtils);
+        if (!pUtils || !reflectionData || reflectionSize == 0) return reflection;
 
         DxcBuffer buffer = {};
         buffer.Ptr = reflectionData;
@@ -1872,21 +2269,49 @@ namespace Kite::RHI {
         return reflection;
     }
 
+    RHIShaderReflection RHIShaderCompiler::Reflect(
+        const void* reflectionData,
+        size_t reflectionSize,
+        RHIShaderStage stage,
+        RHIShaderFormat format,
+        const std::string& entryPoint)
+    {
+        if (!IsInitialized() && !Init()) {
+            RHIShaderReflection reflection;
+            reflection.Stage = stage;
+            reflection.Format = format;
+            reflection.EntryPoint = entryPoint;
+            return reflection;
+        }
+        if (!reflectionData || reflectionSize == 0) {
+            RHIShaderReflection reflection;
+            reflection.Stage = stage;
+            reflection.Format = format;
+            reflection.EntryPoint = entryPoint;
+            return reflection;
+        }
+        ScopedDxcWorker workerScope(*this);
+        DxcWorkerContext worker{};
+        if (!workerScope.Acquire(worker) || !worker.Utils) {
+            RHIShaderReflection reflection;
+            reflection.Stage = stage;
+            reflection.Format = format;
+            reflection.EntryPoint = entryPoint;
+            return reflection;
+        }
+        return ReflectWithUtils(worker.Utils, reflectionData, reflectionSize, stage, format, entryPoint);
+    }
+
     RHIShaderReflection RHIShaderCompiler::Reflect(const RHIShaderBytecode& bytecode) {
         if (!bytecode.IsValid()) return RHIShaderReflection{};
         return Reflect(bytecode.GetData(), bytecode.GetSize(), bytecode.Stage, bytecode.Format, bytecode.EntryPoint);
     }
 
-    RHIShaderReflection RHIShaderCompiler::ReflectFromSource(const RHIShaderCompileDesc& desc) {
-        std::scoped_lock lock(m_Mutex);
-        if (!m_Initialized) {
-            if (!Init()) return RHIShaderReflection{};
-        }
-
-        auto* pCompiler = static_cast<IDxcCompiler3*>(m_DxcCompiler);
+    RHIShaderReflection RHIShaderCompiler::ReflectFromSourceWithWorker(const DxcWorkerContext& worker, const RHIShaderCompileDesc& desc) const {
+        auto* pCompiler = static_cast<IDxcCompiler3*>(worker.Compiler);
         Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
-            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
-                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(worker.Utils),
+                                     static_cast<IDxcIncludeHandler*>(worker.IncludeHandler),
                                      desc.SourcePath,
                                      desc.IncludeDirs));
         auto* pIncludeHandler = vfsIncludeHandler.Get();
@@ -1956,12 +2381,12 @@ namespace Kite::RHI {
         if (SUCCEEDED(hr) && pCompileResult) {
             IDxcBlob* pReflBlob = nullptr;
             if (SUCCEEDED(pCompileResult->GetOutput(DXC_OUT_REFLECTION, IID_PPV_ARGS(&pReflBlob), nullptr)) && pReflBlob) {
-                reflection = Reflect(pReflBlob->GetBufferPointer(), pReflBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
+                reflection = ReflectWithUtils(worker.Utils, pReflBlob->GetBufferPointer(), pReflBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
                 pReflBlob->Release();
             } else {
                 IDxcBlob* pObjBlob = nullptr;
                 if (SUCCEEDED(pCompileResult->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&pObjBlob), nullptr)) && pObjBlob) {
-                    reflection = Reflect(pObjBlob->GetBufferPointer(), pObjBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
+                    reflection = ReflectWithUtils(worker.Utils, pObjBlob->GetBufferPointer(), pObjBlob->GetBufferSize(), desc.Stage, desc.Format, desc.EntryPoint);
                     pObjBlob->Release();
                 }
             }
@@ -1969,6 +2394,16 @@ namespace Kite::RHI {
         }
 
         return reflection;
+    }
+
+    RHIShaderReflection RHIShaderCompiler::ReflectFromSource(const RHIShaderCompileDesc& desc) {
+        if (!IsInitialized() && !Init()) return RHIShaderReflection{};
+        ScopedDxcWorker workerScope(*this);
+        DxcWorkerContext worker{};
+        if (!workerScope.Acquire(worker) || !worker.Compiler || !worker.Utils) {
+            return RHIShaderReflection{};
+        }
+        return ReflectFromSourceWithWorker(worker, desc);
     }
 
 }

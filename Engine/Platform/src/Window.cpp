@@ -206,6 +206,8 @@ namespace Kite {
         m_Data.Width = props.Width;
         m_Data.Height = props.Height;
         m_Data.VSync = props.VSync;
+        m_Data.StartMaximized = props.Maximized;
+        m_Data.Visible = !props.StartHidden;
         m_Data.CustomTitlebar = props.CustomTitlebar;
         m_Data.GraphicsBackend = props.GraphicsBackend;
 
@@ -222,7 +224,9 @@ namespace Kite {
         // Direct3D 12 / Vulkan / NRI: do not create an OpenGL context
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
-        if (props.Maximized) {
+        if (props.StartHidden) {
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        } else if (props.Maximized) {
             glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
         }
 
@@ -419,6 +423,46 @@ namespace Kite {
         if (m_Window) {
             glfwRestoreWindow(m_Window);
         }
+    }
+
+    void Window::Show() {
+        if (!m_Window || m_Data.Visible) {
+            return;
+        }
+        m_Data.Visible = true;
+#ifdef _WIN32
+        if (HWND hwnd = glfwGetWin32Window(m_Window)) {
+            ShowWindow(hwnd, m_Data.StartMaximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+        } else {
+            glfwShowWindow(m_Window);
+            if (m_Data.StartMaximized) {
+                glfwMaximizeWindow(m_Window);
+            }
+            glfwFocusWindow(m_Window);
+        }
+#else
+        glfwShowWindow(m_Window);
+        if (m_Data.StartMaximized) {
+            glfwMaximizeWindow(m_Window);
+        }
+        glfwFocusWindow(m_Window);
+#endif
+        glfwPollEvents();
+        int actualWidth = 0, actualHeight = 0;
+        glfwGetFramebufferSize(m_Window, &actualWidth, &actualHeight);
+        if (actualWidth > 0 && actualHeight > 0) {
+            m_Data.Width = static_cast<u32>(actualWidth);
+            m_Data.Height = static_cast<u32>(actualHeight);
+        }
+    }
+
+    void Window::Hide() {
+        if (!m_Window || !m_Data.Visible) {
+            return;
+        }
+        m_Data.Visible = false;
+        glfwHideWindow(m_Window);
     }
 
     bool Window::IsMaximized() const {

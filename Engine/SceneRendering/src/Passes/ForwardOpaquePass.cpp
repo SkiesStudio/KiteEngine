@@ -577,23 +577,45 @@ namespace Kite::Passes {
             return false;
         }
 
+        const std::vector<RHIShaderMacro> skinnedMacros = { { "KITE_SKINNED_VERTEX", "1" } };
         const std::vector<RHIShaderMacro> indirectMacros = { { "KITE_INDIRECT_ARENA_FORWARD", "1" } };
-        return CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex, m_VertexShader, "ForwardOpaquePass VS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", { { "KITE_SKINNED_VERTEX", "1" } }) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainIndirectArena", RHIShaderStage::Vertex, m_VertexShaderIndirect, "ForwardOpaquePass Indirect VS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShader, "ForwardOpaquePass PS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShader, "ForwardOpaquePass SSSPS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShader, "ForwardOpaquePass ReflectionSSSPS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShaderIndirect, "ForwardOpaquePass Indirect PS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionPS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShaderIndirect, "ForwardOpaquePass Indirect SSSPS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionSSSPS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShader, "ForwardOpaquePass ReceiverPrepPS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShaderIndirect, "ForwardOpaquePass Indirect ReceiverPrepPS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShader, "ForwardOpaquePass DepthOnlyPS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShaderIndirect, "ForwardOpaquePass Indirect DepthOnlyPS", indirectMacros) &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDDGICapture", RHIShaderStage::Fragment, m_DDGICapturePixelShader, "ForwardOpaquePass DDGICapturePS");
+
+        std::vector<SceneShaderBatchItem> batch;
+        batch.reserve(16);
+        auto addItem = [&](const char* entry,
+                           RHIShaderStage stage,
+                           RHIShaderBytecode& target,
+                           const char* label,
+                           const std::vector<RHIShaderMacro>& macros = {}) {
+            SceneShaderBatchItem item;
+            item.Source = &shaderSource;
+            item.SourcePath = shaderPath;
+            item.EntryPoint = entry;
+            item.Stage = stage;
+            item.Macros = macros;
+            item.TargetBytecode = &target;
+            item.DiagnosticLabel = label;
+            batch.push_back(std::move(item));
+        };
+
+        addItem("VSMain", RHIShaderStage::Vertex, m_VertexShader, "ForwardOpaquePass VS");
+        addItem("VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", skinnedMacros);
+        addItem("VSMainIndirectArena", RHIShaderStage::Vertex, m_VertexShaderIndirect, "ForwardOpaquePass Indirect VS", indirectMacros);
+        addItem("PSMain", RHIShaderStage::Fragment, m_PixelShader, "ForwardOpaquePass PS");
+        addItem("PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS");
+        addItem("PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShader, "ForwardOpaquePass SSSPS");
+        addItem("PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShader, "ForwardOpaquePass ReflectionSSSPS");
+        addItem("PSMain", RHIShaderStage::Fragment, m_PixelShaderIndirect, "ForwardOpaquePass Indirect PS", indirectMacros);
+        addItem("PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionPS", indirectMacros);
+        addItem("PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShaderIndirect, "ForwardOpaquePass Indirect SSSPS", indirectMacros);
+        addItem("PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionSSSPS", indirectMacros);
+        addItem("PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShader, "ForwardOpaquePass ReceiverPrepPS");
+        addItem("PSReceiverPrepMain", RHIShaderStage::Fragment, m_ReceiverPrepPixelShaderIndirect, "ForwardOpaquePass Indirect ReceiverPrepPS", indirectMacros);
+        addItem("PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShader, "ForwardOpaquePass DepthOnlyPS");
+        addItem("PSDepthOnlyMain", RHIShaderStage::Fragment, m_DepthOnlyPixelShaderIndirect, "ForwardOpaquePass Indirect DepthOnlyPS", indirectMacros);
+        addItem("PSDDGICapture", RHIShaderStage::Fragment, m_DDGICapturePixelShader, "ForwardOpaquePass DDGICapturePS");
+
+        return CompileSceneShaderBatch(device, batch);
     }
 
     bool ForwardOpaquePass::CreatePipelineLayout() {

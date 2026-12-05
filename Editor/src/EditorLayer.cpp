@@ -76,6 +76,14 @@ EditorLayer::EditorLayer(const std::filesystem::path& startupProject)
 void EditorLayer::OnAttach() {
     KITE_INFO("EditorLayer attached - Initializing Kite Editor Environment");
 
+    auto reportStartup = [this](float fraction, std::string_view stage, std::string_view detail = {}) {
+        if (m_StartupProgressCallback) {
+            m_StartupProgressCallback(fraction, stage, detail);
+        }
+    };
+
+    reportStartup(0.22f, "Initializing audio & physics...", "AudioEngine & Jolt PhysicsScene");
+
     // Initialize Audio Subsystem
     Kite::AudioEngine::Init();
 
@@ -97,7 +105,19 @@ void EditorLayer::OnAttach() {
     ApplyProjectPhysicsSettingsToEditor();
 
     // 3. Decoupled Multi-Pass Scene Renderer (Phase 21)
+    reportStartup(0.28f, "Initializing render pipeline & shaders...", {});
+    struct RenderProgressGuard {
+        ~RenderProgressGuard() { Kite::RenderService::Get().SetInitProgressCallback({}); }
+    } renderProgressGuard;
+    Kite::RenderService::Get().SetInitProgressCallback([this](float renderFrac, std::string_view stageLabel) {
+        if (m_StartupProgressCallback) {
+            const float mapped = 0.28f + std::clamp(renderFrac, 0.0f, 1.0f) * (0.82f - 0.28f);
+            m_StartupProgressCallback(mapped, stageLabel, {});
+        }
+    });
     if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
+
+    reportStartup(0.83f, "Creating editor viewport & panels...", {});
 
 
     // 4. Offscreen RHI Viewport Target (Direct3D 12 / Vulkan)
@@ -332,6 +352,7 @@ void EditorLayer::OnAttach() {
     });
     m_PluginsPanel.SetActiveProject(Kite::Project::GetActive(), m_CurrentProjectPath);
 
+    reportStartup(0.88f, "Loading project & startup scene...", Kite::PathToUtf8(m_CurrentProjectPath.filename()));
     if (!m_CurrentProjectPath.empty()) OpenProject(m_CurrentProjectPath);
     else {
         SyncProjectScriptEnvironment();
@@ -339,6 +360,7 @@ void EditorLayer::OnAttach() {
         ApplyProjectRenderSettingsToEditor();
     }
 
+    reportStartup(0.94f, "Loading project plugins...", {});
     m_PluginSession = std::make_unique<Kite::PluginProjectSession>(Kite::GetPluginSessionEnvironment());
     std::string pluginError;
     if (!m_PluginSession->Bind(pluginError)) throw std::runtime_error(pluginError);
@@ -354,6 +376,7 @@ void EditorLayer::OnAttach() {
         [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
     m_SceneSavedData = SerializeEditorScene();
     m_Attaching = false;
+    reportStartup(0.97f, "Finalizing editor workspace...", {});
     Kite::Application::Get().GetWindow().SetWindowCloseCallback([this](const Kite::WindowCloseEvent&) {
         Kite::Application::Get().GetWindow().CancelCloseRequest(); RequestClose();
     });

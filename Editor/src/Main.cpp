@@ -1,5 +1,6 @@
 #include "EditorStartup.hpp"
 #include "EditorStartupConfig.hpp"
+#include "EditorSplashScreen.hpp"
 #include "EditorPreferences.hpp"
 #include <Kite/Application.hpp>
 #include <Kite/EngineSubsystem.hpp>
@@ -11,6 +12,7 @@
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHISwitcher.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHIMeshRegistry.hpp>
@@ -19,6 +21,7 @@
 #include <Kite/Profiler.hpp>
 #include "EditorLayer.hpp"
 #include "VisualCapture.hpp"
+#include <cstdlib>
 #include <exception>
 #include <csignal>
 #include <cstdio>
@@ -344,12 +347,58 @@ int EditorMain(int argc, char** argv) {
             }
         };
 
+        const bool noSplashEnv = []() {
+            if (const char* v = std::getenv("KITE_NO_SPLASH")) {
+                return std::string_view(v) == "1";
+            }
+            return false;
+        }();
+        const bool suppressSplash = noSplashEnv ||
+                                    restarting ||
+                                    verifyEmptyStartup ||
+                                    verifyStartup ||
+                                    verifyProfilerPanel ||
+                                    verifyDebugDraw ||
+                                    verifySimulation ||
+                                    verifyPluginWorkflow ||
+                                    verifyPluginRecovery ||
+                                    verifyRestartExit ||
+                                    verifyRestartFrameFailure ||
+                                    !capturePlanPath.empty() ||
+                                    !startupRejection.empty();
+
+        std::string projectDisplayName = startupPath.empty()
+            ? std::string("Empty Project")
+            : Kite::PathToUtf8(startupPath.stem());
+        const char* backendDisplayName =
+            (rhiConfig.PreferredBackend == Kite::RHI::RHIType::Vulkan) ? "Vulkan 1.3" : "Direct3D 12";
+
+        Kite::EditorSplashScreen splash;
+        if (!suppressSplash) {
+            splash.Start(projectDisplayName, backendDisplayName);
+            splash.SetProgress(0.05f, "Opening project...", projectDisplayName);
+        }
+
+        struct ShaderEventCallbackGuard {
+            ~ShaderEventCallbackGuard() {
+                Kite::RHI::RHIShaderCompiler::Get().SetCompileEventCallback({});
+            }
+        } shaderEventGuard;
+
+        if (!suppressSplash) {
+            Kite::RHI::RHIShaderCompiler::Get().SetCompileEventCallback(
+                [&splash](std::string_view shaderName, std::string_view entryPoint, bool cacheHit) {
+                    splash.RecordShaderEvent(shaderName, entryPoint, cacheHit);
+                });
+        }
+
         Kite::ApplicationSpecification spec{
             .Name = "Kite Editor",
             .Width = 1280,
             .Height = 720,
             .VSync = Kite::EditorPreferences::LoadVSync(),
             .Maximized = true,
+            .StartHidden = !suppressSplash,
             .CustomTitlebar = true,
             .GraphicsBackend = activeAPI
         };
@@ -366,14 +415,26 @@ int EditorMain(int argc, char** argv) {
                 try {
                     activeAPI = api;
                     spec.GraphicsBackend = api;
+                    if (!suppressSplash) {
+                        const char* activeLabel = (api == Kite::GraphicsAPI::Vulkan) ? "Vulkan 1.3" : "Direct3D 12";
+                        splash.SetProgress(0.10f, "Initializing graphics device & window...", activeLabel);
+                    }
                     app = std::make_unique<Kite::Application>(spec);
                     app->RegisterService(std::make_shared<PhysicsApplicationService>());
+                    if (!suppressSplash) {
+                        splash.SetProgress(0.18f, "Initializing UI context & swapchain...", {});
+                    }
                     app->SetUIContext(std::make_unique<Kite::ImGuiLayer>(Kite::ToImGuiBackend(api)));
                     auto* ui = static_cast<Kite::ImGuiLayer*>(app->GetUIContext());
                     app->SetRenderContext(ui->CreateRenderContext(app->GetWindow()));
                     if (Kite::RHI::ScopedRHIFault::Invoke("ProductUI", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
                         throw std::runtime_error("Injected rejection after native UI readiness");
                     editorLayer = std::make_shared<EditorLayer>(startupPath);
+                    if (!suppressSplash) {
+                        editorLayer->SetStartupProgressCallback([&splash](float fraction, std::string_view stage, std::string_view detail) {
+                            splash.SetProgress(fraction, stage, detail);
+                        });
+                    }
                     if (restarting) editorLayer->SetExpectedPluginSnapshot(expectedPluginSnapshot);
                     if (safeMode) editorLayer->GetPluginsPanel().SetSafeMode(true);
                     app->PushLayer(editorLayer);
@@ -391,6 +452,9 @@ int EditorMain(int argc, char** argv) {
             if (!initialized) {
                 KITE_ERROR("No requested backend could initialize the complete Editor");
                 return 1;
+            }
+            if (!suppressSplash) {
+                splash.SetProgress(0.98f, "Initializing engine subsystems...", {});
             }
             Kite::RegisterCoreEngineSubsystems();
             {
@@ -411,6 +475,19 @@ int EditorMain(int argc, char** argv) {
             if (!Kite::EngineSubsystemRegistry::Get().InitAll(&subsystemInitError)) {
                 KITE_ERROR("Engine subsystem initialization failed: {0}", subsystemInitError);
                 return 1;
+            }
+            {
+                const auto& shaderCompiler = Kite::RHI::RHIShaderCompiler::Get();
+                KITE_INFO("Editor startup shader cache summary: disk_hits={0}, prewarm_hits={1}, dxc_compiles={2}",
+                          shaderCompiler.GetDiskCacheHitCount(),
+                          shaderCompiler.GetPrewarmHitCount(),
+                          shaderCompiler.GetDXCCompileCount());
+            }
+            if (!suppressSplash) {
+                Kite::RHI::RHIShaderCompiler::Get().SetCompileEventCallback({});
+                splash.SetProgress(1.0f, "Ready — launching Kite Editor...", {});
+                splash.Close();
+                app->GetWindow().Show();
             }
             if (restarting) {
                 const auto* session = editorLayer->GetPluginSession();

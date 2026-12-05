@@ -15,6 +15,8 @@
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
+#include <Kite/JobSystem.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -85,6 +87,83 @@ namespace Kite::Passes {
             *outReflection = result.Reflection;
         }
         return true;
+    }
+
+    struct SceneShaderBatchItem {
+        const std::string* Source = nullptr;
+        std::filesystem::path SourcePath;
+        std::string EntryPoint;
+        RHI::RHIShaderStage Stage = RHI::RHIShaderStage::Vertex;
+        std::string ShaderModel = "6_0";
+        std::vector<RHI::RHIShaderMacro> Macros;
+        RHI::RHIShaderBytecode* TargetBytecode = nullptr;
+        std::string DiagnosticLabel;
+        bool Optional = false;
+    };
+
+    inline bool CompileSceneShaderBatch(const RHI::RHIDevice& device,
+                                        std::vector<SceneShaderBatchItem>& items) {
+        if (items.empty()) {
+            return true;
+        }
+
+        const auto format = (device.GetCapabilities().ActiveBackend == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        const auto libIncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+
+        std::vector<RHI::RHIShaderCompileDesc> descs(items.size());
+        for (size_t i = 0; i < items.size(); ++i) {
+            auto& d = descs[i];
+            if (items[i].Source) {
+                d.Source = *items[i].Source;
+            }
+            d.SourcePath = PathToUtf8(items[i].SourcePath);
+            if (items[i].SourcePath.has_parent_path()) {
+                d.IncludeDirs.push_back(PathToUtf8(items[i].SourcePath.parent_path()));
+            }
+            for (const auto& dir : libIncludeDirs) {
+                d.IncludeDirs.push_back(dir);
+            }
+            d.EntryPoint = items[i].EntryPoint;
+            d.Stage = items[i].Stage;
+            d.HLSLVersion = "2021";
+            d.ShaderModel = items[i].ShaderModel.empty() ? "6_0" : items[i].ShaderModel;
+            d.Macros = items[i].Macros;
+            d.Format = format;
+            d.Optimization = true;
+        }
+
+        std::vector<RHI::RHIShaderCompileResult> results(items.size());
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+        const bool useParallel = items.size() > 1 &&
+                                 JobSystem::IsInitialized() &&
+                                 JobSystem::IsValidSchedulerContext() &&
+                                 JobSystem::GetTotalThreadCount() > 1;
+        if (useParallel) {
+            JobSystem::ParallelFor(static_cast<u32>(items.size()), [&](u32 idx) {
+                results[idx] = compiler.Compile(descs[idx]);
+            }, 1u);
+        } else {
+            for (size_t idx = 0; idx < items.size(); ++idx) {
+                results[idx] = compiler.Compile(descs[idx]);
+            }
+        }
+
+        bool allRequiredSucceeded = true;
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (!results[i].Success || !results[i].Bytecode.IsValid()) {
+                if (!items[i].Optional) {
+                    KITE_CORE_ERROR("{0} ({1}): {2}", items[i].DiagnosticLabel, items[i].EntryPoint, results[i].ErrorMessage);
+                    allRequiredSucceeded = false;
+                }
+                continue;
+            }
+            if (items[i].TargetBytecode) {
+                *items[i].TargetBytecode = std::move(results[i].Bytecode);
+            }
+        }
+        return allRequiredSucceeded;
     }
 
     inline RHI::RHIGraphicsPipelineDesc BuildFullscreenGraphicsPipelineDesc(

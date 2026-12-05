@@ -7,10 +7,14 @@
 #include <NRI.h>
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <filesystem>
 #include <cstdint>
 #include <mutex>
+#include <atomic>
+#include <condition_variable>
+#include <functional>
 
 namespace Kite::RHI {
 
@@ -208,9 +212,11 @@ namespace Kite::RHI {
 
     class RHIShaderCompiler {
     public:
+        using ShaderCompileEventCallback = std::function<void(std::string_view shaderName, std::string_view entryPoint, bool cacheHit)>;
+
         KITE_API static RHIShaderCompiler& Get();
 
-        RHIShaderCompiler() = default;
+        KITE_API RHIShaderCompiler();
         KITE_API ~RHIShaderCompiler();
 
         RHIShaderCompiler(const RHIShaderCompiler&) = delete;
@@ -313,18 +319,28 @@ namespace Kite::RHI {
         }
 
         uint64_t GetPrewarmHitCount() const {
-            std::scoped_lock lock(m_Mutex);
-            return m_PrewarmHitCount;
+            return m_PrewarmHitCount.load(std::memory_order_relaxed);
+        }
+        KITE_API uint64_t GetDiskCacheHitCount() const {
+            return m_DiskCacheHitCount.load(std::memory_order_relaxed);
         }
         uint64_t GetDXCCompileCount() const {
-            std::scoped_lock lock(m_Mutex);
-            return m_DXCCompileCount;
+            return m_DXCCompileCount.load(std::memory_order_relaxed);
         }
         void ResetStats() {
-            std::scoped_lock lock(m_Mutex);
-            m_PrewarmHitCount = 0;
-            m_DXCCompileCount = 0;
+            m_PrewarmHitCount.store(0, std::memory_order_relaxed);
+            m_DiskCacheHitCount.store(0, std::memory_order_relaxed);
+            m_DXCCompileCount.store(0, std::memory_order_relaxed);
         }
+
+        // Local persistent .kiteshader disk cache (for development / Editor sessions; bypassed under StrictPackageMode or !AllowDXCFallback)
+        KITE_API static std::filesystem::path GetDefaultDiskCacheDirectory();
+        KITE_API void SetDiskCacheEnabled(bool enable);
+        KITE_API bool IsDiskCacheEnabled() const;
+        KITE_API void SetDiskCacheDirectory(const std::filesystem::path& dir);
+        KITE_API std::filesystem::path GetDiskCacheDirectory() const;
+
+        KITE_API void SetCompileEventCallback(ShaderCompileEventCallback callback);
 
         // Extract shader reflection directly from compiled shader reflection blob or DXIL container
         KITE_API RHIShaderReflection Reflect(const void* reflectionData, size_t reflectionSize, RHIShaderStage stage, RHIShaderFormat format, const std::string& entryPoint = "main");
@@ -348,22 +364,65 @@ namespace Kite::RHI {
         KITE_API static const char* StageToString(RHIShaderStage stage);
 
     private:
+        struct DxcWorkerContext {
+            void* Utils = nullptr;          // IDxcUtils*
+            void* Compiler = nullptr;       // IDxcCompiler3*
+            void* IncludeHandler = nullptr; // IDxcIncludeHandler*
+        };
+
+        class ScopedDxcWorker;
+        friend class ScopedDxcWorker;
+
         KITE_API bool LoadDXCLibrary();
+        bool CreateWorkerContext(DxcWorkerContext& outWorker);
+        void DestroyWorkerContext(DxcWorkerContext& worker);
+        bool TryLoadPrewarmedWithKey(const RHIShaderCompileDesc& desc,
+                                     const SHA256Digest& contentKey,
+                                     const std::string& prewarmDir,
+                                     RHIShaderCompileResult& outResult) const;
+        bool TryLoadDiskCacheWithKey(const RHIShaderCompileDesc& desc,
+                                     const SHA256Digest& contentKey,
+                                     const std::filesystem::path& diskCacheDir,
+                                     RHIShaderCompileResult& outResult) const;
+        void SaveDiskCacheWithKey(const RHIShaderCompileDesc& desc,
+                                  const SHA256Digest& contentKey,
+                                  const std::filesystem::path& diskCacheDir,
+                                  const RHIShaderBytecode& bytecode,
+                                  const RHIShaderReflection& reflection) const;
+        void NotifyCompileEvent(std::string_view shaderName, std::string_view entryPoint, bool cacheHit) const;
+        RHIShaderReflection ReflectWithUtils(void* dxcUtils,
+                                             const void* reflectionData,
+                                             size_t reflectionSize,
+                                             RHIShaderStage stage,
+                                             RHIShaderFormat format,
+                                             const std::string& entryPoint) const;
+        RHIShaderReflection ReflectFromSourceWithWorker(const DxcWorkerContext& worker,
+                                                        const RHIShaderCompileDesc& desc) const;
 
     private:
         mutable std::recursive_mutex m_Mutex;
         bool m_Initialized = false;
         bool m_AllowDXCFallback = true;
         bool m_WritePrewarmOnCompile = false;
+        bool m_DiskCacheEnabled = true;
         std::string m_PrewarmDirectory = "shaders/compiled";
-        mutable uint64_t m_PrewarmHitCount = 0;
-        mutable uint64_t m_DXCCompileCount = 0;
+        std::filesystem::path m_DiskCacheDirectory;
+        mutable std::atomic<uint64_t> m_PrewarmHitCount{0};
+        mutable std::atomic<uint64_t> m_DiskCacheHitCount{0};
+        mutable std::atomic<uint64_t> m_DXCCompileCount{0};
         std::filesystem::path m_DefaultCacheDirectory = std::filesystem::temp_directory_path() / "KiteEngine" / "ShaderCache";
         void* m_DxcDll = nullptr;
         void* m_DxilDll = nullptr;
+        void* m_DxcCreateInstanceFn = nullptr;
         void* m_DxcUtils = nullptr;          // IDxcUtils*
         void* m_DxcCompiler = nullptr;       // IDxcCompiler3*
         void* m_DxcIncludeHandler = nullptr; // IDxcIncludeHandler*
+        mutable std::mutex m_WorkerPoolMutex;
+        std::condition_variable m_WorkerIdleCv;
+        std::vector<DxcWorkerContext> m_IdleDxcWorkers;
+        size_t m_ActiveDxcWorkers = 0;
+        mutable std::mutex m_EventCallbackMutex;
+        ShaderCompileEventCallback m_CompileEventCallback;
     };
 
 }

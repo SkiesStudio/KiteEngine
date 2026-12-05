@@ -64,6 +64,23 @@ if(KITE_BUILD_SHARED_ENGINE)
     set_tests_properties(KiteEngineHostBoundaryTests PROPERTIES LABELS "boundary;cpu" TIMEOUT 120)
 endif()
 
+add_executable(KiteShaderCacheAndParallelTests
+    src/Test_ShaderCacheAndParallel.cpp
+)
+target_link_libraries(KiteShaderCacheAndParallelTests PRIVATE
+    Kite::Engine
+)
+kite_stage_runtime_dlls(KiteShaderCacheAndParallelTests WITH_DXC)
+if(MSVC)
+    target_compile_options(KiteShaderCacheAndParallelTests PRIVATE /FS)
+endif()
+
+add_test(
+    NAME KiteShaderCacheAndParallelTests
+    COMMAND KiteShaderCacheAndParallelTests
+)
+set_tests_properties(KiteShaderCacheAndParallelTests PROPERTIES LABELS "rhi;cpu" TIMEOUT 120)
+
 add_executable(KiteRenderDiagnosticsTests
     src/Test_RenderDiagnostics.cpp
     src/Test_ProfilerPanelHeaderGuard.cpp

@@ -3,6 +3,7 @@
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
+#include <Kite/JobSystem.hpp>
 
 #include <algorithm>
 #include <array>
@@ -728,58 +729,145 @@ namespace Kite {
             : RHI::RHIShaderFormat::DXIL;
 
         const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
-        auto compile = [&](const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr, std::span<const RHI::RHIShaderMacro> extraMacros = {}) -> bool {
-            RHI::LoadedShaderSource loaded;
-            std::string loadErr;
-            if (!RHI::RHIShaderLibrary::Get().LoadShader(path, loaded, &loadErr)) {
-                std::string msg = std::string("VIS_BUFFER_SHADER_LOAD(") + path + "): " + loadErr;
-                if (errOut) *errOut = msg;
-                else m_Diagnostic = std::move(msg);
+        const std::string cubeCapacityStr = std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube));
+
+        RHI::LoadedShaderSource rasterSrc;
+        RHI::LoadedShaderSource resolveSrc;
+        RHI::LoadedShaderSource matEvalSrc;
+        RHI::LoadedShaderSource deferredLightSrc;
+        RHI::LoadedShaderSource stage1ExtractSrc;
+        RHI::LoadedShaderSource meshShaderSrc;
+        std::string loadErr;
+
+        auto loadRequired = [&](const char* path, RHI::LoadedShaderSource& outSrc) -> bool {
+            if (!RHI::RHIShaderLibrary::Get().LoadShader(path, outSrc, &loadErr)) {
+                m_Diagnostic = std::string("VIS_BUFFER_SHADER_LOAD(") + path + "): " + loadErr;
                 return false;
             }
-            RHI::RHIShaderCompileDesc cd{};
-            cd.Source = std::move(loaded.Source);
-            cd.SourcePath = std::move(loaded.VirtualPath);
-            cd.IncludeDirs = std::move(loaded.IncludeDirs);
-            cd.EntryPoint = entry;
-            cd.Stage = stage;
-            cd.Format = fmt;
-            cd.ShaderModel = sm;
-            cd.HLSLVersion = "2021";
-            cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
-            cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
-            for (const auto& m : extraMacros) {
-                cd.Macros.push_back(m);
-            }
-            const auto res = compiler.Compile(cd);
-            if (!res.Success) {
-                std::string msg = std::string("VIS_BUFFER_SHADER(") + path + ":" + entry + "): " + res.ErrorMessage;
-                if (errOut) *errOut = msg;
-                else m_Diagnostic = std::move(msg);
-                return false;
-            }
-            out = res.Bytecode;
-            return out.IsValid();
+            return true;
         };
 
-        if (!compile("VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_RasterVSDirect) ||
-            !compile("VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_RasterVSIndirect) ||
-            !compile("VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_RasterPS) ||
-            !compile("VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS) ||
-            !compile("VisMaterialEvaluate.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_MatEvalCS) ||
-            !compile("VisDeferredLighting.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_DeferredLightCS) ||
-            !compile("VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_Stage1ExtractCS)) {
+        if (!loadRequired("VisBufferRaster.hlsl", rasterSrc) ||
+            !loadRequired("VisBufferResolve.hlsl", resolveSrc) ||
+            !loadRequired("VisMaterialEvaluate.hlsl", matEvalSrc) ||
+            !loadRequired("VisDeferredLighting.hlsl", deferredLightSrc) ||
+            !loadRequired("VisBufferStage1Extract.hlsl", stage1ExtractSrc)) {
+            return false;
+        }
+
+        const bool wantMeshShaders = RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface && m_MeshRasterLayout.IsValid();
+        bool meshSourceLoaded = false;
+        std::string meshLoadErr;
+        if (wantMeshShaders) {
+            meshSourceLoaded = RHI::RHIShaderLibrary::Get().LoadShader("VisBufferMeshShader.hlsl", meshShaderSrc, &meshLoadErr);
+        }
+
+        struct CompileJob {
+            RHI::RHIShaderCompileDesc Desc;
+            std::string PathLabel;
+        };
+        std::vector<CompileJob> jobs;
+        jobs.reserve(16);
+
+        auto pushJob = [&](const RHI::LoadedShaderSource& src,
+                           const char* pathLabel,
+                           const char* entry,
+                           RHI::RHIShaderStage stage,
+                           const char* sm = "6_0",
+                           std::span<const RHI::RHIShaderMacro> extraMacros = {}) -> size_t {
+            CompileJob job{};
+            job.PathLabel = pathLabel;
+            job.Desc.Source = src.Source;
+            job.Desc.SourcePath = src.VirtualPath;
+            job.Desc.IncludeDirs = src.IncludeDirs;
+            job.Desc.EntryPoint = entry;
+            job.Desc.Stage = stage;
+            job.Desc.Format = fmt;
+            job.Desc.ShaderModel = sm;
+            job.Desc.HLSLVersion = "2021";
+            job.Desc.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cubeCapacityStr });
+            job.Desc.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            for (const auto& m : extraMacros) {
+                job.Desc.Macros.push_back(m);
+            }
+            const size_t index = jobs.size();
+            jobs.push_back(std::move(job));
+            return index;
+        };
+
+        const size_t idxRasterVSDirect = pushJob(rasterSrc, "VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex);
+        const size_t idxRasterVSIndirect = pushJob(rasterSrc, "VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex);
+        const size_t idxRasterPS = pushJob(rasterSrc, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment);
+        const size_t idxResolveCS = pushJob(resolveSrc, "VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
+        const size_t idxMatEvalCS = pushJob(matEvalSrc, "VisMaterialEvaluate.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
+        const size_t idxDeferredCS = pushJob(deferredLightSrc, "VisDeferredLighting.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
+        const size_t idxStage1CS = pushJob(stage1ExtractSrc, "VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute);
+
+        const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
+        const std::array<RHI::RHIShaderMacro, 1> cutoutMacros{ cutoutMacro };
+
+        size_t idxCutoutVSDirect = SIZE_MAX, idxCutoutVSIndirect = SIZE_MAX, idxCutoutPS = SIZE_MAX;
+        if (m_CutoutRasterLayout.IsValid()) {
+            idxCutoutVSDirect = pushJob(rasterSrc, "VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, "6_0", cutoutMacros);
+            idxCutoutVSIndirect = pushJob(rasterSrc, "VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, "6_0", cutoutMacros);
+            idxCutoutPS = pushJob(rasterSrc, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, "6_0", cutoutMacros);
+        }
+
+        size_t idxMeshTS = SIZE_MAX, idxMeshMS = SIZE_MAX, idxMeshPS = SIZE_MAX;
+        size_t idxCutoutMeshTS = SIZE_MAX, idxCutoutMeshMS = SIZE_MAX, idxCutoutMeshPS = SIZE_MAX;
+        if (wantMeshShaders && meshSourceLoaded) {
+            idxMeshTS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, "6_5");
+            idxMeshMS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, "6_5");
+            idxMeshPS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, "6_5");
+            if (m_CutoutMeshRasterLayout.IsValid()) {
+                idxCutoutMeshTS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, "6_5", cutoutMacros);
+                idxCutoutMeshMS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, "6_5", cutoutMacros);
+                idxCutoutMeshPS = pushJob(meshShaderSrc, "VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, "6_5", cutoutMacros);
+            }
+        }
+
+        std::vector<RHI::RHIShaderCompileResult> results(jobs.size());
+        const bool useParallel = jobs.size() > 1 &&
+                                 JobSystem::IsInitialized() &&
+                                 JobSystem::IsValidSchedulerContext() &&
+                                 JobSystem::GetTotalThreadCount() > 1;
+        if (useParallel) {
+            JobSystem::ParallelFor(static_cast<u32>(jobs.size()), [&](u32 i) {
+                results[i] = compiler.Compile(jobs[i].Desc);
+            }, 1u);
+        } else {
+            for (size_t i = 0; i < jobs.size(); ++i) {
+                results[i] = compiler.Compile(jobs[i].Desc);
+            }
+        }
+
+        auto assignRequired = [&](size_t idx, RHI::RHIShaderBytecode& out) -> bool {
+            if (!results[idx].Success || !results[idx].Bytecode.IsValid()) {
+                m_Diagnostic = "VIS_BUFFER_SHADER(" + jobs[idx].PathLabel + ":" + jobs[idx].Desc.EntryPoint + "): " + results[idx].ErrorMessage;
+                return false;
+            }
+            out = std::move(results[idx].Bytecode);
+            return true;
+        };
+
+        if (!assignRequired(idxRasterVSDirect, m_RasterVSDirect) ||
+            !assignRequired(idxRasterVSIndirect, m_RasterVSIndirect) ||
+            !assignRequired(idxRasterPS, m_RasterPS) ||
+            !assignRequired(idxResolveCS, m_ResolveCS) ||
+            !assignRequired(idxMatEvalCS, m_MatEvalCS) ||
+            !assignRequired(idxDeferredCS, m_DeferredLightCS) ||
+            !assignRequired(idxStage1CS, m_Stage1ExtractCS)) {
             return false;
         }
 
         m_CutoutRasterAvailable = false;
         if (m_CutoutRasterLayout.IsValid()) {
-            const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
-            const std::array<RHI::RHIShaderMacro, 1> cutoutMacros{ cutoutMacro };
-            std::string cutoutErr;
-            if (compile("VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_CutoutRasterVSDirect, "6_0", &cutoutErr, cutoutMacros) &&
-                compile("VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_CutoutRasterVSIndirect, "6_0", &cutoutErr, cutoutMacros) &&
-                compile("VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_CutoutRasterPS, "6_0", &cutoutErr, cutoutMacros)) {
+            if (results[idxCutoutVSDirect].Success && results[idxCutoutVSDirect].Bytecode.IsValid() &&
+                results[idxCutoutVSIndirect].Success && results[idxCutoutVSIndirect].Bytecode.IsValid() &&
+                results[idxCutoutPS].Success && results[idxCutoutPS].Bytecode.IsValid()) {
+                m_CutoutRasterVSDirect = std::move(results[idxCutoutVSDirect].Bytecode);
+                m_CutoutRasterVSIndirect = std::move(results[idxCutoutVSIndirect].Bytecode);
+                m_CutoutRasterPS = std::move(results[idxCutoutPS].Bytecode);
                 m_CutoutRasterAvailable = true;
             } else {
                 m_CutoutRasterVSDirect = {};
@@ -790,34 +878,50 @@ namespace Kite {
 
         m_MeshRasterAvailable = false;
         m_CutoutMeshRasterAvailable = false;
-        if (RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface && m_MeshRasterLayout.IsValid()) {
-            std::string meshErr;
-            if (compile("VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_MeshRasterTS, "6_5", &meshErr) &&
-                compile("VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_MeshRasterMS, "6_5", &meshErr) &&
-                compile("VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_MeshRasterPS, "6_5", &meshErr)) {
-                m_MeshRasterAvailable = true;
-                m_MeshRasterDiagnostic.clear();
-                if (m_CutoutMeshRasterLayout.IsValid()) {
-                    const RHI::RHIShaderMacro cutoutMacro{ "KITE_VIS_CUTOUT", "1" };
-                    const std::array<RHI::RHIShaderMacro, 1> cutoutMacros{ cutoutMacro };
-                    std::string cmErr;
-                    if (compile("VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_CutoutMeshRasterTS, "6_5", &cmErr, cutoutMacros) &&
-                        compile("VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_CutoutMeshRasterMS, "6_5", &cmErr, cutoutMacros) &&
-                        compile("VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_CutoutMeshRasterPS, "6_5", &cmErr, cutoutMacros)) {
-                        m_CutoutMeshRasterAvailable = true;
-                    } else {
-                        m_CutoutMeshRasterTS = {};
-                        m_CutoutMeshRasterMS = {};
-                        m_CutoutMeshRasterPS = {};
-                    }
-                }
-            } else {
+        if (wantMeshShaders) {
+            if (!meshSourceLoaded) {
                 m_MeshRasterTS = {};
                 m_MeshRasterMS = {};
                 m_MeshRasterPS = {};
-                m_MeshRasterDiagnostic = meshErr.empty()
+                m_MeshRasterDiagnostic = meshLoadErr.empty()
                     ? "VIS_MESH_RASTER_SHADER_FAILED: downgrading to VisibilityIndexedIndirect."
-                    : meshErr;
+                    : ("VIS_BUFFER_SHADER_LOAD(VisBufferMeshShader.hlsl): " + meshLoadErr);
+            } else {
+                auto firstFailure = [&](std::initializer_list<size_t> idxs) -> std::string {
+                    for (size_t idx : idxs) {
+                        if (!results[idx].Success || !results[idx].Bytecode.IsValid()) {
+                            return "VIS_BUFFER_SHADER(" + jobs[idx].PathLabel + ":" + jobs[idx].Desc.EntryPoint + "): " + results[idx].ErrorMessage;
+                        }
+                    }
+                    return {};
+                };
+                const std::string meshErr = firstFailure({ idxMeshTS, idxMeshMS, idxMeshPS });
+                if (meshErr.empty()) {
+                    m_MeshRasterTS = std::move(results[idxMeshTS].Bytecode);
+                    m_MeshRasterMS = std::move(results[idxMeshMS].Bytecode);
+                    m_MeshRasterPS = std::move(results[idxMeshPS].Bytecode);
+                    m_MeshRasterAvailable = true;
+                    m_MeshRasterDiagnostic.clear();
+                    if (m_CutoutMeshRasterLayout.IsValid()) {
+                        if (results[idxCutoutMeshTS].Success && results[idxCutoutMeshTS].Bytecode.IsValid() &&
+                            results[idxCutoutMeshMS].Success && results[idxCutoutMeshMS].Bytecode.IsValid() &&
+                            results[idxCutoutMeshPS].Success && results[idxCutoutMeshPS].Bytecode.IsValid()) {
+                            m_CutoutMeshRasterTS = std::move(results[idxCutoutMeshTS].Bytecode);
+                            m_CutoutMeshRasterMS = std::move(results[idxCutoutMeshMS].Bytecode);
+                            m_CutoutMeshRasterPS = std::move(results[idxCutoutMeshPS].Bytecode);
+                            m_CutoutMeshRasterAvailable = true;
+                        } else {
+                            m_CutoutMeshRasterTS = {};
+                            m_CutoutMeshRasterMS = {};
+                            m_CutoutMeshRasterPS = {};
+                        }
+                    }
+                } else {
+                    m_MeshRasterTS = {};
+                    m_MeshRasterMS = {};
+                    m_MeshRasterPS = {};
+                    m_MeshRasterDiagnostic = meshErr;
+                }
             }
         }
 
@@ -1175,7 +1279,14 @@ namespace Kite {
             return false;
         }
 
-        auto compileBin = [&](const char* entry, RHI::RHIShaderBytecode& out) -> bool {
+        static_assert(kVisBinFamilyCount + 1u <= kVisBinMaxShaderPermutations,
+                      "Resolve specialized permutations + generic PSO must fit within kVisBinMaxShaderPermutations");
+
+        const std::string cubeCapacityStr = std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube));
+        std::vector<RHI::RHIShaderCompileDesc> jobs;
+        jobs.reserve(3u + 2u * kVisBinFamilyCount);
+
+        auto pushBinJob = [&](const char* entry) {
             RHI::RHIShaderCompileDesc cd{};
             cd.Source = binningLoaded.Source;
             cd.SourcePath = binningLoaded.VirtualPath;
@@ -1185,20 +1296,66 @@ namespace Kite {
             cd.Format = fmt;
             cd.ShaderModel = "6_0";
             cd.HLSLVersion = "2021";
-            const auto res = compiler.Compile(cd);
-            if (!res.Success || !res.Bytecode.IsValid()) {
-                m_BinningDiagnostic = std::string("VIS_BINNING_SHADER(") + entry + "): " + res.ErrorMessage;
+            jobs.push_back(std::move(cd));
+        };
+        pushBinJob("CSBinClear");
+        pushBinJob("CSBinClassify");
+        pushBinJob("CSBinFinalize");
+
+        for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
+            RHI::RHIShaderCompileDesc cd{};
+            cd.Source = resolveLoaded.Source;
+            cd.SourcePath = resolveLoaded.VirtualPath;
+            cd.IncludeDirs = resolveLoaded.IncludeDirs;
+            cd.EntryPoint = "CSMain";
+            cd.Stage = RHI::RHIShaderStage::Compute;
+            cd.Format = fmt;
+            cd.ShaderModel = "6_0";
+            cd.HLSLVersion = "2021";
+            cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cubeCapacityStr });
+            cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            cd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
+            jobs.push_back(std::move(cd));
+
+            RHI::RHIShaderCompileDesc meCd{};
+            meCd.Source = matEvalLoaded.Source;
+            meCd.SourcePath = matEvalLoaded.VirtualPath;
+            meCd.IncludeDirs = matEvalLoaded.IncludeDirs;
+            meCd.EntryPoint = "CSMain";
+            meCd.Stage = RHI::RHIShaderStage::Compute;
+            meCd.Format = fmt;
+            meCd.ShaderModel = "6_0";
+            meCd.HLSLVersion = "2021";
+            meCd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cubeCapacityStr });
+            meCd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            meCd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
+            jobs.push_back(std::move(meCd));
+        }
+
+        std::vector<RHI::RHIShaderCompileResult> results(jobs.size());
+        const bool useParallel = jobs.size() > 1 &&
+                                 JobSystem::IsInitialized() &&
+                                 JobSystem::IsValidSchedulerContext() &&
+                                 JobSystem::GetTotalThreadCount() > 1;
+        if (useParallel) {
+            JobSystem::ParallelFor(static_cast<u32>(jobs.size()), [&](u32 i) {
+                results[i] = compiler.Compile(jobs[i]);
+            }, 1u);
+        } else {
+            for (size_t i = 0; i < jobs.size(); ++i) {
+                results[i] = compiler.Compile(jobs[i]);
+            }
+        }
+
+        for (size_t idx = 0; idx < 3u; ++idx) {
+            if (!results[idx].Success || !results[idx].Bytecode.IsValid()) {
+                m_BinningDiagnostic = "VIS_BINNING_SHADER(" + jobs[idx].EntryPoint + "): " + results[idx].ErrorMessage;
                 return false;
             }
-            out = res.Bytecode;
-            return true;
-        };
-
-        if (!compileBin("CSBinClear", m_BinClearCS) ||
-            !compileBin("CSBinClassify", m_BinClassifyCS) ||
-            !compileBin("CSBinFinalize", m_BinFinalizeCS)) {
-            return false;
         }
+        m_BinClearCS = std::move(results[0].Bytecode);
+        m_BinClassifyCS = std::move(results[1].Bytecode);
+        m_BinFinalizeCS = std::move(results[2].Bytecode);
 
         auto makeBinPSO = [&](const RHI::RHIShaderBytecode& cs) -> nri::Pipeline* {
             RHI::RHIComputePipelineDesc cp{};
@@ -1214,27 +1371,15 @@ namespace Kite {
             return false;
         }
 
-        static_assert(kVisBinFamilyCount + 1u <= kVisBinMaxShaderPermutations,
-                      "Resolve specialized permutations + generic PSO must fit within kVisBinMaxShaderPermutations");
         for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
-            RHI::RHIShaderCompileDesc cd{};
-            cd.Source = resolveLoaded.Source;
-            cd.SourcePath = resolveLoaded.VirtualPath;
-            cd.IncludeDirs = resolveLoaded.IncludeDirs;
-            cd.EntryPoint = "CSMain";
-            cd.Stage = RHI::RHIShaderStage::Compute;
-            cd.Format = fmt;
-            cd.ShaderModel = "6_0";
-            cd.HLSLVersion = "2021";
-            cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
-            cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
-            cd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
-            const auto res = compiler.Compile(cd);
-            if (!res.Success || !res.Bytecode.IsValid()) {
-                m_BinningDiagnostic = "VIS_BINNED_RESOLVE_SHADER(fam=" + std::to_string(fam) + "): " + res.ErrorMessage;
+            const size_t resolveIdx = 3u + fam * 2u;
+            const size_t matEvalIdx = 3u + fam * 2u + 1u;
+
+            if (!results[resolveIdx].Success || !results[resolveIdx].Bytecode.IsValid()) {
+                m_BinningDiagnostic = "VIS_BINNED_RESOLVE_SHADER(fam=" + std::to_string(fam) + "): " + results[resolveIdx].ErrorMessage;
                 return false;
             }
-            m_BinnedFamilyCS[fam] = res.Bytecode;
+            m_BinnedFamilyCS[fam] = std::move(results[resolveIdx].Bytecode);
             RHI::RHIComputePipelineDesc cp{};
             cp.Layout = &m_ResolveLayout;
             cp.ComputeShader = m_BinnedFamilyCS[fam];
@@ -1244,24 +1389,11 @@ namespace Kite {
                 return false;
             }
 
-            RHI::RHIShaderCompileDesc meCd{};
-            meCd.Source = matEvalLoaded.Source;
-            meCd.SourcePath = matEvalLoaded.VirtualPath;
-            meCd.IncludeDirs = matEvalLoaded.IncludeDirs;
-            meCd.EntryPoint = "CSMain";
-            meCd.Stage = RHI::RHIShaderStage::Compute;
-            meCd.Format = fmt;
-            meCd.ShaderModel = "6_0";
-            meCd.HLSLVersion = "2021";
-            meCd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
-            meCd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
-            meCd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
-            const auto meRes = compiler.Compile(meCd);
-            if (!meRes.Success || !meRes.Bytecode.IsValid()) {
-                m_BinningDiagnostic = "VIS_BINNED_MAT_EVAL_SHADER(fam=" + std::to_string(fam) + "): " + meRes.ErrorMessage;
+            if (!results[matEvalIdx].Success || !results[matEvalIdx].Bytecode.IsValid()) {
+                m_BinningDiagnostic = "VIS_BINNED_MAT_EVAL_SHADER(fam=" + std::to_string(fam) + "): " + results[matEvalIdx].ErrorMessage;
                 return false;
             }
-            m_BinnedMatEvalCS[fam] = meRes.Bytecode;
+            m_BinnedMatEvalCS[fam] = std::move(results[matEvalIdx].Bytecode);
             RHI::RHIComputePipelineDesc meCp{};
             meCp.Layout = &m_MatEvalLayout;
             meCp.ComputeShader = m_BinnedMatEvalCS[fam];

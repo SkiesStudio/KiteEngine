@@ -21,6 +21,7 @@ namespace Kite {
         u32 Height = 720;
         bool VSync = true;
         bool Maximized = true;
+        bool StartHidden = false;
         bool CustomTitlebar = false;
 #ifdef _WIN32
         GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;
@@ -59,6 +60,9 @@ namespace Kite {
         KITE_API void Minimize();
         KITE_API void Maximize();
         KITE_API void Restore();
+        KITE_API void Show();
+        KITE_API void Hide();
+        bool IsVisible() const { return m_Data.Visible; }
         KITE_API bool IsMaximized() const;
         bool HasCustomTitlebar() const { return m_Data.CustomTitlebar; }
         KITE_API void SetCustomTitlebarMetrics(u32 heightPx, u32 leftExcludePx, u32 rightExcludePx, bool dragEnabled);
@@ -94,6 +98,8 @@ namespace Kite {
             u32 Width;
             u32 Height;
             bool VSync;
+            bool StartMaximized = true;
+            bool Visible = true;
             bool CustomTitlebar = false;
 #ifdef _WIN32
             GraphicsAPI GraphicsBackend = GraphicsAPI::Direct3D12;

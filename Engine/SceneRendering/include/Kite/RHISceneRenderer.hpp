@@ -47,6 +47,7 @@
 #include <Kite/DecalData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <glm/glm.hpp>
@@ -167,6 +168,8 @@ namespace Kite {
         RHISceneRenderer& operator=(const RHISceneRenderer&) = delete;
 
         // Initialize shader compilation, pipeline layouts, and graphics pipelines
+        using InitProgressCallback = std::function<void(float fraction, std::string_view stageLabel)>;
+        KITE_API void SetInitProgressCallback(InitProgressCallback callback) { m_InitProgressCallback = std::move(callback); }
         KITE_API bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get(), bool enablePhysicsDebug = true);
 
         // Release GPU pipelines, shaders, and command buffers
@@ -795,6 +798,7 @@ namespace Kite {
         uint64_t m_LastLoggedSkinningRTEpoch = 0;
         uint64_t m_LastLoggedSkinningRTRevision = UINT64_MAX;
 
+        InitProgressCallback m_InitProgressCallback;
         bool m_Initialized = false;
     };
 

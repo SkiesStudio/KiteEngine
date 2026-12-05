@@ -47,6 +47,7 @@
 #include <unordered_map>
 #include <vector>
 #include <filesystem>
+#include <functional>
 #include <optional>
 
 namespace Kite {
@@ -65,6 +66,9 @@ public:
 
     explicit EditorLayer(const std::filesystem::path& startupProject = {});
     ~EditorLayer() override = default;
+
+    using StartupProgressCallback = std::function<void(float fraction, std::string_view stage, std::string_view detail)>;
+    void SetStartupProgressCallback(StartupProgressCallback callback) { m_StartupProgressCallback = std::move(callback); }
 
     size_t GetSceneEntityCount() const {
         return m_Scene ? m_Scene->GetRegistry().view<Kite::TagComponent>().size() : 0;
@@ -539,4 +543,6 @@ private:
     void ResetRenderFXDefaults();
     Kite::PhysicsSettings BuildProjectPhysicsSettings() const;
     void ApplyProjectPhysicsSettingsToEditor();
+
+    StartupProgressCallback m_StartupProgressCallback;
 };
