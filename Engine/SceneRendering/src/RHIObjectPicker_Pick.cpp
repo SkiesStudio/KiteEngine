@@ -123,7 +123,9 @@ namespace Kite {
         const float cameraNearClip = camera.GetNearClip();
 
         for (const auto& meshInst : world.Meshes) {
-            if (!meshInst.NativeView || !meshInst.NativeView->IsValid()) continue;
+            const auto* meshRec = world.FindMeshRecord(meshInst);
+            const auto& nativeView = meshRec ? meshRec->NativeView : nullptr;
+            if (!nativeView || !nativeView->IsValid()) continue;
             m_LastPickEntries.push_back({ meshInst.EntityID, meshInst.StableUUID });
             const uint32_t pickSlot = static_cast<uint32_t>(m_LastPickEntries.size());
 
@@ -131,7 +133,7 @@ namespace Kite {
             std::optional<uint32_t> outgoingLOD;
             glm::vec4 incomingDither(0.0f);
             glm::vec4 outgoingDither(0.0f);
-            const uint32_t lodCount = meshInst.NativeView->GetLODCount();
+            const uint32_t lodCount = nativeView->GetLODCount();
             if (lodCount > 1u) {
                 if (lodSnapshot) {
                     const TemporalObjectKey objKey = MakeTemporalObjectKey(meshInst.EntityID, meshInst.StableUUID);
@@ -146,14 +148,14 @@ namespace Kite {
                         }
                     }
                 } else {
-                    const auto& slices = meshInst.NativeView->GetLODSlices();
+                    const auto& slices = nativeView->GetLODSlices();
                     const uint32_t count = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
                     std::array<LODLevelMetrics, kMaxDiscreteLODLevels> metrics{};
                     for (uint32_t li = 0u; li < count; ++li) {
                         metrics[li] = { slices[li].IndexCount, slices[li].RelativeError, slices[li].ObjectSpaceError };
                     }
                     const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
-                        meshInst.NativeView->GetBoundingMin(), meshInst.NativeView->GetBoundingMax(), meshInst.WorldTransform);
+                        nativeView->GetBoundingMin(), nativeView->GetBoundingMax(), meshInst.WorldTransform);
                     const LODCoverageMetrics coverage = ComputeProjectedLODCoverage(
                         sphere, cameraView, cameraProjZO, cameraNearClip, width, height, defaultLODPolicy);
                     primaryLOD = SelectLODTargetWithHysteresis(
@@ -165,11 +167,11 @@ namespace Kite {
             PickDrawCmd cmd;
             cmd.PickSlot = pickSlot;
             cmd.WorldTransform = meshInst.WorldTransform;
-            cmd.Mesh = meshInst.NativeView;
+            cmd.Mesh = nativeView;
             cmd.LODIndex = primaryLOD;
             cmd.LODDitherParams = incomingDither;
             cmd.IsSkinned = false;
-            resolveMaterialPickState(meshInst.Material, cmd.CullIdx, cmd.Flags, cmd.AlphaCutoff, cmd.BaseAlpha,
+            resolveMaterialPickState(world.GetMaterialRecord(meshInst), cmd.CullIdx, cmd.Flags, cmd.AlphaCutoff, cmd.BaseAlpha,
                                      cmd.UVScaleOffset, cmd.TileOffset, cmd.AlbedoSet);
             if (outgoingLOD.has_value()) {
                 PickDrawCmd companion = cmd;

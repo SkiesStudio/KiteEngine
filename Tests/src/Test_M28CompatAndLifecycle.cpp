@@ -377,29 +377,32 @@ namespace {
             sun.CastsShadows = false;
             world.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMaterialRecord mgMatRec{};
+            mgMatRec.UseMaterialGraph = true;
+            mgMatRec.MaterialPath = mgName;
+
             RenderMeshInstance floor{};
             floor.EntityID = 301u;
             floor.StableUUID = 301ull;
-            floor.NativeMesh = cube;
-            floor.NativeView = cubeView;
             floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.9f, -3.0f }), { 5.0f, 0.2f, 5.0f });
             floor.PrevWorldTransform = floor.WorldTransform;
             floor.DecalReceiverMask = 0x5u;
-            floor.Material.UseMaterialGraph = true;
-            floor.Material.MaterialPath = mgName;
-            world.Meshes.push_back(floor);
+            world.EmplaceMeshInstance(floor, cubeRec, mgMatRec);
+
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphereView;
 
             RenderMeshInstance ball{};
             ball.EntityID = 302u;
             ball.StableUUID = 302ull;
-            ball.NativeMesh = sphere;
-            ball.NativeView = sphereView;
             ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
             ball.PrevWorldTransform = ball.WorldTransform;
             ball.DecalReceiverMask = 0x5u;
-            ball.Material.UseMaterialGraph = true;
-            ball.Material.MaterialPath = mgName;
-            world.Meshes.push_back(ball);
+            world.EmplaceMeshInstance(ball, sphereRec, mgMatRec);
 
             RenderReflectionProbe probe{};
             probe.EntityID = 303u;
@@ -608,27 +611,30 @@ namespace {
             sun.CastsShadows = false;
             world.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMaterialRecord mgMatRec{};
+            mgMatRec.UseMaterialGraph = true;
+            mgMatRec.MaterialPath = mgName;
+
             RenderMeshInstance floor{};
             floor.EntityID = 401u;
             floor.StableUUID = 401ull;
-            floor.NativeMesh = cube;
-            floor.NativeView = cubeView;
             floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.9f, -3.0f }), { 5.0f, 0.2f, 5.0f });
             floor.PrevWorldTransform = floor.WorldTransform;
-            floor.Material.UseMaterialGraph = true;
-            floor.Material.MaterialPath = mgName;
-            world.Meshes.push_back(floor);
+            world.EmplaceMeshInstance(floor, cubeRec, mgMatRec);
+
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphereView;
 
             RenderMeshInstance ball{};
             ball.EntityID = 402u;
             ball.StableUUID = 402ull;
-            ball.NativeMesh = sphere;
-            ball.NativeView = sphereView;
             ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
             ball.PrevWorldTransform = ball.WorldTransform;
-            ball.Material.UseMaterialGraph = true;
-            ball.Material.MaterialPath = mgName;
-            world.Meshes.push_back(ball);
+            world.EmplaceMeshInstance(ball, sphereRec, mgMatRec);
 
             RenderReflectionProbe probe{};
             probe.EntityID = 403u;
@@ -1029,11 +1035,12 @@ namespace {
             RenderMeshInstance ball{};
             ball.EntityID = 501u;
             ball.StableUUID = 501ull;
-            ball.NativeMesh = sphere;
-            ball.NativeView = sphere->CaptureView();
             ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
             ball.PrevWorldTransform = ball.WorldTransform;
-            world.Meshes.push_back(ball);
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphere->CaptureView();
+            world.EmplaceMeshInstance(ball, sphereRec);
 
             RenderReflectionProbe probe{};
             probe.EntityID = 502u;

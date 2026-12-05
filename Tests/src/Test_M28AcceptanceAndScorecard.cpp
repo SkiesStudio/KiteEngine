@@ -435,15 +435,17 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = id;
                 inst.StableUUID = static_cast<uint64_t>(id);
-                inst.NativeMesh = m;
-                inst.NativeView = v;
                 inst.WorldTransform = xf;
                 inst.PrevWorldTransform = xf;
-                inst.Material.RHIMaterialAsset = mat;
-                inst.Material.AlbedoColor = mat->GetDesc().BaseColor;
-                inst.Material.Roughness = mat->GetDesc().Roughness;
-                inst.Material.Metallic = mat->GetDesc().Metallic;
-                f1.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = m;
+                meshRec.NativeView = v;
+                RenderMaterialRecord matRec{};
+                matRec.RHIMaterialAsset = mat;
+                matRec.AlbedoColor = mat->GetDesc().BaseColor;
+                matRec.Roughness = mat->GetDesc().Roughness;
+                matRec.Metallic = mat->GetDesc().Metallic;
+                f1.EmplaceMeshInstance(inst, meshRec, matRec);
             };
 
             addMesh(101u, sphere, sphereView, glm::translate(glm::mat4(1.0f), { 0.0f, 0.2f, -2.5f }), chromeMat);
@@ -542,31 +544,29 @@ namespace {
             sun.CastsShadows = false;
             f2.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMaterialRecord recvMatRec{};
+            recvMatRec.RHIMaterialAsset = recvMat;
+            recvMatRec.AlbedoColor = recvMat->GetDesc().BaseColor;
+            recvMatRec.Roughness = 0.38f;
+
             RenderMeshInstance floor{};
             floor.EntityID = 201u;
             floor.StableUUID = 201ull;
-            floor.NativeMesh = cube;
-            floor.NativeView = cubeView;
             floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { -0.55f, 0.0f, -2.5f }), { 1.6f, 1.6f, 0.4f });
             floor.PrevWorldTransform = floor.WorldTransform;
             floor.DecalReceiverMask = (1u << 1u);
-            floor.Material.RHIMaterialAsset = recvMat;
-            floor.Material.AlbedoColor = recvMat->GetDesc().BaseColor;
-            floor.Material.Roughness = 0.38f;
-            f2.Meshes.push_back(floor);
+            f2.EmplaceMeshInstance(floor, cubeRec, recvMatRec);
 
             RenderMeshInstance isolated{};
             isolated.EntityID = 202u;
             isolated.StableUUID = 202ull;
-            isolated.NativeMesh = cube;
-            isolated.NativeView = cubeView;
             isolated.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 1.15f, 0.0f, -2.5f }), { 0.9f, 0.9f, 0.4f });
             isolated.PrevWorldTransform = isolated.WorldTransform;
             isolated.DecalReceiverMask = (1u << 3u);
-            isolated.Material.RHIMaterialAsset = recvMat;
-            isolated.Material.AlbedoColor = recvMat->GetDesc().BaseColor;
-            isolated.Material.Roughness = 0.38f;
-            f2.Meshes.push_back(isolated);
+            f2.EmplaceMeshInstance(isolated, cubeRec, recvMatRec);
 
             RenderSkinInstance skin{};
             skin.EntityID = 203u;
@@ -799,13 +799,15 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = id;
                 inst.StableUUID = static_cast<uint64_t>(id);
-                inst.NativeMesh = m;
-                inst.NativeView = v;
                 inst.WorldTransform = xf;
                 inst.PrevWorldTransform = xf;
-                inst.Material.UseMaterialGraph = true;
-                inst.Material.MaterialPath = path;
-                f3.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = m;
+                meshRec.NativeView = v;
+                RenderMaterialRecord matRec{};
+                matRec.UseMaterialGraph = true;
+                matRec.MaterialPath = path;
+                f3.EmplaceMeshInstance(inst, meshRec, matRec);
             };
 
             addMG(301u, cube, cubeView, glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.95f, -3.2f }), { 7.0f, 0.2f, 7.0f }), nOpaque);

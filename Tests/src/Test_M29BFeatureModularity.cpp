@@ -377,16 +377,18 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = 101u;
                 inst.StableUUID = 10101ull;
-                inst.NativeMesh = cube;
-                inst.NativeView = cube->CaptureView();
                 inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
                 inst.PrevWorldTransform = inst.WorldTransform;
-                inst.Material.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(matDesc);
-                inst.Material.AlbedoColor = matDesc.BaseColor;
-                inst.Material.Roughness = matDesc.Roughness;
-                inst.Material.Metallic = matDesc.Metallic;
-                inst.Material.PatternMode = 3;
-                world.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = cube;
+                meshRec.NativeView = cube->CaptureView();
+                RenderMaterialRecord matRec{};
+                matRec.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(matDesc);
+                matRec.AlbedoColor = matDesc.BaseColor;
+                matRec.Roughness = matDesc.Roughness;
+                matRec.Metallic = matDesc.Metallic;
+                matRec.PatternMode = 3;
+                world.EmplaceMeshInstance(inst, meshRec, matRec);
 
                 PerspectiveCamera cam;
                 cam.SetPosition({ 0.0f, 0.0f, 2.0f });

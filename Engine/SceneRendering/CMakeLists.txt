@@ -4,6 +4,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneExtraction_Materials.cpp
     src/SceneExtraction_Resources.cpp
     src/SceneExtraction_Entities.cpp
+    src/SceneExtraction_Debug.cpp
     src/RenderService.cpp
     src/RenderFeature.cpp
     src/RenderRollout.cpp

@@ -661,29 +661,27 @@ namespace {
                 sun.MaxShadowDistance = 120.0f;
                 world.DirectionalLight = sun;
 
+                RenderMeshRecord cubeRec{};
+                cubeRec.NativeMesh = cube;
+                cubeRec.NativeView = cubeView;
+
                 RenderMeshInstance floor{};
                 floor.EntityID = 100u;
                 floor.StableUUID = 0xE120001ull;
-                floor.NativeMesh = cube;
-                floor.NativeView = cubeView;
                 floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.25f, -2.0f }),
                                                   { 16.0f, 0.5f, 16.0f });
                 floor.PrevWorldTransform = floor.WorldTransform;
                 floor.CastsShadows = false;
-                floor.Material = matData;
-                world.Meshes.push_back(std::move(floor));
+                world.EmplaceMeshInstance(floor, cubeRec, matData);
 
                 RenderMeshInstance pillar{};
                 pillar.EntityID = 101u;
                 pillar.StableUUID = 0xE120002ull;
-                pillar.NativeMesh = cube;
-                pillar.NativeView = cubeView;
                 pillar.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 1.25f, 0.75f, -2.0f }),
                                                    { 0.6f, 1.5f, 0.6f });
                 pillar.PrevWorldTransform = pillar.WorldTransform;
                 pillar.CastsShadows = true;
-                pillar.Material = matData;
-                world.Meshes.push_back(std::move(pillar));
+                world.EmplaceMeshInstance(pillar, cubeRec, matData);
 
                 RenderSkinInstance optInSkin{};
                 optInSkin.EntityID = 201u;

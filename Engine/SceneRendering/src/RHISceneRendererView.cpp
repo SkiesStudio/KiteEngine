@@ -346,6 +346,7 @@ namespace Kite {
             ? RuntimeRenderTargetRegistry::NormalizeTargetId(overrides->SkipTargetTextureId)
             : world.SkipTargetTextureId;
         MaterialTextureCache::ScopedActiveTarget activeTargetGuard(m_MaterialTextures, effectiveSkipTarget);
+        m_MaterialTextures.BeginFrame();
 
         const size_t viewIndex = static_cast<size_t>(viewKind);
         if (viewIndex > SecondaryViewCount) return;

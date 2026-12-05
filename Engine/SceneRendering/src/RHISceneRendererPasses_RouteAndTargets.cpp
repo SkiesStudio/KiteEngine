@@ -174,7 +174,9 @@ namespace Kite {
         const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
             (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
-                return mesh.NativeView && mesh.NativeView->IsValid() && materialRequiresRefraction(mesh.Material);
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                return meshRec && meshRec->NativeView && meshRec->NativeView->IsValid() &&
+                       materialRequiresRefraction(world.GetMaterialRecord(mesh));
             }) ||
             std::any_of(world.Skins.begin(), world.Skins.end(), [&](const auto& skin) {
                 if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
@@ -226,7 +228,8 @@ namespace Kite {
         bool earlyHasAdmittedMeshlets = false;
         if (m_GeometryArena && m_GeometryArena->IsValid()) {
             for (const auto& meshInst : world.Meshes) {
-                if (m_GeometryArena->HasMeshletsForMeshView(meshInst.NativeView)) {
+                const auto* meshRec = world.FindMeshRecord(meshInst);
+                if (meshRec && m_GeometryArena->HasMeshletsForMeshView(meshRec->NativeView)) {
                     earlyHasAdmittedMeshlets = true;
                     break;
                 }

@@ -274,29 +274,27 @@ namespace {
                 point.Shadows.CastShadows = true;
                 world.PointLights.push_back(point);
 
+                RenderMeshRecord cubeRec{};
+                cubeRec.NativeMesh = cube;
+                cubeRec.NativeView = cubeView;
+                RenderMaterialRecord floorMatRec{};
+                floorMatRec.RHIMaterialAsset = floorMat;
+                floorMatRec.AlbedoColor = floorMat->GetDesc().BaseColor;
+                floorMatRec.Roughness = 0.4f;
+
                 RenderMeshInstance floor{};
                 floor.EntityID = 101u;
                 floor.StableUUID = 101ull;
-                floor.NativeMesh = cube;
-                floor.NativeView = cubeView;
                 floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -1.0f, -3.0f }), { 8.0f, 0.5f, 8.0f });
                 floor.PrevWorldTransform = floor.WorldTransform;
-                floor.Material.RHIMaterialAsset = floorMat;
-                floor.Material.AlbedoColor = floorMat->GetDesc().BaseColor;
-                floor.Material.Roughness = 0.4f;
-                world.Meshes.push_back(std::move(floor));
+                world.EmplaceMeshInstance(floor, cubeRec, floorMatRec);
 
                 RenderMeshInstance caster{};
                 caster.EntityID = 102u;
                 caster.StableUUID = 102ull;
-                caster.NativeMesh = cube;
-                caster.NativeView = cubeView;
                 caster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
                 caster.PrevWorldTransform = caster.WorldTransform;
-                caster.Material.RHIMaterialAsset = floorMat;
-                caster.Material.AlbedoColor = floorMat->GetDesc().BaseColor;
-                caster.Material.Roughness = 0.4f;
-                world.Meshes.push_back(std::move(caster));
+                world.EmplaceMeshInstance(caster, cubeRec, floorMatRec);
             }
 
             PerspectiveCamera cam;
@@ -505,15 +503,17 @@ namespace {
                 RenderMeshInstance cutoutCaster{};
                 cutoutCaster.EntityID = 103u;
                 cutoutCaster.StableUUID = 103ull;
-                cutoutCaster.NativeMesh = cube;
-                cutoutCaster.NativeView = cubeView;
                 cutoutCaster.WorldTransform = glm::scale(
                     glm::translate(glm::mat4(1.0f), { -1.4f, 0.25f, -3.2f }), { 2.5f, 2.5f, 2.5f });
                 cutoutCaster.PrevWorldTransform = cutoutCaster.WorldTransform;
-                cutoutCaster.Material.RHIMaterialAsset = cutoutMat;
-                cutoutCaster.Material.AlbedoColor = cutoutDesc.BaseColor;
                 cutoutCaster.MaxWPOExtent = 0.15f;
-                world.Meshes.push_back(cutoutCaster);
+                RenderMeshRecord cutoutMeshRec{};
+                cutoutMeshRec.NativeMesh = cube;
+                cutoutMeshRec.NativeView = cubeView;
+                RenderMaterialRecord cutoutMatRec{};
+                cutoutMatRec.RHIMaterialAsset = cutoutMat;
+                cutoutMatRec.AlbedoColor = cutoutDesc.BaseColor;
+                world.EmplaceMeshInstance(cutoutCaster, cutoutMeshRec, cutoutMatRec);
                 world.SceneTime = 0.8f;
 
                 renderer.SetForceVSMHWIndexedFallbackForTest(false);
@@ -688,6 +688,9 @@ namespace {
                 moveWorld.DirectionalLight->Intensity = 2.0f;
                 moveWorld.DirectionalLight->AmbientIntensity = 0.05f;
                 moveWorld.DirectionalLight->CastsShadows = true;
+                moveWorld.MeshTable = world.MeshTable;
+                moveWorld.MaterialTable = world.MaterialTable;
+                moveWorld.SubmeshMaterialIndices = world.SubmeshMaterialIndices;
                 moveWorld.Meshes.push_back(world.Meshes[0]);
                 RenderMeshInstance moveCaster = world.Meshes[1];
                 moveCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
@@ -745,6 +748,9 @@ namespace {
                 playWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.85f, 1.0f, 0.15f));
                 playWorld.DirectionalLight->Intensity = 2.0f;
                 playWorld.DirectionalLight->CastsShadows = true;
+                playWorld.MeshTable = world.MeshTable;
+                playWorld.MaterialTable = world.MaterialTable;
+                playWorld.SubmeshMaterialIndices = world.SubmeshMaterialIndices;
                 playWorld.Meshes.push_back(world.Meshes[0]);
                 RenderMeshInstance playCaster = world.Meshes[1];
                 playCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
@@ -820,6 +826,9 @@ namespace {
                 probeWorld.DirectionalLight->Intensity = 2.0f;
                 probeWorld.DirectionalLight->AmbientIntensity = 0.05f;
                 probeWorld.DirectionalLight->CastsShadows = true;
+                probeWorld.MeshTable = world.MeshTable;
+                probeWorld.MaterialTable = world.MaterialTable;
+                probeWorld.SubmeshMaterialIndices = world.SubmeshMaterialIndices;
                 probeWorld.Meshes.push_back(world.Meshes[0]);
                 RenderMeshInstance probeCaster = world.Meshes[1];
                 probeCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });
@@ -875,6 +884,9 @@ namespace {
                 spotWorld.DirectionalLight->Intensity = 0.0f;
                 spotWorld.DirectionalLight->AmbientIntensity = 0.02f;
                 spotWorld.DirectionalLight->CastsShadows = false;
+                spotWorld.MeshTable = probeWorld.MeshTable;
+                spotWorld.MaterialTable = probeWorld.MaterialTable;
+                spotWorld.SubmeshMaterialIndices = probeWorld.SubmeshMaterialIndices;
                 spotWorld.Meshes = probeWorld.Meshes;
                 RenderSpotLight localSpot{};
                 localSpot.Position = { 2.0f, 2.0f, -2.8f };
@@ -918,6 +930,9 @@ namespace {
                 stressWorld.DirectionalLight->Intensity = 2.0f;
                 stressWorld.DirectionalLight->AmbientIntensity = 0.05f;
                 stressWorld.DirectionalLight->CastsShadows = true;
+                stressWorld.MeshTable = world.MeshTable;
+                stressWorld.MaterialTable = world.MaterialTable;
+                stressWorld.SubmeshMaterialIndices = world.SubmeshMaterialIndices;
                 stressWorld.Meshes.push_back(world.Meshes[0]);
                 RenderMeshInstance stressCaster = world.Meshes[1];
                 stressCaster.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -3.0f });

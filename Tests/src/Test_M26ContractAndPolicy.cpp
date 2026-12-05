@@ -315,30 +315,33 @@ namespace {
             RenderMeshInstance cubeInst{};
             cubeInst.EntityID = 1u;
             cubeInst.StableUUID = 101ull;
-            cubeInst.NativeMesh = cubeMesh;
-            cubeInst.NativeView = cubeMesh->CaptureView();
             cubeInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -4.0f));
             cubeInst.PrevWorldTransform = cubeInst.WorldTransform;
-            cubeInst.Material.AlbedoColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
-            cubeInst.Material.PatternMode = 3;
-            world.Meshes.push_back(std::move(cubeInst));
+            RenderMeshRecord cubeMeshRec{};
+            cubeMeshRec.NativeMesh = cubeMesh;
+            cubeMeshRec.NativeView = cubeMesh->CaptureView();
+            RenderMaterialRecord cubeMatRec{};
+            cubeMatRec.AlbedoColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+            cubeMatRec.PatternMode = 3;
+            world.EmplaceMeshInstance(cubeInst, cubeMeshRec, cubeMatRec);
 
             RenderMeshInstance multiInst{};
             multiInst.EntityID = 2u;
             multiInst.StableUUID = 102ull;
-            multiInst.NativeMesh = multiMesh;
-            multiInst.NativeView = multiView;
             multiInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
             multiInst.PrevWorldTransform = multiInst.WorldTransform;
-            RenderMaterialData m0{};
+            RenderMeshRecord multiMeshRec{};
+            multiMeshRec.NativeMesh = multiMesh;
+            multiMeshRec.NativeView = multiView;
+            RenderMaterialRecord m0{};
             m0.AlbedoColor = glm::vec4(1.0f, 0.1f, 0.1f, 1.0f);
             m0.PatternMode = 3;
-            RenderMaterialData m1{};
+            RenderMaterialRecord m1{};
             m1.AlbedoColor = glm::vec4(0.1f, 0.2f, 1.0f, 1.0f);
             m1.PatternMode = 3;
-            multiInst.Material = m0;
-            multiInst.SubmeshMaterials = { m0, m1 };
-            world.Meshes.push_back(std::move(multiInst));
+            auto& placedMulti = world.EmplaceMeshInstance(multiInst, multiMeshRec, m0);
+            const RenderMaterialRecord subMats[2] = { m0, m1 };
+            world.SetInstanceSubmeshMaterials(placedMulti, subMats);
         }
 
         PerspectiveCamera camera;

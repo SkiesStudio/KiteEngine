@@ -545,7 +545,8 @@ namespace Kite {
             frameObjectTransforms.reserve(world.Meshes.size() + world.Skins.size());
             frameSkinStates.reserve(world.Skins.size());
             for (const auto& meshInst : world.Meshes) {
-                if (meshInst.NativeView && meshInst.NativeView->IsValid()) {
+                const auto* meshRec = world.FindMeshRecord(meshInst);
+                if (meshRec && meshRec->NativeView && meshRec->NativeView->IsValid()) {
                     frameObjectTransforms.emplace_back(
                         MakeTemporalObjectKey(meshInst.EntityID, meshInst.StableUUID),
                         meshInst.WorldTransform);
@@ -610,6 +611,9 @@ namespace Kite {
             RenderWorld pickSnapshot;
             pickSnapshot.Camera = world.Camera;
             pickSnapshot.Meshes = world.Meshes;
+            pickSnapshot.MeshTable = world.MeshTable;
+            pickSnapshot.MaterialTable = world.MaterialTable;
+            pickSnapshot.SubmeshMaterialIndices = world.SubmeshMaterialIndices;
             pickSnapshot.Skins = world.Skins;
             pickSnapshot.EntityToStableUUID = world.EntityToStableUUID;
             pickSnapshot.SceneRevision = world.SceneRevision;

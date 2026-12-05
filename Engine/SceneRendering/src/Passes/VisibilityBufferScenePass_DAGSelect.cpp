@@ -40,17 +40,19 @@ namespace Kite::Passes {
         auto& dev = RHIDevice::Get();
         std::unordered_map<std::string, std::string> tmpGraphFingerprints;
         for (const auto& mi : context.World->Meshes) {
-            if (!mi.NativeView || !mi.NativeView->IsValid()) continue;
-            if (mi.Material.UseCustomShader && !mi.Material.UseMaterialGraph) continue;
+            const auto* meshRec = context.World->FindMeshRecord(mi);
+            if (!meshRec || !meshRec->NativeView || !meshRec->NativeView->IsValid()) continue;
+            const auto& matRec = context.World->GetMaterialRecord(mi);
+            if (matRec.UseCustomShader && !matRec.UseMaterialGraph) continue;
             SurfaceType surf = SurfaceType::Opaque;
             CullMode cull = CullMode::None;
             std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
-            if (mi.Material.UseMaterialGraph) {
+            if (matRec.UseMaterialGraph) {
                 if (b.FrameState->ViewOverrides && b.FrameState->ViewOverrides->MaterialGraphGenerationOverride) {
                     mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
                         b.FrameState->ViewOverrides->MaterialGraphGenerationOverride);
-                } else if (b.FrameState->ProgramCache && !mi.Material.MaterialPath.empty()) {
-                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(mi.Material.MaterialPath, dev, tmpGraphFingerprints).Generation;
+                } else if (b.FrameState->ProgramCache && !matRec.MaterialPath.empty()) {
+                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(matRec.MaterialPath, dev, tmpGraphFingerprints).Generation;
                 }
                 if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
                     surf = (mgGen->Program.SurfaceType == "Cutout" || mgGen->Program.SurfaceType == "AlphaCutout") ? SurfaceType::Cutout
@@ -64,12 +66,12 @@ namespace Kite::Passes {
                     }
                 }
             } else {
-                const auto& mat = mi.Material.RHIMaterialAsset;
+                const auto& mat = matRec.RHIMaterialAsset;
                 surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
                 cull = mat ? mat->GetDesc().CullMode : CullMode::None;
             }
-            if (surf != SurfaceType::Opaque && !(surf == SurfaceType::Cutout && !mi.Material.UseMaterialGraph)) continue;
-            if (surf == SurfaceType::Opaque && mi.Material.UseMaterialGraph &&
+            if (surf != SurfaceType::Opaque && !(surf == SurfaceType::Cutout && !matRec.UseMaterialGraph)) continue;
+            if (surf == SurfaceType::Opaque && matRec.UseMaterialGraph &&
                 mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native &&
                 mgGen->Native->HasVisMaterialEvalPass && mgGen->Native->HasVisWPOPass &&
                 mgGen->Native->VisWPORasterVSBytecode.IsValid() &&

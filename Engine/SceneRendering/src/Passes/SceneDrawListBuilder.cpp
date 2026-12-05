@@ -52,6 +52,7 @@ namespace Kite::Passes {
         m_CustomPolicySamplers.clear();
         m_MaterialDiagnostics.clear();
         m_MaterialFeedback.clear();
+        m_CustomCapabilityCache = {};
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
         m_Initialized = false;
@@ -155,65 +156,113 @@ namespace Kite::Passes {
                                                         ViewContext& viewCtx,
                                                         const RenderViewOverrides* overrides) const {
         if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) return;
-        std::unordered_map<std::string, std::string> graphFingerprints;
-        auto applyCapabilities = [&](const CustomReadyGeneration& generation) {
-            if (!generation.HasReflectionTerms) {
-                if (ioUseSSR) {
-                    ioUseSSR = false;
-                    viewCtx.Diagnostics().AddFallback("ssr_unavailable: custom shader does not export reflection terms");
-                }
-                if (ioUsePlanarResolve) {
-                    ioUsePlanarResolve = false;
-                    viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: custom shader does not export reflection terms");
-                }
-            }
-            if (ioUseSSS && !generation.HasSSSTerms) {
-                ioUseSSS = false;
-                viewCtx.Diagnostics().AddFallback("sss_unavailable: custom shader does not export subsurface terms");
-            }
-            ioUseSurfaceNormal = (ioUseSSR || ioUsePlanarResolve || ioUseSSS) && hasValidNormalTarget;
-        };
-        auto inspectMaterial = [&](const RenderMaterialData& mat) {
-            if (!mat.UseCustomShader && !mat.UseMaterialGraph) return;
-            const auto& native = mat.RHIMaterialAsset;
-            if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) return;
-            if (mat.UseMaterialGraph) {
-                SelectedMaterialGraph selected;
-                if (overrides && overrides->MaterialGraphGenerationOverride) {
-                    auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(overrides->MaterialGraphGenerationOverride);
-                    if (directGen && directGen->DeviceEpoch == device.GetEpoch()) {
-                        selected.Generation = std::move(directGen);
+        const uint64_t devEpoch = device.GetEpoch();
+        const uint64_t viewSceneRev = world.ViewSceneRevision.value_or(0ull);
+        const uint64_t srcGen = FileSystem::GetSourceGeneration();
+        const uint64_t contentRev = FileSystem::GetContentRevision();
+        const uintptr_t overridePtr = (overrides && overrides->MaterialGraphGenerationOverride)
+            ? reinterpret_cast<uintptr_t>(overrides->MaterialGraphGenerationOverride.get())
+            : 0u;
+
+        bool disablesReflection = false;
+        bool disablesSSS = false;
+        const bool cacheHit = m_CustomCapabilityCache.Valid &&
+            world.SceneInstanceID != 0ull &&
+            m_CustomCapabilityCache.DeviceEpoch == devEpoch &&
+            m_CustomCapabilityCache.SceneInstanceID == world.SceneInstanceID &&
+            m_CustomCapabilityCache.SceneLifetimeEpoch == world.SceneLifetimeEpoch &&
+            m_CustomCapabilityCache.SceneRevision == world.SceneRevision &&
+            m_CustomCapabilityCache.ViewSceneRevision == viewSceneRev &&
+            m_CustomCapabilityCache.SourceGeneration == srcGen &&
+            m_CustomCapabilityCache.ContentRevision == contentRev &&
+            m_CustomCapabilityCache.MaterialCount == world.MaterialTable.size() &&
+            m_CustomCapabilityCache.SkinCount == world.Skins.size() &&
+            m_CustomCapabilityCache.OverridePtr == overridePtr;
+
+        if (cacheHit) {
+            disablesReflection = m_CustomCapabilityCache.HasCustomDisablingReflection;
+            disablesSSS = m_CustomCapabilityCache.HasCustomDisablingSSS;
+        } else {
+            bool hasCustomMaterials = false;
+            std::unordered_map<std::string, std::string> graphFingerprints;
+            auto inspectMaterial = [&](const RenderMaterialData& mat) {
+                if (!mat.UseCustomShader && !mat.UseMaterialGraph) return;
+                hasCustomMaterials = true;
+                const auto& native = mat.RHIMaterialAsset;
+                if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) return;
+                const CustomReadyGeneration* readyGen = nullptr;
+                std::shared_ptr<const CustomReadyGeneration> keptCustomGen;
+                std::shared_ptr<const MaterialGraphReadyGeneration> keptGraphGen;
+                if (mat.UseMaterialGraph) {
+                    SelectedMaterialGraph selected;
+                    if (overrides && overrides->MaterialGraphGenerationOverride) {
+                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(overrides->MaterialGraphGenerationOverride);
+                        if (directGen && directGen->DeviceEpoch == devEpoch) {
+                            selected.Generation = std::move(directGen);
+                        }
+                    } else {
+                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                    }
+                    if (selected.Generation && selected.Generation->Native) {
+                        if (selected.Generation->Program.SurfaceType == "Transparent" ||
+                            selected.Generation->Program.SurfaceType == "Additive") {
+                            return;
+                        }
+                        keptGraphGen = selected.Generation;
+                        readyGen = keptGraphGen->Native.get();
                     }
                 } else {
-                    selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
-                }
-                if (selected.Generation && selected.Generation->Native) {
-                    if (selected.Generation->Program.SurfaceType == "Transparent" ||
-                        selected.Generation->Program.SurfaceType == "Additive") {
-                        return;
+                    const CustomProgramKey key = CustomProgramCache::MakeProgramKey(mat.CustomShaderPath, device.GetBackend());
+                    const auto selected = cache.SelectProgram(true, key.ShaderPath, key, cache.ComputeFingerprint(key));
+                    if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
+                        keptCustomGen = selected.Generation;
+                        readyGen = keptCustomGen.get();
                     }
-                    applyCapabilities(*selected.Generation->Native);
                 }
-                return;
+                if (readyGen) {
+                    if (!readyGen->HasReflectionTerms) disablesReflection = true;
+                    if (!readyGen->HasSSSTerms) disablesSSS = true;
+                }
+            };
+            for (const auto& mat : world.MaterialTable) {
+                inspectMaterial(mat);
+                if (disablesReflection && disablesSSS) break;
             }
-            const CustomProgramKey key = CustomProgramCache::MakeProgramKey(mat.CustomShaderPath, device.GetBackend());
-            const auto selected = cache.SelectProgram(true, key.ShaderPath, key, cache.ComputeFingerprint(key));
-            if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
-                applyCapabilities(*selected.Generation);
+            if (!(disablesReflection && disablesSSS)) {
+                for (const auto& skin : world.Skins) {
+                    for (const auto& mat : skin.SubmeshMaterials) {
+                        inspectMaterial(mat);
+                        if (disablesReflection && disablesSSS) break;
+                    }
+                    if (disablesReflection && disablesSSS) break;
+                }
             }
-        };
-        for (const auto& mesh : world.Meshes) {
-            inspectMaterial(mesh.Material);
-            if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
+            if (world.SceneInstanceID != 0ull) {
+                m_CustomCapabilityCache = {
+                    true, devEpoch, world.SceneInstanceID, world.SceneLifetimeEpoch,
+                    world.SceneRevision, viewSceneRev, srcGen, contentRev,
+                    world.MaterialTable.size(), world.Skins.size(), overridePtr,
+                    hasCustomMaterials, disablesReflection, disablesSSS
+                };
+            }
         }
-        if (ioUseSSR || ioUsePlanarResolve || ioUseSSS) {
-            for (const auto& skin : world.Skins) {
-                for (const auto& mat : skin.SubmeshMaterials) {
-                    inspectMaterial(mat);
-                    if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
-                }
-                if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
+
+        if (disablesReflection) {
+            if (ioUseSSR) {
+                ioUseSSR = false;
+                viewCtx.Diagnostics().AddFallback("ssr_unavailable: custom shader does not export reflection terms");
             }
+            if (ioUsePlanarResolve) {
+                ioUsePlanarResolve = false;
+                viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: custom shader does not export reflection terms");
+            }
+        }
+        if (disablesSSS && ioUseSSS) {
+            ioUseSSS = false;
+            viewCtx.Diagnostics().AddFallback("sss_unavailable: custom shader does not export subsurface terms");
+        }
+        if (disablesReflection || disablesSSS) {
+            ioUseSurfaceNormal = (ioUseSSR || ioUsePlanarResolve || ioUseSSS) && hasValidNormalTarget;
         }
     }
 
@@ -251,12 +300,23 @@ namespace Kite::Passes {
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         uint32_t nextSubsurfaceKey = 0;
 
+        std::vector<std::optional<ResolvedSurface>> resolvedMaterialCache(world.MaterialTable.size());
         auto resolveItemMaterial = [&](uint32_t entityID,
                                        const RenderMaterialData& sourceMat,
+                                       uint32_t materialTableIndex,
                                        const glm::mat4& worldMat,
                                        bool isSkinned,
                                        DrawItem& item) -> bool {
-            item.Surface = MaterialResolver::Resolve(sourceMat);
+            if (!sourceMat.UseMaterialGraph && !sourceMat.UseCustomShader &&
+                materialTableIndex < resolvedMaterialCache.size()) {
+                auto& cachedSurface = resolvedMaterialCache[materialTableIndex];
+                if (!cachedSurface.has_value()) {
+                    cachedSurface = MaterialResolver::Resolve(sourceMat);
+                }
+                item.Surface = *cachedSurface;
+            } else {
+                item.Surface = MaterialResolver::Resolve(sourceMat);
+            }
             item.BaseSurfaceGeneration = item.Surface.Generation;
             if (!item.Surface.Valid) {
                 m_MaterialDiagnostics[entityID] = item.Surface.Diagnostic;
@@ -437,12 +497,13 @@ namespace Kite::Passes {
         for (size_t meshIdx = 0u; meshIdx < world.Meshes.size(); ++meshIdx) {
             const auto& meshInst = world.Meshes[meshIdx];
             const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
-            auto mesh = meshInst.NativeView;
+            const auto* meshRec = world.FindMeshRecord(meshInst);
+            auto mesh = meshRec ? meshRec->NativeView : nullptr;
             if (!mesh || !mesh->IsValid()) continue;
 
             m_MaterialDiagnostics[meshInst.EntityID] = "";
             glm::mat4 worldMat = meshInst.WorldTransform;
-            const size_t submeshMatCount = meshInst.SubmeshMaterials.empty() ? 1u : meshInst.SubmeshMaterials.size();
+            const size_t submeshMatCount = std::max<size_t>(1u, world.GetSubmeshMaterialCount(meshInst));
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
             const float distSq = glm::dot(diff, diff);
 
@@ -477,9 +538,14 @@ namespace Kite::Passes {
                 : 0.0f;
 
             for (size_t subIdx = 0u; subIdx < submeshMatCount; ++subIdx) {
-                const RenderMaterialData& subMat = meshInst.SubmeshMaterials.empty()
-                    ? meshInst.Material
-                    : meshInst.SubmeshMaterials[subIdx];
+                uint32_t subMatIdx = meshInst.MaterialIndex;
+                if (subIdx < meshInst.SubmeshMaterialCount) {
+                    const size_t entryOffset = static_cast<size_t>(meshInst.SubmeshMaterialOffset) + subIdx;
+                    if (entryOffset < world.SubmeshMaterialIndices.size()) {
+                        subMatIdx = world.SubmeshMaterialIndices[entryOffset];
+                    }
+                }
+                const RenderMaterialData& subMat = world.GetSubmeshMaterialRecord(meshInst, subIdx);
 
                 DrawItem item;
                 item.WorldMeshIndex = static_cast<uint32_t>(meshIdx);
@@ -491,7 +557,7 @@ namespace Kite::Passes {
                 item.LODIndex = selectedLOD;
                 item.DecalReceiverMask = meshInst.DecalReceiverMask;
                 item.PushConsts.Model = worldMat;
-                if (!resolveItemMaterial(meshInst.EntityID, subMat, worldMat, false, item)) {
+                if (!resolveItemMaterial(meshInst.EntityID, subMat, subMatIdx, worldMat, false, item)) {
                     return false;
                 }
                 item.DistanceSq = distSq;
@@ -631,7 +697,7 @@ namespace Kite::Passes {
                 item.HasSkinMotionHistory = hasSkinMotion;
                 item.DistanceSq = distanceSq;
 
-                if (!resolveItemMaterial(skin.EntityID, subMat, skin.WorldTransform, true, item)) {
+                if (!resolveItemMaterial(skin.EntityID, subMat, kInvalidRenderTableIndex, skin.WorldTransform, true, item)) {
                     return false;
                 }
 

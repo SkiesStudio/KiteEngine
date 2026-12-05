@@ -113,7 +113,8 @@ namespace Kite {
 
         static uint64_t MakeMeshCasterKey(const RenderMeshInstance& mesh, size_t fallbackIndex) noexcept;
         static uint64_t MakeBatchCasterKey(const RenderInstancedBatch& batch, size_t fallbackIndex) noexcept;
-        static bool ComputeMeshWorldAABB(const RenderMeshInstance& mesh,
+        static bool ComputeMeshWorldAABB(const RenderWorld& world,
+                                         const RenderMeshInstance& mesh,
                                          glm::vec3& outMin,
                                          glm::vec3& outMax,
                                          uint64_t& outGeoFingerprint) noexcept;

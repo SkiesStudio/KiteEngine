@@ -666,18 +666,20 @@ namespace {
                     RenderMeshInstance inst{};
                     inst.EntityID = entID;
                     inst.StableUUID = static_cast<uint64_t>(entID);
-                    inst.NativeMesh = rhiMeshes[aIdx];
-                    inst.NativeView = rhiViews[aIdx];
                     inst.WorldTransform = xf;
                     inst.PrevWorldTransform = xf;
                     const auto& mat = materials[globalIdx % materials.size()];
-                    inst.Material.RHIMaterialAsset = mat;
-                    inst.Material.MaterialUUID = 70000ull + (globalIdx % materials.size());
-                    inst.Material.AlbedoColor = mat->GetDesc().BaseColor;
-                    inst.Material.Roughness = mat->GetDesc().Roughness;
-                    inst.Material.Metallic = mat->GetDesc().Metallic;
+                    RenderMeshRecord meshRec{};
+                    meshRec.NativeMesh = rhiMeshes[aIdx];
+                    meshRec.NativeView = rhiViews[aIdx];
+                    RenderMaterialRecord matRec{};
+                    matRec.RHIMaterialAsset = mat;
+                    matRec.MaterialUUID = 70000ull + (globalIdx % materials.size());
+                    matRec.AlbedoColor = mat->GetDesc().BaseColor;
+                    matRec.Roughness = mat->GetDesc().Roughness;
+                    matRec.Metallic = mat->GetDesc().Metallic;
                     inst.CastsShadows = true;
-                    world.Meshes.push_back(std::move(inst));
+                    world.EmplaceMeshInstance(inst, meshRec, matRec);
 
                     totalTris += staticAssets[aIdx].SourceTriangles;
                     ++entID;

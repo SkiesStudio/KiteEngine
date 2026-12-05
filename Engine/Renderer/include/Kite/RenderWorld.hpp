@@ -7,13 +7,16 @@
 #include <Kite/VFXRenderTypes.hpp>
 #include <Kite/WindRenderTypes.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <array>
-#include <string>
-#include <vector>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace Kite {
     class Material;
@@ -107,25 +110,111 @@ namespace Kite {
         float Dispersion = 0.0f;
     };
 
-    struct RenderMeshInstance {
-        uint32_t EntityID = 0;
-        UUID StableUUID = 0;
-        std::string Tag;
+    inline constexpr uint32_t kInvalidRenderTableIndex = UINT32_MAX;
+
+    struct RenderMeshRecord {
         std::string MeshURI;
         UUID MeshSourceUUID = 0;
         std::shared_ptr<const KiteMeshSource> Source;
         std::optional<BuiltinMeshId> BuiltinId;
         std::shared_ptr<RHI::RHIMesh> NativeMesh;
         std::shared_ptr<const RHI::RHIMeshView> NativeView;
+    };
+
+    using RenderMaterialRecord = RenderMaterialData;
+
+    struct RenderMeshInstance {
+        uint32_t EntityID = 0;
+        UUID StableUUID = 0;
+        uint32_t MeshIndex = kInvalidRenderTableIndex;
+        uint32_t MaterialIndex = kInvalidRenderTableIndex;
+        uint32_t SubmeshMaterialOffset = 0u;
+        uint32_t SubmeshMaterialCount = 0u;
+        uint64_t TransformEpoch = 0ull;
         glm::mat4 WorldTransform{ 1.0f };
         glm::mat4 PrevWorldTransform{ 1.0f };
-        bool HasMotionHistory = false;
-        RenderMaterialData Material;
-        std::vector<RenderMaterialData> SubmeshMaterials;
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
+        bool HasMotionHistory = false;
         bool CastsShadows = true;
         bool Selected = false;
+    };
+    static_assert(std::is_trivially_copyable_v<RenderMeshInstance>,
+                  "RenderMeshInstance must remain trivially copyable with zero heap allocations");
+
+    struct RenderEntityUUIDEntry {
+        uint32_t EntityID = 0;
+        UUID StableUUID = 0;
+    };
+    static_assert(std::is_trivially_copyable_v<RenderEntityUUIDEntry>,
+                  "RenderEntityUUIDEntry must remain trivially copyable");
+
+    class RenderEntityUUIDTable {
+    public:
+        void Clear() noexcept {
+            m_Entries.clear();
+            m_Sorted = true;
+        }
+        void Reserve(size_t count) { m_Entries.reserve(count); }
+        bool Empty() const noexcept { return m_Entries.empty(); }
+        size_t Size() const noexcept { return m_Entries.size(); }
+
+        void Set(uint32_t entityID, UUID uuid) {
+            if (!m_Entries.empty() && m_Entries.back().EntityID == entityID) {
+                m_Entries.back().StableUUID = uuid;
+                return;
+            }
+            if (!m_Entries.empty() && entityID <= m_Entries.back().EntityID) {
+                m_Sorted = false;
+            }
+            m_Entries.push_back(RenderEntityUUIDEntry{ entityID, uuid });
+        }
+
+        void Finalize() {
+            if (m_Sorted || m_Entries.size() <= 1u) {
+                m_Sorted = true;
+                return;
+            }
+            std::stable_sort(m_Entries.begin(), m_Entries.end(),
+                [](const RenderEntityUUIDEntry& a, const RenderEntityUUIDEntry& b) {
+                    return a.EntityID < b.EntityID;
+                });
+            size_t out = 0u;
+            for (size_t i = 0u; i < m_Entries.size(); ++i) {
+                if (out > 0u && m_Entries[out - 1u].EntityID == m_Entries[i].EntityID) {
+                    m_Entries[out - 1u].StableUUID = m_Entries[i].StableUUID;
+                } else {
+                    m_Entries[out++] = m_Entries[i];
+                }
+            }
+            m_Entries.resize(out);
+            m_Sorted = true;
+        }
+
+        std::optional<UUID> Find(uint32_t entityID) const noexcept {
+            if (m_Entries.empty()) return std::nullopt;
+            if (m_Entries.back().EntityID == entityID) return m_Entries.back().StableUUID;
+            if (m_Sorted) {
+                auto it = std::lower_bound(m_Entries.begin(), m_Entries.end(), entityID,
+                    [](const RenderEntityUUIDEntry& entry, uint32_t id) { return entry.EntityID < id; });
+                if (it != m_Entries.end() && it->EntityID == entityID) {
+                    return it->StableUUID;
+                }
+                return std::nullopt;
+            }
+            for (auto it = m_Entries.rbegin(); it != m_Entries.rend(); ++it) {
+                if (it->EntityID == entityID) return it->StableUUID;
+            }
+            return std::nullopt;
+        }
+
+        bool Contains(uint32_t entityID) const noexcept {
+            return Find(entityID).has_value();
+        }
+
+    private:
+        std::vector<RenderEntityUUIDEntry> m_Entries;
+        bool m_Sorted = true;
     };
 
     struct RenderDirectionalLight {
@@ -463,6 +552,9 @@ namespace Kite {
 
         void Clear() {
             Meshes.clear();
+            MeshTable.clear();
+            MaterialTable.clear();
+            SubmeshMaterialIndices.clear();
             Skins.clear();
             InstancedBatches.clear();
             FoliageBendStamps.clear();
@@ -481,7 +573,7 @@ namespace Kite {
             VolumetricFog.reset();
             DDGIProbeGrid.reset();
             Wind = {};
-            EntityToStableUUID.clear();
+            EntityToStableUUID.Clear();
             Camera = RenderCamera{};
             Skybox = RenderSkyboxData{};
             SceneTime = 0.0f;
@@ -495,6 +587,92 @@ namespace Kite {
             TotalEntities = 0;
         }
 
+        uint32_t AddMeshRecord(RenderMeshRecord record) {
+            const uint32_t index = static_cast<uint32_t>(MeshTable.size());
+            MeshTable.push_back(std::move(record));
+            return index;
+        }
+
+        uint32_t AddMaterialRecord(RenderMaterialRecord record) {
+            const uint32_t index = static_cast<uint32_t>(MaterialTable.size());
+            MaterialTable.push_back(std::move(record));
+            return index;
+        }
+
+        RenderMeshInstance& EmplaceMeshInstance(RenderMeshInstance inst,
+                                                RenderMeshRecord meshRecord,
+                                                RenderMaterialRecord materialRecord = {}) {
+            if (inst.MeshIndex == kInvalidRenderTableIndex) {
+                inst.MeshIndex = AddMeshRecord(std::move(meshRecord));
+            }
+            if (inst.MaterialIndex == kInvalidRenderTableIndex) {
+                inst.MaterialIndex = AddMaterialRecord(std::move(materialRecord));
+            }
+            Meshes.push_back(inst);
+            return Meshes.back();
+        }
+
+        void SetInstanceSubmeshMaterials(RenderMeshInstance& inst, std::span<const uint32_t> materialIndices) {
+            if (materialIndices.empty()) {
+                inst.SubmeshMaterialOffset = 0u;
+                inst.SubmeshMaterialCount = 0u;
+                return;
+            }
+            inst.SubmeshMaterialOffset = static_cast<uint32_t>(SubmeshMaterialIndices.size());
+            inst.SubmeshMaterialCount = static_cast<uint32_t>(materialIndices.size());
+            SubmeshMaterialIndices.insert(SubmeshMaterialIndices.end(), materialIndices.begin(), materialIndices.end());
+            if (inst.MaterialIndex == kInvalidRenderTableIndex) {
+                inst.MaterialIndex = materialIndices.front();
+            }
+        }
+
+        void SetInstanceSubmeshMaterials(RenderMeshInstance& inst, std::span<const RenderMaterialRecord> materials) {
+            if (materials.empty()) {
+                inst.SubmeshMaterialOffset = 0u;
+                inst.SubmeshMaterialCount = 0u;
+                return;
+            }
+            inst.SubmeshMaterialOffset = static_cast<uint32_t>(SubmeshMaterialIndices.size());
+            inst.SubmeshMaterialCount = static_cast<uint32_t>(materials.size());
+            SubmeshMaterialIndices.reserve(SubmeshMaterialIndices.size() + materials.size());
+            for (const auto& mat : materials) {
+                SubmeshMaterialIndices.push_back(AddMaterialRecord(mat));
+            }
+            if (inst.MaterialIndex == kInvalidRenderTableIndex) {
+                inst.MaterialIndex = SubmeshMaterialIndices[inst.SubmeshMaterialOffset];
+            }
+        }
+
+        const RenderMeshRecord* FindMeshRecord(const RenderMeshInstance& inst) const noexcept {
+            return inst.MeshIndex < MeshTable.size() ? &MeshTable[inst.MeshIndex] : nullptr;
+        }
+
+        RenderMeshRecord* FindMeshRecord(const RenderMeshInstance& inst) noexcept {
+            return inst.MeshIndex < MeshTable.size() ? &MeshTable[inst.MeshIndex] : nullptr;
+        }
+
+        const RenderMaterialRecord& GetMaterialRecord(const RenderMeshInstance& inst) const noexcept {
+            static const RenderMaterialRecord kDefaultMaterial{};
+            return inst.MaterialIndex < MaterialTable.size() ? MaterialTable[inst.MaterialIndex] : kDefaultMaterial;
+        }
+
+        const RenderMaterialRecord& GetSubmeshMaterialRecord(const RenderMeshInstance& inst, size_t submeshIdx) const noexcept {
+            if (submeshIdx < inst.SubmeshMaterialCount) {
+                const size_t entryOffset = static_cast<size_t>(inst.SubmeshMaterialOffset) + submeshIdx;
+                if (entryOffset < SubmeshMaterialIndices.size()) {
+                    const uint32_t matIdx = SubmeshMaterialIndices[entryOffset];
+                    if (matIdx < MaterialTable.size()) {
+                        return MaterialTable[matIdx];
+                    }
+                }
+            }
+            return GetMaterialRecord(inst);
+        }
+
+        size_t GetSubmeshMaterialCount(const RenderMeshInstance& inst) const noexcept {
+            return inst.SubmeshMaterialCount;
+        }
+
         bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
@@ -502,9 +680,7 @@ namespace Kite {
         size_t GetDirectionalLightCount() const { return (DirectionalLight.has_value() ? 1 : 0) + AdditionalDirectionalLights.size(); }
 
         std::optional<UUID> FindStableUUID(uint32_t entityID) const {
-            auto it = EntityToStableUUID.find(entityID);
-            if (it != EntityToStableUUID.end()) return it->second;
-            return std::nullopt;
+            return EntityToStableUUID.Find(entityID);
         }
 
         RenderSkinningRoutingSummary SummarizeSkinningRouting() const;
@@ -512,6 +688,9 @@ namespace Kite {
     public:
         RenderCamera Camera;
         std::vector<RenderMeshInstance> Meshes;
+        std::vector<RenderMeshRecord> MeshTable;
+        std::vector<RenderMaterialRecord> MaterialTable;
+        std::vector<uint32_t> SubmeshMaterialIndices;
         std::vector<RenderSkinInstance> Skins;
         std::vector<RenderInstancedBatch> InstancedBatches;
         std::vector<RenderFoliageBendStamp> FoliageBendStamps;
@@ -532,7 +711,7 @@ namespace Kite {
         RenderSkyboxData Skybox;
         RenderWindEnvironment Wind{};
 
-        std::unordered_map<uint32_t, UUID> EntityToStableUUID;
+        RenderEntityUUIDTable EntityToStableUUID;
         float SceneTime = 0.0f;
         float PrevSceneTime = 0.0f;
         uint64_t SceneRevision = 0;

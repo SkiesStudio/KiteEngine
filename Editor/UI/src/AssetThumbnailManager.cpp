@@ -267,14 +267,16 @@ namespace Kite {
             if (!PrefabSerializer::InstantiateDocument(prefab, &scene, nullptr, glm::vec3(0.0f), nullptr, true, false)) return false;
             world = ExtractRenderWorld(scene);
             for (const auto& mesh : world.Meshes) {
-                if (const auto builtin = ParseBuiltinMesh(mesh.MeshURI)) {
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                const std::string meshURI = meshRec ? meshRec->MeshURI : std::string{};
+                if (const auto builtin = ParseBuiltinMesh(meshURI)) {
                     const auto* definition = GetBuiltinMeshDefinition(*builtin);
                     const auto half = definition->Radius > 0 ? glm::vec3(definition->Radius, definition->Height > 0 ? definition->Height * 0.5f : definition->Radius, definition->Radius) : glm::vec3(definition->Size * 0.5f);
                     std::vector<glm::vec3> corners;
                     for (int z : {-1,1}) for (int y : {-1,1}) for (int x : {-1,1}) corners.emplace_back(half * glm::vec3(x,y,z));
                     bounds(mesh.WorldTransform, corners, 0);
                 } else {
-                    const auto source = AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(mesh.MeshURI));
+                    const auto source = AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(meshURI));
                     if (!source.Success) return false;
                     bounds(mesh.WorldTransform, source.SourceData.Vertices, source.SourceData.Indices.size());
                 }
@@ -284,28 +286,34 @@ namespace Kite {
             if (!package.Success) return false;
             for (const auto& part : package.Parts) {
                 if (!part.LoadedMesh.Success) return false;
-                RenderMeshInstance mesh; mesh.MeshURI = (path.parent_path()/part.RelativePath).string();
-                mesh.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
+                RenderMeshInstance mesh{};
+                RenderMeshRecord meshRec{};
+                RenderMaterialRecord matRec{};
+                meshRec.MeshURI = (path.parent_path()/part.RelativePath).string();
+                meshRec.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                 mesh.WorldTransform = glm::translate(glm::mat4(1), part.LocalTranslation) * glm::mat4_cast(part.LocalRotation) * glm::scale(glm::mat4(1), part.LocalScale);
-                mesh.Material.AlbedoColor = mesh.Source->ColorPrimary; mesh.Material.SecondaryColor = mesh.Source->ColorSecondary;
-                mesh.Material.PatternMode = mesh.Source->PatternMode; mesh.Material.TileScale = glm::vec2(mesh.Source->TileScale);
-                bounds(mesh.WorldTransform, mesh.Source->Vertices, mesh.Source->Indices.size());
-                world.Meshes.push_back(std::move(mesh));
+                matRec.AlbedoColor = meshRec.Source->ColorPrimary; matRec.SecondaryColor = meshRec.Source->ColorSecondary;
+                matRec.PatternMode = meshRec.Source->PatternMode; matRec.TileScale = glm::vec2(meshRec.Source->TileScale);
+                bounds(mesh.WorldTransform, meshRec.Source->Vertices, meshRec.Source->Indices.size());
+                world.EmplaceMeshInstance(mesh, std::move(meshRec), std::move(matRec));
             }
         }
         if (world.Meshes.empty() || !world.ErrorMessage.empty() || minimum.x > maximum.x) return false;
         std::vector<std::filesystem::path> dependencies;
         auto dependency=[&](const std::string& source) {if(!source.empty() && !ParseBuiltinMesh(source))dependencies.emplace_back(source);};
         for(const auto& mesh:world.Meshes) {
-            dependency(mesh.MeshURI);dependency(mesh.Material.MaterialPath);
-            if(auto material=mesh.Material.RHIMaterialAsset) for(uint32_t slot=0;slot<static_cast<uint32_t>(RHI::RHITextureSlot::Count);++slot)
+            const auto* meshRec = world.FindMeshRecord(mesh);
+            const auto& matRec = world.GetMaterialRecord(mesh);
+            if (meshRec) dependency(meshRec->MeshURI);
+            dependency(matRec.MaterialPath);
+            if(auto material=matRec.RHIMaterialAsset) for(uint32_t slot=0;slot<static_cast<uint32_t>(RHI::RHITextureSlot::Count);++slot)
                 dependency(material->GetTexturePath(static_cast<RHI::RHITextureSlot>(slot)));
-            if(mesh.Material.UseCustomShader) {
-                dependency(mesh.Material.CustomShaderPath);
-                const auto includes=RHI::RHIShaderCompiler::ExtractIncludeDependencies(FileSystem::ResolveAssetPath(mesh.Material.CustomShaderPath));
+            if(matRec.UseCustomShader) {
+                dependency(matRec.CustomShaderPath);
+                const auto includes=RHI::RHIShaderCompiler::ExtractIncludeDependencies(FileSystem::ResolveAssetPath(matRec.CustomShaderPath));
                 dependencies.insert(dependencies.end(),includes.begin(),includes.end());
-            } else if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
-                const auto resolvedGraph = FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.MaterialPath));
+            } else if (matRec.UseMaterialGraph && !matRec.MaterialPath.empty()) {
+                const auto resolvedGraph = FileSystem::ResolveAssetPath(PathFromUtf8(matRec.MaterialPath));
                 if (MaterialGraphSession::InspectMaterialAssetFile(resolvedGraph) == MaterialAssetFormat::Graph) {
                     MaterialGraphDocument doc;
                     if (MaterialGraph::Load(resolvedGraph, doc)) {

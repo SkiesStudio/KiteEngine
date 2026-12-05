@@ -221,7 +221,9 @@ namespace Kite::Passes {
             return material.SubsurfaceEnabled && material.SubsurfaceRadius > 0.0f;
         };
         if (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
-                return mesh.NativeView && mesh.NativeView->IsValid() && materialRequiresSSS(mesh.Material);
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                return meshRec && meshRec->NativeView && meshRec->NativeView->IsValid() &&
+                       materialRequiresSSS(world.GetMaterialRecord(mesh));
             })) {
             return true;
         }

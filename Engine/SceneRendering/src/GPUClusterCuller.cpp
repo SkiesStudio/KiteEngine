@@ -376,8 +376,10 @@ namespace Kite {
         std::vector<GPUClusterCandidate> cands;
         uint32_t instIdx = 0u;
         for (const auto& mi : world.Meshes) {
-            if (!mi.NativeView || !mi.NativeView->IsValid()) continue;
-            const ArenaGeometryHandle h = const_cast<UnifiedGeometryArena&>(arena).AdmitMeshView(mi.NativeView);
+            const auto* meshRec = world.FindMeshRecord(mi);
+            const auto& nativeView = meshRec ? meshRec->NativeView : nullptr;
+            if (!nativeView || !nativeView->IsValid()) continue;
+            const ArenaGeometryHandle h = const_cast<UnifiedGeometryArena&>(arena).AdmitMeshView(nativeView);
             if (h.Valid && h.HasMeshlets && h.MeshletCount > 0u) {
                 for (uint32_t m = 0u; m < h.MeshletCount; ++m) {
                     cands.push_back({ instIdx, m });

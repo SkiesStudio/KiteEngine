@@ -451,9 +451,10 @@ bool Test_HeadlessRHIAndProceduralExtraction() {
         bool foundMesh = false;
         bool foundOverride = false;
         for (const auto& inst : world.Meshes) {
-            if (inst.EntityID == entIdNum && inst.StableUUID == UUID(entUuid) && inst.NativeMesh) {
+            const RenderMeshRecord* meshRec = world.FindMeshRecord(inst);
+            if (inst.EntityID == entIdNum && inst.StableUUID == UUID(entUuid) && meshRec && meshRec->NativeMesh) {
                 foundMesh = true;
-                for (const auto& ov : inst.Material.ProceduralTextureOverrides) {
+                for (const auto& ov : world.GetMaterialRecord(inst).ProceduralTextureOverrides) {
                     if (ov.SlotName == "SplatWeightArray0" && ov.Texture && ov.Texture->IsValid() &&
                         ov.Texture->GetDesc().IsArray2D() && ov.Texture->GetDesc().ArrayLayers == 4u) {
                         foundOverride = true;

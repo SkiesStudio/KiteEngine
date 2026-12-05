@@ -416,17 +416,17 @@ namespace Kite {
 
     bool ResolveRenderWorldResources(RenderWorld& world) {
         if (!world.ErrorMessage.empty()) return false;
-        for (auto& instance : world.Meshes) {
-            if(RHI::RHIDevice::Get().IsNativeReady()&&instance.NativeView) {
-                if(!instance.NativeView->IsValid()){world.ErrorMessage="Stale captured mesh generation";return false;}
+        for (auto& mesh : world.MeshTable) {
+            if (RHI::RHIDevice::Get().IsNativeReady() && mesh.NativeView) {
+                if (!mesh.NativeView->IsValid()) { world.ErrorMessage = "Stale captured mesh generation"; return false; }
                 continue;
             }
             MeshInstance3D candidate;
-            candidate.AssetPath = instance.MeshURI; candidate.RHIMeshAsset = instance.NativeMesh;
-            candidate.Source = instance.Source;
-            if (!ResolveMeshResources(candidate)) { world.ErrorMessage = "Cannot resolve mesh: " + instance.MeshURI; return false; }
-            instance.NativeMesh = candidate.RHIMeshAsset;
-            if(instance.NativeMesh)instance.NativeView=instance.NativeMesh->CaptureView();
+            candidate.AssetPath = mesh.MeshURI; candidate.RHIMeshAsset = mesh.NativeMesh;
+            candidate.Source = mesh.Source;
+            if (!ResolveMeshResources(candidate)) { world.ErrorMessage = "Cannot resolve mesh: " + mesh.MeshURI; return false; }
+            mesh.NativeMesh = candidate.RHIMeshAsset;
+            if (mesh.NativeMesh) mesh.NativeView = mesh.NativeMesh->CaptureView();
         }
         for (auto& skin : world.Skins) {
             const auto sourceMesh = std::static_pointer_cast<const SkeletalMesh>(skin.SourceSkinnedMesh);

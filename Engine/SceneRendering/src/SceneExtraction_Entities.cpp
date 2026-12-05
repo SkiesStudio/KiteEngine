@@ -126,16 +126,15 @@ namespace Kite::Detail::SceneExtract {
                         }
                     }
 
-                    RenderMeshInstance rmi;
+                    RenderMeshInstance rmi{};
+                    RenderMeshRecord meshRec{};
+                    RenderMaterialRecord matRec{};
                     if (hasLinkedEntity) {
                         rmi.EntityID = static_cast<uint32_t>(linkedEntity);
                         rmi.StableUUID = pm.EntityHandle;
-                        world.EntityToStableUUID[rmi.EntityID] = rmi.StableUUID;
+                        world.EntityToStableUUID.Set(rmi.EntityID, rmi.StableUUID);
                         rmi.Selected = options.SelectedEntities &&
                             (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
-                        if (registry.all_of<TagComponent>(linkedEntity)) {
-                            rmi.Tag = registry.get<TagComponent>(linkedEntity).Tag;
-                        }
                     }
 
                     if (pm.UseEntityTransform && hasLinkedEntity && registry.all_of<TransformComponent>(linkedEntity)) {
@@ -202,13 +201,13 @@ namespace Kite::Detail::SceneExtract {
                             cachedMesh.ContentRevision = pm.ContentRevision;
                         }
                         cachedMesh.LastUsedTick = currentTick;
-                        rmi.NativeMesh = cachedMesh.Mesh;
-                        rmi.NativeView = cachedMesh.View;
+                        meshRec.NativeMesh = cachedMesh.Mesh;
+                        meshRec.NativeView = cachedMesh.View;
                     }
 
-                    rmi.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
+                    meshRec.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
                     rmi.CastsShadows = pm.CastsShadows;
-                    rmi.Material.MaterialPath = pm.MaterialPath;
+                    matRec.MaterialPath = pm.MaterialPath;
                     if (!pm.MaterialPath.empty()) {
                         const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(pm.MaterialPath));
                         if (MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath) == MaterialAssetFormat::Graph) {
@@ -225,8 +224,8 @@ namespace Kite::Detail::SceneExtract {
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
                             }
                             matComp.SyncToRHI();
-                            rmi.Material.UseMaterialGraph = true;
-                            rmi.Material.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                            matRec.UseMaterialGraph = true;
+                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                         } else {
                             MaterialComponent matComp;
                             matComp.AssetPath = pm.MaterialPath;
@@ -235,26 +234,26 @@ namespace Kite::Detail::SceneExtract {
                                 matComp.SyncFromAsset();
                             }
                             matComp.SyncToRHI();
-                            rmi.Material.MaterialAsset = matComp.MaterialAsset;
-                            rmi.Material.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                            matRec.MaterialAsset = matComp.MaterialAsset;
+                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
                         }
                     } else {
                         MaterialComponent defaultMat;
                         defaultMat.SyncToRHI();
-                        rmi.Material.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                        matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
                     }
 
-                    rmi.Material.GraphOverrides.reserve(pm.ScalarOverrides.size());
+                    matRec.GraphOverrides.reserve(pm.ScalarOverrides.size());
                     for (const auto& sov : pm.ScalarOverrides) {
                         RenderGraphOverride rgo;
                         rgo.Name = sov.Name;
                         const uint8_t count = std::clamp<uint8_t>(sov.ComponentCount, 1u, 4u);
                         rgo.Type = static_cast<RenderGraphOverrideType>(count - 1u);
                         rgo.Value = sov.Value;
-                        rmi.Material.GraphOverrides.push_back(std::move(rgo));
+                        matRec.GraphOverrides.push_back(std::move(rgo));
                     }
-                    rmi.Material.ContentRevision = pm.ContentRevision;
-                    rmi.Material.ProceduralTextureOverrides.reserve(pm.TextureBindings.size());
+                    matRec.ContentRevision = pm.ContentRevision;
+                    matRec.ProceduralTextureOverrides.reserve(pm.TextureBindings.size());
                     for (const auto& tb : pm.TextureBindings) {
                         const ProceduralTextureCacheKey tkey{ tb.OwnerId, tb.TextureId };
                         if (const auto texIt = resolvedProcTextures.find(tkey); texIt != resolvedProcTextures.end()) {
@@ -262,11 +261,11 @@ namespace Kite::Detail::SceneExtract {
                             rtov.SlotName = tb.SlotName;
                             rtov.Texture = texIt->second.first;
                             rtov.ContentRevision = texIt->second.second;
-                            rmi.Material.ContentRevision ^= (rtov.ContentRevision + 0x9e3779b97f4a7c15ull);
-                            rmi.Material.ProceduralTextureOverrides.push_back(std::move(rtov));
+                            matRec.ContentRevision ^= (rtov.ContentRevision + 0x9e3779b97f4a7c15ull);
+                            matRec.ProceduralTextureOverrides.push_back(std::move(rtov));
                         }
                     }
-                    world.Meshes.push_back(std::move(rmi));
+                    world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
                 }
             }
 
@@ -417,7 +416,7 @@ namespace Kite::Detail::SceneExtract {
             if (registry.all_of<IDComponent>(entity)) {
                 skin.StableUUID = registry.get<IDComponent>(entity).ID;
             }
-            world.EntityToStableUUID[skin.EntityID] = skin.StableUUID;
+            world.EntityToStableUUID.Set(skin.EntityID, skin.StableUUID);
             if (registry.all_of<TagComponent>(entity)) {
                 skin.Tag = registry.get<TagComponent>(entity).Tag;
             }
@@ -594,8 +593,8 @@ namespace Kite::Detail::SceneExtract {
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
             if (entityId != static_cast<uint32_t>(entt::null)) {
-                if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
-                    batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+                if (const auto foundUuid = world.EntityToStableUUID.Find(entityId)) {
+                    batch.EntityUUID = static_cast<uint64_t>(*foundUuid);
                 }
             }
             batch.EmitterStableOrder = nextStableOrder++;
@@ -888,8 +887,8 @@ namespace Kite::Detail::SceneExtract {
 
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
-            if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
-                batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+            if (const auto foundUuid = world.EntityToStableUUID.Find(entityId)) {
+                batch.EntityUUID = static_cast<uint64_t>(*foundUuid);
             }
             batch.EmitterStableOrder = nextStableOrder++;
             batch.ParticleOffset = particleOffset;
@@ -933,7 +932,7 @@ namespace Kite::Detail::SceneExtract {
             const auto* inst = vfxSystem.GetInstance(vfx.RuntimeHandle);
             if (!inst) continue;
             if (registry.all_of<IDComponent>(entity)) {
-                world.EntityToStableUUID[static_cast<uint32_t>(entity)] = registry.get<IDComponent>(entity).ID;
+                world.EntityToStableUUID.Set(static_cast<uint32_t>(entity), registry.get<IDComponent>(entity).ID);
             }
             const auto owner = resolvePresentationEntityWorld(entity);
             glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
@@ -959,7 +958,7 @@ namespace Kite::Detail::SceneExtract {
             const auto& vfx = registry.get<CharacterVFXComponent>(entity);
             if (!vfx.Enabled) continue;
             if (registry.all_of<IDComponent>(entity)) {
-                world.EntityToStableUUID[static_cast<uint32_t>(entity)] = registry.get<IDComponent>(entity).ID;
+                world.EntityToStableUUID.Set(static_cast<uint32_t>(entity), registry.get<IDComponent>(entity).ID);
             }
             for (VFXInstanceHandle h : {vfx.FootstepHandle, vfx.LandingHandle}) {
                 const auto* inst = vfxSystem.GetInstance(h);

@@ -689,17 +689,19 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = 55u;
                 inst.StableUUID = 5555ull;
-                inst.NativeMesh = cube;
-                inst.NativeView = cube ? cube->CaptureView() : nullptr;
                 inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
                 inst.PrevWorldTransform = inst.WorldTransform;
-                inst.Material.RHIMaterialAsset = dualMat;
-                inst.Material.AlbedoColor = dualDesc.BaseColor;
-                inst.Material.PatternMode = 3;
-                inst.Material.SheenEnabled = true;
-                inst.Material.SheenColor = dualDesc.SheenColor;
-                inst.Material.SheenRoughness = dualDesc.SheenRoughness;
-                world.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = cube;
+                meshRec.NativeView = cube ? cube->CaptureView() : nullptr;
+                RenderMaterialRecord matRec{};
+                matRec.RHIMaterialAsset = dualMat;
+                matRec.AlbedoColor = dualDesc.BaseColor;
+                matRec.PatternMode = 3;
+                matRec.SheenEnabled = true;
+                matRec.SheenColor = dualDesc.SheenColor;
+                matRec.SheenRoughness = dualDesc.SheenRoughness;
+                world.EmplaceMeshInstance(inst, meshRec, matRec);
 
                 PerspectiveCamera cam;
                 cam.SetPosition({ 0.0f, 0.0f, 2.0f });
@@ -790,23 +792,25 @@ namespace {
                         { 204u, { -0.9f, -0.9f, -2.5f }, makeSolidMat("Sheen",   { 0.25f, 0.2f, 0.7f, 1.0f }, 0.80f, 0.00f, 0.0f, 0.04f, 0.0f, true, { 0.95f, 0.45f, 0.3f }, 0.35f) },
                         { 205u, {  0.9f, -0.9f, -2.5f }, makeSolidMat("DualLobe",{ 0.75f, 0.6f, 0.2f, 1.0f }, 0.40f, 0.20f, 0.7f, 0.15f, 0.0f, true, { 0.90f, 0.25f, 0.25f }, 0.40f) }
                     };
+                    RenderMeshRecord cubeRec{};
+                    cubeRec.NativeMesh = cube;
+                    cubeRec.NativeView = cubeView;
                     for (const auto& s : specs) {
                         RenderMeshInstance inst{};
                         inst.EntityID = s.Id;
                         inst.StableUUID = static_cast<UUID>(s.Id);
-                        inst.NativeMesh = cube;
-                        inst.NativeView = cubeView;
                         inst.WorldTransform = glm::translate(glm::mat4(1.0f), s.Pos);
                         inst.PrevWorldTransform = inst.WorldTransform;
-                        inst.Material.RHIMaterialAsset = s.Mat;
-                        inst.Material.AlbedoColor = s.Mat->GetDesc().BaseColor;
-                        inst.Material.Roughness = s.Mat->GetDesc().Roughness;
-                        inst.Material.Metallic = s.Mat->GetDesc().Metallic;
-                        inst.Material.PatternMode = 3;
-                        inst.Material.SheenEnabled = s.Mat->GetDesc().SheenEnabled;
-                        inst.Material.SheenColor = s.Mat->GetDesc().SheenColor;
-                        inst.Material.SheenRoughness = s.Mat->GetDesc().SheenRoughness;
-                        world.Meshes.push_back(std::move(inst));
+                        RenderMaterialRecord matRec{};
+                        matRec.RHIMaterialAsset = s.Mat;
+                        matRec.AlbedoColor = s.Mat->GetDesc().BaseColor;
+                        matRec.Roughness = s.Mat->GetDesc().Roughness;
+                        matRec.Metallic = s.Mat->GetDesc().Metallic;
+                        matRec.PatternMode = 3;
+                        matRec.SheenEnabled = s.Mat->GetDesc().SheenEnabled;
+                        matRec.SheenColor = s.Mat->GetDesc().SheenColor;
+                        matRec.SheenRoughness = s.Mat->GetDesc().SheenRoughness;
+                        world.EmplaceMeshInstance(inst, cubeRec, matRec);
                     }
                 }
 
@@ -1219,50 +1223,50 @@ namespace {
                 pt.Radius = 8.0f;
                 world.PointLights.push_back(pt);
 
+                RenderMeshRecord cubeRec{};
+                cubeRec.NativeMesh = cube;
+                cubeRec.NativeView = cubeView;
                 // Cube 1: Graph A Instance 1
                 {
                     RenderMeshInstance inst{};
                     inst.EntityID = 301u;
                     inst.StableUUID = 301ull;
-                    inst.NativeMesh = cube;
-                    inst.NativeView = cubeView;
                     inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-1.2f, 0.85f, -2.5f));
                     inst.PrevWorldTransform = inst.WorldTransform;
-                    inst.Material.UseMaterialGraph = true;
-                    inst.Material.MaterialPath = "m26_graph_a.kitemat";
-                    inst.Material.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.85f, 0.25f, 0.15f, 0.0f } });
-                    inst.Material.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.25f, 0.0f, 0.0f, 0.0f } });
-                    inst.Material.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.85f, 0.0f, 0.0f, 0.0f } });
-                    world.Meshes.push_back(std::move(inst));
+                    RenderMaterialRecord matRec{};
+                    matRec.UseMaterialGraph = true;
+                    matRec.MaterialPath = "m26_graph_a.kitemat";
+                    matRec.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.85f, 0.25f, 0.15f, 0.0f } });
+                    matRec.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.25f, 0.0f, 0.0f, 0.0f } });
+                    matRec.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.85f, 0.0f, 0.0f, 0.0f } });
+                    world.EmplaceMeshInstance(inst, cubeRec, matRec);
                 }
                 // Cube 2: Graph A Instance 2 (different parameter overrides)
                 {
                     RenderMeshInstance inst{};
                     inst.EntityID = 302u;
                     inst.StableUUID = 302ull;
-                    inst.NativeMesh = cube;
-                    inst.NativeView = cubeView;
                     inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1.2f, 0.85f, -2.5f));
                     inst.PrevWorldTransform = inst.WorldTransform;
-                    inst.Material.UseMaterialGraph = true;
-                    inst.Material.MaterialPath = "m26_graph_a.kitemat";
-                    inst.Material.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.15f, 0.75f, 0.85f, 0.0f } });
-                    inst.Material.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.65f, 0.0f, 0.0f, 0.0f } });
-                    inst.Material.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.10f, 0.0f, 0.0f, 0.0f } });
-                    world.Meshes.push_back(std::move(inst));
+                    RenderMaterialRecord matRec{};
+                    matRec.UseMaterialGraph = true;
+                    matRec.MaterialPath = "m26_graph_a.kitemat";
+                    matRec.GraphOverrides.push_back({ "TintColor", RenderGraphOverrideType::Float3, { 0.15f, 0.75f, 0.85f, 0.0f } });
+                    matRec.GraphOverrides.push_back({ "RoughnessVal", RenderGraphOverrideType::Float, { 0.65f, 0.0f, 0.0f, 0.0f } });
+                    matRec.GraphOverrides.push_back({ "MetallicVal", RenderGraphOverrideType::Float, { 0.10f, 0.0f, 0.0f, 0.0f } });
+                    world.EmplaceMeshInstance(inst, cubeRec, matRec);
                 }
                 // Cube 3: Graph B (Fresnel + Clearcoat, distinct MaterialGraph layout)
                 {
                     RenderMeshInstance inst{};
                     inst.EntityID = 303u;
                     inst.StableUUID = 303ull;
-                    inst.NativeMesh = cube;
-                    inst.NativeView = cubeView;
                     inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-1.2f, -0.85f, -2.5f));
                     inst.PrevWorldTransform = inst.WorldTransform;
-                    inst.Material.UseMaterialGraph = true;
-                    inst.Material.MaterialPath = "m26_graph_b.kitemat";
-                    world.Meshes.push_back(std::move(inst));
+                    RenderMaterialRecord matRec{};
+                    matRec.UseMaterialGraph = true;
+                    matRec.MaterialPath = "m26_graph_b.kitemat";
+                    world.EmplaceMeshInstance(inst, cubeRec, matRec);
                 }
                 // Cube 4: Built-in Solid PBR coexisting alongside MaterialGraphs
                 {
@@ -1275,16 +1279,15 @@ namespace {
                     RenderMeshInstance inst{};
                     inst.EntityID = 304u;
                     inst.StableUUID = 304ull;
-                    inst.NativeMesh = cube;
-                    inst.NativeView = cubeView;
                     inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1.2f, -0.85f, -2.5f));
                     inst.PrevWorldTransform = inst.WorldTransform;
-                    inst.Material.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(md);
-                    inst.Material.AlbedoColor = md.BaseColor;
-                    inst.Material.Roughness = md.Roughness;
-                    inst.Material.Metallic = md.Metallic;
-                    inst.Material.PatternMode = 3;
-                    world.Meshes.push_back(std::move(inst));
+                    RenderMaterialRecord matRec{};
+                    matRec.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(md);
+                    matRec.AlbedoColor = md.BaseColor;
+                    matRec.Roughness = md.Roughness;
+                    matRec.Metallic = md.Metallic;
+                    matRec.PatternMode = 3;
+                    world.EmplaceMeshInstance(inst, cubeRec, matRec);
                 }
             }
 
@@ -1622,15 +1625,17 @@ namespace {
             RenderMeshInstance inst{};
             inst.EntityID = 501u;
             inst.StableUUID = 501ull;
-            inst.NativeMesh = cube;
-            inst.NativeView = cubeView;
             inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
             inst.PrevWorldTransform = inst.WorldTransform;
             inst.MaxWPOExtent = 0.8f;
-            inst.Material.UseMaterialGraph = true;
-            inst.Material.MaterialPath = "m26_wpo_animated.kitemat";
-            inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
-            world.Meshes.push_back(std::move(inst));
+            RenderMeshRecord meshRec{};
+            meshRec.NativeMesh = cube;
+            meshRec.NativeView = cubeView;
+            RenderMaterialRecord matRec{};
+            matRec.UseMaterialGraph = true;
+            matRec.MaterialPath = "m26_wpo_animated.kitemat";
+            matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+            world.EmplaceMeshInstance(inst, meshRec, matRec);
         }
 
         PerspectiveCamera cam;
@@ -1730,15 +1735,17 @@ namespace {
             RenderMeshInstance popInst{};
             popInst.EntityID = 502u;
             popInst.StableUUID = 502ull;
-            popInst.NativeMesh = cube;
-            popInst.NativeView = cubeView;
             popInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3.10f, -1.8f));
             popInst.PrevWorldTransform = popInst.WorldTransform;
             popInst.MaxWPOExtent = 1.5f;
-            popInst.Material.UseMaterialGraph = true;
-            popInst.Material.MaterialPath = "m26_wpo_animated.kitemat";
-            popInst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { -1.35f, 0.0f, 0.0f, 0.0f } });
-            world.Meshes.push_back(std::move(popInst));
+            RenderMeshRecord meshRec{};
+            meshRec.NativeMesh = cube;
+            meshRec.NativeView = cubeView;
+            RenderMaterialRecord matRec{};
+            matRec.UseMaterialGraph = true;
+            matRec.MaterialPath = "m26_wpo_animated.kitemat";
+            matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { -1.35f, 0.0f, 0.0f, 0.0f } });
+            world.EmplaceMeshInstance(popInst, meshRec, matRec);
         }
         world.SceneTime = 1.5707963f;
         world.PrevSceneTime = 1.554f;
@@ -1810,15 +1817,17 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = 503u;
                 inst.StableUUID = 503ull;
-                inst.NativeMesh = cube;
-                inst.NativeView = cubeView;
                 inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
                 inst.PrevWorldTransform = inst.WorldTransform;
                 inst.MaxWPOExtent = 0.8f;
-                inst.Material.UseMaterialGraph = true;
-                inst.Material.MaterialPath = "m26_wpo_textured.kitemat";
-                inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
-                world.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = cube;
+                meshRec.NativeView = cubeView;
+                RenderMaterialRecord matRec{};
+                matRec.UseMaterialGraph = true;
+                matRec.MaterialPath = "m26_wpo_textured.kitemat";
+                matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+                world.EmplaceMeshInstance(inst, meshRec, matRec);
             }
             world.SceneTime = 0.8f;
             world.PrevSceneTime = 0.783f;
@@ -1897,15 +1906,17 @@ namespace {
                     RenderMeshInstance inst{};
                     inst.EntityID = 504u;
                     inst.StableUUID = 504ull;
-                    inst.NativeMesh = cube;
-                    inst.NativeView = cubeView;
                     inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.5f));
                     inst.PrevWorldTransform = inst.WorldTransform;
                     inst.MaxWPOExtent = 0.8f;
-                    inst.Material.UseMaterialGraph = true;
-                    inst.Material.MaterialPath = "m26_wpo_animated.kitemat";
-                    inst.Material.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
-                    world.Meshes.push_back(std::move(inst));
+                    RenderMeshRecord meshRec{};
+                    meshRec.NativeMesh = cube;
+                    meshRec.NativeView = cubeView;
+                    RenderMaterialRecord matRec{};
+                    matRec.UseMaterialGraph = true;
+                    matRec.MaterialPath = "m26_wpo_animated.kitemat";
+                    matRec.GraphOverrides.push_back({ "WaveAmp", RenderGraphOverrideType::Float, { 0.45f, 0.0f, 0.0f, 0.0f } });
+                    world.EmplaceMeshInstance(inst, meshRec, matRec);
                 }
                 world.SceneTime = 1.5707963f;
                 world.PrevSceneTime = 1.5707963f;
@@ -2357,29 +2368,31 @@ namespace {
             sun.CastsShadows = false;
             world.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+
             RenderMeshInstance bg{};
             bg.EntityID = 401u;
             bg.StableUUID = 401ull;
-            bg.NativeMesh = cube;
-            bg.NativeView = cubeView;
             bg.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.8f)), glm::vec3(2.2f, 2.2f, 0.5f));
             bg.PrevWorldTransform = bg.WorldTransform;
-            bg.Material.RHIMaterialAsset = bgMat;
-            bg.Material.AlbedoColor = bgDesc.BaseColor;
-            bg.Material.PatternMode = 3;
-            world.Meshes.push_back(std::move(bg));
+            RenderMaterialRecord bgMatRec{};
+            bgMatRec.RHIMaterialAsset = bgMat;
+            bgMatRec.AlbedoColor = bgDesc.BaseColor;
+            bgMatRec.PatternMode = 3;
+            world.EmplaceMeshInstance(bg, cubeRec, bgMatRec);
 
             RenderMeshInstance fg{};
             fg.EntityID = 402u;
             fg.StableUUID = 402ull;
-            fg.NativeMesh = cube;
-            fg.NativeView = cubeView;
             fg.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -1.2f));
             fg.PrevWorldTransform = fg.WorldTransform;
-            fg.Material.RHIMaterialAsset = fgMat;
-            fg.Material.AlbedoColor = fgDesc.BaseColor;
-            fg.Material.PatternMode = 5;
-            world.Meshes.push_back(std::move(fg));
+            RenderMaterialRecord fgMatRec{};
+            fgMatRec.RHIMaterialAsset = fgMat;
+            fgMatRec.AlbedoColor = fgDesc.BaseColor;
+            fgMatRec.PatternMode = 5;
+            world.EmplaceMeshInstance(fg, cubeRec, fgMatRec);
         }
 
         PerspectiveCamera cam;

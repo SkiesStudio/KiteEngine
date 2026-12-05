@@ -141,15 +141,16 @@ namespace Kite::Passes {
             uint64_t h = kFNVOffset;
             MixVal(h, world.Meshes.size());
             for (const auto& mesh : world.Meshes) {
-                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                const int builtinVal = (meshRec && meshRec->BuiltinId) ? static_cast<int>(*meshRec->BuiltinId) : -1;
                 MixVal(h,
                     mesh.EntityID,
                     static_cast<uint64_t>(mesh.StableUUID),
                     mesh.WorldTransform,
                     mesh.CastsShadows,
-                    mesh.MeshSourceUUID,
+                    meshRec ? meshRec->MeshSourceUUID : UUID(0),
                     builtinVal);
-                MixText(h, mesh.MeshURI);
+                if (meshRec) MixText(h, meshRec->MeshURI);
             }
             return h;
         }
@@ -192,15 +193,18 @@ namespace Kite::Passes {
             for (const auto& mesh : world.Meshes) {
                 if (excludeEntity != 0 && mesh.EntityID == excludeEntity) continue;
                 if (excludeUUID != UUID(0) && mesh.StableUUID == excludeUUID) continue;
-                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
-                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(mesh.Material.RHIMaterialAsset.get());
-                const uintptr_t matPtr = reinterpret_cast<uintptr_t>(mesh.Material.MaterialAsset.get());
-                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                const auto& m = world.GetMaterialRecord(mesh);
+                const int builtinVal = (meshRec && meshRec->BuiltinId) ? static_cast<int>(*meshRec->BuiltinId) : -1;
+                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(m.RHIMaterialAsset.get());
+                const uintptr_t matPtr = reinterpret_cast<uintptr_t>(m.MaterialAsset.get());
+                const auto view = (meshRec && meshRec->NativeView) ? meshRec->NativeView
+                    : (meshRec && meshRec->NativeMesh) ? meshRec->NativeMesh->CaptureView() : nullptr;
                 const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
                 const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
-                const auto& m = mesh.Material;
                 MixVal(h, mesh.EntityID, static_cast<uint64_t>(mesh.StableUUID), mesh.WorldTransform,
-                    mesh.CastsShadows, mesh.DecalReceiverMask, mesh.MeshSourceUUID, builtinVal, rhiPtr, matPtr,
+                    mesh.CastsShadows, mesh.DecalReceiverMask, meshRec ? meshRec->MeshSourceUUID : UUID(0),
+                    builtinVal, rhiPtr, matPtr,
                     m.ContentRevision, static_cast<uint64_t>(m.MaterialUUID),
                     handle.Epoch, handle.Slot, handle.Generation,
                     indices.Epoch, indices.Slot, indices.Generation,
@@ -209,7 +213,7 @@ namespace Kite::Passes {
                     m.UseAlbedoMap, m.UseCustomShader, m.UseMaterialGraph, m.SheenEnabled, m.SheenColor, m.SheenRoughness,
                     m.SubsurfaceEnabled, m.SubsurfaceColor, m.SubsurfaceRadius,
                     m.AbsorptionEnabled, m.AbsorptionColor, m.Dispersion);
-                MixText(h, mesh.MeshURI);
+                if (meshRec) MixText(h, meshRec->MeshURI);
                 MixText(h, m.MaterialPath);
                 MixText(h, m.AlbedoMapPath);
                 MixText(h, m.NormalMapPath);
@@ -404,7 +408,7 @@ namespace Kite::Passes {
                 cached.FastDigest == fastDigest) {
                 bool assetsValid = true;
                 for (size_t i = 0; i < world.Meshes.size(); ++i) {
-                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                    if (world.GetMaterialRecord(world.Meshes[i]).RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
                         assetsValid = false;
                         break;
                     }
@@ -448,28 +452,30 @@ namespace Kite::Passes {
             MixVal(stamps.GeometryStamp, world.Meshes.size(), world.Skins.size(), world.Decals.size());
             MixVal(stamps.MaterialStamp, world.Meshes.size());
             for (const auto& mesh : world.Meshes) {
-                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                const auto& m = world.GetMaterialRecord(mesh);
+                const int builtinVal = (meshRec && meshRec->BuiltinId) ? static_cast<int>(*meshRec->BuiltinId) : -1;
                 MixVal(stamps.GeometryStamp,
                     mesh.EntityID,
                     static_cast<uint64_t>(mesh.StableUUID),
                     mesh.WorldTransform,
                     mesh.CastsShadows,
                     mesh.DecalReceiverMask,
-                    mesh.MeshSourceUUID,
+                    meshRec ? meshRec->MeshSourceUUID : UUID(0),
                     builtinVal);
-                MixText(stamps.GeometryStamp, mesh.MeshURI);
+                if (meshRec) MixText(stamps.GeometryStamp, meshRec->MeshURI);
 
                 uint64_t surfaceGen = 0;
                 const std::vector<std::string>* cachedTexPaths = nullptr;
                 std::vector<std::string> localTexPaths;
-                if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
-                    const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                if (m_ActiveCaptureMemo && m.RHIMaterialAsset && m.ContentRevision == 0) {
+                    const auto* rhiPtr = m.RHIMaterialAsset.get();
                     if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
                         it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
                         surfaceGen = it->second.Generation;
                         cachedTexPaths = &it->second.TexturePaths;
                     } else {
-                        const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                        const auto resolved = MaterialResolver::Resolve(m);
                         CaptureMaterialSummary summary;
                         summary.Generation = resolved.Generation;
                         summary.TexturePaths.reserve(resolved.Textures.size());
@@ -479,41 +485,23 @@ namespace Kite::Passes {
                         cachedTexPaths = &insIt->second.TexturePaths;
                     }
                 } else {
-                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    const auto resolved = MaterialResolver::Resolve(m);
                     surfaceGen = resolved.Generation;
                     localTexPaths.reserve(resolved.Textures.size());
                     for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
                     cachedTexPaths = &localTexPaths;
                 }
                 MixVal(stamps.MaterialStamp,
-                    mesh.EntityID,
-                    surfaceGen,
-                    static_cast<uint64_t>(mesh.Material.MaterialUUID),
-                    mesh.Material.AlbedoColor,
-                    mesh.Material.SecondaryColor,
-                    mesh.Material.TileScale,
-                    mesh.Material.PatternMode,
-                    mesh.Material.Roughness,
-                    mesh.Material.Metallic,
-                    mesh.Material.Emission,
-                    mesh.Material.UVScale,
-                    mesh.Material.UVOffset,
-                    mesh.Material.AO,
-                    mesh.Material.UseAlbedoMap,
-                    mesh.Material.UseCustomShader,
-                    mesh.Material.UseMaterialGraph,
-                    mesh.Material.SheenEnabled,
-                    mesh.Material.SheenColor,
-                    mesh.Material.SheenRoughness,
-                    mesh.Material.SubsurfaceEnabled,
-                    mesh.Material.SubsurfaceColor,
-                    mesh.Material.SubsurfaceRadius,
-                    mesh.Material.AbsorptionEnabled,
-                    mesh.Material.AbsorptionColor,
-                    mesh.Material.Dispersion);
-                MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
-                MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
-                for (const auto& ov : mesh.Material.GraphOverrides) {
+                    mesh.EntityID, surfaceGen, static_cast<uint64_t>(m.MaterialUUID),
+                    m.AlbedoColor, m.SecondaryColor, m.TileScale, m.PatternMode,
+                    m.Roughness, m.Metallic, m.Emission, m.UVScale, m.UVOffset, m.AO,
+                    m.UseAlbedoMap, m.UseCustomShader, m.UseMaterialGraph,
+                    m.SheenEnabled, m.SheenColor, m.SheenRoughness,
+                    m.SubsurfaceEnabled, m.SubsurfaceColor, m.SubsurfaceRadius,
+                    m.AbsorptionEnabled, m.AbsorptionColor, m.Dispersion);
+                MixText(stamps.MaterialStamp, m.MaterialPath);
+                MixText(stamps.MaterialStamp, m.CustomShaderPath);
+                for (const auto& ov : m.GraphOverrides) {
                     MixText(stamps.MaterialStamp, ov.Name);
                     MixVal(stamps.MaterialStamp, ov.Type, ov.Value);
                 }
@@ -524,27 +512,27 @@ namespace Kite::Passes {
                     if (!texPath.empty()) trackedPaths.push_back(texPath);
                 }
 
-                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto view = (meshRec && meshRec->NativeView) ? meshRec->NativeView
+                    : (meshRec && meshRec->NativeMesh) ? meshRec->NativeMesh->CaptureView() : nullptr;
                 const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
                 MixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
                 const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
                 MixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
 
-                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
-                if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
-                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty() &&
-                    mesh.Material.MaterialPath != "__studio_private_preview__") {
-                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
-                    trackedPaths.push_back(mesh.Material.MaterialPath);
+                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, m.CustomShaderPath));
+                if (!m.CustomShaderPath.empty()) trackedPaths.push_back(m.CustomShaderPath);
+                if (m.UseMaterialGraph && !m.MaterialPath.empty() && m.MaterialPath != "__studio_private_preview__") {
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, m.MaterialPath));
+                    trackedPaths.push_back(m.MaterialPath);
                     if (m_CustomProgramCache) {
                         const auto fp = m_CustomProgramCache->ComputeMaterialGraphFingerprint(
-                            mesh.Material.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
+                            m.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
                         MixText(worldMeshAssetStamp, fp);
                     }
                 }
-                if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
+                if (m.UseCustomShader && !m.CustomShaderPath.empty() && m_CustomProgramCache) {
                     CustomProgramKey key;
-                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
+                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(m.CustomShaderPath)).lexically_normal());
                     key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
                     std::string fp;
                     if (m_ActiveCaptureMemo) {
@@ -561,7 +549,7 @@ namespace Kite::Passes {
                     MixText(worldMeshAssetStamp, fp);
                     trackedCustomKeys.push_back(key);
                 }
-                for (const auto& property : mesh.Material.CustomProperties) {
+                for (const auto& property : m.CustomProperties) {
                     MixText(stamps.MaterialStamp, property.Desc.Name);
                     MixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
                     MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, property.TexturePath));
@@ -598,7 +586,7 @@ namespace Kite::Passes {
                 cached.DecalCount = world.Decals.size();
                 cached.FastDigest = fastDigest;
                 cached.MaterialPtrs.resize(world.Meshes.size());
-                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.GetMaterialRecord(world.Meshes[i]).RHIMaterialAsset.get();
                 std::sort(trackedPaths.begin(), trackedPaths.end());
                 trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
                 cached.AssetFileStats.clear();
@@ -753,7 +741,7 @@ namespace Kite::Passes {
                 cached.FastDigest == fastDigest) {
                 bool assetsValid = true;
                 for (size_t i = 0; i < world.Meshes.size(); ++i) {
-                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                    if (world.GetMaterialRecord(world.Meshes[i]).RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
                         assetsValid = false;
                         break;
                     }
@@ -800,28 +788,30 @@ namespace Kite::Passes {
                     (reflector.StableUUID != UUID(0) && mesh.StableUUID == reflector.StableUUID)) {
                     continue;
                 }
-                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const auto* meshRec = world.FindMeshRecord(mesh);
+                const auto& m = world.GetMaterialRecord(mesh);
+                const int builtinVal = (meshRec && meshRec->BuiltinId) ? static_cast<int>(*meshRec->BuiltinId) : -1;
                 MixVal(stamps.GeometryStamp,
                     mesh.EntityID,
                     static_cast<uint64_t>(mesh.StableUUID),
                     mesh.WorldTransform,
                     mesh.CastsShadows,
                     mesh.DecalReceiverMask,
-                    mesh.MeshSourceUUID,
+                    meshRec ? meshRec->MeshSourceUUID : UUID(0),
                     builtinVal);
-                MixText(stamps.GeometryStamp, mesh.MeshURI);
+                if (meshRec) MixText(stamps.GeometryStamp, meshRec->MeshURI);
 
                 uint64_t surfaceGen = 0;
                 const std::vector<std::string>* cachedTexPaths = nullptr;
                 std::vector<std::string> localTexPaths;
-                if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
-                    const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                if (m_ActiveCaptureMemo && m.RHIMaterialAsset && m.ContentRevision == 0) {
+                    const auto* rhiPtr = m.RHIMaterialAsset.get();
                     if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
                         it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
                         surfaceGen = it->second.Generation;
                         cachedTexPaths = &it->second.TexturePaths;
                     } else {
-                        const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                        const auto resolved = MaterialResolver::Resolve(m);
                         CaptureMaterialSummary summary;
                         summary.Generation = resolved.Generation;
                         summary.TexturePaths.reserve(resolved.Textures.size());
@@ -831,32 +821,20 @@ namespace Kite::Passes {
                         cachedTexPaths = &insIt->second.TexturePaths;
                     }
                 } else {
-                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    const auto resolved = MaterialResolver::Resolve(m);
                     surfaceGen = resolved.Generation;
                     localTexPaths.reserve(resolved.Textures.size());
                     for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
                     cachedTexPaths = &localTexPaths;
                 }
                 MixVal(stamps.MaterialStamp,
-                    mesh.EntityID,
-                    surfaceGen,
-                    static_cast<uint64_t>(mesh.Material.MaterialUUID),
-                    mesh.Material.AlbedoColor,
-                    mesh.Material.SecondaryColor,
-                    mesh.Material.TileScale,
-                    mesh.Material.PatternMode,
-                    mesh.Material.Roughness,
-                    mesh.Material.Metallic,
-                    mesh.Material.Emission,
-                    mesh.Material.UVScale,
-                    mesh.Material.UVOffset,
-                    mesh.Material.AO,
-                    mesh.Material.UseAlbedoMap,
-                    mesh.Material.UseCustomShader,
-                    mesh.Material.UseMaterialGraph);
-                MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
-                MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
-                for (const auto& ov : mesh.Material.GraphOverrides) {
+                    mesh.EntityID, surfaceGen, static_cast<uint64_t>(m.MaterialUUID),
+                    m.AlbedoColor, m.SecondaryColor, m.TileScale, m.PatternMode,
+                    m.Roughness, m.Metallic, m.Emission, m.UVScale, m.UVOffset, m.AO,
+                    m.UseAlbedoMap, m.UseCustomShader, m.UseMaterialGraph);
+                MixText(stamps.MaterialStamp, m.MaterialPath);
+                MixText(stamps.MaterialStamp, m.CustomShaderPath);
+                for (const auto& ov : m.GraphOverrides) {
                     MixText(stamps.MaterialStamp, ov.Name);
                     MixVal(stamps.MaterialStamp, ov.Type, ov.Value);
                 }
@@ -867,27 +845,27 @@ namespace Kite::Passes {
                     if (!texPath.empty()) trackedPaths.push_back(texPath);
                 }
 
-                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto view = (meshRec && meshRec->NativeView) ? meshRec->NativeView
+                    : (meshRec && meshRec->NativeMesh) ? meshRec->NativeMesh->CaptureView() : nullptr;
                 const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
                 MixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
                 const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
                 MixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
 
-                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
-                if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
-                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty() &&
-                    mesh.Material.MaterialPath != "__studio_private_preview__") {
-                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
-                    trackedPaths.push_back(mesh.Material.MaterialPath);
+                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, m.CustomShaderPath));
+                if (!m.CustomShaderPath.empty()) trackedPaths.push_back(m.CustomShaderPath);
+                if (m.UseMaterialGraph && !m.MaterialPath.empty() && m.MaterialPath != "__studio_private_preview__") {
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, m.MaterialPath));
+                    trackedPaths.push_back(m.MaterialPath);
                     if (m_CustomProgramCache) {
                         const auto fp = m_CustomProgramCache->ComputeMaterialGraphFingerprint(
-                            mesh.Material.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
+                            m.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
                         MixText(worldMeshAssetStamp, fp);
                     }
                 }
-                if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
+                if (m.UseCustomShader && !m.CustomShaderPath.empty() && m_CustomProgramCache) {
                     CustomProgramKey key;
-                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
+                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(m.CustomShaderPath)).lexically_normal());
                     key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
                     std::string fp;
                     if (m_ActiveCaptureMemo) {
@@ -904,7 +882,7 @@ namespace Kite::Passes {
                     MixText(worldMeshAssetStamp, fp);
                     trackedCustomKeys.push_back(key);
                 }
-                for (const auto& property : mesh.Material.CustomProperties) {
+                for (const auto& property : m.CustomProperties) {
                     MixText(stamps.MaterialStamp, property.Desc.Name);
                     MixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
                     MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, property.TexturePath));
@@ -949,7 +927,7 @@ namespace Kite::Passes {
                 cached.DecalCount = world.Decals.size();
                 cached.FastDigest = fastDigest;
                 cached.MaterialPtrs.resize(world.Meshes.size());
-                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.GetMaterialRecord(world.Meshes[i]).RHIMaterialAsset.get();
                 std::sort(trackedPaths.begin(), trackedPaths.end());
                 trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
                 cached.AssetFileStats.clear();

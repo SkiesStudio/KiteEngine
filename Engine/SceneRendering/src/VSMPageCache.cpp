@@ -190,28 +190,32 @@ namespace Kite {
         return HashMix64(batch.OwnerId ^ 0x3333000033330000ull, id);
     }
 
-    bool VSMPageCache::ComputeMeshWorldAABB(const RenderMeshInstance& mesh,
+    bool VSMPageCache::ComputeMeshWorldAABB(const RenderWorld& world,
+                                            const RenderMeshInstance& mesh,
                                             glm::vec3& outMin,
                                             glm::vec3& outMax,
                                             uint64_t& outGeoFingerprint) noexcept {
         glm::vec3 localMin(-0.5f);
         glm::vec3 localMax(0.5f);
         uint64_t fp = 0x517cc1b727220a95ull;
-        if (mesh.NativeView && mesh.NativeView->IsValid()) {
-            localMin = mesh.NativeView->GetBoundingMin();
-            localMax = mesh.NativeView->GetBoundingMax();
-            fp = HashMix64(fp, mesh.NativeView->GetGeometryGeneration());
-        } else if (mesh.NativeMesh && mesh.NativeMesh->IsValid()) {
-            localMin = mesh.NativeMesh->GetBoundingMin();
-            localMax = mesh.NativeMesh->GetBoundingMax();
-            fp = HashMix64(fp, reinterpret_cast<uintptr_t>(mesh.NativeMesh.get()));
-        } else {
-            fp = HashMix64(fp, mesh.MeshSourceUUID);
-            if (mesh.BuiltinId.has_value()) {
-                fp = HashMix64(fp, static_cast<uint64_t>(*mesh.BuiltinId) + 1ull);
+        const auto* meshRec = world.FindMeshRecord(mesh);
+        if (meshRec) {
+            if (meshRec->NativeView && meshRec->NativeView->IsValid()) {
+                localMin = meshRec->NativeView->GetBoundingMin();
+                localMax = meshRec->NativeView->GetBoundingMax();
+                fp = HashMix64(fp, meshRec->NativeView->GetGeometryGeneration());
+            } else if (meshRec->NativeMesh && meshRec->NativeMesh->IsValid()) {
+                localMin = meshRec->NativeMesh->GetBoundingMin();
+                localMax = meshRec->NativeMesh->GetBoundingMax();
+                fp = HashMix64(fp, reinterpret_cast<uintptr_t>(meshRec->NativeMesh.get()));
+            } else {
+                fp = HashMix64(fp, meshRec->MeshSourceUUID);
+                if (meshRec->BuiltinId.has_value()) {
+                    fp = HashMix64(fp, static_cast<uint64_t>(*meshRec->BuiltinId) + 1ull);
+                }
             }
+            fp = HashMix64(fp, static_cast<uint64_t>(meshRec->MeshSourceUUID));
         }
-        fp = HashMix64(fp, static_cast<uint64_t>(mesh.MeshSourceUUID));
 
         TransformLocalAABBToWorld(localMin, localMax, mesh.WorldTransform, outMin, outMax);
         const float wpoPad = std::max(0.0f, mesh.MaxWPOExtent);
@@ -399,7 +403,7 @@ namespace Kite {
         for (size_t i = 0u; i < world.Meshes.size(); ++i) {
             const auto& mesh = world.Meshes[i];
             VSMTrackedCasterBounds bounds{};
-            ComputeMeshWorldAABB(mesh, bounds.WorldMin, bounds.WorldMax, bounds.GeometryFingerprint);
+            ComputeMeshWorldAABB(world, mesh, bounds.WorldMin, bounds.WorldMax, bounds.GeometryFingerprint);
             bounds.MaxWPOExtent = std::max(0.0f, mesh.MaxWPOExtent);
             bounds.CastsShadows = mesh.CastsShadows;
             bounds.Visible = true;
@@ -522,7 +526,7 @@ namespace Kite {
             if (!mesh.CastsShadows) continue;
             glm::vec3 wMin(0.0f), wMax(0.0f);
             uint64_t unusedFp = 0ull;
-            ComputeMeshWorldAABB(mesh, wMin, wMax, unusedFp);
+            ComputeMeshWorldAABB(world, mesh, wMin, wMax, unusedFp);
             MarkWorldAABBRequests(wMin, wMax, views, ioRequestBits, 12);
         }
         for (const auto& skin : world.Skins) {

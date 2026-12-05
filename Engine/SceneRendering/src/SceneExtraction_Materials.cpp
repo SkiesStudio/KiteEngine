@@ -239,7 +239,14 @@ namespace Kite {
                 const Material& m = *comp.MaterialAsset;
                 MixBytes(h, m.GetHandle());
                 MixString(h, m.GetName());
-                MixString(h, m.GetFilePath().generic_string());
+                {
+                    const auto& nativePath = m.GetFilePath().native();
+                    const size_t pathLen = nativePath.size();
+                    MixBytes(h, pathLen);
+                    for (const auto ch : nativePath) {
+                        MixBytes(h, ch);
+                    }
+                }
                 MixBytes(h, m.GetTextureMode());
                 MixTexture(h, m.GetORMPath(), m.IsORMMapEnabled());
                 MixTexture(h, m.GetClearcoatPath(), m.IsClearcoatMapEnabled());

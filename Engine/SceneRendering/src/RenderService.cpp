@@ -276,7 +276,7 @@ namespace Kite {
             if (!localPrepared) localPrepared.emplace(sourceWorld);
             return *localPrepared;
         };
-        auto meshKey = [](const RenderMeshInstance& mesh) {
+        auto meshKey = [](const RenderMeshRecord& mesh) {
             auto key = std::to_string(FileSystem::GetSourceGeneration()) + ":" + mesh.MeshURI;
             if (mesh.Source) return key + ":source:" + std::to_string(MeshSourceRevision(*mesh.Source));
             if (!mesh.MeshURI.empty() && !ParseBuiltinMesh(mesh.MeshURI)) {
@@ -288,11 +288,11 @@ namespace Kite {
             return key;
         };
         if (m_RHIRenderer) {
-            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).MeshTable;
             for (size_t i = 0; i < readMeshes.size(); ++i) {
                 if (readMeshes[i].Source && !readMeshes[i].NativeMesh) {
                     if (auto found = m_NativeSourceMeshes.find(meshKey(readMeshes[i])); found != m_NativeSourceMeshes.end()) {
-                        ensureMutablePrepared().Meshes[i].NativeMesh = found->second;
+                        ensureMutablePrepared().MeshTable[i].NativeMesh = found->second;
                     }
                 }
             }
@@ -305,7 +305,7 @@ namespace Kite {
             }
         }
         if (m_RHIRenderer) {
-            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).MeshTable;
             for (const auto& mesh : readMeshes) if (mesh.Source && mesh.NativeMesh) {
                 if (m_NativeSourceMeshes.size() >= 256) m_NativeSourceMeshes.clear();
                 m_NativeSourceMeshes[meshKey(mesh)] = mesh.NativeMesh;
@@ -353,8 +353,8 @@ namespace Kite {
                     absorption |= desc.AbsorptionEnabled || (desc.Dispersion > 1e-4f);
                 }
             };
-            for (const auto& mesh : prepared.Meshes) {
-                inspectMaterial(mesh.Material);
+            for (const auto& mat : prepared.MaterialTable) {
+                inspectMaterial(mat);
             }
             for (const auto& skin : prepared.Skins) {
                 for (const auto& subMat : skin.SubmeshMaterials) {

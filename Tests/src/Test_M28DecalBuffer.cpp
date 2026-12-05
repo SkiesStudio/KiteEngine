@@ -391,34 +391,31 @@ namespace {
             sun.CastsShadows = false;
             world.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMaterialRecord floorMatRec{};
+            floorMatRec.RHIMaterialAsset = floorMat;
+            floorMatRec.AlbedoColor = floorMat->GetDesc().BaseColor;
+            floorMatRec.Roughness = 0.35f;
+            floorMatRec.Metallic = 0.0f;
+
             RenderMeshInstance floor{};
             floor.EntityID = 301u;
             floor.StableUUID = 301ull;
-            floor.NativeMesh = cube;
-            floor.NativeView = cubeView;
             floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { -0.6f, 0.0f, -2.5f }), { 1.4f, 1.4f, 0.4f });
             floor.PrevWorldTransform = floor.WorldTransform;
             floor.DecalReceiverMask = (1u << 1u);
-            floor.Material.RHIMaterialAsset = floorMat;
-            floor.Material.AlbedoColor = floorMat->GetDesc().BaseColor;
-            floor.Material.Roughness = 0.35f;
-            floor.Material.Metallic = 0.0f;
-            world.Meshes.push_back(std::move(floor));
+            world.EmplaceMeshInstance(floor, cubeRec, floorMatRec);
 
             // Masked static receiver on layer 3 (excluded from decals targeting only layer 1)
             RenderMeshInstance isolated{};
             isolated.EntityID = 302u;
             isolated.StableUUID = 302ull;
-            isolated.NativeMesh = cube;
-            isolated.NativeView = cubeView;
             isolated.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 1.05f, 0.0f, -2.5f }), { 0.8f, 0.8f, 0.4f });
             isolated.PrevWorldTransform = isolated.WorldTransform;
             isolated.DecalReceiverMask = (1u << 3u);
-            isolated.Material.RHIMaterialAsset = floorMat;
-            isolated.Material.AlbedoColor = floorMat->GetDesc().BaseColor;
-            isolated.Material.Roughness = 0.35f;
-            isolated.Material.Metallic = 0.0f;
-            world.Meshes.push_back(std::move(isolated));
+            world.EmplaceMeshInstance(isolated, cubeRec, floorMatRec);
         }
 
         PerspectiveCamera cam;
@@ -615,19 +612,23 @@ namespace {
             renderer.GetCustomProgramCache().SetPublishedMaterialGraph("m28_decal_wpo.kitemat", wpoDoc);
 
             world.Meshes.clear();
+            world.MeshTable.clear();
+            world.MaterialTable.clear();
             RenderMeshInstance wpoInst{};
             wpoInst.EntityID = 901u;
             wpoInst.StableUUID = 901ull;
-            wpoInst.NativeMesh = cube;
-            wpoInst.NativeView = cubeView;
             // Box rests around Y=-0.5..0.5, WPO shifts +0.55 along +Y -> displaced center near Y=+0.55
             wpoInst.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.4f, -2.5f }), { 1.4f, 0.5f, 0.8f });
             wpoInst.PrevWorldTransform = wpoInst.WorldTransform;
             wpoInst.MaxWPOExtent = 0.8f;
             wpoInst.DecalReceiverMask = (1u << 1u);
-            wpoInst.Material.UseMaterialGraph = true;
-            wpoInst.Material.MaterialPath = "m28_decal_wpo.kitemat";
-            world.Meshes.push_back(std::move(wpoInst));
+            RenderMeshRecord wpoMeshRec{};
+            wpoMeshRec.NativeMesh = cube;
+            wpoMeshRec.NativeView = cubeView;
+            RenderMaterialRecord wpoMatRec{};
+            wpoMatRec.UseMaterialGraph = true;
+            wpoMatRec.MaterialPath = "m28_decal_wpo.kitemat";
+            world.EmplaceMeshInstance(wpoInst, wpoMeshRec, wpoMatRec);
 
             RenderDecalVolume wpoDecal = dRoughOnly;
             wpoDecal.EntityID = 902u;

@@ -722,15 +722,15 @@ namespace {
                 RenderMeshInstance floor{};
                 floor.EntityID = 100u;
                 floor.StableUUID = 0xD290000ull;
-                floor.NativeMesh = cube;
-                floor.NativeView = cubeView;
                 floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.25f, -2.0f }),
                                                   { 12.0f, 0.5f, 12.0f });
                 floor.PrevWorldTransform = floor.WorldTransform;
                 floor.DecalReceiverMask = 0x1u;
                 floor.CastsShadows = false;
-                floor.Material = floorMatData;
-                world.Meshes.push_back(std::move(floor));
+                RenderMeshRecord floorMeshRec{};
+                floorMeshRec.NativeMesh = cube;
+                floorMeshRec.NativeView = cubeView;
+                world.EmplaceMeshInstance(floor, floorMeshRec, floorMatData);
 
                 RenderSkinInstance optInSkin{};
                 optInSkin.EntityID = 201u;

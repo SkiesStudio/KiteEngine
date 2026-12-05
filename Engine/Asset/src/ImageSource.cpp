@@ -77,7 +77,7 @@ namespace Kite {
         } else if (auto found = lastGood.find(authoredKey); found != lastGood.end()) {
             auto error = result.Error; result = found->second; result.UsedLastGood = true; result.Error = std::move(error);
         }
-        if (lastGood.size() > 256) for (auto it = lastGood.begin(); it != lastGood.end(); ++it) if (it->first != authoredKey) { lastGood.erase(it); break; }
+        if (lastGood.size() > 4096) for (auto it = lastGood.begin(); it != lastGood.end(); ++it) if (it->first != authoredKey) { lastGood.erase(it); break; }
         return result;
     }
 }

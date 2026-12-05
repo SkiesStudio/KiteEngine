@@ -93,7 +93,7 @@ namespace Kite {
         // Read back with explicit extent/scene/epoch/UUID validation
         ObjectPickResult ReadPixelValidated(uint32_t x, uint32_t y,
                                             const ObjectPickContext& expectedContext,
-                                            const std::unordered_map<uint32_t, UUID>* liveEntityUUIDs = nullptr) const;
+                                            const RenderEntityUUIDTable* liveEntityUUIDs = nullptr) const;
 
         // Render picking pass and immediately query pixel at (x, y)
         uint32_t Pick(const RenderWorld& world,

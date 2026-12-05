@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Kite/SceneExtraction.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/MaterialCache.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SkeletalMesh.hpp>
 #include <Kite/VFXRenderPlanner.hpp>
@@ -10,6 +13,7 @@
 
 #include <entt/entity/registry.hpp>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -142,5 +146,9 @@ namespace Kite::Detail::SceneExtract {
                                float presentationAlpha,
                                const std::function<glm::mat4(entt::entity)>& resolvePresentationEntityWorld,
                                RenderWorld& world);
+
+    void ExtractDebugOverlayLines(const Scene& scene,
+                                  const SceneExtractionOptions& options,
+                                  RenderWorld& world);
 
 } // namespace Kite::Detail::SceneExtract

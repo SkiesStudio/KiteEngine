@@ -318,14 +318,16 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = id;
                 inst.StableUUID = id;
-                inst.NativeMesh = m;
-                inst.NativeView = v;
                 inst.WorldTransform = glm::translate(glm::mat4(1.0f), pos);
                 inst.PrevWorldTransform = inst.WorldTransform;
                 inst.MaxWPOExtent = maxWpo;
-                inst.Material.UseMaterialGraph = true;
-                inst.Material.MaterialPath = matPath;
-                world.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = m;
+                meshRec.NativeView = v;
+                RenderMaterialRecord matRec{};
+                matRec.UseMaterialGraph = true;
+                matRec.MaterialPath = matPath;
+                world.EmplaceMeshInstance(inst, meshRec, matRec);
             };
 
             addInst(101u, sphere, sphereView, { -1.35f,  0.4f, -3.5f }, "m28_r_opaque.kitemat");
@@ -372,41 +374,45 @@ namespace {
 
         // 2. Add Cutout, SSS & Transparent Refractive graphs -> verify ForwardOpaque + TransparentAndRefraction arbitration
         {
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphereView;
+
             RenderMeshInstance cutInst{};
             cutInst.EntityID = 102u;
             cutInst.StableUUID = 102ull;
-            cutInst.NativeMesh = cube;
-            cutInst.NativeView = cubeView;
             cutInst.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.4f, -3.5f });
             cutInst.PrevWorldTransform = cutInst.WorldTransform;
-            cutInst.Material.UseMaterialGraph = true;
-            cutInst.Material.MaterialPath = "m28_r_cutout.kitemat";
-            world.Meshes.push_back(std::move(cutInst));
+            RenderMaterialRecord cutMatRec{};
+            cutMatRec.UseMaterialGraph = true;
+            cutMatRec.MaterialPath = "m28_r_cutout.kitemat";
+            world.EmplaceMeshInstance(cutInst, cubeRec, cutMatRec);
 
             RenderMeshInstance sssInst{};
             sssInst.EntityID = 105u;
             sssInst.StableUUID = 105ull;
-            sssInst.NativeMesh = sphere;
-            sssInst.NativeView = sphereView;
             sssInst.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.70f, -0.7f, -3.5f });
             sssInst.PrevWorldTransform = sssInst.WorldTransform;
-            sssInst.Material.UseMaterialGraph = true;
-            sssInst.Material.MaterialPath = "m28_r_sss.kitemat";
-            sssInst.Material.SubsurfaceEnabled = true;
-            sssInst.Material.SubsurfaceColor = { 0.90f, 0.25f, 0.15f };
-            sssInst.Material.SubsurfaceRadius = 1.25f;
-            world.Meshes.push_back(std::move(sssInst));
+            RenderMaterialRecord sssMatRec{};
+            sssMatRec.UseMaterialGraph = true;
+            sssMatRec.MaterialPath = "m28_r_sss.kitemat";
+            sssMatRec.SubsurfaceEnabled = true;
+            sssMatRec.SubsurfaceColor = { 0.90f, 0.25f, 0.15f };
+            sssMatRec.SubsurfaceRadius = 1.25f;
+            world.EmplaceMeshInstance(sssInst, sphereRec, sssMatRec);
 
             RenderMeshInstance refInst{};
             refInst.EntityID = 106u;
             refInst.StableUUID = 106ull;
-            refInst.NativeMesh = sphere;
-            refInst.NativeView = sphereView;
             refInst.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, -0.15f, -2.2f });
             refInst.PrevWorldTransform = refInst.WorldTransform;
-            refInst.Material.UseMaterialGraph = true;
-            refInst.Material.MaterialPath = "m28_r_refract.kitemat";
-            world.Meshes.push_back(std::move(refInst));
+            RenderMaterialRecord refMatRec{};
+            refMatRec.UseMaterialGraph = true;
+            refMatRec.MaterialPath = "m28_r_refract.kitemat";
+            world.EmplaceMeshInstance(refInst, sphereRec, refMatRec);
         }
 
         settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
@@ -513,27 +519,29 @@ namespace {
             sun.CastsShadows = false;
             world.DirectionalLight = sun;
 
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cubeView;
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphereView;
+            RenderMaterialRecord previewMatRec{};
+            previewMatRec.UseMaterialGraph = true;
+            previewMatRec.MaterialPath = "m28_preview_mat.kitemat";
+
             RenderMeshInstance floor{};
             floor.EntityID = 201u;
             floor.StableUUID = 201ull;
-            floor.NativeMesh = cube;
-            floor.NativeView = cubeView;
             floor.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { 0.0f, -0.9f, -3.0f }), { 5.0f, 0.2f, 5.0f });
             floor.PrevWorldTransform = floor.WorldTransform;
-            floor.Material.UseMaterialGraph = true;
-            floor.Material.MaterialPath = "m28_preview_mat.kitemat";
-            world.Meshes.push_back(floor);
+            world.EmplaceMeshInstance(floor, cubeRec, previewMatRec);
 
             RenderMeshInstance ball{};
             ball.EntityID = 202u;
             ball.StableUUID = 202ull;
-            ball.NativeMesh = sphere;
-            ball.NativeView = sphereView;
             ball.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.1f, -3.0f });
             ball.PrevWorldTransform = ball.WorldTransform;
-            ball.Material.UseMaterialGraph = true;
-            ball.Material.MaterialPath = "m28_preview_mat.kitemat";
-            world.Meshes.push_back(ball);
+            world.EmplaceMeshInstance(ball, sphereRec, previewMatRec);
         }
 
         PerspectiveCamera cam;

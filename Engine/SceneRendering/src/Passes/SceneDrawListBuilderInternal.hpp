@@ -31,7 +31,6 @@ namespace Kite::Passes::Detail {
             float ColorPrimaryAlpha = 1.0f;
             float ParamsX = 1.0f;
             std::array<uint64_t, static_cast<size_t>(RHITextureSlot::Count)> TextureHandles{};
-            std::array<std::string, static_cast<size_t>(RHITextureSlot::Count)> TexturePaths{};
 
             bool operator==(const MaterialDedupeKey& o) const {
                 return Generation == o.Generation &&
@@ -44,10 +43,11 @@ namespace Kite::Passes::Detail {
                        std::memcmp(&LODDitherParams, &o.LODDitherParams, sizeof(LODDitherParams)) == 0 &&
                        std::memcmp(&ColorPrimaryAlpha, &o.ColorPrimaryAlpha, sizeof(float)) == 0 &&
                        std::memcmp(&ParamsX, &o.ParamsX, sizeof(float)) == 0 &&
-                       TextureHandles == o.TextureHandles &&
-                       TexturePaths == o.TexturePaths;
+                       TextureHandles == o.TextureHandles;
             }
         };
+        static_assert(std::is_trivially_copyable_v<MaterialDedupeKey>,
+                      "MaterialDedupeKey must be trivially copyable with zero heap strings");
 
         struct MaterialDedupeKeyHash {
             size_t operator()(const MaterialDedupeKey& k) const {
@@ -72,9 +72,6 @@ namespace Kite::Passes::Detail {
                 mix(std::bit_cast<uint32_t>(k.ColorPrimaryAlpha));
                 mix(std::bit_cast<uint32_t>(k.ParamsX));
                 for (const uint64_t handle : k.TextureHandles) mix(handle);
-                for (const auto& p : k.TexturePaths) {
-                    mix(std::hash<std::string>{}(p));
-                }
                 return static_cast<size_t>(h);
             }
         };
@@ -161,6 +158,15 @@ namespace Kite::Passes::Detail {
             return FinalizeSurfaceTextureBindings(surface, outTextures, requests, surface.TextureFlags);
         }
 
+        inline uint64_t HashTextureBindingPath(std::string_view path) noexcept {
+            uint64_t h = 14695981039346656037ull;
+            for (const unsigned char c : path) {
+                h ^= c;
+                h *= 1099511628211ull;
+            }
+            return h & 0x7FFFFFFFFFFFFFFFull;
+        }
+
         inline MaterialDedupeKey MakeMaterialDedupeKey(const DrawItem& item, bool refractionReady) {
             MaterialDedupeKey key;
             key.Generation = item.Surface.Generation;
@@ -178,9 +184,10 @@ namespace Kite::Passes::Detail {
                 if ((item.Surface.TextureFlags & (1u << s)) != 0u) {
                     if (binding.Native) {
                         const auto h = binding.Native->GetHandle();
-                        key.TextureHandles[s] = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
+                        key.TextureHandles[s] = (1ull << 63) | (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
+                    } else {
+                        key.TextureHandles[s] = HashTextureBindingPath(binding.Path);
                     }
-                    key.TexturePaths[s] = binding.Path;
                 }
             }
             return key;

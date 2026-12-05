@@ -260,7 +260,9 @@ namespace Kite {
 
         for (size_t meshIdx = 0u; meshIdx < world.Meshes.size(); ++meshIdx) {
             const auto& meshInst = world.Meshes[meshIdx];
-            if (!meshInst.NativeView || !meshInst.NativeView->IsValid()) continue;
+            const auto* meshRec = world.FindMeshRecord(meshInst);
+            const auto& nativeView = meshRec ? meshRec->NativeView : nullptr;
+            if (!nativeView || !nativeView->IsValid()) continue;
 
             GPUInstanceData data{};
             PackMatrixColumns(meshInst.WorldTransform,
@@ -271,25 +273,26 @@ namespace Kite {
 
             const float maxWPO = std::max(0.0f, meshInst.MaxWPOExtent);
             const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
-                meshInst.NativeView->GetBoundingMin(),
-                meshInst.NativeView->GetBoundingMax(),
+                nativeView->GetBoundingMin(),
+                nativeView->GetBoundingMax(),
                 meshInst.WorldTransform);
             data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius + maxWPO);
-            data.LocalBoundsMinAndScale = glm::vec4(meshInst.NativeView->GetBoundingMin(), sphere.MaxAxisScale);
-            data.LocalBoundsMaxAndPad = glm::vec4(meshInst.NativeView->GetBoundingMax(), maxWPO);
+            data.LocalBoundsMinAndScale = glm::vec4(nativeView->GetBoundingMin(), sphere.MaxAxisScale);
+            data.LocalBoundsMaxAndPad = glm::vec4(nativeView->GetBoundingMax(), maxWPO);
 
             const uint64_t uuidVal = static_cast<uint64_t>(meshInst.StableUUID);
             data.IdentityAndGeneration = glm::uvec4(
                 meshInst.EntityID,
                 static_cast<uint32_t>(uuidVal & 0xFFFFFFFFull),
                 static_cast<uint32_t>((uuidVal >> 32u) & 0xFFFFFFFFull),
-                static_cast<uint32_t>(meshInst.NativeView->GetGeometryGeneration() & 0xFFFFFFFFull));
+                static_cast<uint32_t>(nativeView->GetGeometryGeneration() & 0xFFFFFFFFull));
 
+            const auto& matRec = world.GetMaterialRecord(meshInst);
             SurfaceType surf = SurfaceType::Opaque;
             CullMode cull = CullMode::None;
             uint32_t matGen = 0u;
-            if (meshInst.Material.RHIMaterialAsset) {
-                const auto& rhiMat = meshInst.Material.RHIMaterialAsset;
+            if (matRec.RHIMaterialAsset) {
+                const auto& rhiMat = matRec.RHIMaterialAsset;
                 surf = rhiMat->GetSurfaceType();
                 cull = rhiMat->GetDesc().CullMode;
                 const uint64_t matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
@@ -306,7 +309,7 @@ namespace Kite {
 
             uint32_t flags = kGPUInstanceFlagVisible;
             if (meshInst.CastsShadows &&
-                !meshInst.Material.UseCustomShader &&
+                !matRec.UseCustomShader &&
                 surf != SurfaceType::Transparent &&
                 surf != SurfaceType::Additive) {
                 flags |= kGPUInstanceFlagCastsShadows;
@@ -316,7 +319,7 @@ namespace Kite {
             if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
             if (maxWPO > 0.0f) flags |= kGPUInstanceFlagHasWPO;
 
-            const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(meshInst.NativeView->GetLODCount(), 255u));
+            const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(nativeView->GetLODCount(), 255u));
             uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
             data.MaterialAndFlags = glm::uvec4(
                 0u,
@@ -325,7 +328,7 @@ namespace Kite {
                 bucketKey);
 
             if (arena) {
-                const ArenaGeometryHandle geo = arena->AdmitMeshView(meshInst.NativeView, uploadCmd);
+                const ArenaGeometryHandle geo = arena->AdmitMeshView(nativeView, uploadCmd);
                 if (geo.Valid) {
                     worldArena[meshIdx] = geo;
                     data.ArenaOffsets = glm::uvec4(
@@ -338,7 +341,7 @@ namespace Kite {
                         geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
                         geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteSize) : 0u,
                         meshInst.DecalReceiverMask);
-                    const auto& slices = meshInst.NativeView->GetLODSlices();
+                    const auto& slices = nativeView->GetLODSlices();
                     const uint32_t slice0IdxCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
                     const uint32_t slice0BaseIndex = geo.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
                     const int32_t slice0BaseVert = geo.BaseVertex + (!slices.empty() ? static_cast<int32_t>(slices[0].VertexOffset) : 0);
@@ -354,7 +357,7 @@ namespace Kite {
                     if (geo.HierarchyByteSize > 0ull) {
                         flags |= kGPUInstanceFlagHasClusterDAG;
                     }
-                    if (!meshInst.Material.UseCustomShader &&
+                    if (!matRec.UseCustomShader &&
                         surf != SurfaceType::Transparent &&
                         surf != SurfaceType::Additive) {
                         const uint32_t cullIdx = (cull == CullMode::Back)
@@ -366,16 +369,16 @@ namespace Kite {
                     data.MaterialAndFlags.w = bucketKey;
                     arenaAdmittedAny = true;
                 } else {
-                    data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+                    data.PrimaryGeometryAndMatGen = glm::uvec4(0u, nativeView->GetLODIndexCount(0u), 0u, matGen);
                     data.ClusterAndReserved.w = meshInst.DecalReceiverMask;
                 }
             } else {
-                data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+                data.PrimaryGeometryAndMatGen = glm::uvec4(0u, nativeView->GetLODIndexCount(0u), 0u, matGen);
                 data.ClusterAndReserved.w = meshInst.DecalReceiverMask;
             }
 
             worldToInst[meshIdx] = static_cast<uint32_t>(packed.size());
-            retainedMeshes.push_back(meshInst.NativeView);
+            retainedMeshes.push_back(nativeView);
             packed.push_back(data);
         }
 

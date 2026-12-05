@@ -572,24 +572,27 @@ namespace {
             RenderMeshInstance instA{};
             instA.EntityID = 101u;
             instA.StableUUID = 101ull;
-            instA.NativeMesh = sphere;
-            instA.NativeView = sphere->CaptureView();
             instA.WorldTransform = glm::translate(glm::mat4(1.0f), { -0.9f, 0.0f, -2.5f });
             instA.PrevWorldTransform = instA.WorldTransform;
-            instA.Material.RHIMaterialAsset = mat;
-            instA.Material.AlbedoColor = md.BaseColor;
-            instA.Material.Roughness = md.Roughness;
-            instA.Material.Metallic = md.Metallic;
-            world.Meshes.push_back(instA);
+            RenderMeshRecord sphereRec{};
+            sphereRec.NativeMesh = sphere;
+            sphereRec.NativeView = sphere->CaptureView();
+            RenderMaterialRecord matRec{};
+            matRec.RHIMaterialAsset = mat;
+            matRec.AlbedoColor = md.BaseColor;
+            matRec.Roughness = md.Roughness;
+            matRec.Metallic = md.Metallic;
+            world.EmplaceMeshInstance(instA, sphereRec, matRec);
 
             RenderMeshInstance instB = instA;
             instB.EntityID = 102u;
             instB.StableUUID = 102ull;
-            instB.NativeMesh = cube;
-            instB.NativeView = cube->CaptureView();
             instB.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.95f, 0.0f, -2.6f });
             instB.PrevWorldTransform = instB.WorldTransform;
-            world.Meshes.push_back(std::move(instB));
+            RenderMeshRecord cubeRec{};
+            cubeRec.NativeMesh = cube;
+            cubeRec.NativeView = cube->CaptureView();
+            world.EmplaceMeshInstance(instB, cubeRec, matRec);
         }
 
         PerspectiveCamera cam;

@@ -447,7 +447,7 @@ namespace Kite {
 
     ObjectPickResult RHIObjectPicker::ReadPixelValidated(uint32_t x, uint32_t y,
                                                          const ObjectPickContext& expectedContext,
-                                                         const std::unordered_map<uint32_t, UUID>* liveEntityUUIDs) const {
+                                                         const RenderEntityUUIDTable* liveEntityUUIDs) const {
         ObjectPickResult result{};
         if (!m_Initialized || !m_HasRendered || !m_Device) return result;
         if (m_Device->GetEpoch() != m_LastContext.DeviceEpoch) return result;
@@ -467,9 +467,9 @@ namespace Kite {
 
         const PickEntry& entry = m_LastPickEntries[pixelValue - 1u];
         if (liveEntityUUIDs) {
-            const auto it = liveEntityUUIDs->find(entry.EntityID);
-            if (it == liveEntityUUIDs->end()) return result;
-            if (entry.StableUUID != 0 && it->second != entry.StableUUID) return result;
+            const auto foundUuid = liveEntityUUIDs->Find(entry.EntityID);
+            if (!foundUuid.has_value()) return result;
+            if (entry.StableUUID != 0 && *foundUuid != entry.StableUUID) return result;
         }
 
         result.EntityID = entry.EntityID;

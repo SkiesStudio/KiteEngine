@@ -710,11 +710,14 @@ namespace Kite {
                 policy.IncludeOpaqueAndCutout, policy.IncludeTransparent, out.Skins);
 
             out.Meshes.reserve(sourceWorld.Meshes.size());
+            out.MeshTable = sourceWorld.MeshTable;
+            out.MaterialTable = sourceWorld.MaterialTable;
+            out.SubmeshMaterialIndices = sourceWorld.SubmeshMaterialIndices;
             for (const auto& mesh : sourceWorld.Meshes) {
                 if (mesh.EntityID != 0u && excludedIds.count(static_cast<uint64_t>(mesh.EntityID)) > 0u) {
                     continue;
                 }
-                const ResolvedSurface surface = MaterialResolver::Resolve(mesh.Material);
+                const ResolvedSurface surface = MaterialResolver::Resolve(sourceWorld.GetMaterialRecord(mesh));
                 const bool isTransparent =
                     (surface.Surface == SurfaceType::Transparent || surface.Surface == SurfaceType::Additive);
                 if (isTransparent && !policy.IncludeTransparent) {
@@ -1380,6 +1383,9 @@ namespace Kite {
                 sourceWorld.Skins, excludedIds, reflector.StableUUID,
                 policy.IncludeOpaqueAndCutout, policy.IncludeTransparent, out.Skins);
             out.Meshes.reserve(sourceWorld.Meshes.size());
+            out.MeshTable = sourceWorld.MeshTable;
+            out.MaterialTable = sourceWorld.MaterialTable;
+            out.SubmeshMaterialIndices = sourceWorld.SubmeshMaterialIndices;
             for (const auto& mesh : sourceWorld.Meshes) {
                 // EnTT entity index zero is valid; its stable identity still
                 // excludes the receiver without excluding anonymous meshes.
@@ -1387,7 +1393,7 @@ namespace Kite {
                 if (isReflector || (mesh.EntityID != 0u && excludedIds.count(static_cast<uint64_t>(mesh.EntityID)) > 0u)) {
                     continue;
                 }
-                const ResolvedSurface surface = MaterialResolver::Resolve(mesh.Material);
+                const ResolvedSurface surface = MaterialResolver::Resolve(sourceWorld.GetMaterialRecord(mesh));
                 const bool isTransparent =
                     (surface.Surface == SurfaceType::Transparent || surface.Surface == SurfaceType::Additive);
                 if (isTransparent && !policy.IncludeTransparent) continue;
@@ -1806,39 +1812,43 @@ namespace Kite {
             const size_t meshCount = world.Meshes.size();
             mixVal(meshCount);
             for (const auto& m : world.Meshes) {
+                const auto& matRec = world.GetMaterialRecord(m);
+                const auto* meshRec = world.FindMeshRecord(m);
                 mixVal(m.EntityID);
                 mixVal(m.StableUUID);
                 mixVal(m.CastsShadows);
-                mixVal(m.Material.AlbedoColor);
-                mixVal(m.Material.SecondaryColor);
-                mixVal(m.Material.Emission);
-                mixVal(m.Material.ContentRevision);
-                mixVal(m.Material.Roughness);
-                mixVal(m.Material.Metallic);
-                mixVal(m.Material.PatternMode);
-                mixVal(m.Material.TileScale);
-                mixVal(m.Material.UseCustomShader);
-                mixBytes(m.Material.CustomShaderPath.data(), m.Material.CustomShaderPath.size());
-                mixVal(m.Material.UseMaterialGraph);
-                mixVal(m.Material.GraphOverrides.size());
-                for (const auto& ov : m.Material.GraphOverrides) {
+                mixVal(matRec.AlbedoColor);
+                mixVal(matRec.SecondaryColor);
+                mixVal(matRec.Emission);
+                mixVal(matRec.ContentRevision);
+                mixVal(matRec.Roughness);
+                mixVal(matRec.Metallic);
+                mixVal(matRec.PatternMode);
+                mixVal(matRec.TileScale);
+                mixVal(matRec.UseCustomShader);
+                mixBytes(matRec.CustomShaderPath.data(), matRec.CustomShaderPath.size());
+                mixVal(matRec.UseMaterialGraph);
+                mixVal(matRec.GraphOverrides.size());
+                for (const auto& ov : matRec.GraphOverrides) {
                     mixBytes(ov.Name.data(), ov.Name.size());
                     mixVal(ov.Type);
                     mixVal(ov.Value);
                 }
-                mixBytes(m.Material.AlbedoMapPath.data(), m.Material.AlbedoMapPath.size());
-                mixBytes(m.Material.EmissiveMapPath.data(), m.Material.EmissiveMapPath.size());
-                mixBytes(m.Material.MaterialPath.data(), m.Material.MaterialPath.size());
-                if (m.Material.RHIMaterialAsset)
-                    mixVal(MaterialResolver::ComputeGeneration(*m.Material.RHIMaterialAsset));
+                mixBytes(matRec.AlbedoMapPath.data(), matRec.AlbedoMapPath.size());
+                mixBytes(matRec.EmissiveMapPath.data(), matRec.EmissiveMapPath.size());
+                mixBytes(matRec.MaterialPath.data(), matRec.MaterialPath.size());
+                if (matRec.RHIMaterialAsset)
+                    mixVal(MaterialResolver::ComputeGeneration(*matRec.RHIMaterialAsset));
                 // Each extracted RenderWorld can wrap the same geometry in a fresh view.
-                if (m.NativeView) {
-                    const auto vertices = m.NativeView->GetVertexHandle();
-                    const auto indices = m.NativeView->GetIndexHandle();
-                    mixVal(vertices.Epoch); mixVal(vertices.Slot); mixVal(vertices.Generation);
-                    mixVal(indices.Epoch); mixVal(indices.Slot); mixVal(indices.Generation);
+                if (meshRec) {
+                    if (meshRec->NativeView) {
+                        const auto vertices = meshRec->NativeView->GetVertexHandle();
+                        const auto indices = meshRec->NativeView->GetIndexHandle();
+                        mixVal(vertices.Epoch); mixVal(vertices.Slot); mixVal(vertices.Generation);
+                        mixVal(indices.Epoch); mixVal(indices.Slot); mixVal(indices.Generation);
+                    }
+                    mixVal(meshRec->MeshSourceUUID);
                 }
-                mixVal(m.MeshSourceUUID);
             }
             return hash;
         }

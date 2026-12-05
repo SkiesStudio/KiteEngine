@@ -101,7 +101,9 @@ namespace Kite::Passes {
         bounds.reserve(world.Meshes.size());
         for (const auto& mesh : world.Meshes) {
             glm::vec3 wMin(mesh.WorldTransform[3]), wMax(wMin);
-            const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+            const auto* meshRec = world.FindMeshRecord(mesh);
+            const auto view = (meshRec && meshRec->NativeView) ? meshRec->NativeView
+                : (meshRec && meshRec->NativeMesh) ? meshRec->NativeMesh->CaptureView() : nullptr;
             if (view && view->IsValid()) {
                 const auto bMin = view->GetBoundingMin(), bMax = view->GetBoundingMax();
                 wMin = glm::vec3(std::numeric_limits<float>::max());

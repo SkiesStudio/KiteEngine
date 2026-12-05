@@ -261,16 +261,18 @@ namespace {
                 RenderMeshInstance inst{};
                 inst.EntityID = id;
                 inst.StableUUID = id;
-                inst.NativeMesh = m;
-                inst.NativeView = v;
                 inst.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), pos), scale);
                 inst.PrevWorldTransform = inst.WorldTransform;
-                inst.Material.RHIMaterialAsset = mat;
-                inst.Material.AlbedoColor = mat->GetDesc().BaseColor;
-                inst.Material.Roughness = mat->GetDesc().Roughness;
-                inst.Material.Metallic = mat->GetDesc().Metallic;
-                inst.Material.Emission = emission;
-                world.Meshes.push_back(std::move(inst));
+                RenderMeshRecord meshRec{};
+                meshRec.NativeMesh = m;
+                meshRec.NativeView = v;
+                RenderMaterialRecord matRec{};
+                matRec.RHIMaterialAsset = mat;
+                matRec.AlbedoColor = mat->GetDesc().BaseColor;
+                matRec.Roughness = mat->GetDesc().Roughness;
+                matRec.Metallic = mat->GetDesc().Metallic;
+                matRec.Emission = emission;
+                world.EmplaceMeshInstance(inst, meshRec, matRec);
             };
 
             addMesh(201u, sphere, sphereView, { -1.6f, 0.0f, -3.5f }, { 0.8f, 0.8f, 0.8f }, mR04);

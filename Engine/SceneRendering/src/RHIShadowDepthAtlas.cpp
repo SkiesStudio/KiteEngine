@@ -500,30 +500,33 @@ using namespace RHI;
             gpuIndirect->InstanceSlice->InstanceCount > 0u &&
             m_IndirectCuller.IsValid();
 
-        for (const auto& instance:world.Meshes) {
-            if (!instance.NativeView || !instance.NativeView->IsValid()) continue;
-            if (instance.Material.UseCustomShader) {
-                m_Diagnostic="SHADOW_CUSTOM_SHADER: arbitrary custom HLSL has no depth-caster interface; built-in PBR shadows remain active.";continue;
+        for (const auto& instance : world.Meshes) {
+            const auto* meshRec = world.FindMeshRecord(instance);
+            const auto& nativeView = meshRec ? meshRec->NativeView : nullptr;
+            if (!nativeView || !nativeView->IsValid()) continue;
+            const auto& matRec = world.GetMaterialRecord(instance);
+            if (matRec.UseCustomShader) {
+                m_Diagnostic = "SHADOW_CUSTOM_SHADER: arbitrary custom HLSL has no depth-caster interface; built-in PBR shadows remain active."; continue;
             }
             if (!instance.CastsShadows) continue;
-            const auto& material=instance.Material.RHIMaterialAsset;
+            const auto& material = matRec.RHIMaterialAsset;
             const SurfaceType surf = material ? material->GetSurfaceType() : SurfaceType::Opaque;
-            if (surf==SurfaceType::Transparent || surf==SurfaceType::Additive) continue;
+            if (surf == SurfaceType::Transparent || surf == SurfaceType::Additive) continue;
 
             if (canUseGPUIndirect && surf == SurfaceType::Opaque &&
-                gpuIndirect->Arena->IsMeshViewAdmitted(instance.NativeView)) {
+                gpuIndirect->Arena->IsMeshViewAdmitted(nativeView)) {
                 const CullMode cull = material ? material->GetDesc().CullMode : CullMode::None;
                 const uint32_t cullIdx = (cull == CullMode::Back) ? 1u : ((cull == CullMode::Front) ? 2u : 0u);
                 m_HasIndirectStaticCasters = true;
                 ++m_IndirectStaticCasterCount;
                 m_IndirectActiveCullMask |= (1u << cullIdx);
                 append(instance.WorldTransform);
-                append(instance.NativeView->GetVertexHandle());
-                append(instance.NativeView->GetIndexHandle());
+                append(nativeView->GetVertexHandle());
+                append(nativeView->GetIndexHandle());
                 append(cullIdx);
 
                 if (m_IndirectStaticCasterCount <= 512u) {
-                    const auto& slices = instance.NativeView->GetLODSlices();
+                    const auto& slices = nativeView->GetLODSlices();
                     const uint32_t metricCount = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
                     std::array<LODLevelMetrics, kMaxDiscreteLODLevels> meshMetrics{};
                     for (uint32_t li = 0u; li < metricCount; ++li) {
@@ -531,12 +534,12 @@ using namespace RHI;
                     }
                     const uint64_t lod0Tris = (metricCount > 0u)
                         ? (meshMetrics[0].IndexCount / 3u)
-                        : (instance.NativeView->GetIndexCount() / 3u);
+                        : (nativeView->GetIndexCount() / 3u);
                     const ConservativeWorldSphere meshSphere = ComputeConservativeWorldSphere(
-                        instance.NativeView->GetBoundingMin(), instance.NativeView->GetBoundingMax(), instance.WorldTransform);
+                        nativeView->GetBoundingMin(), nativeView->GetBoundingMax(), instance.WorldTransform);
                     for (size_t v = 0; v < m_Views.size(); ++v) {
                         if (!ShadowIntersects(m_Views[v].Matrix, instance.WorldTransform,
-                                              instance.NativeView->GetBoundingMin(), instance.NativeView->GetBoundingMax())) {
+                                              nativeView->GetBoundingMin(), nativeView->GetBoundingMax())) {
                             continue;
                         }
                         uint32_t chosenLOD = 0u;
@@ -559,13 +562,13 @@ using namespace RHI;
                 continue;
             }
 
-            std::array<bool,16> visible{};bool any=false;
-            for(size_t v=0;v<m_Views.size();++v) {
-                visible[v]=!cullCasters||ShadowIntersects(m_Views[v].Matrix,instance.WorldTransform,instance.NativeView->GetBoundingMin(),instance.NativeView->GetBoundingMax());
-                any|=visible[v];
+            std::array<bool, 16> visible{}; bool any = false;
+            for (size_t v = 0; v < m_Views.size(); ++v) {
+                visible[v] = !cullCasters || ShadowIntersects(m_Views[v].Matrix, instance.WorldTransform, nativeView->GetBoundingMin(), nativeView->GetBoundingMax());
+                any |= visible[v];
             }
-            if(!any)continue;
-            if(!enqueueDraw(instance.Material,instance.WorldTransform,visible,instance.NativeView,nullptr,0u,0u,false)) return false;
+            if (!any) continue;
+            if (!enqueueDraw(matRec, instance.WorldTransform, visible, nativeView, nullptr, 0u, 0u, false)) return false;
         }
 
         if (skinning && skinning->PaletteSRV && skinning->DrawConstantsCBV) {

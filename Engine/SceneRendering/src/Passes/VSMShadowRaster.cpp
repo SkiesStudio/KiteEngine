@@ -687,7 +687,7 @@ namespace Kite::Passes {
                 const auto& map = f.InstanceSlice->WorldMeshToInstanceIndex;
                 for (size_t mi = 0u; mi < f.World->Meshes.size() && mi < map.size(); ++mi) {
                     const uint32_t gpuInst = map[mi];
-                    const auto& rhiMat = f.World->Meshes[mi].Material.RHIMaterialAsset;
+                    const auto& rhiMat = f.World->GetMaterialRecord(f.World->Meshes[mi]).RHIMaterialAsset;
                     if (gpuInst < f.InstanceCount && rhiMat && rhiMat->GetSurfaceType() == SurfaceType::Cutout) {
                         m_Owner->m_FrameInstMatIndices[gpuInst] = m_Owner->ResolveCutoutMaterialIndex(*rhiMat);
                     }

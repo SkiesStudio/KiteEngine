@@ -482,6 +482,24 @@ namespace Kite::Passes {
         std::unordered_map<uint32_t, std::string> m_MaterialDiagnostics;
         std::unordered_map<uint32_t, MaterialFeedbackRecord> m_MaterialFeedback;
 
+        struct CustomCapabilityCacheEntry {
+            bool Valid = false;
+            uint64_t DeviceEpoch = 0ull;
+            uint64_t SceneInstanceID = 0ull;
+            uint64_t SceneLifetimeEpoch = 0ull;
+            uint64_t SceneRevision = 0ull;
+            uint64_t ViewSceneRevision = 0ull;
+            uint64_t SourceGeneration = 0ull;
+            uint64_t ContentRevision = 0ull;
+            size_t MaterialCount = 0u;
+            size_t SkinCount = 0u;
+            uintptr_t OverridePtr = 0u;
+            bool HasCustomMaterials = false;
+            bool HasCustomDisablingReflection = false;
+            bool HasCustomDisablingSSS = false;
+        };
+        mutable CustomCapabilityCacheEntry m_CustomCapabilityCache{};
+
         size_t m_MaterialDrawCursor = 0;
         size_t m_CustomDrawCursor = 0;
         bool m_Initialized = false;
