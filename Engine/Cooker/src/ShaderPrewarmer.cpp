@@ -272,6 +272,8 @@ namespace Kite {
                     { "ClusterFinalizeMeshArgCS", S::Compute }
                 } },
                 { "ClusterLightCull.hlsl", {
+                    { "ClusterClearActiveMaskCS", S::Compute },
+                    { "ClusterMarkActiveCS", S::Compute },
                     { "ClusterLightCountCS", S::Compute },
                     { "ClusterLightScanBlocksCS", S::Compute },
                     { "ClusterLightWriteCS", S::Compute }

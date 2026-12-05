@@ -607,6 +607,59 @@ namespace Kite {
                     }
                 }
 
+                {
+                    const auto& mq = renderDiag.MultiQueueTelemetry;
+                    const ImGuiTreeNodeFlags mqFlags = (mq.AsyncComputeUsed || mq.AsyncCopySubmissionCount > 0u || mq.RenderScale < 0.9999f)
+                        ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("Multi-Queue, Async PSO & DRS (M29B)", mqFlags)) {
+                        ImGui::Text("AsyncCompute: %s (%s) | Batches=%u | CrossQueueWaits=%u | AsyncCopy: %s (%u subs)",
+                                    mq.AsyncComputeSupported ? "HW" : "GraphicsFallback",
+                                    mq.AsyncComputeUsed ? "Active" : "Idle",
+                                    mq.AsyncComputeBatchCount,
+                                    mq.CrossQueueFenceWaits,
+                                    mq.AsyncCopySupported ? "HW" : "GraphicsFallback",
+                                    mq.AsyncCopySubmissionCount);
+                        if (ImGui::BeginTable("M29BQueueTimelineTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                            ImGui::TableSetupColumn("Queue");
+                            ImGui::TableSetupColumn("Hardware Mode");
+                            ImGui::TableSetupColumn("Frame Activity");
+                            ImGui::TableHeadersRow();
+
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Graphics");
+                            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted("Primary");
+                            ImGui::TableSetColumnIndex(2); ImGui::Text("%zu passes | %u cross-waits",
+                                                                        renderDiag.Passes.size(), mq.CrossQueueFenceWaits);
+
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("AsyncCompute");
+                            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(mq.AsyncComputeSupported ? "Hardware COMPUTE" : "Graphics Fallback");
+                            ImGui::TableSetColumnIndex(2); ImGui::Text("%s (%u batches)",
+                                                                        mq.AsyncComputeUsed ? "Overlapped" : "Idle", mq.AsyncComputeBatchCount);
+
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("AsyncCopy");
+                            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(mq.AsyncCopySupported ? "Hardware COPY (DMA)" : "Graphics Fallback");
+                            ImGui::TableSetColumnIndex(2); ImGui::Text("%u DMA submissions", mq.AsyncCopySubmissionCount);
+
+                            ImGui::EndTable();
+                        }
+                        ImGui::Text("Async PSO: Submitted=%llu | Completed=%llu | Pending=%llu",
+                                    static_cast<unsigned long long>(mq.AsyncPSOSubmitted),
+                                    static_cast<unsigned long long>(mq.AsyncPSOCompleted),
+                                    static_cast<unsigned long long>(mq.AsyncPSOPending));
+                        ImGui::Text("DRS Extent: %.0f%% (%ux%u -> %ux%u)",
+                                    mq.RenderScale * 100.0f,
+                                    mq.InternalRenderWidth, mq.InternalRenderHeight,
+                                    mq.OutputDisplayWidth, mq.OutputDisplayHeight);
+                        if (!mq.LastBreadcrumbSummary.empty()) {
+                            ImGui::TextWrapped("GPU Breadcrumbs: %s", mq.LastBreadcrumbSummary.c_str());
+                        } else {
+                            ImGui::TextDisabled("GPU Breadcrumbs: N/A");
+                        }
+                    }
+                }
+
                 ImGui::EndTabItem();
             }
 
@@ -630,14 +683,24 @@ namespace Kite {
 
                 const double unaliasedMB = BytesToMB(renderDiag.TransientUnaliasedBytes);
                 const double aliasedMB = BytesToMB(renderDiag.TransientAliasedBytes);
+                const double savedMB = std::max(0.0, unaliasedMB - aliasedMB);
                 const double savedPct = (unaliasedMB > 1e-6)
-                    ? std::max(0.0, (1.0 - (aliasedMB / unaliasedMB)) * 100.0)
+                    ? std::max(0.0, (savedMB / unaliasedMB) * 100.0)
                     : 0.0;
+                const bool aliasingActive = (unaliasedMB > 1e-6) && (aliasedMB + 1e-6 < unaliasedMB);
                 ImGui::Text("Total Tracked Physical: %.2f MB (Peak: %.2f MB)",
                             BytesToMB(memSnap.TotalPhysicalBytes),
                             BytesToMB(memSnap.TotalPhysicalPeakBytes));
-                ImGui::Text("Transient Aliasing: Unaliased %.2f MB -> Aliased %.2f MB (Ratio %.2fx | %.1f%% saved)",
-                            unaliasedMB, aliasedMB, renderDiag.TransientAliasingRatio, savedPct);
+                ImGui::Text("Transient Aliasing [%s]: Unaliased %.2f MB -> Aliased %.2f MB (Ratio %.2fx | %.2f MB / %.1f%% saved)",
+                            aliasingActive ? "ACTIVE" : "Standby",
+                            unaliasedMB, aliasedMB, renderDiag.TransientAliasingRatio, savedMB, savedPct);
+                if (unaliasedMB > 1e-6) {
+                    const float aliasFrac = static_cast<float>(std::clamp(aliasedMB / unaliasedMB, 0.0, 1.0));
+                    char aliasOverlay[96]{};
+                    std::snprintf(aliasOverlay, sizeof(aliasOverlay), "Aliased %.2f / %.2f MB (%.1f%% saved)",
+                                  aliasedMB, unaliasedMB, savedPct);
+                    ImGui::ProgressBar(aliasFrac, ImVec2(-1.0f, 0.0f), aliasOverlay);
+                }
 
                 ImGui::Spacing();
                 ImGui::TextColored(EditorTheme::CompileCyan, "Physical Backing Domains (Sum = Total Physical)");
@@ -784,6 +847,15 @@ namespace Kite {
                                 BytesToMB(vt.PhysicalPoolBytes),
                                 st.ActiveSkinCount,
                                 st.DeformedClusterCount);
+                    const auto& mq = renderDiag.MultiQueueTelemetry;
+                    ImGui::Text("M29B Multi-Queue/DRS/Aliasing: AsyncCompute=%u batches (Waits=%u) | AsyncCopy=%u | DRS=%.0f%% (%ux%u->%ux%u) | AliasRatio=%.2fx",
+                                mq.AsyncComputeBatchCount,
+                                mq.CrossQueueFenceWaits,
+                                mq.AsyncCopySubmissionCount,
+                                mq.RenderScale * 100.0f,
+                                mq.InternalRenderWidth, mq.InternalRenderHeight,
+                                mq.OutputDisplayWidth, mq.OutputDisplayHeight,
+                                renderDiag.TransientAliasingRatio);
                     if (!renderDiag.Fallbacks.empty()) {
                         ImGui::TextColored(EditorTheme::PauseAmber, "Fallbacks (%zu):", renderDiag.Fallbacks.size());
                         for (const auto& fb : renderDiag.Fallbacks) {
