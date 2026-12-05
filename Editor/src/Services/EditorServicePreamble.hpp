@@ -47,7 +47,6 @@
 #include <Kite/SceneUISystem.hpp>
 #include <Kite/RectTransformGizmo.hpp>
 #include <Kite/UI/UIDocument.hpp>
-#include <Kite/UIVectorIcons.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
 #include <Kite/EditorWidgets.hpp>

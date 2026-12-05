@@ -29,7 +29,6 @@
 #include <Kite/AudioEngine.hpp>
 #include <Kite/AudioSource.hpp>
 #include <Kite/AudioClip.hpp>
-#include <Kite/UIVectorIcons.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
 #include <Kite/EditorIconAtlas.hpp>

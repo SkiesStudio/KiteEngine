@@ -85,19 +85,19 @@ void EditorLayer::RenderImportModal() {
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
         const char* formatName = "3D Asset";
-        ImVec4 badgeColor(0.2f, 0.6f, 1.0f, 1.0f);
+        ImVec4 badgeColor = Kite::EditorTheme::AccentPrimaryHover;
         if (ext == ".obj") {
             formatName = "Wavefront OBJ (.obj)";
-            badgeColor = ImVec4(0.95f, 0.6f, 0.2f, 1.0f);
+            badgeColor = Kite::EditorTheme::CatVFX;
         } else if (ext == ".gltf") {
             formatName = "glTF 2.0 Scene (.gltf)";
-            badgeColor = ImVec4(0.2f, 0.8f, 0.4f, 1.0f);
+            badgeColor = Kite::EditorTheme::CatMaterial;
         } else if (ext == ".glb") {
             formatName = "glTF 2.0 Binary (.glb)";
-            badgeColor = ImVec4(0.2f, 0.75f, 0.9f, 1.0f);
+            badgeColor = Kite::EditorTheme::CatMesh;
         } else if (ext == ".fbx") {
             formatName = "Autodesk FBX (.fbx)";
-            badgeColor = ImVec4(0.85f, 0.4f, 0.95f, 1.0f);
+            badgeColor = Kite::EditorTheme::CatPrefab;
         }
 
         ImGui::TextColored(badgeColor, "[ %s ]", formatName);
@@ -194,7 +194,7 @@ void EditorLayer::RenderImportModal() {
             ImGui::Separator();
             ImGui::Spacing();
 
-            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Default Material & Procedural Surface Appearance");
+            ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Default Material & Procedural Surface Appearance");
             ImGui::Spacing();
 
             ImGui::TextDisabled("Quick Palettes:");
@@ -243,7 +243,7 @@ void EditorLayer::RenderImportModal() {
             ImGui::Checkbox("Import Animation Clips (.kiteasset)", &m_ImportModalData.ImportClips);
             ImGui::Checkbox("Create Starter Animator Controller (.kiteasset)", &m_ImportModalData.CreateStarterController);
             ImGui::Checkbox("Open Imported Character in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::TextSecondary);
             ImGui::TextWrapped("Publishes canonical AF-01 Skeleton, SkeletalMesh, .skelgeom v3 (96-byte vertices + per-joint AABBs), and AnimationClip .kiteasset products.");
             ImGui::PopStyleColor();
         } else {
@@ -278,14 +278,14 @@ void EditorLayer::RenderImportModal() {
                 }
             }
             ImGui::Checkbox("Open Imported Motion in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::TextSecondary);
             ImGui::TextWrapped("Publishes meshless AnimationClip .kiteasset takes (or a standalone source Skeleton + AnimationClips for offline Retargeting).");
             ImGui::PopStyleColor();
         }
 
         if (!m_ImportModalData.ErrorMessage.empty()) {
             ImGui::Spacing();
-            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "%s", m_ImportModalData.ErrorMessage.c_str());
+            ImGui::TextColored(Kite::EditorTheme::ErrorRed, "%s", m_ImportModalData.ErrorMessage.c_str());
         }
 
         ImGui::Spacing();
@@ -293,9 +293,9 @@ void EditorLayer::RenderImportModal() {
         ImGui::Spacing();
 
         // Action Buttons
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.34f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.68f, 0.42f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.45f, 0.28f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, Kite::EditorTheme::AccentPrimarySoft);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Kite::EditorTheme::WithAlpha(Kite::EditorTheme::AccentPrimary, 0.32f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Kite::EditorTheme::WithAlpha(Kite::EditorTheme::AccentPrimary, 0.45f));
 
         if (ImGui::Button("Convert & Import", ImVec2(160, 32))) {
             bool success = false;
@@ -489,7 +489,7 @@ void EditorLayer::RenderExportGameModal() {
 
     bool modalOpen = m_ShowExportGameModal;
     if (ImGui::BeginPopupModal("Export Standalone Game##Modal", buildBusy ? nullptr : &modalOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Package Active Project into Standalone Distribution (.kitepak)");
+        ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Package Active Project into Standalone Distribution (.kitepak)");
         ImGui::TextDisabled("Builds the standalone player on demand, then cooks and bundles the game.");
         ImGui::Separator();
         ImGui::Spacing();
@@ -531,9 +531,9 @@ void EditorLayer::RenderExportGameModal() {
                     ImGui::ProgressBar(pct, ImVec2(-1.0f, 0.0f), stage.empty() ? nullptr : stage.c_str());
                 }
             } else if (m_ExportStatusSuccess) {
-                ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), "%s", m_ExportStatusMessage.c_str());
+                ImGui::TextColored(Kite::EditorTheme::PlayGreen, "%s", m_ExportStatusMessage.c_str());
             } else {
-                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "%s", m_ExportStatusMessage.c_str());
+                ImGui::TextColored(Kite::EditorTheme::ErrorRed, "%s", m_ExportStatusMessage.c_str());
                 if (!m_LastExportLintReport.Diagnostics.empty()) {
                     ImGui::Spacing();
                     if (ImGui::BeginChild("##ExportLintDiagnostics", ImVec2(0.0f, 130.0f), true)) {
@@ -778,7 +778,7 @@ void EditorLayer::RenderProjectSettingsModal() {
 
     bool modalOpen = m_ShowProjectSettingsModal;
     if (ImGui::BeginPopupModal("Project Settings##Modal", &modalOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Project Configuration & Hardware Graphics RHI Settings");
+        ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Project Configuration & Hardware Graphics RHI Settings");
         ImGui::TextDisabled("Configure project metadata and choose the underlying modern RHI graphics backend.");
         ImGui::Separator();
         ImGui::Spacing();
@@ -816,7 +816,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             ImGui::Spacing();
 
             // Modern RHI Subsystem Selector
-            ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.2f, 1.0f), "Hardware Graphics RHI Subsystem");
+            ImGui::TextColored(Kite::EditorTheme::AccentPrimary, "Hardware Graphics RHI Subsystem");
 
             // Current Active Backend Info
             auto activeBackend = Kite::RHI::RHISwitcher::GetActiveBackend();
@@ -863,7 +863,7 @@ void EditorLayer::RenderProjectSettingsModal() {
 #if !defined(KITE_HAS_VULKAN)
             if (m_SelectedRHIBackendIndex == 1) {
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.4f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::ErrorRed);
                 ImGui::TextWrapped("WARNING: The standalone Vulkan SDK is not installed on this system. While headless RHI compute/tests run via the driver's Vulkan library, the Editor UI requires the Vulkan SDK. Launching with Vulkan will safely fallback to Direct3D 12.");
                 ImGui::PopStyleColor();
             }
@@ -871,7 +871,7 @@ void EditorLayer::RenderProjectSettingsModal() {
 
             if (m_RHIRequiresRestart) {
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::WarningAmber);
                 ImGui::TextWrapped("NOTICE: Changing the Hardware Graphics RHI requires an Editor restart. Click 'Save & Restart Now' to automatically restart the editor with %s.", backendKeys[m_SelectedRHIBackendIndex]);
                 ImGui::PopStyleColor();
             }
@@ -894,7 +894,7 @@ void EditorLayer::RenderProjectSettingsModal() {
                 const auto projBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &projPolicy);
                 ImGui::TextDisabled("Tier Budget: %s", projBudget.Summary.c_str());
 
-                ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "Environment & Lighting");
+                ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Environment & Lighting");
                 changed |= ImGui::Checkbox("Shadows##ProjShadows", &m_EnableShadows);
                 ImGui::SameLine();
                 changed |= ImGui::Checkbox("Skybox & IBL##ProjSkybox", &m_EnableSkybox);
@@ -909,7 +909,7 @@ void EditorLayer::RenderProjectSettingsModal() {
                 changed |= ImGui::SliderFloat("Fog Temporal Blend##ProjFogTemporal", &m_FogTemporalWeight, 0.0f, 0.9f, "%.2f");
 
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "Exposure & Anti-Aliasing");
+                ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Exposure & Anti-Aliasing");
                 changed |= ImGui::Checkbox("Tone Mapping##ProjToneMap", &m_EnableToneMapping);
                 const char* tmLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
                 changed |= ImGui::Combo("Tone Mapper##ProjToneMode", &m_ToneMappingMode, tmLabels, 4);
@@ -934,7 +934,7 @@ void EditorLayer::RenderProjectSettingsModal() {
                 }
 
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "Reflections & Probe Capture Scheduling");
+                ImGui::TextColored(Kite::EditorTheme::AccentPrimaryHover, "Reflections & Probe Capture Scheduling");
                 changed |= ImGui::Checkbox("Screen-Space Reflections (SSR)##ProjSSR", &m_EnableSSR);
                 ImGui::SameLine();
                 changed |= ImGui::Checkbox("Planar Reflections##ProjPlanar", &m_EnablePlanarReflections);

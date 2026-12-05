@@ -29,8 +29,8 @@
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/EditorTheme.hpp>
 #include <Kite/EditorIcons.hpp>
+#include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorWidgets.hpp>
-#include <Kite/UIVectorIcons.hpp>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
 #include <Extensions/NRIHelper.h>
@@ -146,8 +146,21 @@ namespace Kite {
         {
             const ImVec2 iconPos = ImGui::GetCursorScreenPos();
             ImGui::Dummy(ImVec2(22.0f, 22.0f));
-            UIIcons::DrawAssetTypeVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f,
-                isMaterial ? ".kitemat" : (isMesh ? ".kitemesh" : ext));
+            EditorIconId assetIcon = EditorIconId::Entity;
+            if (isPrefab) assetIcon = EditorIconId::Prefab;
+            else if (isVFXAsset) assetIcon = EditorIconId::VFX;
+            else if (isMaterial) assetIcon = EditorIconId::Material;
+            else if (dslKind == AssetKind::Canvas) assetIcon = EditorIconId::UICanvas;
+            else if (isAnimationAsset) assetIcon = EditorIconId::Animation;
+            else if (isMesh) assetIcon = EditorIconId::Mesh;
+            else if (isTexture) assetIcon = EditorIconId::Material;
+            else if (ext == ".kitescene" || ext == ".scene") assetIcon = EditorIconId::Globe;
+            else if (ext == ".hlsl") assetIcon = EditorIconId::Sparkles;
+            else if (ext == ".wav" || ext == ".mp3" || ext == ".ogg") assetIcon = EditorIconId::Audio;
+            else if (ext == ".hpp" || ext == ".h" || ext == ".cpp" || ext == ".lua") assetIcon = EditorIconId::Script;
+            else if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) assetIcon = EditorIconId::SphereCollider;
+            EditorIconAtlas::Get().Draw(ImGui::GetWindowDrawList(), iconPos, 20.0f, assetIcon,
+                                        EditorTheme::ToU32(GetEditorIconSemanticColor(assetIcon)));
 
             ImGui::SameLine(0.0f, 8.0f);
             ImFont* bold = ImGuiLayer::GetBoldFont();

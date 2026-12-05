@@ -747,7 +747,7 @@ using namespace Kite::MaterialGraphStudioInternal;
                                 std::max(canvasMin.y + margin, canvasMax.y - margin - targetSize.y));
 
         ImGui::SetCursorScreenPos(overlayPos);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.12f, 0.15f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::WithAlpha(EditorTheme::BgElevated, 0.94f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 6.0f));
         if (ImGui::BeginChild("##MGStudioPreviewOverlay", targetSize, ImGuiChildFlags_Borders,
                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoMove)) {
@@ -755,10 +755,10 @@ using namespace Kite::MaterialGraphStudioInternal;
             ImGui::TextUnformatted("3D Preview");
             ImGui::SameLine();
             if (m_IsCompiling) {
-                ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.98f, 1.0f), "[Rev %llu...]",
+                ImGui::TextColored(EditorTheme::AccentPrimaryHover, "[Rev %llu...]",
                                    static_cast<unsigned long long>(m_PendingCompileRevision));
             } else if (m_ActivePreviewGeneration) {
-                ImGui::TextColored(m_LastFailedRevision ? ImVec4(0.96f, 0.62f, 0.34f, 1.0f) : ImVec4(0.46f, 0.86f, 0.56f, 1.0f),
+                ImGui::TextColored(m_LastFailedRevision ? EditorTheme::WarningAmber : EditorTheme::PlayGreen,
                                    "[Rev %llu]", static_cast<unsigned long long>(m_ActivePreviewRevision));
             } else {
                 ImGui::TextDisabled("[Idle]");

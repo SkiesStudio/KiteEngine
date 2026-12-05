@@ -6,6 +6,7 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/EditorTheme.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/LightingComponents.hpp>
@@ -1206,7 +1207,7 @@ namespace Kite {
             }
 
             if (IsEditingVariant()) {
-                ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "Variant Base:");
+                ImGui::TextColored(EditorTheme::AccentPrimaryHover, "Variant Base:");
                 ImGui::SameLine();
                 ImGui::Text("%s", m_PrefabData.BasePrefabRef.c_str());
                 ImGui::SameLine();
@@ -1228,7 +1229,7 @@ namespace Kite {
             }
 
             if (!m_ComposedResult.UnresolvedOverrides.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f), "Unresolved Variant Overrides (%zu):",
+                ImGui::TextColored(EditorTheme::WarningAmber, "Unresolved Variant Overrides (%zu):",
                     m_ComposedResult.UnresolvedOverrides.size());
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Clear All##StudioUnres")) {
@@ -1255,7 +1256,7 @@ namespace Kite {
 
             if (m_StatusTimer > 0.0f) {
                 m_StatusTimer -= 1.0f / 60.0f;
-                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "%s", m_StatusMessage.c_str());
+                ImGui::TextColored(EditorTheme::PlayGreen, "%s", m_StatusMessage.c_str());
                 ImGui::Separator();
             }
 
@@ -1267,7 +1268,7 @@ namespace Kite {
             const float viewportWidth = (std::max)(totalWidth - hierarchyWidth - inspectorWidth - 24.0f, 200.0f);
 
             ImGui::BeginChild("PrefabHierarchyPane", ImVec2(hierarchyWidth, totalHeight), true);
-            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Prefab Hierarchy");
+            ImGui::TextColored(EditorTheme::AccentPrimaryHover, "Prefab Hierarchy");
             ImGui::Separator();
             if (m_HasPrefab && m_ComposedResult.IsOk()) {
                 DrawNodeHierarchy(m_ComposedResult.ComposedDocument.RootNode, m_SelectedNodeUUID, m_SelectedNode);
@@ -1293,12 +1294,12 @@ namespace Kite {
                     const ImVec2 p0 = ImGui::GetCursorScreenPos();
                     const ImVec2 p1 = ImVec2(p0.x + viewSize.x, p0.y + viewSize.y);
                     ImDrawList* drawList = ImGui::GetWindowDrawList();
-                    drawList->AddRectFilled(p0, p1, IM_COL32(20, 22, 26, 255));
-                    drawList->AddRect(p0, p1, IM_COL32(40, 44, 52, 255));
+                    drawList->AddRectFilled(p0, p1, EditorTheme::ToU32(EditorTheme::BgPanel));
+                    drawList->AddRect(p0, p1, EditorTheme::ToU32(EditorTheme::BorderSubtle));
                     const char* txt = "Prefab Studio preview requires an active render backend";
                     const ImVec2 txtSize = ImGui::CalcTextSize(txt);
                     const ImVec2 txtPos = ImVec2(p0.x + (viewSize.x - txtSize.x) * 0.5f, p0.y + (viewSize.y - txtSize.y) * 0.5f);
-                    drawList->AddText(txtPos, IM_COL32(130, 135, 145, 255), txt);
+                    drawList->AddText(txtPos, EditorTheme::ToU32(EditorTheme::TextMuted), txt);
                     ImGui::Dummy(viewSize);
                 }
 
@@ -1306,8 +1307,10 @@ namespace Kite {
                     ImVec2 badgePos = ImGui::GetItemRectMin();
                     badgePos.x += 10.0f;
                     badgePos.y += 10.0f;
-                    ImGui::GetWindowDrawList()->AddRectFilled(badgePos, ImVec2(badgePos.x + 360.0f, badgePos.y + 24.0f), IM_COL32(30, 30, 35, 220), 4.0f);
-                    ImGui::GetWindowDrawList()->AddText(ImVec2(badgePos.x + 8.0f, badgePos.y + 4.0f), IM_COL32(255, 190, 60, 255), m_DiagnosticMessage.c_str());
+                    ImGui::GetWindowDrawList()->AddRectFilled(badgePos, ImVec2(badgePos.x + 360.0f, badgePos.y + 24.0f),
+                        EditorTheme::ToU32(EditorTheme::BgElevated, 0.90f), 4.0f);
+                    ImGui::GetWindowDrawList()->AddText(ImVec2(badgePos.x + 8.0f, badgePos.y + 4.0f),
+                        EditorTheme::ToU32(EditorTheme::WarningAmber), m_DiagnosticMessage.c_str());
                 }
 
                 m_IsViewportHovered = ImGui::IsItemHovered();
@@ -1333,7 +1336,7 @@ namespace Kite {
             ImGui::SameLine();
 
             ImGui::BeginChild("PrefabInspectorPane", ImVec2(inspectorWidth, totalHeight), true);
-            ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Node Inspector");
+            ImGui::TextColored(EditorTheme::AccentPrimaryHover, "Node Inspector");
             ImGui::Separator();
             if (m_HasPrefab && m_ComposedResult.IsOk()) {
                 DrawNodeInspector(m_SelectedNode);

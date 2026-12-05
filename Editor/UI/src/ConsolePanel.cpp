@@ -3,7 +3,6 @@
 #include <Kite/EditorIcons.hpp>
 #include <Kite/EditorIconAtlas.hpp>
 #include <Kite/EditorWidgets.hpp>
-#include <Kite/UIVectorIcons.hpp>
 #include <Kite/ImGuiLayer.hpp>
 #include <Kite/Log.hpp>
 #include <imgui.h>

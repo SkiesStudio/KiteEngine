@@ -7,7 +7,6 @@
 #include <Kite/Path.hpp>
 #include <Kite/ReflectedPropertyDrawer.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
-#include <Kite/UIVectorIcons.hpp>
 
 #include <imgui.h>
 

@@ -1282,7 +1282,7 @@ namespace Kite {
         ImGui::TextDisabled("(%zu bytes, dynamic buffer)", m_SourceBuffer.size());
 
         if (!m_Diagnostics.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.32f, 0.09f, 0.10f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::WithAlpha(EditorTheme::ErrorRed, 0.16f));
             ImGui::BeginChild("##SourceDiagBanner", ImVec2(-1.0f, 54.0f), ImGuiChildFlags_Borders);
             for (const auto& d : m_Diagnostics) {
                 ImGui::TextWrapped("%s", d.Format().c_str());

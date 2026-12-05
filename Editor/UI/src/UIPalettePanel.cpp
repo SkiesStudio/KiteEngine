@@ -511,12 +511,12 @@ namespace Kite {
             const ImVec2 iconSize = ImGui::CalcTextSize(widget.Icon.c_str());
             dl->AddText(ImVec2(badgeMin.x + (22.0f - iconSize.x) * 0.5f, badgeMin.y + (22.0f - iconSize.y) * 0.5f),
                         ImColor(widget.AccentColor.x, widget.AccentColor.y, widget.AccentColor.z, 1.0f), widget.Icon.c_str());
-            dl->AddText(ImVec2(cursorPos.x + 34.0f, cursorPos.y + 6.0f), IM_COL32(220, 220, 220, 255), widget.Name.c_str());
+            dl->AddText(ImVec2(cursorPos.x + 34.0f, cursorPos.y + 6.0f), EditorTheme::ToU32(EditorTheme::TextPrimary), widget.Name.c_str());
 
             const ImVec2 hintSize = ImGui::CalcTextSize(widget.Category.c_str());
             const float hintX = cursorPos.x + cardWidth - hintSize.x - 8.0f;
             if (hintX > cursorPos.x + 104.0f) {
-                dl->AddText(ImVec2(hintX, cursorPos.y + 7.0f), IM_COL32(110, 110, 110, 255), widget.Category.c_str());
+                dl->AddText(ImVec2(hintX, cursorPos.y + 7.0f), EditorTheme::ToU32(EditorTheme::TextMuted), widget.Category.c_str());
             }
 
             if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
@@ -534,7 +534,7 @@ namespace Kite {
                 ImGui::Separator();
                 ImGui::TextUnformatted(widget.Description.c_str());
                 ImGui::TextDisabled("Default Size: %.0f x %.0f px", widget.DefaultSize.x, widget.DefaultSize.y);
-                ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.55f, 1.0f), "Drag onto UI Canvas Designer canvas or hierarchy");
+                ImGui::TextColored(EditorTheme::AccentPrimaryHover, "Drag onto UI Canvas Designer canvas or hierarchy");
                 ImGui::EndTooltip();
             }
 

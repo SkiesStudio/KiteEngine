@@ -351,7 +351,7 @@ namespace Kite {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Browse and insert HLSL standard intrinsic functions");
 
         if (ImGui::BeginPopup("HLSLIntrinsicsPopup")) {
-            ImGui::TextColored(ImVec4(0.4f, 0.75f, 1.0f, 1.0f), "HLSL Intrinsics Autocomplete");
+            ImGui::TextColored(EditorTheme::AccentPrimaryHover, "HLSL Intrinsics Autocomplete");
             ImGui::Separator();
             ImGui::SetNextItemWidth(180.0f);
             ImGui::InputTextWithHint("##IntrinFilter", "Search...", m_IntrinsicFilter, sizeof(m_IntrinsicFilter));
@@ -397,7 +397,7 @@ namespace Kite {
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::SetScrollY(m_ScrollY);
 
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.44f, 0.48f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
         std::string gutterText;
         gutterText.reserve(lineCount * 6);
         for (int i = 1; i <= lineCount; ++i) {
@@ -466,26 +466,26 @@ namespace Kite {
         ImGui::TextUnformatted("DXC Compiler Diagnostics:");
         ImGui::SameLine();
         if (!m_HasCompiled) {
-            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "[READY]");
+            ImGui::TextColored(EditorTheme::TextMuted, "[READY]");
         } else if (m_LastCompileSuccess) {
-            ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.3f, 1.0f), "[PASS - 0 ERRORS]");
+            ImGui::TextColored(EditorTheme::PlayGreen, "[PASS - 0 ERRORS]");
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "[FAIL - COMPILATION ERROR]");
+            ImGui::TextColored(EditorTheme::ErrorRed, "[FAIL - COMPILATION ERROR]");
         }
 
         // Diagnostics Log Window
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.08f, 0.09f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgInput);
         ImGui::BeginChild("DiagnosticsLog", ImVec2(-1.0f, m_DiagnosticsHeight - 25.0f), true);
 
         if (!m_CompileMessage.empty()) {
             if (m_LastCompileSuccess) {
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "%s", m_CompileMessage.c_str());
+                ImGui::TextColored(EditorTheme::PlayGreen, "%s", m_CompileMessage.c_str());
             } else {
                 auto parsedErrors = ParseDiagnostics(m_CompileMessage);
                 if (!parsedErrors.empty()) {
                     for (size_t i = 0; i < parsedErrors.size(); ++i) {
                         const auto& err = parsedErrors[i];
-                        ImVec4 col = (err.Severity == "warning") ? ImVec4(1.0f, 0.85f, 0.3f, 1.0f) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f);
+                        ImVec4 col = (err.Severity == "warning") ? EditorTheme::WarningAmber : EditorTheme::ErrorRed;
                         ImGui::PushStyleColor(ImGuiCol_Text, col);
                         std::string label = "[Line " + std::to_string(err.Line) + ":" + std::to_string(err.Column) + "] " + err.Message + "##Err" + std::to_string(i);
                         if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
@@ -497,12 +497,12 @@ namespace Kite {
                         ImGui::PopStyleColor();
                     }
                 } else {
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", m_CompileMessage.c_str());
+                    ImGui::TextColored(EditorTheme::ErrorRed, "%s", m_CompileMessage.c_str());
                 }
             }
         }
         if (!m_WarningMessage.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", m_WarningMessage.c_str());
+            ImGui::TextColored(EditorTheme::WarningAmber, "%s", m_WarningMessage.c_str());
         }
         if (m_CompileMessage.empty() && m_WarningMessage.empty()) {
             ImGui::TextDisabled("Press 'Recompile (F5)' or 'Ctrl + S' to invoke DirectX Shader Compiler (DXC).");
@@ -526,9 +526,9 @@ namespace Kite {
         if (avail > 100.0f) {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - 90.0f);
             if (m_IsDirty) {
-                ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.2f, 1.0f), "* Modified");
+                ImGui::TextColored(EditorTheme::WarningAmber, "* Modified");
             } else {
-                ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "Saved");
+                ImGui::TextColored(EditorTheme::PlayGreen, "Saved");
             }
         }
     }

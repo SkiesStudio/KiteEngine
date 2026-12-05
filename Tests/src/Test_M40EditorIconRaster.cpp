@@ -96,19 +96,27 @@ int main() {
     }
     ok &= Check(pngCount == 0u, "Zero legacy .png icons may remain under Editor/Resources/Icons");
 
-    Kite::EditorIconCpuAtlas atlas1x;
-    ok &= Check(Kite::EditorIconAtlas::BuildCpuAtlas(1.0f, svgDir, atlas1x),
-                "BuildCpuAtlas(1.0x) must succeed for all 61 SVGs");
-    ok &= VerifyAtlas(atlas1x, 1.0f);
+    for (float dpi : { 1.0f, 1.25f, 1.5f, 2.0f }) {
+        Kite::EditorIconCpuAtlas atlas;
+        ok &= Check(Kite::EditorIconAtlas::BuildCpuAtlas(dpi, svgDir, atlas),
+                    "BuildCpuAtlas must succeed for all 61 SVGs across DPI scales");
+        ok &= VerifyAtlas(atlas, dpi);
+    }
 
-    Kite::EditorIconCpuAtlas atlas15x;
-    ok &= Check(Kite::EditorIconAtlas::BuildCpuAtlas(1.5f, svgDir, atlas15x),
-                "BuildCpuAtlas(1.5x) must succeed for all 61 SVGs");
-    ok &= VerifyAtlas(atlas15x, 1.5f);
+    ok &= Check(Kite::ResolveComponentEditorIcon("DirectionalLightComponent") == Kite::EditorIconId::DirectionalLight,
+                "ResolveComponentEditorIcon DirectionalLight");
+    ok &= Check(Kite::ResolveComponentEditorIcon("PointLightComponent") == Kite::EditorIconId::PointLight,
+                "ResolveComponentEditorIcon PointLight");
+    ok &= Check(Kite::ResolveComponentEditorIcon("RigidBody3D") == Kite::EditorIconId::RigidBody,
+                "ResolveComponentEditorIcon RigidBody3D");
+    ok &= Check(Kite::ResolveComponentEditorIcon("HingeJoint3D") == Kite::EditorIconId::Joint,
+                "ResolveComponentEditorIcon HingeJoint3D");
+    ok &= Check(Kite::ResolveComponentEditorIcon("UnknownComponent") == Kite::EditorIconId::Entity,
+                "ResolveComponentEditorIcon fallback Entity");
 
     if (!ok) {
         return 1;
     }
-    std::cout << "KiteM40EditorIconRasterTests: PASS (61 SVGs rasterized at 1.0x and 1.5x DPI)\n";
+    std::cout << "KiteM40EditorIconRasterTests: PASS (61 SVGs rasterized at 1.0x/1.25x/1.5x/2.0x DPI)\n";
     return 0;
 }

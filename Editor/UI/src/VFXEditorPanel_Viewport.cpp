@@ -264,7 +264,7 @@ namespace Kite {
                 ImGui::BeginGroup();
                 bool isSelected = (i == m_SelectedStackIndex);
                 if (isSelected) {
-                    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.2f, 0.45f, 0.7f, 0.8f));
+                    ImGui::PushStyleColor(ImGuiCol_Header, EditorTheme::AccentPrimarySoft);
                 }
 
                 // Enabled toggle
