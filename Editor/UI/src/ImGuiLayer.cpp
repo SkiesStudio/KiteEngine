@@ -178,8 +178,9 @@ namespace Kite {
 
     ::ImFont* ImGuiLayer::s_RegularFont = nullptr;
     ::ImFont* ImGuiLayer::s_BoldFont    = nullptr;
-    ::ImFont* ImGuiLayer::s_HeaderFont  = nullptr;
-    ::ImFont* ImGuiLayer::s_CodeFont    = nullptr;
+    ::ImFont* ImGuiLayer::s_HeaderFont   = nullptr;
+    ::ImFont* ImGuiLayer::s_TitlebarFont = nullptr;
+    ::ImFont* ImGuiLayer::s_CodeFont     = nullptr;
     ::ImFont* ImGuiLayer::s_SmallFont   = nullptr;
 
     namespace {
@@ -321,6 +322,9 @@ namespace Kite {
 
         s_HeaderFont = AddBaseFontWithSize(io, boldPath, headerSize, fontConfig);
         MergeBundledIconFonts(io, s_HeaderFont, headerSize);
+
+        s_TitlebarFont = AddBaseFontWithSize(io, regularPath, headerSize, fontConfig);
+        MergeBundledIconFonts(io, s_TitlebarFont, headerSize);
 
         s_SmallFont = AddBaseFontWithSize(io, regularPath, smallSize, fontConfig);
         MergeBundledIconFonts(io, s_SmallFont, smallSize);

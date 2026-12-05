@@ -70,6 +70,7 @@ namespace Kite {
         static ::ImFont* GetRegularFont() { return s_RegularFont; }
         static ::ImFont* GetBoldFont()    { return s_BoldFont; }
         static ::ImFont* GetHeaderFont()  { return s_HeaderFont; }
+        static ::ImFont* GetTitlebarFont() { return s_TitlebarFont; }
         static ::ImFont* GetCodeFont()    { return s_CodeFont; }
         static ::ImFont* GetSmallFont()   { return s_SmallFont; }
 
@@ -98,6 +99,7 @@ namespace Kite {
         static ::ImFont* s_RegularFont;
         static ::ImFont* s_BoldFont;
         static ::ImFont* s_HeaderFont;
+        static ::ImFont* s_TitlebarFont;
         static ::ImFont* s_CodeFont;
         static ::ImFont* s_SmallFont;
         void InitD3D12();

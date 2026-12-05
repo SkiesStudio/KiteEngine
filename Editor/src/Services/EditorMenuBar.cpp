@@ -1,5 +1,7 @@
 #include "EditorServicePreamble.hpp"
+#include <Kite/ImGuiLayer.hpp>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace {
@@ -13,7 +15,7 @@ namespace {
     void DrawMenuBarDivider(ImDrawList* dl, float x, float midY) {
         const float px = std::floor(x) + 0.5f;
         const ImU32 col = Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle);
-        dl->AddLine(ImVec2(px, midY - 7.0f), ImVec2(px, midY + 7.0f), col, 1.0f);
+        dl->AddLine(ImVec2(px, midY - 8.0f), ImVec2(px, midY + 8.0f), col, 1.0f);
     }
 
     bool DrawTitlebarQuickIcon(ImDrawList* dl,
@@ -23,8 +25,8 @@ namespace {
                                bool enabled,
                                const char* tooltip,
                                float topY) {
-        constexpr float kBtnSize = 24.0f;
-        constexpr float kIconSize = 14.0f;
+        constexpr float kBtnSize = 26.0f;
+        constexpr float kIconSize = 16.0f;
         const ImVec2 cursor = ImGui::GetCursorScreenPos();
         const ImVec2 pMin(cursor.x, topY);
         const ImVec2 pMax(cursor.x + kBtnSize, topY + kBtnSize);
@@ -68,8 +70,8 @@ namespace {
                              bool isOpen,
                              const char* tooltip,
                              float topY) {
-        constexpr float kBtnW = 26.0f;
-        constexpr float kBtnH = 22.0f;
+        constexpr float kBtnW = 28.0f;
+        constexpr float kBtnH = 24.0f;
         const ImVec2 cursor = ImGui::GetCursorScreenPos();
         const ImVec2 pMin(cursor.x, topY);
         const ImVec2 pMax(cursor.x + kBtnW, topY + kBtnH);
@@ -85,9 +87,9 @@ namespace {
             dl->AddRectFilled(pMin, pMax, Kite::EditorTheme::ToU32(Kite::EditorTheme::BgHover), 4.0f);
         }
 
-        // Pixel-snapped 13x11 mini layout wireframe
-        const float boxW = 13.0f;
-        const float boxH = 11.0f;
+        // Pixel-snapped 15x12 mini layout wireframe
+        const float boxW = 15.0f;
+        const float boxH = 12.0f;
         const float bx0 = std::floor(pMin.x + (kBtnW - boxW) * 0.5f) + 0.5f;
         const float by0 = std::floor(pMin.y + (kBtnH - boxH) * 0.5f) + 0.5f;
         const float bx1 = bx0 + boxW;
@@ -102,7 +104,7 @@ namespace {
         dl->AddRect(ImVec2(bx0, by0), ImVec2(bx1, by1), strokeCol, 1.5f, 0, 1.0f);
         switch (glyph) {
             case PanelDockGlyph::Left: {
-                const float splitX = bx0 + 4.0f;
+                const float splitX = bx0 + 5.0f;
                 dl->AddRectFilled(ImVec2(bx0 + 1.0f, by0 + 1.0f), ImVec2(splitX, by1 - 1.0f), fillCol);
                 dl->AddLine(ImVec2(splitX, by0), ImVec2(splitX, by1), strokeCol, 1.0f);
                 break;
@@ -114,7 +116,7 @@ namespace {
                 break;
             }
             case PanelDockGlyph::Right: {
-                const float splitX = bx1 - 4.0f;
+                const float splitX = bx1 - 5.0f;
                 dl->AddRectFilled(ImVec2(splitX, by0 + 1.0f), ImVec2(bx1 - 1.0f, by1 - 1.0f), fillCol);
                 dl->AddLine(ImVec2(splitX, by0), ImVec2(splitX, by1), strokeCol, 1.0f);
                 break;
@@ -232,34 +234,43 @@ namespace {
         const float availW = centerMaxX - centerMinX;
         if (availW < 48.0f) return;
 
+        ImFont* regularFont = Kite::ImGuiLayer::GetTitlebarFont() ? Kite::ImGuiLayer::GetTitlebarFont() : ImGui::GetFont();
+        ImFont* boldFont = Kite::ImGuiLayer::GetHeaderFont() ? Kite::ImGuiLayer::GetHeaderFont() : regularFont;
+        const float regSize = ImGui::GetFontSize();
+        const float boldSize = (boldFont && boldFont->LegacySize > 0.0f) ? boldFont->LegacySize : regSize;
+
         const std::string prefix = "Kite Engine - ";
         const std::string sep = " - ";
         const std::string dirtyMark = dirty ? " *" : "";
 
-        const float wPrefix = ImGui::CalcTextSize(prefix.c_str()).x;
-        const float wProj = ImGui::CalcTextSize(projName.c_str()).x;
-        const float wSep = ImGui::CalcTextSize(sep.c_str()).x;
-        const float wScene = ImGui::CalcTextSize(sceneName.c_str()).x;
-        const float wDirty = dirty ? ImGui::CalcTextSize(dirtyMark.c_str()).x : 0.0f;
+        const float wPrefix = regularFont->CalcTextSizeA(regSize, FLT_MAX, 0.0f, prefix.c_str()).x;
+        const float wProj = boldFont->CalcTextSizeA(boldSize, FLT_MAX, 0.0f, projName.c_str()).x;
+        const float wSep = regularFont->CalcTextSizeA(regSize, FLT_MAX, 0.0f, sep.c_str()).x;
+        const float wScene = regularFont->CalcTextSizeA(regSize, FLT_MAX, 0.0f, sceneName.c_str()).x;
+        const float wDirty = dirty ? regularFont->CalcTextSizeA(regSize, FLT_MAX, 0.0f, dirtyMark.c_str()).x : 0.0f;
         const float totalW = wPrefix + wProj + wSep + wScene + wDirty;
 
         const float globalCenterX = (winMin.x + winMax.x) * 0.5f;
         float textX = globalCenterX - totalW * 0.5f;
         textX = std::clamp(textX, centerMinX, std::max(centerMinX, centerMaxX - totalW));
-        const float textY = winMin.y + ((winMax.y - winMin.y) - ImGui::GetFontSize()) * 0.5f;
+        const float regY = winMin.y + ((winMax.y - winMin.y) - regSize) * 0.5f;
+        const float boldY = winMin.y + ((winMax.y - winMin.y) - boldSize) * 0.5f;
+
+        const ImU32 mutedCol = IM_COL32(158, 158, 158, 255);
+        const ImU32 sceneCol = IM_COL32(196, 196, 196, 255);
 
         dl->PushClipRect(ImVec2(centerMinX, winMin.y), ImVec2(centerMaxX, winMax.y), true);
         float curX = textX;
-        dl->AddText(ImVec2(curX, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::TextMuted), prefix.c_str());
+        dl->AddText(regularFont, regSize, ImVec2(curX, regY), mutedCol, prefix.c_str());
         curX += wPrefix;
-        dl->AddText(ImVec2(curX, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::TextPrimary), projName.c_str());
+        dl->AddText(boldFont, boldSize, ImVec2(curX, boldY), Kite::EditorTheme::ToU32(Kite::EditorTheme::TextPrimary), projName.c_str());
         curX += wProj;
-        dl->AddText(ImVec2(curX, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::TextMuted), sep.c_str());
+        dl->AddText(regularFont, regSize, ImVec2(curX, regY), mutedCol, sep.c_str());
         curX += wSep;
-        dl->AddText(ImVec2(curX, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::TextSecondary), sceneName.c_str());
+        dl->AddText(regularFont, regSize, ImVec2(curX, regY), sceneCol, sceneName.c_str());
         curX += wScene;
         if (dirty) {
-            dl->AddText(ImVec2(curX, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::AccentPrimary), dirtyMark.c_str());
+            dl->AddText(regularFont, regSize, ImVec2(curX, regY), Kite::EditorTheme::ToU32(Kite::EditorTheme::AccentPrimary), dirtyMark.c_str());
         }
         dl->PopClipRect();
     }
@@ -502,14 +513,18 @@ void EditorLayer::RenderToolbar(float yPos) {
 
 
 void EditorLayer::RenderMainMenuBar() {
-    // 1. Unified Integrated Top Chrome / Custom Win32 Titlebar (Lucky-Engine 32px Graphite Void Strip)
-    constexpr float kTitlebarHeight = 32.0f;
+    // 1. Unified Integrated Top Chrome / Custom Win32 Titlebar (Lucky-Engine 36px Graphite Void Strip)
+    constexpr float kTitlebarHeight = 36.0f;
+    ImFont* titlebarFont = Kite::ImGuiLayer::GetTitlebarFont();
+    if (titlebarFont) {
+        ImGui::PushFont(titlebarFont, titlebarFont->LegacySize);
+    }
     const float fontH = ImGui::GetFontSize();
     const float menuPadY = std::max(4.0f, (kTitlebarHeight - fontH) * 0.5f);
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, menuPadY));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
     ImGui::PushStyleColor(ImGuiCol_MenuBarBg, Kite::EditorTheme::BgVoid);
 
     const bool barOpen = ImGui::BeginMainMenuBar();
@@ -845,7 +860,7 @@ void EditorLayer::RenderMainMenuBar() {
         }
 
         // --- Left Zone Part 2: Divider + 5 Monochrome SVG Quick-Action Buttons ---
-        const float iconTopY = winMin.y + (winSize.y - 24.0f) * 0.5f;
+        const float iconTopY = winMin.y + (winSize.y - 26.0f) * 0.5f;
         const float divLeftX = ImGui::GetCursorScreenPos().x + 4.0f;
         DrawMenuBarDivider(dl, divLeftX, midY);
         ImGui::SetCursorScreenPos(ImVec2(divLeftX + 8.0f, iconTopY));
@@ -882,13 +897,13 @@ void EditorLayer::RenderMainMenuBar() {
         // --- Right Zone: 3 Panel Dock Toggles + Native Win32 Caption Controls ---
         auto& window = Kite::Application::Get().GetWindow();
         const bool hasCustomTitlebar = window.HasCustomTitlebar();
-        constexpr float kToggleBtnW = 26.0f;
+        constexpr float kToggleBtnW = 28.0f;
         constexpr float kToggleGap = 2.0f;
-        constexpr float kCaptionBtnW = 42.0f;
+        constexpr float kCaptionBtnW = 46.0f;
         const float togglesTotalW = kToggleBtnW * 3.0f + kToggleGap * 2.0f;
         const float captionTotalW = hasCustomTitlebar ? (14.0f + kCaptionBtnW * 3.0f) : 10.0f;
         const float rightClusterStartX = winMax.x - togglesTotalW - captionTotalW;
-        const float dockTopY = winMin.y + (winSize.y - 22.0f) * 0.5f;
+        const float dockTopY = winMin.y + (winSize.y - 24.0f) * 0.5f;
 
         if (rightClusterStartX > winMin.x + leftInteractiveEndX + 8.0f) {
             ImGui::SetCursorScreenPos(ImVec2(rightClusterStartX, dockTopY));
@@ -961,6 +976,9 @@ void EditorLayer::RenderMainMenuBar() {
 
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
+    if (titlebarFont) {
+        ImGui::PopFont();
+    }
 }
 
 void EditorLayer::RenderStatusBar() {

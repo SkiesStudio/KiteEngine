@@ -44,13 +44,20 @@ namespace Kite {
             case WM_NCCALCSIZE: {
                 if (wParam == TRUE) {
                     if (IsZoomed(hwnd)) {
-                        const int frameX = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                        const int frameY = GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
                         auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-                        params->rgrc[0].left += frameX;
-                        params->rgrc[0].top += frameY;
-                        params->rgrc[0].right -= frameX;
-                        params->rgrc[0].bottom -= frameY;
+                        HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                        MONITORINFO mi{};
+                        mi.cbSize = sizeof(mi);
+                        if (monitor && GetMonitorInfoW(monitor, &mi)) {
+                            params->rgrc[0] = mi.rcWork;
+                        } else {
+                            const int frameX = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                            const int frameY = GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                            params->rgrc[0].left += frameX;
+                            params->rgrc[0].top += frameY;
+                            params->rgrc[0].right -= frameX;
+                            params->rgrc[0].bottom -= frameY;
+                        }
                     }
                     return 0;
                 }
