@@ -1,8 +1,10 @@
 #pragma once
 #include <NRI.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -76,18 +78,19 @@ namespace Kite::RHI {
         bool Save(const nri::CoreInterface& core, bool force = false);
         void Shutdown(const nri::CoreInterface& core);
 
-        void MarkDirty() { m_Dirty = true; }
+        void MarkDirty() { m_Dirty.store(true, std::memory_order_release); }
         nri::PipelineCache* GetNative() const { return m_Cache; }
         const RHIDriverPipelineCacheStats& GetStats() const { return m_Stats; }
 
     private:
+        mutable std::mutex m_Mutex;
         nri::PipelineCache* m_Cache = nullptr;
         nri::DeviceDesc m_DeviceDesc{};
         std::filesystem::path m_FilePath;
         RHIDriverPipelineCacheStats m_Stats{};
         uint64_t m_LoadedSize = 0;
         uint32_t m_LoadedCRC32 = 0;
-        bool m_Dirty = false;
+        std::atomic<bool> m_Dirty{false};
     };
 
 } // namespace Kite::RHI

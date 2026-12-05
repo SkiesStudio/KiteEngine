@@ -1,4 +1,5 @@
 #include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/JobSystem.hpp>
 #include <Kite/Log.hpp>
 
 #include <cstring>
@@ -218,6 +219,235 @@ namespace Kite::RHI {
     }
 
     // =========================================================================
+    // Native Pipeline Creation Helpers (Shared by Sync & Async Paths)
+    // =========================================================================
+    namespace {
+        bool ValidateGraphicsPipelineDesc(RHIDevice& rhiDevice, const RHIGraphicsPipelineDesc& desc) {
+            if (!desc.Layout || !desc.Layout->IsValid() || desc.Shaders.empty() || desc.Shaders.size() > UINT32_MAX ||
+                desc.VertexInput.Attributes.size() > UINT8_MAX || desc.VertexInput.Streams.size() > UINT8_MAX ||
+                desc.ColorAttachmentFormats.size() > 8 || desc.ColorAttachments.size() > 8 ||
+                (!desc.ColorAttachments.empty() && desc.ColorAttachments.size() != desc.ColorAttachmentFormats.size()) ||
+                (desc.SampleCount != 1 && desc.SampleCount != 2 && desc.SampleCount != 4 && desc.SampleCount != 8)) {
+                return false;
+            }
+            for (const auto& shader : desc.Shaders) {
+                if (!shader.GetData() || !shader.GetSize()) return false;
+            }
+
+            auto* nativeDevice = rhiDevice.GetNRIDevice();
+            if (!nativeDevice) return false;
+            const auto& nriCore = rhiDevice.GetNRICore();
+            const auto& limits = nriCore.GetDeviceDesc(*nativeDevice);
+            const auto countStage = [&](RHIShaderStage stage) {
+                return std::count_if(desc.Shaders.begin(), desc.Shaders.end(),
+                    [stage](const auto& shader) { return shader.Stage == stage; });
+            };
+            const auto meshStages = countStage(RHIShaderStage::Mesh);
+            const auto taskStages = countStage(RHIShaderStage::Task);
+            const bool isMeshPipeline = meshStages != 0 || taskStages != 0;
+            if (isMeshPipeline) {
+                const auto fragmentStages = countStage(RHIShaderStage::Fragment);
+                if (meshStages != 1 || taskStages > 1 || fragmentStages > 1 ||
+                    static_cast<size_t>(meshStages + taskStages + fragmentStages) != desc.Shaders.size() ||
+                    !rhiDevice.GetCapabilities().SupportsMeshShaderInterface) {
+                    KITE_CORE_ERROR("RHIPipelineCache: Invalid or unsupported Task/Mesh graphics pipeline configuration!");
+                    return false;
+                }
+                if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
+                    KITE_CORE_ERROR("RHIPipelineCache: Task/Mesh graphics pipeline must not declare VertexInput attributes or streams!");
+                    return false;
+                }
+            }
+            if ((!isMeshPipeline &&
+                 (desc.VertexInput.Attributes.size() > limits.shaderStage.vertex.attributeMaxNum ||
+                  desc.VertexInput.Streams.size() > limits.shaderStage.vertex.streamMaxNum)) ||
+                desc.ColorAttachmentFormats.size() > limits.shaderStage.fragment.attachmentMaxNum) {
+                return false;
+            }
+            auto supports = [&](nri::Format format, nri::FormatSupportBits usage) {
+                if (format <= nri::Format::UNKNOWN || format >= nri::Format::MAX_NUM) return false;
+                if (desc.SampleCount == 2) usage |= nri::FormatSupportBits::MULTISAMPLE_2X;
+                if (desc.SampleCount == 4) usage |= nri::FormatSupportBits::MULTISAMPLE_4X;
+                if (desc.SampleCount == 8) usage |= nri::FormatSupportBits::MULTISAMPLE_8X;
+                return (static_cast<uint32_t>(rhiDevice.GetTextureFormatSupport(format)) & static_cast<uint32_t>(usage)) == static_cast<uint32_t>(usage);
+            };
+            for (size_t i = 0; i < desc.ColorAttachmentFormats.size(); ++i) {
+                auto usage = nri::FormatSupportBits::COLOR_ATTACHMENT;
+                if (i < desc.ColorAttachments.size() && desc.ColorAttachments[i].BlendEnabled) usage |= nri::FormatSupportBits::BLEND;
+                if (!supports(desc.ColorAttachmentFormats[i], usage)) return false;
+            }
+            if ((desc.DepthStencil.DepthTestEnable || desc.DepthStencil.DepthWriteEnable || desc.DepthStencil.StencilEnable) &&
+                !supports(desc.DepthStencil.DepthStencilFormat, nri::FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)) {
+                return false;
+            }
+            for (const auto& attribute : desc.VertexInput.Attributes) {
+                if (attribute.StreamIndex >= desc.VertexInput.Streams.size() || attribute.Format <= nri::Format::UNKNOWN ||
+                    attribute.Format >= nri::Format::MAX_NUM ||
+                    !(nriCore.GetFormatSupport(*nativeDevice, attribute.Format) & nri::FormatSupportBits::VERTEX_BUFFER)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        nri::Pipeline* CreateNativeGraphicsPipeline(nri::Device* nativeDevice,
+                                                    const nri::CoreInterface& nriCore,
+                                                    nri::PipelineCache* driverCache,
+                                                    const RHIGraphicsPipelineDesc& desc,
+                                                    nri::PipelineLayout* nativeLayout,
+                                                    bool invokeFaultInjection) {
+            if (!nativeDevice || !nativeLayout) return nullptr;
+
+            std::vector<nri::ShaderDesc> nriShaders;
+            nriShaders.reserve(desc.Shaders.size());
+            for (const auto& s : desc.Shaders) {
+                nriShaders.push_back(s.ToNRIShaderDesc());
+            }
+
+            nri::RasterizationDesc raster = {};
+            raster.fillMode = desc.Rasterizer.FillMode;
+            raster.cullMode = desc.Rasterizer.CullMode;
+            raster.frontCounterClockwise = desc.Rasterizer.FrontCounterClockwise;
+            raster.depthClamp = desc.Rasterizer.DepthClamp;
+            raster.depthBias = desc.Rasterizer.DepthBias;
+            raster.lineSmoothing = desc.Rasterizer.LineSmoothing;
+            raster.conservativeRaster = desc.Rasterizer.ConservativeRaster;
+
+            nri::InputAssemblyDesc ia = {};
+            ia.topology = desc.InputAssembly.Topology;
+            ia.primitiveRestart = desc.InputAssembly.PrimitiveRestart;
+            ia.tessControlPointNum = desc.InputAssembly.TessControlPointNum;
+
+            nri::OutputMergerDesc om = {};
+            om.depth.compareOp = desc.DepthStencil.DepthTestEnable ? desc.DepthStencil.DepthCompareOp : nri::CompareOp::NONE;
+            om.depth.write = desc.DepthStencil.DepthWriteEnable;
+            om.depth.boundsTest = desc.DepthStencil.DepthBoundsTest;
+            om.depthStencilFormat = (desc.DepthStencil.DepthTestEnable || desc.DepthStencil.DepthWriteEnable || desc.DepthStencil.StencilEnable)
+                ? desc.DepthStencil.DepthStencilFormat : nri::Format::UNKNOWN;
+
+            std::vector<nri::ColorAttachmentDesc> nriColors;
+            size_t colorCount = desc.ColorAttachments.size();
+            if (colorCount == 0 && !desc.ColorAttachmentFormats.empty()) {
+                colorCount = desc.ColorAttachmentFormats.size();
+            }
+            nriColors.reserve(colorCount);
+            for (size_t i = 0; i < colorCount; ++i) {
+                nri::ColorAttachmentDesc cad = {};
+                cad.format = (i < desc.ColorAttachmentFormats.size()) ? desc.ColorAttachmentFormats[i] : nri::Format::RGBA8_UNORM;
+                if (i < desc.ColorAttachments.size()) {
+                    const auto& ca = desc.ColorAttachments[i];
+                    cad.blendEnabled = ca.BlendEnabled;
+                    cad.colorBlend = {
+                        ca.BlendEnabled ? ca.SrcColor : nri::BlendFactor::ONE,
+                        ca.BlendEnabled ? ca.DstColor : nri::BlendFactor::ZERO,
+                        ca.BlendEnabled ? ca.ColorOp : nri::BlendOp::ADD
+                    };
+                    cad.alphaBlend = {
+                        ca.BlendEnabled ? ca.SrcAlpha : nri::BlendFactor::ONE,
+                        ca.BlendEnabled ? ca.DstAlpha : nri::BlendFactor::ZERO,
+                        ca.BlendEnabled ? ca.AlphaOp : nri::BlendOp::ADD
+                    };
+                    cad.colorWriteMask = ca.ColorWriteMask;
+                } else {
+                    cad.blendEnabled = false;
+                    cad.colorBlend = { nri::BlendFactor::ONE, nri::BlendFactor::ZERO, nri::BlendOp::ADD };
+                    cad.alphaBlend = { nri::BlendFactor::ONE, nri::BlendFactor::ZERO, nri::BlendOp::ADD };
+                    cad.colorWriteMask = nri::ColorWriteBits::RGBA;
+                }
+                nriColors.push_back(cad);
+            }
+            om.colors = nriColors.empty() ? nullptr : nriColors.data();
+            om.colorNum = static_cast<uint32_t>(nriColors.size());
+
+            nri::VertexInputDesc vi = {};
+            std::vector<nri::VertexAttributeDesc> nriAttrs;
+            std::vector<nri::VertexStreamDesc> nriStreams;
+            if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
+                nriAttrs.reserve(desc.VertexInput.Attributes.size());
+                for (const auto& attr : desc.VertexInput.Attributes) {
+                    nri::VertexAttributeDesc vad = {};
+                    vad.d3d.semanticName = attr.SemanticName.c_str();
+                    vad.d3d.semanticIndex = attr.SemanticIndex;
+                    vad.vk.location = attr.Location;
+                    vad.offset = attr.Offset;
+                    vad.format = attr.Format;
+                    vad.streamIndex = attr.StreamIndex;
+                    nriAttrs.push_back(vad);
+                }
+                vi.attributes = nriAttrs.data();
+                vi.attributeNum = static_cast<uint8_t>(nriAttrs.size());
+
+                nriStreams.reserve(desc.VertexInput.Streams.size());
+                for (const auto& stream : desc.VertexInput.Streams) {
+                    nri::VertexStreamDesc vsd = {};
+                    vsd.bindingSlot = stream.BindingSlot;
+                    vsd.stride = stream.Stride;
+                    vsd.stepRate = stream.StepRate;
+                    nriStreams.push_back(vsd);
+                }
+                vi.streams = nriStreams.data();
+                vi.streamNum = static_cast<uint8_t>(nriStreams.size());
+            }
+
+            nri::MultisampleDesc ms = {};
+            ms.sampleNum = (desc.SampleCount > 0) ? desc.SampleCount : 1;
+            ms.sampleMask = nri::ALL;
+
+            nri::GraphicsPipelineDesc pipelineDesc = {};
+            pipelineDesc.pipelineLayout = nativeLayout;
+            pipelineDesc.shaders = nriShaders.data();
+            pipelineDesc.shaderNum = static_cast<uint32_t>(nriShaders.size());
+            pipelineDesc.rasterization = raster;
+            pipelineDesc.inputAssembly = ia;
+            pipelineDesc.outputMerger = om;
+            pipelineDesc.multisample = &ms;
+            if (!nriAttrs.empty() || !nriStreams.empty()) {
+                pipelineDesc.vertexInput = &vi;
+            }
+            pipelineDesc.cache = driverCache;
+
+            nri::Pipeline* newPipeline = nullptr;
+            const nri::Result res = invokeFaultInjection
+                ? ScopedRHIFault::Invoke("CreateGraphicsPipeline", [&] { return nriCore.CreateGraphicsPipeline(*nativeDevice, pipelineDesc, newPipeline); })
+                : nriCore.CreateGraphicsPipeline(*nativeDevice, pipelineDesc, newPipeline);
+            if (res != nri::Result::SUCCESS || !newPipeline) {
+                if (newPipeline) {
+                    nriCore.DestroyPipeline(newPipeline);
+                }
+                KITE_CORE_ERROR("RHIPipelineCache: CreateGraphicsPipeline failed with code {0}!", static_cast<uint32_t>(res));
+                return nullptr;
+            }
+            return newPipeline;
+        }
+
+        nri::Pipeline* CreateNativeComputePipeline(nri::Device* nativeDevice,
+                                                   const nri::CoreInterface& nriCore,
+                                                   nri::PipelineCache* driverCache,
+                                                   const RHIComputePipelineDesc& desc,
+                                                   nri::PipelineLayout* nativeLayout,
+                                                   bool invokeFaultInjection) {
+            if (!nativeDevice || !nativeLayout) return nullptr;
+            nri::ComputePipelineDesc compDesc = {};
+            compDesc.pipelineLayout = nativeLayout;
+            compDesc.shader = desc.ComputeShader.ToNRIShaderDesc();
+            compDesc.cache = driverCache;
+
+            nri::Pipeline* newPipeline = nullptr;
+            const nri::Result res = invokeFaultInjection
+                ? ScopedRHIFault::Invoke("CreateComputePipeline", [&] { return nriCore.CreateComputePipeline(*nativeDevice, compDesc, newPipeline); })
+                : nriCore.CreateComputePipeline(*nativeDevice, compDesc, newPipeline);
+            if (res != nri::Result::SUCCESS || !newPipeline) {
+                if (newPipeline) {
+                    nriCore.DestroyPipeline(newPipeline);
+                }
+                KITE_CORE_ERROR("RHIPipelineCache: CreateComputePipeline failed with code {0}!", static_cast<uint32_t>(res));
+                return nullptr;
+            }
+            return newPipeline;
+        }
+    } // namespace
+
+    // =========================================================================
     // RHIPipelineCache Implementation (LRU)
     // =========================================================================
 
@@ -300,18 +530,127 @@ namespace Kite::RHI {
     }
 
     void RHIPipelineCache::Clear() {
+        WaitForAsyncPipelines();
+        std::vector<CompletedAsyncPipeline> leftover;
+        {
+            std::lock_guard lock(m_AsyncMutex);
+            leftover.swap(m_CompletedQueue);
+            m_InFlightHashes.clear();
+        }
+        auto& rhiDevice = RHIDevice::Get();
+        if (rhiDevice.IsNativeReady() && rhiDevice.GetNRICore().DestroyPipeline) {
+            const uint64_t currentEpoch = rhiDevice.GetEpoch();
+            const auto& nriCore = rhiDevice.GetNRICore();
+            for (const auto& item : leftover) {
+                if (item.Pipeline && item.DeviceEpoch == currentEpoch) {
+                    nriCore.DestroyPipeline(item.Pipeline);
+                }
+            }
+        }
         m_LRUList.clear();
         m_Lookup.clear();
     }
 
+    uint32_t RHIPipelineCache::FlushCompletedAsyncPipelines() {
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.IsOwnerThread()) return 0u;
+
+        std::vector<CompletedAsyncPipeline> completed;
+        {
+            std::lock_guard lock(m_AsyncMutex);
+            if (m_CompletedQueue.empty()) return 0u;
+            completed.swap(m_CompletedQueue);
+        }
+
+        const bool deviceReady = rhiDevice.IsNativeReady();
+        const bool canCreate = rhiDevice.CanCreateResources();
+        const uint64_t currentEpoch = rhiDevice.GetEpoch();
+        const auto nriCore = rhiDevice.GetNRICore();
+        uint32_t promoted = 0u;
+
+        for (auto& item : completed) {
+            {
+                std::lock_guard lock(m_AsyncMutex);
+                m_InFlightHashes.erase(item.Hash);
+            }
+            if (!item.Pipeline) continue;
+            if (!deviceReady || !canCreate || item.DeviceEpoch != currentEpoch || !item.LayoutLease.IsLive() || !m_MaxCapacity) {
+                if (deviceReady && item.DeviceEpoch == currentEpoch && nriCore.DestroyPipeline) {
+                    nriCore.DestroyPipeline(item.Pipeline);
+                }
+                continue;
+            }
+
+            auto existing = m_Lookup.find(item.Hash);
+            if (existing != m_Lookup.end() && existing->second->Lease.IsLive()) {
+                if (nriCore.DestroyPipeline) nriCore.DestroyPipeline(item.Pipeline);
+                continue;
+            }
+            if (existing != m_Lookup.end()) {
+                m_LRUList.erase(existing->second);
+                m_Lookup.erase(existing);
+            }
+
+            if (m_LRUList.size() >= m_MaxCapacity) {
+                const auto& victim = m_LRUList.back();
+                m_Lookup.erase(victim.Hash);
+                m_LRUList.pop_back();
+            }
+
+            PipelineEntry entry;
+            entry.Hash = item.Hash;
+            entry.Pipeline = item.Pipeline;
+            entry.IsCompute = item.IsCompute;
+            entry.ShaderNames = std::move(item.ShaderNames);
+            nri::Pipeline* nativePipeline = item.Pipeline;
+            entry.Lease = rhiDevice.GetResources().Publish(RHIResourceKind::Pipeline, "Pipeline", {nativePipeline},
+                [nriCore, nativePipeline] { nriCore.DestroyPipeline(nativePipeline); }, {item.LayoutLease});
+            if (!entry.Lease.IsLive()) {
+                if (nriCore.DestroyPipeline) nriCore.DestroyPipeline(nativePipeline);
+                continue;
+            }
+
+            m_LRUList.push_front(std::move(entry));
+            m_Lookup[item.Hash] = m_LRUList.begin();
+            {
+                std::lock_guard lock(m_AsyncMutex);
+                ++m_AsyncStats.Completed;
+            }
+            ++promoted;
+        }
+        return promoted;
+    }
+
+    void RHIPipelineCache::WaitForAsyncPipelines() {
+        {
+            std::unique_lock lock(m_AsyncMutex);
+            m_AsyncIdleCV.wait(lock, [&] { return m_ActiveAsyncTasks.load(std::memory_order_acquire) == 0u; });
+        }
+        std::vector<std::future<void>> externals;
+        {
+            std::lock_guard lock(m_AsyncMutex);
+            externals.swap(m_ExternalAsyncTasks);
+        }
+        for (auto& fut : externals) {
+            if (fut.valid()) fut.wait();
+        }
+        auto& rhiDevice = RHIDevice::Get();
+        if (rhiDevice.IsOwnerThread() && rhiDevice.CanCreateResources()) {
+            FlushCompletedAsyncPipelines();
+        }
+    }
+
+    RHIAsyncPipelineStats RHIPipelineCache::GetAsyncStats() const {
+        std::lock_guard lock(m_AsyncMutex);
+        RHIAsyncPipelineStats stats = m_AsyncStats;
+        stats.InFlight = m_ActiveAsyncTasks.load(std::memory_order_acquire);
+        return stats;
+    }
+
     nri::Pipeline* RHIPipelineCache::GetOrCreateGraphicsPipeline(const RHIGraphicsPipelineDesc& desc) {
-        if (!RHIDevice::Get().CanCreateResources()) return nullptr;
-        if (!desc.Layout || !desc.Layout->IsValid() || desc.Shaders.empty() || desc.Shaders.size() > UINT32_MAX ||
-            desc.VertexInput.Attributes.size() > UINT8_MAX || desc.VertexInput.Streams.size() > UINT8_MAX ||
-            desc.ColorAttachmentFormats.size() > 8 || desc.ColorAttachments.size() > 8 ||
-            (!desc.ColorAttachments.empty() && desc.ColorAttachments.size() != desc.ColorAttachmentFormats.size()) ||
-            (desc.SampleCount != 1 && desc.SampleCount != 2 && desc.SampleCount != 4 && desc.SampleCount != 8) || !m_MaxCapacity) return nullptr;
-        for (const auto& shader : desc.Shaders) if (!shader.GetData() || !shader.GetSize()) return nullptr;
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources() || !m_MaxCapacity) return nullptr;
+        if (!ValidateGraphicsPipelineDesc(rhiDevice, desc)) return nullptr;
         uint64_t hash = ComputeGraphicsPipelineHash(desc);
 
         // 1. Check LRU cache
@@ -323,193 +662,17 @@ namespace Kite::RHI {
         }
         if (it != m_Lookup.end()) {
             m_HitCount++;
-            // Splice to front of LRU list (mark most recently used)
             m_LRUList.splice(m_LRUList.begin(), m_LRUList, it->second);
             return it->second->Pipeline;
         }
 
         // 2. Cache miss -> Compile on GPU
         m_MissCount++;
-
-        auto& rhiDevice = RHIDevice::Get();
-        if (!rhiDevice.CanCreateResources()) {
-            KITE_CORE_ERROR("RHIPipelineCache::GetOrCreateGraphicsPipeline failed: RHIDevice is not initialized!");
-            return nullptr;
-        }
         auto* nativeDevice = rhiDevice.GetNRIDevice();
         const auto& nriCore = rhiDevice.GetNRICore();
-        if (!nativeDevice) return nullptr;
-
-        const auto& limits = nriCore.GetDeviceDesc(*nativeDevice);
-        const auto countStage = [&](RHIShaderStage stage) {
-            return std::count_if(desc.Shaders.begin(), desc.Shaders.end(),
-                [stage](const auto& shader) { return shader.Stage == stage; });
-        };
-        const auto meshStages = countStage(RHIShaderStage::Mesh);
-        const auto taskStages = countStage(RHIShaderStage::Task);
-        const bool isMeshPipeline = meshStages != 0 || taskStages != 0;
-        if (isMeshPipeline) {
-            const auto fragmentStages = countStage(RHIShaderStage::Fragment);
-            if (meshStages != 1 || taskStages > 1 || fragmentStages > 1 ||
-                static_cast<size_t>(meshStages + taskStages + fragmentStages) != desc.Shaders.size() ||
-                !rhiDevice.GetCapabilities().SupportsMeshShaderInterface) {
-                KITE_CORE_ERROR("RHIPipelineCache: Invalid or unsupported Task/Mesh graphics pipeline configuration!");
-                return nullptr;
-            }
-            if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
-                KITE_CORE_ERROR("RHIPipelineCache: Task/Mesh graphics pipeline must not declare VertexInput attributes or streams!");
-                return nullptr;
-            }
-        }
-        if ((!isMeshPipeline &&
-             (desc.VertexInput.Attributes.size() > limits.shaderStage.vertex.attributeMaxNum ||
-              desc.VertexInput.Streams.size() > limits.shaderStage.vertex.streamMaxNum)) ||
-            desc.ColorAttachmentFormats.size() > limits.shaderStage.fragment.attachmentMaxNum) return nullptr;
-        auto supports = [&](nri::Format format, nri::FormatSupportBits usage) {
-            if (format <= nri::Format::UNKNOWN || format >= nri::Format::MAX_NUM) return false;
-            if (desc.SampleCount == 2) usage |= nri::FormatSupportBits::MULTISAMPLE_2X;
-            if (desc.SampleCount == 4) usage |= nri::FormatSupportBits::MULTISAMPLE_4X;
-            if (desc.SampleCount == 8) usage |= nri::FormatSupportBits::MULTISAMPLE_8X;
-            return (static_cast<uint32_t>(rhiDevice.GetTextureFormatSupport(format)) & static_cast<uint32_t>(usage)) == static_cast<uint32_t>(usage);
-        };
-        for (size_t i = 0; i < desc.ColorAttachmentFormats.size(); ++i) {
-            auto usage = nri::FormatSupportBits::COLOR_ATTACHMENT;
-            if (i < desc.ColorAttachments.size() && desc.ColorAttachments[i].BlendEnabled) usage |= nri::FormatSupportBits::BLEND;
-            if (!supports(desc.ColorAttachmentFormats[i], usage)) return nullptr;
-        }
-        if ((desc.DepthStencil.DepthTestEnable || desc.DepthStencil.DepthWriteEnable || desc.DepthStencil.StencilEnable) &&
-            !supports(desc.DepthStencil.DepthStencilFormat, nri::FormatSupportBits::DEPTH_STENCIL_ATTACHMENT)) return nullptr;
-        for (const auto& attribute : desc.VertexInput.Attributes) {
-            if (attribute.StreamIndex >= desc.VertexInput.Streams.size() || attribute.Format <= nri::Format::UNKNOWN ||
-                attribute.Format >= nri::Format::MAX_NUM || !(nriCore.GetFormatSupport(*nativeDevice, attribute.Format) & nri::FormatSupportBits::VERTEX_BUFFER)) return nullptr;
-        }
-
-        // Convert Shaders
-        std::vector<nri::ShaderDesc> nriShaders;
-        nriShaders.reserve(desc.Shaders.size());
-        for (const auto& s : desc.Shaders) {
-            nriShaders.push_back(s.ToNRIShaderDesc());
-        }
-
-        // Setup Rasterization
-        nri::RasterizationDesc raster = {};
-        raster.fillMode = desc.Rasterizer.FillMode;
-        raster.cullMode = desc.Rasterizer.CullMode;
-        raster.frontCounterClockwise = desc.Rasterizer.FrontCounterClockwise;
-        raster.depthClamp = desc.Rasterizer.DepthClamp;
-        raster.depthBias = desc.Rasterizer.DepthBias;
-        raster.lineSmoothing = desc.Rasterizer.LineSmoothing;
-        raster.conservativeRaster = desc.Rasterizer.ConservativeRaster;
-
-        // Setup Input Assembly
-        nri::InputAssemblyDesc ia = {};
-        ia.topology = desc.InputAssembly.Topology;
-        ia.primitiveRestart = desc.InputAssembly.PrimitiveRestart;
-        ia.tessControlPointNum = desc.InputAssembly.TessControlPointNum;
-
-        // Setup Output Merger
-        nri::OutputMergerDesc om = {};
-        om.depth.compareOp = desc.DepthStencil.DepthTestEnable ? desc.DepthStencil.DepthCompareOp : nri::CompareOp::NONE;
-        om.depth.write = desc.DepthStencil.DepthWriteEnable;
-        om.depth.boundsTest = desc.DepthStencil.DepthBoundsTest;
-        om.depthStencilFormat = (desc.DepthStencil.DepthTestEnable || desc.DepthStencil.DepthWriteEnable || desc.DepthStencil.StencilEnable)
-            ? desc.DepthStencil.DepthStencilFormat : nri::Format::UNKNOWN;
-
-        std::vector<nri::ColorAttachmentDesc> nriColors;
-        size_t colorCount = desc.ColorAttachments.size();
-        if (colorCount == 0 && !desc.ColorAttachmentFormats.empty()) {
-            colorCount = desc.ColorAttachmentFormats.size();
-        }
-
-        nriColors.reserve(colorCount);
-        for (size_t i = 0; i < colorCount; ++i) {
-            nri::ColorAttachmentDesc cad = {};
-            cad.format = (i < desc.ColorAttachmentFormats.size()) ? desc.ColorAttachmentFormats[i] : nri::Format::RGBA8_UNORM;
-            if (i < desc.ColorAttachments.size()) {
-                const auto& ca = desc.ColorAttachments[i];
-                cad.blendEnabled = ca.BlendEnabled;
-                cad.colorBlend = { 
-                    ca.BlendEnabled ? ca.SrcColor : nri::BlendFactor::ONE, 
-                    ca.BlendEnabled ? ca.DstColor : nri::BlendFactor::ZERO, 
-                    ca.BlendEnabled ? ca.ColorOp : nri::BlendOp::ADD 
-                };
-                cad.alphaBlend = { 
-                    ca.BlendEnabled ? ca.SrcAlpha : nri::BlendFactor::ONE, 
-                    ca.BlendEnabled ? ca.DstAlpha : nri::BlendFactor::ZERO, 
-                    ca.BlendEnabled ? ca.AlphaOp : nri::BlendOp::ADD 
-                };
-                cad.colorWriteMask = ca.ColorWriteMask;
-            } else {
-                cad.blendEnabled = false;
-                cad.colorBlend = { nri::BlendFactor::ONE, nri::BlendFactor::ZERO, nri::BlendOp::ADD };
-                cad.alphaBlend = { nri::BlendFactor::ONE, nri::BlendFactor::ZERO, nri::BlendOp::ADD };
-                cad.colorWriteMask = nri::ColorWriteBits::RGBA;
-            }
-            nriColors.push_back(cad);
-        }
-        om.colors = nriColors.empty() ? nullptr : nriColors.data();
-        om.colorNum = static_cast<uint32_t>(nriColors.size());
-
-        // Setup Vertex Input
-        nri::VertexInputDesc vi = {};
-        std::vector<nri::VertexAttributeDesc> nriAttrs;
-        std::vector<nri::VertexStreamDesc> nriStreams;
-
-        if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
-            nriAttrs.reserve(desc.VertexInput.Attributes.size());
-            for (const auto& attr : desc.VertexInput.Attributes) {
-                nri::VertexAttributeDesc vad = {};
-                vad.d3d.semanticName = attr.SemanticName.c_str();
-                vad.d3d.semanticIndex = attr.SemanticIndex;
-                vad.vk.location = attr.Location;
-                vad.offset = attr.Offset;
-                vad.format = attr.Format;
-                vad.streamIndex = attr.StreamIndex;
-                nriAttrs.push_back(vad);
-            }
-            vi.attributes = nriAttrs.data();
-            vi.attributeNum = static_cast<uint8_t>(nriAttrs.size());
-
-            nriStreams.reserve(desc.VertexInput.Streams.size());
-            for (const auto& stream : desc.VertexInput.Streams) {
-                nri::VertexStreamDesc vsd = {};
-                vsd.bindingSlot = stream.BindingSlot;
-                vsd.stride = stream.Stride;
-                vsd.stepRate = stream.StepRate;
-                nriStreams.push_back(vsd);
-            }
-            vi.streams = nriStreams.data();
-            vi.streamNum = static_cast<uint8_t>(nriStreams.size());
-        }
-
-        nri::MultisampleDesc ms = {};
-        ms.sampleNum = (desc.SampleCount > 0) ? desc.SampleCount : 1;
-        ms.sampleMask = nri::ALL;
-
-        // Setup GraphicsPipelineDesc
-        nri::GraphicsPipelineDesc pipelineDesc = {};
-        pipelineDesc.pipelineLayout = desc.Layout ? desc.Layout->GetNative() : nullptr;
-        pipelineDesc.shaders = nriShaders.data();
-        pipelineDesc.shaderNum = static_cast<uint32_t>(nriShaders.size());
-        pipelineDesc.rasterization = raster;
-        pipelineDesc.inputAssembly = ia;
-        pipelineDesc.outputMerger = om;
-        pipelineDesc.multisample = &ms;
-        if (!nriAttrs.empty() || !nriStreams.empty()) {
-            pipelineDesc.vertexInput = &vi;
-        }
-        pipelineDesc.cache = rhiDevice.GetDriverPipelineCache();
-
-        nri::Pipeline* newPipeline = nullptr;
-        nri::Result res = ScopedRHIFault::Invoke("CreateGraphicsPipeline", [&] { return nriCore.CreateGraphicsPipeline(*nativeDevice, pipelineDesc, newPipeline); });
-        if (res != nri::Result::SUCCESS || !newPipeline) {
-            if (newPipeline) {
-                auto core = nriCore; auto pipeline = newPipeline;
-                rhiDevice.ReleaseNative([core, pipeline] { core.DestroyPipeline(pipeline); });
-            }
-            KITE_CORE_ERROR("RHIPipelineCache: CreateGraphicsPipeline failed with code {0}!", static_cast<uint32_t>(res));
-            return nullptr;
-        }
+        nri::Pipeline* newPipeline = CreateNativeGraphicsPipeline(
+            nativeDevice, nriCore, rhiDevice.GetDriverPipelineCache(), desc, desc.Layout->GetNative(), true);
+        if (!newPipeline) return nullptr;
         rhiDevice.MarkDriverPipelineCacheDirty();
 
         // 3. Evict least-recently-used entry if cache is full
@@ -542,8 +705,105 @@ namespace Kite::RHI {
         return newPipeline;
     }
 
+    nri::Pipeline* RHIPipelineCache::TryGetOrCreateGraphicsPipelineAsync(const RHIGraphicsPipelineDesc& desc,
+                                                                         nri::Pipeline* fallbackPipeline) {
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources() || !m_MaxCapacity) return fallbackPipeline;
+        if (rhiDevice.IsOwnerThread()) {
+            FlushCompletedAsyncPipelines();
+        }
+        if (!ValidateGraphicsPipelineDesc(rhiDevice, desc)) return fallbackPipeline;
+
+        const uint64_t hash = ComputeGraphicsPipelineHash(desc);
+        auto it = m_Lookup.find(hash);
+        if (it != m_Lookup.end() && !it->second->Lease.IsLive()) {
+            m_LRUList.erase(it->second);
+            m_Lookup.erase(it);
+            it = m_Lookup.end();
+        }
+        if (it != m_Lookup.end()) {
+            m_HitCount++;
+            m_LRUList.splice(m_LRUList.begin(), m_LRUList, it->second);
+            {
+                std::lock_guard lock(m_AsyncMutex);
+                ++m_AsyncStats.CacheHits;
+            }
+            return it->second->Pipeline;
+        }
+
+        if (!JobSystem::IsInitialized() || JobSystem::GetTotalThreadCount() <= 1u) {
+            nri::Pipeline* syncPso = GetOrCreateGraphicsPipeline(desc);
+            return syncPso ? syncPso : fallbackPipeline;
+        }
+
+        {
+            std::lock_guard lock(m_AsyncMutex);
+            if (m_InFlightHashes.contains(hash)) {
+                ++m_AsyncStats.FallbackHits;
+                return fallbackPipeline;
+            }
+            m_InFlightHashes.insert(hash);
+            ++m_AsyncStats.Submitted;
+            ++m_AsyncStats.FallbackHits;
+        }
+        m_MissCount++;
+
+        const uint64_t epoch = rhiDevice.GetEpoch();
+        auto* nativeDevice = rhiDevice.GetNRIDevice();
+        const auto nriCore = rhiDevice.GetNRICore();
+        auto* driverCache = rhiDevice.GetDriverPipelineCache();
+        auto* nativeLayout = desc.Layout->GetNative();
+        auto layoutLease = desc.Layout->AcquireLease();
+        RHIGraphicsPipelineDesc descCopy = desc;
+        descCopy.Layout = nullptr;
+        std::vector<std::string> shaderNames;
+        for (const auto& shader : desc.Shaders) {
+            if (!shader.SourceName.empty()) shaderNames.push_back(shader.SourceName);
+        }
+
+        m_ActiveAsyncTasks.fetch_add(1u, std::memory_order_acq_rel);
+        auto work = [this, hash, epoch, nativeDevice, nriCore, driverCache, nativeLayout, layoutLease,
+                     descCopy = std::move(descCopy), shaderNames = std::move(shaderNames)]() mutable {
+            struct ActiveGuard {
+                std::atomic<uint32_t>& Counter;
+                std::mutex& Mutex;
+                std::condition_variable& CV;
+                ~ActiveGuard() {
+                    std::lock_guard gLock(Mutex);
+                    Counter.fetch_sub(1u, std::memory_order_acq_rel);
+                    CV.notify_all();
+                }
+            } activeGuard{ m_ActiveAsyncTasks, m_AsyncMutex, m_AsyncIdleCV };
+
+            nri::Pipeline* newPipeline = CreateNativeGraphicsPipeline(
+                nativeDevice, nriCore, driverCache, descCopy, nativeLayout, false);
+            if (newPipeline) {
+                RHIDevice::Get().MarkDriverPipelineCacheDirty();
+                std::lock_guard lock(m_AsyncMutex);
+                m_CompletedQueue.push_back({ hash, epoch, newPipeline, std::move(layoutLease), false, std::move(shaderNames) });
+            } else {
+                std::lock_guard lock(m_AsyncMutex);
+                m_InFlightHashes.erase(hash);
+            }
+        };
+
+        bool dispatched = false;
+        if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            dispatched = JobSystem::Dispatch(work).IsValid();
+        }
+        if (!dispatched) {
+            std::lock_guard lock(m_AsyncMutex);
+            std::erase_if(m_ExternalAsyncTasks, [](const std::future<void>& f) {
+                return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            });
+            m_ExternalAsyncTasks.push_back(std::async(std::launch::async, std::move(work)));
+        }
+        return fallbackPipeline;
+    }
+
     nri::Pipeline* RHIPipelineCache::GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc) {
-        if (!RHIDevice::Get().CanCreateResources()) return nullptr;
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources()) return nullptr;
         if (!desc.Layout || !desc.Layout->IsValid() || !desc.ComputeShader.GetData() || !desc.ComputeShader.GetSize() || !m_MaxCapacity) return nullptr;
         uint64_t hash = ComputeComputePipelineHash(desc);
 
@@ -562,31 +822,11 @@ namespace Kite::RHI {
 
         // 2. Cache miss -> Compile on GPU
         m_MissCount++;
-
-        auto& rhiDevice = RHIDevice::Get();
-        if (!rhiDevice.CanCreateResources()) {
-            KITE_CORE_ERROR("RHIPipelineCache::GetOrCreateComputePipeline failed: RHIDevice is not initialized!");
-            return nullptr;
-        }
         auto* nativeDevice = rhiDevice.GetNRIDevice();
         const auto& nriCore = rhiDevice.GetNRICore();
-        if (!nativeDevice) return nullptr;
-
-        nri::ComputePipelineDesc compDesc = {};
-        compDesc.pipelineLayout = desc.Layout ? desc.Layout->GetNative() : nullptr;
-        compDesc.shader = desc.ComputeShader.ToNRIShaderDesc();
-        compDesc.cache = rhiDevice.GetDriverPipelineCache();
-
-        nri::Pipeline* newPipeline = nullptr;
-        nri::Result res = ScopedRHIFault::Invoke("CreateComputePipeline", [&] { return nriCore.CreateComputePipeline(*nativeDevice, compDesc, newPipeline); });
-        if (res != nri::Result::SUCCESS || !newPipeline) {
-            if (newPipeline) {
-                auto core = nriCore; auto pipeline = newPipeline;
-                rhiDevice.ReleaseNative([core, pipeline] { core.DestroyPipeline(pipeline); });
-            }
-            KITE_CORE_ERROR("RHIPipelineCache: CreateComputePipeline failed with code {0}!", static_cast<uint32_t>(res));
-            return nullptr;
-        }
+        nri::Pipeline* newPipeline = CreateNativeComputePipeline(
+            nativeDevice, nriCore, rhiDevice.GetDriverPipelineCache(), desc, desc.Layout->GetNative(), true);
+        if (!newPipeline) return nullptr;
         rhiDevice.MarkDriverPipelineCacheDirty();
 
         // 3. Evict least-recently-used entry if cache is full
@@ -615,6 +855,102 @@ namespace Kite::RHI {
         KITE_CORE_INFO("RHIPipelineCache: Created and cached Compute Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
             hash, m_LRUList.size());
         return newPipeline;
+    }
+
+    nri::Pipeline* RHIPipelineCache::TryGetOrCreateComputePipelineAsync(const RHIComputePipelineDesc& desc,
+                                                                        nri::Pipeline* fallbackPipeline) {
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.CanCreateResources()) return fallbackPipeline;
+        if (rhiDevice.IsOwnerThread()) {
+            FlushCompletedAsyncPipelines();
+        }
+        if (!desc.Layout || !desc.Layout->IsValid() || !desc.ComputeShader.GetData() || !desc.ComputeShader.GetSize() || !m_MaxCapacity) {
+            return fallbackPipeline;
+        }
+
+        const uint64_t hash = ComputeComputePipelineHash(desc);
+        auto it = m_Lookup.find(hash);
+        if (it != m_Lookup.end() && !it->second->Lease.IsLive()) {
+            m_LRUList.erase(it->second);
+            m_Lookup.erase(it);
+            it = m_Lookup.end();
+        }
+        if (it != m_Lookup.end()) {
+            m_HitCount++;
+            m_LRUList.splice(m_LRUList.begin(), m_LRUList, it->second);
+            {
+                std::lock_guard lock(m_AsyncMutex);
+                ++m_AsyncStats.CacheHits;
+            }
+            return it->second->Pipeline;
+        }
+
+        if (!JobSystem::IsInitialized() || JobSystem::GetTotalThreadCount() <= 1u) {
+            nri::Pipeline* syncPso = GetOrCreateComputePipeline(desc);
+            return syncPso ? syncPso : fallbackPipeline;
+        }
+
+        {
+            std::lock_guard lock(m_AsyncMutex);
+            if (m_InFlightHashes.contains(hash)) {
+                ++m_AsyncStats.FallbackHits;
+                return fallbackPipeline;
+            }
+            m_InFlightHashes.insert(hash);
+            ++m_AsyncStats.Submitted;
+            ++m_AsyncStats.FallbackHits;
+        }
+        m_MissCount++;
+
+        const uint64_t epoch = rhiDevice.GetEpoch();
+        auto* nativeDevice = rhiDevice.GetNRIDevice();
+        const auto nriCore = rhiDevice.GetNRICore();
+        auto* driverCache = rhiDevice.GetDriverPipelineCache();
+        auto* nativeLayout = desc.Layout->GetNative();
+        auto layoutLease = desc.Layout->AcquireLease();
+        RHIComputePipelineDesc descCopy = desc;
+        descCopy.Layout = nullptr;
+        std::vector<std::string> shaderNames;
+        if (!desc.ComputeShader.SourceName.empty()) shaderNames.push_back(desc.ComputeShader.SourceName);
+
+        m_ActiveAsyncTasks.fetch_add(1u, std::memory_order_acq_rel);
+        auto work = [this, hash, epoch, nativeDevice, nriCore, driverCache, nativeLayout, layoutLease,
+                     descCopy = std::move(descCopy), shaderNames = std::move(shaderNames)]() mutable {
+            struct ActiveGuard {
+                std::atomic<uint32_t>& Counter;
+                std::mutex& Mutex;
+                std::condition_variable& CV;
+                ~ActiveGuard() {
+                    std::lock_guard gLock(Mutex);
+                    Counter.fetch_sub(1u, std::memory_order_acq_rel);
+                    CV.notify_all();
+                }
+            } activeGuard{ m_ActiveAsyncTasks, m_AsyncMutex, m_AsyncIdleCV };
+
+            nri::Pipeline* newPipeline = CreateNativeComputePipeline(
+                nativeDevice, nriCore, driverCache, descCopy, nativeLayout, false);
+            if (newPipeline) {
+                RHIDevice::Get().MarkDriverPipelineCacheDirty();
+                std::lock_guard lock(m_AsyncMutex);
+                m_CompletedQueue.push_back({ hash, epoch, newPipeline, std::move(layoutLease), true, std::move(shaderNames) });
+            } else {
+                std::lock_guard lock(m_AsyncMutex);
+                m_InFlightHashes.erase(hash);
+            }
+        };
+
+        bool dispatched = false;
+        if (JobSystem::IsInitialized() && JobSystem::IsValidSchedulerContext()) {
+            dispatched = JobSystem::Dispatch(work).IsValid();
+        }
+        if (!dispatched) {
+            std::lock_guard lock(m_AsyncMutex);
+            std::erase_if(m_ExternalAsyncTasks, [](const std::future<void>& f) {
+                return !f.valid() || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            });
+            m_ExternalAsyncTasks.push_back(std::async(std::launch::async, std::move(work)));
+        }
+        return fallbackPipeline;
     }
 
 }

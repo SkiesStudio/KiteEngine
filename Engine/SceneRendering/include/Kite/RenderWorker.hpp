@@ -1,8 +1,11 @@
 #pragma once
 
+#include <Kite/Export.hpp>
 #include <Kite/RenderService.hpp>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <vector>
 #include <mutex>
 #include <optional>
@@ -62,33 +65,42 @@ namespace Kite {
     class RenderWorker {
     public:
         RenderWorker() = default;
-        ~RenderWorker();
+        KITE_API ~RenderWorker();
 
         RenderWorker(const RenderWorker&) = delete;
         RenderWorker& operator=(const RenderWorker&) = delete;
 
-        bool Start(const RenderWorkerConfig& config = {});
-        void Stop();
-        bool Submit(RenderWorkerFrame frame);
-        bool Poll(RenderWorkerResult& result);
-        bool RenderSynchronously(RenderWorkerFrame frame, RenderWorkerResult& result);
-        bool AcquireRecycledWorld(RenderWorld& outWorld);
+        KITE_API bool Start(const RenderWorkerConfig& config = {});
+        KITE_API void Stop();
+        KITE_API bool Submit(RenderWorkerFrame frame);
+        KITE_API bool Poll(RenderWorkerResult& result);
+        KITE_API bool RenderSynchronously(RenderWorkerFrame frame, RenderWorkerResult& result);
+        KITE_API bool AcquireRecycledWorld(RenderWorld& outWorld);
+        KITE_API bool MarshalToOwnerThread(std::function<void()> task);
 
-        RenderWorkerState GetState() const;
-        uint64_t GetStateEpoch() const;
-        std::string GetLastError() const;
-        uint64_t GetAcceptedFrames() const;
-        uint64_t GetRejectedFrames() const;
+        KITE_API RenderWorkerState GetState() const;
+        KITE_API uint64_t GetStateEpoch() const;
+        KITE_API std::string GetLastError() const;
+        KITE_API uint64_t GetAcceptedFrames() const;
+        KITE_API uint64_t GetRejectedFrames() const;
 
     private:
         struct QueuedFrame {
             RenderWorkerFrame Frame;
             std::unique_ptr<RenderWorkerResult> Result, Cancelled;
         };
+        struct MarshaledTask {
+            std::function<void()> Fn;
+            std::mutex Mutex;
+            std::condition_variable CV;
+            bool Done = false;
+            bool Executed = false;
+        };
         using FrameQueue = std::vector<std::unique_ptr<QueuedFrame>>;
         void ThreadMain(RenderWorkerConfig config);
         void SetState(RenderWorkerState state);
         void CancelPendingLocked(std::unique_ptr<FrameQueue>& retired);
+        void CancelMarshaledLocked();
 
         mutable std::mutex m_Mutex;
         std::condition_variable m_Condition;
@@ -98,6 +110,7 @@ namespace Kite {
         std::vector<std::unique_ptr<RenderWorkerResult>> m_Results;
         std::vector<std::unique_ptr<RenderWorkerResult>> m_FreeResults;
         std::vector<RenderWorld> m_RecycledWorlds;
+        std::vector<std::shared_ptr<MarshaledTask>> m_MarshaledTasks;
         std::thread m_Thread;
         RenderWorkerState m_State = RenderWorkerState::Stopped;
         RenderWorkerConfig m_Config{};

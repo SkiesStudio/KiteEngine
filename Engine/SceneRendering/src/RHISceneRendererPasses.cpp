@@ -55,6 +55,7 @@ namespace Kite {
 
 
     bool RHISceneRenderer::RecordFramePasses(const FramePassInputs& inputs) {
+        RHIPipelineCache::Get().FlushCompletedAsyncPipelines();
         ViewContext& viewCtx = ActiveViewContext();
         const auto viewCpuStart = std::chrono::steady_clock::now();
         if (!viewCtx.IsFrameActive()) {

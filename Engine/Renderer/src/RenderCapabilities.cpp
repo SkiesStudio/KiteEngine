@@ -55,9 +55,9 @@ namespace Kite {
             caps.SupportsOctahedralProbes = policy.Supports(BackendFeature::OctahedralProbes);
             caps.SupportsWireframeMode = false;
             (void)supportsParallelCommandRecording;
-            caps.AdvancedFeatureDiagnostic =
-                "Modern scene rendering does not yet execute wireframe or asynchronous compute. "
-                "Authored data is preserved; these are later rendering packages.";
+            caps.AdvancedFeatureDiagnostic = supportsAsyncCompute
+                ? "Hardware asynchronous compute is active; wireframe mode remains a later rendering package."
+                : "Asynchronous compute fell back to single-queue graphics; wireframe mode remains a later rendering package.";
             return caps;
         }
 

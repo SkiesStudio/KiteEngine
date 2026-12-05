@@ -189,13 +189,14 @@ namespace Kite::RHI {
 
     bool RHIDriverPipelineCache::Init(nri::Device* device, const nri::CoreInterface& core, bool enabled,
                                       const std::filesystem::path& directoryOverride) {
+        std::lock_guard lock(m_Mutex);
         m_Cache = nullptr;
         m_DeviceDesc = {};
         m_FilePath.clear();
         m_Stats = {};
         m_LoadedSize = 0;
         m_LoadedCRC32 = 0;
-        m_Dirty = false;
+        m_Dirty.store(false, std::memory_order_release);
 
         if (!enabled) {
             m_Stats.Status = RHIDriverPipelineCacheStatus::Disabled;
@@ -247,7 +248,7 @@ namespace Kite::RHI {
                     m_Cache = nullptr;
                     recreatedAfterInvalidation = true;
                     m_Stats.InvalidationRecreateCount++;
-                    m_Dirty = true;
+                    m_Dirty.store(true, std::memory_order_release);
                     if (res == nri::Result::OUT_OF_DATE) {
                         m_Stats.DriverReturnedOutOfDate = true;
                         KITE_CORE_WARN("RHIDriverPipelineCache: driver reported OUT_OF_DATE for '{0}'; recreating empty cache",
@@ -259,7 +260,7 @@ namespace Kite::RHI {
                 } else {
                     recreatedAfterInvalidation = true;
                     m_Stats.InvalidationRecreateCount++;
-                    m_Dirty = true;
+                    m_Dirty.store(true, std::memory_order_release);
                     KITE_CORE_WARN("RHIDriverPipelineCache: ignoring stale/corrupt file '{0}' ({1}); recreating empty cache",
                                    m_Stats.FilePath, reason);
                 }
@@ -293,6 +294,7 @@ namespace Kite::RHI {
     }
 
     bool RHIDriverPipelineCache::Save(const nri::CoreInterface& core, bool force) {
+        std::lock_guard lock(m_Mutex);
         if (!m_Cache || !core.GetPipelineCacheData || m_FilePath.empty()) {
             return false;
         }
@@ -314,7 +316,8 @@ namespace Kite::RHI {
         const uint32_t crc = ComputeCRC32(payload.data(), payload.size());
         std::error_code ec;
         const bool existsOnDisk = std::filesystem::is_regular_file(m_FilePath, ec) && !ec;
-        if (!force && existsOnDisk && !m_Dirty && actualSize == m_LoadedSize && crc == m_LoadedCRC32) {
+        if (!force && existsOnDisk && !m_Dirty.load(std::memory_order_acquire) &&
+            actualSize == m_LoadedSize && crc == m_LoadedCRC32) {
             return true;
         }
 
@@ -331,7 +334,7 @@ namespace Kite::RHI {
 
         m_LoadedSize = actualSize;
         m_LoadedCRC32 = crc;
-        m_Dirty = false;
+        m_Dirty.store(false, std::memory_order_release);
         m_Stats.SavedPayloadBytes = actualSize;
         m_Stats.SaveCount++;
         KITE_CORE_INFO("RHIDriverPipelineCache: saved {0} bytes to '{1}'", actualSize, m_Stats.FilePath);
@@ -339,6 +342,7 @@ namespace Kite::RHI {
     }
 
     void RHIDriverPipelineCache::Shutdown(const nri::CoreInterface& core) {
+        std::lock_guard lock(m_Mutex);
         if (m_Cache) {
             if (core.DestroyPipelineCache) {
                 core.DestroyPipelineCache(m_Cache);

@@ -945,6 +945,7 @@ namespace Kite::RHI {
         }
         SetState(GetState() == RHIDeviceState::Lost ? RHIDeviceState::Lost : RHIDeviceState::Stopping);
 
+        RHIPipelineCache::Get().WaitForAsyncPipelines();
         if (GetState() != RHIDeviceState::Lost && m_Device) {
             m_DriverPipelineCache.Save(m_NRI.Core, false);
         }

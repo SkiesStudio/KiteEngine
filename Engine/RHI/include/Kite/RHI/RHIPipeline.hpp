@@ -5,12 +5,17 @@
 
 #include <NRI.h>
 
-#include <vector>
-#include <string>
-#include <memory>
-#include <unordered_map>
-#include <list>
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <future>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace Kite::RHI {
 
@@ -182,6 +187,14 @@ namespace Kite::RHI {
     uint64_t ComputeGraphicsPipelineHash(const RHIGraphicsPipelineDesc& desc);
     uint64_t ComputeComputePipelineHash(const RHIComputePipelineDesc& desc);
 
+    struct RHIAsyncPipelineStats {
+        uint64_t Submitted = 0;
+        uint64_t Completed = 0;
+        uint64_t CacheHits = 0;
+        uint64_t FallbackHits = 0;
+        uint32_t InFlight = 0;
+    };
+
     // =========================================================================
     // LRU Pipeline Memory Cache (RHIPipelineCache)
     // =========================================================================
@@ -200,6 +213,21 @@ namespace Kite::RHI {
 
         // Query or compile a Compute Pipeline State Object
         KITE_API nri::Pipeline* GetOrCreateComputePipeline(const RHIComputePipelineDesc& desc);
+
+        // Non-blocking async pipeline compilation via JobSystem (enkiTS): returns cached PSO on hit,
+        // or schedules background native creation and returns fallbackPipeline immediately on miss.
+        KITE_API nri::Pipeline* TryGetOrCreateGraphicsPipelineAsync(const RHIGraphicsPipelineDesc& desc,
+                                                                   nri::Pipeline* fallbackPipeline = nullptr);
+        KITE_API nri::Pipeline* TryGetOrCreateComputePipelineAsync(const RHIComputePipelineDesc& desc,
+                                                                  nri::Pipeline* fallbackPipeline = nullptr);
+
+        // Publish completed background pipelines on the RHI owner thread. Returns count promoted.
+        KITE_API uint32_t FlushCompletedAsyncPipelines();
+
+        // Drain all in-flight background PSO compilations cleanly before device save/shutdown.
+        KITE_API void WaitForAsyncPipelines();
+
+        KITE_API RHIAsyncPipelineStats GetAsyncStats() const;
 
         // Check if a pipeline with the given 64-bit hash is currently cached
         bool Contains(uint64_t hash) const;
@@ -238,12 +266,29 @@ namespace Kite::RHI {
             std::vector<std::string> ShaderNames;
         };
 
+        struct CompletedAsyncPipeline {
+            uint64_t Hash = 0;
+            uint64_t DeviceEpoch = 0;
+            nri::Pipeline* Pipeline = nullptr;
+            RHIResourceLease LayoutLease;
+            bool IsCompute = false;
+            std::vector<std::string> ShaderNames;
+        };
+
         size_t m_MaxCapacity = 2048;
         uint64_t m_HitCount = 0;
         uint64_t m_MissCount = 0;
 
         std::list<PipelineEntry> m_LRUList;
         std::unordered_map<uint64_t, std::list<PipelineEntry>::iterator> m_Lookup;
+
+        mutable std::mutex m_AsyncMutex;
+        std::condition_variable m_AsyncIdleCV;
+        std::unordered_set<uint64_t> m_InFlightHashes;
+        std::vector<CompletedAsyncPipeline> m_CompletedQueue;
+        std::vector<std::future<void>> m_ExternalAsyncTasks;
+        std::atomic<uint32_t> m_ActiveAsyncTasks{0};
+        RHIAsyncPipelineStats m_AsyncStats{};
     };
 
 }

@@ -127,11 +127,46 @@ namespace Kite {
         }
     }
 
+    void RenderWorker::CancelMarshaledLocked() {
+        auto pending = std::move(m_MarshaledTasks);
+        m_MarshaledTasks.clear();
+        for (auto& task : pending) {
+            if (!task) continue;
+            std::lock_guard taskLock(task->Mutex);
+            task->Executed = false;
+            task->Done = true;
+            task->CV.notify_all();
+        }
+    }
+
+    bool RenderWorker::MarshalToOwnerThread(std::function<void()> taskFn) {
+        if (!taskFn) return false;
+        if (std::this_thread::get_id() == m_Thread.get_id()) {
+            taskFn();
+            return true;
+        }
+        auto task = std::make_shared<MarshaledTask>();
+        task->Fn = std::move(taskFn);
+        {
+            std::lock_guard lock(m_Mutex);
+            if (!m_Thread.joinable() || m_StopRequested ||
+                (m_State != RenderWorkerState::Running && m_State != RenderWorkerState::Starting)) {
+                return false;
+            }
+            m_MarshaledTasks.push_back(task);
+        }
+        m_Condition.notify_one();
+        std::unique_lock taskLock(task->Mutex);
+        task->CV.wait(taskLock, [&] { return task->Done; });
+        return task->Executed;
+    }
+
     void RenderWorker::Stop() {
         std::unique_ptr<FrameQueue> retired;
         {
             std::unique_lock lock(m_Mutex);
             if (!m_Thread.joinable()) {
+                CancelMarshaledLocked();
                 if (m_OwnsDevice) {
                     if (!RHI::RHIDevice::Get().IsOwnerThread()) { m_State = RenderWorkerState::Failed; return; }
                     m_StopRequested = true; m_State = RenderWorkerState::Draining; ++m_StateEpoch;
@@ -150,6 +185,7 @@ namespace Kite {
             if (m_State != RenderWorkerState::Draining) ++m_StateEpoch;
             m_State = RenderWorkerState::Draining;
             CancelPendingLocked(retired);
+            CancelMarshaledLocked();
         }
         m_Condition.notify_all();
         retired.reset();
@@ -321,19 +357,48 @@ namespace Kite {
                 return;
             }
             m_OwnsDevice = true;
+            device->MarkRenderWorkerOwnershipSupported();
             if (!service->Init()) throw std::runtime_error("RenderService initialization failed on worker thread");
             SetState(RenderWorkerState::Running);
             for (;;) {
                 std::unique_ptr<FrameQueue> retired;
+                std::shared_ptr<MarshaledTask> marshaledTask;
                 {
                     std::unique_lock lock(m_Mutex);
-                    m_Condition.wait(lock, [&] { return m_StopRequested || (m_Frames && !m_Frames->empty()); });
+                    m_Condition.wait(lock, [&] {
+                        return m_StopRequested || !m_MarshaledTasks.empty() || (m_Frames && !m_Frames->empty());
+                    });
                     if (m_StopRequested) {
                         CancelPendingLocked(retired);
+                        CancelMarshaledLocked();
                         break;
                     }
-                    active = std::move(m_Frames->front()); m_Frames->erase(m_Frames->begin());
-                    terminalPublished = false;
+                    if (!m_MarshaledTasks.empty()) {
+                        marshaledTask = std::move(m_MarshaledTasks.front());
+                        m_MarshaledTasks.erase(m_MarshaledTasks.begin());
+                    } else {
+                        active = std::move(m_Frames->front());
+                        m_Frames->erase(m_Frames->begin());
+                        terminalPublished = false;
+                    }
+                }
+                if (marshaledTask) {
+                    bool executed = false;
+                    try {
+                        if (marshaledTask->Fn) {
+                            marshaledTask->Fn();
+                        }
+                        executed = true;
+                    } catch (...) {
+                        executed = false;
+                    }
+                    {
+                        std::lock_guard taskLock(marshaledTask->Mutex);
+                        marshaledTask->Executed = executed;
+                        marshaledTask->Done = true;
+                        marshaledTask->CV.notify_all();
+                    }
+                    continue;
                 }
                 auto& result = *active->Result;
                 result.RequestId = active->Frame.RequestId;
@@ -363,7 +428,10 @@ namespace Kite {
                     if (successfulProbe) device->MarkRenderWorkerOwnershipSupported();
                     stop = m_State == RenderWorkerState::DeviceLost || m_State == RenderWorkerState::SurfaceRebuildRequired ||
                         m_State == RenderWorkerState::Draining;
-                    if (stop) CancelPendingLocked(retired);
+                    if (stop) {
+                        CancelPendingLocked(retired);
+                        CancelMarshaledLocked();
+                    }
                 }
                 // Payloads (including plugin code leases) release outside lock.
                 active->Frame.LeaseAnchor.reset();
@@ -401,6 +469,7 @@ namespace Kite {
                 m_Results.push_back(std::move(active->Cancelled));
             }
             CancelPendingLocked(retired);
+            CancelMarshaledLocked();
         }
         active.reset();
         if (service) service->Shutdown();
