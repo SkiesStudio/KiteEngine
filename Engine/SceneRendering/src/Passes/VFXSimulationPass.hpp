@@ -67,8 +67,12 @@ namespace Kite::Passes {
 
         // Test-only post-frame counter inspection (WaitIdle + Copy; NEVER called inside RenderScene).
         bool ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+        bool ReadbackRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const;
 
-        const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
+        uint32_t GetLastFrameBarrierCount() const { return m_LastFrameBarrierCount; }
+        uint32_t GetLastFrameDispatchCount() const { return m_LastFrameDispatchCount; }
+
+        const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_LayoutIndirectDispatch; }
         void RegisterCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
         void UnregisterCustomGeneration(uint64_t customKey);
         void ClearCustomGenerations();
@@ -77,6 +81,8 @@ namespace Kite::Passes {
         struct GpuPool {
             uint64_t PoolKey = 0ull;
             uint32_t Capacity = 0u;
+            uint64_t BufferGeneration = 0ull;
+            uint64_t TrackedTelemetryBytes = 0ull;
             uint64_t LastSimulatedLogicalTickID = 0ull;
             uint64_t LastTouchedFrame = 0ull;
             bool Initialized = false;
@@ -89,6 +95,7 @@ namespace Kite::Passes {
             RHI::RHIBuffer CountersBuffer;
             RHI::RHIBuffer RenderParticlesBuffer;
             RHI::RHIBuffer IndirectArgsBuffer;
+            RHI::RHIBuffer SimDispatchArgsBuffer;
         };
 
         struct PreparedStep {
@@ -106,13 +113,22 @@ namespace Kite::Passes {
         };
 
         struct FrameSlot {
+            struct CachedUavKey {
+                uint64_t PoolKey = 0ull;
+                uint64_t BufferGeneration = 0ull;
+                bool operator==(const CachedUavKey&) const = default;
+            };
+
             RHI::RHIBuffer ParamsCBVBuffer;
             RHI::RHIBuffer WindCB;
             RHI::RHIBuffer BridgeSpawnBuffer;
             RHI::RHIBuffer AsyncCountersReadbackBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
-            nri::DescriptorSet* BridgeSet = nullptr;
-            std::vector<nri::DescriptorSet*> UavSets;
+            nri::DescriptorSet* WriteArgsBridgeSet = nullptr;
+            nri::DescriptorSet* IndirectBridgeSet = nullptr;
+            std::vector<nri::DescriptorSet*> WriteArgsUavSets;
+            std::vector<nri::DescriptorSet*> IndirectUavSets;
+            std::vector<CachedUavKey> CachedUavKeys;
             std::vector<uint64_t> AsyncReadbackPoolKeys;
             std::vector<uint32_t> AsyncReadbackCapacities;
             uint32_t ParamsCapacityCount = 0u;
@@ -148,7 +164,8 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_SpawnCS;
         RHI::RHIShaderBytecode m_FinalizeIndirectCS;
 
-        RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_LayoutWriteArgs;
+        RHI::RHIPipelineLayout m_LayoutIndirectDispatch;
         nri::Pipeline* m_InitPoolPipeline = nullptr;
         nri::Pipeline* m_PrepareTickPipeline = nullptr;
         nri::Pipeline* m_UpdateAndCompactPipeline = nullptr;
@@ -159,6 +176,10 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DummyBridgeBuffer;
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;
+        uint64_t m_NextBufferGeneration = 1ull;
+        uint32_t m_LastFrameBarrierCount = 0u;
+        uint32_t m_LastFrameDispatchCount = 0u;
+        std::vector<uint8_t> m_ScratchCBBytes;
         std::vector<PreparedStep> m_PreparedSteps;
         std::vector<VFXGpuAsyncPoolTelemetry> m_LatestAsyncTelemetry;
         std::unordered_map<uint64_t, std::shared_ptr<const VFXReadyGeneration>> m_CustomGenerations;

@@ -518,12 +518,15 @@ namespace Kite {
         Passes::VFXSimulationPass* GetVFXSimulationPass() const { return m_VFXSimulationPass.get(); }
         Passes::VFXViewPreparePass* GetVFXViewPreparePass() const { return m_VFXViewPreparePass.get(); }
         Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
-        bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
-        bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
+        KITE_API bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+        KITE_API bool InspectVFXRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const;
+        KITE_API bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
         uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
-        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
-        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
-        void UnregisterVFXCustomGeneration(uint64_t customKey);
+        KITE_API uint32_t GetLastVFXSimulationBarrierCount() const;
+        KITE_API uint32_t GetLastVFXSimulationDispatchCount() const;
+        KITE_API const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        KITE_API void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        KITE_API void UnregisterVFXCustomGeneration(uint64_t customKey);
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }

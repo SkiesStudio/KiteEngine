@@ -1227,6 +1227,26 @@ namespace Kite {
         return m_VFXSimulationPass->ReadbackPoolDiagnosticsForTest(poolKey, out);
     }
 
+    bool RHISceneRenderer::InspectVFXRenderParticlesForTest(uint64_t poolKey, std::vector<VFXRenderParticle>& outParticles) const {
+        if (!m_VFXSimulationPass || !m_VFXSimulationPass->IsInitialized()) {
+            outParticles.clear();
+            return false;
+        }
+        return m_VFXSimulationPass->ReadbackRenderParticlesForTest(poolKey, outParticles);
+    }
+
+    uint32_t RHISceneRenderer::GetLastVFXSimulationBarrierCount() const {
+        return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
+            ? m_VFXSimulationPass->GetLastFrameBarrierCount()
+            : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetLastVFXSimulationDispatchCount() const {
+        return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
+            ? m_VFXSimulationPass->GetLastFrameDispatchCount()
+            : 0u;
+    }
+
     bool RHISceneRenderer::InspectVFXViewSortForTest(uint64_t viewKey,
                                                    uint64_t poolKey,
                                                    VFXGpuViewSortReadback& out) const {

@@ -77,6 +77,7 @@ RWStructuredBuffer<uint>                g_AliveB          : register(u4, space1)
 RWStructuredBuffer<uint>                g_Counters        : register(u5, space1);
 RWStructuredBuffer<VFXRenderParticle>   g_RenderParticles : register(u6, space1);
 RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u7, space1);
+RWStructuredBuffer<uint>                g_SimDispatchArgs : register(u8, space1); // Used ONLY by InitPoolCS/PrepareTickCS/ReserveSpawnCS
 
 StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns    : register(t0, space2);
 
@@ -217,6 +218,16 @@ void InitPoolCS(uint3 tid : SV_DispatchThreadID) {
         cmd.baseVertex = 0;
         cmd.baseInstance = 0u;
         g_IndirectArgs[0] = cmd;
+
+        g_SimDispatchArgs[0] = 0u;
+        g_SimDispatchArgs[1] = 1u;
+        g_SimDispatchArgs[2] = 1u;
+        g_SimDispatchArgs[3] = 0u;
+        g_SimDispatchArgs[4] = 1u;
+        g_SimDispatchArgs[5] = 1u;
+        g_SimDispatchArgs[6] = 1u;
+        g_SimDispatchArgs[7] = 1u;
+        g_SimDispatchArgs[8] = 1u;
     }
 }
 
@@ -225,6 +236,16 @@ void PrepareTickCS(uint3 tid : SV_DispatchThreadID) {
     uint prevAlive = min(g_Counters[0], u_CountsAndSeed.x);
     g_Counters[2] = prevAlive; // Update input count
     g_Counters[1] = 0u;        // Compacted output alive count
+
+    g_SimDispatchArgs[0] = (prevAlive + 63u) / 64u;
+    g_SimDispatchArgs[1] = 1u;
+    g_SimDispatchArgs[2] = 1u;
+    g_SimDispatchArgs[3] = 0u;
+    g_SimDispatchArgs[4] = 1u;
+    g_SimDispatchArgs[5] = 1u;
+    g_SimDispatchArgs[6] = max(1u, (prevAlive + 63u) / 64u);
+    g_SimDispatchArgs[7] = 1u;
+    g_SimDispatchArgs[8] = 1u;
 }
 
 [numthreads(64, 1, 1)]
@@ -301,6 +322,14 @@ void ReserveSpawnCS(uint3 tid : SV_DispatchThreadID) {
     uint uidBase = 0u;
     InterlockedAdd(g_FreeCount[2], actualSpawns, uidBase);
     g_FreeCount[1] = uidBase;
+
+    g_SimDispatchArgs[3] = (actualSpawns + 63u) / 64u;
+    g_SimDispatchArgs[4] = 1u;
+    g_SimDispatchArgs[5] = 1u;
+    uint estFinalAlive = min(g_Counters[1] + actualSpawns, u_CountsAndSeed.x);
+    g_SimDispatchArgs[6] = max(1u, (estFinalAlive + 63u) / 64u);
+    g_SimDispatchArgs[7] = 1u;
+    g_SimDispatchArgs[8] = 1u;
 }
 
 [numthreads(64, 1, 1)]
