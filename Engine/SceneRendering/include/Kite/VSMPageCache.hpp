@@ -88,6 +88,8 @@ namespace Kite {
                                               std::span<const uint32_t> pageTable,
                                               std::vector<uint32_t>& outTileIndices);
 
+        static uint64_t MakeSkinCasterKey(const RenderSkinInstance& skin, size_t fallbackIndex) noexcept;
+
         /// Transitions all mapped dirty page-table entries to clean valid entries once GPU shadow raster runs.
         static uint32_t MarkDirtyPagesRasterized(std::span<const VSMViewDesc> views,
                                                  std::vector<uint32_t>& ioPageTable) noexcept;
@@ -110,7 +112,6 @@ namespace Kite {
         };
 
         static uint64_t MakeMeshCasterKey(const RenderMeshInstance& mesh, size_t fallbackIndex) noexcept;
-        static uint64_t MakeSkinCasterKey(const RenderSkinInstance& skin, size_t fallbackIndex) noexcept;
         static uint64_t MakeBatchCasterKey(const RenderInstancedBatch& batch, size_t fallbackIndex) noexcept;
         static bool ComputeMeshWorldAABB(const RenderMeshInstance& mesh,
                                          glm::vec3& outMin,

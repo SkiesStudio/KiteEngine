@@ -61,6 +61,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VSMRenderPass.cpp
     src/Passes/VSMClusterCull.cpp
     src/Passes/VSMShadowRaster.cpp
+    src/ComputeSkinningArena.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

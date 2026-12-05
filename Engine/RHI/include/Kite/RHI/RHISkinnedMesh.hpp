@@ -6,6 +6,7 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -59,6 +60,7 @@ namespace Kite::RHI {
         RHIResourceLease AcquireClusterMetadataLease() const { return m_ClusterMetadata; }
         uint32_t GetClusterCount() const { return m_ClusterCount; }
         uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
+        const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
 
     private:
         friend class RHISkinnedMesh;
@@ -75,6 +77,7 @@ namespace Kite::RHI {
         uint32_t m_IndexCount = 0;
         uint32_t m_ClusterCount = 0;
         uint32_t m_ClusterBlobBytes = 0;
+        std::array<uint32_t, 20> m_ClusterHeaderWords{};
         std::vector<RHISkinnedSubmesh> m_Submeshes;
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };
@@ -126,6 +129,7 @@ namespace Kite::RHI {
         nri::Descriptor* GetClusterMetadataSRV() const { return m_ClusterMetadataBuffer.GetSRV(); }
         uint32_t GetClusterCount() const { return m_ClusterCount; }
         uint32_t GetClusterMetadataByteSize() const { return m_ClusterBlobBytes; }
+        const std::array<uint32_t, 20>& GetClusterHeaderWords() const { return m_ClusterHeaderWords; }
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
         const std::vector<RHISkinnedSubmesh>& GetSubmeshes() const { return m_Submeshes; }
@@ -144,6 +148,7 @@ namespace Kite::RHI {
         uint32_t m_IndexCount = 0;
         uint32_t m_ClusterCount = 0;
         uint32_t m_ClusterBlobBytes = 0;
+        std::array<uint32_t, 20> m_ClusterHeaderWords{};
         std::vector<RHISkinnedSubmesh> m_Submeshes;
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };

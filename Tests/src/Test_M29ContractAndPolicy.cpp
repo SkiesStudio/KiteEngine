@@ -1,5 +1,7 @@
+#include <Kite/ClusterDAGData.hpp>
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUInstanceData.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/MemoryTelemetry.hpp>
@@ -1103,6 +1105,11 @@ namespace {
                         !recovered.ClusterDiagnostic.empty(),
                         "Corrupt optional SCLU section must gracefully fall back without breaking BASE skeletal mesh");
         }
+
+        ok &= Check(kGPUInstanceFlagDeformedArena == 8192u &&
+                    kSelectedClusterFlagDeformedArena == 16u &&
+                    kVisMaterialFlagDeformedArena == 4096u,
+                    "M29 deformed arena ABI flags must match HLSL constants");
 
         return ok;
     }

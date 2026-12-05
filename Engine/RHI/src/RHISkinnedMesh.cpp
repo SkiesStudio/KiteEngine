@@ -115,6 +115,7 @@ namespace Kite::RHI {
         , m_IndexCount(other.m_IndexCount)
         , m_ClusterCount(other.m_ClusterCount)
         , m_ClusterBlobBytes(other.m_ClusterBlobBytes)
+        , m_ClusterHeaderWords(other.m_ClusterHeaderWords)
         , m_Submeshes(std::move(other.m_Submeshes))
         , m_BoundingMin(other.m_BoundingMin)
         , m_BoundingMax(other.m_BoundingMax)
@@ -123,6 +124,7 @@ namespace Kite::RHI {
         other.m_IndexCount = 0;
         other.m_ClusterCount = 0;
         other.m_ClusterBlobBytes = 0;
+        other.m_ClusterHeaderWords = {};
     }
 
     RHISkinnedMesh& RHISkinnedMesh::operator=(RHISkinnedMesh&& other) noexcept {
@@ -135,6 +137,7 @@ namespace Kite::RHI {
             m_IndexCount = other.m_IndexCount;
             m_ClusterCount = other.m_ClusterCount;
             m_ClusterBlobBytes = other.m_ClusterBlobBytes;
+            m_ClusterHeaderWords = other.m_ClusterHeaderWords;
             m_Submeshes = std::move(other.m_Submeshes);
             m_BoundingMin = other.m_BoundingMin;
             m_BoundingMax = other.m_BoundingMax;
@@ -143,6 +146,7 @@ namespace Kite::RHI {
             other.m_IndexCount = 0;
             other.m_ClusterCount = 0;
             other.m_ClusterBlobBytes = 0;
+            other.m_ClusterHeaderWords = {};
         }
         return *this;
     }
@@ -155,6 +159,7 @@ namespace Kite::RHI {
         m_IndexCount = 0;
         m_ClusterCount = 0;
         m_ClusterBlobBytes = 0;
+        m_ClusterHeaderWords = {};
         m_Submeshes.clear();
         m_BoundingMin = glm::vec3(0.0f);
         m_BoundingMax = glm::vec3(0.0f);
@@ -312,6 +317,10 @@ namespace Kite::RHI {
         m_ClusterMetadataBuffer = std::move(candidate);
         m_ClusterCount = clusterCount;
         m_ClusterBlobBytes = static_cast<uint32_t>(paddedBlob.size());
+        m_ClusterHeaderWords = {};
+        if (packedSCLUBlob.size() >= sizeof(uint32_t) * m_ClusterHeaderWords.size()) {
+            std::memcpy(m_ClusterHeaderWords.data(), packedSCLUBlob.data(), sizeof(uint32_t) * m_ClusterHeaderWords.size());
+        }
         return true;
     }
 
@@ -330,6 +339,7 @@ namespace Kite::RHI {
             view->m_ClusterMetadataSRV = m_ClusterMetadataBuffer.GetSRV();
             view->m_ClusterCount = m_ClusterCount;
             view->m_ClusterBlobBytes = m_ClusterBlobBytes;
+            view->m_ClusterHeaderWords = m_ClusterHeaderWords;
         }
         view->m_VertexCount = m_VertexCount;
         view->m_IndexCount = m_IndexCount;

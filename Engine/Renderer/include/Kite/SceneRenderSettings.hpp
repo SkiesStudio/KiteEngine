@@ -177,6 +177,7 @@ namespace Kite {
         float VSMClipmapTransitionFraction = 0.10f;
         uint32_t VSMLocalLightMaxResolution = kVSMLocalMaxVirtualDim;
         bool VSMAllowM23ExhaustionFallback = true;
+        uint32_t SkeletalDeformedArenaBudgetMB = 32u;
     };
 
 }
