@@ -629,7 +629,7 @@ add_test(
     COMMAND KiteM29VSMTests
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
-set_tests_properties(KiteM29VSMTests PROPERTIES LABELS "m29;gpu;validation" TIMEOUT 300)
+set_tests_properties(KiteM29VSMTests PROPERTIES LABELS "m29;gpu;validation" TIMEOUT 600)
 
 add_executable(KiteWorldAuthoringSDKTests
     src/Test_WorldAuthoringSDK.cpp

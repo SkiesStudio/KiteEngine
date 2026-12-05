@@ -602,4 +602,51 @@ namespace Kite {
         return true;
     }
 
+    bool VirtualShadowMapManager::ReadbackPageTableForTest(std::vector<uint32_t>& outEntries) const {
+        outEntries.clear();
+        if (!m_Initialized || !m_Device || !m_VirtualPageTableBuffer.IsValid() || m_PageTable.empty()) {
+            return false;
+        }
+        const size_t entryCount = std::min<size_t>(m_PageTable.size(), kVSMPageTableMaxEntries);
+        const uint64_t totalBytes = static_cast<uint64_t>(entryCount) * sizeof(uint32_t);
+        RHI::RHIBufferDesc rbDesc{};
+        rbDesc.Size = totalBytes;
+        rbDesc.Usage = RHI::RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VSMPageTableReadbackTest";
+        RHI::RHIBuffer readbackBuf;
+        if (!readbackBuf.Init(rbDesc)) {
+            return false;
+        }
+        if (!m_Device->WaitIdle()) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        cmd.TransitionBuffer(m_VirtualPageTableBuffer.GetNative(), RHI::RHIAccess::ShaderResourceRead, RHI::RHIAccess::CopySource);
+        cmd.CopyBuffer(*readbackBuf.GetNative(), 0ull, *m_VirtualPageTableBuffer.GetNative(), 0ull, totalBytes);
+        cmd.TransitionBuffer(m_VirtualPageTableBuffer.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceRead);
+        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle()) {
+            cmd.Shutdown();
+            readbackBuf.Shutdown();
+            return false;
+        }
+        cmd.Shutdown();
+
+        void* mapped = readbackBuf.Map();
+        if (!mapped) {
+            readbackBuf.Shutdown();
+            return false;
+        }
+        const auto* words = static_cast<const uint32_t*>(mapped);
+        outEntries.assign(words, words + entryCount);
+        readbackBuf.Unmap();
+        readbackBuf.Shutdown();
+        return true;
+    }
+
 } // namespace Kite

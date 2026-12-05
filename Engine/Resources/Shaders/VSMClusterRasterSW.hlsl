@@ -1,8 +1,43 @@
 // =============================================================================
 // VSMClusterRasterSW.hlsl - 32-Bit InterlockedMin Compute SW VSM Shadow Rasterizer
-// Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3) for Milestone 29 (M29-B2.2a).
-// Rasterizes binned micro-clusters directly into dirty 128x128 R32_UINT physical tiles.
+// Dual-compiled HLSL 2021 (DXIL 6.0 & SPIR-V 1.3) for Milestone 29 (M29-B2.2a/b).
+// Rasterizes binned micro-clusters directly into dirty 128x128 R32_UINT physical tiles
+// and (under KITE_VSM_FINALIZE_PAGE_TABLE) finalizes Dirty -> Valid page-table bits.
 // =============================================================================
+
+#ifdef KITE_VSM_FINALIZE_PAGE_TABLE
+
+struct VSMFinalizePageTablePush {
+    uint EntryCount;
+    uint ValidBit;
+    uint DirtyBit;
+    uint Pad0;
+};
+
+#if defined(__spirv__)
+[[vk::push_constant]]
+VSMFinalizePageTablePush g_VSMFinalizePush;
+#define u_FinPush g_VSMFinalizePush
+#else
+cbuffer VSMFinalizePageTablePushCB : register(b0, space0) {
+    VSMFinalizePageTablePush u_FinPush;
+};
+#endif
+
+RWStructuredBuffer<uint> u_VirtualPageTable : register(u0, space2);
+
+[numthreads(64, 1, 1)]
+void CSFinalizePageTable(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u_FinPush.EntryCount) {
+        return;
+    }
+    uint entry = u_VirtualPageTable[dtid.x];
+    if ((entry & u_FinPush.DirtyBit) != 0u) {
+        u_VirtualPageTable[dtid.x] = (entry & ~u_FinPush.DirtyBit) | u_FinPush.ValidBit;
+    }
+}
+
+#else // !KITE_VSM_FINALIZE_PAGE_TABLE
 
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
@@ -254,3 +289,5 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         }
     }
 }
+
+#endif // KITE_VSM_FINALIZE_PAGE_TABLE

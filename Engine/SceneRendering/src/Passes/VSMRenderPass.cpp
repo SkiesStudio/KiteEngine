@@ -703,7 +703,9 @@ namespace Kite::Passes {
                 *f.DispatchCount += kVSMDirtyPyramidMipCount;
             }
         }
-        mgr->MarkDirtyPagesRasterized();
+        if (!f.ShadowRasterActive) {
+            mgr->MarkDirtyPagesRasterized();
+        }
 
         if (!cmd.IsRecording()) {
             return RenderPassResult::Failed("VSMDirtyPyramid: command recording failed: " + context.Graph->GetError());

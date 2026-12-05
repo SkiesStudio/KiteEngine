@@ -174,6 +174,7 @@ namespace Kite {
         /// Test/diagnostic helper (stalls device only when explicitly invoked from tests).
         bool ReadbackPhysicalTileForTest(uint32_t physicalTileIndex, std::vector<uint32_t>& outTexels) const;
         bool ReadbackDirtyPyramidRootFlagsForTest(std::vector<uint32_t>& outViewRootDirty) const;
+        bool ReadbackPageTableForTest(std::vector<uint32_t>& outEntries) const;
 
     private:
         bool AllocatePoolResources(RHI::RHIDevice& device, uint32_t budgetMB);

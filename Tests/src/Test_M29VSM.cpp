@@ -367,6 +367,135 @@ namespace {
                 }
                 ok &= Check(swOk,
                             std::string(tag) + ": VSMClusterRasterSW must write Standard-Z depths (0 < d < 1.0) into dirty physical tiles");
+
+                // 1d. Verify UAV-only HW VSM MeshShader path + space9 Cutout alpha-test + WPO + CSFinalizePageTable
+                auto cutoutTex = std::make_shared<RHI::RHITexture>();
+                RHI::RHITextureDesc ctd{};
+                ctd.Width = 16u;
+                ctd.Height = 16u;
+                ctd.Format = RHI::RHITextureFormat::RGBA8_UNORM;
+                ctd.Usage = RHI::RHITextureUsage::ShaderResource | RHI::RHITextureUsage::CopyDest;
+                ctd.DebugName = "M29CutoutTestAlbedo";
+                ok &= Check(cutoutTex->Init(ctd), std::string(tag) + ": Cutout albedo texture init must succeed");
+                {
+                    std::vector<uint8_t> rgba(16u * 16u * 4u, 255u);
+                    for (uint32_t y = 0u; y < 16u; ++y) {
+                        for (uint32_t x = 8u; x < 16u; ++x) {
+                            const size_t idx = (y * 16u + x) * 4u;
+                            rgba[idx + 3u] = 0u; // Alpha hole on U >= 0.5
+                        }
+                    }
+                    nri::TextureSubresourceUploadDesc sub{};
+                    sub.slices = rgba.data();
+                    sub.sliceNum = 1u;
+                    sub.rowPitch = 16u * 4u;
+                    sub.slicePitch = 16u * 16u * 4u;
+                    nri::TextureUploadDesc up{};
+                    up.subresources = &sub;
+                    up.texture = cutoutTex->GetNative();
+                    up.planes = nri::PlaneBits::COLOR;
+                    up.after.access = nri::AccessBits::SHADER_RESOURCE;
+                    up.after.layout = nri::Layout::SHADER_RESOURCE;
+                    up.after.stages = nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER;
+                    ok &= Check(device.UploadData(&up, 1u, nullptr, 0u) == nri::Result::SUCCESS,
+                                std::string(tag) + ": Cutout albedo upload must succeed");
+                }
+                RHI::RHIMaterialDesc cutoutDesc{};
+                cutoutDesc.Name = "M29CutoutMat";
+                cutoutDesc.SurfaceType = SurfaceType::Cutout;
+                cutoutDesc.CullMode = CullMode::None;
+                cutoutDesc.AlphaCutoff = 0.5f;
+                cutoutDesc.ShadingModel = RHI::RHIShadingModel::TexturedPBR;
+                cutoutDesc.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+                auto cutoutMat = std::make_shared<RHI::RHIMaterial>(cutoutDesc);
+                cutoutMat->SetAlbedoTexture(cutoutTex, "cutout_albedo");
+
+                RenderMeshInstance cutoutCaster{};
+                cutoutCaster.EntityID = 103u;
+                cutoutCaster.StableUUID = 103ull;
+                cutoutCaster.NativeMesh = cube;
+                cutoutCaster.NativeView = cubeView;
+                cutoutCaster.WorldTransform = glm::scale(
+                    glm::translate(glm::mat4(1.0f), { -1.4f, 0.25f, -3.2f }), { 2.5f, 2.5f, 2.5f });
+                cutoutCaster.PrevWorldTransform = cutoutCaster.WorldTransform;
+                cutoutCaster.Material.RHIMaterialAsset = cutoutMat;
+                cutoutCaster.Material.AlbedoColor = cutoutDesc.BaseColor;
+                cutoutCaster.MaxWPOExtent = 0.15f;
+                world.Meshes.push_back(cutoutCaster);
+                world.SceneTime = 0.8f;
+
+                renderer.SetForceVSMHWIndexedFallbackForTest(false);
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                VSMCullTelemetry hwMeshCull{};
+                const bool hwMeshCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(hwMeshCull);
+                uint32_t hwMeshSolidCount = 0u;
+                uint32_t hwMeshClearCount = 0u;
+                for (uint32_t tileIdx : vsmMgr->GetDirtyPhysicalTiles()) {
+                    if (vsmMgr->ReadbackPhysicalTileForTest(tileIdx, tileTexels)) {
+                        for (uint32_t d : tileTexels) {
+                            if (d > 0u && d < kVSMStandardZClearUInt) ++hwMeshSolidCount;
+                            else if (d == kVSMStandardZClearUInt) ++hwMeshClearCount;
+                        }
+                    }
+                }
+                std::vector<uint32_t> gpuPT;
+                bool gpuPTFinalized = vsmMgr->ReadbackPageTableForTest(gpuPT) && !gpuPT.empty();
+                uint32_t gpuMappedCount = 0u;
+                uint32_t gpuDirtyRemainCount = 0u;
+                for (uint32_t e : gpuPT) {
+                    if (VSMIsPageMapped(e)) {
+                        ++gpuMappedCount;
+                        if ((e & kVSMPageFlagDirty) != 0u || (e & kVSMPageFlagValid) == 0u) {
+                            ++gpuDirtyRemainCount;
+                        }
+                    }
+                }
+                const bool hwMeshOk = device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                                      hwMeshCullOk && hwMeshCull.HWBinnedTiles > 0u &&
+                                      hwMeshSolidCount > 0u && hwMeshClearCount > 0u &&
+                                      gpuPTFinalized && gpuMappedCount > 0u && gpuDirtyRemainCount == 0u;
+                if (!hwMeshOk) {
+                    std::cout << "[DIAG-HW-MS] " << tag
+                              << " HWBins=" << hwMeshCull.HWBinnedTiles
+                              << " Solid=" << hwMeshSolidCount
+                              << " Clear=" << hwMeshClearCount
+                              << " GPUMapped=" << gpuMappedCount
+                              << " GPUDirtyRemain=" << gpuDirtyRemainCount << "\n";
+                }
+                ok &= Check(hwMeshOk,
+                            std::string(tag) + ": HW MeshShader VSM raster must write Cutout depths+holes and finalize GPU page table");
+
+                // 1e. Verify forced HW Indexed/VS Fallback parity on the same Cutout+WPO caster
+                world.Meshes.back().WorldTransform = glm::scale(
+                    glm::translate(glm::mat4(1.0f), { -1.6f, 0.25f, -3.2f }), { 2.5f, 2.5f, 2.5f });
+                world.SceneTime = 1.4f;
+                renderer.SetForceVSMHWIndexedFallbackForTest(true);
+                renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, viewTargets, false);
+                VSMCullTelemetry hwFbCull{};
+                const bool hwFbCullOk = renderer.ReadbackLastVSMCullTelemetryForTest(hwFbCull);
+                uint32_t hwFbSolidCount = 0u;
+                uint32_t hwFbClearCount = 0u;
+                for (uint32_t tileIdx : vsmMgr->GetDirtyPhysicalTiles()) {
+                    if (vsmMgr->ReadbackPhysicalTileForTest(tileIdx, tileTexels)) {
+                        for (uint32_t d : tileTexels) {
+                            if (d > 0u && d < kVSMStandardZClearUInt) ++hwFbSolidCount;
+                            else if (d == kVSMStandardZClearUInt) ++hwFbClearCount;
+                        }
+                    }
+                }
+                renderer.SetForceVSMHWIndexedFallbackForTest(false);
+                world.Meshes.pop_back();
+                const bool hwFbOk = device.WaitIdle() && renderer.WasLastRenderSuccessful() &&
+                                    hwFbCullOk && hwFbCull.HWBinnedTiles > 0u &&
+                                    hwFbSolidCount > 0u && hwFbClearCount > 0u;
+                if (!hwFbOk) {
+                    std::cout << "[DIAG-HW-FB] " << tag
+                              << " HWBins=" << hwFbCull.HWBinnedTiles
+                              << " Solid=" << hwFbSolidCount
+                              << " Clear=" << hwFbClearCount << "\n";
+                }
+                ok &= Check(hwFbOk,
+                            std::string(tag) + ": Forced HW VSFallback VSM raster must write Cutout depths+holes with parity");
             } else {
                 ok &= Check(false, std::string(tag) + ": Main view VSMManager must exist");
             }

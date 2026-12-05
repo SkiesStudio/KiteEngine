@@ -428,6 +428,7 @@ namespace Kite {
                                                        uint32_t* outTileCountX = nullptr,
                                                        uint32_t* outTileCountY = nullptr) const;
         void SetSimulateBindlessTierZeroForTest(bool enabled) { m_SimulateBindlessTierZeroForTest = enabled; }
+        void SetForceVSMHWIndexedFallbackForTest(bool force) { m_ForceVSMHWIndexedFallbackForTest = force; }
         KITE_API void RetireView(uint64_t viewKey);
         KITE_API size_t GetDecalViewHistoryCountForTest() const;
         KITE_API uint64_t GetLastProductViewKeyForTest() const { return m_LastViewKey; }
@@ -688,6 +689,7 @@ namespace Kite {
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};
         bool m_SimulateBindlessTierZeroForTest = false;
+        bool m_ForceVSMHWIndexedFallbackForTest = false;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampPassMeta {

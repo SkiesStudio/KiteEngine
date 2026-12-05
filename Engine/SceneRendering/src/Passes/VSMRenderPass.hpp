@@ -19,6 +19,7 @@ namespace Kite::Passes {
 
     struct VSMMarkPagesBinding {
         bool Enabled = false;
+        bool ShadowRasterActive = false;
         VirtualShadowMapManager* Manager = nullptr;
         RHI::RHITexture* SceneDepthTex = nullptr;
         RenderGraph::Resource SceneDepthRes = UINT32_MAX;

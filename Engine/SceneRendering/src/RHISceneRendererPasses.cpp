@@ -1900,6 +1900,7 @@ namespace Kite {
 
         if (m_Device && !m_SimulateBindlessTierZeroForTest &&
             (settings.EnableBindlessMaterials ||
+             settings.EnableVirtualShadowMaps ||
              explicitVisRequested ||
              (settings.GeometryRouteMode == GeometryVisibilityMode::Auto && worldHasAdmittedMeshlets))) {
             auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
@@ -2292,6 +2293,9 @@ namespace Kite {
             Passes::VSMMarkPagesBinding vsmBind{};
             vsmBind.Enabled = useVSM && (activeVSMManager != nullptr);
             if (vsmBind.Enabled) {
+                vsmBind.ShadowRasterActive =
+                    m_VSMShadowRaster && m_VSMShadowRaster->IsRasterReady() &&
+                    m_VSMClusterCull && m_VSMClusterCull->IsComputeReady();
                 vsmBind.Manager = activeVSMManager;
                 vsmBind.SceneDepthTex = sceneDepthWrapper;
                 vsmBind.SceneDepthRes = sceneDepth;
@@ -2333,11 +2337,15 @@ namespace Kite {
             if (rastBind.Enabled) {
                 rastBind.Manager = activeVSMManager;
                 rastBind.ClusterCull = m_VSMClusterCull.get();
+                rastBind.World = &world;
+                rastBind.InstanceSlice = &fs.InstanceSlice;
                 rastBind.GeometryArenaBuffer = (fs.GeometryArena && fs.GeometryArena->IsValid())
                     ? fs.GeometryArena->GetBuffer()
                     : nullptr;
                 rastBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
                 rastBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
+                rastBind.TimeSeconds = world.SceneTime;
+                rastBind.ForceHWIndexedFallback = m_ForceVSMHWIndexedFallbackForTest;
                 rastBind.DispatchCount = &fs.DispatchCount;
             }
             m_VSMShadowRaster->SetFrameInputs(rastBind);

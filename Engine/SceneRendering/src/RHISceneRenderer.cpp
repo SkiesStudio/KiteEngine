@@ -522,6 +522,7 @@ namespace Kite {
         m_LastDecalDispatchWidth = 0u;
         m_LastDecalDispatchHeight = 0u;
         m_SimulateBindlessTierZeroForTest = false;
+        m_ForceVSMHWIndexedFallbackForTest = false;
         m_LastOpaqueSceneNormal = nullptr;
         m_LastFullResCopyCount = 0;
         m_MaterialTextures.Clear();
