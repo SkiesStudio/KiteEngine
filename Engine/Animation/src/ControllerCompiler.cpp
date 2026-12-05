@@ -539,7 +539,7 @@ namespace Kite {
         // Build unified program-wide custom float curve table & cursor capacity metadata.
         for (auto& clipEntry : prog->Clips) {
             if (!clipEntry.Clip) continue;
-            prog->MaxClipChannels = std::max(prog->MaxClipChannels, clipEntry.Clip->GetChannels().size());
+            prog->MaxClipChannels = std::max(prog->MaxClipChannels, clipEntry.Clip->GetChannelCount());
             const auto& curves = clipEntry.Clip->GetCurves();
             prog->MaxClipCurves = std::max(prog->MaxClipCurves, curves.size());
             clipEntry.CurveToProgramCurve.resize(curves.size(), -1);

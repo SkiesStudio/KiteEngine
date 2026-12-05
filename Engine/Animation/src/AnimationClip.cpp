@@ -1,4 +1,5 @@
 #include <Kite/AnimationClip.hpp>
+#include <Kite/QuantizedAnimationClip.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <algorithm>
@@ -187,8 +188,57 @@ namespace Kite {
         return nullptr;
     }
 
+    size_t AnimationClip::GetChannelCount() const {
+        return m_QuantizedBacking ? m_QuantizedBacking->GetChannelCount() : m_Channels.size();
+    }
+
+    void AnimationClip::AttachQuantizedBacking(std::shared_ptr<const QuantizedAnimationClip> quantized) {
+        m_QuantizedBacking = std::move(quantized);
+        if (m_QuantizedBacking) {
+            m_Name = m_QuantizedBacking->GetName();
+            m_Duration = m_QuantizedBacking->GetDuration();
+            m_TicksPerSecond = m_QuantizedBacking->GetTicksPerSecond();
+            m_Events = m_QuantizedBacking->GetEvents();
+            m_SyncMarkers = m_QuantizedBacking->GetSyncMarkers();
+            m_RootMotion = m_QuantizedBacking->GetRootMotion();
+            m_Curves = m_QuantizedBacking->GetCurves();
+            m_Channels.clear();
+            m_Channels.shrink_to_fit();
+            m_BoneChannelMap.clear();
+        }
+    }
+
+    uint64_t AnimationClip::GetMemoryUsageBytes() const noexcept {
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->GetMemoryUsageBytes();
+        }
+        uint64_t bytes = m_Channels.size() * sizeof(AnimationChannel);
+        for (const auto& ch : m_Channels) {
+            bytes += ch.Positions.size() * sizeof(Keyframe<glm::vec3>);
+            bytes += ch.Rotations.size() * sizeof(Keyframe<glm::quat>);
+            bytes += ch.Scales.size() * sizeof(Keyframe<glm::vec3>);
+        }
+        for (const auto& curve : m_Curves) {
+            bytes += curve.Keys.size() * sizeof(Keyframe<float>);
+        }
+        return bytes;
+    }
+
+    BoneTransform AnimationClip::EvaluateChannelTransform(size_t channelIndex, float time, const BoneTransform& bind) const {
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->EvaluateChannelTransform(static_cast<uint32_t>(channelIndex), time, bind, nullptr);
+        }
+        if (channelIndex < m_Channels.size()) {
+            return m_Channels[channelIndex].EvaluateBoneTransform(time, bind);
+        }
+        return bind;
+    }
+
     bool AnimationClip::Validate(const Skeleton* skeleton, std::vector<std::string>* errors) const {
         if (errors) errors->clear();
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->Validate(skeleton, errors);
+        }
         bool valid = true;
         auto fail = [&](const std::string& err) {
             valid = false;
@@ -353,6 +403,10 @@ namespace Kite {
     }
 
     void AnimationClip::BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const {
+        if (m_QuantizedBacking) {
+            m_QuantizedBacking->BuildBoneChannelMap(skeleton, outBoneToChannel);
+            return;
+        }
         const size_t boneCount = skeleton.GetBoneCount();
         outBoneToChannel.assign(boneCount, -1);
         for (size_t i = 0; i < boneCount; ++i) {
@@ -378,6 +432,10 @@ namespace Kite {
                                              const std::vector<BoneTransform>& bindPose,
                                              AnimationPose& outPose, bool loop,
                                              ChannelKeyCursor* cursors) const {
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->SamplePosePrebound(
+                time, skeleton, boneToChannel, bindPose, outPose, loop, cursors);
+        }
         const size_t boneCount = skeleton.GetBoneCount();
         if (!std::isfinite(time) || boneCount == 0 ||
             boneToChannel.size() != boneCount || bindPose.size() != boneCount) {
@@ -410,6 +468,10 @@ namespace Kite {
                                                    const BoneLODPlan& lodPlan,
                                                    AnimationPose& outPose, bool loop,
                                                    ChannelKeyCursor* cursors) const {
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->SamplePosePreboundMasked(
+                time, skeleton, boneToChannel, bindPose, lodPlan, outPose, loop, cursors);
+        }
         const size_t boneCount = skeleton.GetBoneCount();
         if (!std::isfinite(time) || boneCount == 0 ||
             boneToChannel.size() != boneCount || bindPose.size() != boneCount ||
@@ -446,6 +508,11 @@ namespace Kite {
                                      CurveKeyCursor* cursors,
                                      float* outProgramCurveValues,
                                      size_t programCurveCount) const {
+        if (m_QuantizedBacking) {
+            m_QuantizedBacking->SampleCurves(
+                time, loop, curveToProgramCurve, cursors, outProgramCurveValues, programCurveCount);
+            return;
+        }
         if (!outProgramCurveValues || programCurveCount == 0 || m_Curves.empty()) return;
         const float animTime = WrapTime(time, loop);
         const size_t n = std::min(m_Curves.size(), curveToProgramCurve.size());
@@ -460,6 +527,9 @@ namespace Kite {
     }
 
     bool AnimationClip::SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop) const {
+        if (m_QuantizedBacking) {
+            return m_QuantizedBacking->SamplePose(time, skeleton, outPose, loop);
+        }
         if (!std::isfinite(time) || !skeleton.IsValid() || !Validate(&skeleton)) {
             return false;
         }

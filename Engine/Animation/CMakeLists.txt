@@ -2,6 +2,7 @@ add_library(KiteAnimation OBJECT
     src/Skeleton.cpp
     src/AnimationClip.cpp
     src/AnimationPose.cpp
+    src/QuantizedAnimationClip.cpp
     src/BlendSpace1D.cpp
     src/BlendSpace2D.cpp
     src/ControllerCompiler.cpp

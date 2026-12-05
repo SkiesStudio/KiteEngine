@@ -473,22 +473,18 @@ namespace Kite {
         const auto& rm = entry.Clip->GetRootMotion();
         if (rm.Mode == RootMotionMode::None || entry.LocomotionBoneIndex < 0) return;
 
-        const AnimationChannel* ch = nullptr;
         const int chIdx = (static_cast<size_t>(entry.LocomotionBoneIndex) < entry.BoneToChannel.size())
             ? entry.BoneToChannel[static_cast<size_t>(entry.LocomotionBoneIndex)]
             : -1;
-        if (chIdx >= 0 && static_cast<size_t>(chIdx) < entry.Clip->GetChannels().size()) {
-            ch = &entry.Clip->GetChannels()[static_cast<size_t>(chIdx)];
-        }
-        if (!ch) return;
+        if (chIdx < 0 || static_cast<size_t>(chIdx) >= entry.Clip->GetChannelCount()) return;
 
         const double dur = std::max(0.0, static_cast<double>(entry.Clip->GetDuration()));
         if (dur <= 1e-6) return;
 
         auto sampleDeltaSegment = [&](double t0, double t1) {
             if (t1 <= t0 + 1e-6) return;
-            const BoneTransform b0 = ch->EvaluateBoneTransform(static_cast<float>(t0), entry.LocomotionBindTransform);
-            const BoneTransform b1 = ch->EvaluateBoneTransform(static_cast<float>(t1), entry.LocomotionBindTransform);
+            const BoneTransform b0 = entry.Clip->EvaluateChannelTransform(static_cast<size_t>(chIdx), static_cast<float>(t0), entry.LocomotionBindTransform);
+            const BoneTransform b1 = entry.Clip->EvaluateChannelTransform(static_cast<size_t>(chIdx), static_cast<float>(t1), entry.LocomotionBindTransform);
             if (rm.ExtractTranslationX) m_RootMotionDelta.LocalTranslation.x += (b1.Translation.x - b0.Translation.x) * weight;
             if (rm.ExtractTranslationZ) m_RootMotionDelta.LocalTranslation.z += (b1.Translation.z - b0.Translation.z) * weight;
             if (rm.ExtractYaw) {

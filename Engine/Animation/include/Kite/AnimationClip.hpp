@@ -12,6 +12,8 @@
 
 namespace Kite {
 
+    class QuantizedAnimationClip;
+
     using AnimationId = std::string;
 
     enum class AnimationInterpolation : uint32_t { Step = 0, Linear = 1, CubicSpline = 2, StepNext = 3 };
@@ -124,7 +126,13 @@ namespace Kite {
 
         const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
         std::vector<AnimationChannel>& GetChannels() { return m_Channels; }
-        size_t GetChannelCount() const { return m_Channels.size(); }
+        KITE_API size_t GetChannelCount() const;
+
+        KITE_API void AttachQuantizedBacking(std::shared_ptr<const QuantizedAnimationClip> quantized);
+        bool HasQuantizedBacking() const noexcept { return m_QuantizedBacking != nullptr; }
+        const std::shared_ptr<const QuantizedAnimationClip>& GetQuantizedBacking() const noexcept { return m_QuantizedBacking; }
+        KITE_API uint64_t GetMemoryUsageBytes() const noexcept;
+        KITE_API BoneTransform EvaluateChannelTransform(size_t channelIndex, float time, const BoneTransform& bind) const;
 
         const std::vector<AnimationEventDefinition>& GetEvents() const { return m_Events; }
         void SetEvents(std::vector<AnimationEventDefinition> events) { m_Events = std::move(events); }
@@ -188,6 +196,7 @@ namespace Kite {
         RootMotionConfig m_RootMotion;
         std::vector<AnimationFloatCurve> m_Curves;
         std::unordered_map<std::string, size_t> m_BoneChannelMap;
+        std::shared_ptr<const QuantizedAnimationClip> m_QuantizedBacking;
     };
 
 }
