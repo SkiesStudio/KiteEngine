@@ -1030,4 +1030,45 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(FoliageRenderingTests_GPU PROPERTIES LABELS "plugins;foliage;gpu;m35" TIMEOUT 180)
+
+    add_executable(KiteFoliagePhysicsAndInteractionTests
+        src/Test_FoliagePhysicsAndInteraction.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePhysicsPool.cpp
+    )
+    add_dependencies(KiteFoliagePhysicsAndInteractionTests
+        KiteTestFoliageRuntimeDll
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteFoliagePhysicsAndInteractionTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteFoliagePhysicsAndInteractionTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteFoliagePhysicsAndInteractionTests PRIVATE
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteFoliagePhysicsAndInteractionTests)
+    endif()
+    add_custom_command(TARGET KiteFoliagePhysicsAndInteractionTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteFoliagePhysicsAndInteractionTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteFoliagePhysicsAndInteractionTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME FoliagePhysicsAndInteractionTests
+        COMMAND KiteFoliagePhysicsAndInteractionTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(FoliagePhysicsAndInteractionTests PROPERTIES LABELS "plugins;foliage;cpu;m35" TIMEOUT 120)
 endif()
