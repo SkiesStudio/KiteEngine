@@ -695,12 +695,12 @@ namespace {
                 const float nz = std::sin(ang);
                 SkeletalVertex v{};
                 v.Position = glm::vec3(nx * radius, y, nz * radius);
-                v.Normal = glm::vec3(nx, 0.0f, nz);
-                v.Tangent = glm::vec4(-nz, 0.0f, nx, 1.0f);
-                v.TexCoord = glm::vec2(ts, ty);
-                v.Color = glm::vec4(1.0f);
-                v.JointIndices = glm::uvec4(0u, (w1 > 0.0f) ? 1u : 0u, 0u, 0u);
-                v.JointWeights = glm::vec4(w0, w1, 0.0f, 0.0f);
+                v.SetNormal(glm::vec3(nx, 0.0f, nz));
+                v.SetTangent(glm::vec4(-nz, 0.0f, nx, 1.0f));
+                v.SetTexCoord(glm::vec2(ts, ty));
+                v.SetColor(glm::vec4(1.0f));
+                v.SetJointIndices(glm::uvec4(0u, (w1 > 0.0f) ? 1u : 0u, 0u, 0u));
+                v.SetJointWeights(glm::vec4(w0, w1, 0.0f, 0.0f));
                 meshData.Vertices.push_back(v);
             }
         }

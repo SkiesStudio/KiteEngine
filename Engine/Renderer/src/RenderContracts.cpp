@@ -171,8 +171,8 @@ namespace Kite {
             norm.SemanticName = "NORMAL";
             norm.SemanticIndex = 0;
             norm.Location = 1;
-            norm.Offset = offsetof(RHI::RHISkinnedVertex3D, Normal);
-            norm.Format = nri::Format::RGB32_SFLOAT;
+            norm.Offset = offsetof(RHI::RHISkinnedVertex3D, NormalOct);
+            norm.Format = nri::Format::RG16_SNORM;
             norm.StreamIndex = 0;
             desc.Attributes.push_back(norm);
 
@@ -180,8 +180,8 @@ namespace Kite {
             tan.SemanticName = "TANGENT";
             tan.SemanticIndex = 0;
             tan.Location = 2;
-            tan.Offset = offsetof(RHI::RHISkinnedVertex3D, Tangent);
-            tan.Format = nri::Format::RGBA32_SFLOAT;
+            tan.Offset = offsetof(RHI::RHISkinnedVertex3D, TangentOct);
+            tan.Format = nri::Format::RG16_SNORM;
             tan.StreamIndex = 0;
             desc.Attributes.push_back(tan);
 
@@ -190,7 +190,7 @@ namespace Kite {
             uv.SemanticIndex = 0;
             uv.Location = 3;
             uv.Offset = offsetof(RHI::RHISkinnedVertex3D, TexCoord);
-            uv.Format = nri::Format::RG32_SFLOAT;
+            uv.Format = nri::Format::RG16_SFLOAT;
             uv.StreamIndex = 0;
             desc.Attributes.push_back(uv);
 
@@ -199,7 +199,7 @@ namespace Kite {
             col.SemanticIndex = 0;
             col.Location = 4;
             col.Offset = offsetof(RHI::RHISkinnedVertex3D, Color);
-            col.Format = nri::Format::RGBA32_SFLOAT;
+            col.Format = nri::Format::RGBA8_UNORM;
             col.StreamIndex = 0;
             desc.Attributes.push_back(col);
 
@@ -208,7 +208,7 @@ namespace Kite {
             joints.SemanticIndex = 0;
             joints.Location = 5;
             joints.Offset = offsetof(RHI::RHISkinnedVertex3D, JointIndices);
-            joints.Format = nri::Format::RGBA32_UINT;
+            joints.Format = nri::Format::RGBA16_UINT;
             joints.StreamIndex = 0;
             desc.Attributes.push_back(joints);
 
@@ -217,9 +217,27 @@ namespace Kite {
             weights.SemanticIndex = 0;
             weights.Location = 6;
             weights.Offset = offsetof(RHI::RHISkinnedVertex3D, JointWeights);
-            weights.Format = nri::Format::RGBA32_SFLOAT;
+            weights.Format = nri::Format::RGBA8_UNORM;
             weights.StreamIndex = 0;
             desc.Attributes.push_back(weights);
+
+            RHI::RHIVertexLayoutAttribute uv1;
+            uv1.SemanticName = "TEXCOORD";
+            uv1.SemanticIndex = 1;
+            uv1.Location = 7;
+            uv1.Offset = offsetof(RHI::RHISkinnedVertex3D, TexCoord1);
+            uv1.Format = nri::Format::RG16_SFLOAT;
+            uv1.StreamIndex = 0;
+            desc.Attributes.push_back(uv1);
+
+            RHI::RHIVertexLayoutAttribute morphAux;
+            morphAux.SemanticName = "TEXCOORD";
+            morphAux.SemanticIndex = 2;
+            morphAux.Location = 8;
+            morphAux.Offset = offsetof(RHI::RHISkinnedVertex3D, MorphVertexIndexOrAux);
+            morphAux.Format = nri::Format::R32_UINT;
+            morphAux.StreamIndex = 0;
+            desc.Attributes.push_back(morphAux);
 
             return desc;
         }

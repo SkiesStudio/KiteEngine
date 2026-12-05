@@ -226,10 +226,10 @@ namespace {
         for (int i = 0; i < 3; ++i) {
             Kite::SkeletalVertex v;
             v.Position = glm::vec3(static_cast<float>(i) * 0.2f, 0.0f, 0.0f);
-            v.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
-            v.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
-            v.JointIndices = glm::uvec4(0, 0, 0, 0);
-            v.JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            v.SetNormal(glm::vec3(0.0f, 1.0f, 0.0f));
+            v.SetTangent(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+            v.SetJointIndices(glm::uvec4(0, 0, 0, 0));
+            v.SetJointWeights(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
             data.Vertices.push_back(v);
         }
         data.Indices = { 0, 1, 2 };

@@ -185,12 +185,12 @@ namespace {
             auto mk = [&](glm::vec3 p, glm::vec2 uv) {
                 RHISkinnedVertex3D v{};
                 v.Position = p;
-                v.Normal = n;
-                v.Tangent = t;
-                v.TexCoord = uv;
-                v.Color = { 1, 1, 1, 1 };
-                v.JointIndices = { 0u, 0u, 0u, 0u };
-                v.JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+                v.SetNormal(n);
+                v.SetTangent(t);
+                v.SetTexCoord(uv);
+                v.SetColor({ 1, 1, 1, 1 });
+                v.SetJointIndices({ 0u, 0u, 0u, 0u });
+                v.SetJointWeights({ 1.0f, 0.0f, 0.0f, 0.0f });
                 return v;
             };
             verts.push_back(mk(p0, { 0, 0 }));

@@ -398,7 +398,7 @@ namespace Kite {
                     data.ClusterVertexIndices.push_back(gv);
 
                     for (int k = 0; k < 4; ++k) {
-                        if (sv.JointWeights[k] > 1e-4f) {
+                        if (sv.JointWeights[k] > 0u) {
                             activeBonesScratch.push_back(sv.JointIndices[k]);
                         }
                     }

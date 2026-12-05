@@ -707,13 +707,13 @@ namespace Kite {
                 glm::vec2 uvs[4] = { {0,0}, {1,0}, {1,1}, {0,1} };
 
                 for (int v = 0; v < 4; ++v) {
-                    SkeletalVertex vert;
+                    SkeletalVertexUnpacked vert;
                     vert.Position = p[idxs[v]];
                     vert.Normal = faces[f].normal;
                     vert.TexCoord = uvs[v];
                     vert.Color = glm::vec4(colorTint, 1.0f);
                     vert.AddBoneData(boneID, 1.0f);
-                    outMesh.Vertices.push_back(vert);
+                    outMesh.Vertices.push_back(SkeletalVertex::FromUnpacked(vert));
                 }
 
                 outMesh.Indices.push_back(fStart + 0);

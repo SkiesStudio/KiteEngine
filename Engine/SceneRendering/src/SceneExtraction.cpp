@@ -530,15 +530,17 @@ namespace Kite {
                       offsetof(RenderPackedBoneMatrix3x4, Row1) == offsetof(PackedBoneMatrix3x4, Row1) &&
                       offsetof(RenderPackedBoneMatrix3x4, Row2) == offsetof(PackedBoneMatrix3x4, Row2),
                       "RenderPackedBoneMatrix3x4 layout must match PackedBoneMatrix3x4");
-        static_assert(sizeof(SkeletalVertex) == sizeof(RHI::RHISkinnedVertex3D),
-                      "SkeletalVertex must match RHISkinnedVertex3D size (96 bytes)");
+        static_assert(sizeof(SkeletalVertex) == sizeof(RHI::RHISkinnedVertex3D) && sizeof(SkeletalVertex) == 48,
+                      "SkeletalVertex must match RHISkinnedVertex3D size (48 bytes)");
         static_assert(offsetof(SkeletalVertex, Position) == offsetof(RHI::RHISkinnedVertex3D, Position) &&
-                      offsetof(SkeletalVertex, Normal) == offsetof(RHI::RHISkinnedVertex3D, Normal) &&
-                      offsetof(SkeletalVertex, Tangent) == offsetof(RHI::RHISkinnedVertex3D, Tangent) &&
+                      offsetof(SkeletalVertex, NormalOct) == offsetof(RHI::RHISkinnedVertex3D, NormalOct) &&
+                      offsetof(SkeletalVertex, TangentOct) == offsetof(RHI::RHISkinnedVertex3D, TangentOct) &&
                       offsetof(SkeletalVertex, TexCoord) == offsetof(RHI::RHISkinnedVertex3D, TexCoord) &&
                       offsetof(SkeletalVertex, Color) == offsetof(RHI::RHISkinnedVertex3D, Color) &&
                       offsetof(SkeletalVertex, JointIndices) == offsetof(RHI::RHISkinnedVertex3D, JointIndices) &&
-                      offsetof(SkeletalVertex, JointWeights) == offsetof(RHI::RHISkinnedVertex3D, JointWeights),
+                      offsetof(SkeletalVertex, JointWeights) == offsetof(RHI::RHISkinnedVertex3D, JointWeights) &&
+                      offsetof(SkeletalVertex, TexCoord1) == offsetof(RHI::RHISkinnedVertex3D, TexCoord1) &&
+                      offsetof(SkeletalVertex, MorphVertexIndexOrAux) == offsetof(RHI::RHISkinnedVertex3D, MorphVertexIndexOrAux),
                       "SkeletalVertex layout must match RHISkinnedVertex3D");
 
         struct SkinnedMeshCacheKey {

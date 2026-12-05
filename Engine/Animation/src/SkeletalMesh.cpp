@@ -8,11 +8,10 @@
 
 namespace Kite {
 
-    void SkeletalVertex::AddBoneData(int boneID, float weight) {
+    void SkeletalVertexUnpacked::AddBoneData(int boneID, float weight) {
         if (weight <= 1e-6f || boneID < 0 || !std::isfinite(weight)) return;
         const uint32_t joint = static_cast<uint32_t>(boneID);
 
-        // Merge repeated joint influences on already active lanes
         for (int i = 0; i < 4; ++i) {
             if (JointWeights[i] > 0.0f && JointIndices[i] == joint) {
                 JointWeights[i] += weight;
@@ -20,7 +19,6 @@ namespace Kite {
             }
         }
 
-        // Insert into first unused lane
         for (int i = 0; i < 4; ++i) {
             if (JointWeights[i] <= 0.0f) {
                 JointIndices[i] = joint;
@@ -29,7 +27,6 @@ namespace Kite {
             }
         }
 
-        // Replace the weakest influence if all 4 lanes are active
         int minIdx = 0;
         float minWeight = JointWeights[0];
         for (int i = 1; i < 4; ++i) {
@@ -45,7 +42,7 @@ namespace Kite {
         }
     }
 
-    void SkeletalVertex::NormalizeWeights(int rootBoneIndex) {
+    void SkeletalVertexUnpacked::NormalizeWeights(int rootBoneIndex) {
         float sum = 0.0f;
         for (int i = 0; i < 4; ++i) {
             if (std::isfinite(JointWeights[i]) && JointWeights[i] > 0.0f) {
@@ -67,10 +64,91 @@ namespace Kite {
                 }
             }
         } else {
-            // Truly unweighted vertex: fallback to root joint with canonical zero-weight unused lanes
             const uint32_t fallback = static_cast<uint32_t>(std::max(0, rootBoneIndex));
             JointIndices = glm::uvec4(fallback, 0u, 0u, 0u);
             JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    SkeletalVertex SkeletalVertex::FromUnpacked(const SkeletalVertexUnpacked& unpacked) noexcept {
+        SkeletalVertex packed;
+        packed.Position = unpacked.Position;
+        packed.SetNormal(unpacked.Normal);
+        packed.SetTangent(unpacked.Tangent);
+        packed.SetTexCoord(unpacked.TexCoord);
+        packed.SetColor(unpacked.Color);
+
+        SkeletalVertexUnpacked normalized = unpacked;
+        normalized.NormalizeWeights(0);
+        uint8_t packedWeights[4]{};
+        VertexPacking::PackBoneWeightsUnorm8x4(normalized.JointWeights, packedWeights);
+        for (int i = 0; i < 4; ++i) {
+            packed.JointWeights[i] = packedWeights[i];
+            packed.JointIndices[i] = (packedWeights[i] > 0u)
+                ? static_cast<uint16_t>(std::min<uint32_t>(normalized.JointIndices[i], 65535u))
+                : 0u;
+        }
+        packed.SetTexCoord1(unpacked.TexCoord1);
+        packed.MorphVertexIndexOrAux = unpacked.MorphVertexIndexOrAux;
+        return packed;
+    }
+
+    SkeletalVertexUnpacked SkeletalVertex::ToUnpacked() const noexcept {
+        SkeletalVertexUnpacked out;
+        out.Position = Position;
+        out.Normal = GetNormal();
+        out.Tangent = GetTangent();
+        out.TexCoord = GetTexCoord();
+        out.Color = GetColor();
+        out.JointIndices = GetJointIndices();
+        out.JointWeights = GetJointWeights();
+        out.TexCoord1 = GetTexCoord1();
+        out.MorphVertexIndexOrAux = MorphVertexIndexOrAux;
+        return out;
+    }
+
+    void SkeletalVertex::AddBoneData(int boneID, float weight) {
+        if (weight <= 1e-6f || boneID < 0 || !std::isfinite(weight)) return;
+        SkeletalVertexUnpacked tmp = ToUnpacked();
+        // Reset default weight on untouched vertex if indices all 0 and user adds non-zero bone
+        if (JointWeights[0] == 255u && JointIndices[0] == 0u &&
+            JointWeights[1] == 0u && JointWeights[2] == 0u && JointWeights[3] == 0u &&
+            boneID > 0) {
+            tmp.JointWeights = glm::vec4(0.0f);
+        }
+        tmp.AddBoneData(boneID, weight);
+        *this = FromUnpacked(tmp);
+    }
+
+    void SkeletalVertex::NormalizeWeights(int rootBoneIndex) {
+        uint32_t intSum = 0u;
+        for (int i = 0; i < 4; ++i) {
+            if (JointWeights[i] == 0u) {
+                JointIndices[i] = 0u;
+            }
+            intSum += JointWeights[i];
+        }
+        if (intSum == 255u) {
+            return;
+        }
+        if (intSum == 0u) {
+            const uint16_t fallback = static_cast<uint16_t>(std::max(0, rootBoneIndex));
+            JointIndices[0] = fallback;
+            JointIndices[1] = JointIndices[2] = JointIndices[3] = 0u;
+            JointWeights[0] = 255u;
+            JointWeights[1] = JointWeights[2] = JointWeights[3] = 0u;
+            return;
+        }
+        const glm::vec4 floatW(
+            static_cast<float>(JointWeights[0]),
+            static_cast<float>(JointWeights[1]),
+            static_cast<float>(JointWeights[2]),
+            static_cast<float>(JointWeights[3]));
+        VertexPacking::PackBoneWeightsUnorm8x4(floatW, JointWeights);
+        for (int i = 0; i < 4; ++i) {
+            if (JointWeights[i] == 0u) {
+                JointIndices[i] = 0u;
+            }
         }
     }
 
@@ -81,7 +159,15 @@ namespace Kite {
     }
 
     void SkeletalMeshData::ComputeTangents() {
-        Geometry::ComputeTriangleMeshTangents(Vertices, Indices);
+        if (Vertices.empty() || Indices.empty()) return;
+        std::vector<SkeletalVertexUnpacked> unpacked(Vertices.size());
+        for (size_t i = 0; i < Vertices.size(); ++i) {
+            unpacked[i] = Vertices[i].ToUnpacked();
+        }
+        Geometry::ComputeTriangleMeshTangents(unpacked, Indices);
+        for (size_t i = 0; i < Vertices.size(); ++i) {
+            Vertices[i].SetTangent(unpacked[i].Tangent);
+        }
     }
 
     void SkeletalMeshData::ComputeJointInfluenceBounds(const Skeleton& skeleton,
@@ -96,9 +182,9 @@ namespace Kite {
         for (const auto& vertex : vertices) {
             const glm::vec4 pos4(vertex.Position, 1.0f);
             for (int k = 0; k < 4; ++k) {
-                const float w = vertex.JointWeights[k];
+                const uint8_t w = vertex.JointWeights[k];
                 const uint32_t j = vertex.JointIndices[k];
-                if (w <= 1e-4f || j >= boneCount) continue;
+                if (w == 0u || j >= boneCount) continue;
                 const Bone* bone = skeleton.GetBone(static_cast<int>(j));
                 if (!bone) continue;
                 const glm::vec3 localPos = glm::vec3(bone->InverseBindMatrix * pos4);
@@ -132,30 +218,36 @@ namespace Kite {
         const size_t bones = SkeletonRef ? SkeletonRef->GetBoneCount() : Skeleton::MaxSupportedJoints;
         for (const auto& vertex : Vertices) {
             for (int axis = 0; axis < 3; ++axis)
-                if (!std::isfinite(vertex.Position[axis]) || !std::isfinite(vertex.Normal[axis])) return fail("Nonfinite vertex attributes");
+                if (!std::isfinite(vertex.Position[axis])) return fail("Nonfinite vertex position");
+            if (vertex.TangentOct[1] == 0)
+                return fail("Invalid packed tangent handedness encoding");
+            const glm::vec3 normal = vertex.GetNormal();
+            const glm::vec4 tangent = vertex.GetTangent();
+            const glm::vec2 uv = vertex.GetTexCoord();
+            const glm::vec4 color = vertex.GetColor();
+            for (int axis = 0; axis < 3; ++axis)
+                if (!std::isfinite(normal[axis])) return fail("Nonfinite vertex normal");
             for (int axis = 0; axis < 4; ++axis)
-                if (!std::isfinite(vertex.Tangent[axis]) || !std::isfinite(vertex.Color[axis])) return fail("Nonfinite vertex tangent or color");
-            if (!std::isfinite(vertex.TexCoord.x) || !std::isfinite(vertex.TexCoord.y) ||
-                glm::length(vertex.Normal) < 1e-6f || glm::length(glm::vec3(vertex.Tangent)) < 1e-6f)
+                if (!std::isfinite(tangent[axis]) || !std::isfinite(color[axis])) return fail("Nonfinite vertex tangent or color");
+            if (!std::isfinite(uv.x) || !std::isfinite(uv.y) ||
+                glm::length(normal) < 1e-6f || glm::length(glm::vec3(tangent)) < 1e-6f)
                 return fail("Invalid UVs, tangent, or zero normal");
-            if (std::abs(std::abs(vertex.Tangent.w) - 1.0f) > 1e-3f)
+            if (std::abs(std::abs(tangent.w) - 1.0f) > 1e-3f)
                 return fail("Tangent handedness must be +/-1");
-            float sum = 0;
+            uint32_t sum = 0u;
             for (int i = 0; i < 4; ++i) {
                 const uint32_t id = vertex.JointIndices[i];
-                const float weight = vertex.JointWeights[i];
-                if (!std::isfinite(weight) || weight < 0.0f)
-                    return fail("Invalid vertex joint weight");
-                if (weight == 0.0f && id != 0u)
+                const uint8_t weight = vertex.JointWeights[i];
+                if (weight == 0u && id != 0u)
                     return fail("Zero-weight joint lane must use index 0");
-                if (weight > 0.0f && size_t(id) >= bones)
+                if (weight > 0u && size_t(id) >= bones)
                     return fail("Invalid vertex joint index");
                 for (int j = 0; j < i; ++j)
-                    if (weight > 0.0f && vertex.JointWeights[j] > 0.0f && id == vertex.JointIndices[j])
+                    if (weight > 0u && vertex.JointWeights[j] > 0u && id == vertex.JointIndices[j])
                         return fail("Duplicate vertex joint influence");
                 sum += weight;
             }
-            if (std::abs(sum - 1.0f) > 1e-4f) return fail("Vertex weights are not normalized");
+            if (sum != 255u) return fail("Vertex weights are not normalized (must sum to 255)");
         }
         std::unordered_set<std::string> seenSlotIds;
         for (const auto& slot : MaterialSlots) {

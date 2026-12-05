@@ -334,12 +334,12 @@ namespace {
                 const float nz = std::sin(ang);
                 SkeletalVertex v{};
                 v.Position = glm::vec3(nx * 0.22f, y, nz * 0.22f);
-                v.Normal = glm::vec3(nx, 0.0f, nz);
-                v.Tangent = glm::vec4(-nz, 0.0f, nx, 1.0f);
-                v.TexCoord = glm::vec2(ts, ty);
-                v.Color = glm::vec4(1.0f);
-                v.JointIndices = glm::uvec4(0u, (w1 > 0.0f) ? 1u : 0u, 0u, 0u);
-                v.JointWeights = glm::vec4(w0, w1, 0.0f, 0.0f);
+                v.SetNormal(glm::vec3(nx, 0.0f, nz));
+                v.SetTangent(glm::vec4(-nz, 0.0f, nx, 1.0f));
+                v.SetTexCoord(glm::vec2(ts, ty));
+                v.SetColor(glm::vec4(1.0f));
+                v.SetJointIndices(glm::uvec4(0u, (w1 > 0.0f) ? 1u : 0u, 0u, 0u));
+                v.SetJointWeights(glm::vec4(w0, w1, 0.0f, 0.0f));
                 out.MeshData.Vertices.push_back(v);
             }
         }
@@ -552,16 +552,7 @@ namespace {
         std::shared_ptr<const RHI::RHISkinnedMeshView> rhiSkinnedView;
         {
             std::vector<RHI::RHISkinnedVertex3D> rhiVerts(skelRig.MeshData.Vertices.size());
-            for (size_t i = 0u; i < skelRig.MeshData.Vertices.size(); ++i) {
-                const auto& sv = skelRig.MeshData.Vertices[i];
-                rhiVerts[i].Position = sv.Position;
-                rhiVerts[i].Normal = sv.Normal;
-                rhiVerts[i].Tangent = sv.Tangent;
-                rhiVerts[i].TexCoord = sv.TexCoord;
-                rhiVerts[i].Color = sv.Color;
-                rhiVerts[i].JointIndices = sv.JointIndices;
-                rhiVerts[i].JointWeights = sv.JointWeights;
-            }
+            std::memcpy(rhiVerts.data(), skelRig.MeshData.Vertices.data(), rhiVerts.size() * sizeof(RHI::RHISkinnedVertex3D));
             std::vector<RHI::RHISkinnedSubmesh> rhiSubs(1);
             rhiSubs[0].Name = "Body";
             rhiSubs[0].MaterialSlotIndex = 0u;

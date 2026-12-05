@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/Types.hpp>
 #include <Kite/Skeleton.hpp>
+#include <Kite/VertexPacking.hpp>
 #include <glm/glm.hpp>
 #include <vector>
 #include <memory>
@@ -27,20 +28,66 @@ namespace Kite {
         bool operator==(const SkeletalMaterialSlot& other) const = default;
     };
 
-    // Exact 96-byte CPU skinned vertex matching RHI::RHISkinnedVertex3D layout.
+    // Full-precision builder representation used by importers/tangent builders prior to 48-byte packing.
+    struct SkeletalVertexUnpacked {
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        glm::vec4 Tangent{ 1.0f, 0.0f, 0.0f, 1.0f };
+        glm::vec2 TexCoord{ 0.0f };
+        glm::vec4 Color{ 1.0f };
+        glm::uvec4 JointIndices{ 0u };
+        glm::vec4 JointWeights{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec2 TexCoord1{ 0.0f };
+        uint32_t MorphVertexIndexOrAux = 0u;
+
+        KITE_API void AddBoneData(int boneID, float weight);
+        KITE_API void NormalizeWeights(int rootBoneIndex = 0);
+    };
+
+    // Exact 48-byte CPU skinned vertex matching RHI::RHISkinnedVertex3D layout.
     struct SkeletalVertex {
         glm::vec3 Position{ 0.0f };                        // 12 bytes [offset 0]
-        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };              // 12 bytes [offset 12]
-        glm::vec4 Tangent{ 1.0f, 0.0f, 0.0f, 1.0f };       // 16 bytes [offset 24] (xyz = tangent, w = handedness)
-        glm::vec2 TexCoord{ 0.0f };                        //  8 bytes [offset 40]
-        glm::vec4 Color{ 1.0f };                           // 16 bytes [offset 48]
-        glm::uvec4 JointIndices{ 0u };                     // 16 bytes [offset 64]
-        glm::vec4 JointWeights{ 0.0f };                    // 16 bytes [offset 80]
+        int16_t   NormalOct[2]{ 0, 32767 };                //  4 bytes [offset 12]
+        int16_t   TangentOct[2]{ 32767, 16384 };           //  4 bytes [offset 16]
+        uint16_t  TexCoord[2]{ 0, 0 };                     //  4 bytes [offset 20]
+        uint8_t   Color[4]{ 255, 255, 255, 255 };          //  4 bytes [offset 24]
+        uint16_t  JointIndices[4]{ 0, 0, 0, 0 };           //  8 bytes [offset 28]
+        uint8_t   JointWeights[4]{ 255, 0, 0, 0 };         //  4 bytes [offset 36]
+        uint16_t  TexCoord1[2]{ 0, 0 };                    //  4 bytes [offset 40] (M38 secondary UV)
+        uint32_t  MorphVertexIndexOrAux = 0u;              //  4 bytes [offset 44] (M38 morph target / aux)
 
-        void AddBoneData(int boneID, float weight);
-        void NormalizeWeights(int rootBoneIndex = 0);
+        void SetNormal(const glm::vec3& n) noexcept { VertexPacking::PackOctahedralSnorm16(n, NormalOct); }
+        glm::vec3 GetNormal() const noexcept { return VertexPacking::UnpackOctahedralSnorm16(NormalOct); }
+
+        void SetTangent(const glm::vec4& t) noexcept { VertexPacking::PackOctahedralTangentSnorm16(t, TangentOct); }
+        glm::vec4 GetTangent() const noexcept { return VertexPacking::UnpackOctahedralTangentSnorm16(TangentOct); }
+
+        void SetTexCoord(const glm::vec2& uv) noexcept { VertexPacking::PackHalf2(uv, TexCoord); }
+        glm::vec2 GetTexCoord() const noexcept { return VertexPacking::UnpackHalf2(TexCoord); }
+
+        void SetColor(const glm::vec4& c) noexcept { VertexPacking::PackUnorm8x4(c, Color); }
+        glm::vec4 GetColor() const noexcept { return VertexPacking::UnpackUnorm8x4(Color); }
+
+        void SetJointIndices(const glm::uvec4& idx) noexcept {
+            for (int i = 0; i < 4; ++i) JointIndices[i] = static_cast<uint16_t>(idx[i]);
+        }
+        glm::uvec4 GetJointIndices() const noexcept {
+            return glm::uvec4(JointIndices[0], JointIndices[1], JointIndices[2], JointIndices[3]);
+        }
+
+        void SetJointWeights(const glm::vec4& w) noexcept { VertexPacking::PackBoneWeightsUnorm8x4(w, JointWeights); }
+        glm::vec4 GetJointWeights() const noexcept { return VertexPacking::UnpackUnorm8x4(JointWeights); }
+
+        void SetTexCoord1(const glm::vec2& uv1) noexcept { VertexPacking::PackHalf2(uv1, TexCoord1); }
+        glm::vec2 GetTexCoord1() const noexcept { return VertexPacking::UnpackHalf2(TexCoord1); }
+
+        KITE_API static SkeletalVertex FromUnpacked(const SkeletalVertexUnpacked& unpacked) noexcept;
+        KITE_API SkeletalVertexUnpacked ToUnpacked() const noexcept;
+
+        KITE_API void AddBoneData(int boneID, float weight);
+        KITE_API void NormalizeWeights(int rootBoneIndex = 0);
     };
-    static_assert(sizeof(SkeletalVertex) == 96, "SkeletalVertex must be tightly packed 96 bytes");
+    static_assert(sizeof(SkeletalVertex) == 48, "SkeletalVertex must be tightly packed 48 bytes");
 
     struct SkeletalSubmesh {
         uint32_t FirstIndex = 0, IndexCount = 0, MaterialSlot = 0;

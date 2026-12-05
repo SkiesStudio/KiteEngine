@@ -14,7 +14,7 @@
 
 namespace Kite {
 
-    inline constexpr uint32_t kSkeletalMeshLODSchemaVersion = 1u;
+    inline constexpr uint32_t kSkeletalMeshLODSchemaVersion = 2u;
     inline constexpr uint32_t kSkeletalMeshMaxLODLevels = 4u;
     inline constexpr char kSkeletalGeometryKTDCDomain[4] = { 'S', 'K', 'L', 'G' };
 

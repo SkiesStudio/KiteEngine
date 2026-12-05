@@ -9,7 +9,7 @@
 
 namespace Kite::RHI {
 
-    static_assert(sizeof(RHISkinnedVertex3D) == 96, "RHISkinnedVertex3D must remain 96 bytes");
+    static_assert(sizeof(RHISkinnedVertex3D) == 48, "RHISkinnedVertex3D must remain 48 bytes");
 
     namespace {
         bool ValidateSkinnedMeshInputs(std::span<const RHISkinnedVertex3D> vertices,

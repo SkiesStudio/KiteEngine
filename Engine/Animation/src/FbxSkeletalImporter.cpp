@@ -237,7 +237,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
         data.DeformationDiagnostic =
             "FBX mesh contains blendshape deformers; skeletal LOD simplification retains base LOD0 representation";
     }
-    std::vector<SkeletalVertex> vertices(mesh->vertices.count);
+    std::vector<SkeletalVertexUnpacked> vertices(mesh->vertices.count);
     for (size_t i=0;i<vertices.size();++i) vertices[i].Position = glm::vec3(geometryBind*glm::vec4(Vector(mesh->vertices[i]),1));
     // All influences participate before the strongest four are chosen.
     std::vector<std::vector<std::pair<int,float>>> influences(vertices.size());
@@ -282,7 +282,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
                 const auto offset = t%3;
                 const auto corner = triangles[determinant<0 && offset ? t-offset+(3-offset) : t]; const auto control = mesh->vertex_indices[corner];
                 if (control>=vertices.size() || data.Vertices.size()>=UINT32_MAX) return fail("Invalid FBX corner or vertex limit");
-                auto vertex = vertices[control];
+                SkeletalVertexUnpacked vertex = vertices[control];
                 if (mesh->vertex_normal.exists) vertex.Normal = glm::normalize(normalBasis*Vector(ufbx_get_vertex_vec3(&mesh->vertex_normal,corner)));
                 if (mesh->vertex_uv.exists) { const auto uv = ufbx_get_vertex_vec2(&mesh->vertex_uv,corner); vertex.TexCoord = {float(uv.x),float(uv.y)}; }
                 if (mesh->vertex_color.exists) {
@@ -306,7 +306,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
                         vertex.Tangent = Geometry::OrthogonalizeTangent(vertex.Normal, authoredT, handedness);
                     }
                 }
-                data.Indices.push_back(uint32_t(data.Vertices.size())); data.Vertices.push_back(vertex);
+                data.Indices.push_back(uint32_t(data.Vertices.size())); data.Vertices.push_back(SkeletalVertex::FromUnpacked(vertex));
             }
         }
         const auto count = uint32_t(data.Indices.size())-first;

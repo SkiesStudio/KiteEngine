@@ -148,7 +148,7 @@ namespace Kite {
                                                                bool generateLODs,
                                                                bool generateClusters) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("KITE_SKELGEOM_DEPS_V1");
+        depsHasher.Update("KITE_SKELGEOM_DEPS_V2");
         depsHasher.Update(skeletonContentHash.Bytes.data(), 32u);
         depsHasher.Update(SkeletalMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
         if (generateClusters) {
@@ -172,7 +172,7 @@ namespace Kite {
         } else {
             keyInput.ProducerTag = "SkeletalGeom_BASE";
         }
-        keyInput.ProducerSchemaVersion = (3u << 16u) | kSkeletalMeshLODSchemaVersion;
+        keyInput.ProducerSchemaVersion = (4u << 16u) | kSkeletalMeshLODSchemaVersion;
         keyInput.ProducerToolVersion = GetMeshOptimizerVersion();
         return DerivedCacheStore::ComputeProductKey(keyInput);
     }

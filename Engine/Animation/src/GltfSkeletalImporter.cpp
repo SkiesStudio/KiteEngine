@@ -283,7 +283,7 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         }
         if (!position || position->count > 10000000 || !joints[0] || !weights[0]) return fail("Skinned primitives require positions, joints and weights");
         for (int set = 0; set < 2; ++set) if (bool(joints[set]) != bool(weights[set])) return fail("Joint/weight attribute sets do not match");
-        std::vector<SkeletalVertex> vertices(position->count);
+        std::vector<SkeletalVertexUnpacked> vertices(position->count);
         for (size_t v = 0; v < vertices.size(); ++v) {
             auto& vertex = vertices[v];
             if (!cgltf_accessor_read_float(position, v, &vertex.Position.x, 3)) return fail("Unreadable vertex position");
@@ -326,13 +326,18 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         }
         const auto first = uint32_t(geometry.Indices.size()), offset = uint32_t(geometry.Vertices.size());
         if (normal) {
-            geometry.Vertices.insert(geometry.Vertices.end(), vertices.begin(), vertices.end());
-            for (auto index : indices) geometry.Indices.push_back(offset + index);
             if (!tangent) {
-                Geometry::ComputeTriangleMeshTangents(geometry.Vertices.data() + offset, vertices.size(),
+                Geometry::ComputeTriangleMeshTangents(vertices.data(), vertices.size(),
                                                       indices.data(), indices.size());
             }
+            geometry.Vertices.reserve(geometry.Vertices.size() + vertices.size());
+            for (const auto& uvVert : vertices) {
+                geometry.Vertices.push_back(SkeletalVertex::FromUnpacked(uvVert));
+            }
+            for (auto index : indices) geometry.Indices.push_back(offset + index);
         } else {
+            std::vector<SkeletalVertexUnpacked> expanded;
+            expanded.reserve(indices.size());
             std::vector<uint32_t> sequentialIndices;
             sequentialIndices.reserve(indices.size());
             for (size_t i = 0; i < indices.size(); i += 3) {
@@ -345,12 +350,17 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
                         vertex.Tangent = Geometry::OrthogonalizeTangent(n, glm::vec3(vertex.Tangent), vertex.Tangent.w);
                     }
                     sequentialIndices.push_back(uint32_t(i + j));
-                    geometry.Indices.push_back(uint32_t(geometry.Vertices.size())); geometry.Vertices.push_back(vertex);
+                    geometry.Indices.push_back(uint32_t(geometry.Vertices.size() + expanded.size()));
+                    expanded.push_back(vertex);
                 }
             }
             if (!tangent) {
-                Geometry::ComputeTriangleMeshTangents(geometry.Vertices.data() + offset, sequentialIndices.size(),
+                Geometry::ComputeTriangleMeshTangents(expanded.data(), expanded.size(),
                                                       sequentialIndices.data(), sequentialIndices.size());
+            }
+            geometry.Vertices.reserve(geometry.Vertices.size() + expanded.size());
+            for (const auto& uvVert : expanded) {
+                geometry.Vertices.push_back(SkeletalVertex::FromUnpacked(uvVert));
             }
         }
         geometry.Submeshes.push_back({first, uint32_t(count), primitive.material ? uint32_t(primitive.material - raw->materials) : uint32_t(raw->materials_count)});

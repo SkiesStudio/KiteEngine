@@ -188,21 +188,23 @@ namespace Kite {
                 float* dst = packed.Values.data() + v * packed.FloatStride;
                 size_t cursor = 0;
                 if (useNormals) {
-                    const float len = glm::length(sv.Normal);
-                    const glm::vec3 n = (len > 1e-6f) ? (sv.Normal / len) : glm::vec3(0.0f, 1.0f, 0.0f);
+                    const glm::vec3 rawN = sv.GetNormal();
+                    const float len = glm::length(rawN);
+                    const glm::vec3 n = (len > 1e-6f) ? (rawN / len) : glm::vec3(0.0f, 1.0f, 0.0f);
                     dst[cursor++] = n.x;
                     dst[cursor++] = n.y;
                     dst[cursor++] = n.z;
                 }
                 if (useUVs) {
-                    dst[cursor++] = sv.TexCoord.x;
-                    dst[cursor++] = sv.TexCoord.y;
+                    const glm::vec2 uv = sv.GetTexCoord();
+                    dst[cursor++] = uv.x;
+                    dst[cursor++] = uv.y;
                 }
                 if (useSkin) {
                     glm::vec4 skinSig(0.0f);
                     for (int k = 0; k < 4; ++k) {
-                        if (sv.JointWeights[k] > 0.0f) {
-                            skinSig += EmbedJointIndex4D(sv.JointIndices[k]) * sv.JointWeights[k];
+                        if (sv.JointWeights[k] > 0u) {
+                            skinSig += EmbedJointIndex4D(sv.JointIndices[k]) * (static_cast<float>(sv.JointWeights[k]) / 255.0f);
                         }
                     }
                     const float sigLen = glm::length(skinSig);
@@ -525,8 +527,8 @@ namespace Kite {
         uint32_t maxJoint = 0u;
         for (const auto& v : vertices) {
             for (int lane = 0; lane < 4; ++lane) {
-                if (v.JointWeights[lane] > 0.0f) {
-                    maxJoint = std::max(maxJoint, v.JointIndices[lane]);
+                if (v.JointWeights[lane] > 0u) {
+                    maxJoint = std::max(maxJoint, static_cast<uint32_t>(v.JointIndices[lane]));
                 }
             }
         }
@@ -586,7 +588,7 @@ namespace Kite {
             size_t activeSlots = 0;
 
             for (int lane = 0; lane < 4; ++lane) {
-                const float w = v.JointWeights[lane];
+                const float w = static_cast<float>(v.JointWeights[lane]) / 255.0f;
                 const uint32_t rawId = v.JointIndices[lane];
                 if (!std::isfinite(w) || w <= 0.0f) continue;
                 if (rawId >= totalBones) {
@@ -625,12 +627,14 @@ namespace Kite {
                 return a.Joint < b.Joint;
             });
 
-            v.JointIndices = glm::uvec4(0u);
-            v.JointWeights = glm::vec4(0.0f);
+            glm::uvec4 packedIndices(0u);
+            glm::vec4 packedWeights(0.0f);
             for (size_t s = 0; s < activeSlots; ++s) {
-                v.JointIndices[static_cast<int>(s)] = merged[s].Joint;
-                v.JointWeights[static_cast<int>(s)] = merged[s].Weight;
+                packedIndices[static_cast<int>(s)] = merged[s].Joint;
+                packedWeights[static_cast<int>(s)] = merged[s].Weight;
             }
+            v.SetJointIndices(packedIndices);
+            v.SetJointWeights(packedWeights);
             v.NormalizeWeights(rootBoneIndex);
         }
 
@@ -683,14 +687,21 @@ namespace Kite {
 
         uint32_t observedMaxJoint = 0u;
         for (const auto& v : level.Vertices) {
-            if (!IsFiniteVec3(v.Position) || !IsFiniteVec3(v.Normal) ||
-                !IsFiniteVec4(v.Tangent) || !IsFiniteVec2(v.TexCoord) || !IsFiniteVec4(v.Color)) {
+            if (v.TangentOct[1] == 0) {
+                return fail("Skeletal LOD level has invalid packed tangent handedness");
+            }
+            const glm::vec3 normal = v.GetNormal();
+            const glm::vec4 tangent = v.GetTangent();
+            const glm::vec2 uv = v.GetTexCoord();
+            const glm::vec4 color = v.GetColor();
+            if (!IsFiniteVec3(v.Position) || !IsFiniteVec3(normal) ||
+                !IsFiniteVec4(tangent) || !IsFiniteVec2(uv) || !IsFiniteVec4(color)) {
                 return fail("Skeletal LOD level contains non-finite vertex attributes");
             }
-            if (glm::length(v.Normal) < 1e-6f || glm::length(glm::vec3(v.Tangent)) < 1e-6f) {
+            if (glm::length(normal) < 1e-6f || glm::length(glm::vec3(tangent)) < 1e-6f) {
                 return fail("Skeletal LOD level contains degenerate normal or tangent");
             }
-            if (std::abs(std::abs(v.Tangent.w) - 1.0f) > 1e-3f) {
+            if (std::abs(std::abs(tangent.w) - 1.0f) > 1e-3f) {
                 return fail("Skeletal LOD level tangent handedness must be +/-1");
             }
             if (v.Position.x < level.BoundsMin.x - 1e-4f || v.Position.y < level.BoundsMin.y - 1e-4f ||
@@ -700,31 +711,28 @@ namespace Kite {
                 return fail("Skeletal LOD level vertex lies outside recorded AABB bounds");
             }
 
-            float weightSum = 0.0f;
+            uint32_t weightSum = 0u;
             for (int lane = 0; lane < 4; ++lane) {
                 const uint32_t id = v.JointIndices[lane];
-                const float w = v.JointWeights[lane];
-                if (!std::isfinite(w) || w < 0.0f) {
-                    return fail("Skeletal LOD level contains negative or non-finite skin weight");
-                }
-                if (w == 0.0f && id != 0u) {
+                const uint8_t w = v.JointWeights[lane];
+                if (w == 0u && id != 0u) {
                     return fail("Skeletal LOD zero-weight joint lane must use index 0");
                 }
-                if (w > 0.0f) {
+                if (w > 0u) {
                     if (static_cast<size_t>(id) >= jointLimit) {
                         return fail("Skeletal LOD vertex joint index exceeds palette limit");
                     }
                     observedMaxJoint = std::max(observedMaxJoint, id);
                     for (int prev = 0; prev < lane; ++prev) {
-                        if (v.JointWeights[prev] > 0.0f && v.JointIndices[prev] == id) {
+                        if (v.JointWeights[prev] > 0u && v.JointIndices[prev] == id) {
                             return fail("Skeletal LOD vertex has duplicate joint influence");
                         }
                     }
                 }
                 weightSum += w;
             }
-            if (std::abs(weightSum - 1.0f) > 1e-4f) {
-                return fail("Skeletal LOD vertex skin weights do not sum to 1.0");
+            if (weightSum != 255u) {
+                return fail("Skeletal LOD vertex skin weights do not sum to 255");
             }
         }
 

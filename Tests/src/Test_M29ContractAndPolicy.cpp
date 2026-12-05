@@ -978,20 +978,20 @@ namespace {
                     (static_cast<float>(y) / static_cast<float>(kGrid)) * 2.0f,
                     0.05f * std::sin(static_cast<float>(x + y))
                 };
-                v.Normal = { 0.0f, 0.0f, 1.0f };
-                v.Tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
-                v.TexCoord = {
+                v.SetNormal({ 0.0f, 0.0f, 1.0f });
+                v.SetTangent({ 1.0f, 0.0f, 0.0f, 1.0f });
+                v.SetTexCoord({
                     static_cast<float>(x) / static_cast<float>(kGrid),
                     static_cast<float>(y) / static_cast<float>(kGrid)
-                };
+                });
                 const uint32_t b0 = std::min(3u, y / 4u);
                 const uint32_t b1 = std::min(3u, b0 + 1u);
                 if (b0 != b1) {
-                    v.JointIndices = { b0, b1, 0u, 0u };
-                    v.JointWeights = { 0.75f, 0.25f, 0.0f, 0.0f };
+                    v.SetJointIndices({ b0, b1, 0u, 0u });
+                    v.SetJointWeights({ 0.75f, 0.25f, 0.0f, 0.0f });
                 } else {
-                    v.JointIndices = { b0, 0u, 0u, 0u };
-                    v.JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
+                    v.SetJointIndices({ b0, 0u, 0u, 0u });
+                    v.SetJointWeights({ 1.0f, 0.0f, 0.0f, 0.0f });
                 }
                 src.Vertices.push_back(v);
             }

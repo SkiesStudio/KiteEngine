@@ -3,6 +3,8 @@
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/VertexPacking.hpp>
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -147,14 +149,30 @@ namespace Kite {
             offset += len;
         };
 
+        if (size >= 4u && std::memcmp(data, "KTDC", 4) == 0) {
+            SectionedBinaryReader reader;
+            std::string err;
+            if (!reader.Parse(std::span<const uint8_t>(data, size), "SKLG", &err)) {
+                m_LastError = err.empty() ? "Invalid KTDC SKLG header" : err;
+                return false;
+            }
+            std::span<const uint8_t> baseSpan;
+            if (reader.ReadSection("BASE", 4u, baseSpan, &err) != SectionedBinaryReader::SectionReadStatus::Ok &&
+                reader.ReadSection("BASE", 3u, baseSpan, &err) != SectionedBinaryReader::SectionReadStatus::Ok) {
+                m_LastError = err.empty() ? "Missing BASE section in KTDC SKLG" : err;
+                return false;
+            }
+            return LoadFromSkelGeomV3Bytes(baseSpan.data(), baseSpan.size());
+        }
+
         constexpr uint32_t kSkelGeomMagic = 0x424D534Bu;
         if (readUInt() != kSkelGeomMagic) {
             m_LastError = "Invalid .skelgeom magic";
             return false;
         }
         const uint32_t version = readUInt();
-        if (!good || version != 3) {
-            m_LastError = "Unsupported .skelgeom schema version (expected v3)";
+        if (!good || (version != 3u && version != 4u)) {
+            m_LastError = "Unsupported .skelgeom schema version (expected v3 or v4)";
             return false;
         }
         skipString(); // skeleton signature
@@ -167,11 +185,11 @@ namespace Kite {
         (void)submeshes;
         (void)slots;
 
-        constexpr uint64_t kSkeletalVertexStride = 96;
+        const uint64_t kSkeletalVertexStride = (version == 4u) ? 48ull : 96ull;
         const uint64_t requiredBytes = static_cast<uint64_t>(vertices) * kSkeletalVertexStride +
                                        static_cast<uint64_t>(indices) * sizeof(uint32_t);
         if (!good || vertices == 0 || indices < 3 || indices % 3 != 0 || requiredBytes > left()) {
-            m_LastError = "Invalid or truncated .skelgeom v3 geometry payload";
+            m_LastError = "Invalid or truncated .skelgeom geometry payload";
             return false;
         }
 
@@ -179,13 +197,25 @@ namespace Kite {
         std::vector<glm::vec3> normals(vertices);
         for (uint32_t i = 0; i < vertices; ++i) {
             positions[i] = glm::vec3(readFloat(), readFloat(), readFloat());
-            normals[i] = glm::vec3(readFloat(), readFloat(), readFloat());
-            // Skip Tangent(16) + TexCoord(8) + Color(16) + JointIndices(16) + JointWeights(16) = 72 bytes.
-            if (!good || left() < 72) {
-                m_LastError = "Truncated .skelgeom v3 vertex stride";
-                return false;
+            if (version == 4u) {
+                if (!good || left() < 36) {
+                    m_LastError = "Truncated .skelgeom v4 vertex stride";
+                    return false;
+                }
+                int16_t oct[2]{};
+                std::memcpy(oct, data + offset, sizeof(oct));
+                normals[i] = VertexPacking::UnpackOctahedralSnorm16(oct);
+                // Skip NormalOct(4) + TangentOct(4) + TexCoord(4) + Color(4) + JointIndices(8) + JointWeights(4) + TexCoord1(4) + MorphAux(4) = 36 bytes.
+                offset += 36;
+            } else {
+                normals[i] = glm::vec3(readFloat(), readFloat(), readFloat());
+                // Skip Tangent(16) + TexCoord(8) + Color(16) + JointIndices(16) + JointWeights(16) = 72 bytes.
+                if (!good || left() < 72) {
+                    m_LastError = "Truncated .skelgeom v3 vertex stride";
+                    return false;
+                }
+                offset += 72;
             }
-            offset += 72;
         }
 
         std::vector<uint32_t> indexVec(indices);
