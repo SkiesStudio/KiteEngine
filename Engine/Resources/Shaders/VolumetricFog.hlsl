@@ -30,7 +30,8 @@ cbuffer VolumetricFogConstants : register(b0, space0) {
     float4   u_FroxelDepthParams;       // (x: log(farZ / nearZ), y: nearZ, z: farZ, w: reserved)
     float4x4 u_PrevViewProjection;
     float4   u_PrevViewDepthRow;
-    float4   u_TemporalParams;         // (x: history weight, zero on seed frames)
+    float4   u_TemporalParams;         // (x: history weight, z: aerial dist, w: aerial intensity)
+    float4   u_CloudShadowParams;      // (originX, originZ, invExtent, shadowIntensity)
 };
 
 // Matches Forward+ RHIMultiLightBufferData (register b2, space0).
@@ -100,6 +101,7 @@ SamplerState           u_LinearSampler    : register(s0, space1);
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
 Texture2D<float>    u_CascadeDepth     : register(t4, space1);
 Texture2D<float>    u_LocalShadowDepth : register(t5, space1);
+Texture2D<float>    u_CloudShadowMap   : register(t7, space1);
 SamplerComparisonState u_ShadowSampler : register(s1, space1);
 #endif
 
@@ -583,12 +585,28 @@ void AccumulateClusteredFogLights(float2 pixelXY, float3 sampleWS, float3 unitRa
     }
 }
 
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
+float SampleCloudShadowAtWorldPos(float3 worldPos) {
+    if (u_CloudShadowParams.z <= 0.0 || u_CloudShadowParams.w <= 0.0) {
+        return 1.0;
+    }
+    float2 uv = (worldPos.xz - u_CloudShadowParams.xy) * u_CloudShadowParams.z;
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        return 1.0;
+    }
+    int2 px = clamp(int2(uv * 512.0), int2(0, 0), int2(511, 511));
+    float edgeDist = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    float edgeFade = 1.0 - smoothstep(0.45, 0.50, edgeDist);
+    return lerp(1.0, saturate(u_CloudShadowMap.Load(int3(px, 0))), edgeFade);
+}
+#endif
+
 float3 EvaluateVolumetricLighting(float2 pixelXY, float3 sampleWS, float3 unitRayWS, float g, FroxelShadowSamples shadowSamples) {
     float3 incomingRadiance = max(u_AmbientRadiance.rgb, float3(0.0, 0.0, 0.0));
     if (u_SunDirectionIntensity.w > 0.5) {
         float sunVis = 1.0;
 #if !defined(KITE_FOG_SHADOWS_DISABLED)
-        sunVis = AverageCascadeVisibility(shadowSamples);
+        sunVis = AverageCascadeVisibility(shadowSamples) * SampleCloudShadowAtWorldPos(sampleWS);
 #endif
         if (sunVis > 0.0) {
             float cosTheta = dot(unitRayWS, normalize(u_SunDirectionIntensity.xyz));

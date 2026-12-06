@@ -514,7 +514,13 @@ namespace Kite {
         RHI::RHITexture* SkyViewLUT = nullptr;
         RHI::RHITexture* AerialPerspectiveLUT = nullptr;
         RHI::RHITexture* CloudColorTex = nullptr;
+        RHI::RHITexture* CloudPrevColorTex = nullptr;
+        RHI::RHITexture* CloudDepthTex = nullptr;
         RHI::RHITexture* CloudShadowMapTex = nullptr;
+        RHI::RHITexture* CloudColorTargetTex = nullptr;
+        nri::Descriptor* CloudColorTargetRTV = nullptr;
+        bool CloudHasHistory = false;
+        bool CloudNeedsDepthCopy = false;
 
         RenderGraph::Resource TransmittanceRes = UINT32_MAX;
         RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
@@ -524,6 +530,9 @@ namespace Kite {
         RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
         RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
         RenderGraph::Resource CloudColorRes = UINT32_MAX;
+        RenderGraph::Resource CloudPrevColorRes = UINT32_MAX;
+        RenderGraph::Resource CloudTargetRes = UINT32_MAX;
+        RenderGraph::Resource CloudDepthRes = UINT32_MAX;
         RenderGraph::Resource CloudShadowMapRes = UINT32_MAX;
 
         glm::vec4 CloudShadowParams{ 0.0f, 0.0f, 0.0f, 0.0f };

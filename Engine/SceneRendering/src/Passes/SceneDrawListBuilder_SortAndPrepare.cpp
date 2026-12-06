@@ -605,8 +605,12 @@ namespace Kite::Passes {
                                     for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
                                         if (item.TextureRequests[i].Address == address) descriptor = resource.Textures[i]->GetSRV();
                                     }
-                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 2) {
-                                        if (transparent && ctx.UseFog) {
+                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 3) {
+                                        if (address.RegisterIndex == 2) {
+                                            descriptor = ctx.CloudShadowSRV
+                                                ? ctx.CloudShadowSRV
+                                                : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        } else if (transparent && ctx.UseFog) {
                                             descriptor = address.RegisterIndex == 0 ? ctx.FroxelIntegratedSRV : ctx.FroxelResolvedSRV;
                                         } else {
                                             const auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();

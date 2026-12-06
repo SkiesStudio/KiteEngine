@@ -5,6 +5,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/PostProcessPass.hpp"
 #include "Passes/SceneDrawListBuilder.hpp"
@@ -116,6 +117,37 @@ namespace Kite {
                     });
                 }
 
+                    if (bs->VolumetricCloudPass) {
+                        bs->VolumetricCloudPass->SetFrameInputs({
+                            atmo && atmo->UseVolumetricClouds,
+                            atmo && atmo->UseVolumetricClouds && atmo->UseCloudShadows,
+                            atmo ? atmo->CloudNeedsDepthCopy : false,
+                            base->ViewKey,
+                            base->Width,
+                            base->Height,
+                            base->SceneTargetFormat,
+                            atmo ? atmo->CloudShadowMapRes : UINT32_MAX,
+                            atmo ? atmo->CloudTargetRes : UINT32_MAX,
+                            atmo ? atmo->CloudDepthRes : UINT32_MAX,
+                            base->SceneDepth,
+                            atmo ? atmo->CloudColorRes : UINT32_MAX,
+                            atmo ? atmo->CloudPrevColorRes : UINT32_MAX,
+                            (atmo && atmo->UsePhysicalAtmosphere) ? atmo->SkyViewRes : UINT32_MAX,
+                            (atmo && atmo->UsePhysicalAtmosphere) ? atmo->TransmittanceRes : UINT32_MAX,
+                            atmo ? atmo->CloudColorTargetRTV : nullptr,
+                            atmo ? atmo->CloudDepthTex : nullptr,
+                            bs->SceneDepthTexture,
+                            (atmo && atmo->UsePhysicalAtmosphere) ? atmo->SkyViewLUT : nullptr,
+                            (atmo && atmo->UsePhysicalAtmosphere) ? atmo->TransmittanceLUT : nullptr,
+                            ctx.World,
+                            &view.Camera,
+                            ctx.Settings,
+                            fs ? fs->Lighting.Scene : SceneLighting{},
+                            bs->UnjitteredViewProjZO,
+                            dispatchPtr
+                        });
+                    }
+
                 if (bs->FroxelFogPass) {
                     FroxelFogContract::FroxelShaderConstants fogConstants =
                         bs->ActiveFogConstants ? *bs->ActiveFogConstants : FroxelFogContract::FroxelShaderConstants{};
@@ -125,6 +157,7 @@ namespace Kite {
                     const bool useAerial = atmo && atmo->UsePhysicalAtmosphere &&
                                            atmo->AerialPerspectiveIntensity > 0.0f &&
                                            atmo->AerialPerspectiveRes != UINT32_MAX;
+                    const bool useCloudShadow = atmo && atmo->UseCloudShadows && atmo->CloudShadowMapRes != UINT32_MAX;
                     fogConstants.TemporalParams.z = useAerial ? atmo->AerialPerspectiveMaxDistMeters : 0.0f;
                     fogConstants.TemporalParams.w = useAerial ? atmo->AerialPerspectiveIntensity : 0.0f;
                     bs->FroxelFogPass->SetFrameInputs({
@@ -135,7 +168,8 @@ namespace Kite {
                           pp->FogHistoryWrite != nullptr, pp->FogHistoryRead != nullptr,
                           pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
                           UINT32_MAX, false,
-                          useAerial ? atmo->AerialPerspectiveRes : base->Output, useAerial },
+                          useAerial ? atmo->AerialPerspectiveRes : base->Output, useAerial,
+                          useCloudShadow ? atmo->CloudShadowMapRes : base->Output, useCloudShadow },
                         fogConstants, targets,
                         (pp->FogHistoryRead && ctx.View->GetFroxelHistory().Valid) ? pp->FogHistoryRead : nullptr,
                         pp->FogHistoryWrite,
@@ -146,7 +180,8 @@ namespace Kite {
                         bs->ShadowPass ? bs->ShadowPass->GetCascadedShadows().GetConstantsCBV() : nullptr,
                         bs->ShadowPass ? bs->ShadowPass->GetLocalShadows().GetConstantsCBV() : nullptr,
                         nullptr, nullptr, fs, pp->FogNeedsColorCopy, pp->FogNeedsDepthCopy,
-                        useAerial ? atmo->AerialPerspectiveLUT : nullptr
+                        useAerial ? atmo->AerialPerspectiveLUT : nullptr,
+                        useCloudShadow ? atmo->CloudShadowMapTex : nullptr
                     });
                 }
                 if (bs->TransparentAndRefractionPass) {
@@ -252,8 +287,14 @@ namespace Kite {
                         if (bs->PhysicalAtmospherePass) {
                             AddPass(scheduler, *bs, *bs->PhysicalAtmospherePass);
                         }
+                        if (bs->VolumetricCloudPass) {
+                            AddPass(scheduler, *bs, bs->VolumetricCloudPass->CloudShadowStage());
+                        }
                         break;
                     case RenderFrameSchedulePhase::VolumetricsFog:
+                        if (bs->VolumetricCloudPass) {
+                            AddPass(scheduler, *bs, bs->VolumetricCloudPass->CloudRenderStage());
+                        }
                         if (bs->FroxelFogPass) {
                             AddPass(scheduler, *bs, *bs->FroxelFogPass);
                         }

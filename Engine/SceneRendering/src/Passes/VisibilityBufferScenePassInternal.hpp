@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VisibilityBufferScenePass.hpp"
+#include <Kite/RenderFrameBlackboard.hpp>
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "ShadowPass.hpp"

@@ -473,6 +473,25 @@ namespace Kite {
         float AtmosphericWeatherTurbidity = 1.0f;
     };
 
+    struct RenderVolumetricClouds {
+        bool Authored = false;
+        bool Enabled = true;
+        float BottomAltitudeKm = 1.5f;
+        float TopAltitudeKm = 5.0f;
+        float Coverage = 0.52f;
+        float Density = 0.045f;
+        float DetailErosion = 0.35f;
+        float SilverLiningIntensity = 0.8f;
+        float SilverLiningSpread = 0.6f;
+        float MultiScatterContribution = 0.5f;
+        float WindSpeedScale = 1.0f;
+        float ShadowExtentMeters = 8000.0f;
+        float ShadowIntensity = 0.85f;
+        float TemporalBlendFactor = 0.88f;
+        uint32_t MaxRaymarchSteps = 48u;
+        glm::vec3 Albedo{ 1.0f, 1.0f, 1.0f };
+    };
+
     enum class SkinningRoutePolicy : uint8_t {
         VertexShader = 0,
         ComputePreDeformedVB = 1
@@ -657,6 +676,7 @@ namespace Kite {
             EntityToStableUUID.Clear();
             Camera = RenderCamera{};
             Skybox = RenderSkyboxData{};
+            VolumetricClouds = RenderVolumetricClouds{};
             SceneTime = 0.0f;
             PrevSceneTime = 0.0f;
             ViewOriginD = glm::dvec3(0.0);
@@ -762,7 +782,7 @@ namespace Kite {
             return inst.SubmeshMaterialCount;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && InstancedBatches.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && !(VolumetricClouds.Authored && VolumetricClouds.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -800,6 +820,7 @@ namespace Kite {
         std::optional<RenderVolumetricFog> VolumetricFog;
         std::optional<RenderDDGIProbeGrid> DDGIProbeGrid;
         RenderSkyboxData Skybox;
+        RenderVolumetricClouds VolumetricClouds;
         RenderWindEnvironment Wind{};
 
         RenderEntityUUIDTable EntityToStableUUID;

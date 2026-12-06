@@ -675,8 +675,9 @@ ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurf
 #else
     float rawSunVis = SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth);
 #endif
+    float cloudVis = KiteSampleCloudShadow(u_CloudShadowMap, KITE_FOG_SAMPLER, input.WorldPos, u_FogCloudShadowParams);
     float3 sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * sunIntensity *
-        KiteDirectionalVisibility(rawSunVis, screenVisibility.y);
+        KiteDirectionalVisibility(rawSunVis, screenVisibility.y) * cloudVis;
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
     float sunWrap = 0.0;

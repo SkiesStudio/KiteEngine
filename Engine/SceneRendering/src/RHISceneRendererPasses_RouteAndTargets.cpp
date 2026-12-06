@@ -4,6 +4,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include <Kite/LightingComponents.hpp>
 #include "Passes/GeometrySurfacePass.hpp"
@@ -412,6 +413,13 @@ namespace Kite {
             atmo.AerialPerspectiveIntensity = (std::max)(0.0f, world.Skybox.AerialPerspectiveIntensity);
             atmo.UseDynamicSkyIBL = settings.EnableDynamicSkyIBL;
         }
+        atmo.UseVolumetricClouds = settings.EnableSkybox && settings.EnableVolumetricClouds &&
+            world.Skybox.Authored && world.Skybox.Enabled &&
+            world.VolumetricClouds.Authored && world.VolumetricClouds.Enabled &&
+            base.SampleCount == 1 && !base.CaptureActive && !base.PlanarActive &&
+            inputs.sceneDepthTexture && inputs.sceneDepthDSV &&
+            (base.UseTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            m_VolumetricCloudPass && m_VolumetricCloudPass->IsInitialized();
 
         s.lightingFrame = m_LightingService.BuildFrame(world, settings);
         if (m_PhysicalAtmospherePass) {
@@ -456,7 +464,7 @@ namespace Kite {
             pp.HistoryDepth && pp.HistoryDepth->IsValid() && pp.HistoryDepth->GetSRV();
 
         const bool anyPostOpaqueDepthConsumer = lt.UseSSS || lt.NeedHiZ || lt.UsePlanarResolve ||
-            pp.UseFog || base.CopyRefraction || base.CopyVFXDepth || pp.UseTAA;
+            atmo.UseVolumetricClouds || pp.UseFog || base.CopyRefraction || base.CopyVFXDepth || pp.UseTAA;
         base.PostOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer &&
             (!base.SceneDepthHasSRV || base.CopyRefraction || base.CopyVFXDepth);
         base.NeedsTransientOpaqueDepth = base.UseTransientIntermediates &&

@@ -12,6 +12,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -945,6 +946,10 @@ namespace Kite {
 
     uint32_t RHISceneRenderer::GetPhysicalAtmosphereRootSignatureDwords() const {
         return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetMaxRootSignatureDwords() : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetVolumetricCloudsRootSignatureDwords() const {
+        return m_VolumetricCloudPass ? m_VolumetricCloudPass->GetMaxRootSignatureDwords() : 0u;
     }
 
     bool RHISceneRenderer::HasPublishedDynamicSkyIBL() const {

@@ -446,6 +446,9 @@ namespace Kite::Passes {
                 opaqueUses.push_back({fs.Atmosphere->TransmittanceRes, Layout::ShaderResource});
             }
         }
+        if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows && fs.Atmosphere->CloudShadowMapRes != UINT32_MAX) {
+            opaqueUses.push_back({fs.Atmosphere->CloudShadowMapRes, Layout::ShaderResource});
+        }
         std::vector<std::string> afterPasses;
         if (fs.UseVSM) {
             afterPasses.emplace_back("VSMMarkPages");
@@ -616,7 +619,7 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
         commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
         commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
-        commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
+        commands.SetRootDescriptor(6, activeSlot.OpaqueFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
 
@@ -648,7 +651,7 @@ namespace Kite::Passes {
             m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
             m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
             m_Environment->GetReflectionProbeBuffer().GetCBV(),
-            m_DisabledFogConstantBuffer.GetCBV(),
+            activeSlot.OpaqueFogConstantBuffer.GetCBV(),
             fs.ActiveForwardDDGICBV,
             m_DefaultInstanceBuffer.GetCBV(),
             activeSlot.ForwardOcclusionDescriptorSet,

@@ -6,6 +6,7 @@
 #include "Passes/DecalBufferPass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/SceneFrameState.hpp"
 #include "Passes/VSMClusterCull.hpp"
 #include "Passes/VSMRenderPass.hpp"

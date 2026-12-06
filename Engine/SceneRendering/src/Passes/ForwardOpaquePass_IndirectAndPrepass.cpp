@@ -433,7 +433,7 @@ namespace Kite::Passes {
                batchesOk &&
                graph.DeclareRead(passName, m_DefaultInstanceBuffer.GetCBV()) &&
                graph.DeclareRead(passName, activeSlot.ForwardFogFallbackDescriptorSet) &&
-               graph.DeclareRead(passName, m_DisabledFogConstantBuffer.GetCBV()) &&
+               graph.DeclareRead(passName, isPreOpaque ? m_DisabledFogConstantBuffer.GetCBV() : activeSlot.OpaqueFogConstantBuffer.GetCBV()) &&
                graph.DeclareRead(passName, activeSlot.DefaultDescriptorSet) &&
                (!activeVsmSet || graph.DeclareRead(passName, activeVsmSet));
     }
@@ -475,7 +475,7 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
         commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
         commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
-        commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
+        commands.SetRootDescriptor(6, prepassMode ? m_DisabledFogConstantBuffer.GetCBV() : activeSlot.OpaqueFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
         nri::DescriptorSet* indirectVsmSet = (prepassMode || !fs.UseVSM || !fs.ActiveVSMManager)
@@ -527,7 +527,7 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
         commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
         commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
-        commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
+        commands.SetRootDescriptor(6, prepassMode ? m_DisabledFogConstantBuffer.GetCBV() : activeSlot.OpaqueFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
         if (activeSlot.DefaultDescriptorSet && !recorder.BindDescriptor(0, activeSlot.DefaultDescriptorSet)) {

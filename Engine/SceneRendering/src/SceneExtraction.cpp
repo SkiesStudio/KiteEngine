@@ -691,6 +691,31 @@ namespace Kite {
             break;
         }
 
+        // 5b. Volumetric Clouds extraction
+        world.VolumetricClouds = RenderVolumetricClouds{};
+        auto cloudView = registry.view<VolumetricCloudComponent>();
+        for (auto entity : cloudView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            const auto& vc = cloudView.get<VolumetricCloudComponent>(entity);
+            world.VolumetricClouds.Authored = true;
+            world.VolumetricClouds.Enabled = vc.Enabled;
+            world.VolumetricClouds.BottomAltitudeKm = vc.BottomAltitudeKm;
+            world.VolumetricClouds.TopAltitudeKm = vc.TopAltitudeKm;
+            world.VolumetricClouds.Coverage = vc.Coverage;
+            world.VolumetricClouds.Density = vc.Density;
+            world.VolumetricClouds.DetailErosion = vc.DetailErosion;
+            world.VolumetricClouds.SilverLiningIntensity = vc.SilverLiningIntensity;
+            world.VolumetricClouds.SilverLiningSpread = vc.SilverLiningSpread;
+            world.VolumetricClouds.MultiScatterContribution = vc.MultiScatterContribution;
+            world.VolumetricClouds.WindSpeedScale = vc.WindSpeedScale;
+            world.VolumetricClouds.ShadowExtentMeters = vc.ShadowExtentMeters;
+            world.VolumetricClouds.ShadowIntensity = vc.ShadowIntensity;
+            world.VolumetricClouds.TemporalBlendFactor = vc.TemporalBlendFactor;
+            world.VolumetricClouds.MaxRaymarchSteps = vc.MaxRaymarchSteps;
+            world.VolumetricClouds.Albedo = vc.Albedo;
+            break;
+        }
+
         // 6. Mesh instances extraction
         std::shared_ptr<SceneExtractionMaterialCache> matCacheHolder;
         auto getMatCache = [&]() -> SceneExtractionMaterialCache* {

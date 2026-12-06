@@ -12,6 +12,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -149,6 +150,7 @@ namespace Kite {
           m_SubsurfaceScatteringPass(std::make_unique<Passes::SubsurfaceScatteringPass>()),
           m_FroxelFogPass(std::make_unique<Passes::FroxelFogPass>()),
           m_PhysicalAtmospherePass(std::make_unique<Passes::PhysicalAtmospherePass>()),
+          m_VolumetricCloudPass(std::make_unique<Passes::VolumetricCloudPass>()),
           m_DDGIPass(std::make_unique<Passes::DDGIPass>()),
           m_PostProcessPass(std::make_unique<Passes::PostProcessPass>()),
           m_ShadowPass(std::make_unique<Passes::ShadowPass>()),
@@ -332,6 +334,9 @@ namespace Kite {
         if (m_PhysicalAtmospherePass && !m_PhysicalAtmospherePass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Physical atmosphere GPU resources are unavailable");
         }
+        if (m_VolumetricCloudPass && !m_VolumetricCloudPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: Volumetric cloud GPU resources are unavailable");
+        }
         if (!m_FroxelFogPass->Init(device)) {
             KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
@@ -493,6 +498,7 @@ namespace Kite {
         if (m_ReflectionCapturePass) m_ReflectionCapturePass->Shutdown();
         if (m_FroxelFogPass) m_FroxelFogPass->Shutdown();
         if (m_PhysicalAtmospherePass) m_PhysicalAtmospherePass->Shutdown();
+        if (m_VolumetricCloudPass) m_VolumetricCloudPass->Shutdown();
         if (m_DDGIPass) m_DDGIPass->Shutdown();
         if (m_GeometrySurfacePass) m_GeometrySurfacePass->Shutdown();
         if (m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass->Shutdown();
@@ -667,6 +673,7 @@ namespace Kite {
             bool ReflectionCapture = false;
             bool FroxelFog = false;
             bool PhysicalAtmosphere = false;
+            bool VolumetricClouds = false;
             bool DDGI = false;
             bool Subsurface = false;
             bool PostProcess = false;
@@ -714,6 +721,7 @@ namespace Kite {
             matchIf(contains("pick") || contains("objectid"), flags.ObjectPicker);
             matchIf(contains("skybox"), flags.SkyboxAndResolve);
             matchIf(contains("physicalatmosphere") || contains("skybox"), flags.PhysicalAtmosphere);
+            matchIf(contains("volumetriccloud") || contains("cloud"), flags.VolumetricClouds);
             matchIf(contains("shadow"), flags.Shadow);
             matchIf(contains("forwardpbr") || contains("materialsurface"), flags.ForwardOpaque);
             if (contains("materialsurface")) {
@@ -829,6 +837,9 @@ namespace Kite {
         }
         if (flags.PhysicalAtmosphere && m_PhysicalAtmospherePass) {
             (void)m_PhysicalAtmospherePass->ReloadShaders(*m_Device);
+        }
+        if (flags.VolumetricClouds && m_VolumetricCloudPass) {
+            (void)m_VolumetricCloudPass->ReloadShaders(*m_Device);
         }
         if (flags.DDGI && m_DDGIPass) {
             m_DDGIPass->Shutdown();

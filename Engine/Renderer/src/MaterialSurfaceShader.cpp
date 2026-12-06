@@ -55,7 +55,8 @@ namespace Kite {
         }
         if (resource.Type == RHIResourceType::Texture && resource.Space == 5) {
             return (resource.BindPoint == 0 && resource.Name == "u_FroxelIntegrated") ||
-                   (resource.BindPoint == 1 && resource.Name == "u_FroxelMedia");
+                   (resource.BindPoint == 1 && resource.Name == "u_FroxelMedia") ||
+                   (resource.BindPoint == 2 && resource.Name == "u_CloudShadowMap");
         }
         if (resource.Type == RHIResourceType::Texture && resource.Space == 4) {
             static constexpr std::string_view space4Names[]{
@@ -111,7 +112,7 @@ namespace Kite {
                 : buffer.Name == "VFXDrawConstantsBuffer" ? 256u
                 : buffer.Name == "CascadeReceiver" ? 304u
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
-                : buffer.Name == "VolumetricFogConstants" ? 352u
+                : buffer.Name == "VolumetricFogConstants" ? 368u
                 : buffer.Name == "DDGIConstants" ? 256u
                 : buffer.Name == "EngineWind" ? 1072u
                 : buffer.Name == "VSMReceiverConstants" ? 256u

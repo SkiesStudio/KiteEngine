@@ -35,6 +35,8 @@ namespace Kite::Passes {
         bool UseVSM = false;
         RenderGraph::Resource AerialPerspectiveLUT{};
         bool UseAerialPerspective = false;
+        RenderGraph::Resource CloudShadowMap{};
+        bool UseCloudShadow = false;
     };
 
     struct FroxelFogRecordInputs {
@@ -60,6 +62,7 @@ namespace Kite::Passes {
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
         const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        const RHI::RHITexture* CloudShadowMap = nullptr;
     };
 
     struct FroxelFogFrameBinding {
@@ -87,6 +90,7 @@ namespace Kite::Passes {
         bool NeedsColorCopy = true;
         bool NeedsDepthCopy = true;
         const RHI::RHITexture* AerialPerspectiveLUT = nullptr;
+        const RHI::RHITexture* CloudShadowMap = nullptr;
     };
 
     class FroxelFogPass final : public IRenderPass {

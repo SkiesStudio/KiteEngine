@@ -150,12 +150,16 @@ namespace Kite::Passes {
                 sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
             !slot.LightBuffer.Init(*m_Device) ||
             !slot.WindConstantBuffer.Init(RHIBufferDesc::Constant(
-                (sizeof(RenderWindEnvironment) + 255u) & ~255u, RHIMemoryLocation::HostUpload, "ForwardWindCB"))) {
+                (sizeof(RenderWindEnvironment) + 255u) & ~255u, RHIMemoryLocation::HostUpload, "ForwardWindCB")) ||
+            !slot.OpaqueFogConstantBuffer.Init(RHIBufferDesc::Constant(
+                sizeof(RHIVolumetricFogConstants), RHIMemoryLocation::HostUpload, "ForwardOpaqueFogCB"))) {
             return false;
         }
         {
             std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
-            if (!slot.WindConstantBuffer.UpdateData(paddedWind.data(), paddedWind.size())) {
+            const RHIVolumetricFogConstants defaultOpaqueFog{};
+            if (!slot.WindConstantBuffer.UpdateData(paddedWind.data(), paddedWind.size()) ||
+                !slot.OpaqueFogConstantBuffer.UpdateData(&defaultOpaqueFog, sizeof(defaultOpaqueFog))) {
                 return false;
             }
         }
@@ -240,7 +244,8 @@ namespace Kite::Passes {
         auto emptyFroxel = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
         if (!slot.ForwardFogFallbackDescriptorSet || !emptyFroxel || !emptyFroxel->GetSRV() ||
             !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 0, 0, emptyFroxel->GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 1, 0, emptyFroxel->GetSRV())) {
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 1, 0, emptyFroxel->GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 2, 0, whiteTex->GetSRV())) {
             return false;
         }
         slot.ForwardFogSets.clear();
@@ -248,7 +253,8 @@ namespace Kite::Passes {
             auto* set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
             if (!set ||
                 !slot.DescriptorPool.UpdateTexture(set, 0, 0, emptyFroxel->GetSRV()) ||
-                !slot.DescriptorPool.UpdateTexture(set, 1, 0, emptyFroxel->GetSRV())) {
+                !slot.DescriptorPool.UpdateTexture(set, 1, 0, emptyFroxel->GetSRV()) ||
+                !slot.DescriptorPool.UpdateTexture(set, 2, 0, whiteTex->GetSRV())) {
                 return false;
             }
             slot.ForwardFogSets.push_back(set);
@@ -571,6 +577,7 @@ namespace Kite::Passes {
             slot.LightBuffer.Shutdown();
             slot.SceneConstantBuffer.Shutdown();
             slot.WindConstantBuffer.Shutdown();
+            slot.OpaqueFogConstantBuffer.Shutdown();
             slot.DescriptorPool.Shutdown();
         }
         m_Slots.clear();
@@ -704,7 +711,7 @@ namespace Kite::Passes {
         occlusionAndProbeRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         occlusionAndProbeRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
-        nri::DescriptorRangeDesc forwardFogRanges[2]{};
+        nri::DescriptorRangeDesc forwardFogRanges[3]{};
         forwardFogRanges[0].baseRegisterIndex = 0;
         forwardFogRanges[0].descriptorNum = 1;
         forwardFogRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
@@ -713,6 +720,10 @@ namespace Kite::Passes {
         forwardFogRanges[1].descriptorNum = 1;
         forwardFogRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
         forwardFogRanges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        forwardFogRanges[2].baseRegisterIndex = 2;
+        forwardFogRanges[2].descriptorNum = 1;
+        forwardFogRanges[2].descriptorType = nri::DescriptorType::TEXTURE;
+        forwardFogRanges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
         nri::DescriptorRangeDesc skinningPaletteRange{};
         skinningPaletteRange.baseRegisterIndex = 0;
@@ -749,7 +760,7 @@ namespace Kite::Passes {
         descriptorSets[1].rangeNum = 1;
         descriptorSets[2].registerSpace = 5;
         descriptorSets[2].ranges = forwardFogRanges;
-        descriptorSets[2].rangeNum = 2;
+        descriptorSets[2].rangeNum = 3;
         descriptorSets[3].registerSpace = 6;
         descriptorSets[3].ranges = &skinningPaletteRange;
         descriptorSets[3].rangeNum = 1;

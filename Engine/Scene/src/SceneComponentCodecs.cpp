@@ -1132,6 +1132,69 @@ namespace Kite {
             RegisterReflectedCodec<VolumetricFogComponent>(codecs, std::move(desc));
         }
 
+        // 9b. VolumetricCloudComponent (Tier 2 Hooked Reflected)
+        {
+            TypeDescriptor desc;
+            desc.TypeName = "VolumetricCloudComponent";
+            desc.DisplayName = "Volumetric Clouds";
+            desc.Category = "Environment";
+            desc.Tier = ReflectionTier::HookedReflected;
+            desc.Properties = {
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::Enabled>("Enabled", PropertyType::Bool),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::BottomAltitudeKm>("BottomAltitudeKm", PropertyType::Float)
+                    .WithRange(0.1f, 30.0f, 0.1f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::TopAltitudeKm>("TopAltitudeKm", PropertyType::Float)
+                    .WithRange(0.5f, 50.0f, 0.1f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::Coverage>("Coverage", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::Density>("Density", PropertyType::Float)
+                    .WithRange(0.0f, 0.5f, 0.002f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::DetailErosion>("DetailErosion", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.01f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::SilverLiningIntensity>("SilverLiningIntensity", PropertyType::Float)
+                    .WithRange(0.0f, 4.0f, 0.05f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::SilverLiningSpread>("SilverLiningSpread", PropertyType::Float)
+                    .WithRange(0.05f, 1.0f, 0.02f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::MultiScatterContribution>("MultiScatterContribution", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.02f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::WindSpeedScale>("WindSpeedScale", PropertyType::Float)
+                    .WithRange(0.0f, 10.0f, 0.05f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::ShadowExtentMeters>("ShadowExtentMeters", PropertyType::Float)
+                    .WithRange(500.0f, 50000.0f, 100.0f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::ShadowIntensity>("ShadowIntensity", PropertyType::Float)
+                    .WithRange(0.0f, 1.0f, 0.02f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::TemporalBlendFactor>("TemporalBlendFactor", PropertyType::Float)
+                    .WithRange(0.0f, 0.96f, 0.02f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::MaxRaymarchSteps>("MaxRaymarchSteps", PropertyType::UInt32)
+                    .WithRange(16.0f, 128.0f, 4.0f),
+                MakeProperty<VolumetricCloudComponent, &VolumetricCloudComponent::Albedo>("Albedo", PropertyType::Color3)
+            };
+            desc.PostDeserializeClampFn = [](void* component) {
+                auto& c = *static_cast<VolumetricCloudComponent*>(component);
+                c.BottomAltitudeKm = std::isfinite(c.BottomAltitudeKm) ? std::clamp(c.BottomAltitudeKm, 0.1f, 30.0f) : 1.5f;
+                c.TopAltitudeKm = std::isfinite(c.TopAltitudeKm)
+                    ? std::clamp(c.TopAltitudeKm, c.BottomAltitudeKm + 0.25f, 60.0f)
+                    : (c.BottomAltitudeKm + 3.5f);
+                c.Coverage = std::isfinite(c.Coverage) ? std::clamp(c.Coverage, 0.0f, 1.0f) : 0.52f;
+                c.Density = std::isfinite(c.Density) ? std::clamp(c.Density, 0.0f, 0.5f) : 0.045f;
+                c.DetailErosion = std::isfinite(c.DetailErosion) ? std::clamp(c.DetailErosion, 0.0f, 1.0f) : 0.35f;
+                c.SilverLiningIntensity = std::isfinite(c.SilverLiningIntensity) ? std::clamp(c.SilverLiningIntensity, 0.0f, 4.0f) : 0.8f;
+                c.SilverLiningSpread = std::isfinite(c.SilverLiningSpread) ? std::clamp(c.SilverLiningSpread, 0.05f, 1.0f) : 0.6f;
+                c.MultiScatterContribution = std::isfinite(c.MultiScatterContribution) ? std::clamp(c.MultiScatterContribution, 0.0f, 1.0f) : 0.5f;
+                c.WindSpeedScale = std::isfinite(c.WindSpeedScale) ? std::clamp(c.WindSpeedScale, 0.0f, 10.0f) : 1.0f;
+                c.ShadowExtentMeters = std::isfinite(c.ShadowExtentMeters) ? std::clamp(c.ShadowExtentMeters, 500.0f, 50000.0f) : 8000.0f;
+                c.ShadowIntensity = std::isfinite(c.ShadowIntensity) ? std::clamp(c.ShadowIntensity, 0.0f, 1.0f) : 0.85f;
+                c.TemporalBlendFactor = std::isfinite(c.TemporalBlendFactor) ? std::clamp(c.TemporalBlendFactor, 0.0f, 0.96f) : 0.88f;
+                c.MaxRaymarchSteps = std::clamp(c.MaxRaymarchSteps, 16u, 128u);
+                if (std::isfinite(c.Albedo.x) && std::isfinite(c.Albedo.y) && std::isfinite(c.Albedo.z)) {
+                    c.Albedo = glm::clamp(c.Albedo, glm::vec3(0.0f), glm::vec3(2.0f));
+                } else {
+                    c.Albedo = glm::vec3(1.0f);
+                }
+            };
+            RegisterReflectedCodec<VolumetricCloudComponent>(codecs, std::move(desc));
+        }
+
         // 10. DDGIProbeGridComponent (Tier 1 Pure Reflected)
         {
             TypeDescriptor desc;

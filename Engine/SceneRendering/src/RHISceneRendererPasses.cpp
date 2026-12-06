@@ -7,6 +7,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/PhysicalAtmospherePass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/GTAOPass.hpp"
 #include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/HiZGenerationPass.hpp"
@@ -134,6 +135,7 @@ namespace Kite {
         bs.PlanarReflectionPass = m_PlanarReflectionPass.get();
         bs.FroxelFogPass = m_FroxelFogPass.get();
         bs.PhysicalAtmospherePass = m_PhysicalAtmospherePass.get();
+        bs.VolumetricCloudPass = m_VolumetricCloudPass.get();
         bs.TransparentAndRefractionPass = m_TransparentAndRefractionPass.get();
         bs.SkyboxAndResolvePass = m_SkyboxAndResolvePass.get();
         bs.PostProcessPass = m_PostProcessPass.get();

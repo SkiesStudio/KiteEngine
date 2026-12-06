@@ -213,6 +213,7 @@ namespace Kite {
         auto oct3 = inputs.ReflectionProbeOctSRVs[3] ? inputs.ReflectionProbeOctSRVs[3] : black->GetSRV();
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
+        auto cloudShadow = inputs.CloudShadowSRV ? inputs.CloudShadowSRV : white->GetSRV();
 
         const nri::Descriptor* readDescs[] = {
             inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(),
@@ -232,7 +233,8 @@ namespace Kite {
             ltc, ddgiIrrad, ddgiDist,
             oct0, oct1, oct2, oct3,
             transparentBlack->GetSRV(),
-            froxel
+            froxel,
+            cloudShadow
         };
         for (const nri::Descriptor* d : readDescs) {
             if (d) ok = ok && graph.DeclareRead(passName, d);
@@ -336,7 +338,8 @@ namespace Kite {
             transparentBlack->GetSRV(),
             transparentBlack->GetSRV()
         };
-        const std::array<nri::Descriptor*, 2> space5SRVs = { froxel, froxel };
+        nri::Descriptor* cloudShadowSRV = inputs.CloudShadowSRV ? inputs.CloudShadowSRV : white->GetSRV();
+        const std::array<nri::Descriptor*, 3> space5SRVs = { froxel, froxel, cloudShadowSRV };
 
         const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
                                 inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&

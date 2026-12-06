@@ -480,6 +480,21 @@ namespace Kite::Passes {
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 0, 13, fallbackDBufferSRVs)) {
             return RenderPassResult::Failed("LightingAndShadows: occlusion/probe descriptor update failed");
         }
+        {
+            RHIVolumetricFogConstants opaqueFogConsts{};
+            nri::Descriptor* cloudShadowSRV = neutral->GetSRV();
+            if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows) {
+                opaqueFogConsts.CloudShadowParams = fs.Atmosphere->CloudShadowParams;
+                if (fs.Atmosphere->CloudShadowMapTex && fs.Atmosphere->CloudShadowMapTex->IsValid() &&
+                    fs.Atmosphere->CloudShadowMapTex->GetSRV()) {
+                    cloudShadowSRV = fs.Atmosphere->CloudShadowMapTex->GetSRV();
+                }
+            }
+            if (!activeSlot.OpaqueFogConstantBuffer.UpdateData(&opaqueFogConsts, sizeof(opaqueFogConsts)) ||
+                !activeSlot.DescriptorPool.UpdateTexture(activeSlot.ForwardFogFallbackDescriptorSet, 2, 0, cloudShadowSRV)) {
+                return RenderPassResult::Failed("LightingAndShadows: cloud shadow descriptor update failed");
+            }
+        }
         if (!fs.UseGTAO && (settings.EnableGTAO || settings.EnableContactShadows)) {
             viewCtx.Diagnostics().AddFallback("occlusion_unavailable: single-sample depth/normal/storage required; neutral visibility");
         }
@@ -523,7 +538,7 @@ namespace Kite::Passes {
         }
         lightData.ReservedHeader[1].x = static_cast<float>(fs.Lighting.RectCount);
 
-        const bool useIBL = env.IsIBLAllowed() && (env.GetEnvironment().Ready() || env.IsPreparedManualIBL()) && lighting.EnvironmentLighting;
+        const bool useIBL = skyIBLAvailable;
         lightData.ReservedHeader[0].y = lighting.AmbientIntensity * (lighting.EnvironmentLighting ? env.GetEnvironment().SourceExposure() : 1.0f);
         lightData.ReservedHeader[0].z = lighting.EnvironmentLighting && !useIBL ? 1.f : 0.f;
         lightData.ReservedHeader[0].w = lighting.EnvironmentLighting && useIBL && world.Skybox.Type == 1 && std::isfinite(world.Skybox.EnvironmentRotation)

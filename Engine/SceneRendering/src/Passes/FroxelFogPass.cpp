@@ -7,6 +7,7 @@
 #include <Kite/ScenePassConstants.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/RHI/RHIViewTargets.hpp>
 #include <cmath>
@@ -207,6 +208,7 @@ namespace Kite::Passes {
             makeRange(4, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
             makeRange(5, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
             makeRange(1, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
+            makeRange(7, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
         };
         nri::DescriptorRangeDesc injectStorageRanges[4] = {
             makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER),
@@ -472,6 +474,10 @@ namespace Kite::Passes {
                 }
             }
             if (SupportsShadowInjection()) {
+                if (!m_Frame->Resources.UseCloudShadow && RHIMaterial::GetDefaultWhiteTexture() &&
+                    !context.Graph->DeclareRead("FogInject", RHIMaterial::GetDefaultWhiteTexture()->GetSRV())) {
+                    return RenderPassResult::Failed("FroxelFogPass: cloud shadow fallback declaration failed");
+                }
                 if (!m_Frame->CascadeCBV || !m_Frame->LocalShadowCBV ||
                     !context.Graph->DeclareRead("FogInject", m_Frame->CascadeCBV) ||
                     !context.Graph->DeclareRead("FogInject", m_Frame->LocalShadowCBV)) {
@@ -535,7 +541,8 @@ namespace Kite::Passes {
             m_Frame->OpaqueColor, m_Frame->OpaqueDepth,
             m_Frame->LightCBV, m_Frame->CascadeCBV, m_Frame->LocalShadowCBV,
             cascadeAtlas, localAtlas, m_Frame->FrameState,
-            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->AerialPerspectiveLUT};
+            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy,
+            m_Frame->AerialPerspectiveLUT, m_Frame->CloudShadowMap};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("FroxelFogPass: recording failed");
@@ -613,6 +620,9 @@ namespace Kite::Passes {
         }
         if (r.UseVSM) {
             injectUsages.push_back({r.VSMPhysicalPages, Layout::ShaderResource});
+        }
+        if (r.UseCloudShadow) {
+            injectUsages.push_back({r.CloudShadowMap, Layout::ShaderResource});
         }
         injectUsages.push_back({r.FroxelScattering, Layout::ShaderResourceStorage, Access::Write});
         graph.AddPass("FogInject", RenderGraph::PassQueue::AsyncCompute, std::move(injectUsages));
@@ -702,9 +712,13 @@ namespace Kite::Passes {
             auto* localShadowCBV = i.LocalShadowCBV;
             auto* cascadeAtlas = i.CascadeAtlas;
             auto* localAtlas = i.LocalShadowAtlas;
-            if (!cascadeCBV || !localShadowCBV || !cascadeAtlas || !localAtlas || !injectTextureSet ||
+            nri::Descriptor* cloudShadowSRV = (i.CloudShadowMap && i.CloudShadowMap->IsValid() && i.CloudShadowMap->GetSRV())
+                ? i.CloudShadowMap->GetSRV()
+                : (RHIMaterial::GetDefaultWhiteTexture() ? RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
+            if (!cascadeCBV || !localShadowCBV || !cascadeAtlas || !localAtlas || !injectTextureSet || !cloudShadowSRV ||
                 !pool.UpdateTexture(injectTextureSet, 0, 0, cascadeAtlas->GetSRV()) ||
                 !pool.UpdateTexture(injectTextureSet, 1, 0, localAtlas->GetSRV()) ||
+                !pool.UpdateTexture(injectTextureSet, 3, 0, cloudShadowSRV) ||
                 !recorder.BindDescriptor(0, injectTextureSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }

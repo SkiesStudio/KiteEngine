@@ -18,8 +18,23 @@ cbuffer VolumetricFogConstants : register(KITE_FROXEL_CONSTANTS_REGISTER, space0
     float4x4 u_FogPrevViewProjection;
     float4   u_FogPrevViewDepthRow;
     float4   u_FogTemporalParams;
+    float4   u_FogCloudShadowParams;
 };
 #endif
+
+float KiteSampleCloudShadow(Texture2D<float> shadowMap,
+                            SamplerState linearSampler,
+                            float3 worldPos,
+                            float4 params) {
+    if (params.z <= 0.0 || params.w <= 0.0) {
+        return 1.0;
+    }
+    float2 uv = (worldPos.xz - params.xy) * params.z;
+    float edgeDist = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    float edgeFade = 1.0 - smoothstep(0.45, 0.50, edgeDist);
+    float shadow = shadowMap.SampleLevel(linearSampler, clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0)), 0.0);
+    return lerp(1.0, saturate(shadow), edgeFade);
+}
 
 float FroxelSliceDepth(float sliceIndex, float gridD, float nearZ, float logRatio) {
     return nearZ * exp(logRatio * (sliceIndex / max(gridD, 1.0)));

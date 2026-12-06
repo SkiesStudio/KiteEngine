@@ -255,6 +255,8 @@ namespace Kite::Passes {
         std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_Slots[m_ActiveSlot].ForwardFogSets; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
+        const RHI::RHIBuffer& GetOpaqueFogConstantBuffer() const { return m_Slots[m_ActiveSlot].OpaqueFogConstantBuffer; }
+        RHI::RHIBuffer& GetOpaqueFogConstantBuffer() { return m_Slots[m_ActiveSlot].OpaqueFogConstantBuffer; }
         const RHI::RHIBuffer& GetDefaultInstanceBuffer() const { return m_DefaultInstanceBuffer; }
         RHI::RHIBuffer& GetDefaultInstanceBuffer() { return m_DefaultInstanceBuffer; }
         RHI::RHIBuffer& GetSceneConstantBuffer() { return m_Slots[m_ActiveSlot].SceneConstantBuffer; }
@@ -279,6 +281,7 @@ namespace Kite::Passes {
             RHI::RHIBuffer SceneConstantBuffer;
             RHI::RHIMultiLightBuffer LightBuffer;
             RHI::RHIBuffer WindConstantBuffer;
+            RHI::RHIBuffer OpaqueFogConstantBuffer;
             RHI::RHIBuffer IndirectMaterialBuffer;
             uint32_t IndirectMaterialCapacity = 0u;
             nri::DescriptorSet* DefaultDescriptorSet = nullptr;

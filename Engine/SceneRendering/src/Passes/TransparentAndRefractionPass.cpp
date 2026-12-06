@@ -3,8 +3,10 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "ShadowPass.hpp"
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <algorithm>
 
 namespace Kite::Passes {
@@ -57,6 +59,9 @@ namespace Kite::Passes {
             uses.push_back({b.FogIntegrated, Layout::ShaderResource});
             uses.push_back({b.FogResolved, Layout::ShaderResource});
         }
+        if (fs.Atmosphere && fs.Atmosphere->UseCloudShadows && fs.Atmosphere->CloudShadowMapRes != UINT32_MAX) {
+            uses.push_back({fs.Atmosphere->CloudShadowMapRes, Layout::ShaderResource});
+        }
         if (fs.UseDDGI) {
             uses.push_back({b.DDGIOutput, Layout::ShaderResource});
             uses.push_back({b.DDGIDistanceOutput, Layout::ShaderResource});
@@ -103,17 +108,23 @@ namespace Kite::Passes {
                 chosenSet = b.ForwardPass->GetDescriptorPool().AllocateDescriptorSet(b.ForwardPass->GetPipelineLayout(), 2);
                 if (chosenSet) b.ForwardPass->GetForwardFogSets().push_back(chosenSet);
             }
-            if (!chosenSet ||
+            nri::Descriptor* cloudShadowSRV = (fs.Atmosphere && fs.Atmosphere->UseCloudShadows &&
+                                               fs.Atmosphere->CloudShadowMapTex && fs.Atmosphere->CloudShadowMapTex->IsValid() &&
+                                               fs.Atmosphere->CloudShadowMapTex->GetSRV())
+                ? fs.Atmosphere->CloudShadowMapTex->GetSRV()
+                : (RHI::RHIMaterial::GetDefaultWhiteTexture() ? RHI::RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr);
+            if (!chosenSet || !cloudShadowSRV ||
                 !graph.DeclareRead("Transparent", fs.TransparentFogCBV) ||
                 !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 0, 0, fs.FroxelIntegratedTex->GetSRV()) ||
                 !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 1, 0, fs.ResolvedFogMediaTex->GetSRV()) ||
+                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 2, 0, cloudShadowSRV) ||
                 !graph.DeclareRead("Transparent", chosenSet)) {
                 return RenderPassResult::Failed("Transparent: volumetric fog descriptor allocation/declaration failed");
             }
             fs.TransparentFogSet = chosenSet;
         } else {
             if (!graph.DeclareRead("Transparent", b.ForwardPass->GetForwardFogFallbackDescriptorSet()) ||
-                !graph.DeclareRead("Transparent", b.ForwardPass->GetDisabledFogConstantBuffer().GetCBV())) {
+                !graph.DeclareRead("Transparent", b.ForwardPass->GetOpaqueFogConstantBuffer().GetCBV())) {
                 return RenderPassResult::Failed("Transparent: fallback fog declaration failed");
             }
         }
@@ -159,7 +170,7 @@ namespace Kite::Passes {
 
         nri::Descriptor* activeFogCBV = (fs.UseFog && !fs.DrawList.TransparentQueue.empty())
             ? fs.TransparentFogCBV
-            : b.ForwardPass->GetDisabledFogConstantBuffer().GetCBV();
+            : b.ForwardPass->GetOpaqueFogConstantBuffer().GetCBV();
         nri::DescriptorSet* activeFogSet = (fs.UseFog && !fs.DrawList.TransparentQueue.empty())
             ? fs.TransparentFogSet
             : b.ForwardPass->GetForwardFogFallbackDescriptorSet();

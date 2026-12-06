@@ -679,8 +679,10 @@ namespace Kite::Passes {
                                 for (size_t ti = 0; ti < surface->Textures.size(); ++ti) {
                                     if (surface->Textures[ti].Address == address) desc = gres.Textures[ti]->GetSRV();
                                 }
-                                if (!desc && address.RegisterSpace == 5u && address.RegisterIndex < 2u) {
-                                    desc = (address.RegisterIndex == 0u) ? fogIntSRV : fogMediaSRV;
+                                if (!desc && address.RegisterSpace == 5u && address.RegisterIndex < 3u) {
+                                    desc = (address.RegisterIndex == 0u) ? fogIntSRV
+                                         : (address.RegisterIndex == 1u) ? fogMediaSRV
+                                         : whiteTex->GetSRV();
                                 }
                                 if (!desc && address.RegisterSpace == 4u) {
                                     if (address.RegisterIndex == 0u || address.RegisterIndex == 1u) {
@@ -856,7 +858,7 @@ namespace Kite::Passes {
                     !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 1u, 0u, {
                         opaqueColorSRV, softDepthSRV}) ||
                     !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space5Set, 0u, 0u, {
-                        fogIntSRV, fogMediaSRV}) ||
+                        fogIntSRV, fogMediaSRV, RHI::RHIMaterial::GetDefaultWhiteTexture()->GetSRV()}) ||
                     !UpdateSpace3Set(activeSlot, fs)) {
                     outError = "VFXTranslucentPass: failed to update scene/fog/cluster descriptor sets";
                     return false;

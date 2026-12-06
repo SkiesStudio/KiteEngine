@@ -71,6 +71,7 @@ namespace Kite {
         class PlanarReflectionPass;
         class FroxelFogPass;
         class PhysicalAtmospherePass;
+        class VolumetricCloudPass;
         class PostProcessPass;
         class ReflectionCapturePass;
         class DDGIPass;
@@ -579,6 +580,7 @@ namespace Kite {
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
         KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
+        KITE_API uint32_t GetVolumetricCloudsRootSignatureDwords() const;
         KITE_API bool HasPublishedDynamicSkyIBL() const;
         KITE_API uint32_t GetDynamicSkyIBLGeneration() const;
         KITE_API uint32_t GetDynamicSkyIBLRefreshCount() const;
@@ -730,6 +732,7 @@ namespace Kite {
         std::unique_ptr<Passes::SubsurfaceScatteringPass> m_SubsurfaceScatteringPass;
         std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
         std::unique_ptr<Passes::PhysicalAtmospherePass> m_PhysicalAtmospherePass;
+        std::unique_ptr<Passes::VolumetricCloudPass> m_VolumetricCloudPass;
         std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
         std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;

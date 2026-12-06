@@ -422,7 +422,7 @@ namespace Kite {
 
             nri::DescriptorRangeDesc s3Range{ 1u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s4Range{ 0u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
-            nri::DescriptorRangeDesc s5Range{ 0u, 2u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc s5Range{ 0u, 3u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorRangeDesc s8Ranges[4]{};
             s8Ranges[0] = { 0u, 3u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };

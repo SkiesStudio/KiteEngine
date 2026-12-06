@@ -4,6 +4,7 @@
 #include "SkyboxAndResolvePass.hpp"
 #include <Kite/ClusterLightCuller.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/ViewContext.hpp>
@@ -75,11 +76,14 @@ namespace Kite::Passes {
         ctx.ReflectionProbeCBV = EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
         ctx.ActiveForwardDDGICBV = ActiveForwardDDGICBV;
         ctx.WindCBV = ForwardPass ? ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
-        ctx.DisabledFogCBV = ForwardPass->GetDisabledFogConstantBuffer().GetCBV();
+        ctx.DisabledFogCBV = ForwardPass->GetOpaqueFogConstantBuffer().GetCBV();
         ctx.TransparentFogCBV = TransparentFogCBV;
         ctx.AdditiveFogCBV = AdditiveFogCBV;
         ctx.FroxelIntegratedSRV = FroxelIntegratedTex ? FroxelIntegratedTex->GetSRV() : nullptr;
         ctx.FroxelResolvedSRV = ResolvedFogMediaTex ? ResolvedFogMediaTex->GetSRV() : nullptr;
+        ctx.CloudShadowSRV = (Atmosphere && Atmosphere->UseCloudShadows &&
+                              Atmosphere->CloudShadowMapTex && Atmosphere->CloudShadowMapTex->IsValid())
+            ? Atmosphere->CloudShadowMapTex->GetSRV() : nullptr;
         ctx.GTAOResolvedSRV = (UseGTAO && ViewTargets && ViewTargets->GetGTAOResolved())
             ? ViewTargets->GetGTAOResolved()->GetSRV() : nullptr;
         ctx.AreaLightLTC = ForwardPass->GetAreaLightLTC().IsValid() ? &ForwardPass->GetAreaLightLTC() : nullptr;

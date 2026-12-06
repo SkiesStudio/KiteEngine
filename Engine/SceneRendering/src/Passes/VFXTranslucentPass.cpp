@@ -189,10 +189,10 @@ namespace Kite::Passes {
         space2Ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
         space2Ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
-        // Set 2 -> space5 (FroxelFog t0..t1)
+        // Set 2 -> space5 (FroxelFog t0..t1 + CloudShadowMap t2)
         nri::DescriptorRangeDesc space5Range{};
         space5Range.baseRegisterIndex = 0u;
-        space5Range.descriptorNum = 2u;
+        space5Range.descriptorNum = 3u;
         space5Range.descriptorType = nri::DescriptorType::TEXTURE;
         space5Range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         space5Range.flags = nri::DescriptorRangeBits::NONE;

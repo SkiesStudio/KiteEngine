@@ -136,6 +136,7 @@ Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
+Texture2D<float>  u_CloudShadowMap   : register(t2, space5);
 
 #include "PBRCommon.hlsli"
 #define KITE_VSM_ENABLED 1

@@ -18,7 +18,8 @@ namespace Kite::FroxelFogContract {
         glm::vec4 FroxelDepthParams{};       // Log depth ratio, near and far
         glm::mat4 PrevViewProjection{1.0f};
         glm::vec4 PrevViewDepthRow{};
-        glm::vec4 TemporalParams{};          // History weight (zero for seed frames)
+        glm::vec4 TemporalParams{};          // History weight, jitter, aerial dist, aerial intensity
+        glm::vec4 CloudShadowParams{};       // (originX, originZ, invExtent, shadowIntensity)
     };
     static_assert(sizeof(FroxelShaderConstants) == 512, "FroxelShaderConstants must be 512 bytes aligned!");
 

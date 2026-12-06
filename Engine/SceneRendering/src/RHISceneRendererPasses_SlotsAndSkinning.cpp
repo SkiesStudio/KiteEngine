@@ -4,6 +4,7 @@
 #include "Passes/ForwardOpaquePass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/FroxelFogPass.hpp"
+#include "Passes/VolumetricCloudPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
@@ -316,6 +317,38 @@ namespace Kite {
                 historyWeight, width, height)
             : RHIVolumetricFogConstants{};
 
+        if (s.atmosphere.UseVolumetricClouds && m_VolumetricCloudPass) {
+            bool cloudHasHist = false;
+            RHITexture* cloudCurr = nullptr;
+            RHITexture* cloudPrev = nullptr;
+            m_VolumetricCloudPass->PrepareViewHistory(
+                base.ViewKey, width, height, base.DeviceEpoch, true,
+                camera.GetPosition(), world.VolumetricClouds,
+                s.atmosphere.CloudShadowParams, cloudCurr, cloudPrev, cloudHasHist);
+            if (cloudCurr && cloudCurr->IsValid()) {
+                s.atmosphere.CloudColorTex = cloudCurr;
+                s.atmosphere.CloudPrevColorTex = cloudPrev;
+                s.atmosphere.CloudHasHistory = cloudHasHist;
+                s.atmosphere.CloudShadowMapTex = m_VolumetricCloudPass->GetCloudShadowMap();
+                s.atmosphere.UseCloudShadows =
+                    world.VolumetricClouds.Coverage > 0.001f &&
+                    world.VolumetricClouds.Density > 0.0001f &&
+                    world.VolumetricClouds.ShadowIntensity > 0.001f &&
+                    s.atmosphere.CloudShadowMapTex && s.atmosphere.CloudShadowMapTex->IsValid();
+                s.atmosphere.CloudColorRes = graph.Import("VolumetricCloudColor", cloudCurr->GetNative(), false);
+                s.atmosphere.CloudPrevColorRes = (cloudHasHist && cloudPrev && cloudPrev->IsValid())
+                    ? graph.Import("VolumetricCloudPrev", cloudPrev->GetNative(), true)
+                    : output;
+                s.atmosphere.CloudShadowMapRes = s.atmosphere.UseCloudShadows
+                    ? graph.Import("CloudShadowMap", s.atmosphere.CloudShadowMapTex->GetNative(), true)
+                    : output;
+            } else {
+                s.atmosphere.UseVolumetricClouds = false;
+            }
+        }
+        s.activeFogConstants.CloudShadowParams = s.atmosphere.UseCloudShadows
+            ? s.atmosphere.CloudShadowParams : glm::vec4(0.0f);
+
         using ColorSlot = BlackboardBaseTargets::ColorSlot;
         RHITexture* slotATex = !base.UseMSAA
             ? (base.UseToneMap ? m_IntermediateHDRTarget : (fxaaIsPrimary ? m_IntermediateFXAATarget : nullptr)) : nullptr;
@@ -395,6 +428,22 @@ namespace Kite {
                 lt.PlanarNeedsColorCopy = true;
             }
             nextDepthPass(lt.PlanarDepthTex, lt.PlanarDepthRes, lt.PlanarNeedsDepthCopy);
+        }
+
+        if (s.atmosphere.UseVolumetricClouds) {
+            ColorSlot cloudColorSlot = curColor;
+            if (!cloudColorSlot.RTV) {
+                cloudColorSlot = { nullptr, base.BaseSceneColorRes, base.BaseSceneTargetTexture, base.BaseSceneTargetRTV };
+            }
+            s.atmosphere.CloudColorTargetTex = cloudColorSlot.Tex;
+            s.atmosphere.CloudTargetRes = cloudColorSlot.Res;
+            s.atmosphere.CloudColorTargetRTV = cloudColorSlot.RTV;
+            nextDepthPass(s.atmosphere.CloudDepthTex, s.atmosphere.CloudDepthRes, s.atmosphere.CloudNeedsDepthCopy);
+            if (!s.atmosphere.CloudColorTargetRTV || !s.atmosphere.CloudDepthTex || !s.atmosphere.CloudDepthTex->GetSRV()) {
+                s.atmosphere.UseVolumetricClouds = false;
+                s.atmosphere.UseCloudShadows = false;
+                s.activeFogConstants.CloudShadowParams = glm::vec4(0.0f);
+            }
         }
 
         pp.FogDepthTex = m_OpaqueSceneDepth;

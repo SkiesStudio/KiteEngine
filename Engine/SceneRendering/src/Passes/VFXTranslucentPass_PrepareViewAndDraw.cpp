@@ -55,10 +55,13 @@ namespace Kite::Passes {
         }
         if (!hasStageDraws) return true;
 
-        if (!activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 1u, 0u, {
+        nri::Descriptor* cloudShadowSRV = RHI::RHIMaterial::GetDefaultWhiteTexture()
+            ? RHI::RHIMaterial::GetDefaultWhiteTexture()->GetSRV() : nullptr;
+        if (!cloudShadowSRV ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space2Set, 1u, 0u, {
                 opaqueColorSRV, softDepthSRV}) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.Space5Set, 0u, 0u, {
-                fogIntSRV, fogMediaSRV}) ||
+                fogIntSRV, fogMediaSRV, cloudShadowSRV}) ||
             !UpdateSpace3Set(activeSlot, fs)) {
             outError = "VFXTranslucentPass: failed to refresh translucent stage descriptor sets";
             return false;

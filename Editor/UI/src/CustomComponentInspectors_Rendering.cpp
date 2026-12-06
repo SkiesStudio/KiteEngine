@@ -371,10 +371,11 @@ namespace Kite {
             DrawCustomComponentCard<SkyboxComponent>("Skybox & Environment", ctx.SelectedEntity, [&](SkyboxComponent& sbc) {
                 ImGui::Checkbox("Enable Skybox", &sbc.Enabled);
                 ImGui::Checkbox("Environment Lighting", &sbc.EnvironmentLighting);
-                const char* skyboxTypes[] = { "Procedural Atmospheric", "HDR Cubemap (IBL)" };
-                int currentType = (sbc.Type == SkyboxType::HDRCubemap) ? 1 : 0;
+                const char* skyboxTypes[] = { "Procedural Atmospheric", "HDR Cubemap (IBL)", "Physical Atmosphere (Hillaire 2020)" };
+                int currentType = static_cast<int>(sbc.Type);
+                if (currentType < 0 || currentType > 2) currentType = 0;
                 if (ImGui::Combo("Skybox Type", &currentType, skyboxTypes, IM_ARRAYSIZE(skyboxTypes))) {
-                    sbc.Type = (currentType == 1) ? SkyboxType::HDRCubemap : SkyboxType::ProceduralAtmospheric;
+                    sbc.Type = static_cast<SkyboxType>(currentType);
                 }
                 if (sbc.Type == SkyboxType::HDRCubemap) {
                     char hdrBuf[260]{};
@@ -388,6 +389,25 @@ namespace Kite {
                     ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
                     ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
                     ImGui::SliderFloat("Environment Rotation", &sbc.EnvironmentRotation, -360.0f, 360.0f, "%.1f deg");
+                } else if (sbc.Type == SkyboxType::PhysicalAtmosphere) {
+                    ImGui::SliderFloat("Radiance / Intensity", &sbc.Intensity, 0.0f, 5.0f, "%.2f");
+                    ImGui::SliderFloat("Exposure", &sbc.Exposure, 0.1f, 5.0f, "%.2f");
+                    ImGui::SliderFloat("Sun Disk Size", &sbc.SunSize, 0.002f, 0.15f, "%.4f rad");
+                    ImGui::Checkbox("Sync with Directional Sun Light", &sbc.SyncWithSun);
+                    if (!sbc.SyncWithSun) {
+                        ImGui::SliderFloat("Custom Sun Azimuth", &sbc.CustomAzimuth, 0.0f, 360.0f, "%.1f deg");
+                        ImGui::SliderFloat("Custom Sun Elevation", &sbc.CustomElevation, -10.0f, 89.0f, "%.1f deg");
+                    }
+                    if (ImGui::CollapsingHeader("Atmosphere Scattering (Hillaire 2020)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        ImGui::DragFloat("Planet Radius (km)", &sbc.PlanetRadiusKm, 10.0f, 100.0f, 20000.0f, "%.1f");
+                        ImGui::DragFloat("Atmosphere Height (km)", &sbc.AtmosphereHeightKm, 1.0f, 10.0f, 300.0f, "%.1f");
+                        ImGui::DragFloat("Rayleigh Scale Height (km)", &sbc.RayleighScaleHeightKm, 0.1f, 0.5f, 30.0f, "%.2f");
+                        ImGui::DragFloat("Mie Scattering (1/km)", &sbc.MieScattering, 0.0002f, 0.0f, 0.05f, "%.5f");
+                        ImGui::SliderFloat("Mie Anisotropy (g)", &sbc.MieAnisotropy, 0.0f, 0.95f, "%.2f");
+                        ImGui::SliderFloat("Weather Turbidity", &sbc.AtmosphericWeatherTurbidity, 0.1f, 5.0f, "%.2f");
+                        ImGui::DragFloat("Aerial Perspective Distance (km)", &sbc.AerialPerspectiveDistanceKm, 0.5f, 1.0f, 128.0f, "%.1f");
+                        ImGui::SliderFloat("Aerial Perspective Intensity", &sbc.AerialPerspectiveIntensity, 0.0f, 2.0f, "%.2f");
+                    }
                 } else {
                     ImGui::Checkbox("Hemisphere Ambient Lighting", &sbc.HemisphereAmbient);
                     ImGui::ColorEdit3("Zenith Color", glm::value_ptr(sbc.ZenithColor));
@@ -547,6 +567,29 @@ namespace Kite {
             }, true, nullptr, true);
         }
 
+        void DrawVolumetricCloudInspector(const InspectorDrawContext& ctx) {
+            DrawCustomComponentCard<VolumetricCloudComponent>("Volumetric Clouds", ctx.SelectedEntity, [&](VolumetricCloudComponent& vc) {
+                ImGui::Checkbox("Enabled", &vc.Enabled);
+                ImGui::DragFloat("Bottom Altitude (km)", &vc.BottomAltitudeKm, 0.1f, 0.1f, 30.0f, "%.2f");
+                ImGui::DragFloat("Top Altitude (km)", &vc.TopAltitudeKm, 0.1f, vc.BottomAltitudeKm + 0.25f, 60.0f, "%.2f");
+                ImGui::SliderFloat("Coverage", &vc.Coverage, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Density", &vc.Density, 0.0f, 0.25f, "%.4f");
+                ImGui::SliderFloat("Detail Erosion", &vc.DetailErosion, 0.0f, 1.0f, "%.2f");
+                ImGui::ColorEdit3("Albedo", glm::value_ptr(vc.Albedo));
+                ImGui::SliderFloat("Silver Lining Intensity", &vc.SilverLiningIntensity, 0.0f, 4.0f, "%.2f");
+                ImGui::SliderFloat("Silver Lining Spread", &vc.SilverLiningSpread, 0.05f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Multi-Scatter", &vc.MultiScatterContribution, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Wind Speed Scale", &vc.WindSpeedScale, 0.0f, 5.0f, "%.2f");
+                ImGui::DragFloat("Shadow Extent (m)", &vc.ShadowExtentMeters, 100.0f, 500.0f, 50000.0f, "%.0f");
+                ImGui::SliderFloat("Shadow Intensity", &vc.ShadowIntensity, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Temporal Blend", &vc.TemporalBlendFactor, 0.0f, 0.96f, "%.2f");
+                int steps = static_cast<int>(vc.MaxRaymarchSteps);
+                if (ImGui::SliderInt("Max Raymarch Steps", &steps, 16, 128)) {
+                    vc.MaxRaymarchSteps = static_cast<uint32_t>(std::clamp(steps, 16, 128));
+                }
+            }, true, nullptr, true);
+        }
+
     } // namespace
 
     void RegisterBuiltinCustomInspectors_Rendering() {
@@ -563,6 +606,9 @@ namespace Kite {
 
         CustomInspectorEntry sky; sky.DrawCardFn = DrawSkyboxInspector;
         reg.Register("SkyboxComponent", std::move(sky));
+
+        CustomInspectorEntry cloud; cloud.DrawCardFn = DrawVolumetricCloudInspector;
+        reg.Register("VolumetricCloudComponent", std::move(cloud));
 
         CustomInspectorEntry probe; probe.DrawCardFn = DrawReflectionProbeInspector;
         reg.Register("ReflectionProbeComponent", std::move(probe));

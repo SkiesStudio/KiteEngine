@@ -19,6 +19,7 @@ cbuffer EngineScene : register(b1, space0) {
 #include "FroxelFogCommon.hlsli"
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia : register(t1, space5);
+Texture2D<float>  u_CloudShadowMap : register(t2, space5);
 
 // Shared lighting contract with ForwardPBR.  Graph materials use the same
 // uploaded light buffer and shadow receiver data as the built-in path; they do
@@ -823,7 +824,8 @@ float3 KiteEvaluateParticleVolumetricWrap(PSInput input, VFXEmitterHeader hdr, M
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
     float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, N);
     float3 sunDir = KiteSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, float3(0.0, 1.0, 0.0));
-    float3 sunRadiance = u_SunLight.ColorAndAmbient.rgb * (u_SunLight.DirectionAndIlluminance.w * DIRECT_LUX_TO_RADIANCE);
+    float cloudVis = KiteSampleCloudShadow(u_CloudShadowMap, KITE_FOG_SAMPLER, input.WorldPos, u_FogCloudShadowParams);
+    float3 sunRadiance = u_SunLight.ColorAndAmbient.rgb * (u_SunLight.DirectionAndIlluminance.w * DIRECT_LUX_TO_RADIANCE) * cloudVis;
     float3 ambientLight = u_SunLight.AmbientColor.rgb * u_SunLight.ColorAndAmbient.w;
 
     float wrap = max(0.0, hdr.LightingAndStretch.x);

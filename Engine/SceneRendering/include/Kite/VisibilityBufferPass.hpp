@@ -77,6 +77,7 @@ namespace Kite {
         nri::Descriptor* FroxelFogCBV = nullptr;
         nri::Descriptor* DDGICBV = nullptr;
         nri::Descriptor* WindCBV = nullptr;
+        nri::Descriptor* CloudShadowSRV = nullptr;
 
         // space2 shared environment/shadow SRVs (optional)
         nri::Descriptor* IrradianceSRV = nullptr;

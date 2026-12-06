@@ -651,8 +651,12 @@ namespace Kite::Passes {
         in.CascadeReceiverCBV = fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV();
         in.LocalShadowCBV = fs.ShadowsPass->GetLocalShadows().GetConstantsCBV();
         in.ReflectionProbeCBV = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
+        in.FroxelFogCBV = fs.ForwardPass->GetOpaqueFogConstantBuffer().GetCBV();
         in.DDGICBV = fs.ActiveForwardDDGICBV;
         in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.CloudShadowSRV = (fs.Atmosphere && fs.Atmosphere->UseCloudShadows &&
+                             fs.Atmosphere->CloudShadowMapTex && fs.Atmosphere->CloudShadowMapTex->IsValid())
+            ? fs.Atmosphere->CloudShadowMapTex->GetSRV() : nullptr;
         in.IrradianceSRV = fs.EnvCoordinator->ActiveIrradiance() ? fs.EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
         in.PrefilterSRV = fs.EnvCoordinator->ActivePrefilter() ? fs.EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
         in.BRDFLUTSRV = fs.EnvCoordinator->ActiveBRDF() ? fs.EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;

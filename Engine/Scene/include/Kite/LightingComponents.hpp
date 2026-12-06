@@ -289,4 +289,22 @@ namespace Kite {
         }
     };
 
+    struct VolumetricCloudComponent {
+        bool Enabled = true;
+        float BottomAltitudeKm = 1.5f;
+        float TopAltitudeKm = 5.0f;
+        float Coverage = 0.52f;
+        float Density = 0.045f;
+        float DetailErosion = 0.35f;
+        float SilverLiningIntensity = 0.8f;
+        float SilverLiningSpread = 0.6f;
+        float MultiScatterContribution = 0.5f;
+        float WindSpeedScale = 1.0f;
+        float ShadowExtentMeters = 8000.0f;
+        float ShadowIntensity = 0.85f;
+        float TemporalBlendFactor = 0.88f;
+        uint32_t MaxRaymarchSteps = 48u;
+        glm::vec3 Albedo{ 1.0f, 1.0f, 1.0f };
+    };
+
 } // namespace Kite
