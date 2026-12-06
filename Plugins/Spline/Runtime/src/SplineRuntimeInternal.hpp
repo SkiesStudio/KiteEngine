@@ -7,6 +7,7 @@
 #include <KiteSpline/SplineFollower.hpp>
 #include <KiteSpline/SplineJunction.hpp>
 #include <KiteSpline/SplineMeshDeformer.hpp>
+#include <KiteSpline/SplineScatter.hpp>
 #include <KiteSpline/SplineWaterRibbon.hpp>
 #include <cstdint>
 #include <string>
@@ -19,6 +20,7 @@ using Data = KiteSpline::NativeSpline;
 using FollowerData = KiteSpline::NativeSplineFollower;
 using JunctionData = KiteSpline::NativeSplineJunction;
 using WaterRibbonData = KiteSpline::NativeWaterRibbon;
+using ScatterData = KiteSpline::NativeSplineScatter;
 
 inline constexpr std::uint64_t kWorldQueryProviderId = 1u;
 inline constexpr std::uint64_t kNavProviderId = 1u;
@@ -57,6 +59,7 @@ extern std::uint64_t Owner;
 extern std::unordered_map<SceneEntityKey, Data*, SceneEntityKeyHash> SceneSplines;
 extern std::unordered_map<SceneEntityKey, JunctionData*, SceneEntityKeyHash> SceneJunctions;
 extern std::unordered_map<SceneEntityKey, WaterRibbonData*, SceneEntityKeyHash> SceneWaterRibbons;
+extern std::unordered_map<SceneEntityKey, ScatterData*, SceneEntityKeyHash> SceneScatters;
 extern SplineCacheStats CacheStats;
 
 void TransformPoint(const Kite::SDK::Transform& t, const float* point, float* out);
@@ -85,14 +88,20 @@ std::vector<KiteSpline::ResolvedJunctionArm> ResolveJunctionArmsWorldToLocal(con
 void DestroyJunctionRuntimeHandles(JunctionData& junction);
 void RebuildJunctionPresentation(JunctionData& junction, bool buildPhysicsIfReady);
 void NotifyJunctionModifiedImpl(JunctionData& junction);
+bool SnapConnectedArmsToJunctionImpl(JunctionData& junction);
 
 void DestroyWaterRibbonRuntimeHandles(WaterRibbonData& ribbon);
 void RebuildWaterRibbonPresentation(WaterRibbonData& ribbon);
+
+void DestroyScatterRuntimeHandles(ScatterData& scatter);
+void RebuildSplineScatterPresentation(ScatterData& scatter);
+void RelinkScattersForSpline(std::uint64_t sceneId, std::uint64_t splineEntityId);
 
 void RegisterSplineComponentHooks(Kite::SDK::ComponentType& outSpline,
                                   Kite::SDK::ComponentType& outFollower);
 void RegisterJunctionAndWaterHooks(Kite::SDK::ComponentType& outJunction,
                                    Kite::SDK::ComponentType& outWater);
+void RegisterScatterHook(Kite::SDK::ComponentType& outScatter);
 
 void RegisterBusAndQueryProviders();
 void UnregisterBusAndQueryProviders();

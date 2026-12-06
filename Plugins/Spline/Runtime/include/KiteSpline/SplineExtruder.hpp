@@ -15,8 +15,17 @@ struct ExtrudedMeshLOD {
     float MaxDistance = 0.0f;
 };
 
+struct ExtrudedMeshChunk {
+    std::uint32_t ChunkIndex = 0u;
+    std::uint32_t MaterialSlot = 0u;
+    float LocalBoundsMin[3]{0.0f, 0.0f, 0.0f};
+    float LocalBoundsMax[3]{0.0f, 0.0f, 0.0f};
+    std::vector<ExtrudedMeshLOD> LODs;
+};
+
 struct ExtrudedSplineResult {
     std::vector<ExtrudedMeshLOD> LODs;
+    std::vector<ExtrudedMeshChunk> Chunks;
     float LocalBoundsMin[3]{0.0f, 0.0f, 0.0f};
     float LocalBoundsMax[3]{0.0f, 0.0f, 0.0f};
     std::vector<float> PhysicsVerticesXYZ;

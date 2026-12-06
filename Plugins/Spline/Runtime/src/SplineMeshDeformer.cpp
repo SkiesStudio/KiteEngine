@@ -1,6 +1,7 @@
 #include <KiteSpline/SplineMeshDeformer.hpp>
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace KiteSpline {
 namespace {
@@ -27,6 +28,7 @@ struct AxisMapping {
     float DirLatSign = -1.0f;
     float MinFwd = 0.0f;
     float MaxFwd = 0.0f;
+    float LatSpan = 1.0f;
 };
 
 AxisMapping ResolveAxisMapping(SplineDeformAxis axis,
@@ -43,20 +45,110 @@ AxisMapping ResolveAxisMapping(SplineDeformAxis axis,
     AxisMapping m{};
     switch (resolved) {
     case SplineDeformAxis::NegZ:
-        m = {2, 0, -1.0f, 1.0f, 1.0f, bmin[2], bmax[2]};
+        m = {2, 0, -1.0f, 1.0f, 1.0f, bmin[2], bmax[2], std::max(0.05f, bmax[0] - bmin[0])};
         break;
     case SplineDeformAxis::PosX:
-        m = {0, 2, 1.0f, 1.0f, 1.0f, bmin[0], bmax[0]};
+        m = {0, 2, 1.0f, 1.0f, 1.0f, bmin[0], bmax[0], std::max(0.05f, bmax[2] - bmin[2])};
         break;
     case SplineDeformAxis::NegX:
-        m = {0, 2, -1.0f, -1.0f, -1.0f, bmin[0], bmax[0]};
+        m = {0, 2, -1.0f, -1.0f, -1.0f, bmin[0], bmax[0], std::max(0.05f, bmax[2] - bmin[2])};
         break;
     case SplineDeformAxis::PosZ:
     default:
-        m = {2, 0, 1.0f, -1.0f, -1.0f, bmin[2], bmax[2]};
+        m = {2, 0, 1.0f, -1.0f, -1.0f, bmin[2], bmax[2], std::max(0.05f, bmax[0] - bmin[0])};
         break;
     }
     return m;
+}
+
+void ComputeBounds(const std::vector<Kite::SDK::ProceduralVertexPOD>& verts,
+                   float outMin[3],
+                   float outMax[3]) {
+    outMin[0] = outMin[1] = outMin[2] = 1e20f;
+    outMax[0] = outMax[1] = outMax[2] = -1e20f;
+    for (const auto& v : verts) {
+        for (int c = 0; c < 3; ++c) {
+            outMin[c] = std::min(outMin[c], v.Position[c]);
+            outMax[c] = std::max(outMax[c], v.Position[c]);
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        if (outMax[c] - outMin[c] < 0.05f) {
+            outMin[c] -= 0.05f;
+            outMax[c] += 0.05f;
+        }
+    }
+}
+
+void AppendDeformedPiece(const SplineArcLengthTable& localTable,
+                       const std::vector<Kite::SDK::ProceduralVertexPOD>& pieceVerts,
+                       const std::vector<std::uint32_t>& pieceIndices,
+                       const AxisMapping& am,
+                       float startDist,
+                       float stretchScale,
+                       float clampMinDist,
+                       float clampMaxDist,
+                       bool wrapClosedLoop,
+                       const SplineMeshDeformOptions& opts,
+                       DeformedMeshResult& outMerged,
+                       DeformedMeshChunk& outChunk) {
+    const std::uint32_t mergedBase = static_cast<std::uint32_t>(outMerged.Vertices.size());
+    const std::uint32_t chunkBase = static_cast<std::uint32_t>(outChunk.Vertices.size());
+    const float totalLen = localTable.TotalLength();
+
+    for (const auto& sv : pieceVerts) {
+        const float rawFwd = (am.FwdSign > 0.0f)
+            ? (sv.Position[am.FwdComp] - am.MinFwd)
+            : (am.MaxFwd - sv.Position[am.FwdComp]);
+        const float localFwd = rawFwd * stretchScale;
+        float sampleDist = startDist + localFwd;
+        if (wrapClosedLoop) {
+            sampleDist = std::fmod(sampleDist, totalLen);
+            if (sampleDist < 0.0f) sampleDist += totalLen;
+        } else {
+            sampleDist = std::clamp(sampleDist, clampMinDist, clampMaxDist);
+        }
+
+        const SplineFrameSample frame = localTable.SampleAtDistance(sampleDist);
+        const float latScale = opts.ScaleToSplineWidth ? (frame.Width / am.LatSpan) : 1.0f;
+        const float localLat = sv.Position[am.LatComp] * am.PosLatSign * latScale + opts.LateralOffset;
+        const float localVert = sv.Position[1] * std::max(0.01f, frame.HeightScale) + opts.VerticalOffset;
+
+        const float nFwd = sv.Normal[am.FwdComp] * am.FwdSign;
+        const float nLat = sv.Normal[am.LatComp] * am.DirLatSign;
+        const float nVert = sv.Normal[1];
+
+        const float tFwd = sv.Tangent[am.FwdComp] * am.FwdSign;
+        const float tLat = sv.Tangent[am.LatComp] * am.DirLatSign;
+        const float tVert = sv.Tangent[1];
+
+        Kite::SDK::ProceduralVertexPOD dv{};
+        for (int c = 0; c < 3; ++c) {
+            dv.Position[c] = frame.Position[c] +
+                             frame.Right[c] * localLat +
+                             frame.Up[c] * localVert;
+            dv.Normal[c] = frame.Right[c] * nLat +
+                           frame.Up[c] * nVert +
+                           frame.Tangent[c] * nFwd;
+            dv.Tangent[c] = frame.Right[c] * tLat +
+                            frame.Up[c] * tVert +
+                            frame.Tangent[c] * tFwd;
+            outMerged.PhysicsVerticesXYZ.push_back(dv.Position[c]);
+        }
+        NormalizeVec3(dv.Normal, 0.0f, 1.0f, 0.0f);
+        NormalizeVec3(dv.Tangent, 1.0f, 0.0f, 0.0f);
+        dv.Tangent[3] = sv.Tangent[3];
+        dv.TexCoord[0] = sv.TexCoord[0];
+        dv.TexCoord[1] = sv.TexCoord[1];
+        std::copy(sv.Color, sv.Color + 4, dv.Color);
+        outMerged.Vertices.push_back(dv);
+        outChunk.Vertices.push_back(dv);
+    }
+
+    for (const std::uint32_t idx : pieceIndices) {
+        outMerged.Indices.push_back(mergedBase + idx);
+        outChunk.Indices.push_back(chunkBase + idx);
+    }
 }
 
 } // namespace
@@ -67,8 +159,7 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
     const std::vector<std::uint32_t>& sourceIndices,
     const float sourceBoundsMin3[3],
     const float sourceBoundsMax3[3],
-    float customSpacing,
-    SplineDeformAxis deformAxis) {
+    const SplineMeshDeformOptions& opts) {
     DeformedMeshResult out{};
     const float totalLen = localTable.TotalLength();
     if (totalLen <= 1e-4f || sourceVertices.empty() || sourceIndices.size() < 3u ||
@@ -76,93 +167,104 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
         return out;
     }
 
-    const AxisMapping am = ResolveAxisMapping(deformAxis, sourceBoundsMin3, sourceBoundsMax3);
+    const float r0 = std::clamp(opts.RangeStart01, 0.0f, 1.0f);
+    const float r1 = std::clamp(opts.RangeEnd01, 0.0f, 1.0f);
+    if (r1 <= r0 + 1e-4f) return out;
+
+    const float rangeStartDist = r0 * totalLen;
+    const float rangeEndDist = r1 * totalLen;
+    const float activeLen = rangeEndDist - rangeStartDist;
+    const bool wrapLoop = localTable.IsClosedLoop() && r0 <= 1e-4f && r1 >= 1.0f - 1e-4f;
+
+    const AxisMapping am = ResolveAxisMapping(opts.DeformAxis, sourceBoundsMin3, sourceBoundsMax3);
     const float rawPieceLen = std::max(0.05f, am.MaxFwd - am.MinFwd);
-    const float stepLen = (customSpacing > 1e-3f) ? customSpacing : rawPieceLen;
+    const float stepLen = (opts.CustomSpacing > 1e-3f) ? opts.CustomSpacing : rawPieceLen;
     const std::uint32_t instanceCount = std::clamp(
-        static_cast<std::uint32_t>(std::ceil(totalLen / stepLen)),
+        static_cast<std::uint32_t>(std::ceil(activeLen / stepLen)),
         1u,
         2048u);
 
-    const std::size_t vPerPiece = sourceVertices.size();
-    const std::size_t iPerPiece = sourceIndices.size();
-    out.Vertices.reserve(instanceCount * vPerPiece);
-    out.Indices.reserve(instanceCount * iPerPiece);
-    out.PhysicsVerticesXYZ.reserve(instanceCount * vPerPiece * 3u);
-
-    out.LocalBoundsMin[0] = out.LocalBoundsMin[1] = out.LocalBoundsMin[2] = 1e20f;
-    out.LocalBoundsMax[0] = out.LocalBoundsMax[1] = out.LocalBoundsMax[2] = -1e20f;
-
-    const float stretchScale = (customSpacing <= 1e-3f && instanceCount > 0u)
-        ? (totalLen / (static_cast<float>(instanceCount) * rawPieceLen))
+    const float stretchScale = (opts.CustomSpacing <= 1e-3f && instanceCount > 0u)
+        ? (activeLen / (static_cast<float>(instanceCount) * rawPieceLen))
         : 1.0f;
 
+    const std::uint32_t chunkCount = (opts.ChunkLength > 1e-2f && activeLen > opts.ChunkLength)
+        ? std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(activeLen / opts.ChunkLength)), 1u, 128u)
+        : 1u;
+
+    out.Vertices.reserve(instanceCount * sourceVertices.size());
+    out.Indices.reserve(instanceCount * sourceIndices.size());
+    out.PhysicsVerticesXYZ.reserve(instanceCount * sourceVertices.size() * 3u);
+
+    std::map<std::uint32_t, DeformedMeshChunk> chunkMap;
+
+    if (opts.StartCapVertices && !opts.StartCapVertices->empty() &&
+        opts.StartCapIndices && opts.StartCapIndices->size() >= 3u &&
+        opts.StartCapBoundsMin3 && opts.StartCapBoundsMax3) {
+        const AxisMapping capAm = ResolveAxisMapping(opts.DeformAxis, opts.StartCapBoundsMin3, opts.StartCapBoundsMax3);
+        const float capLen = std::max(0.05f, capAm.MaxFwd - capAm.MinFwd);
+        const float startCapPos = std::max(0.0f, rangeStartDist - capLen);
+        auto& ch0 = chunkMap[0u];
+        ch0.ChunkIndex = 0u;
+        AppendDeformedPiece(localTable, *opts.StartCapVertices, *opts.StartCapIndices, capAm,
+                          startCapPos, 1.0f, 0.0f, totalLen, wrapLoop, opts, out, ch0);
+    }
+
     for (std::uint32_t inst = 0u; inst < instanceCount; ++inst) {
-        const float startDist = static_cast<float>(inst) * stepLen * stretchScale;
-        if (!localTable.IsClosedLoop() && startDist > totalLen + 1e-3f) break;
+        const float startDist = rangeStartDist + static_cast<float>(inst) * stepLen * stretchScale;
+        if (!wrapLoop && startDist > rangeEndDist + 1e-3f) break;
 
-        const std::uint32_t baseVert = static_cast<std::uint32_t>(out.Vertices.size());
-        for (const auto& sv : sourceVertices) {
-            const float rawFwd = (am.FwdSign > 0.0f)
-                ? (sv.Position[am.FwdComp] - am.MinFwd)
-                : (am.MaxFwd - sv.Position[am.FwdComp]);
-            const float localFwd = rawFwd * stretchScale;
-            const float localLat = sv.Position[am.LatComp] * am.PosLatSign;
-            const float localVert = sv.Position[1];
+        const float midDist = startDist + 0.5f * rawPieceLen * stretchScale;
+        const std::uint32_t chunkIdx = (chunkCount > 1u)
+            ? std::min<std::uint32_t>(
+                  chunkCount - 1u,
+                  static_cast<std::uint32_t>(std::max(0.0f, midDist - rangeStartDist) / opts.ChunkLength))
+            : 0u;
 
-            const float sampleDist = localTable.IsClosedLoop()
-                ? (startDist + localFwd)
-                : std::clamp(startDist + localFwd, 0.0f, totalLen);
-            const SplineFrameSample frame = localTable.SampleAtDistance(sampleDist);
+        auto& chunk = chunkMap[chunkIdx];
+        chunk.ChunkIndex = chunkIdx;
+        AppendDeformedPiece(localTable, sourceVertices, sourceIndices, am,
+                          startDist, stretchScale, rangeStartDist, rangeEndDist, wrapLoop, opts, out, chunk);
+    }
 
-            const float nFwd = sv.Normal[am.FwdComp] * am.FwdSign;
-            const float nLat = sv.Normal[am.LatComp] * am.DirLatSign;
-            const float nVert = sv.Normal[1];
+    if (opts.EndCapVertices && !opts.EndCapVertices->empty() &&
+        opts.EndCapIndices && opts.EndCapIndices->size() >= 3u &&
+        opts.EndCapBoundsMin3 && opts.EndCapBoundsMax3) {
+        const AxisMapping capAm = ResolveAxisMapping(opts.DeformAxis, opts.EndCapBoundsMin3, opts.EndCapBoundsMax3);
+        const std::uint32_t lastIdx = chunkCount - 1u;
+        auto& chLast = chunkMap[lastIdx];
+        chLast.ChunkIndex = lastIdx;
+        AppendDeformedPiece(localTable, *opts.EndCapVertices, *opts.EndCapIndices, capAm,
+                          rangeEndDist, 1.0f, 0.0f, totalLen, wrapLoop, opts, out, chLast);
+    }
 
-            const float tFwd = sv.Tangent[am.FwdComp] * am.FwdSign;
-            const float tLat = sv.Tangent[am.LatComp] * am.DirLatSign;
-            const float tVert = sv.Tangent[1];
-
-            Kite::SDK::ProceduralVertexPOD dv{};
-            for (int c = 0; c < 3; ++c) {
-                dv.Position[c] = frame.Position[c] +
-                                 frame.Right[c] * localLat +
-                                 frame.Up[c] * localVert;
-                dv.Normal[c] = frame.Right[c] * nLat +
-                               frame.Up[c] * nVert +
-                               frame.Tangent[c] * nFwd;
-                dv.Tangent[c] = frame.Right[c] * tLat +
-                                frame.Up[c] * tVert +
-                                frame.Tangent[c] * tFwd;
-                out.LocalBoundsMin[c] = std::min(out.LocalBoundsMin[c], dv.Position[c]);
-                out.LocalBoundsMax[c] = std::max(out.LocalBoundsMax[c], dv.Position[c]);
-                out.PhysicsVerticesXYZ.push_back(dv.Position[c]);
-            }
-            NormalizeVec3(dv.Normal, 0.0f, 1.0f, 0.0f);
-            NormalizeVec3(dv.Tangent, 1.0f, 0.0f, 0.0f);
-            dv.Tangent[3] = sv.Tangent[3];
-            dv.TexCoord[0] = sv.TexCoord[0];
-            dv.TexCoord[1] = sv.TexCoord[1];
-            std::copy(sv.Color, sv.Color + 4, dv.Color);
-            out.Vertices.push_back(dv);
-        }
-
-        for (const std::uint32_t idx : sourceIndices) {
-            out.Indices.push_back(baseVert + idx);
-        }
+    for (auto& [idx, ch] : chunkMap) {
+        (void)idx;
+        if (ch.Vertices.empty() || ch.Indices.empty()) continue;
+        ComputeBounds(ch.Vertices, ch.LocalBoundsMin, ch.LocalBoundsMax);
+        out.Chunks.push_back(std::move(ch));
     }
 
     if (!out.Vertices.empty()) {
-        for (int c = 0; c < 3; ++c) {
-            if (out.LocalBoundsMax[c] - out.LocalBoundsMin[c] < 0.05f) {
-                out.LocalBoundsMin[c] -= 0.05f;
-                out.LocalBoundsMax[c] += 0.05f;
-            }
-        }
+        ComputeBounds(out.Vertices, out.LocalBoundsMin, out.LocalBoundsMax);
         out.PhysicsIndices = out.Indices;
     }
 
     return out;
+}
+
+DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
+    const SplineArcLengthTable& localTable,
+    const std::vector<Kite::SDK::ProceduralVertexPOD>& sourceVertices,
+    const std::vector<std::uint32_t>& sourceIndices,
+    const float sourceBoundsMin3[3],
+    const float sourceBoundsMax3[3],
+    float customSpacing,
+    SplineDeformAxis deformAxis) {
+    SplineMeshDeformOptions opts{};
+    opts.CustomSpacing = customSpacing;
+    opts.DeformAxis = deformAxis;
+    return DeformAlongSpline(localTable, sourceVertices, sourceIndices, sourceBoundsMin3, sourceBoundsMax3, opts);
 }
 
 } // namespace KiteSpline

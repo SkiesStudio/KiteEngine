@@ -3,10 +3,12 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/SplineRuntimeCore.cpp
         Runtime/src/SplineRuntimeBusAndQueries.cpp
         Runtime/src/SplineRuntimeJunctionAndWater.cpp
+        Runtime/src/SplineRuntimeScatter.cpp
         Runtime/src/SplineRuntimeExports.cpp
         Runtime/src/SplineCurve.cpp
         Runtime/src/SplineExtruder.cpp
         Runtime/src/SplineMeshDeformer.cpp
+        Runtime/src/SplineScatter.cpp
         Runtime/src/SplineFollower.cpp
         Runtime/src/SplineJunction.cpp
         Runtime/src/SplineWaterRibbon.cpp

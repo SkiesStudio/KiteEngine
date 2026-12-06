@@ -167,6 +167,8 @@ struct NativeSpline {
     std::uint64_t EntityId = 0u;
     std::uint64_t RenderProxyId = 0u;
     std::uint64_t DeformerProxyId = 0u;
+    std::vector<std::uint64_t> ChunkRenderProxyIds;
+    std::vector<std::uint64_t> DeformerChunkProxyIds;
     std::uint64_t PhysicsBodyId = 0u;
     std::uint64_t DeformerPhysicsBodyId = 0u;
     std::uint64_t GeometryRevision = 0u;
