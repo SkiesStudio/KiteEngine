@@ -226,15 +226,21 @@ namespace Kite {
             if (outError) *outError = "IES_EMPTY_PATH";
             return false;
         }
-        const std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
-        std::ifstream file(resolved, std::ios::in | std::ios::binary);
-        if (!file.is_open()) {
+        std::string text = FileSystem::ReadTextFile(path);
+        if (text.empty() && !FileSystem::HasMountedPackage()) {
+            const std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
+            std::ifstream file(resolved, std::ios::in | std::ios::binary);
+            if (file.is_open()) {
+                std::ostringstream ss;
+                ss << file.rdbuf();
+                text = ss.str();
+            }
+        }
+        if (text.empty()) {
             if (outError) *outError = "IES_FILE_NOT_FOUND";
             return false;
         }
-        std::ostringstream ss;
-        ss << file.rdbuf();
-        return ParseIESProfileText(ss.str(), outProfile, outError);
+        return ParseIESProfileText(text, outProfile, outError);
     }
 
     float SampleIESProfileNormalized(const IESProfileData& profile, float verticalDeg, float horizontalDeg) {

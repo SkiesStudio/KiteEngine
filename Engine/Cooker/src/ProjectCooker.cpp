@@ -377,6 +377,7 @@ namespace Kite {
                     lintOpts.ProfileName = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
                     lintOpts.WarningsAsErrors = settings.LintWarningsAsErrors;
                     lintOpts.GraphOptions.EnginePluginRoot = settings.EnginePluginRoot;
+                    lintOpts.ShaderDirectory = settings.ShaderDirectory;
                     if (!AssetLinter::RunExportPreflight(settings.ProjectPath, lintOpts, result.ErrorMessage)) {
                         return result;
                     }
@@ -566,6 +567,8 @@ namespace Kite {
                         case TextureUsageTag::NormalMap: return "NormalMap";
                         case TextureUsageTag::Data_Linear: return "Data_Linear";
                         case TextureUsageTag::HDR: return "HDR";
+                        case TextureUsageTag::IES_LUT: return "IES_LUT";
+                        case TextureUsageTag::ColorLUT_3D: return "ColorLUT_3D";
                         default: return {};
                     }
                 };
@@ -604,7 +607,13 @@ namespace Kite {
                             outErr = "TEXTURE_READ: empty or unreadable image '" + PathToUtf8(srcDiskPath) + "'";
                             return false;
                         }
-                        produced = TextureCooker::CookImageBytes(raw, req, &srcHash);
+                        if (req.UsageTag == "IES_LUT") {
+                            produced = TextureCooker::CookIESBytes(raw, req, &srcHash);
+                        } else if (req.UsageTag == "ColorLUT_3D") {
+                            produced = TextureCooker::CookCubeLUTBytes(raw, req, &srcHash);
+                        } else {
+                            produced = TextureCooker::CookImageBytes(raw, req, &srcHash);
+                        }
                         if (!produced.Success) {
                             outErr = produced.ErrorMessage;
                             return false;
@@ -1054,6 +1063,23 @@ namespace Kite {
                             req.SourceUUID = static_cast<uint64_t>(uuid);
                             cookAndEmitTexture(path, req);
                         }
+                        if (settings.StripRawCookedTextures) {
+                            packagedNormPaths.insert(normVirt);
+                            continue;
+                        }
+                    }
+
+                    if (settings.CookTextures && (ext == ".ies" || ext == ".cube")) {
+                        TextureCookRequest req;
+                        req.AuthoredRef = normVirt;
+                        req.UsageTag = (ext == ".ies") ? "IES_LUT" : "ColorLUT_3D";
+                        req.GenerateMips = false;
+                        req.FlipVertically = false;
+                        req.HighQualityBC7 = highQualityBC7;
+                        req.Profile = activeProfile;
+                        req.ProfileHash = profileHash;
+                        req.SourceUUID = static_cast<uint64_t>(uuid);
+                        cookAndEmitTexture(path, req);
                         if (settings.StripRawCookedTextures) {
                             packagedNormPaths.insert(normVirt);
                             continue;

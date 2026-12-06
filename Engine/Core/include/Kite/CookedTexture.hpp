@@ -23,6 +23,9 @@ namespace Kite {
         uint32_t Flags = 0;
         uint32_t MaxResolution = 0;
         uint32_t Reserved[2]{};
+
+        uint32_t GetDepth() const { return Reserved[0] > 1u ? Reserved[0] : 1u; }
+        void SetDepth(uint32_t depth) { Reserved[0] = (depth > 1u) ? depth : 0u; }
     };
     static_assert(sizeof(KiteTextureMetaHeaderV1) == 40, "KiteTextureMetaHeaderV1 must be 40 bytes");
 
@@ -33,6 +36,8 @@ namespace Kite {
         uint32_t Reserved = 0;
         uint64_t OffsetInMipsSection = 0;
         uint64_t SizeBytes = 0;
+
+        uint32_t GetDepth() const { return Reserved > 1u ? Reserved : 1u; }
     };
     static_assert(sizeof(KiteTextureMipEntryV1) == 32, "KiteTextureMipEntryV1 must be 32 bytes");
 
@@ -42,7 +47,9 @@ namespace Kite {
         KITETEX_FLAG_FLIP_VERTICALLY = 1u << 2,
         KITETEX_FLAG_RENORMALIZE_NORMALS = 1u << 3,
         KITETEX_FLAG_ALPHA_WEIGHTED = 1u << 4,
-        KITETEX_FLAG_GENERATE_MIPS = 1u << 5
+        KITETEX_FLAG_GENERATE_MIPS = 1u << 5,
+        KITETEX_FLAG_VOLUME_3D = 1u << 6,
+        KITETEX_FLAG_IES_LUT = 1u << 7
     };
 
     struct CookedTextureStreamHeader {
@@ -83,9 +90,9 @@ namespace Kite {
 
     // Resolves an authored asset or raw path through the mounted CookManifest (if present).
     // Returns true only when a valid .kitetex entry exists in the mounted package for that usage.
-    bool TryLoadCookedTexture(const std::filesystem::path& authoredPath,
-                              const ImageDecodeOptions& options,
-                              ImageSourceData& outData,
-                              std::string* outDerivedPath = nullptr);
+    KITE_API bool TryLoadCookedTexture(const std::filesystem::path& authoredPath,
+                                       const ImageDecodeOptions& options,
+                                       ImageSourceData& outData,
+                                       std::string* outDerivedPath = nullptr);
 
 } // namespace Kite

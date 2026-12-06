@@ -1,4 +1,6 @@
 #include <Kite/LightTextureCache.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/FileSystem.hpp>
 #include <Kite/IESProfile.hpp>
 #include <Kite/ImageSource.hpp>
 #include <Kite/ImageTextureCache.hpp>
@@ -136,6 +138,52 @@ namespace Kite {
         if (const auto it = m_IESEntries.find(path); it != m_IESEntries.end()) {
             return it->second.BindlessIndex;
         }
+
+        // Strict VFS fast-path: load pre-baked RGBA16F .kitetex from CookManifest or direct .kitetex payload.
+        {
+            std::shared_ptr<const DecodedImage> cookedImg;
+            ImageDecodeOptions opts{};
+            opts.ForceFloat = true;
+            opts.UsageHint = ImageUsageHint::IES_LUT;
+            ImageSourceData cookedData;
+            if (TryLoadCookedTexture(PathFromUtf8(path), opts, cookedData) && cookedData.Image) {
+                cookedImg = std::move(cookedData.Image);
+            } else {
+                std::string extLower = PathToUtf8(PathFromUtf8(path).extension());
+                std::transform(extLower.begin(), extLower.end(), extLower.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (extLower == ".kitetex") {
+                    const std::vector<uint8_t> rawKiteTex = FileSystem::ReadBinaryFile(PathFromUtf8(path));
+                    std::shared_ptr<DecodedImage> deserialized;
+                    if (!rawKiteTex.empty() && CookedTextureCodec::Deserialize(rawKiteTex, deserialized, nullptr)) {
+                        cookedImg = std::move(deserialized);
+                    } else {
+                        KITE_CORE_WARN("LightTextureCache: corrupt or missing cooked IES LUT '{}'", path);
+                        return 0u;
+                    }
+                }
+            }
+            if (cookedImg) {
+                if (!cookedImg->IsVolume3D &&
+                    cookedImg->EffectiveFormat() == CookedPixelFormat::RGBA16_FLOAT &&
+                    !cookedImg->Mips.empty() &&
+                    cookedImg->Mips[0].Width > 0u &&
+                    cookedImg->Mips[0].Height > 0u &&
+                    cookedImg->Mips[0].Pixels.size() == static_cast<size_t>(cookedImg->Mips[0].Width) * cookedImg->Mips[0].Height * 8u) {
+                    const auto& mip0 = cookedImg->Mips[0];
+                    auto tex = UploadLUTRGBA16F(
+                        mip0.Width,
+                        mip0.Height,
+                        reinterpret_cast<const uint16_t*>(mip0.Pixels.data()),
+                        "IESProfileLUT_Cooked");
+                    return RegisterTextureEntry(m_IESEntries, path, std::move(tex));
+                }
+                KITE_CORE_WARN("LightTextureCache: cooked IES LUT '{}' has unexpected format or layout", path);
+                return 0u;
+            }
+        }
+
         IESProfileData profile{};
         std::string err;
         if (!LoadIESProfileFile(PathFromUtf8(path), profile, &err)) {

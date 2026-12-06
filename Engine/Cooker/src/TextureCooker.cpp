@@ -1,7 +1,9 @@
 #include <Kite/TextureCooker.hpp>
+#include <Kite/ColorGradingLUT.hpp>
 #include <Kite/CookManifest.hpp>
 #include <Kite/CookedTexture.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/IESProfile.hpp>
 #include <Kite/Path.hpp>
 
 #include <bc7enc.h>
@@ -324,8 +326,165 @@ namespace Kite {
         result.PixelFormat = cooked->EffectiveFormat();
         result.Width = w0;
         result.Height = h0;
+        result.Depth = 1u;
         result.MipCount = static_cast<uint32_t>(cooked->Mips.size());
         result.SourceRevision = ImageContentRevision(rawImageBytes);
+        result.ProductKey = productKey;
+        result.DerivedPath = "derived/tex/" + hex16 + ".kitetex";
+        return result;
+    }
+
+    TextureCookResult TextureCooker::CookIESBytes(std::span<const uint8_t> rawIESBytes,
+                                                  const TextureCookRequest& request,
+                                                  const SHA256Digest* precomputedSourceHash) {
+        TextureCookResult result;
+        if (rawIESBytes.empty()) {
+            result.ErrorMessage = "IES_EMPTY: raw .ies input is empty (" + request.AuthoredRef + ")";
+            return result;
+        }
+
+        IESProfileData profile{};
+        std::string parseErr;
+        const std::string_view text(reinterpret_cast<const char*>(rawIESBytes.data()), rawIESBytes.size());
+        if (!ParseIESProfileText(text, profile, &parseErr)) {
+            result.ErrorMessage = "IES_INVALID: " + request.AuthoredRef + ": " + parseErr;
+            return result;
+        }
+
+        std::vector<uint16_t> halfRGBA;
+        if (!BakeIESProfileToRGBA16F(profile, kCookedIESLUTWidth, kCookedIESLUTHeight, halfRGBA)) {
+            result.ErrorMessage = "IES_BAKE_FAILED: " + request.AuthoredRef;
+            return result;
+        }
+
+        const SHA256Digest srcHash = precomputedSourceHash
+            ? *precomputedSourceHash
+            : SHA256Hasher::Compute(rawIESBytes.data(), rawIESBytes.size());
+
+        TextureCookRequest effectiveReq = request;
+        effectiveReq.UsageTag = "IES_LUT";
+        effectiveReq.GenerateMips = false;
+        effectiveReq.FlipVertically = false;
+        if (effectiveReq.ProfileHash == SHA256Digest{}) {
+            SHA256Hasher ph;
+            ph.Update(request.Profile.Name.data(), request.Profile.Name.size());
+            ph.Update(&request.Profile.MaxTextureResolution, sizeof(request.Profile.MaxTextureResolution));
+            ph.Update(request.Profile.TextureCompressionPolicy.data(), request.Profile.TextureCompressionPolicy.size());
+            const uint8_t rej = request.Profile.RejectOversizedTextures ? 1u : 0u;
+            ph.Update(&rej, sizeof(rej));
+            effectiveReq.ProfileHash = ph.Finalize();
+        }
+        const SHA256Digest productKey = ComputeTextureProductKey(effectiveReq, srcHash);
+
+        auto cooked = std::make_shared<DecodedImage>();
+        cooked->HDR = true;
+        cooked->IsIESPhotometricLUT = true;
+        cooked->Format = CookedPixelFormat::RGBA16_FLOAT;
+        cooked->SourceChannels = 4u;
+        cooked->Options.ForceFloat = true;
+        cooked->Options.UsageHint = ImageUsageHint::IES_LUT;
+        cooked->Options.GenerateMips = false;
+
+        ImageMipData mip;
+        mip.Width = kCookedIESLUTWidth;
+        mip.Height = kCookedIESLUTHeight;
+        mip.Depth = 1u;
+        mip.Pixels.resize(halfRGBA.size() * sizeof(uint16_t));
+        std::memcpy(mip.Pixels.data(), halfRGBA.data(), mip.Pixels.size());
+        cooked->Mips.push_back(std::move(mip));
+
+        std::string serErr;
+        if (!CookedTextureCodec::Serialize(*cooked, productKey, result.KiteTexBytes, &serErr)) {
+            result.ErrorMessage = "IES_SERIALIZE: " + request.AuthoredRef + ": " + serErr;
+            return result;
+        }
+
+        const std::string hex16 = productKey.ToHex().substr(0, 16);
+        result.Success = true;
+        result.PixelFormat = CookedPixelFormat::RGBA16_FLOAT;
+        result.Width = kCookedIESLUTWidth;
+        result.Height = kCookedIESLUTHeight;
+        result.Depth = 1u;
+        result.MipCount = 1u;
+        result.SourceRevision = ImageContentRevision(rawIESBytes);
+        result.ProductKey = productKey;
+        result.DerivedPath = "derived/tex/" + hex16 + ".kitetex";
+        return result;
+    }
+
+    TextureCookResult TextureCooker::CookCubeLUTBytes(std::span<const uint8_t> rawCubeBytes,
+                                                      const TextureCookRequest& request,
+                                                      const SHA256Digest* precomputedSourceHash) {
+        TextureCookResult result;
+        if (rawCubeBytes.empty()) {
+            result.ErrorMessage = "LUT_EMPTY: raw .cube input is empty (" + request.AuthoredRef + ")";
+            return result;
+        }
+
+        ColorGradingLUTData lut{};
+        std::string parseErr;
+        const std::string_view text(reinterpret_cast<const char*>(rawCubeBytes.data()), rawCubeBytes.size());
+        if (!ParseCubeLUTText(text, lut, &parseErr)) {
+            result.ErrorMessage = "LUT_INVALID: " + request.AuthoredRef + ": " + parseErr;
+            return result;
+        }
+
+        std::vector<uint16_t> halfRGBA;
+        if (!BakeColorGradingLUTToRGBA16F(lut, halfRGBA, kCookedColorLUTSize)) {
+            result.ErrorMessage = "LUT_BAKE_FAILED: failed resampling .cube LUT to 32x32x32 RGBA16F (" + request.AuthoredRef + ")";
+            return result;
+        }
+
+        const SHA256Digest srcHash = precomputedSourceHash
+            ? *precomputedSourceHash
+            : SHA256Hasher::Compute(rawCubeBytes.data(), rawCubeBytes.size());
+
+        TextureCookRequest effectiveReq = request;
+        effectiveReq.UsageTag = "ColorLUT_3D";
+        effectiveReq.GenerateMips = false;
+        effectiveReq.FlipVertically = false;
+        if (effectiveReq.ProfileHash == SHA256Digest{}) {
+            SHA256Hasher ph;
+            ph.Update(request.Profile.Name.data(), request.Profile.Name.size());
+            ph.Update(&request.Profile.MaxTextureResolution, sizeof(request.Profile.MaxTextureResolution));
+            ph.Update(request.Profile.TextureCompressionPolicy.data(), request.Profile.TextureCompressionPolicy.size());
+            const uint8_t rej = request.Profile.RejectOversizedTextures ? 1u : 0u;
+            ph.Update(&rej, sizeof(rej));
+            effectiveReq.ProfileHash = ph.Finalize();
+        }
+        const SHA256Digest productKey = ComputeTextureProductKey(effectiveReq, srcHash);
+
+        auto cooked = std::make_shared<DecodedImage>();
+        cooked->HDR = true;
+        cooked->IsVolume3D = true;
+        cooked->Format = CookedPixelFormat::RGBA16_FLOAT;
+        cooked->SourceChannels = 4u;
+        cooked->Options.ForceFloat = true;
+        cooked->Options.UsageHint = ImageUsageHint::ColorLUT_3D;
+        cooked->Options.GenerateMips = false;
+
+        ImageMipData mip;
+        mip.Width = kCookedColorLUTSize;
+        mip.Height = kCookedColorLUTSize;
+        mip.Depth = kCookedColorLUTSize;
+        mip.Pixels.resize(halfRGBA.size() * sizeof(uint16_t));
+        std::memcpy(mip.Pixels.data(), halfRGBA.data(), mip.Pixels.size());
+        cooked->Mips.push_back(std::move(mip));
+
+        std::string serErr;
+        if (!CookedTextureCodec::Serialize(*cooked, productKey, result.KiteTexBytes, &serErr)) {
+            result.ErrorMessage = "LUT_SERIALIZE: " + request.AuthoredRef + ": " + serErr;
+            return result;
+        }
+
+        const std::string hex16 = productKey.ToHex().substr(0, 16);
+        result.Success = true;
+        result.PixelFormat = CookedPixelFormat::RGBA16_FLOAT;
+        result.Width = kCookedColorLUTSize;
+        result.Height = kCookedColorLUTSize;
+        result.Depth = kCookedColorLUTSize;
+        result.MipCount = 1u;
+        result.SourceRevision = ImageContentRevision(rawCubeBytes);
         result.ProductKey = productKey;
         result.DerivedPath = "derived/tex/" + hex16 + ".kitetex";
         return result;
@@ -338,6 +497,13 @@ namespace Kite {
         if (bytes.empty()) {
             result.ErrorMessage = "TEXTURE_READ: failed reading image file '" + PathToUtf8(filePath) + "'";
             return result;
+        }
+        const std::string ext = ToLowerAscii(PathToUtf8(filePath.extension()));
+        if (ext == ".ies") {
+            return CookIESBytes(bytes, request);
+        }
+        if (ext == ".cube") {
+            return CookCubeLUTBytes(bytes, request);
         }
         return CookImageBytes(bytes, request);
     }

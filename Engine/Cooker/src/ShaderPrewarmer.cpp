@@ -21,8 +21,12 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <regex>
+#include <set>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Kite {
@@ -191,6 +195,24 @@ namespace Kite {
                     { "RadixScatterCS", S::Compute },
                     { "EmitSortedIndirectCS", S::Compute }
                 } },
+                { "PhysicalAtmosphere.hlsl", {
+                    { "CSTransmittanceLUT", S::Compute },
+                    { "CSMultiScatteringLUT", S::Compute },
+                    { "CSSkyViewLUT", S::Compute },
+                    { "CSAerialPerspectiveLUT", S::Compute, { { "KITE_ATMO_VOLUME_OUT", "1" } } }
+                } },
+                { "DynamicSkyIBL.hlsl", {
+                    { "CSCaptureSkyFace", S::Compute },
+                    { "CSConvolveIrradianceFace", S::Compute },
+                    { "CSPrefilterSpecularFaceMip", S::Compute }
+                } },
+                { "VolumetricClouds.hlsl", {
+                    { "VSCloudShadowMap", S::Vertex },
+                    { "PSCloudShadowMap", S::Fragment },
+                    { "CSVolumetricClouds", S::Compute, { { "KITE_CLOUD_PASS_RAYMARCH", "1" } } },
+                    { "VSCloudComposite", S::Vertex, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } },
+                    { "PSCloudComposite", S::Fragment, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } }
+                } },
                 { "DDGI.hlsl", {
                     { "CSSeedClear", S::Compute },
                     { "CSUpdateIrradiance", S::Compute },
@@ -251,6 +273,24 @@ namespace Kite {
                 { "ToneMapping.hlsl", {
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }
+                } },
+                { "DepthOfField.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMain", S::Fragment }
+                } },
+                { "MotionBlur.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMain", S::Fragment }
+                } },
+                { "VGPageRequestClear.hlsl", {
+                    { "CSClearPageRequests", S::Compute },
+                    { "CSCompactPageRequests", S::Compute },
+                    { "CSGenerateSyntheticPageRequests", S::Compute, { { "KITE_VG_SYNTHETIC_REQUESTS", "1" } } }
+                } },
+                { "VGPageFixupPatch.hlsl", {
+                    { "CSClearPageTables", S::Compute },
+                    { "CSApplyPageFixups", S::Compute },
+                    { "CSEvaluateStreamingCut", S::Compute, { { "KITE_VG_STREAMING_CUT_EVAL", "1" } } }
                 } },
                 { "FXAA.hlsl", {
                     { "VSMain", S::Vertex },
@@ -463,6 +503,7 @@ namespace Kite {
             bool PrevFallback;
             bool PrevWrite;
             std::string PrevPrewarmDir;
+            std::filesystem::path PrevShaderRoot;
             bool OverrodeShaderRoot = false;
 
             explicit CompilerPrewarmScopeGuard(RHI::RHIShaderCompiler& compiler,
@@ -470,7 +511,8 @@ namespace Kite {
                 : Compiler(compiler),
                   PrevFallback(compiler.IsDXCFallbackAllowed()),
                   PrevWrite(compiler.IsWritePrewarmOnCompile()),
-                  PrevPrewarmDir(compiler.GetPrewarmDirectory()) {
+                  PrevPrewarmDir(compiler.GetPrewarmDirectory()),
+                  PrevShaderRoot(RHI::RHIShaderLibrary::Get().GetShaderRootDirectory()) {
                 Compiler.SetWritePrewarmOnCompile(false);
                 Compiler.SetAllowDXCFallback(true);
                 Compiler.SetPrewarmDirectory("__kite_offline_cook_no_vfs_prewarm_hit__");
@@ -482,7 +524,7 @@ namespace Kite {
 
             ~CompilerPrewarmScopeGuard() {
                 if (OverrodeShaderRoot) {
-                    RHI::RHIShaderLibrary::Get().SetShaderRootDirectory({});
+                    RHI::RHIShaderLibrary::Get().SetShaderRootDirectory(PrevShaderRoot);
                 }
                 Compiler.SetPrewarmDirectory(std::move(PrevPrewarmDir));
                 Compiler.SetAllowDXCFallback(PrevFallback);
@@ -690,6 +732,41 @@ namespace Kite {
                                 continue;
                             }
                             return result;
+                        }
+                    }
+                }
+            }
+
+            // Prewarm ForwardPBR.hlsl with KITE_BINDLESS_CUBE_CAPACITY variants used by ForwardOpaquePass
+            {
+                RHI::LoadedShaderSource fwdLoaded;
+                std::string fwdErr;
+                if (shaderLibrary.LoadShader("ForwardPBR.hlsl", fwdLoaded, &fwdErr)) {
+                    const auto& fwdEntries = FindCanonicalShaderEntries(specs, "ForwardPBR.hlsl");
+                    for (const auto fmt : targetFormats) {
+                        const std::vector<const char*> caps = (fmt == RHI::RHIShaderFormat::SPIRV)
+                            ? std::vector<const char*>{ "32", "8" }
+                            : std::vector<const char*>{ "64", "32", "8" };
+                        for (const char* cap : caps) {
+                            for (const auto& entrySpec : fwdEntries) {
+                                RHI::RHIShaderCompileDesc desc;
+                                desc.Source = fwdLoaded.Source;
+                                desc.SourcePath = "ForwardPBR.hlsl";
+                                desc.EntryPoint = entrySpec.EntryPoint;
+                                desc.Stage = entrySpec.Stage;
+                                desc.Format = fmt;
+                                desc.ShaderModel = entrySpec.ShaderModel;
+                                desc.HLSLVersion = "2021";
+                                desc.Optimization = true;
+                                desc.EnableVulkanDXLayout = true;
+                                desc.Macros = entrySpec.Macros;
+                                desc.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", cap });
+                                desc.IncludeDirs = fwdLoaded.IncludeDirs;
+                                const std::string label = std::string("ForwardPBR.hlsl:") + entrySpec.EntryPoint;
+                                if (!compileAndCollect(desc, label, &result.EngineShadersCompiled)) {
+                                    return result;
+                                }
+                            }
                         }
                     }
                 }
@@ -1113,6 +1190,257 @@ namespace Kite {
 
         result.Success = true;
         return result;
+    }
+
+    uint32_t ShaderPrewarmer::EstimateD3D12RootSignatureDwords(const RHI::RHIShaderReflection& reflection) {
+        auto isPushConstantName = [](const std::string& name) {
+            const std::string lower = ToLowerAscii(name);
+            return lower.find("pushconstant") != std::string::npos ||
+                   lower.find("rootconstant") != std::string::npos ||
+                   lower.find("push_constant") != std::string::npos ||
+                   lower.find("root_constant") != std::string::npos;
+        };
+
+        uint32_t dwords = 0u;
+        bool hasSpace0TableResource = false;
+        std::map<uint32_t, std::pair<bool, bool>> nonZeroSpaceTables; // space -> (hasCbvSrvUav, hasSampler)
+        std::set<std::pair<uint32_t, uint32_t>> seenSpace0RootDescs;   // (type, bindPoint)
+        std::set<uint32_t> seenRootConstSlots;
+
+        for (const auto& res : reflection.Resources) {
+            if (res.Type == RHI::RHIResourceType::ConstantBuffer && isPushConstantName(res.Name)) {
+                if (seenRootConstSlots.insert(res.BindPoint).second) {
+                    const auto* cb = reflection.FindConstantBuffer(res.Name);
+                    uint32_t size = (cb && cb->Size > 0u) ? cb->Size : 128u;
+                    size = (size + 3u) & ~3u;
+                    dwords += size / 4u;
+                }
+                continue;
+            }
+
+            if (res.Space == 0u) {
+                switch (res.Type) {
+                    case RHI::RHIResourceType::ConstantBuffer:
+                    case RHI::RHIResourceType::StructuredBuffer:
+                    case RHI::RHIResourceType::StorageBuffer:
+                    case RHI::RHIResourceType::AccelerationStructure:
+                        if (seenSpace0RootDescs.insert({ static_cast<uint32_t>(res.Type), res.BindPoint }).second) {
+                            dwords += 2u; // Root descriptor (64-bit GPU VA)
+                        }
+                        break;
+                    case RHI::RHIResourceType::Sampler:
+                        // Static root sampler costs 0 root signature DWORDs
+                        break;
+                    default:
+                        hasSpace0TableResource = true;
+                        break;
+                }
+            } else {
+                auto& flags = nonZeroSpaceTables[res.Space];
+                if (res.Type == RHI::RHIResourceType::Sampler) {
+                    flags.second = true;
+                } else {
+                    flags.first = true;
+                }
+            }
+        }
+
+        if (hasSpace0TableResource) {
+            dwords += 1u;
+        }
+        for (const auto& [space, flags] : nonZeroSpaceTables) {
+            (void)space;
+            if (flags.first) dwords += 1u;
+            if (flags.second) dwords += 1u;
+        }
+        return dwords;
+    }
+
+    bool ShaderPrewarmer::AuditM37Shaders(const std::filesystem::path& shaderDirectory,
+                                          std::vector<M37ShaderAuditIssue>& outIssues,
+                                          const std::unordered_set<std::string>* prewarmedVirtualPaths) {
+        outIssues.clear();
+        if (shaderDirectory.empty() || !std::filesystem::is_directory(shaderDirectory)) {
+            outIssues.push_back(M37ShaderAuditIssue{
+                "Engine/Resources/Shaders",
+                "",
+                "missing_shader",
+                "Shader directory for M37 prewarm audit is missing: " + PathToUtf8(shaderDirectory),
+                0u
+            });
+            return false;
+        }
+
+        struct M37AuditStage {
+            std::string EntryPoint;
+            RHI::RHIShaderStage Stage;
+            std::vector<RHI::RHIShaderMacro> Macros;
+        };
+        struct M37AuditGroup {
+            std::string Filename;
+            std::string GroupLabel;
+            std::vector<M37AuditStage> Stages; // 1 for compute, 2 (VS+PS) for graphics
+        };
+
+        using S = RHI::RHIShaderStage;
+        const std::vector<M37AuditGroup> groups = {
+            { "PhysicalAtmosphere.hlsl", "CSTransmittanceLUT", { { "CSTransmittanceLUT", S::Compute, {} } } },
+            { "PhysicalAtmosphere.hlsl", "CSMultiScatteringLUT", { { "CSMultiScatteringLUT", S::Compute, {} } } },
+            { "PhysicalAtmosphere.hlsl", "CSSkyViewLUT", { { "CSSkyViewLUT", S::Compute, {} } } },
+            { "PhysicalAtmosphere.hlsl", "CSAerialPerspectiveLUT", { { "CSAerialPerspectiveLUT", S::Compute, { { "KITE_ATMO_VOLUME_OUT", "1" } } } } },
+            { "DynamicSkyIBL.hlsl", "CSCaptureSkyFace", { { "CSCaptureSkyFace", S::Compute, {} } } },
+            { "DynamicSkyIBL.hlsl", "CSConvolveIrradianceFace", { { "CSConvolveIrradianceFace", S::Compute, {} } } },
+            { "DynamicSkyIBL.hlsl", "CSPrefilterSpecularFaceMip", { { "CSPrefilterSpecularFaceMip", S::Compute, {} } } },
+            { "VolumetricClouds.hlsl", "CloudShadowMap (VS+PS)", {
+                { "VSCloudShadowMap", S::Vertex, {} },
+                { "PSCloudShadowMap", S::Fragment, {} }
+            } },
+            { "VolumetricClouds.hlsl", "CSVolumetricClouds", { { "CSVolumetricClouds", S::Compute, { { "KITE_CLOUD_PASS_RAYMARCH", "1" } } } } },
+            { "VolumetricClouds.hlsl", "CloudComposite (VS+PS)", {
+                { "VSCloudComposite", S::Vertex, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } },
+                { "PSCloudComposite", S::Fragment, { { "KITE_CLOUD_PASS_COMPOSITE", "1" } } }
+            } },
+            { "DDGI.hlsl", "CSSeedClear", { { "CSSeedClear", S::Compute, {} } } },
+            { "DDGI.hlsl", "CSUpdateIrradiance", { { "CSUpdateIrradiance", S::Compute, {} } } },
+            { "DDGI.hlsl", "CSUpdateDistanceMoments", { { "CSUpdateDistanceMoments", S::Compute, {} } } },
+            { "DDGI.hlsl", "CSRelocateAndClassifyProbes", { { "CSRelocateAndClassifyProbes", S::Compute, {} } } },
+            { "SSR.hlsl", "CSMain", { { "CSMain", S::Compute, {} } } },
+            { "SSR.hlsl", "CSDenoiseTemporal", { { "CSDenoiseTemporal", S::Compute, {} } } },
+            { "SSR.hlsl", "DownsampleColorCS", { { "DownsampleColorCS", S::Compute, {} } } },
+            { "SSR.hlsl", "Apply (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } },
+            { "ToneMapping.hlsl", "ToneMapping (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } },
+            { "DepthOfField.hlsl", "DepthOfField (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } },
+            { "MotionBlur.hlsl", "MotionBlur (VS+PS)", {
+                { "VSMain", S::Vertex, {} },
+                { "PSMain", S::Fragment, {} }
+            } }
+        };
+
+        struct CachedStageResult {
+            bool Success = false;
+            std::string ErrorMessage;
+            RHI::RHIShaderReflection Reflection{};
+        };
+        static std::mutex s_AuditMutex;
+        static std::unordered_map<std::string, CachedStageResult> s_StageCache;
+
+        std::lock_guard<std::mutex> auditLock(s_AuditMutex);
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+        CompilerPrewarmScopeGuard guard(compiler, shaderDirectory);
+        auto& shaderLibrary = RHI::RHIShaderLibrary::Get();
+
+        std::unordered_set<std::string> missingFiles;
+        std::unordered_map<std::string, RHI::LoadedShaderSource> loadedFiles;
+
+        for (const auto& group : groups) {
+            if (missingFiles.contains(group.Filename)) {
+                continue;
+            }
+            if (!loadedFiles.contains(group.Filename)) {
+                RHI::LoadedShaderSource loaded;
+                std::string loadErr;
+                if (!shaderLibrary.LoadShader(group.Filename, loaded, &loadErr)) {
+                    missingFiles.insert(group.Filename);
+                    outIssues.push_back(M37ShaderAuditIssue{
+                        group.Filename,
+                        "",
+                        "missing_shader",
+                        "Missing required M37 shader '" + group.Filename + "'" +
+                            (loadErr.empty() ? std::string{} : (": " + loadErr)),
+                        0u
+                    });
+                    continue;
+                }
+                loadedFiles.emplace(group.Filename, std::move(loaded));
+            }
+
+            const auto& loaded = loadedFiles.at(group.Filename);
+            std::vector<RHI::RHIShaderReflection> stageReflections;
+            stageReflections.reserve(group.Stages.size());
+            bool groupCompiled = true;
+
+            for (const auto& st : group.Stages) {
+                RHI::RHIShaderCompileDesc desc;
+                desc.Source = loaded.Source;
+                desc.SourcePath = group.Filename;
+                desc.EntryPoint = st.EntryPoint;
+                desc.Stage = st.Stage;
+                desc.Format = RHI::RHIShaderFormat::DXIL;
+                desc.ShaderModel = "6_0";
+                desc.HLSLVersion = "2021";
+                desc.Optimization = true;
+                desc.EnableVulkanDXLayout = true;
+                desc.Macros = st.Macros;
+                desc.IncludeDirs = loaded.IncludeDirs;
+
+                const SHA256Digest contentKey = compiler.ComputeContentKey(desc);
+                const std::string keyHex = contentKey.ToHex();
+                if (prewarmedVirtualPaths) {
+                    const std::string virtPath = "shaders/compiled/" + keyHex + ".kiteshader";
+                    if (!prewarmedVirtualPaths->contains(virtPath)) {
+                        outIssues.push_back(M37ShaderAuditIssue{
+                            group.Filename,
+                            st.EntryPoint,
+                            "prewarm_artifact_missing",
+                            "Prewarmed .kiteshader missing for '" + group.Filename + ":" + st.EntryPoint + "' (" + virtPath + ")",
+                            0u
+                        });
+                    }
+                }
+
+                auto cacheIt = s_StageCache.find(keyHex);
+                if (cacheIt == s_StageCache.end()) {
+                    const RHI::RHIShaderCompileResult compRes = compiler.Compile(desc);
+                    CachedStageResult cached;
+                    cached.Success = compRes.Success && compRes.Bytecode.IsValid();
+                    cached.ErrorMessage = compRes.ErrorMessage;
+                    cached.Reflection = compRes.Reflection;
+                    cacheIt = s_StageCache.emplace(keyHex, std::move(cached)).first;
+                }
+
+                if (!cacheIt->second.Success) {
+                    groupCompiled = false;
+                    outIssues.push_back(M37ShaderAuditIssue{
+                        group.Filename,
+                        st.EntryPoint,
+                        "prewarm_compile_failed",
+                        "M37 shader '" + group.Filename + ":" + st.EntryPoint + "' failed DXIL compile: " +
+                            cacheIt->second.ErrorMessage,
+                        0u
+                    });
+                } else {
+                    stageReflections.push_back(cacheIt->second.Reflection);
+                }
+            }
+
+            if (groupCompiled && !stageReflections.empty()) {
+                const RHI::RHIShaderReflection merged = (stageReflections.size() == 1u)
+                    ? stageReflections.front()
+                    : RHI::RHIShaderReflection::Merge(stageReflections);
+                const uint32_t dwords = EstimateD3D12RootSignatureDwords(merged);
+                if (dwords > 64u) {
+                    outIssues.push_back(M37ShaderAuditIssue{
+                        group.Filename,
+                        group.GroupLabel,
+                        "root_signature_overflow",
+                        "M37 shader '" + group.Filename + "' (" + group.GroupLabel + ") exceeds D3D12 64-DWORD Root Signature limit (" +
+                            std::to_string(dwords) + " DWORDs)",
+                        dwords
+                    });
+                }
+            }
+        }
+
+        return outIssues.empty();
     }
 
 } // namespace Kite

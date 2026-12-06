@@ -128,7 +128,8 @@ namespace Kite {
         if (ext == ".kiteterrain") return AssetType::Terrain;
         if (ext == ".kitenav") return AssetType::NavMesh;
         if (ext == ".hpp" || ext == ".cpp" || ext == ".cs" || ext == ".lua") return AssetType::Script;
-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") return AssetType::Texture;
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr" ||
+            ext == ".ies" || ext == ".cube") return AssetType::Texture;
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") return AssetType::Audio;
         if (ext == ".ttf" || ext == ".otf") return AssetType::Font;
 

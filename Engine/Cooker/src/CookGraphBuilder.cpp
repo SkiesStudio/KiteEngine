@@ -215,7 +215,7 @@ namespace Kite {
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
             if (IsRawDCCExtension(ext)) return CookTargetKind::RawImportSource;
             if (IsAudioExtension(ext)) return CookTargetKind::Audio;
-            if (IsImageExtension(ext)) return CookTargetKind::Texture;
+            if (IsImageExtension(ext) || ext == ".ies" || ext == ".cube") return CookTargetKind::Texture;
 
             if (ext == ".kiteasset" && snapshot) {
                 const std::string norm = ToLowerAscii(relPath);
@@ -251,6 +251,8 @@ namespace Kite {
                 case TextureUsageTag::NormalMap: return "NormalMap";
                 case TextureUsageTag::Data_Linear: return "Data_Linear";
                 case TextureUsageTag::HDR: return "HDR";
+                case TextureUsageTag::IES_LUT: return "IES_LUT";
+                case TextureUsageTag::ColorLUT_3D: return "ColorLUT_3D";
                 default: return "None";
             }
         }
@@ -642,6 +644,22 @@ namespace Kite {
                         std::string k, v;
                         if (getKV(l, k, v) && k == "HDRPath" && !v.empty()) {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".HDRPath", v, CookTargetKind::Texture, req, TextureUsageTag::HDR);
+                        }
+                    }
+                } else if (sectionName == "DirectionalLightComponent" || sectionName == "PointLightComponent" ||
+                           sectionName == "SpotLightComponent" || sectionName == "RectLightComponent") {
+                    const AssetEdgeRequirement optLightReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (!getKV(l, k, v) || v.empty()) continue;
+                        if (k == "IESProfilePath" && (sectionName == "PointLightComponent" || sectionName == "SpotLightComponent")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".IESProfilePath",
+                                              v, CookTargetKind::Texture, optLightReq, TextureUsageTag::IES_LUT);
+                        } else if (k == "CookieTexturePath" && (sectionName == "DirectionalLightComponent" ||
+                                   sectionName == "SpotLightComponent" || sectionName == "RectLightComponent")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CookieTexturePath",
+                                              v, CookTargetKind::Texture, optLightReq, TextureUsageTag::Color_sRGB);
                         }
                     }
                 } else if (sectionName == "ReflectionProbeComponent") {
@@ -1069,6 +1087,21 @@ namespace Kite {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CustomShaderPath", strProp("CustomShaderPath"), CookTargetKind::Shader, req);
                 } else if (compName == "SkyboxComponent") {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".HDRPath", strProp("HDRPath"), CookTargetKind::Texture, req, TextureUsageTag::HDR);
+                } else if (compName == "DirectionalLightComponent" || compName == "PointLightComponent" ||
+                           compName == "SpotLightComponent" || compName == "RectLightComponent") {
+                    const AssetEdgeRequirement optLightReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    const std::string iesPath = strProp("IESProfilePath");
+                    if (!iesPath.empty() && (compName == "PointLightComponent" || compName == "SpotLightComponent")) {
+                        EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".IESProfilePath",
+                                          iesPath, CookTargetKind::Texture, optLightReq, TextureUsageTag::IES_LUT);
+                    }
+                    const std::string cookiePath = strProp("CookieTexturePath");
+                    if (!cookiePath.empty() && (compName == "DirectionalLightComponent" ||
+                                                compName == "SpotLightComponent" || compName == "RectLightComponent")) {
+                        EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CookieTexturePath",
+                                          cookiePath, CookTargetKind::Texture, optLightReq, TextureUsageTag::Color_sRGB);
+                    }
                 } else if (compName == "ReflectionProbeComponent") {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CubemapPath", strProp("CubemapPath"), CookTargetKind::Texture, req, TextureUsageTag::HDR);
                 } else if (compName == "DecalVolumeComponent") {
@@ -2714,6 +2747,18 @@ namespace Kite {
                                     "Configured DynamicAssetRoot does not exist: '" + relPath + "'",
                                     { PathToUtf8(snapshot.ProjectPath) });
             }
+        }
+
+        if (!snapshot.Config.RenderSettings.ColorLUTPath.empty()) {
+            state.EmitReferenceEdge(
+                UUID(0),
+                PathToUtf8(snapshot.ProjectPath.filename()),
+                {},
+                "RenderSettings.ColorLUTPath",
+                snapshot.Config.RenderSettings.ColorLUTPath,
+                CookTargetKind::Texture,
+                AssetEdgeRequirement::OptionalWithFallback,
+                TextureUsageTag::ColorLUT_3D);
         }
 
         while (!state.Queue.empty()) {

@@ -57,7 +57,9 @@ namespace Kite {
         Color_sRGB = 1,
         NormalMap = 2,
         Data_Linear = 3,
-        HDR = 4
+        HDR = 4,
+        IES_LUT = 5,
+        ColorLUT_3D = 6
     };
 
     struct PhysicsShapeUsageRecord {

@@ -1,4 +1,6 @@
 #include <Kite/ColorGradingLUT.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
 #include <cctype>
@@ -157,14 +159,23 @@ namespace Kite {
             SetError(outError, "Empty .cube LUT file path");
             return false;
         }
-        std::ifstream file(path, std::ios::in | std::ios::binary);
-        if (!file.is_open()) {
-            SetError(outError, "Failed to open .cube LUT file: " + path.string());
+        std::string text = FileSystem::ReadTextFile(path);
+        if (text.empty() && !FileSystem::HasMountedPackage()) {
+            const std::filesystem::path resolved = FileSystem::ResolveAssetPath(path);
+            std::ifstream file(resolved, std::ios::in | std::ios::binary);
+            if (!file.is_open()) {
+                SetError(outError, "Failed to open .cube LUT file: " + PathToUtf8(path));
+                return false;
+            }
+            std::ostringstream ss;
+            ss << file.rdbuf();
+            text = ss.str();
+        }
+        if (text.empty()) {
+            SetError(outError, "Failed to read .cube LUT file: " + PathToUtf8(path));
             return false;
         }
-        std::ostringstream ss;
-        ss << file.rdbuf();
-        return ParseCubeLUTText(ss.str(), outLut, outError);
+        return ParseCubeLUTText(text, outLut, outError);
     }
 
     ColorGradingLUTData CreateIdentityColorGradingLUT(uint32_t size) {

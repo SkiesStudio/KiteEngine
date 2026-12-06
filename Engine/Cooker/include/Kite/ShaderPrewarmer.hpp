@@ -9,7 +9,12 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
+
+namespace Kite::RHI {
+    struct RHIShaderReflection;
+}
 
 namespace Kite {
 
@@ -55,6 +60,14 @@ namespace Kite {
         size_t CustomShadersCompiled = 0;
     };
 
+    struct M37ShaderAuditIssue {
+        std::string Filename;
+        std::string EntryPoint;
+        std::string ReasonCode; // "missing_shader", "prewarm_compile_failed", "root_signature_overflow", "prewarm_artifact_missing"
+        std::string Message;
+        uint32_t RootSignatureDwords = 0u;
+    };
+
     class ShaderPrewarmer {
     public:
         static bool ParseBackends(std::string_view spec,
@@ -62,6 +75,12 @@ namespace Kite {
                                   std::string& outError);
 
         static ShaderPrewarmResult Prewarm(const ShaderPrewarmRequest& request);
+
+        static uint32_t EstimateD3D12RootSignatureDwords(const RHI::RHIShaderReflection& reflection);
+
+        static bool AuditM37Shaders(const std::filesystem::path& shaderDirectory,
+                                    std::vector<M37ShaderAuditIssue>& outIssues,
+                                    const std::unordered_set<std::string>* prewarmedVirtualPaths = nullptr);
     };
 
 } // namespace Kite

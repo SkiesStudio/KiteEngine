@@ -41,6 +41,12 @@ namespace Kite {
             return false;
         }
 
+        const uint32_t depth0 = (std::max)(1u, image.Mips[0].Depth);
+        if (depth0 > 256u) {
+            if (outError) *outError = "Volume depth exceeds maximum supported (256)";
+            return false;
+        }
+
         KiteTextureMetaHeaderV1 hdr{};
         hdr.Version = SchemaVersion;
         hdr.Format = static_cast<uint32_t>(fmt);
@@ -49,26 +55,32 @@ namespace Kite {
         hdr.MipCount = static_cast<uint32_t>(image.Mips.size());
         hdr.SourceChannels = image.SourceChannels;
         hdr.MaxResolution = image.Options.MaxResolution;
+        hdr.SetDepth(depth0);
         if (image.HDR || IsHDRFormat(fmt)) hdr.Flags |= KITETEX_FLAG_HDR;
         if (image.Options.SRGB || IsSRGBFormat(fmt)) hdr.Flags |= KITETEX_FLAG_SRGB;
         if (image.Options.FlipVertically) hdr.Flags |= KITETEX_FLAG_FLIP_VERTICALLY;
         if (image.Options.RenormalizeNormals) hdr.Flags |= KITETEX_FLAG_RENORMALIZE_NORMALS;
         if (image.Options.AlphaWeighted) hdr.Flags |= KITETEX_FLAG_ALPHA_WEIGHTED;
         if (image.Options.GenerateMips) hdr.Flags |= KITETEX_FLAG_GENERATE_MIPS;
+        if (image.IsVolume3D || depth0 > 1u) hdr.Flags |= KITETEX_FLAG_VOLUME_3D;
+        if (image.IsIESPhotometricLUT) hdr.Flags |= KITETEX_FLAG_IES_LUT;
 
         std::vector<KiteTextureMipEntryV1> mipEntries(image.Mips.size());
         uint64_t totalMipsBytes = 0;
         uint32_t expectedW = hdr.Width;
         uint32_t expectedH = hdr.Height;
+        uint32_t expectedD = depth0;
         for (size_t i = 0; i < image.Mips.size(); ++i) {
             const auto& mip = image.Mips[i];
-            if (mip.Width == 0 || mip.Height == 0 || mip.Width != expectedW || mip.Height != expectedH) {
+            const uint32_t mipDepth = (std::max)(1u, mip.Depth);
+            if (mip.Width == 0 || mip.Height == 0 || mip.Width != expectedW || mip.Height != expectedH || mipDepth != expectedD) {
                 if (outError) *outError = "Invalid or non-monotonic mip chain dimensions";
                 return false;
             }
             const uint32_t rowPitch = ComputeRowPitchBytes(fmt, mip.Width);
             const uint64_t sliceBytes = ComputeSliceSizeBytes(fmt, mip.Width, mip.Height);
-            if (sliceBytes == 0 || mip.Pixels.size() != sliceBytes) {
+            const uint64_t volumeBytes = sliceBytes * static_cast<uint64_t>(expectedD);
+            if (volumeBytes == 0 || mip.Pixels.size() != volumeBytes) {
                 if (outError) *outError = "Mip pixel buffer size does not match format pitch/slice layout";
                 return false;
             }
@@ -76,12 +88,14 @@ namespace Kite {
             mipEntries[i].Width = mip.Width;
             mipEntries[i].Height = mip.Height;
             mipEntries[i].RowPitchBytes = rowPitch;
+            mipEntries[i].Reserved = (expectedD > 1u) ? expectedD : 0u;
             mipEntries[i].OffsetInMipsSection = alignedOffset;
-            mipEntries[i].SizeBytes = sliceBytes;
-            totalMipsBytes = alignedOffset + sliceBytes;
+            mipEntries[i].SizeBytes = volumeBytes;
+            totalMipsBytes = alignedOffset + volumeBytes;
 
             expectedW = (std::max)(1u, expectedW / 2u);
             expectedH = (std::max)(1u, expectedH / 2u);
+            expectedD = (std::max)(1u, expectedD / 2u);
         }
 
         std::vector<uint8_t> metaData(sizeof(KiteTextureMetaHeaderV1) + mipEntries.size() * sizeof(KiteTextureMipEntryV1), 0);
@@ -139,7 +153,8 @@ namespace Kite {
 
         KiteTextureMetaHeaderV1 hdr{};
         std::memcpy(&hdr, metaPayload.data(), sizeof(KiteTextureMetaHeaderV1));
-        if (hdr.Version != SchemaVersion || hdr.Width == 0 || hdr.Height == 0 || hdr.MipCount == 0 || hdr.MipCount > 32) {
+        const uint32_t depth0 = hdr.GetDepth();
+        if (hdr.Version != SchemaVersion || hdr.Width == 0 || hdr.Height == 0 || depth0 > 256u || hdr.MipCount == 0 || hdr.MipCount > 32) {
             if (outError) *outError = "Invalid TEX2 META header values";
             return false;
         }
@@ -162,6 +177,8 @@ namespace Kite {
         auto image = std::make_shared<DecodedImage>();
         image->Format = fmt;
         image->HDR = (hdr.Flags & KITETEX_FLAG_HDR) != 0 || IsHDRFormat(fmt);
+        image->IsVolume3D = ((hdr.Flags & KITETEX_FLAG_VOLUME_3D) != 0) || (depth0 > 1u);
+        image->IsIESPhotometricLUT = (hdr.Flags & KITETEX_FLAG_IES_LUT) != 0;
         image->SourceChannels = hdr.SourceChannels;
         image->Options.SRGB = (hdr.Flags & KITETEX_FLAG_SRGB) != 0 || IsSRGBFormat(fmt);
         image->Options.FlipVertically = (hdr.Flags & KITETEX_FLAG_FLIP_VERTICALLY) != 0;
@@ -174,17 +191,20 @@ namespace Kite {
 
         uint32_t expectedW = hdr.Width;
         uint32_t expectedH = hdr.Height;
+        uint32_t expectedD = depth0;
         for (uint32_t i = 0; i < hdr.MipCount; ++i) {
             KiteTextureMipEntryV1 entry{};
             std::memcpy(&entry, metaPayload.data() + sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(KiteTextureMipEntryV1),
                         sizeof(KiteTextureMipEntryV1));
-            if (entry.Width != expectedW || entry.Height != expectedH) {
+            const uint32_t entryDepth = entry.GetDepth();
+            if (entry.Width != expectedW || entry.Height != expectedH || entryDepth != expectedD) {
                 if (outError) *outError = "Invalid mip dimensions inside TEX2 META";
                 return false;
             }
             const uint32_t expectedRowPitch = ComputeRowPitchBytes(fmt, entry.Width);
             const uint64_t expectedSlice = ComputeSliceSizeBytes(fmt, entry.Width, entry.Height);
-            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedSlice) {
+            const uint64_t expectedVolume = expectedSlice * static_cast<uint64_t>(expectedD);
+            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedVolume) {
                 if (outError) *outError = "TEX2 mip pitch/slice mismatch";
                 return false;
             }
@@ -197,12 +217,14 @@ namespace Kite {
             ImageMipData mip;
             mip.Width = entry.Width;
             mip.Height = entry.Height;
+            mip.Depth = entryDepth;
             mip.Pixels.resize(static_cast<size_t>(entry.SizeBytes));
             std::memcpy(mip.Pixels.data(), mipsPayload.data() + entry.OffsetInMipsSection, static_cast<size_t>(entry.SizeBytes));
             image->Mips[i] = std::move(mip);
 
             expectedW = (std::max)(1u, expectedW / 2u);
             expectedH = (std::max)(1u, expectedH / 2u);
+            expectedD = (std::max)(1u, expectedD / 2u);
         }
 
         outImage = std::move(image);
@@ -267,7 +289,8 @@ namespace Kite {
 
         KiteTextureMetaHeaderV1 hdr{};
         std::memcpy(&hdr, metaPayload.data(), sizeof(KiteTextureMetaHeaderV1));
-        if (hdr.Version != SchemaVersion || hdr.Width == 0u || hdr.Height == 0u || hdr.MipCount == 0u || hdr.MipCount > 32u) {
+        const uint32_t depth0 = hdr.GetDepth();
+        if (hdr.Version != SchemaVersion || hdr.Width == 0u || hdr.Height == 0u || depth0 > 256u || hdr.MipCount == 0u || hdr.MipCount > 32u) {
             if (outError) *outError = "Invalid TEX2 META header values";
             return false;
         }
@@ -295,19 +318,21 @@ namespace Kite {
         bool foundTail = false;
         uint32_t expectedW = hdr.Width;
         uint32_t expectedH = hdr.Height;
+        uint32_t expectedD = depth0;
         for (uint32_t i = 0; i < hdr.MipCount; ++i) {
             KiteTextureMipEntryV1 entry{};
             std::memcpy(&entry,
                         metaPayload.data() + sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(KiteTextureMipEntryV1),
                         sizeof(KiteTextureMipEntryV1));
-            if (entry.Width != expectedW || entry.Height != expectedH) {
+            if (entry.Width != expectedW || entry.Height != expectedH || entry.GetDepth() != expectedD) {
                 if (outError) *outError = "Invalid mip dimensions inside TEX2 META";
                 outHeader = {};
                 return false;
             }
             const uint32_t expectedRowPitch = ComputeRowPitchBytes(fmt, entry.Width);
             const uint64_t expectedSlice = ComputeSliceSizeBytes(fmt, entry.Width, entry.Height);
-            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedSlice) {
+            const uint64_t expectedVolume = expectedSlice * static_cast<uint64_t>(expectedD);
+            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedVolume) {
                 if (outError) *outError = "TEX2 mip pitch/slice mismatch";
                 outHeader = {};
                 return false;
@@ -325,6 +350,7 @@ namespace Kite {
             }
             expectedW = (std::max)(1u, expectedW / 2u);
             expectedH = (std::max)(1u, expectedH / 2u);
+            expectedD = (std::max)(1u, expectedD / 2u);
         }
 
         outHeader.Valid = true;

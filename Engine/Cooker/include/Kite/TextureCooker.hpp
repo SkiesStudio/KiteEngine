@@ -31,6 +31,7 @@ namespace Kite {
         CookedPixelFormat PixelFormat = CookedPixelFormat::RGBA8_UNORM;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        uint32_t Depth = 1;
         uint32_t MipCount = 0;
         uint64_t SourceRevision = 0;
         SHA256Digest ProductKey{};
@@ -45,6 +46,9 @@ namespace Kite {
     public:
         static constexpr uint32_t ProducerSchemaVersion = 1;
         static constexpr uint32_t ProducerToolVersion = 1;
+        static constexpr uint32_t kCookedIESLUTWidth = 128u;
+        static constexpr uint32_t kCookedIESLUTHeight = 32u;
+        static constexpr uint32_t kCookedColorLUTSize = 32u;
 
         static SHA256Digest ComputeTextureProductKey(const TextureCookRequest& request,
                                                      const SHA256Digest& sourceFileHash);
@@ -61,6 +65,14 @@ namespace Kite {
         static TextureCookResult CookImageBytes(std::span<const uint8_t> rawImageBytes,
                                                 const TextureCookRequest& request,
                                                 const SHA256Digest* precomputedSourceHash = nullptr);
+
+        static TextureCookResult CookIESBytes(std::span<const uint8_t> rawIESBytes,
+                                              const TextureCookRequest& request,
+                                              const SHA256Digest* precomputedSourceHash = nullptr);
+
+        static TextureCookResult CookCubeLUTBytes(std::span<const uint8_t> rawCubeBytes,
+                                                  const TextureCookRequest& request,
+                                                  const SHA256Digest* precomputedSourceHash = nullptr);
 
         static TextureCookResult CookFile(const std::filesystem::path& filePath,
                                           const TextureCookRequest& request);

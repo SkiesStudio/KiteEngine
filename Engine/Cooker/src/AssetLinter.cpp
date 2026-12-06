@@ -2,12 +2,14 @@
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetSerializer.hpp>
 #include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/ColorGradingLUT.hpp>
 #include <Kite/CookedTexture.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/DecodedImage.hpp>
 #include <Kite/DerivedCacheStore.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/IESProfile.hpp>
 #include <Kite/MaterialFunction.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
@@ -17,10 +19,12 @@
 #include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsMaterial.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <Kite/SceneComponentCodec.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/SceneDataDocument.hpp>
 #include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/ShaderPrewarmer.hpp>
 #include <Kite/FoliageCooker.hpp>
 #include <Kite/FoliageSpeciesAsset.hpp>
 #include <Kite/SplineCooker.hpp>
@@ -3382,6 +3386,10 @@ namespace Kite {
                     });
                     continue;
                 }
+                const bool isLookupTex = (texHdr.Meta.Flags & (KITETEX_FLAG_VOLUME_3D | KITETEX_FLAG_IES_LUT)) != 0u;
+                if (isLookupTex) {
+                    continue;
+                }
                 const auto& coarsest = texHdr.Mips.back();
                 if ((std::max)(coarsest.Width, coarsest.Height) > 64u) {
                     outDiagnostics.push_back(CookGraphDiagnostic{
@@ -3424,6 +3432,610 @@ namespace Kite {
                     ") exceed TextureStreamingPool budget (" + std::to_string(options.TextureStreamingPoolBudgetBytes) + ")",
                     {}
                 });
+            }
+        }
+
+        // L001-L004: Open-World Lighting, IES/Cookies, 32x32x32 3D LUTs, DDGI Cascade Budget, M37 Shaders
+        void ValidateM37LightingAndColorAssets(const CookSnapshot& snapshot,
+                                               const CookGraph& graph,
+                                               const AssetLintOptions& options,
+                                               bool isShippingProfile,
+                                               std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            auto fileExtLower = [](const CookSnapshotFile& f) -> std::string {
+                return ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
+            };
+            auto resolveSnapshotFile = [&](std::string_view rawRef,
+                                           const std::filesystem::path& ownerDirRel) -> const CookSnapshotFile* {
+                if (rawRef.empty()) return nullptr;
+                const std::string cleanStr = StripQuotesCopy(rawRef);
+                if (cleanStr.empty() || IsVirtualPhysicsRef(cleanStr)) return nullptr;
+                const std::string norm = NormalizeLookupKey(cleanStr);
+                if (const auto it = snapshot.FileIndexByKey.find(norm); it != snapshot.FileIndexByKey.end()) {
+                    return &snapshot.Files[it->second];
+                }
+                if (!ownerDirRel.empty()) {
+                    std::string joinedKey;
+                    if (TryNormalizePhysicsAssetPath(cleanStr, ownerDirRel, joinedKey)) {
+                        if (const auto it = snapshot.FileIndexByKey.find(joinedKey); it != snapshot.FileIndexByKey.end()) {
+                            return &snapshot.Files[it->second];
+                        }
+                    }
+                }
+                return nullptr;
+            };
+
+            auto validateIESTarget = [&](const std::string& rawRef,
+                                         const std::string& sourcePath,
+                                         const std::string& fieldPath,
+                                         const std::filesystem::path& ownerDirRel,
+                                         const std::vector<std::string>& prov) {
+                const std::string clean = StripQuotesCopy(rawRef);
+                if (clean.empty() || IsVirtualPhysicsRef(clean)) return;
+                const CookSnapshotFile* f = resolveSnapshotFile(clean, ownerDirRel);
+                if (!f) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        isShippingProfile ? CookGraphDiagnosticSeverity::Error : CookGraphDiagnosticSeverity::Warning,
+                        "L001",
+                        sourcePath,
+                        fieldPath,
+                        clean,
+                        "Referenced IES photometric profile '" + clean + "' does not exist",
+                        prov
+                    });
+                    return;
+                }
+                const std::string ext = fileExtLower(*f);
+                if (ext == ".kitetex") {
+                    const auto bytes = FileSystem::ReadBinaryFile(f->AbsolutePath);
+                    std::shared_ptr<DecodedImage> img;
+                    std::string deserErr;
+                    if (bytes.empty() || !CookedTextureCodec::Deserialize(bytes, img, &deserErr) || !img ||
+                        img->IsVolume3D || img->EffectiveFormat() != CookedPixelFormat::RGBA16_FLOAT || img->Mips.empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L001",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Corrupt or invalid cooked IES LUT '" + f->RelativePath + "'",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                const std::string text = FileSystem::ReadTextFile(f->AbsolutePath);
+                IESProfileData ies{};
+                std::string iesErr;
+                if (text.empty() || !ParseIESProfileText(text, ies, &iesErr)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "L001",
+                        sourcePath,
+                        fieldPath,
+                        f->RelativePath,
+                        "Corrupt or invalid IES photometric profile '" + f->RelativePath + "'" +
+                            (iesErr.empty() ? std::string{} : (": " + iesErr)),
+                        prov
+                    });
+                }
+            };
+
+            auto validateCookieTarget = [&](const std::string& rawRef,
+                                            const std::string& sourcePath,
+                                            const std::string& fieldPath,
+                                            const std::filesystem::path& ownerDirRel,
+                                            const std::vector<std::string>& prov) {
+                const std::string clean = StripQuotesCopy(rawRef);
+                if (clean.empty() || IsVirtualPhysicsRef(clean)) return;
+                const CookSnapshotFile* f = resolveSnapshotFile(clean, ownerDirRel);
+                if (!f) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        isShippingProfile ? CookGraphDiagnosticSeverity::Error : CookGraphDiagnosticSeverity::Warning,
+                        "L001",
+                        sourcePath,
+                        fieldPath,
+                        clean,
+                        "Referenced Light Cookie texture '" + clean + "' does not exist",
+                        prov
+                    });
+                    return;
+                }
+                const std::string ext = fileExtLower(*f);
+                if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(f->AbsolutePath) == AssetKind::Texture) {
+                    TextureDescriptor td;
+                    if (!TextureDescriptor::Deserialize(FileSystem::ReadTextFile(f->AbsolutePath), td) || td.Source.empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L001",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Invalid Light Cookie TextureDescriptor '" + f->RelativePath + "'",
+                            prov
+                        });
+                        return;
+                    }
+                    const CookSnapshotFile* srcFile = resolveSnapshotFile(td.Source, PathFromUtf8(f->RelativePath).parent_path());
+                    if (!srcFile) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L001",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Light Cookie TextureDescriptor source '" + td.Source + "' is missing",
+                            prov
+                        });
+                        return;
+                    }
+                    const auto imgBytes = FileSystem::ReadBinaryFile(srcFile->AbsolutePath);
+                    ImageInfo info{};
+                    std::string probeErr;
+                    if (imgBytes.empty() || !ProbeImageInfo(imgBytes, info, &probeErr) || info.Width == 0u || info.Height == 0u) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L001",
+                            sourcePath,
+                            fieldPath,
+                            srcFile->RelativePath,
+                            "Corrupt Light Cookie image '" + srcFile->RelativePath + "'",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                if (ext == ".kitetex") {
+                    CookedTextureStreamHeader texHdr{};
+                    std::string texErr;
+                    if (!CookedTextureCodec::ReadStreamHeaderFromFile(f->AbsolutePath, texHdr, &texErr) ||
+                        texHdr.Mips.empty() || (texHdr.Meta.Flags & KITETEX_FLAG_VOLUME_3D) != 0u) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L001",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Corrupt or invalid cooked Light Cookie texture '" + f->RelativePath + "'",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                const auto imgBytes = FileSystem::ReadBinaryFile(f->AbsolutePath);
+                ImageInfo info{};
+                std::string probeErr;
+                if (imgBytes.empty() || !ProbeImageInfo(imgBytes, info, &probeErr) || info.Width == 0u || info.Height == 0u) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "L001",
+                        sourcePath,
+                        fieldPath,
+                        f->RelativePath,
+                        "Corrupt or unreadable Light Cookie texture '" + f->RelativePath + "'" +
+                            (probeErr.empty() ? std::string{} : (": " + probeErr)),
+                        prov
+                    });
+                }
+            };
+
+            auto parseIVec3 = [](std::string_view raw, glm::ivec3& outVal) -> bool {
+                float fvals[3]{};
+                if (!TryParseVecFloatsStrict(raw, 3u, fvals)) return false;
+                outVal = glm::ivec3(
+                    static_cast<int>(std::llround(fvals[0])),
+                    static_cast<int>(std::llround(fvals[1])),
+                    static_cast<int>(std::llround(fvals[2])));
+                return true;
+            };
+
+            // Scan reachable scenes (respecting EditorOnly hierarchy propagation) for L001 and L003
+            std::unordered_set<std::string> validatedLightPairs;
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+                const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+                const std::string extLower = fileExtLower(file);
+                if (extLower != ".kitescene") continue;
+
+                const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                SceneData sceneData;
+                if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
+
+                const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+                const std::vector<std::string> fallbackProv = { file.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                auto& registry = sceneData.GetRegistry();
+                std::unordered_map<uint64_t, bool> directEditorOnly;
+                std::unordered_map<uint64_t, uint64_t> parentMap;
+                for (auto entHandle : registry.view<IDComponent>()) {
+                    const uint64_t eid = static_cast<uint64_t>(registry.get<IDComponent>(entHandle).ID);
+                    if (registry.all_of<HierarchyComponent>(entHandle)) {
+                        const auto p = registry.get<HierarchyComponent>(entHandle).Parent;
+                        if (p != entt::null && registry.valid(p) && registry.all_of<IDComponent>(p)) {
+                            parentMap[eid] = static_cast<uint64_t>(registry.get<IDComponent>(p).ID);
+                        }
+                    }
+                    bool edOnly = false;
+                    if (const auto* passive = sceneData.GetPassiveSections(Entity{ entHandle, &sceneData })) {
+                        for (const auto& sec : *passive) {
+                            if (sec.SectionName == "EntityStateComponent") {
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "EditorOnly") {
+                                        const std::string vl = ToLowerAscii(StripQuotesCopy(v));
+                                        edOnly = (vl == "true" || vl == "1");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    directEditorOnly[eid] = edOnly;
+                }
+                std::unordered_map<uint64_t, bool> effectiveEditorOnly;
+                std::function<bool(uint64_t, int)> isEffectiveEditorOnly = [&](uint64_t eid, int depth) -> bool {
+                    if (const auto it = effectiveEditorOnly.find(eid); it != effectiveEditorOnly.end()) return it->second;
+                    if (depth > 256) return directEditorOnly[eid];
+                    bool res = directEditorOnly[eid];
+                    if (!res) {
+                        if (const auto pIt = parentMap.find(eid); pIt != parentMap.end() && pIt->second != 0) {
+                            res = isEffectiveEditorOnly(pIt->second, depth + 1);
+                        }
+                    }
+                    effectiveEditorOnly[eid] = res;
+                    return res;
+                };
+
+                for (auto entHandle : registry.view<IDComponent>()) {
+                    Entity ent{ entHandle, &sceneData };
+                    const uint64_t eid = static_cast<uint64_t>(ent.GetUUID());
+                    if (isEffectiveEditorOnly(eid, 0)) continue;
+                    const auto* passive = sceneData.GetPassiveSections(ent);
+                    if (!passive) continue;
+                    const std::string entLabel = "Entity[" + std::to_string(eid) + "]";
+
+                    for (const auto& sec : *passive) {
+                        if (sec.SectionName == "DirectionalLightComponent" ||
+                            sec.SectionName == "PointLightComponent" ||
+                            sec.SectionName == "SpotLightComponent" ||
+                            sec.SectionName == "RectLightComponent") {
+                            for (const auto& line : sec.Lines) {
+                                std::string k, v;
+                                if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                v = StripQuotesCopy(v);
+                                if (v.empty()) continue;
+                                const std::string fieldPath = entLabel + "." + sec.SectionName + "." + k;
+                                if (k == "IESProfilePath" && (sec.SectionName == "PointLightComponent" || sec.SectionName == "SpotLightComponent")) {
+                                    validatedLightPairs.insert(file.RelativePath + "|" + fieldPath);
+                                    validateIESTarget(v, file.RelativePath, fieldPath, dirRel, prov);
+                                } else if (k == "CookieTexturePath" && (sec.SectionName == "DirectionalLightComponent" ||
+                                           sec.SectionName == "SpotLightComponent" || sec.SectionName == "RectLightComponent")) {
+                                    validatedLightPairs.insert(file.RelativePath + "|" + fieldPath);
+                                    validateCookieTarget(v, file.RelativePath, fieldPath, dirRel, prov);
+                                }
+                            }
+                        } else if (sec.SectionName == "DDGIProbeGridComponent") {
+                            bool enabled = true;
+                            glm::ivec3 gridDims{ 16, 8, 16 };
+                            glm::vec3 gridSpacing{ 2.0f, 2.0f, 2.0f };
+                            int cascadeCount = 3;
+                            float cascadeScale = 3.0f;
+                            float cascadeBlend = 0.15f;
+                            int maxProbesPerFrame = 8;
+                            bool badDims = false, badSpacing = false, badScale = false, badCount = false, badBlend = false;
+
+                            for (const auto& line : sec.Lines) {
+                                std::string k, v;
+                                if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                v = StripQuotesCopy(v);
+                                if (k == "Enabled") {
+                                    const std::string vl = ToLowerAscii(v);
+                                    enabled = (vl == "true" || vl == "1");
+                                } else if (k == "GridDimensions") {
+                                    if (!parseIVec3(v, gridDims)) badDims = true;
+                                } else if (k == "GridSpacing") {
+                                    float svals[3]{};
+                                    if (!TryParseVecFloatsStrict(v, 3u, svals)) badSpacing = true;
+                                    else gridSpacing = glm::vec3(svals[0], svals[1], svals[2]);
+                                } else if (k == "CascadeCount") {
+                                    float fVal = 0.0f;
+                                    if (!TryParseFloatStrict(v, fVal)) badCount = true;
+                                    else cascadeCount = static_cast<int>(std::llround(fVal));
+                                } else if (k == "CascadeSpacingScale") {
+                                    if (!TryParseFloatStrict(v, cascadeScale)) badScale = true;
+                                } else if (k == "CascadeBlendFraction") {
+                                    if (!TryParseFloatStrict(v, cascadeBlend)) badBlend = true;
+                                } else if (k == "MaxProbesPerFrame") {
+                                    float fVal = 0.0f;
+                                    if (TryParseFloatStrict(v, fVal)) {
+                                        maxProbesPerFrame = (std::max)(1, static_cast<int>(std::llround(fVal)));
+                                    }
+                                }
+                            }
+                            if (!enabled) continue;
+
+                            const std::string nodePath = entLabel + ".DDGIProbeGridComponent";
+                            if (badCount || cascadeCount < 1 || cascadeCount > static_cast<int>(RHI::RHIViewTargets::MaxDDGICascades)) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".CascadeCount",
+                                    std::to_string(cascadeCount),
+                                    "DDGI CascadeCount (" + std::to_string(cascadeCount) + ") must be in [1, 3]",
+                                    prov
+                                });
+                            }
+                            if (badDims || gridDims.x < 2 || gridDims.y < 2 || gridDims.z < 2 ||
+                                gridDims.x > 64 || gridDims.y > 64 || gridDims.z > 64) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".GridDimensions",
+                                    "",
+                                    "DDGI GridDimensions per axis must be in [2, 64]",
+                                    prov
+                                });
+                            }
+                            if (badSpacing ||
+                                !std::isfinite(gridSpacing.x) || !std::isfinite(gridSpacing.y) || !std::isfinite(gridSpacing.z) ||
+                                gridSpacing.x < 0.25f || gridSpacing.y < 0.25f || gridSpacing.z < 0.25f ||
+                                gridSpacing.x > 100.0f || gridSpacing.y > 100.0f || gridSpacing.z > 100.0f) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".GridSpacing",
+                                    "",
+                                    "DDGI GridSpacing per axis must be finite and in [0.25m, 100.0m]",
+                                    prov
+                                });
+                            }
+                            if (cascadeCount > 1 && (badScale || !std::isfinite(cascadeScale) || cascadeScale < 1.5f || cascadeScale > 8.0f)) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".CascadeSpacingScale",
+                                    std::to_string(cascadeScale),
+                                    "DDGI CascadeSpacingScale (" + std::to_string(cascadeScale) + ") must be in [1.5, 8.0]",
+                                    prov
+                                });
+                            }
+                            if (badBlend || !std::isfinite(cascadeBlend) || cascadeBlend < 0.01f || cascadeBlend > 0.5f) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".CascadeBlendFraction",
+                                    std::to_string(cascadeBlend),
+                                    "DDGI CascadeBlendFraction must be in [0.01, 0.5]",
+                                    prov
+                                });
+                            }
+
+                            const uint32_t clampedCascades = static_cast<uint32_t>(std::clamp(cascadeCount, 1, 3));
+                            const glm::ivec3 safeDims = glm::clamp(gridDims, glm::ivec3(2), glm::ivec3(64));
+                            const uint64_t probesPerCascade = static_cast<uint64_t>(safeDims.x) * safeDims.y * safeDims.z;
+                            const uint64_t totalProbes = probesPerCascade * clampedCascades;
+                            const auto atlasExtent = RHI::RHIViewTargets::ComputeDDGIAtlasExtent(
+                                static_cast<uint32_t>(safeDims.x),
+                                static_cast<uint32_t>(safeDims.y),
+                                static_cast<uint32_t>(safeDims.z),
+                                clampedCascades);
+                            uint64_t totalLogicalBytes = 0ull;
+                            if (atlasExtent.Valid) {
+                                const uint64_t irradBytes = static_cast<uint64_t>(atlasExtent.IrradianceWidth) * atlasExtent.IrradianceHeight * 8ull;
+                                const uint64_t distBytes = static_cast<uint64_t>(atlasExtent.DistanceWidth) * atlasExtent.DistanceHeight * 8ull;
+                                const uint32_t clampedBatch = std::clamp(static_cast<uint32_t>(maxProbesPerFrame), 1u, 32u);
+                                const uint32_t capCols = (std::min)(6u, clampedBatch);
+                                const uint32_t capRows = (clampedBatch + capCols - 1u) / capCols;
+                                const uint64_t capW = static_cast<uint64_t>(capCols) * 6u * 16u;
+                                const uint64_t capH = static_cast<uint64_t>(capRows) * 16u;
+                                const uint64_t scratchBytes = capW * capH * 12ull;
+                                totalLogicalBytes = irradBytes + distBytes + scratchBytes;
+                            }
+                            if (!atlasExtent.Valid ||
+                                totalProbes > RHI::RHIViewTargets::MaxDDGIProbes ||
+                                totalLogicalBytes > options.DDGICascadeAtlasBudgetBytes) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "L003",
+                                    file.RelativePath,
+                                    nodePath + ".DDGICascadeAtlas",
+                                    std::to_string(totalLogicalBytes),
+                                    "DDGICascadeAtlas VRAM/probe budget exceeded (probes=" + std::to_string(totalProbes) +
+                                        ", bytes=" + std::to_string(totalLogicalBytes) + ", budget=" +
+                                        std::to_string(options.DDGICascadeAtlasBudgetBytes) + ")",
+                                    prov
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cover non-scene edges (e.g. Prefabs) carrying IESProfilePath / CookieTexturePath
+            for (const auto& edge : graph.Edges) {
+                if (edge.Requirement == AssetEdgeRequirement::EditorOnly) continue;
+                const std::string key = edge.SourcePath + "|" + edge.SourceFieldOrNode;
+                if (validatedLightPairs.contains(key)) continue;
+                const std::filesystem::path ownerDirRel = PathFromUtf8(edge.SourcePath).parent_path();
+                const std::vector<std::string> prov = FindProvenance(
+                    graph, NormalizeLookupKey(edge.SourcePath), { edge.SourcePath });
+                if (edge.SourceFieldOrNode.ends_with(".IESProfilePath")) {
+                    validateIESTarget(edge.TargetPath, edge.SourcePath, edge.SourceFieldOrNode, ownerDirRel, prov);
+                } else if (edge.SourceFieldOrNode.ends_with(".CookieTexturePath")) {
+                    validateCookieTarget(edge.TargetPath, edge.SourcePath, edge.SourceFieldOrNode, ownerDirRel, prov);
+                }
+            }
+
+            // L002: Validate configured ColorLUTPath (must be valid 32x32x32 .cube or 32x32x32 3D .kitetex)
+            auto validateColorLUTFile = [&](const std::string& rawRef,
+                                            const std::string& sourcePath,
+                                            const std::string& fieldPath,
+                                            const std::vector<std::string>& prov) {
+                const std::string clean = StripQuotesCopy(rawRef);
+                if (clean.empty() || IsVirtualPhysicsRef(clean)) return;
+                const CookSnapshotFile* f = resolveSnapshotFile(clean, {});
+                if (!f) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "L002",
+                        sourcePath,
+                        fieldPath,
+                        clean,
+                        "Configured 3D Color Grading LUT '" + clean + "' could not be resolved in project",
+                        prov
+                    });
+                    return;
+                }
+                const std::string ext = fileExtLower(*f);
+                if (ext == ".cube") {
+                    const std::string cubeText = FileSystem::ReadTextFile(f->AbsolutePath);
+                    ColorGradingLUTData lut{};
+                    std::string lutErr;
+                    if (cubeText.empty() || !ParseCubeLUTText(cubeText, lut, &lutErr)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L002",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Invalid 3D Color Grading LUT '" + f->RelativePath + "'" +
+                                (lutErr.empty() ? std::string{} : (": " + lutErr)),
+                            prov
+                        });
+                    } else if (lut.Size != kCanonicalColorLUTSize) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L002",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "3D Color Grading LUT '" + f->RelativePath + "' has size " +
+                                std::to_string(lut.Size) + "^3 (expected canonical 32x32x32)",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                if (ext == ".kitetex") {
+                    const auto bytes = FileSystem::ReadBinaryFile(f->AbsolutePath);
+                    std::shared_ptr<DecodedImage> img;
+                    std::string deserErr;
+                    if (bytes.empty() || !CookedTextureCodec::Deserialize(bytes, img, &deserErr) || !img ||
+                        !img->IsVolume3D || img->EffectiveFormat() != CookedPixelFormat::RGBA16_FLOAT ||
+                        img->Mips.empty() ||
+                        img->Mips[0].Width != kCanonicalColorLUTSize ||
+                        img->Mips[0].Height != kCanonicalColorLUTSize ||
+                        img->Mips[0].Depth != kCanonicalColorLUTSize) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error,
+                            "L002",
+                            sourcePath,
+                            fieldPath,
+                            f->RelativePath,
+                            "Cooked 3D Color Grading LUT '" + f->RelativePath + "' is invalid or not 32x32x32 RGBA16_FLOAT",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error,
+                    "L002",
+                    sourcePath,
+                    fieldPath,
+                    f->RelativePath,
+                    "Unsupported 3D Color Grading LUT format '" + ext + "' (expected 32x32x32 .cube or .kitetex)",
+                    prov
+                });
+            };
+
+            std::unordered_set<std::string> checkedLutFiles;
+            if (!snapshot.Config.RenderSettings.ColorLUTPath.empty()) {
+                const std::string projName = snapshot.ProjectPath.filename().empty()
+                    ? PathToUtf8(snapshot.ProjectPath)
+                    : PathToUtf8(snapshot.ProjectPath.filename());
+                const std::string lutNorm = NormalizeLookupKey(snapshot.Config.RenderSettings.ColorLUTPath);
+                checkedLutFiles.insert(lutNorm);
+                validateColorLUTFile(
+                    snapshot.Config.RenderSettings.ColorLUTPath,
+                    projName,
+                    "RenderSettings.ColorLUTPath",
+                    { projName });
+            }
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string normKey = NormalizeLookupKey(relPath);
+                if (checkedLutFiles.contains(normKey)) continue;
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+                const CookSnapshotFile& f = snapshot.Files[idxIt->second];
+                if (fileExtLower(f) == ".cube") {
+                    checkedLutFiles.insert(normKey);
+                    validateColorLUTFile(f.RelativePath, f.RelativePath, "ColorLUT3D", FindProvenance(graph, normKey, { f.RelativePath }));
+                }
+            }
+            for (const auto& f : snapshot.Files) {
+                if (fileExtLower(f) != ".kitetex") continue;
+                CookedTextureStreamHeader hdr{};
+                if (CookedTextureCodec::ReadStreamHeaderFromFile(f.AbsolutePath, hdr, nullptr) &&
+                    (hdr.Meta.Flags & KITETEX_FLAG_VOLUME_3D) != 0u &&
+                    !checkedLutFiles.contains(f.NormalizedPath)) {
+                    checkedLutFiles.insert(f.NormalizedPath);
+                    validateColorLUTFile(f.RelativePath, f.RelativePath, "ColorLUT3D", { f.RelativePath });
+                }
+            }
+
+            // L004: Physical Atmosphere, Volumetric Cloud, or Post-Process shader prewarm missing or >64-DWORD violation
+            if (options.ValidateM37ShaderPrewarm) {
+                std::filesystem::path shaderDir = options.ShaderDirectory;
+                std::error_code ec;
+                if (shaderDir.empty()) {
+                    static const std::filesystem::path kShaderProbes[] = {
+                        "Engine/Resources/Shaders",
+                        "../../Engine/Resources/Shaders",
+                        "../../../Engine/Resources/Shaders",
+                        "Resources/Shaders"
+                    };
+                    for (const auto& probe : kShaderProbes) {
+                        if (std::filesystem::is_directory(probe, ec)) {
+                            shaderDir = probe;
+                            break;
+                        }
+                    }
+                }
+                if (!options.ShaderDirectory.empty() && !std::filesystem::is_directory(options.ShaderDirectory, ec)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "L004",
+                        PathToUtf8(options.ShaderDirectory),
+                        "ShaderPrewarmer",
+                        "missing_shader",
+                        "Configured ShaderDirectory does not exist: " + PathToUtf8(options.ShaderDirectory),
+                        {}
+                    });
+                } else if (!shaderDir.empty()) {
+                    std::vector<M37ShaderAuditIssue> issues;
+                    const std::unordered_set<std::string>* prewarmPtr = options.PrewarmedShaderVirtualPaths.empty()
+                        ? nullptr : &options.PrewarmedShaderVirtualPaths;
+                    if (!ShaderPrewarmer::AuditM37Shaders(shaderDir, issues, prewarmPtr)) {
+                        for (const auto& issue : issues) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "L004",
+                                issue.Filename,
+                                issue.EntryPoint,
+                                issue.ReasonCode,
+                                issue.Message,
+                                {}
+                            });
+                        }
+                    }
+                }
             }
         }
 
@@ -3618,6 +4230,11 @@ namespace Kite {
                 edge.TargetKind == CookTargetKind::NavMesh) {
                 continue; // Reported with physics P003 or navigation rules N001-N004
             }
+            if (edge.SourceFieldOrNode.ends_with(".IESProfilePath") ||
+                edge.SourceFieldOrNode.ends_with(".CookieTexturePath") ||
+                edge.SourceFieldOrNode == "RenderSettings.ColorLUTPath") {
+                continue; // Reported authoritatively by L001 / L002
+            }
             if (edge.TargetPath.empty() || edge.TargetPath.rfind("rt://", 0) == 0 ||
                 edge.TargetPath.rfind("builtin://", 0) == 0 || edge.TargetPath.rfind("inline:", 0) == 0) {
                 continue;
@@ -3766,6 +4383,9 @@ namespace Kite {
                 snapshot, graph, profile, isShippingProfile, report.Diagnostics);
         }
         ValidateM36MaterialAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
+        if (options.ValidateLightingAndColorAssets) {
+            ValidateM37LightingAndColorAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
+        }
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

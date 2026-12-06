@@ -1,5 +1,8 @@
 #include "PostProcessPassInternal.hpp"
 #include <Kite/ColorGradingLUT.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -990,24 +993,84 @@ namespace Kite::Passes {
     }
 
     bool PostProcessPass::LoadColorGradingLUTFile(const std::filesystem::path& path, std::string* outError) {
+        auto failLUT = [&](const std::string& errMsg) -> bool {
+            m_CustomColorLUT.Shutdown();
+            m_HasProgrammaticColorLUT = false;
+            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + errMsg;
+            KITE_CORE_WARN("PostProcessPass: {}", m_LastColorLUTDiagnostic);
+            if (outError) *outError = errMsg;
+            return false;
+        };
+
+        if (path.empty()) {
+            return failLUT("Empty color LUT path");
+        }
+
+        // Strict VFS fast-path: resolve pre-cooked 32x32x32 RGBA16F .kitetex from CookManifest or direct .kitetex file.
+        {
+            std::shared_ptr<const DecodedImage> cookedImg;
+            ImageDecodeOptions opts{};
+            opts.ForceFloat = true;
+            opts.UsageHint = ImageUsageHint::ColorLUT_3D;
+            ImageSourceData cookedData;
+            if (TryLoadCookedTexture(path, opts, cookedData) && cookedData.Image) {
+                cookedImg = std::move(cookedData.Image);
+            } else {
+                std::string extLower = PathToUtf8(path.extension());
+                std::transform(extLower.begin(), extLower.end(), extLower.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (extLower == ".kitetex") {
+                    const std::vector<uint8_t> rawKiteTex = FileSystem::ReadBinaryFile(path);
+                    if (rawKiteTex.empty()) {
+                        return failLUT("Missing cooked 3D Color LUT '" + PathToUtf8(path) + "'");
+                    }
+                    std::shared_ptr<DecodedImage> deserialized;
+                    std::string deserErr;
+                    if (!CookedTextureCodec::Deserialize(rawKiteTex, deserialized, &deserErr) || !deserialized) {
+                        return failLUT(deserErr.empty() ? "Corrupt cooked 3D Color LUT .kitetex" : deserErr);
+                    }
+                    cookedImg = std::move(deserialized);
+                }
+            }
+
+            if (cookedImg) {
+                const size_t expectedBytes = static_cast<size_t>(kCanonicalColorLUTSize) *
+                                             kCanonicalColorLUTSize * kCanonicalColorLUTSize * 8u;
+                if (!cookedImg->IsVolume3D ||
+                    cookedImg->EffectiveFormat() != CookedPixelFormat::RGBA16_FLOAT ||
+                    cookedImg->Mips.empty() ||
+                    cookedImg->Mips[0].Width != kCanonicalColorLUTSize ||
+                    cookedImg->Mips[0].Height != kCanonicalColorLUTSize ||
+                    cookedImg->Mips[0].Depth != kCanonicalColorLUTSize ||
+                    cookedImg->Mips[0].Pixels.size() != expectedBytes) {
+                    return failLUT("Cooked 3D Color LUT must be 32x32x32 RGBA16_FLOAT");
+                }
+                const auto lutDesc = RHITextureDesc::Volume3D(
+                    kCanonicalColorLUTSize, kCanonicalColorLUTSize, kCanonicalColorLUTSize,
+                    RHITextureFormat::RGBA16_FLOAT, "PostProcess_CustomColorLUT_32");
+                RHITexture uploaded;
+                if (!uploaded.Init(lutDesc) ||
+                    !uploaded.UploadVolume3D(cookedImg->Mips[0].Pixels.data(), cookedImg->Mips[0].Pixels.size(), nri::StageBits::FRAGMENT_SHADER)) {
+                    return failLUT("Failed to upload cooked 3D Color LUT to GPU");
+                }
+                m_CustomColorLUT = std::move(uploaded);
+                m_HasProgrammaticColorLUT = false;
+                m_LoadedColorLUTPath = PathToUtf8(path);
+                m_LastColorLUTDiagnostic.clear();
+                if (outError) outError->clear();
+                return true;
+            }
+        }
+
         ColorGradingLUTData parsed;
         std::string loadError;
         if (!LoadCubeLUTFile(path, parsed, &loadError)) {
-            m_CustomColorLUT.Shutdown();
-            m_HasProgrammaticColorLUT = false;
-            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + loadError;
-            KITE_CORE_WARN("PostProcessPass: {}", m_LastColorLUTDiagnostic);
-            if (outError) *outError = loadError;
-            return false;
+            return failLUT(loadError);
         }
         std::vector<uint16_t> baked;
         if (!BakeColorGradingLUTToRGBA16F(parsed, baked, kCanonicalColorLUTSize)) {
-            const std::string err = "Failed to resample .cube LUT to 32x32x32 RGBA16F";
-            m_CustomColorLUT.Shutdown();
-            m_HasProgrammaticColorLUT = false;
-            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
-            if (outError) *outError = err;
-            return false;
+            return failLUT("Failed to resample .cube LUT to 32x32x32 RGBA16F");
         }
         const auto lutDesc = RHITextureDesc::Volume3D(
             kCanonicalColorLUTSize, kCanonicalColorLUTSize, kCanonicalColorLUTSize,
@@ -1015,16 +1078,11 @@ namespace Kite::Passes {
         RHITexture uploaded;
         if (!uploaded.Init(lutDesc) ||
             !uploaded.UploadVolume3D(baked.data(), baked.size() * sizeof(uint16_t), nri::StageBits::FRAGMENT_SHADER)) {
-            const std::string err = "Failed to upload custom 3D Color LUT to GPU";
-            m_CustomColorLUT.Shutdown();
-            m_HasProgrammaticColorLUT = false;
-            m_LastColorLUTDiagnostic = "color_lut_load_failed:" + err;
-            if (outError) *outError = err;
-            return false;
+            return failLUT("Failed to upload custom 3D Color LUT to GPU");
         }
         m_CustomColorLUT = std::move(uploaded);
         m_HasProgrammaticColorLUT = false;
-        m_LoadedColorLUTPath = path.string();
+        m_LoadedColorLUTPath = PathToUtf8(path);
         m_LastColorLUTDiagnostic.clear();
         if (outError) outError->clear();
         return true;

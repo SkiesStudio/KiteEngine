@@ -30,7 +30,9 @@ namespace Kite {
         NormalMap = 2,
         Data_Linear = 3,
         HDR = 4,
-        UI = 5
+        UI = 5,
+        IES_LUT = 6,
+        ColorLUT_3D = 7
     };
 
     const char* ImageUsageHintToString(ImageUsageHint hint);
@@ -57,9 +59,12 @@ namespace Kite {
     struct ImageMipData {
         uint32_t Width = 0, Height = 0;
         std::vector<uint8_t> Pixels; // Uncompressed or BCn block-compressed payload; no GPU/context state.
+        uint32_t Depth = 1;
     };
     struct DecodedImage {
         bool HDR = false;
+        bool IsVolume3D = false;
+        bool IsIESPhotometricLUT = false;
         CookedPixelFormat Format = CookedPixelFormat::RGBA8_UNORM;
         uint32_t SourceChannels = 0;
         ImageDecodeOptions Options;

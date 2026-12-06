@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace Kite {
@@ -23,8 +24,13 @@ namespace Kite {
         bool WarningsAsErrors = false;
         bool ValidateTextures = true;
         bool ValidateNaniteGeometry = true;
+        bool ValidateLightingAndColorAssets = true;
+        bool ValidateM37ShaderPrewarm = true;
+        std::filesystem::path ShaderDirectory;
         uint32_t NaniteStreamingWarningTriangleThreshold = 50000u;
         uint64_t TextureStreamingPoolBudgetBytes = 256ull * 1024ull * 1024ull;
+        uint64_t DDGICascadeAtlasBudgetBytes = 64ull * 1024ull * 1024ull;
+        std::unordered_set<std::string> PrewarmedShaderVirtualPaths;
         CookGraphBuildOptions GraphOptions;
     };
 

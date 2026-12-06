@@ -16,6 +16,8 @@ namespace Kite {
             case ImageUsageHint::Data_Linear: return "Data_Linear";
             case ImageUsageHint::HDR:         return "HDR";
             case ImageUsageHint::UI:          return "UI";
+            case ImageUsageHint::IES_LUT:     return "IES_LUT";
+            case ImageUsageHint::ColorLUT_3D: return "ColorLUT_3D";
             default:                          return "";
         }
     }
