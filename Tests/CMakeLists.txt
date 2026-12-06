@@ -2858,3 +2858,26 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM44Nanite2ScorecardTests_GPU PROPERTIES LABELS "m44;nanite;scorecard;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteCinemaColorAndPostProcessTests
+    src/Test_CinemaColorAndPostProcess.cpp
+)
+target_link_libraries(KiteCinemaColorAndPostProcessTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteCinemaColorAndPostProcessTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteCinemaColorAndPostProcessTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteCinemaColorAndPostProcessTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteCinemaColorAndPostProcessTests
+    COMMAND KiteCinemaColorAndPostProcessTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteCinemaColorAndPostProcessTests PROPERTIES LABELS "m37;postprocess;gpu;validation" TIMEOUT 300)

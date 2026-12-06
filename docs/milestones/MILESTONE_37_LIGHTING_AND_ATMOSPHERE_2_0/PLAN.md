@@ -1,6 +1,6 @@
 # Milestone 37 — Open-World Lighting, Atmosphere & Color Pipeline 2.0 Plan
 
-**Status:** Proposed — scheduled atop [Milestone 28](../MILESTONE_28_SCENE_RENDERING/PLAN.md), [Milestone 29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md), [Milestone 30](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), [Milestone 32](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md), and [**Milestone 36B (Pre-M37 Render Hardening)**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (`M30 -> M36 -> M36B -> M37 -> M37B`) in Era 6; execution starts only when explicitly released.  
+**Status:** **Completed & Verified** (`16` planned checkpoints `M37-A0.1`..`M37-D2.2` + post-D2.1 DDGI async-compute fix `7e1fea1e`, landed across `f110a989`..`HEAD`; interactive `KiteEditor` GUI viewport interaction explicitly `NOT RUN` — see [`M37_CLOSURE_REPORT.md`](../../reviews/M37_CLOSURE_REPORT.md)) — built atop [Milestone 28](../MILESTONE_28_SCENE_RENDERING/PLAN.md), [Milestone 29](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md), [Milestone 30](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md), [Milestone 32](../MILESTONE_32_WIND_ENVIRONMENT/PLAN.md), and [**Milestone 36B (Pre-M37 Render Hardening)**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (`M30 -> M36 -> M36B -> M37 -> M37B`).  
 **Execution Structure:** **4 Release Waves / 8 Batches (`M37-A0`..`M37-D2`) / 16 Atomic Checkpoints (`M37-A0.1` → `M37-D2.2`)** across Phases `66.0`–`66.3`, covering **12 canonical requirements (`C37-01`..`C37-12`)**.  
 **Baseline:** Post-M28 (Probes, Decals & Route Unification), M29 (VSM & Compute Skeletal Nanite), [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (`IRenderFeature` modular registration, Unified RDG + Physical Transient VRAM Aliasing, `AsyncComputeQueue` compute overlap, `space3`-clustered `VolumetricFog` & DRS `InternalRenderExtent`), M30 (Production Defaults & Benchmark Rollout), M32 (`EngineWind` `b12` & `Plugins/Weather`), and [M36B](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) (optimized VSM & Vulkan parity, Main-View Reversed-Z via `KiteDepthCommon.hlsli`, `RenderFrameBlackboard` & zero-alloc RDG), plus M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`) and M21 (`KTDC`/`KTPK` v2, `.kitetex`, `.kiteshader`). Feeds cleanly into [**M37B**](../MILESTONE_37B_RENDER_POLISH_AND_CONCURRENCY/PLAN.md).  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -67,18 +67,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C37-01` | Hillaire 2020 4-LUT `PhysicalAtmosphere` + Aerial Perspective fused into `FroxelFogPass` | `M37-A0.1`, `M37-A1.2` | §1.1, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Pending |
-| `C37-02` | Amortized Dynamic Sky IBL (Irradiance + Prefilter) synced with solar altitude & M32 `Plugins/Weather` | `M37-A0.2`, `M37-A1.2` | §1.1, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Pending |
-| `C37-03` | `VolumetricCloudComponent` + temporal half-res `VolumetricCloudPass` (M32 Wind `b12`) + `CloudShadowMap` | `M37-A1.1`, `M37-A1.2` | §1.2, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Pending |
-| `C37-04` | 3-Cascade Toroidal Clipmap DDGI (`2m`/`6m`/`18m`) with perimeter updates & smooth cascade blending | `M37-B1.1`, `M37-B2.1`, `M37-B2.2` | §1.3, §4.2 | `MultiCascadeDDGITests` | Pending |
-| `C37-05` | DDGI Probe Relocation + Active/Inactive classification + coarse-`CDAG` capture + M24 telemetry/overlays + `RT-DDGI` seam | `M37-B1.2`, `M37-B2.1`, `M37-B2.2` | §1.3, §4.2 | `MultiCascadeDDGITests` | Pending |
-| `C37-06` | Rect/Disk Area Light VSM shadow allocation (`VSMSoftArea`) & emitter-size-scaled PCSS/PCF penumbras | `M37-C1.1`, `M37-C2.2` | §1.4, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Pending |
-| `C37-07` | Roughness-Aware Stochastic Hi-Z SSR + Temporal-Spatial Variance Denoiser (`Roughness <= 0.45`) | `M37-C1.2`, `M37-C2.2` | §1.4, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Pending |
-| `C37-08` | Cooked `.ies` photometric profiles & Spot/Directional Light Cookies (Gobo) via `space9` | `M37-C2.1`, `M37-C2.2` | §1.5, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Pending |
-| `C37-09` | 32-bit `LightChannelMask` filtering on lights and static/skeletal receivers (`0` extra Root DWORDs) | `M37-C2.1`, `M37-C2.2` | §1.5, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Pending |
-| `C37-10` | **AgX** & **ACES 2.0** tonemapping, `32×32×32` 3D LUT Color Grading, White Balance, Lift/Gamma/Gain & Physical EV100 Exposure | `M37-D1.1`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests` | Pending |
-| `C37-11` | **Bokeh Depth of Field** & **Per-Object Motion Blur** (reusing M26/M28 `Velocity` buffers) integrated with `RenderQualityPreset` | `M37-D1.2`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests` | Pending |
-| `C37-12` | `.ies`/`.cube` `TextureCooker`, `ShaderPrewarmer`, `AssetLinter` `L001`–`L004`, Strict VFS Runtime & `1,000`-frame D3D12/Vulkan soak | `M37-D2.1`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests`, `ArchitectureBoundaryChecks` | Pending |
+| `C37-01` | Hillaire 2020 4-LUT `PhysicalAtmosphere` + Aerial Perspective fused into `FroxelFogPass` | `M37-A0.1`, `M37-A1.2` | §1.1, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Verified |
+| `C37-02` | Amortized Dynamic Sky IBL (Irradiance + Prefilter) synced with solar altitude & M32 `Plugins/Weather` | `M37-A0.2`, `M37-A1.2` | §1.1, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Verified |
+| `C37-03` | `VolumetricCloudComponent` + temporal half-res `VolumetricCloudPass` (M32 Wind `b12`) + `CloudShadowMap` | `M37-A1.1`, `M37-A1.2` | §1.2, §4.1 | `PhysicalAtmosphereAndCloudsTests` | Verified |
+| `C37-04` | 3-Cascade Toroidal Clipmap DDGI (`2m`/`6m`/`18m`) with perimeter updates & smooth cascade blending | `M37-B1.1`, `M37-B2.1`, `M37-B2.2` | §1.3, §4.2 | `MultiCascadeDDGITests` | Verified |
+| `C37-05` | DDGI Probe Relocation + Active/Inactive classification + coarse-`CDAG` capture + M24 telemetry/overlays + `RT-DDGI` seam | `M37-B1.2`, `M37-B2.1`, `M37-B2.2` | §1.3, §4.2 | `MultiCascadeDDGITests` | Verified |
+| `C37-06` | Rect/Disk Area Light VSM shadow allocation (`VSMSoftArea`) & emitter-size-scaled PCSS/PCF penumbras | `M37-C1.1`, `M37-C2.2` | §1.4, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Verified |
+| `C37-07` | Roughness-Aware Stochastic Hi-Z SSR + Temporal-Spatial Variance Denoiser (`Roughness <= 0.45`) | `M37-C1.2`, `M37-C2.2` | §1.4, §4.3 | `AreaShadowSSRAndLightingControlsTests` | Verified |
+| `C37-08` | Cooked `.ies` photometric profiles & Spot/Directional Light Cookies (Gobo) via `space9` | `M37-C2.1`, `M37-C2.2` | §1.5, §4.3 | `AreaShadowSSRAndLightingControlsTests`, `IESCookiesAndLightChannelsTests` | Verified |
+| `C37-09` | 32-bit `LightChannelMask` filtering on lights and static/skeletal receivers (`0` extra Root DWORDs) | `M37-C2.1`, `M37-C2.2` | §1.5, §4.3 | `AreaShadowSSRAndLightingControlsTests`, `IESCookiesAndLightChannelsTests` | Verified |
+| `C37-10` | **AgX** & **ACES 2.0** tonemapping, `32×32×32` 3D LUT Color Grading, White Balance, Lift/Gamma/Gain & Physical EV100 Exposure | `M37-D1.1`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests` | Verified |
+| `C37-11` | **Bokeh Depth of Field** & **Per-Object Motion Blur** (reusing M26/M28 `Velocity` buffers) integrated with `RenderQualityPreset` | `M37-D1.2`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests` | Verified |
+| `C37-12` | `.ies`/`.cube` `TextureCooker`, `ShaderPrewarmer`, `AssetLinter` `L001`–`L004`, Strict VFS Runtime & `1,000`-frame D3D12/Vulkan soak | `M37-D2.1`, `M37-D2.2` | §1.6, §4.4 | `CinemaColorAndPostProcessTests`, `ArchitectureBoundaryChecks` | Verified |
 
 ---
 
