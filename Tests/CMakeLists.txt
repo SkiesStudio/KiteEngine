@@ -2510,3 +2510,34 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteM44NaniteFoliageAndSplineTests_GPU PROPERTIES LABELS "m44;nanite;foliage;spline;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM44Nanite2ScorecardTests
+    src/Test_M44Nanite2Scorecard.cpp
+)
+target_link_libraries(KiteM44Nanite2ScorecardTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM44Nanite2ScorecardTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM44Nanite2ScorecardTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM44Nanite2ScorecardTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM44Nanite2ScorecardTests
+    COMMAND KiteM44Nanite2ScorecardTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44Nanite2ScorecardTests PROPERTIES LABELS "m44;nanite;scorecard;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM44Nanite2ScorecardTests_GPU
+    COMMAND KiteM44Nanite2ScorecardTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44Nanite2ScorecardTests_GPU PROPERTIES LABELS "m44;nanite;scorecard;gpu;validation" TIMEOUT 300)

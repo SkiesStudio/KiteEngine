@@ -590,7 +590,8 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
         }
         else
         {
-            rgb = float3(0.14f, 0.17f, 0.22f);
+            const float clusterShade = 0.86f + 0.14f * float(HashUint32(drawIdx + 13u) & 0xFFu) / 255.0f;
+            rgb = float3(0.14f, 0.44f, 0.56f) * clusterShade;
         }
         if (showBorders)
         {
