@@ -352,9 +352,11 @@ namespace Kite {
                 { "VSMClusterCull.hlsl", {
                     { "CSClearCullState", S::Compute },
                     { "CSSeedRoots", S::Compute },
+                    { "CSSeedRoots", S::Compute, { { "KITE_VSM_USE_WAVE_OPS", "1" } } },
                     { "CSPrepareTraverseArgs", S::Compute },
                     { "CSFinalizeIndirectArgs", S::Compute },
-                    { "CSTraverseBVHLevel", S::Compute, { { "KITE_VSM_TRAVERSE_PASS", "1" } } }
+                    { "CSTraverseBVHLevel", S::Compute, { { "KITE_VSM_TRAVERSE_PASS", "1" } } },
+                    { "CSTraverseBVHLevel", S::Compute, { { "KITE_VSM_TRAVERSE_PASS", "1" }, { "KITE_VSM_USE_WAVE_OPS", "1" } } }
                 } },
                 { "VSMClusterRasterSW.hlsl", {
                     { "CSRasterSW", S::Compute },

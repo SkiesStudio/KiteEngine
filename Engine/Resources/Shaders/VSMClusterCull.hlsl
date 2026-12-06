@@ -245,9 +245,31 @@ bool IsWorldAABBDirtyInView(uint viewIdx,
     return false;
 }
 
+void AddCullCounterWave(uint counterIdx) {
+#if defined(KITE_VSM_USE_WAVE_OPS)
+    uint waveCount = WaveActiveCountBits(true);
+    if (WaveIsFirstLane() && waveCount > 0u) {
+        InterlockedAdd(g_VSMCullCounters[counterIdx], waveCount);
+    }
+#else
+    InterlockedAdd(g_VSMCullCounters[counterIdx], 1u);
+#endif
+}
+
 uint AllocateSelectedCluster(GPUSelectedCluster sc) {
     uint idx = 0u;
+#if defined(KITE_VSM_USE_WAVE_OPS)
+    uint waveCount = WaveActiveCountBits(true);
+    uint laneOffset = WavePrefixCountBits(true);
+    uint waveBase = 0u;
+    if (WaveIsFirstLane() && waveCount > 0u) {
+        InterlockedAdd(g_VSMCullCounters[2], waveCount, waveBase);
+    }
+    waveBase = WaveReadLaneFirst(waveBase);
+    idx = waveBase + laneOffset;
+#else
     InterlockedAdd(g_VSMCullCounters[2], 1u, idx);
+#endif
     if (idx < u_Cull.MaxSelectedClusters) {
         g_VSMSelectedClusters[idx] = sc;
         return idx;
@@ -289,12 +311,34 @@ void BinClusterToDirtyTiles(uint selectedIdx,
 
             uint outSlot = 0u;
             if (useSWQueue) {
+#if defined(KITE_VSM_USE_WAVE_OPS)
+                uint waveCount = WaveActiveCountBits(true);
+                uint laneOffset = WavePrefixCountBits(true);
+                uint waveBase = 0u;
+                if (WaveIsFirstLane() && waveCount > 0u) {
+                    InterlockedAdd(g_VSMCullCounters[3], waveCount, waveBase);
+                }
+                waveBase = WaveReadLaneFirst(waveBase);
+                outSlot = waveBase + laneOffset;
+#else
                 InterlockedAdd(g_VSMCullCounters[3], 1u, outSlot);
+#endif
                 if (outSlot < u_Cull.MaxTileBins) {
                     g_VSMSWQueue[outSlot] = rec;
                 }
             } else {
+#if defined(KITE_VSM_USE_WAVE_OPS)
+                uint waveCount = WaveActiveCountBits(true);
+                uint laneOffset = WavePrefixCountBits(true);
+                uint waveBase = 0u;
+                if (WaveIsFirstLane() && waveCount > 0u) {
+                    InterlockedAdd(g_VSMCullCounters[4], waveCount, waveBase);
+                }
+                waveBase = WaveReadLaneFirst(waveBase);
+                outSlot = waveBase + laneOffset;
+#else
                 InterlockedAdd(g_VSMCullCounters[4], 1u, outSlot);
+#endif
                 if (outSlot < u_Cull.MaxTileBins) {
                     g_VSMHWQueue[outSlot] = rec;
                 }
@@ -313,7 +357,8 @@ bool IsSWClusterCandidate(GPUInstanceData inst, float maxExtentPages) {
         return false;
     }
     float extentTexels = maxExtentPages * 128.0;
-    return extentTexels <= float(swThresh) * 16.0;
+    float maxSwTexels = (swThresh <= 12u) ? float(swThresh) : (float(swThresh) * 16.0);
+    return extentTexels <= maxSwTexels;
 }
 
 void EmitDiscreteChunks(uint instIdx,
@@ -367,7 +412,7 @@ void EmitMeshletClusters(uint instIdx, GPUInstanceData inst, uint viewIdx, VSMVi
         int minPX, minPY, maxPX, maxPY;
         float extPages = 0.0;
         if (!IsWorldAABBDirtyInView(viewIdx, view, wMin, wMax, minPX, minPY, maxPX, maxPY, extPages)) {
-            InterlockedAdd(g_VSMCullCounters[6], 1u);
+            AddCullCounterWave(6u);
             continue;
         }
         GPUSelectedCluster sc;
@@ -387,7 +432,18 @@ void EmitMeshletClusters(uint instIdx, GPUInstanceData inst, uint viewIdx, VSMVi
 
 void PushTraverseNode(uint dstQueue, VSMCullQueueNode node) {
     uint slot = 0u;
+#if defined(KITE_VSM_USE_WAVE_OPS)
+    uint waveCount = WaveActiveCountBits(true);
+    uint laneOffset = WavePrefixCountBits(true);
+    uint waveBase = 0u;
+    if (WaveIsFirstLane() && waveCount > 0u) {
+        InterlockedAdd(g_VSMCullCounters[dstQueue], waveCount, waveBase);
+    }
+    waveBase = WaveReadLaneFirst(waveBase);
+    slot = waveBase + laneOffset;
+#else
     InterlockedAdd(g_VSMCullCounters[dstQueue], 1u, slot);
+#endif
     if (slot < u_Cull.MaxQueueNodes) {
         if (dstQueue == 0u) {
             g_NodeQueueA[slot] = node;
@@ -440,7 +496,7 @@ void CSSeedRoots(uint3 dtid : SV_DispatchThreadID) {
     int minPX, minPY, maxPX, maxPY;
     float extPages = 0.0;
     if (!IsWorldAABBDirtyInView(viewIdx, view, wMin, wMax, minPX, minPY, maxPX, maxPY, extPages)) {
-        InterlockedAdd(g_VSMCullCounters[6], 1u);
+        AddCullCounterWave(6u);
         return;
     }
 
@@ -546,7 +602,7 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
         int minPX, minPY, maxPX, maxPY;
         float extPages = 0.0;
         if (!IsWorldAABBDirtyInView(qn.ViewIndex, view, wMin, wMax, minPX, minPY, maxPX, maxPY, extPages)) {
-            InterlockedAdd(g_VSMCullCounters[6], 1u);
+            AddCullCounterWave(6u);
             continue;
         }
 
@@ -589,7 +645,7 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
             int cMinPX, cMinPY, cMaxPX, cMaxPY;
             float cExt = 0.0;
             if (!IsWorldAABBDirtyInView(qn.ViewIndex, view, cwMin, cwMax, cMinPX, cMinPY, cMaxPX, cMaxPY, cExt)) {
-                InterlockedAdd(g_VSMCullCounters[6], 1u);
+                AddCullCounterWave(6u);
                 continue;
             }
 

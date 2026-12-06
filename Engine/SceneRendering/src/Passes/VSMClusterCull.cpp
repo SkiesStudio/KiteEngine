@@ -180,6 +180,7 @@ namespace Kite::Passes {
             return false;
         }
 
+        const bool useWaveOps = device.GetCapabilities().SupportsWaveOpsCompute;
         auto& compiler = RHI::RHIShaderCompiler::Get();
         auto compileEntry = [&](const char* entry, bool traversePass, RHI::RHIShaderBytecode& outCode) -> bool {
             RHI::RHIShaderCompileDesc cd{};
@@ -191,7 +192,10 @@ namespace Kite::Passes {
             cd.Format = fmt;
             cd.ShaderModel = "6_0";
             if (traversePass) {
-                cd.Macros = { { "KITE_VSM_TRAVERSE_PASS", "1" } };
+                cd.Macros.push_back({ "KITE_VSM_TRAVERSE_PASS", "1" });
+            }
+            if (useWaveOps) {
+                cd.Macros.push_back({ "KITE_VSM_USE_WAVE_OPS", "1" });
             }
             const auto res = compiler.Compile(cd);
             if (!res.Success) {
