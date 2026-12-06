@@ -511,6 +511,9 @@ namespace Kite {
                     });
                 }
                 if (bs->SSRPass) {
+                    if (ctx.Settings->SSRBackend == SSRBackendMode::RTReflection) {
+                        ctx.View->Diagnostics().AddFallback("ssr_rt_unavailable:fallback_stochastic_hiz");
+                    }
                     std::vector<RenderGraph::Resource> hizVec(
                         lt->HiZResources.begin(), lt->HiZResources.begin() + lt->HiZResourceCount);
                     std::vector<RenderGraph::Resource> ssrColVec(
@@ -528,7 +531,10 @@ namespace Kite {
                         base->Width, base->Height, dispatchPtr, bs->HiZPass,
                         lt->SSRInSlot.Tex, lt->SSRDepthTex, bs->OpaqueSceneNormal, lt->ScreenStorageTex,
                         bs->EnvCoordinator, std::nullopt,
-                        lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, !lt->UseSSR && lt->SSRNeedsDepthCopy, lt->SSRColorTargets
+                        lt->SSRNeedsColorCopy, lt->SSRNeedsDepthCopy, !lt->UseSSR && lt->SSRNeedsDepthCopy, lt->SSRColorTargets,
+                        base->ViewKey,
+                        (bs->TemporalSelection && !bs->TemporalSelection->HistoryValid),
+                        bs->UnjitteredViewProjZO
                     });
                 }
                 if (bs->PlanarReflectionPass && bs->CaptureCoordinator) {

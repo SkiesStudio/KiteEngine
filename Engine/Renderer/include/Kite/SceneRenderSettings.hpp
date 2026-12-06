@@ -19,6 +19,11 @@ namespace Kite {
         RTDDGI        = 1 // Deferred M16 Ray Tracing upgrade seam; falls back to RasterCapture
     };
 
+    enum class SSRBackendMode : uint8_t {
+        StochasticHiZ = 0,
+        RTReflection  = 1 // Deferred M16 Ray Tracing upgrade seam; falls back to StochasticHiZ
+    };
+
     enum class RenderQualityPreset : uint8_t {
         Low    = 0,
         Medium = 1,
@@ -119,6 +124,8 @@ namespace Kite {
         float ContactShadowStrength = 1.0f;
         float SSRLengthPixels = 64.0f;
         float SSRStrength = 0.5f;
+        float SSRMaxRoughness = 0.45f;
+        float SSRTemporalWeight = 0.88f;
         int HiZVisualizationLevel = -1; // -1: disabled; >= 0 displays Hi-Z pyramid level
         float FogDensity = 0.02f;
         float FogHeightFalloff = 0.1f;
@@ -159,6 +166,7 @@ namespace Kite {
         uint32_t GTAOStepCount = 7u;
         uint32_t ContactShadowSteps = 16u;
         uint32_t SSRMaxSteps = 64u;
+        SSRBackendMode SSRBackend = SSRBackendMode::StochasticHiZ;
 
         // M23 Scalable Geometry, Clustered Lighting & Deferred RT Controls
         GeometryVisibilityMode GeometryRouteMode = GeometryVisibilityMode::Auto;

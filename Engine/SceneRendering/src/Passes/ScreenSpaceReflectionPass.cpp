@@ -22,20 +22,22 @@ namespace Kite::Passes {
             return false;
         }
         RHIDescriptorRingDesc ringDesc{};
-        ringDesc.PoolDesc.MaxDescriptorSets = 28;
-        ringDesc.PoolDesc.MaxTextures = 80;
-        ringDesc.PoolDesc.MaxSamplers = 24;
-        ringDesc.PoolDesc.MaxStorageTextures = 24;
+        ringDesc.PoolDesc.MaxDescriptorSets = 32;
+        ringDesc.PoolDesc.MaxTextures = 104;
+        ringDesc.PoolDesc.MaxSamplers = 28;
+        ringDesc.PoolDesc.MaxStorageTextures = 32;
         ringDesc.PoolDesc.MaxConstantBuffers = 16;
         ringDesc.MinSlots = 3;
         ringDesc.MaxSlots = 8;
         ringDesc.DebugName = "SSRDescriptorRing";
         if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
-                sets.resize(11, nullptr);
+                sets.resize(13, nullptr);
                 sets[0] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
                 sets[1] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
                 sets[2] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
-                if (!sets[0] || !sets[1] || !sets[2]) return false;
+                sets[11] = pool.AllocateDescriptorSet(m_DenoisePipelineLayout, 0);
+                sets[12] = pool.AllocateDescriptorSet(m_DenoisePipelineLayout, 1);
+                if (!sets[0] || !sets[1] || !sets[2] || !sets[11] || !sets[12]) return false;
                 for (uint32_t level = 0; level < 4; ++level) {
                     sets[3 + level] = pool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 0);
                     sets[7 + level] = pool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 1);
@@ -45,7 +47,8 @@ namespace Kite::Passes {
                     }
                 }
                 return pool.UpdateSampler(sets[0], 3, 0, m_Sampler.GetNative()) &&
-                       pool.UpdateSampler(sets[2], 9, 0, m_Sampler.GetNative());
+                       pool.UpdateSampler(sets[2], 7, 0, m_Sampler.GetNative()) &&
+                       pool.UpdateSampler(sets[11], 1, 0, m_Sampler.GetNative());
             })) {
             KITE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Ring.");
             Shutdown();
@@ -58,20 +61,94 @@ namespace Kite::Passes {
     void ScreenSpaceReflectionPass::Shutdown() {
         m_Frame.reset();
         m_Recorder.Reset();
+        m_ActiveHistory = nullptr;
+        m_CurrRadianceTex = nullptr;
+        m_CurrMomentsTex = nullptr;
+        m_PrevRadianceTex = nullptr;
+        m_PrevMomentsTex = nullptr;
+        m_ActiveHasPrevHistory = false;
+        m_ViewHistories.clear();
         m_ComputePipeline = nullptr;
+        m_DenoisePipeline = nullptr;
         m_DownsamplePipeline = nullptr;
         m_ApplyPipelineSDR = nullptr;
         m_ApplyPipelineHDR = nullptr;
         m_ComputePipelineLayout.Shutdown();
+        m_DenoisePipelineLayout.Shutdown();
         m_DownsamplePipelineLayout.Shutdown();
         m_ApplyPipelineLayout.Shutdown();
         m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_ComputeShader = {};
+        m_DenoiseShader = {};
         m_DownsampleShader = {};
         m_ApplyVertexShader = {};
         m_ApplyPixelShader = {};
         m_Initialized = false;
+    }
+
+    void ScreenSpaceReflectionPass::ResetViewHistory(uint64_t viewKey) {
+        if (const auto it = m_ViewHistories.find(viewKey); it != m_ViewHistories.end()) {
+            it->second.Valid = false;
+            it->second.FrameCounter = 0u;
+        }
+    }
+
+    void ScreenSpaceReflectionPass::EnsureViewHistory(uint64_t viewKey, uint32_t width, uint32_t height, bool cameraCut,
+                                                      RHITexture*& outCurrRad, RHITexture*& outCurrMom,
+                                                      RHITexture*& outPrevRad, RHITexture*& outPrevMom,
+                                                      bool& outHasPrev) {
+        m_ActiveHistory = nullptr;
+        outCurrRad = nullptr;
+        outCurrMom = nullptr;
+        outPrevRad = nullptr;
+        outPrevMom = nullptr;
+        outHasPrev = false;
+
+        if (width == 0u || height == 0u) return;
+        const uint64_t deviceEpoch = RHIDevice::Get().GetEpoch();
+        auto& hist = m_ViewHistories[viewKey];
+        const bool needsAlloc = !hist.RadianceHistory[0].IsValid() || !hist.RadianceHistory[1].IsValid() ||
+                                !hist.MomentsHistory[0].IsValid() || !hist.MomentsHistory[1].IsValid() ||
+                                hist.Width != width || hist.Height != height || hist.DeviceEpoch != deviceEpoch;
+        if (needsAlloc) {
+            for (int slot = 0; slot < 2; ++slot) {
+                hist.RadianceHistory[slot].Shutdown();
+                hist.MomentsHistory[slot].Shutdown();
+                auto radDesc = RHITextureDesc::StorageTexture2D(
+                    width, height, RHITextureFormat::RGBA16_FLOAT, "SSRRadianceHistory");
+                radDesc.Usage = radDesc.Usage | RHITextureUsage::CopyDest;
+                auto momDesc = RHITextureDesc::StorageTexture2D(
+                    width, height, RHITextureFormat::RGBA16_FLOAT, "SSRMomentsHistory");
+                momDesc.Usage = momDesc.Usage | RHITextureUsage::CopyDest;
+                if (!hist.RadianceHistory[slot].Init(radDesc) || !hist.MomentsHistory[slot].Init(momDesc)) {
+                    hist.RadianceHistory[0].Shutdown();
+                    hist.RadianceHistory[1].Shutdown();
+                    hist.MomentsHistory[0].Shutdown();
+                    hist.MomentsHistory[1].Shutdown();
+                    return;
+                }
+            }
+            hist.Width = width;
+            hist.Height = height;
+            hist.DeviceEpoch = deviceEpoch;
+            hist.ActiveSlot = 0u;
+            hist.FrameCounter = 0u;
+            hist.Valid = false;
+            hist.PrevViewProjection = glm::mat4(1.0f);
+        } else if (cameraCut) {
+            hist.Valid = false;
+            hist.FrameCounter = 0u;
+        }
+
+        const uint32_t currSlot = hist.ActiveSlot & 1u;
+        const uint32_t prevSlot = currSlot ^ 1u;
+        m_ActiveHistory = &hist;
+        outCurrRad = &hist.RadianceHistory[currSlot];
+        outCurrMom = &hist.MomentsHistory[currSlot];
+        outPrevRad = &hist.RadianceHistory[prevSlot];
+        outPrevMom = &hist.MomentsHistory[prevSlot];
+        outHasPrev = hist.Valid;
     }
 
     bool ScreenSpaceReflectionPass::CompileShaders(const RHIDevice& device) {
@@ -80,6 +157,8 @@ namespace Kite::Passes {
         if (!LoadSceneShaderSource("SSR.hlsl", shaderPath, shaderSource, "ScreenSpaceReflectionPass")) return false;
         return CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSMain", RHIShaderStage::Compute,
                    m_ComputeShader, "SSRPass CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSDenoiseTemporal", RHIShaderStage::Compute,
+                   m_DenoiseShader, "SSRPass Denoise CS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "DownsampleColorCS", RHIShaderStage::Compute,
                    m_DownsampleShader, "SSRPass Downsample CS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,
@@ -108,7 +187,7 @@ namespace Kite::Passes {
         compTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
         compTexRanges[2].baseRegisterIndex = 9;
-        compTexRanges[2].descriptorNum = 1;
+        compTexRanges[2].descriptorNum = 2; // t9: ComputeColor, t10: ComputeEnv
         compTexRanges[2].descriptorType = nri::DescriptorType::TEXTURE;
         compTexRanges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
         compTexRanges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
@@ -179,23 +258,60 @@ namespace Kite::Passes {
         dsLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
         if (!m_DownsamplePipelineLayout.Init(dsLayoutDesc)) return false;
 
-        // Forward reflection resolve inputs: Depth, SSR hit, SceneColor, EnvSpec, Resp, SSRColor0..3, Sampler.
+        // Temporal variance-guided SSR denoise compute layout: t0..t10 + s0 in space1, u0..u1 in space2.
+        nri::DescriptorRangeDesc denoiseTexRanges[2]{};
+        denoiseTexRanges[0].baseRegisterIndex = 0;
+        denoiseTexRanges[0].descriptorNum = 11;
+        denoiseTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        denoiseTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        denoiseTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        denoiseTexRanges[1].baseRegisterIndex = 0;
+        denoiseTexRanges[1].descriptorNum = 1;
+        denoiseTexRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        denoiseTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        denoiseTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc denoiseStorageRange{};
+        denoiseStorageRange.baseRegisterIndex = 0;
+        denoiseStorageRange.descriptorNum = 2;
+        denoiseStorageRange.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        denoiseStorageRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        denoiseStorageRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc denoiseSets[2]{};
+        denoiseSets[0].registerSpace = 1;
+        denoiseSets[0].ranges = denoiseTexRanges;
+        denoiseSets[0].rangeNum = 2;
+        denoiseSets[1].registerSpace = 2;
+        denoiseSets[1].ranges = &denoiseStorageRange;
+        denoiseSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc denoiseLayoutDesc{};
+        denoiseLayoutDesc.rootRegisterSpace = 0;
+        denoiseLayoutDesc.rootDescriptors = &compRootDesc;
+        denoiseLayoutDesc.rootDescriptorNum = 1;
+        denoiseLayoutDesc.descriptorSets = denoiseSets;
+        denoiseLayoutDesc.descriptorSetNum = 2;
+        denoiseLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_DenoisePipelineLayout.Init(denoiseLayoutDesc)) return false;
+
+        // Forward reflection resolve inputs: Depth, CurrRad, SceneColor, EnvSpec, Resp, CurrMoments, Normal, Sampler.
         nri::RootDescriptorDesc applyRootDesc{};
         applyRootDesc.registerIndex = 0;
         applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         applyRootDesc.shaderStages = nri::StageBits::ALL;
-        nri::DescriptorRangeDesc applyRanges[10]{};
-        for (uint32_t i = 0; i < 10; ++i) {
-            applyRanges[i].baseRegisterIndex = i < 9 ? i : 0;
+        nri::DescriptorRangeDesc applyRanges[8]{};
+        for (uint32_t i = 0; i < 8; ++i) {
+            applyRanges[i].baseRegisterIndex = i < 7 ? i : 0;
             applyRanges[i].descriptorNum = 1;
-            applyRanges[i].descriptorType = i < 9 ? nri::DescriptorType::TEXTURE : nri::DescriptorType::SAMPLER;
+            applyRanges[i].descriptorType = i < 7 ? nri::DescriptorType::TEXTURE : nri::DescriptorType::SAMPLER;
             applyRanges[i].shaderStages = nri::StageBits::FRAGMENT_SHADER;
         }
 
         nri::DescriptorSetDesc applyDescSet{};
         applyDescSet.registerSpace = 1;
         applyDescSet.ranges = applyRanges;
-        applyDescSet.rangeNum = 10;
+        applyDescSet.rangeNum = 8;
 
         nri::PipelineLayoutDesc applyLayoutDesc{};
         applyLayoutDesc.rootRegisterSpace = 0;
@@ -230,10 +346,15 @@ namespace Kite::Passes {
         dsDesc.ComputeShader = m_DownsampleShader;
         m_DownsamplePipeline = cache.GetOrCreateComputePipeline(dsDesc);
 
+        RHIComputePipelineDesc denoiseDesc;
+        denoiseDesc.Layout = &m_DenoisePipelineLayout;
+        denoiseDesc.ComputeShader = m_DenoiseShader;
+        m_DenoisePipeline = cache.GetOrCreateComputePipeline(denoiseDesc);
+
         m_ApplyPipelineSDR = GetOrCreateApplyPipeline(nri::Format::RGBA8_UNORM);
         m_ApplyPipelineHDR = GetOrCreateApplyPipeline(nri::Format::RGBA16_SFLOAT);
         return m_ComputePipeline != nullptr && m_DownsamplePipeline != nullptr &&
-               m_ApplyPipelineSDR != nullptr && m_ApplyPipelineHDR != nullptr;
+               m_DenoisePipeline != nullptr && m_ApplyPipelineSDR != nullptr && m_ApplyPipelineHDR != nullptr;
     }
 
     RenderPassResult ScreenSpaceReflectionPass::Configure(const RenderPassContext& context) {
@@ -255,7 +376,20 @@ namespace Kite::Passes {
     void ScreenSpaceReflectionPass::Declare(RenderGraph& graph) {
         if (!m_Frame.has_value() || (!m_Frame->Enabled && !m_Frame->EnableHiZVisualization)) return;
         if (m_Frame->Enabled) {
-            Declare(graph, m_Frame->Resources);
+            EnsureViewHistory(m_Frame->ViewKey, m_Frame->Width, m_Frame->Height, m_Frame->CameraCut,
+                              m_CurrRadianceTex, m_CurrMomentsTex, m_PrevRadianceTex, m_PrevMomentsTex,
+                              m_ActiveHasPrevHistory);
+            auto& res = m_Frame->Resources;
+            res.HasPrevHistory = m_ActiveHasPrevHistory && m_PrevRadianceTex && m_PrevMomentsTex;
+            if (m_CurrRadianceTex && m_CurrMomentsTex) {
+                res.CurrRadianceHistory = graph.Import("SSRCurrRad", m_CurrRadianceTex->GetNative(), false);
+                res.CurrMomentsHistory = graph.Import("SSRCurrMom", m_CurrMomentsTex->GetNative(), false);
+            }
+            if (res.HasPrevHistory) {
+                res.PrevRadianceHistory = graph.Import("SSRPrevRad", m_PrevRadianceTex->GetNative(), true);
+                res.PrevMomentsHistory = graph.Import("SSRPrevMom", m_PrevMomentsTex->GetNative(), true);
+            }
+            Declare(graph, res);
         } else if (m_Frame->EnableHiZVisualization) {
             if (m_Frame->Resources.HiZNeedsDepthCopy) {
                 graph.AddPass("HiZCopy", {
@@ -277,8 +411,24 @@ namespace Kite::Passes {
         if (m_Frame->Enabled) {
             if (!GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat) ||
                 !m_Recorder.PrepareUniform("SSRCompute", sizeof(RHISSRConstants)) ||
+                !m_Recorder.PrepareUniform("SSRTemporalDenoise", sizeof(RHISSRConstants)) ||
                 !m_Recorder.PrepareUniform("SSRApply", sizeof(RHISSRConstants))) {
                 return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare core uniforms");
+            }
+            if (context.Graph) {
+                nri::Descriptor* blackSRV = RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                const bool noNormal = !m_Frame->OpaqueNormal || !m_Frame->OpaqueNormal->IsValid();
+                if (noNormal) {
+                    if (!context.Graph->DeclareRead("SSRCompute", blackSRV) ||
+                        !context.Graph->DeclareRead("SSRTemporalDenoise", blackSRV) ||
+                        !context.Graph->DeclareRead("SSRApply", blackSRV)) {
+                        return RenderPassResult::Failed("ScreenSpaceReflectionPass: fallback normal declaration failed");
+                    }
+                }
+                if (!m_ActiveHasPrevHistory &&
+                    !context.Graph->DeclareRead("SSRTemporalDenoise", blackSRV)) {
+                    return RenderPassResult::Failed("ScreenSpaceReflectionPass: fallback history declaration failed");
+                }
             }
             for (uint32_t i = 0; i < m_Frame->Resources.HiZ.size(); ++i) {
                 if (!m_Recorder.PrepareUniform("HiZ" + std::to_string(i), sizeof(RHIHiZConstants))) {
@@ -325,7 +475,8 @@ namespace Kite::Passes {
                 m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
                 m_Frame->HiZPass, m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
                 m_Frame->StorageTarget,
-                activeProbe, m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->SSRColorTargets};
+                activeProbe, m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->SSRColorTargets,
+                m_Frame->ViewKey, m_Frame->CameraCut, m_Frame->UnjitteredViewProjZO};
             if (!Record(*context.Commands, inputs, m_Recorder)) {
                 return RenderPassResult::Failed("ScreenSpaceReflectionPass: recording failed");
             }
@@ -381,19 +532,35 @@ namespace Kite::Passes {
         }
         std::vector<RenderGraph::Use> computeUses{
             {r.Depth, Layout::ShaderResource}, {r.SceneNormal, Layout::ShaderResource},
-            {r.Input, Layout::ShaderResource}, {r.Storage, Layout::ShaderResourceStorage, Access::Write}};
+            {r.Input, Layout::ShaderResource}, {r.Environment, Layout::ShaderResource},
+            {r.Storage, Layout::ShaderResourceStorage, Access::Write}};
         for (size_t level = 0; level < std::min<size_t>(r.HiZ.size(), RHI::RHIViewTargets::MinSSRHiZLevels); ++level) {
             computeUses.push_back({r.HiZ[level], Layout::ShaderResource});
         }
         graph.AddPass("SSRCompute", std::move(computeUses));
-        std::vector<RenderGraph::Use> applyUses{
-            {r.Environment, Layout::ShaderResource}, {r.Response, Layout::ShaderResource}, {r.Depth, Layout::ShaderResource},
-            {r.Storage, Layout::ShaderResource}, {r.Input, Layout::ShaderResource},
-            {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}};
+
+        std::vector<RenderGraph::Use> denoiseUses{
+            {r.Depth, Layout::ShaderResource},
+            {r.Storage, Layout::ShaderResource},
+            {r.Input, Layout::ShaderResource},
+            {r.Environment, Layout::ShaderResource},
+            {r.SceneNormal, Layout::ShaderResource},
+            {r.CurrRadianceHistory, Layout::ShaderResourceStorage, Access::Write},
+            {r.CurrMomentsHistory, Layout::ShaderResourceStorage, Access::Write}};
         for (const auto& colorLevel : r.SSRColors) {
-            applyUses.push_back({colorLevel, Layout::ShaderResource});
+            denoiseUses.push_back({colorLevel, Layout::ShaderResource});
         }
-        graph.AddPass("SSRApply", std::move(applyUses));
+        if (r.HasPrevHistory) {
+            denoiseUses.push_back({r.PrevRadianceHistory, Layout::ShaderResource});
+            denoiseUses.push_back({r.PrevMomentsHistory, Layout::ShaderResource});
+        }
+        graph.AddPass("SSRTemporalDenoise", std::move(denoiseUses));
+
+        graph.AddPass("SSRApply", {
+            {r.Environment, Layout::ShaderResource}, {r.Response, Layout::ShaderResource}, {r.Depth, Layout::ShaderResource},
+            {r.CurrRadianceHistory, Layout::ShaderResource}, {r.CurrMomentsHistory, Layout::ShaderResource},
+            {r.SceneNormal, Layout::ShaderResource}, {r.Input, Layout::ShaderResource},
+            {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}});
     }
 
     bool ScreenSpaceReflectionPass::Record(RHICommandBuffer& commands,
@@ -421,10 +588,12 @@ namespace Kite::Passes {
         if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
         auto* pool = m_DescriptorRing.GetActivePool();
         auto& sets = m_DescriptorRing.GetActiveSets();
-        if (!pool || sets.size() < 11u) return false;
+        if (!pool || sets.size() < 13u) return false;
         auto* computeTextureSet = sets[0];
         auto* computeStorageSet = sets[1];
         auto* applyDescriptorSet = sets[2];
+        auto* denoiseTextureSet = sets[11];
+        auto* denoiseStorageSet = sets[12];
 
         for (uint32_t level = 0; level < 4u; ++level) {
             if (!recorder.BeginPass("SSRColor" + std::to_string(level))) return false;
@@ -462,6 +631,16 @@ namespace Kite::Passes {
             ++i.DispatchCount;
         }
 
+        auto* environment = i.Targets->Get(RHI::RHIViewTarget::ReflectionEnvironment);
+        auto* response = i.Targets->Get(RHI::RHIViewTarget::ReflectionResponse);
+        if (!environment || !response) return false;
+        if (!m_CurrRadianceTex || !m_CurrMomentsTex || !m_CurrRadianceTex->IsValid() || !m_CurrMomentsTex->IsValid()) {
+            return false;
+        }
+        const bool hasPrev = m_ActiveHasPrevHistory && !i.CameraCut &&
+                             m_PrevRadianceTex && m_PrevRadianceTex->IsValid() &&
+                             m_PrevMomentsTex && m_PrevMomentsTex->IsValid();
+
         if (!recorder.BeginPass("SSRCompute")) return false;
         RHISSRConstants constants{};
         constants.View = i.Camera.GetViewMatrix();
@@ -477,6 +656,12 @@ namespace Kite::Passes {
         const uint32_t maxUsefulHiZMip = std::max(1u, std::min(i.Targets->GetHiZUsefulLevelCount(), 8u)) - 1u;
         constants.SSRExtra = glm::vec4(static_cast<float>(maxUsefulHiZMip),
             SSRRaymarchContract::MaxConeRadiusPixels, 0.0f, 0.0f);
+        constants.PrevViewProjection = m_ActiveHistory ? m_ActiveHistory->PrevViewProjection : glm::mat4(1.0f);
+        const float maxRoughness = std::clamp(i.Settings.SSRMaxRoughness, 0.04f, 0.95f);
+        const float temporalWeight = std::clamp(i.Settings.SSRTemporalWeight, 0.0f, 0.96f);
+        const uint32_t frameIdx = m_ActiveHistory ? (m_ActiveHistory->FrameCounter & 0xFFFFu) : 0u;
+        constants.StochasticParams = glm::vec4(maxRoughness, static_cast<float>(frameIdx), hasPrev ? 1.0f : 0.0f, temporalWeight);
+        constants.DenoiserParams = glm::vec4(1.0f, 1.0f, 0.02f, 1.75f);
         if (i.ActiveReflectionProbe) {
             const auto& probe = *i.ActiveReflectionProbe;
             constants.ProbeBoxMin = glm::vec4(probe.Position - probe.BoxExtents * 0.5f,
@@ -497,10 +682,11 @@ namespace Kite::Passes {
                 return false;
             }
         }
-        nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
-            ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        nri::Descriptor* blackSRV = RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid() ? i.OpaqueNormal->GetSRV() : blackSRV;
         if (!pool->UpdateTexture(computeTextureSet, 1, 0, normalSRV) ||
             !pool->UpdateTexture(computeTextureSet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateTexture(computeTextureSet, 2, 1, environment->GetSRV()) ||
             !pool->UpdateSampler(computeTextureSet, 3, 0, m_Sampler.GetNative()) ||
             !pool->UpdateStorageTexture(computeStorageSet, 0, 0, storage->GetUAV())) {
             return false;
@@ -516,25 +702,49 @@ namespace Kite::Passes {
         commands.Dispatch((i.Width + 7) / 8, (i.Height + 7) / 8, 1);
         ++i.DispatchCount;
 
-        auto* environment = i.Targets->Get(RHI::RHIViewTarget::ReflectionEnvironment);
-        auto* response = i.Targets->Get(RHI::RHIViewTarget::ReflectionResponse);
-        if (!environment || !response) return false;
-        if (!recorder.BeginPass("SSRApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool->UpdateTexture(applyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !pool->UpdateTexture(applyDescriptorSet, 1, 0, storage->GetSRV()) ||
-            !pool->UpdateTexture(applyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !pool->UpdateTexture(applyDescriptorSet, 3, 0, environment->GetSRV()) ||
-            !pool->UpdateTexture(applyDescriptorSet, 4, 0, response->GetSRV())) {
+        if (!recorder.BeginPass("SSRTemporalDenoise") || !recorder.Uniform().UpdateData(&constants, sizeof(constants))) {
             return false;
         }
-        for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
-            auto* ssrColor = getSSRColor(level);
-            if (!ssrColor || !ssrColor->IsValid() ||
-                !pool->UpdateTexture(applyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) {
-                return false;
-            }
+        const std::array<nri::Descriptor*, 11> denoiseSRVs = {
+            depth->GetSRV(),
+            storage->GetSRV(),
+            color->GetSRV(),
+            environment->GetSRV(),
+            normalSRV,
+            getSSRColor(0)->GetSRV(),
+            getSSRColor(1)->GetSRV(),
+            getSSRColor(2)->GetSRV(),
+            getSSRColor(3)->GetSRV(),
+            hasPrev ? m_PrevRadianceTex->GetSRV() : blackSRV,
+            hasPrev ? m_PrevMomentsTex->GetSRV() : blackSRV
+        };
+        if (!pool->UpdateTextureRange(denoiseTextureSet, 0, 0, denoiseSRVs) ||
+            !pool->UpdateStorageTexture(denoiseStorageSet, 0, 0, m_CurrRadianceTex->GetUAV()) ||
+            !pool->UpdateStorageTexture(denoiseStorageSet, 0, 1, m_CurrMomentsTex->GetUAV())) {
+            return false;
         }
-        if (!pool->UpdateSampler(applyDescriptorSet, 9, 0, m_Sampler.GetNative())) return false;
+        commands.SetPipeline(m_DenoisePipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DenoisePipelineLayout);
+        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, denoiseTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, denoiseStorageSet, nri::BindPoint::COMPUTE)) {
+            return false;
+        }
+        commands.Dispatch((i.Width + 7) / 8, (i.Height + 7) / 8, 1);
+        ++i.DispatchCount;
+
+        if (!recorder.BeginPass("SSRApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
+            !pool->UpdateTexture(applyDescriptorSet, 0, 0, depth->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 1, 0, m_CurrRadianceTex->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 3, 0, environment->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 4, 0, response->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 5, 0, m_CurrMomentsTex->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 6, 0, normalSRV) ||
+            !pool->UpdateSampler(applyDescriptorSet, 7, 0, m_Sampler.GetNative())) {
+            return false;
+        }
         nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
         nri::AttachmentDesc attachment{};
@@ -558,6 +768,12 @@ namespace Kite::Passes {
         }
         commands.Draw(3, 1, 0, 0);
         recorder.EndRendering();
+        if (m_ActiveHistory) {
+            m_ActiveHistory->PrevViewProjection = i.UnjitteredViewProjZO;
+            m_ActiveHistory->ActiveSlot ^= 1u;
+            m_ActiveHistory->Valid = true;
+            ++m_ActiveHistory->FrameCounter;
+        }
         return commands.IsRecording();
     }
 }

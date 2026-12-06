@@ -22,7 +22,10 @@ cbuffer SSRConstants : register(b0, space0) {
     float4   u_ProbeBoxMax;     // (xyz: box max, w: probe intensity)
     float4   u_ProbePosition;   // (xyz: probe center, w: has probe 1.0 or 0.0)
     float4   u_SSRExtra;        // (maxUsefulHiZMip, maxConeRadiusPx, reserved, reserved)
-    float4   u_Padding[10];     // Total 512 bytes aligned
+    float4x4 u_PrevViewProjection;
+    float4   u_StochasticParams; // (maxRoughness, frameIndex, hasPrevHistory, temporalWeight)
+    float4   u_DenoiserParams;   // (temporalEnable, spatialEnable, depthDiscontinuity, varianceClampSigma)
+    float4   u_Padding[4];      // Total 512 bytes aligned
 };
 
 cbuffer SSRDownsampleConstants : register(b0, space0) {
@@ -144,8 +147,40 @@ Texture2D<float>    u_HiZ6           : register(t6, space1);
 Texture2D<float>    u_HiZ7           : register(t7, space1);
 Texture2D<float4>   u_ComputeNormal  : register(t8, space1);
 Texture2D<float4>   u_ComputeColor   : register(t9, space1);
+Texture2D<float4>   u_ComputeEnv     : register(t10, space1);
 SamplerState        u_ComputeSampler : register(s0, space1);
 RWTexture2D<float4> u_ComputeOutput  : register(u0, space2);
+
+float2 KiteSSRHash2(uint2 pixel, uint frameIndex) {
+    // R2 quasi-random sequence combined with spatial Interleaved Gradient Noise jitter
+    float f = float(frameIndex & 255u);
+    float3 p = frac(float3(pixel.xyx) * float3(0.1031, 0.1030, 0.0973) + f * float3(0.754877666, 0.569840291, 0.381966011));
+    p += dot(p, p.yzx + 33.33);
+    float2 h = frac((p.xx + p.yz) * p.zy);
+    float ign = frac(52.9829189 * frac(dot(float2(pixel) + float2(f * 5.588238, f * 5.588238), float2(0.06711056, 0.00583715))));
+    return frac(float2(h.x, ign + h.y * 0.5));
+}
+
+float3 KiteSampleGGXVNDFView(float3 Vview, float roughness, float2 u, float3 Nview) {
+    float alpha = clamp(roughness * roughness, 0.001, 0.65);
+    float3 up = (abs(Nview.z) < 0.999) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 T = normalize(cross(up, Nview));
+    float3 B = cross(Nview, T);
+    float3 Ve = normalize(float3(dot(Vview, T), dot(Vview, B), max(dot(Vview, Nview), 1e-4)));
+    float3 Vh = normalize(float3(alpha * Ve.x, alpha * Ve.y, Ve.z));
+    float lensq = Vh.x * Vh.x + Vh.y * Vh.y;
+    float3 T1 = (lensq > 1e-7) ? float3(-Vh.y, Vh.x, 0.0) * rsqrt(lensq) : float3(1.0, 0.0, 0.0);
+    float3 T2 = cross(Vh, T1);
+    float r = sqrt(saturate(u.x));
+    float phi = 6.28318530718 * u.y;
+    float t1 = r * cos(phi);
+    float t2 = r * sin(phi);
+    float s = 0.5 * (1.0 + Vh.z);
+    t2 = (1.0 - s) * sqrt(max(1.0 - t1 * t1, 0.0)) + s * t2;
+    float3 Nh = t1 * T1 + t2 * T2 + sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2)) * Vh;
+    float3 Ne = normalize(float3(alpha * Nh.x, alpha * Nh.y, max(0.0, Nh.z)));
+    return normalize(T * Ne.x + B * Ne.y + Nview * Ne.z);
+}
 
 float LoadHiZTexel(uint mip, uint2 cell, uint2 baseSize) {
     uint2 dims = HiZMipDimensions(baseSize, mip);
@@ -203,6 +238,15 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         return;
     }
 
+    float4 envSample = u_ComputeEnv.Load(int3(pixelPos, 0));
+    float signedRoughness = envSample.a;
+    float maxRoughness = clamp(u_StochasticParams.x, 0.04, 0.95);
+    float surfaceRoughness = clamp(abs(signedRoughness), 0.04, 1.0);
+    if (signedRoughness <= 0.0 || surfaceRoughness > maxRoughness + 0.06) {
+        u_ComputeOutput[pixelPos] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
     float3 originView = ReconstructViewPos(uv, depth);
 
     // Determine normal in view space (authored world normal or edge-aware depth normal)
@@ -224,7 +268,15 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     }
 
     float3 viewDir = normalize(originView);
-    float3 reflDir = normalize(reflect(viewDir, viewNormal));
+    float3 halfVec = viewNormal;
+    if (surfaceRoughness > 0.045) {
+        uint frameIndex = (uint)max(u_StochasticParams.y, 0.0);
+        float2 randU = KiteSSRHash2(pixelPos, frameIndex);
+        // Bias toward grazing importance peak slightly to limit extreme wide-angle noise
+        randU.x = min(randU.x, 0.90);
+        halfVec = KiteSampleGGXVNDFView(-viewDir, surfaceRoughness, randU, viewNormal);
+    }
+    float3 reflDir = normalize(reflect(viewDir, halfVec));
     if (dot(reflDir, viewNormal) <= 1e-4) {
         u_ComputeOutput[pixelPos] = float4(0.0, 0.0, 0.0, 0.0);
         return;
@@ -443,7 +495,198 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
 }
 
 // =============================================================================
-// Fullscreen Material-Aware Roughness-Cone Composite Pass (VSMain & PSMain)
+// Compute Pass C: Temporal-Spatial Variance SSR Denoiser (CSDenoiseTemporal)
+// =============================================================================
+Texture2D<float>  u_DenoiseDepth        : register(t0, space1);
+Texture2D<float4> u_DenoiseHit          : register(t1, space1);
+Texture2D<float4> u_DenoiseColor        : register(t2, space1);
+Texture2D<float4> u_DenoiseEnv          : register(t3, space1);
+Texture2D<float4> u_DenoiseNormal       : register(t4, space1);
+Texture2D<float4> u_DenoiseColor0       : register(t5, space1);
+Texture2D<float4> u_DenoiseColor1       : register(t6, space1);
+Texture2D<float4> u_DenoiseColor2       : register(t7, space1);
+Texture2D<float4> u_DenoiseColor3       : register(t8, space1);
+Texture2D<float4> u_DenoisePrevRadiance : register(t9, space1);
+Texture2D<float4> u_DenoisePrevMoments  : register(t10, space1);
+SamplerState      u_DenoiseSampler      : register(s0, space1);
+
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> u_DenoiseOutRadiance : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> u_DenoiseOutMoments  : register(u1, space2);
+
+float KiteLuminance(float3 c) {
+    return dot(max(c, 0.0), float3(0.2126, 0.7152, 0.0722));
+}
+
+float3 SampleDenoiseColorMip(float2 uv, uint mip) {
+    switch (min(mip, 4u)) {
+        case 0u: return SanitizeHDRColor(u_DenoiseColor.SampleLevel(u_DenoiseSampler, uv, 0.0).rgb);
+        case 1u: return SanitizeHDRColor(u_DenoiseColor0.SampleLevel(u_DenoiseSampler, uv, 0.0).rgb);
+        case 2u: return SanitizeHDRColor(u_DenoiseColor1.SampleLevel(u_DenoiseSampler, uv, 0.0).rgb);
+        case 3u: return SanitizeHDRColor(u_DenoiseColor2.SampleLevel(u_DenoiseSampler, uv, 0.0).rgb);
+        default: return SanitizeHDRColor(u_DenoiseColor3.SampleLevel(u_DenoiseSampler, uv, 0.0).rgb);
+    }
+}
+
+float3 SampleDenoiseColorTrilinear(float2 uv, float lod) {
+    float clamped = clamp(lod, 0.0, 4.0);
+    uint m0 = (uint)floor(clamped);
+    uint m1 = min(m0 + 1u, 4u);
+    float fracLod = clamped - float(m0);
+    return lerp(SampleDenoiseColorMip(uv, m0), SampleDenoiseColorMip(uv, m1), fracLod);
+}
+
+bool ResolveRawHitRadiance(uint2 px, uint2 baseSize, float roughness, float maxDist, float2 projScale, float maxConePx,
+                           out float3 outRadiance, out float outConf) {
+    outRadiance = float3(0.0, 0.0, 0.0);
+    outConf = 0.0;
+    if (px.x >= baseSize.x || px.y >= baseSize.y) return false;
+    float4 hit = u_DenoiseHit.Load(int3(px, 0));
+    float conf = saturate(hit.a);
+    if (conf <= 1e-4) return false;
+
+    float2 hitUV = saturate(hit.xy);
+    float hitDepth = u_DenoiseDepth.SampleLevel(u_DenoiseSampler, hitUV, 0.0);
+    if (!KiteIsValidSceneDepth(hitDepth)) return false;
+
+    float hitDistMeters = hit.z * maxDist;
+    float3 hitViewPos = ReconstructViewPos(hitUV, hitDepth);
+    float coneTan = clamp(roughness * roughness * 0.75, 0.0, 0.75);
+    float worldConeRadius = coneTan * hitDistMeters;
+    float pixelRadius = clamp(max(projScale.x, projScale.y) * worldConeRadius / max(abs(hitViewPos.z), 0.1), 0.0, maxConePx);
+    float mipLod = clamp(log2(max(pixelRadius * 0.5, 1.0)), 0.0, 4.0);
+    outRadiance = SampleDenoiseColorTrilinear(hitUV, mipLod);
+    outConf = conf;
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void CSDenoiseTemporal(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    uint2 px = dispatchThreadId.xy;
+    uint2 baseSize = max(uint2(u_ScreenSize.xy), uint2(1u, 1u));
+    if (px.x >= baseSize.x || px.y >= baseSize.y) return;
+
+    float depth = u_DenoiseDepth.Load(int3(px, 0));
+    float4 envSample = u_DenoiseEnv.Load(int3(px, 0));
+    float maxRoughness = clamp(u_StochasticParams.x, 0.04, 0.95);
+    float signedRoughness = envSample.a;
+    float roughness = clamp(abs(signedRoughness), 0.04, 1.0);
+    if (!KiteIsValidSceneDepth(depth) || signedRoughness <= 0.0 || roughness > maxRoughness + 0.06) {
+        u_DenoiseOutRadiance[px] = float4(0.0, 0.0, 0.0, 0.0);
+        u_DenoiseOutMoments[px] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float2 rcpFrame = u_ScreenSize.zw;
+    float2 uv = (float2(px) + 0.5) * rcpFrame;
+    float3 originView = ReconstructViewPos(uv, depth);
+    float currLinearZ = max(abs(originView.z), 0.05);
+    float maxDist = max(u_SSRParams.x, 5.0);
+    float2 projScale = float2(abs(u_Projection[0][0]), abs(u_Projection[1][1])) * 0.5 * u_ScreenSize.xy;
+    float maxConePx = (u_SSRExtra.y > 0.0) ? u_SSRExtra.y : 32.0;
+
+    float3 currRad = float3(0.0, 0.0, 0.0);
+    float currConf = 0.0;
+    bool centerHit = ResolveRawHitRadiance(px, baseSize, roughness, maxDist, projScale, maxConePx, currRad, currConf);
+
+    // 3x3 Karis-weighted spatial pre-gather & Welford neighborhood bounds for temporal variance clamping
+    float3 m1Rad = float3(0.0, 0.0, 0.0);
+    float3 m2Rad = float3(0.0, 0.0, 0.0);
+    float sampleCount = 0.0;
+    float3 centerResolved = currRad;
+    float resolvedConf = currConf;
+    float lumWeightSum = 0.0;
+    float3 karisRadSum = float3(0.0, 0.0, 0.0);
+    float confSum = 0.0;
+
+    int2 maxPx = int2(baseSize) - int2(1, 1);
+    float gatherScale = smoothstep(0.04, 0.08, roughness);
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            int2 nCoord = clamp(int2(px) + int2(dx, dy), int2(0, 0), maxPx);
+            float3 nRad;
+            float nConf;
+            if (ResolveRawHitRadiance(uint2(nCoord), baseSize, roughness, maxDist, projScale, maxConePx, nRad, nConf)) {
+                float lum = KiteLuminance(nRad);
+                float kw = 1.0 / (1.0 + lum);
+                karisRadSum += nRad * (kw * nConf);
+                lumWeightSum += kw * nConf;
+                confSum += nConf;
+                m1Rad += nRad;
+                m2Rad += nRad * nRad;
+                sampleCount += 1.0;
+            }
+        }
+    }
+
+    if (gatherScale > 0.01 && lumWeightSum > 1e-5) {
+        float3 neighborAvg = karisRadSum / lumWeightSum;
+        float avgConf = confSum / 9.0;
+        centerResolved = centerHit ? lerp(currRad, neighborAvg, gatherScale * 0.65) : neighborAvg;
+        resolvedConf = centerHit ? lerp(currConf, avgConf, gatherScale * 0.5) : (avgConf * gatherScale);
+    }
+
+    float3 meanRad = (sampleCount > 0.5) ? (m1Rad / sampleCount) : centerResolved;
+    float3 varRad = (sampleCount > 0.5) ? max(m2Rad / sampleCount - meanRad * meanRad, float3(0.0, 0.0, 0.0)) : float3(0.0, 0.0, 0.0);
+    float3 stdRad = sqrt(varRad);
+
+    float3 finalRad = centerResolved;
+    float finalConf = resolvedConf;
+    float lumCurr = KiteLuminance(finalRad);
+    float mom1 = lumCurr;
+    float mom2 = lumCurr * lumCurr;
+    float historyFrames = 1.0;
+
+    bool useTemporal = (u_StochasticParams.z > 0.5) && (u_DenoiserParams.x > 0.5);
+    if (useTemporal) {
+        float3 worldPos = mul(u_InvView, float4(originView, 1.0)).xyz;
+        float4 prevClip = mul(u_PrevViewProjection, float4(worldPos, 1.0));
+        if (prevClip.w > 1e-5) {
+            float2 prevUV = float2((prevClip.x / prevClip.w) * 0.5 + 0.5, 0.5 - (prevClip.y / prevClip.w) * 0.5);
+            if (all(prevUV >= 0.001) && all(prevUV <= 0.999)) {
+                float4 prevRadSample = u_DenoisePrevRadiance.SampleLevel(u_DenoiseSampler, prevUV, 0.0);
+                float4 prevMomSample = u_DenoisePrevMoments.SampleLevel(u_DenoiseSampler, prevUV, 0.0);
+                float prevZ = prevMomSample.w;
+                float depthDiffRel = abs(prevZ - currLinearZ) / max(currLinearZ, 0.1);
+                float depthTol = max(u_DenoiserParams.z, 0.01) + 0.04;
+                if (prevZ > 0.01 && depthDiffRel <= depthTol && prevMomSample.z > 0.5) {
+                    float sigma = (sampleCount > 1.5)
+                        ? lerp(1.0, max(u_DenoiserParams.w, 1.0), smoothstep(0.04, 0.25, roughness))
+                        : 2.0;
+                    float3 boxMin = max(meanRad - stdRad * sigma, float3(0.0, 0.0, 0.0));
+                    float3 boxMax = max(meanRad + stdRad * sigma, centerResolved + float3(0.05, 0.05, 0.05));
+                    float3 clampedPrev = clamp(SanitizeHDRColor(prevRadSample.rgb), boxMin, boxMax);
+
+                    historyFrames = min(prevMomSample.z + 1.0, 16.0);
+                    float maxWeight = clamp(u_StochasticParams.w, 0.0, 0.96);
+                    float mirrorAlpha = max(0.35, 1.0 - maxWeight);
+                    float glossyAlpha = max(1.0 / historyFrames, 1.0 - maxWeight);
+                    float blendAlpha = lerp(mirrorAlpha, glossyAlpha, smoothstep(0.04, 0.12, roughness));
+
+                    if (resolvedConf > 1e-4 || prevRadSample.a > 1e-4) {
+                        finalRad = lerp(clampedPrev, centerResolved, blendAlpha);
+                        finalConf = lerp(saturate(prevRadSample.a), resolvedConf, blendAlpha);
+                        mom1 = lerp(prevMomSample.x, lumCurr, blendAlpha);
+                        mom2 = lerp(prevMomSample.y, lumCurr * lumCurr, blendAlpha);
+                    }
+                }
+            }
+        }
+    }
+
+    u_DenoiseOutRadiance[px] = float4(SanitizeHDRColor(finalRad), saturate(finalConf));
+    u_DenoiseOutMoments[px] = float4(mom1, mom2, historyFrames, currLinearZ);
+}
+
+// =============================================================================
+// Fullscreen Variance-Guided Material Resolve Pass (VSMain & PSMain)
 // =============================================================================
 
 struct VSOutput {
@@ -464,108 +707,9 @@ Texture2D<float4> u_SSRTexture            : register(t1, space1);
 Texture2D<float4> u_SceneColor            : register(t2, space1);
 Texture2D<float4> u_EnvironmentSpecular   : register(t3, space1);
 Texture2D<float4> u_ReflectionResponse    : register(t4, space1);
-Texture2D<float4> u_SSRColor0             : register(t5, space1);
-Texture2D<float4> u_SSRColor1             : register(t6, space1);
-Texture2D<float4> u_SSRColor2             : register(t7, space1);
-Texture2D<float4> u_SSRColor3             : register(t8, space1);
+Texture2D<float4> u_SSRMoments            : register(t5, space1);
+Texture2D<float4> u_SSRNormal             : register(t6, space1);
 SamplerState      u_LinearSampler         : register(s0, space1);
-
-float3 SampleSSRColorMip(float2 uv, uint mip) {
-    switch (min(mip, 4u)) {
-        case 0u: return SanitizeHDRColor(u_SceneColor.SampleLevel(u_LinearSampler, uv, 0.0).rgb);
-        case 1u: return SanitizeHDRColor(u_SSRColor0.SampleLevel(u_LinearSampler, uv, 0.0).rgb);
-        case 2u: return SanitizeHDRColor(u_SSRColor1.SampleLevel(u_LinearSampler, uv, 0.0).rgb);
-        case 3u: return SanitizeHDRColor(u_SSRColor2.SampleLevel(u_LinearSampler, uv, 0.0).rgb);
-        default: return SanitizeHDRColor(u_SSRColor3.SampleLevel(u_LinearSampler, uv, 0.0).rgb);
-    }
-}
-
-float3 SampleSSRColorTrilinear(float2 uv, float lod) {
-    float clamped = clamp(lod, 0.0, 4.0);
-    uint m0 = (uint)floor(clamped);
-    uint m1 = min(m0 + 1u, 4u);
-    float fracLod = clamped - float(m0);
-    return lerp(SampleSSRColorMip(uv, m0), SampleSSRColorMip(uv, m1), fracLod);
-}
-
-bool EvaluateSSRTap(
-    uint2 tapPixel,
-    float roughness,
-    float ssrScale,
-    float maxDist,
-    float2 projScale,
-    float maxConePx,
-    bool useConeFilter,
-    out float3 outRadiance,
-    out float outWeight)
-{
-    outRadiance = float3(0.0, 0.0, 0.0);
-    outWeight = 0.0;
-
-    float4 hit = u_SSRTexture.Load(int3(tapPixel, 0));
-    float weight = saturate(hit.a) * ssrScale;
-    if (weight <= 1e-4) {
-        return false;
-    }
-
-    float2 hitUV = saturate(hit.xy);
-    float hitDepth = u_SceneDepth.SampleLevel(u_LinearSampler, hitUV, 0.0);
-    if (!KiteIsValidSceneDepth(hitDepth)) {
-        return false;
-    }
-
-    float hitDistMeters = hit.z * maxDist;
-    float3 hitViewPos = ReconstructViewPos(hitUV, hitDepth);
-
-    // Filter hit over HDR color pyramid footprint driven by GGX roughness cone aperture
-    float coneTan = clamp(roughness * roughness * 0.75, 0.0, 0.75);
-    float worldConeRadius = coneTan * hitDistMeters;
-    float pixelRadius = clamp(max(projScale.x, projScale.y) * worldConeRadius / max(abs(hitViewPos.z), 0.1), 0.0, maxConePx);
-
-    float mipLod = clamp(log2(max(pixelRadius * 0.5, 1.0)), 0.0, 4.0);
-    float2 uvRadius = float2(pixelRadius, pixelRadius) * u_ScreenSize.zw;
-
-    static const float2 coneOffsets[8] = {
-        float2( 1.0,  0.0) * 0.45,
-        float2(-1.0,  0.0) * 0.45,
-        float2( 0.0,  1.0) * 0.45,
-        float2( 0.0, -1.0) * 0.45,
-        float2( 0.7071,  0.7071) * 0.90,
-        float2(-0.7071,  0.7071) * 0.90,
-        float2( 0.7071, -0.7071) * 0.90,
-        float2(-0.7071, -0.7071) * 0.90
-    };
-
-    float3 accumColor = SampleSSRColorTrilinear(hitUV, mipLod);
-    float accumWeight = 1.0;
-    float coneBlend = useConeFilter ? smoothstep(0.10, 0.75, pixelRadius) : 0.0;
-    if (coneBlend > 1e-4 && roughness > 0.045) {
-        // Continuous sky/depth acceptance across pyramid mip transitions avoids contour steps on curved surfaces.
-        float skyTapWeight = lerp(0.0, 0.35, smoothstep(0.75, 2.0, mipLod));
-        float relaxDepth = smoothstep(0.75, 1.75, mipLod);
-        [unroll]
-        for (uint t = 0; t < 8u; ++t) {
-            float2 tapUV = clamp(hitUV + coneOffsets[t] * uvRadius, float2(0.001, 0.001), float2(0.999, 0.999));
-            float tapDepth = u_SceneDepth.SampleLevel(u_LinearSampler, tapUV, 0.0);
-            float tapDepthWeight = 1.0;
-            if (KiteIsSkyDepth(tapDepth)) {
-                tapDepthWeight = skyTapWeight;
-            } else {
-                float tapZ = ReconstructViewPos(tapUV, tapDepth).z;
-                float depthGate = exp(-abs(tapZ - hitViewPos.z) / max(0.5, abs(hitViewPos.z) * 0.15));
-                tapDepthWeight = lerp(depthGate, 1.0, relaxDepth);
-            }
-            float spatialW = ((t < 4u) ? 0.65 : 0.40) * coneBlend;
-            float w = spatialW * tapDepthWeight;
-            accumColor += SampleSSRColorTrilinear(tapUV, mipLod) * w;
-            accumWeight += w;
-        }
-    }
-
-    outRadiance = max(accumColor / max(accumWeight, 1e-4), 0.0);
-    outWeight = weight;
-    return true;
-}
 
 float4 PSMain(VSOutput input) : SV_Target {
     uint2 size;
@@ -579,114 +723,85 @@ float4 PSMain(VSOutput input) : SV_Target {
     float4 responseSample = u_ReflectionResponse.Load(int3(pixel, 0));
     float signedRoughness = envSample.a;
     float3 response = responseSample.rgb;
-    // Explicit reflection-disabled flag (negative alpha) or zero BRDF response preserves scene pixels untouched.
     if (signedRoughness <= 0.0 || max(response.r, max(response.g, response.b)) <= 1e-6) {
         return sceneColor;
     }
 
+    float maxRoughness = clamp(u_StochasticParams.x, 0.04, 0.95);
     float roughness = clamp(abs(signedRoughness), 0.04, 1.0);
-    float roughnessFade = 1.0 - smoothstep(0.65, 0.98, roughness);
+    float roughnessFade = 1.0 - smoothstep(maxRoughness * 0.85, maxRoughness + 0.02, roughness);
     float ssrScale = saturate(u_SSRParams.z) * roughnessFade;
     if (ssrScale <= 1e-4) return sceneColor;
 
-    float maxDist = max(u_SSRParams.x, 5.0);
-    float2 projScale = float2(abs(u_Projection[0][0]), abs(u_Projection[1][1])) * 0.5 * u_ScreenSize.xy;
-    float maxConePx = u_SSRExtra.y > 0.0 ? u_SSRExtra.y : 32.0;
+    float4 centerSSR = u_SSRTexture.Load(int3(pixel, 0));
+    float3 centerRadiance = SanitizeHDRColor(centerSSR.rgb);
+    float centerWeight = saturate(centerSSR.a) * ssrScale;
 
-    float3 centerRadiance = float3(0.0, 0.0, 0.0);
-    float centerWeight = 0.0;
-    bool centerValid = EvaluateSSRTap(
-        pixel, roughness, ssrScale, maxDist, projScale, maxConePx, true, centerRadiance, centerWeight);
-
-    // Keep the single-tap mirror at minimum roughness. Bring in the full
-    // surface-aware resolve on near-mirrors with a finite roughness lobe so
-    // individual screen-space hits do not dominate at grazing contacts.
-    float spatialBlend = smoothstep(0.04, 0.055, roughness);
+    float spatialBlend = (u_DenoiserParams.y > 0.5) ? smoothstep(0.045, 0.09, roughness) : 0.0;
     float finalWeight = centerWeight;
     float3 finalRadiance = centerRadiance;
 
     if (spatialBlend > 1e-4) {
-        static const int2 neighborOffsets[24] = {
-            int2( 1,  0), int2(-1,  0), int2( 0,  1), int2( 0, -1),
-            int2( 1,  1), int2(-1,  1), int2( 1, -1), int2(-1, -1),
-            int2( 2,  0), int2(-2,  0), int2( 0,  2), int2( 0, -2),
-            int2( 2,  2), int2(-2,  2), int2( 2, -2), int2(-2, -2),
-            int2( 3,  0), int2(-3,  0), int2( 0,  3), int2( 0, -3),
-            int2( 4,  0), int2(-4,  0), int2( 0,  4), int2( 0, -4)
-        };
-        static const float neighborWeights[24] = {
-            0.90, 0.90, 0.90, 0.90,
-            0.78, 0.78, 0.78, 0.78,
-            0.65, 0.65, 0.65, 0.65,
-            0.42, 0.42, 0.42, 0.42,
-            0.40, 0.40, 0.40, 0.40,
-            0.25, 0.25, 0.25, 0.25
-        };
+        float4 mom = u_SSRMoments.Load(int3(pixel, 0));
+        float variance = max(mom.y - mom.x * mom.x, 0.0);
+        float varScale = clamp(sqrt(variance) * 4.0 + roughness * 1.5, 0.15, 1.0);
 
         float centerViewZ = ReconstructViewPos((float2(pixel) + 0.5) * u_ScreenSize.zw, depth).z;
+        float3 centerNormal = u_SSRNormal.Load(int3(pixel, 0)).xyz;
+        bool hasNormal = dot(centerNormal, centerNormal) > 0.01;
+        if (hasNormal) centerNormal = normalize(centerNormal);
+
         int2 maxPixel = int2(size) - int2(1, 1);
-        int2 pL = max(int2(pixel) - int2(1, 0), int2(0, 0));
-        int2 pR = min(int2(pixel) + int2(1, 0), maxPixel);
-        int2 pU = max(int2(pixel) - int2(0, 1), int2(0, 0));
-        int2 pD = min(int2(pixel) + int2(0, 1), maxPixel);
-        float dL = u_SceneDepth.Load(int3(pL, 0));
-        float dR = u_SceneDepth.Load(int3(pR, 0));
-        float dU = u_SceneDepth.Load(int3(pU, 0));
-        float dD = u_SceneDepth.Load(int3(pD, 0));
-        float zL = KiteIsValidSceneDepth(dL) ? ReconstructViewPos((float2(pL) + 0.5) * u_ScreenSize.zw, dL).z : centerViewZ;
-        float zR = KiteIsValidSceneDepth(dR) ? ReconstructViewPos((float2(pR) + 0.5) * u_ScreenSize.zw, dR).z : centerViewZ;
-        float zU = KiteIsValidSceneDepth(dU) ? ReconstructViewPos((float2(pU) + 0.5) * u_ScreenSize.zw, dU).z : centerViewZ;
-        float zD = KiteIsValidSceneDepth(dD) ? ReconstructViewPos((float2(pD) + 0.5) * u_ScreenSize.zw, dD).z : centerViewZ;
-        float dzdx = (abs(zR - centerViewZ) < abs(centerViewZ - zL)) ? (zR - centerViewZ) : (centerViewZ - zL);
-        float dzdy = (abs(zD - centerViewZ) < abs(centerViewZ - zU)) ? (zD - centerViewZ) : (centerViewZ - zU);
+        float depthTol = 0.02 * abs(centerViewZ) + 0.01;
+        float totalW = 1.0;
+        float wSum = centerWeight;
+        float3 rSum = centerRadiance * centerWeight;
 
-        float depthTol = 0.015 * abs(centerViewZ) + 0.008;
-        float totalSurfaceWeight = 1.0;
-        float weightSum = centerValid ? centerWeight : 0.0;
-        float3 radianceSum = centerValid ? (centerRadiance * centerWeight) : float3(0.0, 0.0, 0.0);
-
+        static const int2 offsets[12] = {
+            int2( 1,  0), int2(-1,  0), int2( 0,  1), int2( 0, -1),
+            int2( 2,  0), int2(-2,  0), int2( 0,  2), int2( 0, -2),
+            int2( 1,  1), int2(-1,  1), int2( 1, -1), int2(-1, -1)
+        };
         [unroll]
-        for (uint n = 0; n < 24u; ++n) {
-            int2 nCoord = int2(pixel) + neighborOffsets[n];
+        for (uint n = 0; n < 12u; ++n) {
+            int2 nCoord = int2(pixel) + offsets[n];
             if (any(nCoord < int2(0, 0)) || any(nCoord > maxPixel)) continue;
-            uint2 nPixel = uint2(nCoord);
-            float nDepth = u_SceneDepth.Load(int3(nPixel, 0));
+            uint2 nPx = uint2(nCoord);
+            float nDepth = u_SceneDepth.Load(int3(nPx, 0));
             if (!KiteIsValidSceneDepth(nDepth)) continue;
-            float4 nEnv = u_EnvironmentSpecular.Load(int3(nPixel, 0));
+            float4 nEnv = u_EnvironmentSpecular.Load(int3(nPx, 0));
             if (nEnv.a <= 0.0) continue;
 
             float roughDiff = abs(abs(nEnv.a) - roughness);
-            if (roughDiff > 0.08) continue;
+            if (roughDiff > 0.12) continue;
 
-            float nViewZ = ReconstructViewPos((float2(nPixel) + 0.5) * u_ScreenSize.zw, nDepth).z;
-            float predictedViewZ = centerViewZ + dzdx * float(neighborOffsets[n].x) + dzdy * float(neighborOffsets[n].y);
-            float planeDiff = abs(nViewZ - predictedViewZ);
-            float surfW = neighborWeights[n] *
-                          exp(-planeDiff / depthTol) *
-                          exp(-roughDiff / 0.04);
-            if (surfW <= 1e-4) continue;
-
-            totalSurfaceWeight += surfW;
-            float3 nRadiance = float3(0.0, 0.0, 0.0);
-            float nWeight = 0.0;
-            if (EvaluateSSRTap(nPixel, roughness, ssrScale, maxDist, projScale, maxConePx, false, nRadiance, nWeight)) {
-                weightSum += surfW * nWeight;
-                radianceSum += surfW * nWeight * nRadiance;
+            float nZ = ReconstructViewPos((float2(nPx) + 0.5) * u_ScreenSize.zw, nDepth).z;
+            float nWeight = exp(-abs(nZ - centerViewZ) / depthTol) * exp(-roughDiff / 0.05) * varScale;
+            if (hasNormal) {
+                float3 nN = u_SSRNormal.Load(int3(nPx, 0)).xyz;
+                if (dot(nN, nN) > 0.01) {
+                    nWeight *= pow(saturate(dot(centerNormal, normalize(nN))), 16.0);
+                }
             }
+            if (nWeight <= 1e-4) continue;
+
+            totalW += nWeight;
+            float4 nSSR = u_SSRTexture.Load(int3(nPx, 0));
+            float nConf = saturate(nSSR.a) * ssrScale;
+            wSum += nWeight * nConf;
+            rSum += nWeight * nConf * SanitizeHDRColor(nSSR.rgb);
         }
 
-        float gatheredWeight = weightSum / max(totalSurfaceWeight, 1e-4);
-        if (weightSum > 1e-5) {
-            float3 gatheredRadiance = radianceSum / weightSum;
-            finalWeight = lerp(centerValid ? centerWeight : 0.0, gatheredWeight, spatialBlend);
-            finalRadiance = centerValid ? lerp(centerRadiance, gatheredRadiance, spatialBlend) : gatheredRadiance;
+        if (wSum > 1e-5) {
+            float3 filteredRad = rSum / wSum;
+            float filteredW = wSum / max(totalW, 1e-4);
+            finalRadiance = lerp(centerRadiance, filteredRad, spatialBlend);
+            finalWeight = lerp(centerWeight, filteredW, spatialBlend);
         }
     }
 
     if (finalWeight <= 1e-4) return sceneColor;
 
-    // Replace only the prior indirect specular term exported by the opaque material pass
-    // using the exact Fresnel/F0/metallic/BRDF/AO response. Diffuse, direct & emission stay untouched.
     float3 previous = envSample.rgb;
     float3 replacement = max(finalRadiance, 0.0) * response;
     float3 color = sceneColor.rgb + finalWeight * (replacement - previous);
