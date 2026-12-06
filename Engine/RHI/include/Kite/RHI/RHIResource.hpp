@@ -94,6 +94,7 @@ namespace Kite::RHI {
         KITE_API bool BeginRecording(const void* commands);
         KITE_API bool EndRecording(const void* commands, bool executable);
         KITE_API bool IsRecording(const void* commands) const;
+        KITE_API bool IsRecording(const RHIResourceLease& commandLease) const;
         // Conservative alias activation: previous whole resource must be in
         // copy-read state; next is unused; neither is inside rendering.
         KITE_API bool CanAliasAfterCopySource(const void* commands, const RHIResourceLease& previous, const RHIResourceLease& next) const;
@@ -104,6 +105,7 @@ namespace Kite::RHI {
         KITE_API bool HasPendingState(const void* commands, const RHIResourceLease& resource) const;
         KITE_API bool SetRendering(const void* commands, bool rendering);
         KITE_API bool IsExecutable(const void* commands) const;
+        KITE_API bool IsExecutable(const RHIResourceLease& commandLease) const;
         KITE_API bool RecordUse(const void* commands, const RHIResourceLease& resource);
         KITE_API bool RecordUses(const void* commands, const RHIRecordingLease& resources);
         // Raw migration bindings may borrow external native objects; their owner
@@ -111,6 +113,12 @@ namespace Kite::RHI {
         KITE_API bool RecordNativeUse(const void* commands, const void* alias);
         KITE_API bool RecordDescriptorUse(const void* commands, const void* descriptor);
         KITE_API bool RecordDescriptorSetUse(const void* commands, const void* set);
+        KITE_API bool RecordDescriptorPoolBind(const void* commands, const void* poolAlias, bool& outAlreadyBound);
+        KITE_API bool IsDescriptorRangeUnchanged(const RHIResourceLease& setLease,
+                                                 uint32_t range,
+                                                 uint32_t baseSlot,
+                                                 nri::Descriptor* const* descriptors,
+                                                 uint32_t count) const;
         KITE_API void DefineViewAccess(const void* alias, nri::AccessBits access, nri::Layout layout = nri::Layout::UNDEFINED);
         // Own an independently created SRV with immutable access to one exact
         // backing generation. The cleanup and backing lease travel together.
@@ -127,6 +135,7 @@ namespace Kite::RHI {
                                                    std::vector<nri::Buffer*>& outBuffers) const;
         KITE_API bool SetAccessValidator(const void* commands, const void* owner,
             std::function<bool(const RHIResourceAccess&)> validator);
+        KITE_API bool SetGraphScope(const void* commands, const void* owner);
         KITE_API void ClearAccessValidator(const void* commands, const void* owner);
         KITE_API bool HasAccessValidator(const void* commands) const;
         KITE_API bool ValidateAccess(const void* commands, const void* alias, nri::AccessBits access,

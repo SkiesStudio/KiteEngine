@@ -5,12 +5,25 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <numeric>
+#include <unordered_map>
 #include <utility>
 
 namespace Kite {
 
     namespace {
+        struct TransparentSVHash {
+            using is_transparent = void;
+            size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+            size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+        };
+
+        struct TransparentSVEq {
+            using is_transparent = void;
+            bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+        };
+
         bool ContainsInsensitive(std::string_view haystack, std::string_view needle) {
             if (needle.empty() || haystack.size() < needle.size()) {
                 return false;
@@ -23,6 +36,75 @@ namespace Kite {
                            std::tolower(static_cast<unsigned char>(b));
                 });
             return it != haystack.end();
+        }
+
+        const char* ClassifyRenderPassGroupUncached(std::string_view passName) {
+            if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM")) return "Shadow";
+            if (ContainsInsensitive(passName, "NaniteVisualize") ||
+                ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
+                return "Debug";
+            }
+            if (ContainsInsensitive(passName, "ComputeSkinning")) return "Geometry";
+            if (ContainsInsensitive(passName, "VisDeferred")) return "Lighting";
+            if (ContainsInsensitive(passName, "VisMaterial")) return "Geometry";
+            if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "VisBuffer") ||
+                ContainsInsensitive(passName, "VisBin") || ContainsInsensitive(passName, "VisHiZ") ||
+                ContainsInsensitive(passName, "HiZ") || ContainsInsensitive(passName, "Cluster") ||
+                ContainsInsensitive(passName, "Cull") || ContainsInsensitive(passName, "Instance")) {
+                return "Visibility";
+            }
+            if (ContainsInsensitive(passName, "Decal")) return "Decal";
+            if (ContainsInsensitive(passName, "DDGI") || ContainsInsensitive(passName, "Froxel") ||
+                ContainsInsensitive(passName, "Fog") || ContainsInsensitive(passName, "GI")) {
+                return "GI";
+            }
+            if (ContainsInsensitive(passName, "SSR") || ContainsInsensitive(passName, "Reflection") ||
+                ContainsInsensitive(passName, "Planar") || ContainsInsensitive(passName, "IBL")) {
+                return "Reflection";
+            }
+            if (ContainsInsensitive(passName, "Light") || ContainsInsensitive(passName, "GTAO") ||
+                ContainsInsensitive(passName, "SSAO")) {
+                return "Lighting";
+            }
+            if (ContainsInsensitive(passName, "Transparent") || ContainsInsensitive(passName, "Refraction") ||
+                ContainsInsensitive(passName, "Subsurface")) {
+                return "Transparent";
+            }
+            if (ContainsInsensitive(passName, "VFX") || ContainsInsensitive(passName, "Particle")) {
+                return "VFX";
+            }
+            if (ContainsInsensitive(passName, "Forward") || ContainsInsensitive(passName, "Geometry") ||
+                ContainsInsensitive(passName, "Depth") || ContainsInsensitive(passName, "Opaque") ||
+                ContainsInsensitive(passName, "Receiver") || ContainsInsensitive(passName, "GBuffer")) {
+                return "Geometry";
+            }
+            if (ContainsInsensitive(passName, "Post") || ContainsInsensitive(passName, "Tone") ||
+                ContainsInsensitive(passName, "Bloom") || ContainsInsensitive(passName, "FXAA") ||
+                ContainsInsensitive(passName, "TAA") || ContainsInsensitive(passName, "Skybox") ||
+                ContainsInsensitive(passName, "Resolve") || ContainsInsensitive(passName, "Reactive") ||
+                ContainsInsensitive(passName, "Export")) {
+                return "PostProcess";
+            }
+            return "Other";
+        }
+
+        thread_local std::vector<std::string> s_RecycledPassNames;
+
+        void RecyclePassName(std::string& s) {
+            if (s.capacity() > 15u && s_RecycledPassNames.size() < 128u) {
+                s_RecycledPassNames.push_back(std::move(s));
+            }
+            s.clear();
+        }
+
+        std::string AcquirePassName(std::string_view name) {
+            if (!s_RecycledPassNames.empty()) {
+                std::string s = std::move(s_RecycledPassNames.back());
+                s_RecycledPassNames.pop_back();
+                s.assign(name);
+                return s;
+            }
+            return std::string(name);
         }
 
         PercentileStats ComputePercentiles(const std::vector<double>& samples) {
@@ -50,53 +132,15 @@ namespace Kite {
     } // namespace
 
     std::string ClassifyRenderPassGroup(std::string_view passName) {
-        if (ContainsInsensitive(passName, "Shadow") || ContainsInsensitive(passName, "VSM")) return "Shadow";
-        if (ContainsInsensitive(passName, "NaniteVisualize") ||
-            ContainsInsensitive(passName, "Debug") || ContainsInsensitive(passName, "Physics")) {
-            return "Debug";
+        thread_local std::unordered_map<std::string, const char*, TransparentSVHash, TransparentSVEq> cache;
+        if (const auto it = cache.find(passName); it != cache.end()) {
+            return std::string(it->second);
         }
-        if (ContainsInsensitive(passName, "ComputeSkinning")) return "Geometry";
-        if (ContainsInsensitive(passName, "VisDeferred")) return "Lighting";
-        if (ContainsInsensitive(passName, "VisMaterial")) return "Geometry";
-        if (ContainsInsensitive(passName, "Visibility") || ContainsInsensitive(passName, "VisBuffer") ||
-            ContainsInsensitive(passName, "VisBin") || ContainsInsensitive(passName, "VisHiZ") ||
-            ContainsInsensitive(passName, "HiZ") || ContainsInsensitive(passName, "Cluster") ||
-            ContainsInsensitive(passName, "Cull") || ContainsInsensitive(passName, "Instance")) {
-            return "Visibility";
+        const char* group = ClassifyRenderPassGroupUncached(passName);
+        if (cache.size() < 512u) {
+            cache.emplace(std::string(passName), group);
         }
-        if (ContainsInsensitive(passName, "Decal")) return "Decal";
-        if (ContainsInsensitive(passName, "DDGI") || ContainsInsensitive(passName, "Froxel") ||
-            ContainsInsensitive(passName, "Fog") || ContainsInsensitive(passName, "GI")) {
-            return "GI";
-        }
-        if (ContainsInsensitive(passName, "SSR") || ContainsInsensitive(passName, "Reflection") ||
-            ContainsInsensitive(passName, "Planar") || ContainsInsensitive(passName, "IBL")) {
-            return "Reflection";
-        }
-        if (ContainsInsensitive(passName, "Light") || ContainsInsensitive(passName, "GTAO") ||
-            ContainsInsensitive(passName, "SSAO")) {
-            return "Lighting";
-        }
-        if (ContainsInsensitive(passName, "Transparent") || ContainsInsensitive(passName, "Refraction") ||
-            ContainsInsensitive(passName, "Subsurface")) {
-            return "Transparent";
-        }
-        if (ContainsInsensitive(passName, "VFX") || ContainsInsensitive(passName, "Particle")) {
-            return "VFX";
-        }
-        if (ContainsInsensitive(passName, "Forward") || ContainsInsensitive(passName, "Geometry") ||
-            ContainsInsensitive(passName, "Depth") || ContainsInsensitive(passName, "Opaque") ||
-            ContainsInsensitive(passName, "Receiver") || ContainsInsensitive(passName, "GBuffer")) {
-            return "Geometry";
-        }
-        if (ContainsInsensitive(passName, "Post") || ContainsInsensitive(passName, "Tone") ||
-            ContainsInsensitive(passName, "Bloom") || ContainsInsensitive(passName, "FXAA") ||
-            ContainsInsensitive(passName, "TAA") || ContainsInsensitive(passName, "Skybox") ||
-            ContainsInsensitive(passName, "Resolve") || ContainsInsensitive(passName, "Reactive") ||
-            ContainsInsensitive(passName, "Export")) {
-            return "PostProcess";
-        }
-        return "Other";
+        return std::string(group);
     }
 
     void RenderDiagnostics::BeginFrame(uint64_t frameIndex, uint64_t targetGeneration) {
@@ -105,7 +149,14 @@ namespace Kite {
         const uint64_t previousResolvedGPUFrame = m_Frame.ResolvedGPUFrameIndex;
         const PercentileStats previousCPUPct = m_Frame.CPUPercentiles;
         const PercentileStats previousGPUPct = m_Frame.GPUPercentiles;
+        auto savedPasses = std::move(m_Frame.Passes);
+        for (auto& p : savedPasses) {
+            RecyclePassName(p.Name);
+        }
+        savedPasses.clear();
+        if (savedPasses.capacity() < 64u) savedPasses.reserve(64u);
         m_Frame = {};
+        m_Frame.Passes = std::move(savedPasses);
         m_Frame.FrameIndex = frameIndex;
         m_Frame.ResolvedGPUFrameIndex = previousResolvedGPUFrame;
         m_Frame.TargetGeneration = targetGeneration;
@@ -120,10 +171,9 @@ namespace Kite {
     }
 
     RenderPassDiagnostic& RenderDiagnostics::BeginPass(const std::string& name, std::string group) {
-        m_Frame.Passes.push_back({});
+        auto& pass = m_Frame.Passes.emplace_back();
         m_ActivePass = m_Frame.Passes.size() - 1;
-        auto& pass = m_Frame.Passes.back();
-        pass.Name = name;
+        pass.Name = AcquirePassName(name);
         pass.Group = group.empty() ? ClassifyRenderPassGroup(name) : std::move(group);
         pass.Status = DiagnosticStatus::NotRun;
         return pass;

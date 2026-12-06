@@ -150,8 +150,8 @@ namespace Kite::RHI {
         KITE_API bool Reset(bool waitForIdle = true);
 
         bool IsValid() const { return m_CommandBuffer && m_Lease.IsLive(); }
-        bool IsRecording() const { return IsValid() && m_IsRecording && RHIDevice::Get().GetResources().IsRecording(m_CommandBuffer); }
-        bool IsExecutable() const { return IsValid() && m_IsExecutable && RHIDevice::Get().GetResources().IsExecutable(m_CommandBuffer); }
+        bool IsRecording() const { return IsValid() && m_IsRecording && RHIDevice::Get().GetResources().IsRecording(m_Lease); }
+        bool IsExecutable() const { return IsValid() && m_IsExecutable && RHIDevice::Get().GetResources().IsExecutable(m_Lease); }
         const RHICommandCounters& GetCounters() const { return m_Counters; }
         void ResetCounters() { m_Counters = {}; }
         RHIResourceLease AcquireLease() const { return m_Lease; }
@@ -188,6 +188,9 @@ namespace Kite::RHI {
         std::vector<nri::GlobalBarrierDesc> m_ScratchGlobalBarriers;
         std::vector<nri::BufferBarrierDesc> m_ScratchBufferBarriers;
         std::vector<nri::TextureBarrierDesc> m_ScratchTextureBarriers;
+        std::vector<nri::Texture*> m_ScratchReadTextures;
+        std::vector<nri::Buffer*> m_ScratchReadBuffers;
+        RHIBarrierGroup m_ScratchBarrierGroup;
     };
 
 }

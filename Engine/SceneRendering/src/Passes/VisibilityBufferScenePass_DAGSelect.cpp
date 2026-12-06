@@ -783,7 +783,10 @@ namespace Kite::Passes {
                 context.Settings->NaniteSWThresholdPx,
                 static_cast<float>(std::max(1u, b.Width)));
 
-            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr) ||
+            const uint32_t arenaDepth = fs.GeometryArena->GetMaxAdmittedBVHDepth();
+            const uint32_t minDepth = fs.DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
+            const uint32_t maxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kClusterDAGBVHMaxDepth);
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, maxActiveBVHDepth) ||
                 !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }

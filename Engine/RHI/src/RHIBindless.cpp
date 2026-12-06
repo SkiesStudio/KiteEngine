@@ -1,5 +1,6 @@
 #include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
 #include <Kite/Log.hpp>
 
@@ -284,6 +285,7 @@ namespace Kite::RHI {
         m_Diagnostics.ActiveTexturesCube = 1u;
         m_Diagnostics.ActiveMaterials = 1u;
         m_MaterialHeapDirty = false;
+        m_PopulatedSpace9Sets.clear();
         m_Initialized = true;
         ++m_InitGeneration;
         ++m_ResourceGeneration;
@@ -294,6 +296,7 @@ namespace Kite::RHI {
 
     void RHIBindlessRegistry::ReleaseResources() {
         m_PendingRetirements.clear();
+        m_PopulatedSpace9Sets.clear();
         m_Tex2DSlots.clear();
         m_Tex2DFreeList.clear();
         m_CubeSlots.clear();
@@ -772,6 +775,23 @@ namespace Kite::RHI {
         ReclaimRetiredSlotsLocked();
         if (!FlushMaterialHeapLocked()) return false;
 
+        const auto setLease = RHIDevice::Get().GetResources().AcquireNative(targetSet);
+        if (!setLease.IsLive()) return false;
+        const auto h = setLease.GetHandle();
+        const uint64_t setKey = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
+        const RHIResourceHandle matHeapHandle = m_MaterialHeapBuffer.GetHandle();
+        const RHIResourceHandle paramHeapHandle = m_MaterialGraphParamHeapBuffer.GetHandle();
+        if (!ScopedRHIFault::CurrentHook() && IsRHIOperationAllowed("UpdateDescriptorRanges")) {
+            if (const auto it = m_PopulatedSpace9Sets.find(setKey);
+                it != m_PopulatedSpace9Sets.end() &&
+                it->second.Epoch == h.Epoch &&
+                it->second.ResourceGeneration == m_ResourceGeneration &&
+                it->second.MaterialHeapHandle == matHeapHandle &&
+                it->second.ParamHeapHandle == paramHeapHandle) {
+                return true;
+            }
+        }
+
         auto black = RHIMaterial::GetDefaultBlackTexture();
         auto cubeFallback = RHIMaterial::GetDefaultPrefilterCubemap();
         if (!black || !black->IsValid() || !cubeFallback || !cubeFallback->IsValid()) {
@@ -815,7 +835,11 @@ namespace Kite::RHI {
         samplers[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
         samplers[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
         samplers[SamplerPointRepeatIndex] = m_PointRepeatSampler.GetNative();
-        return targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers);
+        if (!targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers)) {
+            return false;
+        }
+        m_PopulatedSpace9Sets[setKey] = { h.Epoch, m_ResourceGeneration, matHeapHandle, paramHeapHandle };
+        return true;
     }
 
     std::vector<nri::Descriptor*> RHIBindlessRegistry::CollectActiveTextureSRVs() const {

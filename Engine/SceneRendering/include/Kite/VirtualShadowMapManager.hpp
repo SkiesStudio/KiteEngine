@@ -121,6 +121,7 @@ namespace Kite {
             RHI::RHIBuffer MarkStatsReadbackBuffer;
             RHI::RHICompletionToken Completion{};
             uint64_t FrameIndex = 0ull;
+            uint64_t SubmitSequence = 0ull;
             bool HasSubmittedReadback = false;
             bool InFlight = false;
         };
@@ -238,6 +239,9 @@ namespace Kite {
         uint32_t m_LastViewportWidth = 0u;
         uint32_t m_LastViewportHeight = 0u;
         uint64_t m_LastSubmittedFrameIndex = 0ull;
+        uint64_t m_SubmitSequence = 0ull;
+        uint64_t m_LastReadbackSequence = 0ull;
+        uint64_t m_AllocationSequence = 0ull;
         bool m_HasSubmittedAnyFrame = false;
         bool m_HasGPURequestSnapshot = false;
         bool m_PageTableUploadPending = true;

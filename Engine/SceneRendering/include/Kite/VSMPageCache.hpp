@@ -35,6 +35,16 @@ namespace Kite {
         uint32_t LightViewInvalidations = 0u;
     };
 
+    struct VSMBootstrapCameraFilter {
+        glm::vec3 CameraPosition{ 0.0f };
+        float FovYDegrees = 60.0f;
+        float NearClip = 0.1f;
+        float OrthoSize = 10.0f;
+        uint32_t ViewportHeight = 0u;
+        bool IsOrthographic = false;
+        bool Enabled = false;
+    };
+
     /**
      * @brief Edit-Mode + Play-Mode shadow-caster bounds tracker and selective VSM page cache invalidator (`M29-B1.1`).
      *        Diffs world-space shadow caster AABBs across every frame (augmented by M22 motion history,
@@ -81,7 +91,25 @@ namespace Kite {
         static void BuildBootstrapPageRequests(const RenderWorld& world,
                                                std::span<const VSMViewDesc> views,
                                                std::span<const uint32_t> existingPageTable,
-                                               std::vector<uint32_t>& ioRequestBits);
+                                               std::vector<uint32_t>& ioRequestBits,
+                                               const VSMBootstrapCameraFilter* cameraFilter = nullptr);
+
+        /// Clears stale request bits on the wrapped toroidal entries exposed by `deltaPages`.
+        static void ClearExposedStripRequestBits(const VSMViewDesc& view,
+                                                 glm::ivec2 deltaPages,
+                                                 std::vector<uint32_t>& ioRequestBits) noexcept;
+
+        /// Clears stale wrapped bits and proactively requests caster-overlapping pages inside
+        /// the newly exposed toroidal strip of directional clipmap `view` intersecting the
+        /// camera frustum (zero allocations).
+        static void BuildExposedStripPageRequests(const RenderWorld& world,
+                                                  const VSMViewDesc& view,
+                                                  glm::ivec2 deltaPages,
+                                                  const glm::mat4& invCameraViewProjZO,
+                                                  const glm::vec3& cameraWorldPos,
+                                                  float nearClip,
+                                                  float farClip,
+                                                  std::vector<uint32_t>& ioRequestBits) noexcept;
 
         /// Collects deduplicated physical tile indices whose page-table entries are currently mapped & dirty.
         static void CollectDirtyPhysicalTiles(std::span<const VSMViewDesc> views,

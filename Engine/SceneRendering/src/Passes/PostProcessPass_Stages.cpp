@@ -1,4 +1,5 @@
 #include "PostProcessPassInternal.hpp"
+#include <array>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -403,10 +404,6 @@ namespace Kite::Passes {
                     KITE_CORE_ERROR("Bloom pass {0}: descriptor update failed", passName);
                     return false;
                 }
-                if (m_BloomSampler.IsValid() &&
-                    !bloomPool->UpdateSampler(textureSet, 1, 0, m_BloomSampler.GetNative())) {
-                    return false;
-                }
                 commands.SetPipeline(m_BloomComputePipeline);
                 commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_BloomComputePipelineLayout);
                 commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
@@ -418,16 +415,22 @@ namespace Kite::Passes {
                 commands.Dispatch((destination->GetWidth() + 7) / 8, (destination->GetHeight() + 7) / 8, 1); ++dispatchCount;
                 return true;
             };
+            static constexpr std::array<std::string_view, 6> kBloomDownNames{
+                "BloomDown0", "BloomDown1", "BloomDown2", "BloomDown3", "BloomDown4", "BloomDown5"
+            };
+            static constexpr std::array<std::string_view, 5> kBloomUpNames{
+                "BloomUp0", "BloomUp1", "BloomUp2", "BloomUp3", "BloomUp4"
+            };
             for (uint32_t level = 0; level < BloomContract::PyramidLevels; ++level) {
                 auto* source = level == 0 ? bloomInputTex : getBloomTarget(level - 1);
-                if (!dispatchBloomDown("BloomDown" + std::to_string(level), source, getBloomTarget(level), level)) return false;
+                if (!dispatchBloomDown(kBloomDownNames[level], source, getBloomTarget(level), level)) return false;
             }
             for (int level = static_cast<int>(BloomContract::PyramidLevels) - 2; level >= 0; --level) {
                 const uint32_t lvl = static_cast<uint32_t>(level);
                 RHITexture* source = getBloomTarget(lvl + 1u);
                 RHITexture* destination = getBloomTarget(lvl);
                 if (!source || !destination || !source->IsValid() || !destination->IsValid() || !destination->GetRTV()) return false;
-                if (!beginPass("BloomUp" + std::to_string(level))) return false;
+                if (!beginPass(kBloomUpNames[lvl])) return false;
                 const RHIBloomConstants upConstants = makeBloomConstants(
                     source->GetWidth(), source->GetHeight(),
                     destination->GetWidth(), destination->GetHeight(),
@@ -437,8 +440,6 @@ namespace Kite::Passes {
                 auto* upsampleSet = bloomSets[23u + lvl];
                 if (!bloomPool->UpdateTexture(upsampleSet, 0, 0, source->GetSRV()) ||
                     !bloomPool->UpdateTexture(upsampleSet, 1, 0, source->GetSRV())) return false;
-                if (m_BloomSampler.IsValid() &&
-                    !bloomPool->UpdateSampler(upsampleSet, 2, 0, m_BloomSampler.GetNative())) return false;
                 nri::Pipeline* upsamplePipeline = m_BloomUpsamplePipelineHDR;
                 if (!upsamplePipeline) return false;
 
@@ -475,10 +476,6 @@ namespace Kite::Passes {
             if (!passUniform().UpdateData(&applyConstants, sizeof(applyConstants))) return false;
             if (!bloomPool->UpdateTexture(bloomApplySet, 0, 0, bloom0->GetSRV())) return false;
             if (!bloomPool->UpdateTexture(bloomApplySet, 1, 0, bloomInputTex->GetSRV())) return false;
-            if (m_BloomSampler.IsValid() &&
-                !bloomPool->UpdateSampler(bloomApplySet, 2, 0, m_BloomSampler.GetNative())) {
-                return false;
-            }
 
             nri::Pipeline* bloomPipeline = GetOrCreateBloomApplyPipeline(sceneTargetFormat);
             if (!bloomPipeline) return false;

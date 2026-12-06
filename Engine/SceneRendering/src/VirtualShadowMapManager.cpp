@@ -9,6 +9,31 @@
 
 namespace Kite {
 
+    namespace {
+
+        bool HasAnyRequestedBitInView(const VSMViewDesc& view,
+                                      std::span<const uint32_t> requestBits) noexcept {
+            if ((view.TableLayoutAndFlags.w & kVSMViewFlagActive) == 0u) {
+                return false;
+            }
+            const uint32_t base = view.TableLayoutAndFlags.x;
+            const uint32_t dim = view.TableLayoutAndFlags.y;
+            if (dim == 0u || base >= requestBits.size()) {
+                return false;
+            }
+            const size_t end = std::min<size_t>(
+                static_cast<size_t>(base) + static_cast<size_t>(dim) * static_cast<size_t>(dim),
+                requestBits.size());
+            for (size_t idx = base; idx < end; ++idx) {
+                if ((requestBits[idx] & kVSMPageFlagRequested) != 0u) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+    } // namespace
+
     VirtualShadowMapManager::~VirtualShadowMapManager() {
         Shutdown();
     }
@@ -64,7 +89,14 @@ namespace Kite {
         m_CalmPoolFrames = 0u;
         m_SevereOverflowStreak = 0u;
         m_ExhaustionM23FallbackRecommended = false;
+        m_LastReadbackSequence = m_SubmitSequence;
+        m_AllocationSequence = 0ull;
         m_HasGPURequestSnapshot = false;
+        for (auto& slot : m_Slots) {
+            slot.Completion = {};
+            slot.HasSubmittedReadback = false;
+            slot.InFlight = false;
+        }
         m_PageTableUploadPending = true;
         m_PageTableUploadedOnGPU = false;
         m_DirtyTileListUploadedOnGPU = false;
@@ -137,6 +169,7 @@ namespace Kite {
             }
             slot.Completion = {};
             slot.FrameIndex = 0ull;
+            slot.SubmitSequence = 0ull;
             slot.HasSubmittedReadback = false;
             slot.InFlight = false;
         }
@@ -161,6 +194,7 @@ namespace Kite {
             slot.MarkStatsReadbackBuffer.Shutdown();
             slot.Completion = {};
             slot.FrameIndex = 0ull;
+            slot.SubmitSequence = 0ull;
             slot.HasSubmittedReadback = false;
             slot.InFlight = false;
         }
@@ -195,6 +229,9 @@ namespace Kite {
         m_LastViewportWidth = 0u;
         m_LastViewportHeight = 0u;
         m_LastSubmittedFrameIndex = 0ull;
+        m_SubmitSequence = 0ull;
+        m_LastReadbackSequence = 0ull;
+        m_AllocationSequence = 0ull;
         m_HasSubmittedAnyFrame = false;
         m_HasGPURequestSnapshot = false;
         m_PageTableUploadPending = true;
@@ -230,28 +267,37 @@ namespace Kite {
 
     void VirtualShadowMapManager::PollCompletedReadbacks() {
         if (!m_Initialized || !m_Device) return;
+        FrameSlot* newestCompleted = nullptr;
         for (auto& slot : m_Slots) {
             if (!slot.HasSubmittedReadback) continue;
             if (slot.Completion && !m_Device->IsCompleted(slot.Completion)) continue;
-
+            if (!newestCompleted || slot.SubmitSequence > newestCompleted->SubmitSequence) {
+                newestCompleted = &slot;
+            }
+        }
+        if (newestCompleted && newestCompleted->SubmitSequence > m_LastReadbackSequence) {
             uint32_t markWords[4]{};
-            if (void* mappedStats = slot.MarkStatsReadbackBuffer.Map()) {
+            if (void* mappedStats = newestCompleted->MarkStatsReadbackBuffer.Map()) {
                 std::memcpy(markWords, mappedStats, sizeof(markWords));
-                slot.MarkStatsReadbackBuffer.Unmap();
+                newestCompleted->MarkStatsReadbackBuffer.Unmap();
                 m_Telemetry.MarkedDirectionalPagesGPU = markWords[0];
                 m_Telemetry.MarkedLocalPagesGPU = markWords[1];
             }
 
-            if (void* mappedReqs = slot.PageRequestReadbackBuffer.Map()) {
+            if (void* mappedReqs = newestCompleted->PageRequestReadbackBuffer.Map()) {
                 const auto* reqPtr = static_cast<const uint32_t*>(mappedReqs);
                 if (m_LastGPURequestBits.size() != m_PageTable.size()) {
                     m_LastGPURequestBits.assign(m_PageTable.size(), 0u);
                 }
                 std::memcpy(m_LastGPURequestBits.data(), reqPtr, m_PageTable.size() * sizeof(uint32_t));
-                slot.PageRequestReadbackBuffer.Unmap();
+                newestCompleted->PageRequestReadbackBuffer.Unmap();
                 m_HasGPURequestSnapshot = true;
+                m_LastReadbackSequence = newestCompleted->SubmitSequence;
             }
-
+        }
+        for (auto& slot : m_Slots) {
+            if (!slot.HasSubmittedReadback) continue;
+            if (slot.Completion && !m_Device->IsCompleted(slot.Completion)) continue;
             slot.HasSubmittedReadback = false;
             slot.InFlight = false;
         }
@@ -281,6 +327,7 @@ namespace Kite {
             m_HasSubmittedAnyFrame && (frameIndex > (m_LastSubmittedFrameIndex + 2ull));
         if (viewportChanged || resumedAfterInactive) {
             m_HasGPURequestSnapshot = false;
+            m_LastReadbackSequence = m_SubmitSequence;
             std::fill(m_LastGPURequestBits.begin(), m_LastGPURequestBits.end(), 0u);
             std::fill(m_PageTable.begin(), m_PageTable.end(), 0u);
             std::fill(m_PhysicalTiles.begin(), m_PhysicalTiles.end(), VSMPhysicalTileMeta{});
@@ -338,6 +385,12 @@ namespace Kite {
 
         bool anyFullClipmapInvalidation = extentOrCountChanged;
         uint32_t toroidalStripsInvalidated = 0u;
+        struct ExposedClipmapStrip {
+            uint32_t ViewIndex = 0u;
+            glm::ivec2 DeltaPages{ 0, 0 };
+        };
+        std::array<ExposedClipmapStrip, kVSMMaxDirectionalClipmaps> exposedStrips{};
+        uint32_t exposedStripCount = 0u;
         const glm::dvec3 viewOriginD = world.HasViewOrigin ? world.ViewOriginD : glm::dvec3(0.0);
         const glm::dvec3 camPosD = camera.HasAppliedViewOrigin()
             ? camera.GetWorldPositionD()
@@ -363,6 +416,9 @@ namespace Kite {
                     clip.DeltaPages,
                     m_PageTable,
                     m_PhysicalTiles);
+                if (exposedStripCount < kVSMMaxDirectionalClipmaps) {
+                    exposedStrips[exposedStripCount++] = { c, clip.DeltaPages };
+                }
             }
             m_Views.push_back(clip.ViewDesc);
             m_ViewPriorities.push_back(c == 0u ? VSMPagePriorityTier::DirectionalNear : VSMPagePriorityTier::DirectionalMidFar);
@@ -494,14 +550,44 @@ namespace Kite {
         }
         const bool usedFullBootstrap = !m_HasGPURequestSnapshot || anyFullClipmapInvalidation || !anyExistingMapped;
         if (usedFullBootstrap) {
-            VSMPageCache::BuildBootstrapPageRequests(world, m_Views, m_PageTable, m_MergedRequestBits);
+            VSMBootstrapCameraFilter bootFilter{};
+            bootFilter.CameraPosition = camera.GetPosition();
+            bootFilter.FovYDegrees = camera.GetFOV();
+            bootFilter.NearClip = camera.GetNearClip();
+            bootFilter.OrthoSize = camera.GetOrthographicSize();
+            bootFilter.ViewportHeight = std::max(viewportHeight, 1u);
+            bootFilter.IsOrthographic = camera.IsOrthographic();
+            bootFilter.Enabled = true;
+            VSMPageCache::BuildBootstrapPageRequests(world, m_Views, m_PageTable, m_MergedRequestBits, &bootFilter);
+        }
+        const glm::mat4 invVP = glm::inverse(camera.GetViewProjectionMatrixZO());
+        if (exposedStripCount > 0u) {
+            for (uint32_t si = 0u; si < exposedStripCount; ++si) {
+                const auto& strip = exposedStrips[si];
+                if (strip.ViewIndex < m_Views.size()) {
+                    const auto& view = m_Views[strip.ViewIndex];
+                    const bool clipmapActiveOnGPU =
+                        m_LastGPURequestBits.size() == m_PageTable.size() &&
+                        HasAnyRequestedBitInView(view, m_LastGPURequestBits);
+                    if (m_LastGPURequestBits.size() == m_PageTable.size()) {
+                        VSMPageCache::ClearExposedStripRequestBits(view, strip.DeltaPages, m_LastGPURequestBits);
+                    }
+                    VSMPageCache::ClearExposedStripRequestBits(view, strip.DeltaPages, m_MergedRequestBits);
+                    if (!usedFullBootstrap && clipmapActiveOnGPU) {
+                        VSMPageCache::BuildExposedStripPageRequests(
+                            world, view, strip.DeltaPages, invVP, camera.GetPosition(),
+                            camera.GetNearClip(), camera.GetFarClip(), m_MergedRequestBits);
+                    }
+                }
+            }
         }
         const bool usedAnyBootstrap = usedFullBootstrap || localLayoutChanged;
 
         // 3. Priority-tiered LRU physical allocation & dirty tile collection
+        ++m_AllocationSequence;
         const auto allocStats = AllocatePhysicalPagesPriorityTiered(
             m_PoolConfig.MaxPhysicalPages,
-            m_CurrentFrameIndex,
+            m_AllocationSequence,
             m_Views,
             m_MergedRequestBits,
             m_PageTable,
@@ -578,7 +664,6 @@ namespace Kite {
         m_Telemetry.ActiveLocalMipBias = std::max(m_LocalGlobalMipBias, m_LocalNonHeroMipBias);
         m_Telemetry.ExhaustionFallbackActive = m_ExhaustionM23FallbackRecommended;
 
-        const glm::mat4 invVP = glm::inverse(camera.GetViewProjectionMatrixZO());
         m_MarkPagesConstants = {};
         m_MarkPagesConstants.InvViewProjectionZO = invVP;
         const glm::vec3& camPos = camera.GetPosition();
@@ -631,6 +716,7 @@ namespace Kite {
         if (!m_Initialized) return;
         auto& slot = m_Slots[m_ActiveSlot];
         slot.Completion = completion;
+        slot.SubmitSequence = ++m_SubmitSequence;
         slot.InFlight = true;
         slot.HasSubmittedReadback = true;
         m_LastSubmittedFrameIndex = m_CurrentFrameIndex;

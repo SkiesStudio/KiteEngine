@@ -109,6 +109,7 @@ namespace Kite::RHI {
         const std::vector<RHIAdapterInfo>& GetAdapters() const { return m_Adapters; }
         bool IsSoftwareAdapter() const { return m_Capabilities.IsSoftwareAdapter; }
         bool IsHeadless() const { return m_Capabilities.IsHeadless; }
+        bool IsValidationEnabled() const { return m_Desc.EnableValidation; }
 
         // Query physical adapters on the machine
         KITE_API static std::vector<RHIAdapterInfo> EnumerateAdapters();

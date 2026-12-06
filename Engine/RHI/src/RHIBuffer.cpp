@@ -334,12 +334,14 @@ namespace Kite::RHI {
             return Init(m_Desc, data);
         }
         if (m_Desc.MemoryLocation == RHIMemoryLocation::HostUpload || m_Desc.MemoryLocation == RHIMemoryLocation::DeviceUpload) {
-            const bool alreadyMapped = m_MappedData != nullptr;
-            void* ptr = Map(offset, size);
-            if (!ptr) return false;
-            std::memcpy(ptr, data, static_cast<size_t>(size));
-            if (!alreadyMapped) Unmap();
-            return true;
+            if (!m_MappedData) {
+                if (!Map(0, m_Desc.Size)) return false;
+            } else if (offset < m_MappedOffset || offset - m_MappedOffset >= m_MappedSize || size > m_MappedSize - (offset - m_MappedOffset)) {
+                Unmap();
+                if (!Map(0, m_Desc.Size)) return false;
+            }
+            std::memcpy(static_cast<uint8_t*>(m_MappedData) + (offset - m_MappedOffset), data, static_cast<size_t>(size));
+            return device.GetResources().SetBufferState(m_Lease, {nri::AccessBits::HOST_WRITE, nri::StageBits::HOST});
         }
         if (m_Desc.MemoryLocation == RHIMemoryLocation::Device) {
             // NRI 190 uploads the entire buffer; a smaller source would be overread.

@@ -57,6 +57,28 @@
 
 namespace Kite {
     using namespace Kite::RHI;
+
+    namespace {
+        thread_local std::vector<std::string> s_RecycledTimestampPassNames;
+
+        void RecycleTimestampPassName(std::string& s) {
+            if (s.capacity() > 15u && s_RecycledTimestampPassNames.size() < 256u) {
+                s_RecycledTimestampPassNames.push_back(std::move(s));
+            }
+            s.clear();
+        }
+
+        std::string AcquireTimestampPassName(std::string_view name) {
+            if (!s_RecycledTimestampPassNames.empty()) {
+                std::string s = std::move(s_RecycledTimestampPassNames.back());
+                s_RecycledTimestampPassNames.pop_back();
+                s.assign(name);
+                return s;
+            }
+            return std::string(name);
+        }
+    } // namespace
+
     void RHISceneRenderer::ConsumeReadyGPUTimestamps() {
         if (!m_Device) return;
         m_Device->PollCompletedSubmissions();
@@ -144,7 +166,13 @@ namespace Kite {
             slot.Completion = {};
             slot.Context = nullptr;
             slot.QueryCount = 0;
+            for (auto& p : slot.Passes) {
+                RecycleTimestampPassName(p.Name);
+            }
             slot.Passes.clear();
+            if (slot.Passes.capacity() < 64u) {
+                slot.Passes.reserve(64u);
+            }
             slot.VRAMCommittedBytes = 0;
             slot.VRAMBudgetBytes = 0;
             slot.TransientAliasingRatio = 1.0f;
@@ -167,7 +195,13 @@ namespace Kite {
             auto& slot = m_GPUTimestampSlots[index];
             if (slot.Pending || !slot.Pool || !slot.Readback.IsValid()) continue;
             slot.ProfilerFrameIndex = profilerFrameIndex;
+            for (auto& p : slot.Passes) {
+                RecycleTimestampPassName(p.Name);
+            }
             slot.Passes.clear();
+            if (slot.Passes.capacity() < 64u) {
+                slot.Passes.reserve(64u);
+            }
             slot.VRAMCommittedBytes = 0;
             slot.VRAMBudgetBytes = 0;
             slot.TransientAliasingRatio = 1.0f;
@@ -219,21 +253,20 @@ namespace Kite {
             return;
         }
         auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
-        GPUTimestampPassMeta meta{};
-        meta.Name = std::string(name);
+        auto& meta = slot.Passes.emplace_back();
+        meta.Name = AcquireTimestampPassName(name);
         meta.Group = ClassifyRenderPassGroup(name);
         meta.Queue = std::string(queueName);
         meta.CPUTimeMs = cpuMs;
         meta.Dispatches = dispatches;
         meta.HasQuery = false;
-        slot.Passes.push_back(std::move(meta));
     }
 
     void RHISceneRenderer::BeginGPUTimestampPass(std::string_view name) {
         if (m_ActiveGPUTimestampSlot == static_cast<size_t>(-1)) return;
         auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
-        GPUTimestampPassMeta meta{};
-        meta.Name = std::string(name);
+        auto& meta = slot.Passes.emplace_back();
+        meta.Name = AcquireTimestampPassName(name);
         meta.Group = ClassifyRenderPassGroup(name);
         if (slot.QueryCount + 2 <= MaxGPUTimestampQueries) {
             meta.HasQuery = true;
@@ -246,7 +279,6 @@ namespace Kite {
             meta.HasQuery = false;
             m_ActivePassEndQuery = UINT32_MAX;
         }
-        slot.Passes.push_back(std::move(meta));
     }
 
     void RHISceneRenderer::RenderScene(const std::shared_ptr<Scene>& scene,

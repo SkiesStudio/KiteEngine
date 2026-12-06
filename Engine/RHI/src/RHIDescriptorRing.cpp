@@ -87,34 +87,55 @@ namespace Kite::RHI {
         }
 
         auto& device = RHIDevice::Get();
-        device.PollCompletedSubmissions();
+        const uint64_t epoch = device.GetEpoch();
+        auto isSlotBusyCached = [&](const Slot& slot) -> bool {
+            if (!slot.Pool.IsValid()) {
+                return true;
+            }
+            if (slot.LastUsedToken && slot.LastUsedToken.Epoch == epoch &&
+                slot.LastUsedToken.Value > device.GetCompletedSubmissionValue(slot.LastUsedToken.Queue)) {
+                return true;
+            }
+            return slot.Pool.IsInUse();
+        };
 
-        if (!advanceEvenIfCurrentIdle && m_ActiveSlot < m_Slots.size() &&
-            !IsSlotBusy(device, m_Slots[m_ActiveSlot])) {
-            auto& active = m_Slots[m_ActiveSlot];
-            if (m_Desc.LinearResetOnAcquire && active.Pool.GetAllocatedSetCount() > 0) {
-                active.Pool.Reset();
+        auto tryAcquireCached = [&]() -> bool {
+            if (!advanceEvenIfCurrentIdle && m_ActiveSlot < m_Slots.size() &&
+                !isSlotBusyCached(m_Slots[m_ActiveSlot])) {
+                auto& active = m_Slots[m_ActiveSlot];
+                if (m_Desc.LinearResetOnAcquire && active.Pool.GetAllocatedSetCount() > 0) {
+                    active.Pool.Reset();
+                }
+                if (!active.Pool.IsValid()) {
+                    return false;
+                }
+                active.NeedsCompletionStamp = true;
+                return true;
             }
-            if (!active.Pool.IsValid()) {
-                return false;
+
+            const size_t count = m_Slots.size();
+            for (size_t offset = 1; offset <= count; ++offset) {
+                const size_t idx = (m_ActiveSlot + offset) % count;
+                if (!isSlotBusyCached(m_Slots[idx])) {
+                    if (m_Desc.LinearResetOnAcquire && m_Slots[idx].Pool.GetAllocatedSetCount() > 0) {
+                        m_Slots[idx].Pool.Reset();
+                    }
+                    if (m_Slots[idx].Pool.IsValid()) {
+                        m_ActiveSlot = idx;
+                        m_Slots[idx].NeedsCompletionStamp = true;
+                        return true;
+                    }
+                }
             }
-            active.NeedsCompletionStamp = true;
+            return false;
+        };
+
+        if (tryAcquireCached()) {
             return true;
         }
-
-        const size_t count = m_Slots.size();
-        for (size_t offset = 1; offset <= count; ++offset) {
-            const size_t idx = (m_ActiveSlot + offset) % count;
-            if (!IsSlotBusy(device, m_Slots[idx])) {
-                if (m_Desc.LinearResetOnAcquire && m_Slots[idx].Pool.GetAllocatedSetCount() > 0) {
-                    m_Slots[idx].Pool.Reset();
-                }
-                if (m_Slots[idx].Pool.IsValid()) {
-                    m_ActiveSlot = idx;
-                    m_Slots[idx].NeedsCompletionStamp = true;
-                    return true;
-                }
-            }
+        device.PollCompletedSubmissions();
+        if (tryAcquireCached()) {
+            return true;
         }
 
         if (m_Slots.size() < m_Desc.MaxSlots) {
@@ -130,7 +151,6 @@ namespace Kite::RHI {
         // Wait on the oldest uncompleted submitted slot when burst capacity is full.
         size_t oldestIdx = m_Slots.size();
         uint64_t oldestValue = (std::numeric_limits<uint64_t>::max)();
-        const uint64_t epoch = device.GetEpoch();
         for (size_t i = 0; i < m_Slots.size(); ++i) {
             const auto& token = m_Slots[i].LastUsedToken;
             if (token && token.Epoch == epoch && !device.IsCompleted(token) && token.Value < oldestValue) {

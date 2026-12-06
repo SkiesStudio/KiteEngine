@@ -552,7 +552,7 @@ namespace {
         settings.EnableToneMapping = false;
 
         // Phase 1: Clean static convergence + bypass verification
-        constexpr uint32_t kCleanWarmup = 12u;
+        constexpr uint32_t kCleanWarmup = 16u;
         for (uint32_t f = 0u; f < kCleanWarmup; ++f) {
             renderer.RenderWorldView(world, cam, &col, &dep, settings, nullptr, {}, f == 0u);
             ok &= Check(renderer.WasLastRenderSuccessful(), std::string(tag) + ": clean frame failed");

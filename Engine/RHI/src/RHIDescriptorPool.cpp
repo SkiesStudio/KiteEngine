@@ -166,6 +166,9 @@ namespace Kite::RHI {
         // soon as the command buffer binds it. Reconfiguration must happen
         // after completion/Reset, never against an in-flight generation.
         if (rhiDevice.GetResources().IsInUse(setLease)) return false;
+        if (rhiDevice.GetResources().IsDescriptorRangeUnchanged(setLease, rangeIndex, baseSlot, descriptors, count)) {
+            return true;
+        }
         nri::UpdateDescriptorRangeDesc updateDesc = {};
         updateDesc.descriptorSet = set;
         updateDesc.rangeIndex = rangeIndex;
@@ -282,8 +285,11 @@ namespace Kite::RHI {
     void RHIDescriptorPool::Bind(nri::CommandBuffer* cmdBuffer) {
         if (IsValid() && cmdBuffer) {
             auto& rhiDevice = RHIDevice::Get();
-            if (rhiDevice.CanSubmit() && rhiDevice.GetResources().RecordNativeUse(cmdBuffer, m_Pool)) {
-                rhiDevice.GetNRICore().CmdSetDescriptorPool(*cmdBuffer, *m_Pool);
+            bool alreadyBound = false;
+            if (rhiDevice.CanSubmit() && rhiDevice.GetResources().RecordDescriptorPoolBind(cmdBuffer, m_Pool, alreadyBound)) {
+                if (!alreadyBound) {
+                    rhiDevice.GetNRICore().CmdSetDescriptorPool(*cmdBuffer, *m_Pool);
+                }
             }
         }
     }

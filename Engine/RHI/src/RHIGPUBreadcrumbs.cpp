@@ -167,6 +167,7 @@ namespace Kite::RHI {
             ring.NextSequence = 1u;
             for (auto& s : ring.Slots) {
                 s = {};
+                s.PassName.reserve(64u);
             }
         }
 
@@ -185,6 +186,7 @@ namespace Kite::RHI {
             ring.NextSequence = 1u;
             for (auto& s : ring.Slots) {
                 s = {};
+                s.PassName.reserve(64u);
             }
         }
         m_Initialized = false;
@@ -227,7 +229,11 @@ namespace Kite::RHI {
         }
         const uint32_t seq = ring.NextSequence++;
         const uint32_t slot = (seq - 1u) % kRingSlots;
-        ring.Slots[slot] = {seq, frameIndex, isEnd, std::string(passName)};
+        auto& meta = ring.Slots[slot];
+        meta.Sequence = seq;
+        meta.FrameIndex = frameIndex;
+        meta.IsEnd = isEnd;
+        meta.PassName.assign(passName);
         ring.SourceMapped[slot] = seq;
         std::atomic_thread_fence(std::memory_order_release);
 

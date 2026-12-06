@@ -656,9 +656,13 @@ namespace Kite {
     bool VirtualGeometryStreamer::RecordPendingPageUploads(RHI::RHICommandBuffer& cmd) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordPendingPageUploads");
         if (m_Initialized && !EnsureDeviceEpoch()) {
+            m_Diagnostic = "VG_STREAMER_UPLOAD: EnsureDeviceEpoch failed.";
             return false;
         }
         if (!IsValid() || !cmd.IsRecording()) {
+            m_Diagnostic = !IsValid()
+                ? "VG_STREAMER_UPLOAD: streamer invalid before RecordPendingPageUploads."
+                : "VG_STREAMER_UPLOAD: cmd not recording before RecordPendingPageUploads.";
             return false;
         }
 
@@ -786,12 +790,20 @@ namespace Kite {
 
             if (stagedCount > 0u) {
                 m_UploadStreamer.CmdCopyStreamedData(cmd, copyBatch);
+                if (!cmd.IsRecording()) {
+                    m_Diagnostic = "VG_STREAMER_UPLOAD: CmdCopyStreamedData abandoned command buffer.";
+                    return false;
+                }
                 cmd.TransitionBuffer(
                     m_PagePool.GetBuffer()->GetNative(),
                     RHI::RHIAccess::CopyDest,
                     RHI::RHIAccess::ShaderResourceRead,
                     RHI::RHIPipelineStage::Copy,
                     RHI::RHIPipelineStage::AllShaders);
+                if (!cmd.IsRecording()) {
+                    m_Diagnostic = "VG_STREAMER_UPLOAD: TransitionBuffer(PagePool) after copy abandoned command buffer.";
+                    return false;
+                }
                 emittedShaderBarrierInStep3 = true;
             }
         } else if (!m_ReadyToUpload.empty() && !m_UploadStreamer.CanEndFrameAsync()) {
@@ -816,9 +828,13 @@ namespace Kite {
     bool VirtualGeometryStreamer::RecordApplyPageFixups(RHI::RHICommandBuffer& cmd) {
         KITE_PROFILE_SCOPE("VirtualGeometryStreamer::RecordApplyPageFixups");
         if (m_Initialized && !EnsureDeviceEpoch()) {
+            m_Diagnostic = "VG_STREAMER_FIXUP: EnsureDeviceEpoch failed.";
             return false;
         }
         if (!IsValid() || !cmd.IsRecording()) {
+            m_Diagnostic = !IsValid()
+                ? "VG_STREAMER_FIXUP: streamer invalid."
+                : "VG_STREAMER_FIXUP: cmd not recording on entry to RecordApplyPageFixups.";
             return false;
         }
 
@@ -899,6 +915,7 @@ namespace Kite {
                             m_PendingGroupBitUpdates[c.GlobalGroupBitIndex] = c;
                         }
                     }
+                    m_Diagnostic = "VG_STREAMER_FIXUP: FixupCommandsBuffer.UpdateData failed.";
                     return false;
                 }
             }
@@ -985,6 +1002,10 @@ namespace Kite {
             RHI::RHIAccess::ShaderResourceRead,
             RHI::RHIPipelineStage::ComputeShader,
             RHI::RHIPipelineStage::AllShaders);
-        return cmd.IsRecording();
+        if (!cmd.IsRecording()) {
+            m_Diagnostic = "VG_STREAMER_FIXUP: cmd abandoned during fixup dispatch.";
+            return false;
+        }
+        return true;
     }
 } // namespace Kite

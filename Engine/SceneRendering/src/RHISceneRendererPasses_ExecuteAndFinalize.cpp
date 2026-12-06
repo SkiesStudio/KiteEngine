@@ -36,7 +36,9 @@ namespace Kite {
                   m_RecordTimestamps(recordTimestamps),
                   m_BeginFn(beginFn),
                   m_EndFn(endFn),
-                  m_NonGfxFn(nonGfxFn) {}
+                  m_NonGfxFn(nonGfxFn) {
+                m_ScratchPassName.reserve(64u);
+            }
 
             void OnPassBegin(std::string_view passName, const RHI::RHICommandBuffer& commands) override {
                 m_PassStartTime = std::chrono::steady_clock::now();
@@ -45,7 +47,8 @@ namespace Kite {
                     m_Device->StampBreadcrumbBegin(commands, passName, m_FrameIndex);
                 }
                 if (m_ViewCtx) {
-                    m_ViewCtx->Diagnostics().BeginPass(std::string(passName));
+                    m_ScratchPassName.assign(passName);
+                    m_ViewCtx->Diagnostics().BeginPass(m_ScratchPassName);
                 }
                 if (m_RecordTimestamps && m_BeginFn && commands.GetQueueType() == RHI::RHIQueueType::Graphics) {
                     m_BeginFn(m_Ctx, passName);
@@ -106,6 +109,7 @@ namespace Kite {
             NonGfxFn m_NonGfxFn = nullptr;
             std::chrono::steady_clock::time_point m_PassStartTime{};
             RHI::RHICommandCounters m_StartCounters{};
+            std::string m_ScratchPassName;
         };
     } // namespace
 
@@ -235,7 +239,8 @@ namespace Kite {
             const bool allowAsyncCompute = view.Settings.EnableAsyncCompute && m_Device && m_Device->HasHardwareComputeQueue();
             viewCtx.SetAllowAsyncCompute(allowAsyncCompute);
             s.graph.SetQueueCapabilitiesOverride(allowAsyncCompute, m_Device && m_Device->HasHardwareCopyQueue());
-            return m_PassScheduler.Execute(s.passContext, true);
+            const bool validateBindings = !m_Device || m_Device->IsValidationEnabled();
+            return m_PassScheduler.Execute(s.passContext, true, validateBindings);
         }();
         {
             const auto& schedT = m_PassScheduler.GetLastTimings();

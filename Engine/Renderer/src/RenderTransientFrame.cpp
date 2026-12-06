@@ -576,6 +576,7 @@ namespace Kite {
         std::shared_ptr<CachedSlot> CachedAllocationSlot;
         std::vector<uint32_t> Slots;
         std::vector<bool> AliasEmitted;
+        uint32_t RemainingAliases = 0u;
         Graph::Plan Plan;
         Diagnostics Info;
         ~Storage() {
@@ -610,6 +611,7 @@ namespace Kite {
             return false;
         }
         candidate->AliasEmitted.assign(candidate->Plan.AliasEvents.size(), false);
+        candidate->RemainingAliases = static_cast<uint32_t>(candidate->Plan.AliasEvents.size());
         const bool committed = mode == RenderTransientFrame::AllocationMode::Committed ||
             (mode == RenderTransientFrame::AllocationMode::AliasingIfValidated &&
              !device.GetCapabilities().SupportsTransientResourceAliasing);
@@ -668,6 +670,7 @@ namespace Kite {
             return false;
         }
         auto& frame = *m_Pending;
+        if (frame.RemainingAliases == 0u) return true;
         auto& resources = frame.CachedAllocationSlot->Resources;
         auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
             const uint32_t targetSlot = frame.Slots[targetRes];
@@ -715,7 +718,10 @@ namespace Kite {
                             worklist.push_back(event.Previous);
                         }
                     }
-                    if (curNext == targetRes) frame.AliasEmitted[eventIndex] = true;
+                    if (curNext == targetRes && !frame.AliasEmitted[eventIndex]) {
+                        frame.AliasEmitted[eventIndex] = true;
+                        if (frame.RemainingAliases > 0u) --frame.RemainingAliases;
+                    }
                 }
             }
             return true;
@@ -769,6 +775,7 @@ namespace Kite {
             return false;
         }
         auto& frame = *m_Pending;
+        if (frame.RemainingAliases == 0u) return true;
         auto& resources = frame.CachedAllocationSlot->Resources;
         auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
             const uint32_t targetSlot = frame.Slots[targetRes];
@@ -816,7 +823,10 @@ namespace Kite {
                             worklist.push_back(event.Previous);
                         }
                     }
-                    if (curNext == targetRes) frame.AliasEmitted[eventIndex] = true;
+                    if (curNext == targetRes && !frame.AliasEmitted[eventIndex]) {
+                        frame.AliasEmitted[eventIndex] = true;
+                        if (frame.RemainingAliases > 0u) --frame.RemainingAliases;
+                    }
                 }
             }
             return true;

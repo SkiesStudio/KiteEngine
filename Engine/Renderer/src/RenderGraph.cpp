@@ -387,7 +387,8 @@ namespace Kite {
         m_ActiveCommands = nullptr;
         m_PassOpen = false;
         auto& scratch = EnsureScratch();
-        for (auto& t : m_Textures) {
+        for (size_t i = m_Textures.size(); i > 0u; --i) {
+            auto& t = m_Textures[i - 1u];
             t.Name.clear();
             t.Native = nullptr;
             t.Defined = false;
@@ -397,7 +398,8 @@ namespace Kite {
             scratch.TexturePool.push_back(std::move(t));
         }
         m_Textures.clear();
-        for (auto& p : m_Passes) {
+        for (size_t i = m_Passes.size(); i > 0u; --i) {
+            auto& p = m_Passes[i - 1u];
             p.Name.clear();
             p.NameHash = 0;
             p.Uses.clear();
@@ -637,7 +639,7 @@ namespace Kite {
         if (input.Texture) {
             bool sawTexture = false;
             bool layoutMismatch = false;
-            std::string mismatchName;
+            std::string_view mismatchName;
             for (const auto& use : pass.Uses) {
                 const auto& texture = m_Textures[use.Texture];
                 if (texture.Lease.GetHandle() != input.Resource.GetHandle()) continue;
@@ -656,7 +658,7 @@ namespace Kite {
             if (sawTexture) {
                 return Fail(pass.Name +
                     (layoutMismatch ? ": texture layout differs from declaration: " : ": texture access differs from declaration: ") +
-                    mismatchName);
+                    std::string(mismatchName));
             }
         } else if (input.Buffer) {
             for (const auto& use : pass.Buffers) if (use.Lease.GetHandle() == input.Resource.GetHandle()) {
@@ -1671,7 +1673,7 @@ namespace Kite {
 
         if (m_Commands && m_Commands != native) {
             RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
-        } else if (needTextureAliasHook || needBufferAliasHook) {
+        } else if (m_ValidateBindings && (needTextureAliasHook || needBufferAliasHook)) {
             if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
         }
 
@@ -1717,9 +1719,14 @@ namespace Kite {
             }
         }
 
-        if (m_ValidateBindings && !resources.SetAccessValidator(native, this,
-            [this](const RHI::RHIResourceAccess& input) { return Validate(input); }))
-            return Fail(std::string(name) + ": command access scope unavailable");
+        if (m_ValidateBindings) {
+            if (!resources.SetAccessValidator(native, this,
+                [this](const RHI::RHIResourceAccess& input) { return Validate(input); }))
+                return Fail(std::string(name) + ": command access scope unavailable");
+        } else if (m_Commands != native) {
+            if (!resources.SetGraphScope(native, this))
+                return Fail(std::string(name) + ": command access scope unavailable");
+        }
         m_Commands = native;
         m_CommandLease = commandLease;
         auto& barrierGroup = scratch.BarrierGroup;

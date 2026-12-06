@@ -646,6 +646,7 @@ namespace Kite {
         bool emittedComputePrepWork = false;
         RHI::RHICompletionToken switchedPrevToken{};
         if (targetQueue != m_Frame.GetActiveQueueType()) {
+            graph.PrepareForQueueSwitch();
             if (m_Frame.GetActiveQueueType() == RHI::RHIQueueType::Graphics &&
                 targetQueue == RHI::RHIQueueType::AsyncCompute) {
                 auto* gfxCmd = m_Frame.GetCommands();
@@ -699,6 +700,7 @@ namespace Kite {
         }
         if (!newWaits.empty()) {
             if (!m_CurrentBatchPasses.empty()) {
+                graph.PrepareForQueueSwitch();
                 RHI::RHICompletionToken flushedToken{};
                 if (!m_Frame.FlushCurrentBatchAndWait(newWaits, &flushedToken)) {
                     return nullptr;

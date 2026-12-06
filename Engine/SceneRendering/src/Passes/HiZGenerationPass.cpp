@@ -370,7 +370,17 @@ namespace Kite::Passes {
         }
 
         for (uint32_t level = 0; level < levelCount; ++level) {
-            const std::string levelPassName = std::string(passPrefix) + std::to_string(level);
+            char nameBuf[64];
+            const size_t prefixLen = std::min(passPrefix.size(), sizeof(nameBuf) - 4u);
+            for (size_t i = 0; i < prefixLen; ++i) {
+                nameBuf[i] = passPrefix[i];
+            }
+            size_t nameLen = prefixLen;
+            if (level >= 10u) {
+                nameBuf[nameLen++] = static_cast<char>('0' + (level / 10u));
+            }
+            nameBuf[nameLen++] = static_cast<char>('0' + (level % 10u));
+            const std::string_view levelPassName(nameBuf, nameLen);
             const bool begun = recorder
                 ? recorder->BeginPass(levelPassName)
                 : graph.BeginPass(levelPassName, commands);
@@ -404,7 +414,6 @@ namespace Kite::Passes {
             nri::DescriptorSet* storageSet = sets[nLevels + level];
             if (!textureSet || !storageSet ||
                 !pool->UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
-                !pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) ||
                 !pool->UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
                 return false;
             }

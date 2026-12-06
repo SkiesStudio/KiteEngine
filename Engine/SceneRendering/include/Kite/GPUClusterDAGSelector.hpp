@@ -66,7 +66,8 @@ namespace Kite {
                               const RHI::RHIBuffer& instancesBuffer,
                               const ConservativeHiZPyramid* hiZPyramid = nullptr,
                               const RHI::RHIBuffer* deformedArena = nullptr,
-                              const VirtualGeometrySceneBindings* vgBindings = nullptr);
+                              const VirtualGeometrySceneBindings* vgBindings = nullptr,
+                              uint32_t maxActiveBVHDepth = kClusterDAGBVHMaxDepth);
 
         KITE_API bool DeclareSelectTextures(RenderGraph& graph,
                                             std::string_view passName,
@@ -169,6 +170,7 @@ namespace Kite {
         bool m_Prepared = false;
         size_t m_ActiveSlot = 0u;
         uint32_t m_PreparedInstanceCount = 0u;
+        uint32_t m_ActiveBVHDepth = kClusterDAGBVHMaxDepth;
         bool m_HasHistoryHiZ = false;
         bool m_HasCurrentHiZ = false;
 

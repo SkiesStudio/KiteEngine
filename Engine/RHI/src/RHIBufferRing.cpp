@@ -74,9 +74,19 @@ namespace Kite::RHI {
         }
 
         auto& device = RHIDevice::Get();
-        device.PollCompletedSubmissions();
-
+        const uint64_t epoch = device.GetEpoch();
         const uint64_t neededSize = std::max(requiredBytes, m_Desc.BufferDesc.Size);
+
+        auto isSlotBusyCached = [&](const Slot& slot) -> bool {
+            if (!slot.Buffer.IsValid()) {
+                return false;
+            }
+            if (slot.LastUsedToken && slot.LastUsedToken.Epoch == epoch &&
+                slot.LastUsedToken.Value > device.GetCompletedSubmissionValue(slot.LastUsedToken.Queue)) {
+                return true;
+            }
+            return device.GetResources().IsInUse(slot.Buffer.AcquireLease());
+        };
 
         auto prepareSelected = [&](size_t idx) -> RHIBuffer* {
             auto& slot = m_Slots[idx];
@@ -94,7 +104,15 @@ namespace Kite::RHI {
         // frame recording never touches the slot used by a prior submission unless idle.
         for (size_t step = 0; step < m_Slots.size(); ++step) {
             const size_t idx = (m_ActiveSlot + step) % m_Slots.size();
-            if (!IsSlotBusy(device, m_Slots[idx])) {
+            if (!isSlotBusyCached(m_Slots[idx])) {
+                return prepareSelected(idx);
+            }
+        }
+
+        device.PollCompletedSubmissions();
+        for (size_t step = 0; step < m_Slots.size(); ++step) {
+            const size_t idx = (m_ActiveSlot + step) % m_Slots.size();
+            if (!isSlotBusyCached(m_Slots[idx])) {
                 return prepareSelected(idx);
             }
         }

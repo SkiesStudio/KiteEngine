@@ -1,6 +1,6 @@
 # Milestone 36B — Pre-M37 Render Hardening, VSM/Vulkan Optimization, Reversed-Z & RDG Blackboard Plan
 
-**Status:** Proposed — executes sequentially after [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) and [M36 Material System 2.0](../MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md), and strictly **before [M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md)** (`M30 -> M36 -> M36B -> M37 -> M37B`).  
+**Status:** **Completed & Verified** (`84d6576d`..`HEAD` / `M36B-C2.2`; Closure Report: [`M36B_CLOSURE_REPORT.md`](../../reviews/M36B_CLOSURE_REPORT.md)) — executed sequentially after [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) and [M36 Material System 2.0](../MILESTONE_36_MATERIAL_SYSTEM_2_0/PLAN.md), and strictly **before [M37 Open-World Lighting, Atmosphere & Color Pipeline 2.0](../MILESTONE_37_LIGHTING_AND_ATMOSPHERE_2_0/PLAN.md)** (`M30 -> M36 -> M36B -> M37 -> M37B`).  
 **Execution Structure:** **3 Release Waves / 6 Batches (`M36B-A0`..`M36B-C2`) / 12 Atomic Checkpoints (`M36B-A0.1` -> `M36B-C2.2`)** across Phases `65B.0`–`65B.2`, covering **10 canonical requirements (`C36B-01`..`C36B-10`)**.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
 **Watchdog Governance:** Wrap every multi-second build, CTest, soak, and script command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & `-L cpu` tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
@@ -54,16 +54,16 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C36B-01` | Clean-frame VSM short-circuit (`dirtyTileCount == 0`), conditional `space9` population, and buffer-scoped BVH barrier batching | `M36B-A0.1`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests` | Pending |
-| `C36B-02` | SM 6.0 Wave Prefix Sum compaction in `VSMClusterCull.hlsl` & strict `<= 8–12` texel SW raster threshold | `M36B-A0.2`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests` | Pending |
-| `C36B-03` | Rewritten `VSMClusterRasterSW.hlsl` (`128` threads, incremental edge stepping, backface cull, early-Z) & `VSMClusterRasterHW.hlsl` tile bounds cull | `M36B-A1.1`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests`, `KiteM29VSMTests` | Pending |
-| `C36B-04` | Closed D3D12 vs Vulkan 1.3 gap (`VSM Total <= 4.0 ms` D3D12 / `<= 5.5 ms` Vulkan @ 1080p, ratio `<= 1.25x`, `PSNR >= 40 dB`) | `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests`, `KiteM29ScorecardTests` | Pending |
-| `C36B-05` | `KiteDepthCommon.hlsli` + `PerspectiveCamera` + `RHIPipeline` main-view Reversed-Z (`1.0 -> 0.0`) with isolated ortho shadow depth | `M36B-B1.1`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests` | Pending |
-| `C36B-06` | Reversed-Z Visibility Buffer 64 (`InterlockedMax`, clear `0`), `HiZ` min-pyramid & `GPUClusterCull` occlusion | `M36B-B1.2`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests`, `KiteM26NaniteScorecardTests` | Pending |
-| `C36B-07` | Full migration of all ~48 depth-consuming shaders (incl. M36 `SceneDepth`/`PixelDepth`) with `2 cm` @ `12 km` zero-Z-fighting proof | `M36B-B2.1`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests`, `KiteM30ParityMatrixTests` | Pending |
-| `C36B-08` | Typed `RenderFrameBlackboard` + autonomous `IRenderFeature` resource declarations retiring `FrameRecordState` unpacks | `M36B-C1.1`, `M36B-C1.2`, `M36B-C2.2` | §1.3, §4.3 | `KiteM36BBlackboardAndZeroAllocTests`, `KiteM29BFeatureModularityTests` | Pending |
-| `C36B-09` | Zero-alloc `RenderGraph::Compile()` (`PassNameHash` + `m_CompileScratch`) & stack `std::array`/`std::span` pass descriptors | `M36B-C2.1`, `M36B-C2.2` | §1.3, §4.3 | `KiteM36BBlackboardAndZeroAllocTests` | Pending |
-| `C36B-10` | Full Debug/Release D3D12 & Vulkan regression, `check_architecture.py` (`0`), `verify_runtime_export.py` (`5/5`) & `M36B_CLOSURE_REPORT.md` | `M36B-C2.2` | §1, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Pending |
+| `C36B-01` | Clean-frame VSM short-circuit (`dirtyTileCount == 0`), conditional `space9` population, and buffer-scoped BVH barrier batching | `M36B-A0.1`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests` | Verified |
+| `C36B-02` | SM 6.0 Wave Prefix Sum compaction in `VSMClusterCull.hlsl` & strict `<= 8–12` texel SW raster threshold | `M36B-A0.2`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests` | Verified |
+| `C36B-03` | Rewritten `VSMClusterRasterSW.hlsl` (`128` threads, incremental edge stepping, backface cull, early-Z) & `VSMClusterRasterHW.hlsl` tile bounds cull | `M36B-A1.1`, `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests`, `KiteM29VSMTests` | Verified |
+| `C36B-04` | Closed D3D12 vs Vulkan 1.3 gap (`VSM Total <= 4.0 ms` D3D12 / `<= 5.5 ms` Vulkan @ 1080p, ratio `<= 1.25x`, `PSNR >= 40 dB`) | `M36B-A1.2` | §1.1, §4.1 | `KiteM36BVSMAndVulkanPerfTests`, `KiteM29ScorecardTests` | Verified |
+| `C36B-05` | `KiteDepthCommon.hlsli` + `PerspectiveCamera` + `RHIPipeline` main-view Reversed-Z (`1.0 -> 0.0`) with isolated ortho shadow depth | `M36B-B1.1`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests` | Verified |
+| `C36B-06` | Reversed-Z Visibility Buffer 64 (`InterlockedMax`, clear `0`), `HiZ` min-pyramid & `GPUClusterCull` occlusion | `M36B-B1.2`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests`, `KiteM26NaniteScorecardTests` | Verified |
+| `C36B-07` | Full migration of all ~48 depth-consuming shaders (incl. M36 `SceneDepth`/`PixelDepth`) with `2 cm` @ `12 km` zero-Z-fighting proof | `M36B-B2.1`, `M36B-B2.2` | §1.2, §4.2 | `KiteReversedZPrecisionTests`, `KiteM30ParityMatrixTests` | Verified |
+| `C36B-08` | Typed `RenderFrameBlackboard` + autonomous `IRenderFeature` resource declarations retiring `FrameRecordState` unpacks | `M36B-C1.1`, `M36B-C1.2`, `M36B-C2.2` | §1.3, §4.3 | `KiteM36BBlackboardAndZeroAllocTests`, `KiteM29BFeatureModularityTests` | Verified |
+| `C36B-09` | Zero-alloc `RenderGraph::Compile()` (`PassNameHash` + `m_CompileScratch`) & stack `std::array`/`std::span` pass descriptors | `M36B-C2.1`, `M36B-C2.2` | §1.3, §4.3 | `KiteM36BBlackboardAndZeroAllocTests` | Verified |
+| `C36B-10` | Full Debug/Release D3D12 & Vulkan regression, `check_architecture.py` (`0`), `verify_runtime_export.py` (`5/5`) & `M36B_CLOSURE_REPORT.md` | `M36B-C2.2` | §1, §4 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Verified |
 
 ---
 

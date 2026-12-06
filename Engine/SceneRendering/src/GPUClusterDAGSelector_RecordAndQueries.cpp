@@ -44,86 +44,84 @@ namespace Kite {
         commands.KeepAlive(m_IndirectBatch.AcquireCountLease(batchSlot));
         commands.KeepAlive(m_IndirectBatch.AcquireInstanceLookupLease(batchSlot));
 
-        auto ensureUAVState = [&](const RHI::RHIBuffer& buf) {
-            commands.TransitionBuffer(buf.GetNative(),
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+        thread_local RHI::RHIBarrierGroup group;
+        auto addSRVRead = [&](nri::Buffer* b) {
+            if (b) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::None,
+                                RHI::RHIAccess::ShaderResourceRead,
+                                RHI::RHIPipelineStage::None,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
         };
-        auto uavBarrier = [&](const RHI::RHIBuffer& buf) {
-            commands.TransitionBuffer(buf.GetNative(),
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::ComputeShader,
-                                      RHI::RHIPipelineStage::ComputeShader);
+        auto addEnsureUAV = [&](const RHI::RHIBuffer& buf) {
+            if (nri::Buffer* b = buf.GetNative()) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::None,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::None,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+        };
+        auto addUAV = [&](const RHI::RHIBuffer& buf) {
+            if (nri::Buffer* b = buf.GetNative()) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::ComputeShader,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+        };
+        auto flushBarriers = [&]() {
+            if (!group.IsEmpty()) {
+                commands.PipelineBarrier(group);
+                group.Clear();
+            }
         };
 
-        if (m_ActiveArenaNative) {
-            commands.TransitionBuffer(m_ActiveArenaNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
-        if (m_ActiveDeformedArenaNative) {
-            commands.TransitionBuffer(m_ActiveDeformedArenaNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
-        if (m_ActiveInstancesNative) {
-            commands.TransitionBuffer(m_ActiveInstancesNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
+        group.Clear();
+        addSRVRead(m_ActiveArenaNative);
+        addSRVRead(m_ActiveDeformedArenaNative);
+        addSRVRead(m_ActiveInstancesNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveHistoryHiZNatives) {
                 if (tex) {
-                    commands.TransitionTexture(tex, RHI::RHIResourceLayout::Undefined, RHI::RHIResourceLayout::ShaderResource);
+                    group.AddTexture(tex, RHI::RHIResourceLayout::Undefined, RHI::RHIResourceLayout::ShaderResource);
                 }
             }
         }
-        ensureUAVState(*argBuf);
-        ensureUAVState(*cntBuf);
-        ensureUAVState(*lkpBuf);
-        ensureUAVState(slot.VisDrawRecordsBuffer);
-        ensureUAVState(slot.SelectedClustersBuffer);
-        ensureUAVState(slot.MeshTaskArgBuffer);
-        ensureUAVState(slot.NodeQueueABuffer);
-        ensureUAVState(slot.NodeQueueBBuffer);
-        ensureUAVState(slot.QueueCountsBuffer);
-        ensureUAVState(slot.DeferredNodeQueueBuffer);
-        ensureUAVState(slot.SWClusterQueueBuffer);
-        ensureUAVState(slot.HWClusterQueueBuffer);
-        ensureUAVState(slot.ProgrammableQueueBuffer);
-        ensureUAVState(slot.BVHDispatchArgsBuffer);
+        addEnsureUAV(*argBuf);
+        addEnsureUAV(*cntBuf);
+        addEnsureUAV(*lkpBuf);
+        addEnsureUAV(slot.VisDrawRecordsBuffer);
+        addEnsureUAV(slot.SelectedClustersBuffer);
+        addEnsureUAV(slot.MeshTaskArgBuffer);
+        addEnsureUAV(slot.NodeQueueABuffer);
+        addEnsureUAV(slot.NodeQueueBBuffer);
+        addEnsureUAV(slot.QueueCountsBuffer);
+        addEnsureUAV(slot.DeferredNodeQueueBuffer);
+        addEnsureUAV(slot.SWClusterQueueBuffer);
+        addEnsureUAV(slot.HWClusterQueueBuffer);
+        addEnsureUAV(slot.ProgrammableQueueBuffer);
+        addEnsureUAV(slot.BVHDispatchArgsBuffer);
         for (nri::Buffer* vgBuf : m_ActiveVGReadNatives) {
-            if (vgBuf) {
-                commands.TransitionBuffer(vgBuf,
-                                          RHI::RHIAccess::None,
-                                          RHI::RHIAccess::ShaderResourceRead,
-                                          RHI::RHIPipelineStage::None,
-                                          RHI::RHIPipelineStage::ComputeShader);
-            }
+            addSRVRead(vgBuf);
         }
         if (m_ActiveVGKeysNative) {
-            commands.TransitionBuffer(m_ActiveVGKeysNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+            group.AddBuffer(m_ActiveVGKeysNative,
+                            RHI::RHIAccess::None,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIPipelineStage::None,
+                            RHI::RHIPipelineStage::ComputeShader);
         }
         if (m_ActiveVGPrioNative) {
-            commands.TransitionBuffer(m_ActiveVGPrioNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+            group.AddBuffer(m_ActiveVGPrioNative,
+                            RHI::RHIAccess::None,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIPipelineStage::None,
+                            RHI::RHIPipelineStage::ComputeShader);
         }
+        flushBarriers();
 
         const GPUBVHTraversePushConstants zeroPush{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 0u, 0u, 0u, 0u };
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
@@ -137,43 +135,49 @@ namespace Kite {
         commands.Dispatch(clearGroups, 1u, 1u);
 
         if (m_PreparedInstanceCount > 0u) {
-            uavBarrier(*argBuf);
-            uavBarrier(*cntBuf);
-            uavBarrier(*lkpBuf);
-            uavBarrier(slot.MeshTaskArgBuffer);
-            uavBarrier(slot.QueueCountsBuffer);
-            uavBarrier(slot.DeferredNodeQueueBuffer);
-            uavBarrier(slot.SWClusterQueueBuffer);
-            uavBarrier(slot.HWClusterQueueBuffer);
-            uavBarrier(slot.ProgrammableQueueBuffer);
-            uavBarrier(slot.BVHDispatchArgsBuffer);
+            group.Clear();
+            addUAV(*argBuf);
+            addUAV(*cntBuf);
+            addUAV(*lkpBuf);
+            addUAV(slot.MeshTaskArgBuffer);
+            addUAV(slot.QueueCountsBuffer);
+            addUAV(slot.DeferredNodeQueueBuffer);
+            addUAV(slot.SWClusterQueueBuffer);
+            addUAV(slot.HWClusterQueueBuffer);
+            addUAV(slot.ProgrammableQueueBuffer);
+            addUAV(slot.BVHDispatchArgsBuffer);
+            flushBarriers();
 
             commands.SetPipeline(m_SeedRootsPSO);
             commands.SetRootConstants(0u, &zeroPush, sizeof(zeroPush), nri::BindPoint::COMPUTE);
             const uint32_t seedGroups = std::max(1u, (m_PreparedInstanceCount + 63u) / 64u);
             commands.Dispatch(seedGroups, 1u, 1u);
 
-            uavBarrier(slot.NodeQueueABuffer);
-            uavBarrier(slot.DeferredNodeQueueBuffer);
-            uavBarrier(slot.QueueCountsBuffer);
-            uavBarrier(*cntBuf);
+            group.Clear();
+            addUAV(slot.NodeQueueABuffer);
+            addUAV(slot.DeferredNodeQueueBuffer);
+            addUAV(slot.QueueCountsBuffer);
+            addUAV(*cntBuf);
+            flushBarriers();
 
             if (!RecordBVHTraversalPasses(commands, 0u)) {
                 return false;
             }
 
-            uavBarrier(*argBuf);
-            uavBarrier(*cntBuf);
-            uavBarrier(*lkpBuf);
-            uavBarrier(slot.VisDrawRecordsBuffer);
-            uavBarrier(slot.SelectedClustersBuffer);
-            uavBarrier(slot.MeshTaskArgBuffer);
-            uavBarrier(slot.QueueCountsBuffer);
-            uavBarrier(slot.DeferredNodeQueueBuffer);
-            uavBarrier(slot.SWClusterQueueBuffer);
-            uavBarrier(slot.HWClusterQueueBuffer);
-            uavBarrier(slot.ProgrammableQueueBuffer);
-            uavBarrier(slot.BVHDispatchArgsBuffer);
+            group.Clear();
+            addUAV(*argBuf);
+            addUAV(*cntBuf);
+            addUAV(*lkpBuf);
+            addUAV(slot.VisDrawRecordsBuffer);
+            addUAV(slot.SelectedClustersBuffer);
+            addUAV(slot.MeshTaskArgBuffer);
+            addUAV(slot.QueueCountsBuffer);
+            addUAV(slot.DeferredNodeQueueBuffer);
+            addUAV(slot.SWClusterQueueBuffer);
+            addUAV(slot.HWClusterQueueBuffer);
+            addUAV(slot.ProgrammableQueueBuffer);
+            addUAV(slot.BVHDispatchArgsBuffer);
+            flushBarriers();
 
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
             RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2Set, nri::BindPoint::COMPUTE);
@@ -227,86 +231,84 @@ namespace Kite {
         commands.KeepAlive(m_IndirectBatch.AcquireCountLease(batchSlot));
         commands.KeepAlive(m_IndirectBatch.AcquireInstanceLookupLease(batchSlot));
 
-        auto ensureUAVState = [&](const RHI::RHIBuffer& buf) {
-            commands.TransitionBuffer(buf.GetNative(),
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+        thread_local RHI::RHIBarrierGroup group;
+        auto addSRVRead = [&](nri::Buffer* b) {
+            if (b) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::None,
+                                RHI::RHIAccess::ShaderResourceRead,
+                                RHI::RHIPipelineStage::None,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
         };
-        auto uavBarrier = [&](const RHI::RHIBuffer& buf) {
-            commands.TransitionBuffer(buf.GetNative(),
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::ComputeShader,
-                                      RHI::RHIPipelineStage::ComputeShader);
+        auto addEnsureUAV = [&](const RHI::RHIBuffer& buf) {
+            if (nri::Buffer* b = buf.GetNative()) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::None,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::None,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+        };
+        auto addUAV = [&](const RHI::RHIBuffer& buf) {
+            if (nri::Buffer* b = buf.GetNative()) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::ComputeShader,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+        };
+        auto flushBarriers = [&]() {
+            if (!group.IsEmpty()) {
+                commands.PipelineBarrier(group);
+                group.Clear();
+            }
         };
 
-        if (m_ActiveArenaNative) {
-            commands.TransitionBuffer(m_ActiveArenaNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
-        if (m_ActiveDeformedArenaNative) {
-            commands.TransitionBuffer(m_ActiveDeformedArenaNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
-        if (m_ActiveInstancesNative) {
-            commands.TransitionBuffer(m_ActiveInstancesNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceRead,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
-        }
+        group.Clear();
+        addSRVRead(m_ActiveArenaNative);
+        addSRVRead(m_ActiveDeformedArenaNative);
+        addSRVRead(m_ActiveInstancesNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveCurrentHiZNatives) {
                 if (tex) {
-                    commands.TransitionTexture(tex, RHI::RHIResourceLayout::Undefined, RHI::RHIResourceLayout::ShaderResource);
+                    group.AddTexture(tex, RHI::RHIResourceLayout::Undefined, RHI::RHIResourceLayout::ShaderResource);
                 }
             }
         }
-        ensureUAVState(*argBuf);
-        ensureUAVState(*cntBuf);
-        ensureUAVState(*lkpBuf);
-        ensureUAVState(slot.VisDrawRecordsBuffer);
-        ensureUAVState(slot.SelectedClustersBuffer);
-        ensureUAVState(slot.MeshTaskArgBuffer);
-        ensureUAVState(slot.NodeQueueABuffer);
-        ensureUAVState(slot.NodeQueueBBuffer);
-        ensureUAVState(slot.QueueCountsBuffer);
-        ensureUAVState(slot.DeferredNodeQueueBuffer);
-        ensureUAVState(slot.SWClusterQueueBuffer);
-        ensureUAVState(slot.HWClusterQueueBuffer);
-        ensureUAVState(slot.ProgrammableQueueBuffer);
-        ensureUAVState(slot.BVHDispatchArgsBuffer);
+        addEnsureUAV(*argBuf);
+        addEnsureUAV(*cntBuf);
+        addEnsureUAV(*lkpBuf);
+        addEnsureUAV(slot.VisDrawRecordsBuffer);
+        addEnsureUAV(slot.SelectedClustersBuffer);
+        addEnsureUAV(slot.MeshTaskArgBuffer);
+        addEnsureUAV(slot.NodeQueueABuffer);
+        addEnsureUAV(slot.NodeQueueBBuffer);
+        addEnsureUAV(slot.QueueCountsBuffer);
+        addEnsureUAV(slot.DeferredNodeQueueBuffer);
+        addEnsureUAV(slot.SWClusterQueueBuffer);
+        addEnsureUAV(slot.HWClusterQueueBuffer);
+        addEnsureUAV(slot.ProgrammableQueueBuffer);
+        addEnsureUAV(slot.BVHDispatchArgsBuffer);
         for (nri::Buffer* vgBuf : m_ActiveVGReadNatives) {
-            if (vgBuf) {
-                commands.TransitionBuffer(vgBuf,
-                                          RHI::RHIAccess::None,
-                                          RHI::RHIAccess::ShaderResourceRead,
-                                          RHI::RHIPipelineStage::None,
-                                          RHI::RHIPipelineStage::ComputeShader);
-            }
+            addSRVRead(vgBuf);
         }
         if (m_ActiveVGKeysNative) {
-            commands.TransitionBuffer(m_ActiveVGKeysNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+            group.AddBuffer(m_ActiveVGKeysNative,
+                            RHI::RHIAccess::None,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIPipelineStage::None,
+                            RHI::RHIPipelineStage::ComputeShader);
         }
         if (m_ActiveVGPrioNative) {
-            commands.TransitionBuffer(m_ActiveVGPrioNative,
-                                      RHI::RHIAccess::None,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::None,
-                                      RHI::RHIPipelineStage::ComputeShader);
+            group.AddBuffer(m_ActiveVGPrioNative,
+                            RHI::RHIAccess::None,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIPipelineStage::None,
+                            RHI::RHIPipelineStage::ComputeShader);
         }
+        flushBarriers();
 
         const GPUBVHTraversePushConstants phase2Push{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 1u, 0u, 0u, 0u };
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
@@ -317,13 +319,17 @@ namespace Kite {
         commands.SetRootConstants(0u, &phase2Push, sizeof(phase2Push), nri::BindPoint::COMPUTE);
         commands.Dispatch(1u, 1u, 1u);
 
-        commands.TransitionBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
-                                  RHI::RHIAccess::ShaderResourceStorage,
-                                  RHI::RHIAccess::ArgumentBuffer,
-                                  RHI::RHIPipelineStage::ComputeShader,
-                                  RHI::RHIPipelineStage::Indirect);
-        uavBarrier(slot.QueueCountsBuffer);
-        uavBarrier(slot.DeferredNodeQueueBuffer);
+        group.Clear();
+        if (nri::Buffer* argsBuf = slot.BVHDispatchArgsBuffer.GetNative()) {
+            group.AddBuffer(argsBuf,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIAccess::ArgumentBuffer,
+                            RHI::RHIPipelineStage::ComputeShader,
+                            RHI::RHIPipelineStage::Indirect);
+        }
+        addUAV(slot.QueueCountsBuffer);
+        addUAV(slot.DeferredNodeQueueBuffer);
+        flushBarriers();
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_TraverseLayout);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2TraverseSet, nri::BindPoint::COMPUTE);
@@ -337,31 +343,37 @@ namespace Kite {
             return false;
         }
 
-        commands.TransitionBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
-                                  RHI::RHIAccess::ArgumentBuffer,
-                                  RHI::RHIAccess::ShaderResourceStorage,
-                                  RHI::RHIPipelineStage::Indirect,
-                                  RHI::RHIPipelineStage::ComputeShader);
-        uavBarrier(slot.NodeQueueABuffer);
-        uavBarrier(slot.QueueCountsBuffer);
-        uavBarrier(*cntBuf);
+        group.Clear();
+        if (nri::Buffer* argsBuf = slot.BVHDispatchArgsBuffer.GetNative()) {
+            group.AddBuffer(argsBuf,
+                            RHI::RHIAccess::ArgumentBuffer,
+                            RHI::RHIAccess::ShaderResourceStorage,
+                            RHI::RHIPipelineStage::Indirect,
+                            RHI::RHIPipelineStage::ComputeShader);
+        }
+        addUAV(slot.NodeQueueABuffer);
+        addUAV(slot.QueueCountsBuffer);
+        addUAV(*cntBuf);
+        flushBarriers();
 
         if (!RecordBVHTraversalPasses(commands, 1u)) {
             return false;
         }
 
-        uavBarrier(*argBuf);
-        uavBarrier(*cntBuf);
-        uavBarrier(*lkpBuf);
-        uavBarrier(slot.VisDrawRecordsBuffer);
-        uavBarrier(slot.SelectedClustersBuffer);
-        uavBarrier(slot.MeshTaskArgBuffer);
-        uavBarrier(slot.QueueCountsBuffer);
-        uavBarrier(slot.DeferredNodeQueueBuffer);
-        uavBarrier(slot.SWClusterQueueBuffer);
-        uavBarrier(slot.HWClusterQueueBuffer);
-        uavBarrier(slot.ProgrammableQueueBuffer);
-        uavBarrier(slot.BVHDispatchArgsBuffer);
+        group.Clear();
+        addUAV(*argBuf);
+        addUAV(*cntBuf);
+        addUAV(*lkpBuf);
+        addUAV(slot.VisDrawRecordsBuffer);
+        addUAV(slot.SelectedClustersBuffer);
+        addUAV(slot.MeshTaskArgBuffer);
+        addUAV(slot.QueueCountsBuffer);
+        addUAV(slot.DeferredNodeQueueBuffer);
+        addUAV(slot.SWClusterQueueBuffer);
+        addUAV(slot.HWClusterQueueBuffer);
+        addUAV(slot.ProgrammableQueueBuffer);
+        addUAV(slot.BVHDispatchArgsBuffer);
+        flushBarriers();
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2Set, nri::BindPoint::COMPUTE);

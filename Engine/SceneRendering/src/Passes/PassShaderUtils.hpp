@@ -193,6 +193,7 @@ namespace Kite::Passes {
             m_Context = context;
             m_ActiveCommandBuffer = context ? context->Commands : nullptr;
             m_ActivePass.clear();
+            m_ActiveUniform = nullptr;
             m_Uniforms.clear();
             m_RenderingActive = false;
         }
@@ -218,13 +219,16 @@ namespace Kite::Passes {
             if (!m_Context || !m_Context->Graph || !buffer || !buffer->GetCBV()) return false;
             if (!m_Context->Graph->DeclareRead(passName, buffer->GetCBV())) return false;
             m_Uniforms[passName] = buffer;
+            if (passName == m_ActivePass) {
+                m_ActiveUniform = buffer;
+            }
             return true;
         }
 
         bool BeginPass(std::string_view passName) {
             if (!m_Context || !m_Context->Graph || !m_Context->Commands) return false;
-            m_ActivePass = std::string(passName);
-            m_Context->Graph->PrepareForQueueSwitch();
+            m_ActivePass.assign(passName);
+            m_ActiveUniform = nullptr;
             RHI::RHICommandBuffer* activeCmd = m_Context->Commands;
             if (m_Context->View) {
                 if (auto* switched = m_Context->View->EnsureQueueForGraphPass(*m_Context->Graph, passName)) {
@@ -237,6 +241,8 @@ namespace Kite::Passes {
             }
             m_ActiveCommandBuffer = activeCmd;
             if (m_Context->Graph->BeginPass(passName, *activeCmd)) {
+                const auto it = m_Uniforms.find(m_ActivePass);
+                m_ActiveUniform = (it != m_Uniforms.end()) ? it->second : nullptr;
                 return true;
             }
             if (m_Context->View) {
@@ -246,7 +252,7 @@ namespace Kite::Passes {
             return false;
         }
 
-        RHI::RHIBuffer& Uniform() const { return *m_Uniforms.at(m_ActivePass); }
+        RHI::RHIBuffer& Uniform() const { return m_ActiveUniform ? *m_ActiveUniform : *m_Uniforms.at(m_ActivePass); }
 
         bool BindDescriptor(uint32_t setIndex, nri::DescriptorSet* set,
                             nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS) const {
@@ -278,6 +284,7 @@ namespace Kite::Passes {
         const RenderPassContext* m_Context = nullptr;
         RHI::RHICommandBuffer* m_ActiveCommandBuffer = nullptr;
         std::string m_ActivePass;
+        RHI::RHIBuffer* m_ActiveUniform = nullptr;
         std::unordered_map<std::string, RHI::RHIBuffer*> m_Uniforms;
         bool m_RenderingActive = false;
     };

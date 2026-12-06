@@ -9,6 +9,85 @@
 
 namespace Kite::RHI {
 
+    namespace {
+        bool TransitionDescriptorReadRetained(nri::CommandBuffer* cmdBuf,
+                                              RHIQueueType queueType,
+                                              const void* descriptor,
+                                              std::vector<nri::Texture*>& readTextures,
+                                              std::vector<nri::Buffer*>& readBuffers,
+                                              std::vector<nri::GlobalBarrierDesc>& scratchGlobals,
+                                              std::vector<nri::BufferBarrierDesc>& nriBuffers,
+                                              std::vector<nri::TextureBarrierDesc>& nriTextures) {
+            auto& rhiDevice = RHIDevice::Get();
+            auto& resources = rhiDevice.GetResources();
+            readTextures.clear();
+            readBuffers.clear();
+            if (!resources.CollectDescriptorReadTargets(
+                    descriptor, !resources.HasAccessValidator(cmdBuf), readTextures, readBuffers)) {
+                return true; // explicitly borrowed native adapter
+            }
+            if (readTextures.empty() && readBuffers.empty()) {
+                return true;
+            }
+            const auto& core = rhiDevice.GetNRICore();
+            if (!core.CmdBarrier) {
+                return true;
+            }
+            nriBuffers.clear();
+            nriTextures.clear();
+            for (auto* buffer : readBuffers) {
+                if (!resources.BuildBufferBarrier(
+                        cmdBuf,
+                        RHIBufferBarrier(buffer, RHIAccess::None, RHIAccess::ConstantBuffer,
+                                         RHIPipelineStage::None, RHIPipelineStage::AllShaders).ToNRIDesc(),
+                        nriBuffers)) {
+                    resources.EndRecording(cmdBuf, false);
+                    rhiDevice.ObserveResult(nri::Result::INVALID_ARGUMENT, "BufferState", "unregistered resource or invalid recording");
+                    return false;
+                }
+            }
+            for (auto* texture : readTextures) {
+                if (!resources.BuildTextureBarriers(
+                        cmdBuf,
+                        RHITextureBarrier(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource).ToNRIDesc(),
+                        nriTextures)) {
+                    resources.EndRecording(cmdBuf, false);
+                    rhiDevice.ObserveResult(nri::Result::INVALID_ARGUMENT, "TextureState", "invalid resource range or queue ownership transfer");
+                    return false;
+                }
+            }
+            if (nriBuffers.empty() && nriTextures.empty()) {
+                return true;
+            }
+            scratchGlobals.clear();
+            RHICommandBuffer::SanitizeBarriersForQueue(queueType, scratchGlobals, nriBuffers, nriTextures);
+            nri::BarrierDesc desc = {};
+            desc.buffers = nriBuffers.empty() ? nullptr : nriBuffers.data();
+            desc.bufferNum = static_cast<uint32_t>(nriBuffers.size());
+            desc.textures = nriTextures.empty() ? nullptr : nriTextures.data();
+            desc.textureNum = static_cast<uint32_t>(nriTextures.size());
+#if defined(_WIN32)
+            if (rhiDevice.GetBackend() == RHIType::Direct3D12 && !core.GetDeviceDesc(*rhiDevice.GetNRIDevice()).features.enhancedBarriers) {
+                if (desc.bufferNum) {
+                    nri::BarrierDesc bufOnly{};
+                    bufOnly.buffers = desc.buffers;
+                    bufOnly.bufferNum = desc.bufferNum;
+                    core.CmdBarrier(*cmdBuf, bufOnly);
+                }
+                for (const auto& texture : nriTextures) {
+                    nri::BarrierDesc single{};
+                    single.textures = &texture;
+                    single.textureNum = 1;
+                    core.CmdBarrier(*cmdBuf, single);
+                }
+                return true;
+            }
+#endif
+            core.CmdBarrier(*cmdBuf, desc);
+            return true;
+        }
+    } // namespace
+
     RHICommandBuffer::~RHICommandBuffer() {
         Shutdown();
     }
@@ -27,6 +106,9 @@ namespace Kite::RHI {
         , m_ScratchGlobalBarriers(std::move(other.m_ScratchGlobalBarriers))
         , m_ScratchBufferBarriers(std::move(other.m_ScratchBufferBarriers))
         , m_ScratchTextureBarriers(std::move(other.m_ScratchTextureBarriers))
+        , m_ScratchReadTextures(std::move(other.m_ScratchReadTextures))
+        , m_ScratchReadBuffers(std::move(other.m_ScratchReadBuffers))
+        , m_ScratchBarrierGroup(std::move(other.m_ScratchBarrierGroup))
     {
         other.m_CommandBuffer = nullptr;
         other.m_CommandAllocator = nullptr;
@@ -55,6 +137,9 @@ namespace Kite::RHI {
             m_ScratchGlobalBarriers = std::move(other.m_ScratchGlobalBarriers);
             m_ScratchBufferBarriers = std::move(other.m_ScratchBufferBarriers);
             m_ScratchTextureBarriers = std::move(other.m_ScratchTextureBarriers);
+            m_ScratchReadTextures = std::move(other.m_ScratchReadTextures);
+            m_ScratchReadBuffers = std::move(other.m_ScratchReadBuffers);
+            m_ScratchBarrierGroup = std::move(other.m_ScratchBarrierGroup);
 
             other.m_CommandBuffer = nullptr;
             other.m_CommandAllocator = nullptr;
@@ -185,16 +270,24 @@ namespace Kite::RHI {
     }
     bool RHICommandBuffer::DeclareDescriptorRead(const void* descriptor) {
         auto& resources = RHIDevice::Get().GetResources();
-        std::vector<nri::Texture*> textures;
-        std::vector<nri::Buffer*> buffers;
+        m_ScratchReadTextures.clear();
+        m_ScratchReadBuffers.clear();
         if (!resources.CollectDescriptorReadTargets(
-                descriptor, !resources.HasAccessValidator(m_CommandBuffer), textures, buffers)) {
+                descriptor, !resources.HasAccessValidator(m_CommandBuffer), m_ScratchReadTextures, m_ScratchReadBuffers)) {
             return true; // explicitly borrowed native adapter
         }
-        for (auto* texture : textures)
-            TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
-        for (auto* buffer : buffers)
-            TransitionBuffer(buffer, RHIAccess::None, RHIAccess::ConstantBuffer, RHIPipelineStage::None, RHIPipelineStage::AllShaders);
+        if (m_ScratchReadTextures.empty() && m_ScratchReadBuffers.empty()) {
+            return true;
+        }
+        m_ScratchBarrierGroup.Clear();
+        for (auto* texture : m_ScratchReadTextures) {
+            m_ScratchBarrierGroup.AddTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+        }
+        for (auto* buffer : m_ScratchReadBuffers) {
+            m_ScratchBarrierGroup.AddBuffer(buffer, RHIAccess::None, RHIAccess::ConstantBuffer,
+                                            RHIPipelineStage::None, RHIPipelineStage::AllShaders);
+        }
+        PipelineBarrier(m_ScratchBarrierGroup);
         return CanRecord();
     }
 
@@ -378,6 +471,8 @@ namespace Kite::RHI {
             }
         }
 
+        if (nriGlobals.empty() && nriBuffers.empty() && nriTextures.empty()) return;
+
         SanitizeBarriersForQueue(m_QueueType, nriGlobals, nriBuffers, nriTextures);
 
         nri::BarrierDesc desc = {};
@@ -432,9 +527,9 @@ namespace Kite::RHI {
 
     void RHICommandBuffer::TransitionTexture(nri::Texture* texture, RHIResourceLayout before, RHIResourceLayout after) {
         if (!texture || !CanRecord()) return;
-        RHIBarrierGroup group;
-        group.AddTexture(texture, before, after);
-        PipelineBarrier(group);
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddTexture(texture, before, after);
+        PipelineBarrier(m_ScratchBarrierGroup);
     }
 
     bool RHICommandBuffer::TransitionTexture(RHIResourceStateTracker& tracker, nri::Texture* texture, RHIResourceLayout targetLayout) {
@@ -448,9 +543,9 @@ namespace Kite::RHI {
                                             RHIPipelineStage beforeStage, RHIPipelineStage afterStage)
     {
         if (!buffer || !CanRecord()) return;
-        RHIBarrierGroup group;
-        group.AddBuffer(buffer, beforeAccess, afterAccess, beforeStage, afterStage);
-        PipelineBarrier(group);
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddBuffer(buffer, beforeAccess, afterAccess, beforeStage, afterStage);
+        PipelineBarrier(m_ScratchBarrierGroup);
     }
 
     bool RHICommandBuffer::TransitionBuffer(RHIResourceStateTracker& tracker, nri::Buffer* buffer, RHIAccess access, RHIPipelineStage stage) {
@@ -470,7 +565,9 @@ namespace Kite::RHI {
             barrier.MipOffset = region->mipOffset; barrier.MipNum = 1;
             barrier.LayerOffset = region->layerOffset; barrier.LayerNum = 1; barrier.Planes = region->planes;
         }
-        RHIBarrierGroup group; group.AddTexture(barrier); PipelineBarrier(group);
+        m_ScratchBarrierGroup.Clear();
+        m_ScratchBarrierGroup.AddTexture(barrier);
+        PipelineBarrier(m_ScratchBarrierGroup);
     }
     void RHICommandBuffer::CopyBuffer(nri::Buffer& dst, uint64_t dstOffset, const nri::Buffer& src, uint64_t srcOffset, uint64_t size) {
         if (!CanRecord() || !RetainNative(&dst) || !RetainNative(&src)) return;
@@ -513,15 +610,21 @@ namespace Kite::RHI {
 
     void RHICommandBuffer::SetDescriptorPool(nri::DescriptorPool* descriptorPool) {
         if (!CanRecord() || !descriptorPool) return;
-        if (!RetainNative(descriptorPool)) return;
         auto& rhiDevice = RHIDevice::Get();
-        rhiDevice.GetNRICore().CmdSetDescriptorPool(*m_CommandBuffer, *descriptorPool);
+        bool alreadyBound = false;
+        if (!rhiDevice.GetResources().RecordDescriptorPoolBind(m_CommandBuffer, descriptorPool, alreadyBound)) return;
+        if (!alreadyBound) {
+            rhiDevice.GetNRICore().CmdSetDescriptorPool(*m_CommandBuffer, *descriptorPool);
+        }
     }
 
     void RHICommandBuffer::SetDescriptorSet(nri::BindPoint bindPoint, uint32_t setIndex, nri::DescriptorSet* descriptorSet) {
         if (!CanRecord() || !descriptorSet) return;
         if (!RHIDevice::Get().GetResources().RecordDescriptorSetUse(m_CommandBuffer,descriptorSet)) return;
-        if (!DeclareDescriptorRead(descriptorSet)) return;
+        if (!TransitionDescriptorReadRetained(
+                m_CommandBuffer, m_QueueType, descriptorSet,
+                m_ScratchReadTextures, m_ScratchReadBuffers,
+                m_ScratchGlobalBarriers, m_ScratchBufferBarriers, m_ScratchTextureBarriers)) return;
         nri::SetDescriptorSetDesc desc = {};
         desc.bindPoint = bindPoint;
         desc.setIndex = setIndex;
@@ -543,7 +646,10 @@ namespace Kite::RHI {
     void RHICommandBuffer::SetRootDescriptor(uint32_t rootDescriptorIndex, nri::Descriptor* descriptor, uint32_t offset, nri::BindPoint bindPoint) {
         if (!CanRecord() || !descriptor) return;
         if (!RHIDevice::Get().GetResources().RecordDescriptorUse(m_CommandBuffer,descriptor)) return;
-        if (!DeclareDescriptorRead(descriptor)) return;
+        if (!TransitionDescriptorReadRetained(
+                m_CommandBuffer, m_QueueType, descriptor,
+                m_ScratchReadTextures, m_ScratchReadBuffers,
+                m_ScratchGlobalBarriers, m_ScratchBufferBarriers, m_ScratchTextureBarriers)) return;
         auto& rhiDevice = RHIDevice::Get();
         const auto& core = rhiDevice.GetNRICore();
         if (!core.CmdSetRootDescriptor) return;
@@ -620,14 +726,18 @@ namespace Kite::RHI {
         for (uint32_t i = 0; i < renderingDesc.colorNum; ++i) if (!retainAttachment(renderingDesc.colors[i])) return;
         if (!retainAttachment(renderingDesc.depth) || !retainAttachment(renderingDesc.stencil) || !RetainNative(renderingDesc.shadingRate)) return;
         auto& resources = RHIDevice::Get().GetResources();
+        m_ScratchBarrierGroup.Clear();
         for (uint32_t i = 0; i < renderingDesc.colorNum; ++i) {
             if (auto* texture = resources.GetTextureForAlias(renderingDesc.colors[i].descriptor))
-                TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                m_ScratchBarrierGroup.AddTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
             if (auto* texture = resources.GetTextureForAlias(renderingDesc.colors[i].resolveDst))
-                TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                m_ScratchBarrierGroup.AddTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
         }
         if (auto* texture = resources.GetTextureForAlias(renderingDesc.depth.descriptor))
-            TransitionTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::DepthStencilWrite);
+            m_ScratchBarrierGroup.AddTexture(texture, RHIResourceLayout::Undefined, RHIResourceLayout::DepthStencilWrite);
+        if (!m_ScratchBarrierGroup.IsEmpty()) {
+            PipelineBarrier(m_ScratchBarrierGroup);
+        }
         if (!CanRecord()) return;
         if (!RHIDevice::Get().GetResources().SetRendering(m_CommandBuffer, true)) return;
         RHIDevice::Get().GetNRICore().CmdBeginRendering(*m_CommandBuffer, renderingDesc);
@@ -1007,7 +1117,7 @@ namespace Kite::RHI {
 
         const auto& core = rhiDevice.GetNRICore();
         if (waitForIdle && !rhiDevice.WaitIdle()) return false;
-        if (!waitForIdle) {
+        if (!waitForIdle && rhiDevice.GetResources().IsInUse(m_Lease)) {
             rhiDevice.PollCompletedSubmissions();
             if (rhiDevice.GetResources().IsInUse(m_Lease)) return false;
         }

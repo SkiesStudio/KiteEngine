@@ -2,18 +2,104 @@
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace Kite::RHI {
+    template<typename T, size_t InlineCap>
+    struct SmallVec {
+        std::array<T, InlineCap> Inline{};
+        std::vector<T> Heap;
+        size_t Count = 0u;
+        bool UseHeap = false;
+
+        SmallVec() = default;
+        SmallVec(const SmallVec& o) : Heap(o.UseHeap ? o.Heap : std::vector<T>{}), Count(o.Count), UseHeap(o.UseHeap) {
+            if (!UseHeap && Count > 0u) {
+                std::copy_n(o.Inline.data(), Count, Inline.data());
+            }
+        }
+        SmallVec(SmallVec&& o) noexcept : Heap(std::move(o.Heap)), Count(o.Count), UseHeap(o.UseHeap) {
+            if (!UseHeap && Count > 0u) {
+                std::copy_n(o.Inline.data(), Count, Inline.data());
+            }
+            o.Count = 0u;
+            o.UseHeap = false;
+        }
+        SmallVec& operator=(const SmallVec& o) {
+            if (this == &o) return *this;
+            UseHeap = o.UseHeap;
+            Count = o.Count;
+            if (UseHeap) {
+                Heap = o.Heap;
+            } else {
+                Heap.clear();
+                if (Count > 0u) std::copy_n(o.Inline.data(), Count, Inline.data());
+            }
+            return *this;
+        }
+        SmallVec& operator=(SmallVec&& o) noexcept {
+            if (this == &o) return *this;
+            UseHeap = o.UseHeap;
+            Count = o.Count;
+            if (UseHeap) {
+                Heap = std::move(o.Heap);
+            } else {
+                Heap.clear();
+                if (Count > 0u) std::copy_n(o.Inline.data(), Count, Inline.data());
+            }
+            o.Count = 0u;
+            o.UseHeap = false;
+            return *this;
+        }
+
+        bool empty() const noexcept { return Count == 0u; }
+        size_t size() const noexcept { return Count; }
+        T* data() noexcept { return UseHeap ? Heap.data() : Inline.data(); }
+        const T* data() const noexcept { return UseHeap ? Heap.data() : Inline.data(); }
+        T* begin() noexcept { return data(); }
+        const T* begin() const noexcept { return data(); }
+        T* end() noexcept { return data() + Count; }
+        const T* end() const noexcept { return data() + Count; }
+        T& operator[](size_t i) noexcept { return data()[i]; }
+        const T& operator[](size_t i) const noexcept { return data()[i]; }
+        void clear() noexcept { Count = 0u; if (UseHeap) Heap.clear(); UseHeap = false; }
+        void assign(size_t n, const T& v) {
+            if (n <= InlineCap) {
+                UseHeap = false;
+                Heap.clear();
+                Count = n;
+                std::fill_n(Inline.data(), n, v);
+            } else {
+                UseHeap = true;
+                Count = n;
+                Heap.assign(n, v);
+            }
+        }
+        void push_back(const T& v) {
+            if (!UseHeap) {
+                if (Count < InlineCap) {
+                    Inline[Count++] = v;
+                    return;
+                }
+                Heap.assign(Inline.data(), Inline.data() + Count);
+                UseHeap = true;
+            }
+            Heap.push_back(v);
+            ++Count;
+        }
+    };
+
     struct RHITrackedState {
         bool Texture = false, Defined = false;
         uint16_t Mips = 1, Layers = 1;
-        std::vector<nri::PlaneBits> Planes;
-        std::vector<nri::AccessLayoutStage> Textures;
+        SmallVec<nri::PlaneBits, 2> Planes;
+        SmallVec<nri::AccessLayoutStage, 8> Textures;
         nri::AccessStage Buffer{};
         nri::AccessBits HostAccess = nri::AccessBits::NONE;
         uint64_t Version = 0;
@@ -34,12 +120,19 @@ namespace Kite::RHI {
         std::function<void()> DestroyDevice;
         std::vector<Slot> Slots;
         std::unordered_map<const void*, std::weak_ptr<RHIResourceGeneration>> Aliases;
+        const void* LastCmdAlias = nullptr;
+        std::weak_ptr<RHIResourceGeneration> LastCmdGen;
         std::mutex Mutex;
+        std::atomic<bool> HasRetired{false};
+        std::atomic<bool> HasExpiredAliasKeys{false};
+        uint32_t MinFreedSlotHint = UINT32_MAX;
+        std::vector<const void*> ExpiredAliasKeys;
         std::vector<std::function<void()>> Retired;
         std::vector<std::function<void()>> BeforeClose;
         void Retire(std::function<void()> cleanup) {
             std::lock_guard lock(Mutex);
             Retired.push_back(std::move(cleanup));
+            HasRetired.store(true, std::memory_order_release);
         }
     };
 
@@ -65,6 +158,7 @@ namespace Kite::RHI {
         enum class CommandState { Empty, Recording, Executable, Submitted, Abandoned };
         CommandState Recording = CommandState::Empty;
         bool InRendering = false;
+        const void* BoundDescriptorPool = nullptr;
         RHIRecordingLease RecordedUses;
         std::unordered_map<const void*, std::pair<nri::AccessBits, nri::Layout>> Views;
         std::unordered_map<uint64_t, std::vector<RHIResourceAccess>> RangeAccesses;
@@ -79,6 +173,7 @@ namespace Kite::RHI {
         nri::Buffer* NativeBuffer = nullptr;
         std::unordered_map<RHIResourceGeneration*, RHIPendingState> PendingStates;
         bool AccessCacheValid = false;
+        bool UniqueDepsCacheValid = false;
         bool CachedAllDepsLive = false;
         bool CachedTypedValid = false;
         bool CachedManagedComplete = false;
@@ -88,10 +183,25 @@ namespace Kite::RHI {
         std::vector<nri::Buffer*> CachedBuffers;
         std::vector<nri::Buffer*> CachedAccessBuffers;
         std::vector<std::weak_ptr<RHIResourceGeneration>> CachedUniqueDeps;
-        ~RHIResourceGeneration() { Retire(); }
+        std::vector<const void*> RegisteredAliases;
+        ~RHIResourceGeneration() {
+            Retire();
+            if (Owner && !RegisteredAliases.empty()) {
+                std::lock_guard lock(Owner->Mutex);
+                Owner->ExpiredAliasKeys.insert(Owner->ExpiredAliasKeys.end(),
+                                               RegisteredAliases.begin(), RegisteredAliases.end());
+                Owner->MinFreedSlotHint = (std::min)(Owner->MinFreedSlotHint, Handle.Slot);
+                Owner->HasExpiredAliasKeys.store(true, std::memory_order_release);
+            } else if (Owner) {
+                std::lock_guard lock(Owner->Mutex);
+                Owner->MinFreedSlotHint = (std::min)(Owner->MinFreedSlotHint, Handle.Slot);
+                Owner->HasExpiredAliasKeys.store(true, std::memory_order_release);
+            }
+        }
         void Retire() {
             if (!Live.exchange(false)) return;
             AccessCacheValid = false;
+            UniqueDepsCacheValid = false;
             CachedAccesses.clear();
             CachedTextures.clear();
             CachedBuffers.clear();
@@ -193,6 +303,7 @@ namespace Kite::RHI {
                     gen.CachedManagedComplete = false;
                     gen.CachedMutationSeq = seq;
                     gen.AccessCacheValid = true;
+                    gen.UniqueDepsCacheValid = false;
                     return false;
                 }
                 auto* g = cur.m_Generation.get();
@@ -268,6 +379,7 @@ namespace Kite::RHI {
             gen.CachedAllDepsLive = true;
             gen.CachedMutationSeq = seq;
             gen.AccessCacheValid = true;
+            gen.UniqueDepsCacheValid = true;
             return true;
         }
         bool AppendFlat(const RHIResourceLease& lease) {
@@ -288,8 +400,35 @@ namespace Kite::RHI {
             Epoch = lease.GetHandle().Epoch;
             Resources.push_back(lease);
             generation->Pins.fetch_add(1);
-            if (generation->AccessCacheValid && generation->CachedAllDepsLive && generation->Owner &&
-                generation->CachedMutationSeq == generation->Owner->AccessCacheMutationSeq.load(std::memory_order_acquire)) {
+            if (!generation->Ranges.empty()) {
+                if (!generation->UniqueDepsCacheValid) {
+                    generation->CachedUniqueDeps.clear();
+                    std::unordered_set<RHIResourceGeneration*> visited;
+                    visited.insert(generation);
+                    std::vector<RHIResourceLease> dfsStack;
+                    dfsStack.reserve(64);
+                    for (const auto& dependency : generation->Dependencies) dfsStack.push_back(dependency);
+                    for (const auto& [range, dependencies] : generation->Ranges) {
+                        for (const auto& dependency : dependencies) dfsStack.push_back(dependency);
+                    }
+                    while (!dfsStack.empty()) {
+                        RHIResourceLease cur = std::move(dfsStack.back());
+                        dfsStack.pop_back();
+                        if (!cur.IsLive() || cur.GetHandle().Epoch != Epoch) {
+                            generation->CachedUniqueDeps.clear();
+                            generation->UniqueDepsCacheValid = false;
+                            return false;
+                        }
+                        auto* dg = cur.m_Generation.get();
+                        if (!visited.insert(dg).second) continue;
+                        generation->CachedUniqueDeps.push_back(cur.m_Generation);
+                        for (const auto& dep : dg->Dependencies) dfsStack.push_back(dep);
+                        for (const auto& [rkey, deps] : dg->Ranges) {
+                            for (const auto& dep : deps) dfsStack.push_back(dep);
+                        }
+                    }
+                    generation->UniqueDepsCacheValid = true;
+                }
                 for (const auto& weakDep : generation->CachedUniqueDeps) {
                     auto depGen = weakDep.lock();
                     if (!depGen || !depGen->Live || !depGen->Owner || !depGen->Owner->Live || depGen->Handle.Epoch != Epoch) return false;
@@ -303,9 +442,126 @@ namespace Kite::RHI {
                 return true;
             }
             for (const auto& dependency : generation->Dependencies) if (!Append(dependency)) return false;
-            for (const auto& [range, dependencies] : generation->Ranges)
-                for (const auto& dependency : dependencies) if (!Append(dependency)) return false;
             return true;
+        }
+        static bool IsRecordingLease(const RHIResourceLease& command) {
+            return command.IsLive() && command.m_Generation->Kind == RHIResourceKind::Commands &&
+                command.m_Generation->Recording == RHIResourceGeneration::CommandState::Recording;
+        }
+        static bool HasValidatorLease(const RHIResourceLease& command) {
+            return command.IsLive() && (command.m_Generation->ValidatorOwner != nullptr || bool(command.m_Generation->AccessValidator));
+        }
+        static void AbandonCommand(const RHIResourceLease& command) {
+            if (command.IsLive() && command.m_Generation->Kind == RHIResourceKind::Commands) {
+                command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+            }
+        }
+        static bool ValidateAccessResolved(const RHIResourceLease& command, const RHIResourceLease& resource, nri::AccessBits access, nri::Layout layout) {
+            if (!IsRecordingLease(command)) return false;
+            if (!command.m_Generation->AccessValidator) return true;
+            if (resource.IsLive() && command.m_Generation->AccessValidator({resource,
+                resource.m_Generation->NativeTexture, resource.m_Generation->NativeBuffer, access, layout})) return true;
+            command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+            return false;
+        }
+        static bool RecordUseWithState(const RHIResourceService& svc, const RHIResourceLease& command,
+                                       const RHIResourceLease& resource, std::shared_ptr<RHIRecordingState>& usesState) {
+            if (!IsRecordingLease(command)) return false;
+            if (!resource.IsLive()) { command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned; return false; }
+            if (command.GetHandle() == resource.GetHandle()) return false;
+            auto& uses = command.m_Generation->RecordedUses;
+            const bool alreadyPinnedSole = usesState && usesState.use_count() == 1 &&
+                usesState->Unique.contains(resource.m_Generation.get());
+            if (command.m_Generation->AccessValidator) {
+                if (!EnsureAccessCache(resource)) {
+                    command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                    return false;
+                }
+                for (const auto& entry : resource.m_Generation->CachedAccesses) {
+                    auto depGen = entry.WeakGen.lock();
+                    if (!depGen || !depGen->Live || !depGen->Owner || !depGen->Owner->Live) {
+                        command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                        return false;
+                    }
+                    const RHIResourceAccess access{RHIResourceLease(std::move(depGen)), entry.Texture, entry.Buffer, entry.Access, entry.Layout};
+                    if (!command.m_Generation->AccessValidator(access)) {
+                        command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                        return false;
+                    }
+                }
+            }
+            if (alreadyPinnedSole) return true;
+            if (!usesState) {
+                usesState = std::make_shared<RHIRecordingState>();
+                usesState->Excluded = command.m_Generation.get();
+                usesState->Resources.reserve(128);
+                usesState->Unique.reserve(128);
+            }
+            if (!svc.AppendPin(uses, resource)) {
+                uses.Reset();
+                command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                return false;
+            }
+            return true;
+        }
+        static bool PrepareNativeUseResolved(RHIResourceOwner* owner,
+                                             const RHIResourceLease& command, const void* commands,
+                                             const RHIResourceLease& resource, const void* alias,
+                                             bool& outNeedPin) {
+            outNeedPin = false;
+            if (!command) return !owner || !owner->Aliases.contains(commands);
+            if (!resource && owner && owner->Aliases.contains(alias)) {
+                command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                return false;
+            }
+            if (command.m_Generation->AccessValidator && !resource) {
+                command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                return false;
+            }
+            if (command.m_Generation->AccessValidator && resource) {
+                auto& generation = *resource.m_Generation;
+                bool typed = generation.Kind == RHIResourceKind::Texture || generation.Kind == RHIResourceKind::Buffer ||
+                    generation.Kind == RHIResourceKind::Sampler || generation.Kind == RHIResourceKind::Layout ||
+                    generation.Kind == RHIResourceKind::Pool || generation.Kind == RHIResourceKind::Pipeline ||
+                    generation.Kind == RHIResourceKind::Streamer ||
+                    (generation.Kind == RHIResourceKind::DescriptorSet && generation.ManagedDescriptorSet) ||
+                    (generation.Kind == RHIResourceKind::View && generation.ViewAccess.has_value());
+                if (generation.NativeTexture || generation.NativeBuffer) {
+                    typed = typed && (alias == generation.NativeTexture || alias == generation.NativeBuffer || generation.Views.contains(alias));
+                } else {
+                    if (!EnsureAccessCache(resource)) {
+                        command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                        return false;
+                    }
+                    typed = typed && generation.CachedTypedValid &&
+                        (!generation.ManagedDescriptorSet || generation.CachedManagedComplete);
+                }
+                if (!typed) {
+                    command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
+                    return false;
+                }
+            }
+            if (command.m_Generation->AccessValidator && resource && !resource.m_Generation->Views.empty()) {
+                if (const auto viewIt = resource.m_Generation->Views.find(alias); viewIt != resource.m_Generation->Views.end()) {
+                    if (!ValidateAccessResolved(command, resource, viewIt->second.first, viewIt->second.second)) return false;
+                }
+            }
+            outNeedPin = static_cast<bool>(resource);
+            return true;
+        }
+        static bool CheckDescriptorAlias(const RHIResourceLease& command, const RHIResourceLease& resource, const void* alias) {
+            return !HasValidatorLease(command) || (resource.IsLive() &&
+                (resource.m_Generation->ViewAccess ||
+                 ((resource.m_Generation->Kind == RHIResourceKind::Texture || resource.m_Generation->Kind == RHIResourceKind::Buffer) &&
+                  resource.m_Generation->Views.contains(alias))));
+        }
+        static bool CheckDescriptorSetAlias(const RHIResourceLease& command, const RHIResourceLease& resource) {
+            return !HasValidatorLease(command) || (resource.IsLive() &&
+                resource.m_Generation->Kind == RHIResourceKind::DescriptorSet &&
+                resource.m_Generation->ManagedDescriptorSet);
+        }
+        static bool IsPendingCommandsLive(const RHIResourceLease& command, const RHIResourceLease& resource) {
+            return command.IsLive() && resource.IsLive();
         }
     };
 
@@ -370,11 +626,17 @@ namespace Kite::RHI {
             generation->NativeBuffer = static_cast<nri::Buffer*>(const_cast<void*>(*aliases.begin()));
         generation->Cleanup = std::move(cleanup); generation->Dependencies = std::move(dependencies);
         slot.Value = generation;
-        for (auto alias : aliases) if (alias) owner->Aliases[alias] = generation;
+        generation->RegisteredAliases.reserve(aliases.size());
+        for (auto alias : aliases) {
+            if (alias) {
+                owner->Aliases[alias] = generation;
+                generation->RegisteredAliases.push_back(alias);
+            }
+        }
         return RHIResourceLease(std::move(generation));
     }
     RHIResourceLease RHIResourceService::Acquire(RHIResourceHandle handle) const {
-        auto owner = m_Owner;
+        const RHIResourceOwner* owner = m_Owner.get();
         if (!owner || !owner->Live || handle.Epoch != owner->Epoch || handle.Slot >= owner->Slots.size() ||
             owner->Thread != std::this_thread::get_id()) return {};
         const auto& slot = owner->Slots[handle.Slot];
@@ -383,8 +645,12 @@ namespace Kite::RHI {
         return lease.IsLive() ? lease : RHIResourceLease{};
     }
     RHIResourceLease RHIResourceService::AcquireNative(const void* alias) const {
-        auto owner = m_Owner;
+        const RHIResourceOwner* owner = m_Owner.get();
         if (!alias || !owner || !owner->Live || owner->Thread != std::this_thread::get_id()) return {};
+        if (alias == owner->LastCmdAlias) {
+            RHIResourceLease cached(owner->LastCmdGen.lock());
+            if (cached.IsLive()) return cached;
+        }
         const auto it = owner->Aliases.find(alias);
         if (it == owner->Aliases.end()) return {};
         RHIResourceLease lease(it->second.lock());
@@ -393,8 +659,10 @@ namespace Kite::RHI {
     void RHIResourceService::AddAlias(const RHIResourceLease& lease, const void* alias) {
         auto existing = AcquireNative(alias);
         if (existing.IsLive() && existing.GetHandle() != lease.GetHandle()) return;
-        if (alias && lease.IsLive() && lease.GetHandle().Epoch == GetEpoch() && m_Owner->Thread == std::this_thread::get_id())
+        if (alias && lease.IsLive() && lease.GetHandle().Epoch == GetEpoch() && m_Owner->Thread == std::this_thread::get_id()) {
             m_Owner->Aliases[alias] = lease.m_Generation;
+            lease.m_Generation->RegisteredAliases.push_back(alias);
+        }
     }
     void RHIResourceService::BeforeDeviceClose(std::function<void()> closeOwner) {
         if (IsOwnerThread()) m_Owner->BeforeClose.push_back(std::move(closeOwner));
@@ -439,15 +707,23 @@ namespace Kite::RHI {
     }
     bool RHIResourceService::BeginRecording(const void* commands) {
         auto lease = AcquireNative(commands);
-        if (!lease.IsLive() || lease.m_Generation->Kind != RHIResourceKind::Commands || IsInUse(lease) || lease.m_Generation->AccessValidator ||
+        if (!lease.IsLive() || lease.m_Generation->Kind != RHIResourceKind::Commands || IsInUse(lease) ||
+            (lease.m_Generation->ValidatorOwner != nullptr || bool(lease.m_Generation->AccessValidator)) ||
             lease.m_Generation->Recording != RHIResourceGeneration::CommandState::Empty) return false;
         lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Recording;
+        lease.m_Generation->BoundDescriptorPool = nullptr;
+        if (lease.m_Generation->PendingStates.bucket_count() < 128u) {
+            lease.m_Generation->PendingStates.reserve(128u);
+        }
+        m_Owner->LastCmdAlias = commands;
+        m_Owner->LastCmdGen = lease.m_Generation;
         return true;
     }
     bool RHIResourceService::EndRecording(const void* commands, bool executable) {
         auto lease = AcquireNative(commands);
         if (!lease.IsLive() || lease.m_Generation->Kind != RHIResourceKind::Commands) return false;
-        executable = executable && !lease.m_Generation->AccessValidator && !lease.m_Generation->InRendering && lease.m_Generation->Recording == RHIResourceGeneration::CommandState::Recording;
+        const bool hasValidator = (lease.m_Generation->ValidatorOwner != nullptr || bool(lease.m_Generation->AccessValidator));
+        executable = executable && !hasValidator && !lease.m_Generation->InRendering && lease.m_Generation->Recording == RHIResourceGeneration::CommandState::Recording;
         lease.m_Generation->Recording = executable ? RHIResourceGeneration::CommandState::Executable : RHIResourceGeneration::CommandState::Abandoned;
         return executable;
     }
@@ -456,9 +732,15 @@ namespace Kite::RHI {
         return lease.IsLive() && lease.m_Generation->Kind == RHIResourceKind::Commands &&
             lease.m_Generation->Recording == RHIResourceGeneration::CommandState::Recording;
     }
+    bool RHIResourceService::IsRecording(const RHIResourceLease& commandLease) const {
+        return IsOwnerThread() && commandLease.IsLive() &&
+            commandLease.GetHandle().Epoch == GetEpoch() &&
+            commandLease.m_Generation->Kind == RHIResourceKind::Commands &&
+            commandLease.m_Generation->Recording == RHIResourceGeneration::CommandState::Recording;
+    }
     bool RHIResourceService::SetRendering(const void* commands, bool rendering) {
         auto command = AcquireNative(commands);
-        if (!IsRecording(commands) || command.m_Generation->InRendering == rendering) return false;
+        if (!RHIRecordingState::IsRecordingLease(command) || command.m_Generation->InRendering == rendering) return false;
         command.m_Generation->InRendering = rendering;
         return true;
     }
@@ -517,110 +799,117 @@ namespace Kite::RHI {
         return lease.IsLive() && lease.m_Generation->Kind == RHIResourceKind::Commands &&
             lease.m_Generation->Recording == RHIResourceGeneration::CommandState::Executable;
     }
+    bool RHIResourceService::IsExecutable(const RHIResourceLease& commandLease) const {
+        return IsOwnerThread() && commandLease.IsLive() &&
+            commandLease.GetHandle().Epoch == GetEpoch() &&
+            commandLease.m_Generation->Kind == RHIResourceKind::Commands &&
+            commandLease.m_Generation->Recording == RHIResourceGeneration::CommandState::Executable;
+    }
     bool RHIResourceService::RecordUse(const void* commands, const RHIResourceLease& resource) {
-        auto lease = AcquireNative(commands);
-        if (!lease.IsLive() || lease.m_Generation->Kind != RHIResourceKind::Commands ||
-            lease.m_Generation->Recording != RHIResourceGeneration::CommandState::Recording) return false;
-        if (!resource.IsLive()) { lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned; return false; }
-        if (lease.GetHandle() == resource.GetHandle()) return false;
-        auto& uses = lease.m_Generation->RecordedUses;
-        const bool alreadyPinnedSole = uses.m_State && uses.m_State.use_count() == 1 &&
-            uses.m_State->Unique.contains(resource.m_Generation.get());
-        if (lease.m_Generation->AccessValidator) {
-            if (!RHIRecordingState::EnsureAccessCache(resource)) {
-                lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-                return false;
-            }
-            for (const auto& entry : resource.m_Generation->CachedAccesses) {
-                auto depGen = entry.WeakGen.lock();
-                if (!depGen || !depGen->Live || !depGen->Owner || !depGen->Owner->Live) {
-                    lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-                    return false;
-                }
-                const RHIResourceAccess access{RHIResourceLease(std::move(depGen)), entry.Texture, entry.Buffer, entry.Access, entry.Layout};
-                if (!lease.m_Generation->AccessValidator(access)) {
-                    lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-                    return false;
-                }
-            }
-        }
-        if (alreadyPinnedSole) return true;
-        if (!uses.m_State) { uses.m_State = std::make_shared<RHIRecordingState>(); uses.m_State->Excluded = lease.m_Generation.get(); }
-        if (!AppendPin(uses, resource)) {
-            uses.Reset();
-            lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-            return false;
-        }
-        return true;
+        auto command = AcquireNative(commands);
+        if (!command.IsLive()) return false;
+        return RHIRecordingState::RecordUseWithState(*this, command, resource, command.m_Generation->RecordedUses.m_State);
     }
     bool RHIResourceService::RecordNativeUse(const void* commands, const void* alias) {
         if (!IsOwnerThread()) return false;
         if (!alias) return true;
         auto command = AcquireNative(commands);
-        if (!command) return !m_Owner || !m_Owner->Aliases.contains(commands);
         auto resource = AcquireNative(alias);
-        if (!resource && m_Owner->Aliases.contains(alias)) {
-            command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-            return false;
-        }
-        if (command.m_Generation->AccessValidator && !resource) {
-            command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-            return false;
-        }
-        if (command.m_Generation->AccessValidator && resource) {
-            auto& generation = *resource.m_Generation;
-            bool typed = generation.Kind == RHIResourceKind::Texture || generation.Kind == RHIResourceKind::Buffer ||
-                generation.Kind == RHIResourceKind::Sampler || generation.Kind == RHIResourceKind::Layout ||
-                generation.Kind == RHIResourceKind::Pool || generation.Kind == RHIResourceKind::Pipeline ||
-                generation.Kind == RHIResourceKind::Streamer ||
-                (generation.Kind == RHIResourceKind::DescriptorSet && generation.ManagedDescriptorSet) ||
-                (generation.Kind == RHIResourceKind::View && generation.ViewAccess.has_value());
-            if (generation.NativeTexture || generation.NativeBuffer) {
-                typed = typed && (alias == generation.NativeTexture || alias == generation.NativeBuffer || generation.Views.contains(alias));
-            } else {
-                if (!RHIRecordingState::EnsureAccessCache(resource)) {
-                    command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-                    return false;
-                }
-                typed = typed && generation.CachedTypedValid &&
-                    (!generation.ManagedDescriptorSet || generation.CachedManagedComplete);
-            }
-            if (!typed) {
-                command.m_Generation->Recording = RHIResourceGeneration::CommandState::Abandoned;
-                return false;
-            }
-        }
-        if (resource && resource.m_Generation->Views.contains(alias)) {
-            const auto [access, layout] = resource.m_Generation->Views.at(alias);
-            if (!ValidateAccess(commands, alias, access, layout)) return false;
-        }
-        return !resource || RecordUse(commands, resource);
+        bool needPin = false;
+        if (!RHIRecordingState::PrepareNativeUseResolved(m_Owner.get(), command, commands, resource, alias, needPin)) return false;
+        if (!needPin) return true;
+        return RHIRecordingState::RecordUseWithState(*this, command, resource, command.m_Generation->RecordedUses.m_State);
     }
     bool RHIResourceService::MarkDescriptorSet(const RHIResourceLease& lease, std::vector<std::pair<nri::DescriptorType,uint32_t>> ranges) {
         if (!IsOwnerThread() || !lease.IsLive() || lease.m_Generation->Kind!=RHIResourceKind::DescriptorSet) return false;
         lease.m_Generation->ManagedDescriptorSet=true;
         lease.m_Generation->DescriptorRanges=std::move(ranges);
         lease.m_Generation->AccessCacheValid=false;
+        lease.m_Generation->UniqueDepsCacheValid=false;
         m_Owner->AccessCacheMutationSeq.fetch_add(1, std::memory_order_release);
         return true;
     }
     bool RHIResourceService::RecordDescriptorUse(const void* commands, const void* alias) {
-        const auto resource=AcquireNative(alias);
-        if (HasAccessValidator(commands) && (!resource.IsLive() ||
-            (!resource.m_Generation->ViewAccess &&
-                ((resource.m_Generation->Kind!=RHIResourceKind::Texture && resource.m_Generation->Kind!=RHIResourceKind::Buffer) ||
-                !resource.m_Generation->Views.contains(alias))))) {
-            EndRecording(commands,false); return false;
+        if (!IsOwnerThread()) return false;
+        if (!alias) return true;
+        const auto command = AcquireNative(commands);
+        const auto resource = AcquireNative(alias);
+        if (!RHIRecordingState::CheckDescriptorAlias(command, resource, alias)) {
+            RHIRecordingState::AbandonCommand(command);
+            return false;
         }
-        return RecordNativeUse(commands,alias);
+        bool needPin = false;
+        if (!RHIRecordingState::PrepareNativeUseResolved(m_Owner.get(), command, commands, resource, alias, needPin)) return false;
+        if (!needPin) return true;
+        return RHIRecordingState::RecordUseWithState(*this, command, resource, command.m_Generation->RecordedUses.m_State);
     }
     bool RHIResourceService::RecordDescriptorSetUse(const void* commands, const void* alias) {
-        const auto resource=AcquireNative(alias);
-        if (HasAccessValidator(commands) && (!resource.IsLive() ||
-            resource.m_Generation->Kind!=RHIResourceKind::DescriptorSet || !resource.m_Generation->ManagedDescriptorSet)) {
-            EndRecording(commands,false); return false;
+        if (!IsOwnerThread()) return false;
+        if (!alias) return true;
+        const auto command = AcquireNative(commands);
+        const auto resource = AcquireNative(alias);
+        if (!RHIRecordingState::CheckDescriptorSetAlias(command, resource)) {
+            RHIRecordingState::AbandonCommand(command);
+            return false;
         }
-        return RecordNativeUse(commands,alias);
+        bool needPin = false;
+        if (!RHIRecordingState::PrepareNativeUseResolved(m_Owner.get(), command, commands, resource, alias, needPin)) return false;
+        if (!needPin) return true;
+        return RHIRecordingState::RecordUseWithState(*this, command, resource, command.m_Generation->RecordedUses.m_State);
+    }
+    bool RHIResourceService::RecordDescriptorPoolBind(const void* commands, const void* poolAlias, bool& outAlreadyBound) {
+        outAlreadyBound = false;
+        if (!IsOwnerThread()) return false;
+        if (!poolAlias) return true;
+        auto command = AcquireNative(commands);
+        if (!RHIRecordingState::IsRecordingLease(command)) return false;
+        if (command.m_Generation->BoundDescriptorPool == poolAlias) {
+            outAlreadyBound = true;
+            return true;
+        }
+        auto resource = AcquireNative(poolAlias);
+        bool needPin = false;
+        if (!RHIRecordingState::PrepareNativeUseResolved(m_Owner.get(), command, commands, resource, poolAlias, needPin)) return false;
+        if (needPin && !RHIRecordingState::RecordUseWithState(*this, command, resource, command.m_Generation->RecordedUses.m_State)) return false;
+        command.m_Generation->BoundDescriptorPool = poolAlias;
+        return true;
+    }
+    bool RHIResourceService::IsDescriptorRangeUnchanged(const RHIResourceLease& setLease,
+                                                          uint32_t range,
+                                                          uint32_t baseSlot,
+                                                          nri::Descriptor* const* descriptors,
+                                                          uint32_t count) const {
+        if (!IsOwnerThread() || !setLease.IsLive() || setLease.GetHandle().Epoch != GetEpoch() ||
+            setLease.m_Generation->Kind != RHIResourceKind::DescriptorSet || IsInUse(setLease) ||
+            !descriptors || count == 0u) {
+            return false;
+        }
+        if (static_cast<bool>(ScopedRHIFault::CurrentHook()) || !IsRHIOperationAllowed("UpdateDescriptorRanges")) {
+            return false;
+        }
+        const auto* gen = setLease.m_Generation.get();
+        if (!gen->ManagedDescriptorSet || range >= gen->DescriptorRanges.size()) {
+            return false;
+        }
+        const auto [expected, rangeCount] = gen->DescriptorRanges[range];
+        (void)expected;
+        if (baseSlot > rangeCount || count > rangeCount - baseSlot) {
+            return false;
+        }
+        const uint64_t ownerEpoch = GetEpoch();
+        for (uint32_t i = 0u; i < count; ++i) {
+            const uint64_t key = (static_cast<uint64_t>(range) << 32) | (baseSlot + i);
+            const auto aliasIt = gen->RangeAliases.find(key);
+            if (aliasIt == gen->RangeAliases.end() || aliasIt->second != descriptors[i]) {
+                return false;
+            }
+            const auto rangeIt = gen->Ranges.find(key);
+            if (rangeIt == gen->Ranges.end() || rangeIt->second.size() != 1u ||
+                !rangeIt->second.front().IsLive() || rangeIt->second.front().GetHandle().Epoch != ownerEpoch) {
+                return false;
+            }
+        }
+        return true;
     }
     void RHIResourceService::DefineViewAccess(const void* alias, nri::AccessBits access, nri::Layout layout) {
         auto resource = AcquireNative(alias);
@@ -702,6 +991,14 @@ namespace Kite::RHI {
         command.m_Generation->AccessValidator = std::move(validator);
         return true;
     }
+    bool RHIResourceService::SetGraphScope(const void* commands, const void* owner) {
+        auto command = AcquireNative(commands);
+        if (!owner || !IsRecording(commands) ||
+            (command.m_Generation->ValidatorOwner && command.m_Generation->ValidatorOwner != owner)) return false;
+        command.m_Generation->ValidatorOwner = owner;
+        command.m_Generation->AccessValidator = {};
+        return true;
+    }
     void RHIResourceService::ClearAccessValidator(const void* commands, const void* owner) {
         auto command = AcquireNative(commands);
         if (command.IsLive() && command.m_Generation->ValidatorOwner == owner) {
@@ -711,7 +1008,7 @@ namespace Kite::RHI {
     }
     bool RHIResourceService::HasAccessValidator(const void* commands) const {
         auto command = AcquireNative(commands);
-        return command.IsLive() && bool(command.m_Generation->AccessValidator);
+        return command.IsLive() && (command.m_Generation->ValidatorOwner != nullptr || bool(command.m_Generation->AccessValidator));
     }
     bool RHIResourceService::ValidateAccess(const void* commands, const void* alias, nri::AccessBits access, nri::Layout layout) {
         auto command = AcquireNative(commands);
@@ -731,11 +1028,9 @@ namespace Kite::RHI {
     }
     bool RHIResourceService::SnapshotSubmission(const void* const* commands, uint32_t count, RHIRecordingLease& pins) const {
         if (!IsOwnerThread() || (count && !commands)) return false;
-        std::unordered_set<const void*> unique;
-        for (uint32_t i = 0; i < count; ++i) {
-            if (!unique.insert(commands[i]).second) return false;
-            if (!IsExecutable(commands[i])) return false;
-            auto lease = AcquireNative(commands[i]);
+        auto appendCmd = [&](const void* cmdPtr) -> bool {
+            if (!IsExecutable(cmdPtr)) return false;
+            auto lease = AcquireNative(cmdPtr);
             if (!AppendPin(pins, lease)) return false;
             const auto& uses = lease.m_Generation->RecordedUses;
             if (uses.m_State && !uses.m_State->Resources.empty()) {
@@ -744,15 +1039,28 @@ namespace Kite::RHI {
                 } else if (pins.m_State.use_count() > 1) {
                     auto replacement = std::make_shared<RHIRecordingState>();
                     replacement->Excluded = pins.m_State->Excluded;
+                    replacement->Resources.reserve(pins.m_State->Resources.size() + uses.m_State->Resources.size());
+                    replacement->Unique.reserve(pins.m_State->Unique.size() + uses.m_State->Resources.size());
                     for (const auto& prior : pins.m_State->Resources) {
                         if (!replacement->Append(prior)) return false;
                     }
                     pins.m_State = std::move(replacement);
                 }
+                pins.m_State->Resources.reserve(pins.m_State->Resources.size() + uses.m_State->Resources.size());
+                pins.m_State->Unique.reserve(pins.m_State->Unique.size() + uses.m_State->Resources.size());
                 for (const auto& resource : uses.m_State->Resources) {
                     if (!pins.m_State->AppendFlat(resource)) return false;
                 }
             }
+            return true;
+        };
+        if (count == 1u) {
+            return appendCmd(commands[0]);
+        }
+        std::unordered_set<const void*> unique;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!unique.insert(commands[i]).second) return false;
+            if (!appendCmd(commands[i])) return false;
         }
         return true;
     }
@@ -761,6 +1069,7 @@ namespace Kite::RHI {
             auto lease = AcquireNative(commands[i]);
             if (lease.IsLive()) {
                 lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Submitted;
+                lease.m_Generation->BoundDescriptorPool = nullptr;
                 lease.m_Generation->RecordedUses.Reset();
                 lease.m_Generation->PendingStates.clear();
             }
@@ -771,6 +1080,7 @@ namespace Kite::RHI {
         if (lease.IsLive() && !IsInUse(lease)) {
             lease.m_Generation->Recording = RHIResourceGeneration::CommandState::Empty;
             lease.m_Generation->InRendering = false;
+            lease.m_Generation->BoundDescriptorPool = nullptr;
             lease.m_Generation->RecordedUses.Reset();
             lease.m_Generation->PendingStates.clear();
         }
@@ -864,6 +1174,7 @@ namespace Kite::RHI {
         }
         for (auto& [key, vals] : pendingAccesses) lease.m_Generation->RangeAccesses[key] = std::move(vals);
         lease.m_Generation->AccessCacheValid = false;
+        lease.m_Generation->UniqueDepsCacheValid = false;
         lease.m_Generation->CachedAccesses.clear();
         lease.m_Generation->CachedAccessBuffers.clear();
         lease.m_Generation->CachedUniqueDeps.clear();
@@ -872,16 +1183,40 @@ namespace Kite::RHI {
     void RHIResourceService::CollectAfterDrain() {
         auto owner = m_Owner;
         if (!owner || owner->Thread != std::this_thread::get_id()) return;
+        if (!owner->HasRetired.load(std::memory_order_acquire) &&
+            !owner->HasExpiredAliasKeys.load(std::memory_order_acquire)) {
+            return;
+        }
         for (;;) {
+            if (!owner->HasRetired.load(std::memory_order_acquire)) break;
             std::vector<std::function<void()>> releases;
-            { std::lock_guard lock(owner->Mutex); releases.swap(owner->Retired); }
+            {
+                std::lock_guard lock(owner->Mutex);
+                releases.swap(owner->Retired);
+                owner->HasRetired.store(false, std::memory_order_release);
+            }
             if (releases.empty()) break;
             for (auto& release : releases) release();
             // Destructors of captured dependencies may enqueue another batch.
         }
-        for (auto it = owner->Aliases.begin(); it != owner->Aliases.end();)
-            if (it->second.expired()) it = owner->Aliases.erase(it); else ++it;
-        owner->NextFreeSlotHint = 0u;
+        if (owner->HasExpiredAliasKeys.load(std::memory_order_acquire)) {
+            std::vector<const void*> keys;
+            uint32_t minFreedSlot = UINT32_MAX;
+            {
+                std::lock_guard lock(owner->Mutex);
+                keys.swap(owner->ExpiredAliasKeys);
+                owner->HasExpiredAliasKeys.store(false, std::memory_order_release);
+                minFreedSlot = std::exchange(owner->MinFreedSlotHint, UINT32_MAX);
+            }
+            for (const void* key : keys) {
+                if (auto it = owner->Aliases.find(key); it != owner->Aliases.end() && it->second.expired()) {
+                    owner->Aliases.erase(it);
+                }
+            }
+            if (minFreedSlot < owner->NextFreeSlotHint) {
+                owner->NextFreeSlotHint = minFreedSlot;
+            }
+        }
     }
     void RHIResourceService::CloseAfterDrain() {
         auto owner = m_Owner;
@@ -893,6 +1228,8 @@ namespace Kite::RHI {
         std::stable_sort(resources.begin(), resources.end(), [](const auto& a, const auto& b) { return a->Kind > b->Kind; });
         for (auto& resource : resources) resource->Retire();
         CollectAfterDrain();
+        owner->LastCmdAlias = nullptr;
+        owner->LastCmdGen.reset();
         owner->Aliases.clear();
         auto destroy = std::move(owner->DestroyDevice);
         if (destroy) destroy();
@@ -1003,8 +1340,8 @@ bool RHIResourceService::IsHostBackedBuffer(const RHIResourceLease& resource) co
 bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::TextureBarrierDesc& request,
     std::vector<nri::TextureBarrierDesc>& barriers) {
     auto command = AcquireNative(commands), resource = AcquireNative(request.texture);
-    if (!IsRecording(commands) || !resource.IsLive() || !resource.m_Generation->State.Defined || request.srcQueue || request.dstQueue) return false;
-    if (!ValidateAccess(commands, request.texture, request.after.access, request.after.layout)) return false;
+    if (!RHIRecordingState::IsRecordingLease(command) || !resource.IsLive() || !resource.m_Generation->State.Defined || request.srcQueue || request.dstQueue) return false;
+    if (!RHIRecordingState::ValidateAccessResolved(command, resource, request.after.access, request.after.layout)) return false;
     auto* target = resource.m_Generation.get();
     if (target->State.Defined && target->State.Texture &&
         target->State.Mips == 1u && target->State.Layers == 1u &&
@@ -1134,6 +1471,10 @@ bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::T
 
     auto coalesceAndAppend = [&](std::vector<nri::TextureBarrierDesc>& src) {
         if (src.empty()) return;
+        if (src.size() == 1u) {
+            barriers.push_back(src[0]);
+            return;
+        }
         auto sameTransition = [](const nri::TextureBarrierDesc& a, const nri::TextureBarrierDesc& b) {
             return a.planes == b.planes &&
                    SameState(a.before, b.before) &&
@@ -1255,8 +1596,8 @@ bool RHIResourceService::NeedsGraphicsQueueTransition(const void* commands, nri:
 bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::BufferBarrierDesc& request,
     std::vector<nri::BufferBarrierDesc>& barriers) {
     auto command = AcquireNative(commands), resource = AcquireNative(request.buffer);
-    if (!IsRecording(commands) || !resource.IsLive() || !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) return false;
-    if (!ValidateAccess(commands, request.buffer, request.after.access)) return false;
+    if (!RHIRecordingState::IsRecordingLease(command) || !resource.IsLive() || !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) return false;
+    if (!RHIRecordingState::ValidateAccessResolved(command, resource, request.after.access, nri::Layout::UNDEFINED)) return false;
     auto* target = resource.m_Generation.get();
     auto& pending = command.m_Generation->PendingStates;
     auto found = pending.find(target);
@@ -1292,12 +1633,12 @@ bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::Buf
 bool RHIResourceService::ValidateBufferReadyForAccess(const void* commands, const void* bufferAlias, nri::AccessBits requiredAccess) {
     auto command = AcquireNative(commands);
     auto resource = AcquireNative(bufferAlias);
-    if (!IsRecording(commands) || !HasAccessValidator(commands) || !resource.IsLive() ||
+    if (!RHIRecordingState::IsRecordingLease(command) || !RHIRecordingState::HasValidatorLease(command) || !resource.IsLive() ||
         !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) {
-        EndRecording(commands, false);
+        RHIRecordingState::AbandonCommand(command);
         return false;
     }
-    if (!ValidateAccess(commands, bufferAlias, requiredAccess)) {
+    if (!RHIRecordingState::ValidateAccessResolved(command, resource, requiredAccess, nri::Layout::UNDEFINED)) {
         return false;
     }
     auto* target = resource.m_Generation.get();
@@ -1316,6 +1657,17 @@ bool RHIResourceService::ValidateBufferReadyForAccess(const void* commands, cons
 std::shared_ptr<RHIStateSubmission> RHIResourceService::PrepareSubmissionStates(const void* const* commands, uint32_t count) const {
     if (!IsOwnerThread()) return {};
     auto result = std::make_shared<RHIStateSubmission>();
+    if (count == 1u) {
+        auto command = AcquireNative(commands[0]);
+        if (!command.IsLive()) return {};
+        const auto& pendingStates = command.m_Generation->PendingStates;
+        result->Published.reserve(pendingStates.size());
+        for (const auto& [target, pending] : pendingStates) {
+            if (!pending.Resource.IsLive() || pending.BaseVersion != target->State.Version) return {};
+            result->Published.push_back(pending);
+        }
+        return result;
+    }
     std::unordered_map<RHIResourceGeneration*, size_t> predicted;
     for (uint32_t i = 0; i < count; ++i) {
         auto command = AcquireNative(commands[i]); if (!command.IsLive()) return {};

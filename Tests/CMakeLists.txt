@@ -2414,6 +2414,29 @@ add_test(
 )
 set_tests_properties(KiteReversedZPrecisionTests PROPERTIES LABELS "m36b;gpu;validation" TIMEOUT 300)
 
+add_executable(KiteM36BBlackboardAndZeroAllocTests
+    src/Test_M36BBlackboardAndZeroAlloc.cpp
+)
+target_link_libraries(KiteM36BBlackboardAndZeroAllocTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM36BBlackboardAndZeroAllocTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM36BBlackboardAndZeroAllocTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM36BBlackboardAndZeroAllocTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM36BBlackboardAndZeroAllocTests
+    COMMAND KiteM36BBlackboardAndZeroAllocTests
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM36BBlackboardAndZeroAllocTests PROPERTIES LABELS "m36b;gpu;validation" TIMEOUT 300)
+
 add_executable(KiteM44LiveVPAGAndLWCTests
     src/Test_M44LiveVPAGAndLWC.cpp
 )

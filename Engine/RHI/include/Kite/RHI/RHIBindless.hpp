@@ -279,6 +279,13 @@ namespace Kite::RHI {
         std::vector<uint32_t> m_MaterialFreeList;
 
         std::deque<DeferredRetirement> m_PendingRetirements;
+        struct PopulatedSpace9CacheEntry {
+            uint64_t Epoch = 0;
+            uint64_t ResourceGeneration = 0;
+            RHIResourceHandle MaterialHeapHandle{};
+            RHIResourceHandle ParamHeapHandle{};
+        };
+        std::unordered_map<uint64_t, PopulatedSpace9CacheEntry> m_PopulatedSpace9Sets;
         BindlessRegistryDiagnostics m_Diagnostics{};
         mutable std::mutex m_Mutex;
     };

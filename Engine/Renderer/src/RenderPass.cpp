@@ -132,7 +132,6 @@ namespace Kite {
                     }
                 }
                 if (firstLivePass != UINT32_MAX) {
-                    passContext.Graph->PrepareForQueueSwitch();
                     auto* queueCmd = passContext.View->EnsureQueueForGraphPass(
                         *passContext.Graph, passContext.Graph->GetPassName(firstLivePass));
                     if (!queueCmd) {

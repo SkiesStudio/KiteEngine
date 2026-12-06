@@ -130,6 +130,7 @@ namespace Kite {
     void GPUClusterDAGSelector::Shutdown() {
         m_Prepared = false;
         m_PreparedInstanceCount = 0u;
+        m_ActiveBVHDepth = kClusterDAGBVHMaxDepth;
         m_HasHistoryHiZ = false;
         m_HasCurrentHiZ = false;
         m_ActiveArenaLease.Reset();
@@ -415,7 +416,8 @@ namespace Kite {
                                         const RHI::RHIBuffer& instancesBuffer,
                                         const ConservativeHiZPyramid* hiZPyramid,
                                         const RHI::RHIBuffer* deformedArena,
-                                        const VirtualGeometrySceneBindings* vgBindings) {
+                                        const VirtualGeometrySceneBindings* vgBindings,
+                                        uint32_t maxActiveBVHDepth) {
         if (!IsValid()) return false;
         if (!geometryArena.IsValid() || !instancesBuffer.IsValid()) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: invalid arena or instances buffer.";
@@ -427,6 +429,7 @@ namespace Kite {
         }
 
         if (!BeginFrame()) return false;
+        m_ActiveBVHDepth = std::clamp(maxActiveBVHDepth, 1u, kClusterDAGBVHMaxDepth);
         auto& slot = m_Slots[m_ActiveSlot];
         auto* pool = m_DescriptorRing.GetActivePool();
         if (!pool) return false;
@@ -767,15 +770,24 @@ namespace Kite {
         nri::DescriptorSet* s8Set = (phase == 0u) ? slot.Space8Set : slot.Space8Phase2Set;
         nri::DescriptorSet* s8TravSet = (phase == 0u) ? slot.Space8TraverseSet : slot.Space8Phase2TraverseSet;
 
-        auto uavBarrier = [&](const RHI::RHIBuffer& buf) {
-            commands.TransitionBuffer(buf.GetNative(),
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::ComputeShader,
-                                      RHI::RHIPipelineStage::ComputeShader);
+        thread_local RHI::RHIBarrierGroup group;
+        auto addUAV = [&](const RHI::RHIBuffer& buf) {
+            if (nri::Buffer* b = buf.GetNative()) {
+                group.AddBuffer(b,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::ComputeShader,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+        };
+        auto flushBarriers = [&]() {
+            if (!group.IsEmpty()) {
+                commands.PipelineBarrier(group);
+                group.Clear();
+            }
         };
 
-        for (uint32_t levelPass = 0u; levelPass < kClusterDAGBVHMaxDepth; ++levelPass) {
+        for (uint32_t levelPass = 0u; levelPass < m_ActiveBVHDepth; ++levelPass) {
             const uint32_t srcQueue = levelPass & 1u;
             const uint32_t dstQueue = 1u - srcQueue;
             const GPUBVHTraversePushConstants push{ srcQueue, dstQueue, levelPass, m_EffectiveMaxQueueNodes, phase, 0u, 0u, 0u };
@@ -787,13 +799,17 @@ namespace Kite {
             commands.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
             commands.Dispatch(1u, 1u, 1u);
 
-            commands.TransitionBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIAccess::ArgumentBuffer,
-                                      RHI::RHIPipelineStage::ComputeShader,
-                                      RHI::RHIPipelineStage::Indirect);
-            uavBarrier(slot.QueueCountsBuffer);
-            uavBarrier((srcQueue == 0u) ? slot.NodeQueueABuffer : slot.NodeQueueBBuffer);
+            group.Clear();
+            if (nri::Buffer* argsBuf = slot.BVHDispatchArgsBuffer.GetNative()) {
+                group.AddBuffer(argsBuf,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIAccess::ArgumentBuffer,
+                                RHI::RHIPipelineStage::ComputeShader,
+                                RHI::RHIPipelineStage::Indirect);
+            }
+            addUAV(slot.QueueCountsBuffer);
+            addUAV((srcQueue == 0u) ? slot.NodeQueueABuffer : slot.NodeQueueBBuffer);
+            flushBarriers();
 
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_TraverseLayout);
             RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Space2TraverseSet, nri::BindPoint::COMPUTE);
@@ -807,13 +823,17 @@ namespace Kite {
                 return false;
             }
 
-            commands.TransitionBuffer(slot.BVHDispatchArgsBuffer.GetNative(),
-                                      RHI::RHIAccess::ArgumentBuffer,
-                                      RHI::RHIAccess::ShaderResourceStorage,
-                                      RHI::RHIPipelineStage::Indirect,
-                                      RHI::RHIPipelineStage::ComputeShader);
-            uavBarrier(slot.QueueCountsBuffer);
-            uavBarrier((dstQueue == 0u) ? slot.NodeQueueABuffer : slot.NodeQueueBBuffer);
+            group.Clear();
+            if (nri::Buffer* argsBuf = slot.BVHDispatchArgsBuffer.GetNative()) {
+                group.AddBuffer(argsBuf,
+                                RHI::RHIAccess::ArgumentBuffer,
+                                RHI::RHIAccess::ShaderResourceStorage,
+                                RHI::RHIPipelineStage::Indirect,
+                                RHI::RHIPipelineStage::ComputeShader);
+            }
+            addUAV(slot.QueueCountsBuffer);
+            addUAV((dstQueue == 0u) ? slot.NodeQueueABuffer : slot.NodeQueueBBuffer);
+            flushBarriers();
         }
         return true;
     }
