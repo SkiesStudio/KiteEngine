@@ -1,10 +1,15 @@
 add_library(KiteRHI OBJECT
     src/RHIDevice.cpp
+    src/RHIDeviceSubmit.cpp
     src/RHIResource.cpp
+    src/RHIResourceStateTracking.cpp
     src/RHIValidation.cpp
     src/RHISurface.cpp
     src/RHISwapChain.cpp
     src/RHIShader.cpp
+    src/RHIShaderDxcCompile.cpp
+    src/RHIShaderCacheIO.cpp
+    src/RHIShaderReflection.cpp
     src/RHIShaderCache.cpp
     src/RHIShaderLibrary.cpp
     src/RHISlangCompiler.cpp
@@ -12,6 +17,7 @@ add_library(KiteRHI OBJECT
     src/RHIPipeline.cpp
     src/RHIBarrier.cpp
     src/RHICommandBuffer.cpp
+    src/RHICommandBufferSubmit.cpp
     src/RHIIndirectCommandBatch.cpp
     src/RHIFrameContext.cpp
     src/RHIPresentationContext.cpp
@@ -21,6 +27,7 @@ add_library(KiteRHI OBJECT
     src/RHIViewTargets.cpp
     src/RHISwitcher.cpp
     src/RHIMesh.cpp
+    src/RHIMeshProcedural.cpp
     src/RHISkinnedMesh.cpp
     src/RHISkinningPalettePool.cpp
     src/RHIMaterial.cpp

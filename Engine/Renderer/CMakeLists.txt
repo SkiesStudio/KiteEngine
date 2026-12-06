@@ -16,11 +16,17 @@ add_library(KiteRenderer OBJECT
     src/MaterialCache.cpp
     src/RenderCapabilities.cpp
     src/RenderContracts.cpp
+    src/RenderContracts_Reflections.cpp
+    src/RenderContracts_PlanarReflection.cpp
+    src/RenderContracts_FroxelAndGI.cpp
     src/CanvasRenderer.cpp
     src/CanvasRenderPacket.cpp
     src/RenderGraph.cpp
+    src/RenderGraphCompile.cpp
+    src/RenderGraphExecute.cpp
     src/RenderTransientGraph.cpp
     src/RenderTransientFrame.cpp
+    src/RenderTransientFrameExecution.cpp
     src/RenderPass.cpp
     src/LightingService.cpp
     src/IESProfile.cpp
@@ -34,6 +40,7 @@ add_library(KiteRenderer OBJECT
     src/RenderDiagnostics.cpp
     src/RenderBackendPolicy.cpp
     src/GeometryVisibilityPolicy.cpp
+    src/GeometryVisibilityPolicy_Audit.cpp
     src/RenderQualityPreset.cpp
     src/LODSelection.cpp
     src/ViewContext.cpp

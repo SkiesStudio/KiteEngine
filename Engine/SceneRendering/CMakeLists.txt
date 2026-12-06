@@ -20,6 +20,7 @@ add_library(KiteSceneRendering OBJECT
     src/RHISceneRenderer.cpp
     src/RHISceneRenderer_VirtualGeometry.cpp
     src/RHISceneRendererAccessors.cpp
+    src/RHISceneRendererAccessors_PostAndPick.cpp
     src/RHISceneRendererView.cpp
     src/RHISceneRendererPasses.cpp
     src/RHISceneRendererPasses_RouteAndTargets.cpp
@@ -59,6 +60,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/PhysicalAtmospherePass.cpp
     src/Passes/VolumetricCloudPass.cpp
     src/Passes/PostProcessPass.cpp
+    src/Passes/PostProcessPass_CinematicAndLUT.cpp
     src/Passes/PostProcessPass_Stages.cpp
     src/Passes/ReflectionCapturePass.cpp
     src/Passes/DDGIPass.cpp
@@ -104,6 +106,7 @@ add_library(KiteSceneRendering OBJECT
     src/VisibilityBufferPass_Raster.cpp
     src/VisibilityBufferPass_MeshRasterAndStage1.cpp
     src/VisibilityBufferPass_TwoStageAndBinning.cpp
+    src/VisibilityBufferPass_BinningAndTileClassify.cpp
     src/VisBufferSWRasterizer.cpp
     src/VisBufferSWRasterizer_RecordAndReadback.cpp
     src/VisBufferSWRasterizer_Programmable.cpp
