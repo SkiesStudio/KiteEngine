@@ -536,12 +536,21 @@ namespace {
                         "Save mat_particle_mesh");
         }
 
-        // 4d. Cutout Opaque-alternative MaterialGraph -> Warning G004 (MG_VIS_SURFACE_TYPE)
+        // 4d. Cutout MaterialGraph -> VisBuffer-eligible in M36-C1.2 (ZERO G004 warnings)
         {
             MaterialGraphDocument doc = MaterialGraph::Create("CutoutMat");
             doc.SurfaceType = "Cutout";
             ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_cutout.kiteasset", doc, 91004ull),
                         "Save mat_cutout");
+        }
+
+        // 4d2. Additive MaterialGraph -> Warning G004 (MG_BINDLESS_SURFACE_TYPE)
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("AdditiveMat");
+            doc.SurfaceType = "Additive";
+            doc.DepthWrite = false;
+            ok &= Check(SaveMaterialGraphWithID(tmp.Root / "assets/mat_additive.kiteasset", doc, 91008ull),
+                        "Save mat_additive");
         }
 
         // 4e. Intentional Transparent MaterialGraph (no invalid nodes) -> ZERO G004 warnings
@@ -592,7 +601,8 @@ namespace {
                   << "  - Entity: 3\n    MaterialComponent:\n      AssetPath: \"mat_particle_mesh.kiteasset\"\n"
                   << "  - Entity: 4\n    MaterialComponent:\n      AssetPath: \"mat_cutout.kiteasset\"\n"
                   << "  - Entity: 5\n    MaterialComponent:\n      AssetPath: \"mat_transparent_ok.kiteasset\"\n"
-                  << "  - Entity: 6\n    VFXComponent:\n      BindingMode: Reference\n      EffectRef: sparks.kiteasset\n";
+                  << "  - Entity: 6\n    VFXComponent:\n      BindingMode: Reference\n      EffectRef: sparks.kiteasset\n"
+                  << "  - Entity: 7\n    MaterialComponent:\n      AssetPath: \"mat_additive.kiteasset\"\n";
             std::string err;
             ok &= Check(FileSystem::WriteTextFileAtomically(tmp.Root / "assets/Start.kitescene", scene.str(), &err),
                         "Write G004 scene");
@@ -626,8 +636,10 @@ namespace {
                     "Dual-lobe MaterialGraph must emit G004 (MG_VIS_DUAL_LOBE)");
         ok &= Check(hasG004For("mat_particle_mesh.kiteasset", "MG_BINDLESS_PARTICLE_NODE"),
                     "ParticleColor on mesh MaterialGraph must emit G004 (MG_BINDLESS_PARTICLE_NODE)");
-        ok &= Check(hasG004For("mat_cutout.kiteasset", "MG_VIS_SURFACE_TYPE"),
-                    "Cutout MaterialGraph must emit G004 (MG_VIS_SURFACE_TYPE)");
+        ok &= Check(!hasAnyG004For("mat_cutout.kiteasset"),
+                    "Cutout MaterialGraph is VisBuffer-eligible in M36-C1.2 and must NOT emit G004");
+        ok &= Check(hasG004For("mat_additive.kiteasset", "MG_BINDLESS_SURFACE_TYPE"),
+                    "Additive MaterialGraph must emit G004 (MG_BINDLESS_SURFACE_TYPE)");
         ok &= Check(!hasAnyG004For("mat_transparent_ok.kiteasset"),
                     "Transparent MaterialGraph without unsupported nodes must NOT emit G004");
         ok &= Check(!hasAnyG004For("mat_vfx_only.kiteasset"),
