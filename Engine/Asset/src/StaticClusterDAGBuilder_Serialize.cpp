@@ -41,6 +41,7 @@ namespace Kite {
             hdr.ClusterTriangleByteCount = static_cast<uint32_t>(data.ClusterTriangles.size());
             hdr.ClusterVertexBoundaryFlagCount = static_cast<uint32_t>(data.ClusterVertexBoundaryFlags.size());
             hdr.LeafSourceTriangleCount = static_cast<uint32_t>(data.LeafSourceTriangleIndices.size());
+            hdr.Flags = data.Flags;
             appendBytes(&hdr, sizeof(hdr));
         } else {
             ClusterDAGSectionHeaderV2 hdr{};
@@ -63,6 +64,7 @@ namespace Kite {
             hdr.Base.ClusterTriangleByteCount = static_cast<uint32_t>(data.ClusterTriangles.size());
             hdr.Base.ClusterVertexBoundaryFlagCount = static_cast<uint32_t>(data.ClusterVertexBoundaryFlags.size());
             hdr.Base.LeafSourceTriangleCount = static_cast<uint32_t>(data.LeafSourceTriangleIndices.size());
+            hdr.Base.Flags = data.Flags;
             hdr.QuantizeStepShift = data.QuantizeStepShift;
             hdr.QuantizedHeaderCount = static_cast<uint32_t>(data.QuantizedClusterHeaders.size());
             hdr.QuantizedVertexCount = static_cast<uint32_t>(data.QuantizedClusterVertices.size());
@@ -190,7 +192,7 @@ namespace Kite {
         if (hdr.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
             return fail("CDAG meshoptimizer version mismatch");
         }
-        if (hdr.Flags != 0u) {
+        if ((hdr.Flags & ~kStaticClusterDAGFlagPreserveArea) != 0u) {
             return fail("CDAG unsupported header flags");
         }
         if (hdr.MaterialRangeCount == 0u || hdr.NodeCount == 0u || hdr.RootNodeCount == 0u ||
@@ -240,6 +242,7 @@ namespace Kite {
         outData.MaxTriangles = hdr.MaxTriangles;
         outData.SourceVertexCount = hdr.SourceVertexCount;
         outData.SourceIndexCount = hdr.SourceIndexCount;
+        outData.Flags = hdr.Flags;
         std::memcpy(outData.SourceGeometryHash.Bytes.data(), hdr.SourceGeometryHash, 32u);
         std::memcpy(outData.ProfileHash.Bytes.data(), hdr.ProfileHash, 32u);
 

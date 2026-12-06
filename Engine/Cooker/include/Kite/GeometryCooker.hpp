@@ -44,6 +44,7 @@ namespace Kite {
         static const char* GetMeshOptimizerPinTag();
 
         static StaticMeshLODProfile MakeLODProfileForCookProfile(const ProjectCookProfileConfig& profile);
+        static StaticClusterDAGProfile MakeFoliageClusterDAGProfile(bool preserveArea = true, float areaScale = 1.0f);
 
         static SHA256Digest ComputeStaticMeshProductKey(uint64_t canonicalUUID,
                                                         const std::string& normalizedPath,

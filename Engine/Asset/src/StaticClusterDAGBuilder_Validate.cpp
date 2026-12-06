@@ -37,6 +37,11 @@ namespace Kite {
         h.UpdateU32(profile.MaxLevels);
         h.UpdateU32(profile.LockMaterialSeams ? 1u : 0u);
         h.UpdateU32(profile.LockOpenBorders ? 1u : 0u);
+        if (profile.PreserveArea) {
+            h.Update("PRESERVE_AREA_V1");
+            std::memcpy(&bits, &profile.PreserveAreaScale, sizeof(bits));
+            h.UpdateU32(bits);
+        }
         return h.Finalize();
     }
 
@@ -344,9 +349,10 @@ namespace Kite {
                 groupParentIndices.insert(groupParentIndices.end(), tmpExpanded.begin(), tmpExpanded.end());
             }
 
+            const bool preserveAreaMode = (data.Flags & kStaticClusterDAGFlagPreserveArea) != 0u;
             const std::vector<EdgeKey> childBoundary = ComputeOddBoundaryEdges(groupChildIndices);
             const std::vector<EdgeKey> parentBoundary = ComputeOddBoundaryEdges(groupParentIndices);
-            if (childBoundary != parentBoundary) {
+            if (!preserveAreaMode && childBoundary != parentBoundary) {
                 return fail("ClusterDAG broken seam: group parent/child exterior boundary loops do not match");
             }
             if (g.ExteriorBoundaryEdgeCount != static_cast<uint32_t>(childBoundary.size()) ||
@@ -406,6 +412,7 @@ namespace Kite {
             return fail("ClusterDAG root expansion failed to reach every leaf node");
         }
         if (isV2Quantized) {
+            const bool preserveAreaMode = (data.Flags & kStaticClusterDAGFlagPreserveArea) != 0u;
             std::vector<int32_t> expectedGrid(static_cast<size_t>(data.SourceVertexCount) * 3ull, 0);
             std::vector<uint8_t> seenGrid(data.SourceVertexCount, 0u);
             const double posTol = static_cast<double>(std::ldexp(1.0f, data.QuantizeStepShift)) * 0.5 + 1e-4;
@@ -427,29 +434,31 @@ namespace Kite {
                     if (!ExtractQuantizedDelta(qv, dx, dy, dz)) {
                         return fail("ClusterDAG v2 quantized position delta out of 14-bit range");
                     }
-                    const int64_t gx64 = static_cast<int64_t>(ch.OriginX) + static_cast<int64_t>(dx);
-                    const int64_t gy64 = static_cast<int64_t>(ch.OriginY) + static_cast<int64_t>(dy);
-                    const int64_t gz64 = static_cast<int64_t>(ch.OriginZ) + static_cast<int64_t>(dz);
-                    const int32_t gx = static_cast<int32_t>(gx64);
-                    const int32_t gy = static_cast<int32_t>(gy64);
-                    const int32_t gz = static_cast<int32_t>(gz64);
-                    if (seenGrid[gv] == 0u) {
-                        seenGrid[gv] = 1u;
-                        expectedGrid[gv * 3u + 0u] = gx;
-                        expectedGrid[gv * 3u + 1u] = gy;
-                        expectedGrid[gv * 3u + 2u] = gz;
-                    } else if (expectedGrid[gv * 3u + 0u] != gx ||
-                               expectedGrid[gv * 3u + 1u] != gy ||
-                               expectedGrid[gv * 3u + 2u] != gz) {
-                        return fail("ClusterDAG v2 seam-locked quantized position mismatch across clusters");
-                    }
-                    if (optionalSource) {
-                        const glm::vec3 decPos = DequantizePosition(ch, qv);
-                        const glm::vec3& srcPos = optionalSource->Vertices[gv];
-                        if (std::fabs(decPos.x - srcPos.x) > posTol ||
-                            std::fabs(decPos.y - srcPos.y) > posTol ||
-                            std::fabs(decPos.z - srcPos.z) > posTol) {
-                            return fail("ClusterDAG v2 dequantized position exceeds quantization tolerance");
+                    if (!preserveAreaMode || n.Level == 0u) {
+                        const int64_t gx64 = static_cast<int64_t>(ch.OriginX) + static_cast<int64_t>(dx);
+                        const int64_t gy64 = static_cast<int64_t>(ch.OriginY) + static_cast<int64_t>(dy);
+                        const int64_t gz64 = static_cast<int64_t>(ch.OriginZ) + static_cast<int64_t>(dz);
+                        const int32_t gx = static_cast<int32_t>(gx64);
+                        const int32_t gy = static_cast<int32_t>(gy64);
+                        const int32_t gz = static_cast<int32_t>(gz64);
+                        if (seenGrid[gv] == 0u) {
+                            seenGrid[gv] = 1u;
+                            expectedGrid[gv * 3u + 0u] = gx;
+                            expectedGrid[gv * 3u + 1u] = gy;
+                            expectedGrid[gv * 3u + 2u] = gz;
+                        } else if (expectedGrid[gv * 3u + 0u] != gx ||
+                                   expectedGrid[gv * 3u + 1u] != gy ||
+                                   expectedGrid[gv * 3u + 2u] != gz) {
+                            return fail("ClusterDAG v2 seam-locked quantized position mismatch across clusters");
+                        }
+                        if (optionalSource) {
+                            const glm::vec3 decPos = DequantizePosition(ch, qv);
+                            const glm::vec3& srcPos = optionalSource->Vertices[gv];
+                            if (std::fabs(decPos.x - srcPos.x) > posTol ||
+                                std::fabs(decPos.y - srcPos.y) > posTol ||
+                                std::fabs(decPos.z - srcPos.z) > posTol) {
+                                return fail("ClusterDAG v2 dequantized position exceeds quantization tolerance");
+                            }
                         }
                     }
                 }

@@ -21,6 +21,7 @@ add_library(KiteAsset OBJECT
     src/StaticMeshLODBuilder.cpp
     src/StaticMeshletBuilder.cpp
     src/StaticClusterDAGBuilder.cpp
+    src/StaticClusterDAGBuilder_Foliage.cpp
     src/StaticClusterDAGBuilder_Helpers.cpp
     src/StaticClusterDAGBuilder_Validate.cpp
     src/StaticClusterDAGBuilder_Serialize.cpp

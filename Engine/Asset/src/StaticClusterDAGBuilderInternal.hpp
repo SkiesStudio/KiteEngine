@@ -258,6 +258,20 @@ namespace Kite::Detail::ClusterDAG {
     uint32_t AlignUp4U32(uint32_t v);
     uint32_t AlignUp(uint32_t v, uint32_t a);
     bool ExtractQuantizedDelta(const QuantizedClusterVertex& v, int32_t& outDX, int32_t& outDY, int32_t& outDZ);
-    void PopulateQuantizedClusterData(const KiteMeshSource& source, StaticClusterDAGData& data);
+    void PopulateQuantizedClusterData(const KiteMeshSource& source,
+                                      StaticClusterDAGData& data,
+                                      std::span<const glm::vec3> clusterVertexPosOverrides = {});
+    bool SimplifyFoliageGroupPreserveArea(std::span<const glm::vec3> localPositions,
+                                         std::span<const float> localAttrs,
+                                         size_t attrCount,
+                                         std::span<const float> attrWeights,
+                                         std::span<const uint32_t> localChildIndices,
+                                         std::span<const uint8_t> interGroupLockedMask,
+                                         float targetRatio,
+                                         float maxAbsError,
+                                         float preserveAreaScale,
+                                         std::vector<uint32_t>& outSimplifiedIndices,
+                                         std::vector<glm::vec3>& outAdjustedPositions,
+                                         float& outAbsError);
 
 } // namespace Kite::Detail::ClusterDAG

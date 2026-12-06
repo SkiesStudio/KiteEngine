@@ -57,6 +57,10 @@ namespace Kite {
         data.SourceGeometryHash = ComputeSourceGeometryHash(source);
         data.ProfileHash = ComputeProfileHash(profile);
         data.MaterialRanges = flatBuild.Data.MaterialRanges;
+        if (profile.PreserveArea) {
+            data.Flags |= kStaticClusterDAGFlagPreserveArea;
+        }
+        std::vector<glm::vec3> clusterVertexPosOverrides;
 
         std::vector<uint8_t> globalLockedVerts(vertexCount, 0u);
         if (!lockedVertexMask.empty()) {
@@ -109,7 +113,7 @@ namespace Kite {
                     for (const auto& pr : pairs) {
                         bool ins = false;
                         const SrcEdgeInfo& info = srcEdgeInfo.FindOrInsert(MakeEdgeKeyU64(pr.first, pr.second), ins);
-                        if ((profile.LockOpenBorders && info.Count == 1u) ||
+                        if ((!profile.PreserveArea && profile.LockOpenBorders && info.Count == 1u) ||
                             (profile.LockMaterialSeams && info.MultiSlot != 0u)) {
                             globalLockedVerts[pr.first] = 1u;
                             globalLockedVerts[pr.second] = 1u;
@@ -175,8 +179,12 @@ namespace Kite {
             node.ConeCutoff = ml.ConeCutoff;
 
             for (uint32_t lv = 0u; lv < ml.VertexCount; ++lv) {
-                data.ClusterVertices.push_back(flatBuild.Data.MeshletVertices[ml.VertexOffset + lv]);
+                const uint32_t gv = flatBuild.Data.MeshletVertices[ml.VertexOffset + lv];
+                data.ClusterVertices.push_back(gv);
                 data.ClusterVertexBoundaryFlags.push_back(flatBuild.Data.MeshletVertexBoundaryFlags[ml.VertexOffset + lv]);
+                if (profile.PreserveArea) {
+                    clusterVertexPosOverrides.push_back(source.Vertices[gv]);
+                }
             }
             for (uint32_t lt = 0u; lt < ml.TriangleCount; ++lt) {
                 const uint32_t tb = ml.TriangleOffset + lt * 3u;
@@ -452,15 +460,20 @@ namespace Kite {
                     maxChildSelfError = std::max(maxChildSelfError, cn.SelfError);
                     for (uint32_t lv = 0u; lv < cn.VertexCount; ++lv) {
                         const uint32_t gv = data.ClusterVertices[cn.VertexOffset + lv];
+                        const glm::vec3 posVal = (profile.PreserveArea && cn.Level > 0u)
+                            ? clusterVertexPosOverrides[cn.VertexOffset + lv]
+                            : source.Vertices[gv];
                         if (globalToLocal[gv] == UINT32_MAX) {
                             const uint32_t localV = static_cast<uint32_t>(localToGlobal.size());
                             globalToLocal[gv] = localV;
                             localToGlobal.push_back(gv);
-                            localPositions.push_back(source.Vertices[gv]);
+                            localPositions.push_back(posVal);
                             if (attrCount > 0u) {
                                 const float* srcAttr = attrBuffer.data() + static_cast<size_t>(gv) * attrCount;
                                 localAttrs.insert(localAttrs.end(), srcAttr, srcAttr + attrCount);
                             }
+                        } else if (profile.PreserveArea && cn.Level > 0u) {
+                            localPositions[globalToLocal[gv]] = posVal;
                         }
                     }
                     for (uint32_t lt = 0u; lt < cn.TriangleCount; ++lt) {
@@ -557,13 +570,39 @@ namespace Kite {
 
                 std::vector<uint32_t> simplified;
                 float rawAbsErr = 0.0f;
-                if (!trySimplify(targetRatio, simplified, rawAbsErr)) {
-                    const float mildRatio = std::max(targetRatio, 0.75f);
-                    if (!trySimplify(mildRatio, simplified, rawAbsErr)) {
-                        for (uint32_t gv : localToGlobal) {
-                            globalToLocal[gv] = UINT32_MAX;
+                bool foliageSimplified = false;
+                if (profile.PreserveArea) {
+                    std::vector<uint8_t> interGroupLock(localVertCount, 0u);
+                    const auto& slotPosShared = slotLevelSharedPosLocks[work.MaterialSlot];
+                    for (uint32_t lv = 0u; lv < localVertCount; ++lv) {
+                        const uint32_t gv = localToGlobal[lv];
+                        if (globalLockedVerts[gv] != 0u || globalSharedFlag[gv] != 0u) {
+                            interGroupLock[lv] = 1u;
+                        } else if (hasDuplicatePositions &&
+                                   (globalLockedPosKeys.count(vertexPosKeys[gv]) != 0u ||
+                                    slotPosShared.count(vertexPosKeys[gv]) != 0u)) {
+                            interGroupLock[lv] = 1u;
                         }
-                        continue;
+                    }
+                    std::vector<glm::vec3> adjustedPos;
+                    foliageSimplified = SimplifyFoliageGroupPreserveArea(
+                        localPositions, localAttrs, attrCount, attrWeights,
+                        localChildIndices, interGroupLock,
+                        targetRatio, maxAbsError, profile.PreserveAreaScale,
+                        simplified, adjustedPos, rawAbsErr);
+                    if (foliageSimplified) {
+                        localPositions = std::move(adjustedPos);
+                    }
+                }
+                if (!foliageSimplified) {
+                    if (!trySimplify(targetRatio, simplified, rawAbsErr)) {
+                        const float mildRatio = std::max(targetRatio, 0.75f);
+                        if (!trySimplify(mildRatio, simplified, rawAbsErr)) {
+                            for (uint32_t gv : localToGlobal) {
+                                globalToLocal[gv] = UINT32_MAX;
+                            }
+                            continue;
+                        }
                     }
                 }
 
@@ -696,6 +735,9 @@ namespace Kite {
                         bMin = glm::min(bMin, localPositions[localVertIdx]);
                         bMax = glm::max(bMax, localPositions[localVertIdx]);
                         data.ClusterVertices.push_back(gv);
+                        if (profile.PreserveArea) {
+                            clusterVertexPosOverrides.push_back(localPositions[localVertIdx]);
+                        }
                         uint8_t bf = 0u;
                         if (localIsExterior[localVertIdx] != 0u || localLock[localVertIdx] != 0u) {
                             bf |= kStaticClusterDAGVertexBoundaryExterior;
@@ -764,7 +806,9 @@ namespace Kite {
             }
         }
 
-        PopulateQuantizedClusterData(source, data);
+        PopulateQuantizedClusterData(
+            source, data,
+            profile.PreserveArea ? std::span<const glm::vec3>(clusterVertexPosOverrides) : std::span<const glm::vec3>{});
         BuildClusterBVH(data);
 
         std::string valErr;

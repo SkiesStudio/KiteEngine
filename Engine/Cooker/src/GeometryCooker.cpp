@@ -20,6 +20,15 @@ namespace Kite {
         return lodProfile;
     }
 
+    StaticClusterDAGProfile GeometryCooker::MakeFoliageClusterDAGProfile(bool preserveArea, float areaScale) {
+        StaticClusterDAGProfile p{};
+        p.LockOpenBorders = !preserveArea;
+        p.LockMaterialSeams = true;
+        p.PreserveArea = preserveArea;
+        p.PreserveAreaScale = std::clamp(areaScale, 0.5f, 2.0f);
+        return p;
+    }
+
     SHA256Digest GeometryCooker::ComputeStaticMeshProductKey(uint64_t canonicalUUID,
                                                              const std::string& normalizedPath,
                                                              const SHA256Digest& sourceContentHash,

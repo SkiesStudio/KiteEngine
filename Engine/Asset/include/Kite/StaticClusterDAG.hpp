@@ -37,6 +37,7 @@ namespace Kite {
     inline constexpr uint8_t  kStaticClusterDAGVertexBoundaryExterior   = 1u << 4;
     inline constexpr uint32_t kStaticClusterDAGQVertexFlagExterior      = 1u << 0;
     inline constexpr uint32_t kStaticClusterDAGQVertexFlagHasTangent    = 1u << 1;
+    inline constexpr uint32_t kStaticClusterDAGFlagPreserveArea         = 1u << 0;
 
     /// Byte-locked 12-byte crack-free quantized cluster vertex (mirrored in ClusterDAGData.hpp / ClusterDAGCommon.hlsli).
     struct QuantizedClusterVertex {
@@ -138,6 +139,8 @@ namespace Kite {
         uint32_t MaxLevels = 12u;
         bool LockMaterialSeams = true;
         bool LockOpenBorders = true;
+        bool PreserveArea = false;
+        float PreserveAreaScale = 1.0f;
     };
 
     struct StaticClusterDAGNode {
@@ -225,6 +228,7 @@ namespace Kite {
         uint32_t MaxBVHDepth = 0u;
         std::vector<ClusterBVHNode> BVHNodes;
         std::vector<uint32_t> BVHClusterIndices;
+        uint32_t Flags = 0u;
 
         bool Empty() const { return Nodes.empty(); }
         uint32_t TotalLeafTriangleCount() const { return static_cast<uint32_t>(LeafSourceTriangleIndices.size()); }
@@ -244,6 +248,7 @@ namespace Kite {
     public:
         KITE_API static SHA256Digest ComputeProfileHash(const StaticClusterDAGProfile& profile);
         KITE_API static SHA256Digest ComputeSourceGeometryHash(const KiteMeshSource& source);
+        KITE_API static double ComputeLevelTotalSurfaceArea(const StaticClusterDAGData& data, uint32_t level);
 
         KITE_API static bool Validate(const StaticClusterDAGData& data,
                              const KiteMeshSource* optionalSource = nullptr,

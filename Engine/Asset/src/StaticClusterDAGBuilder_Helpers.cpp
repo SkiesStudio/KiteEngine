@@ -484,8 +484,11 @@ namespace Kite::Detail::ClusterDAG {
                outDZ >= kStaticClusterDAGQuantizedDeltaMin && outDZ <= kStaticClusterDAGQuantizedDeltaMax;
     }
 
-    void PopulateQuantizedClusterData(const KiteMeshSource& source, StaticClusterDAGData& data) {
+    void PopulateQuantizedClusterData(const KiteMeshSource& source,
+                                      StaticClusterDAGData& data,
+                                      std::span<const glm::vec3> clusterVertexPosOverrides) {
         const uint32_t vertexCount = static_cast<uint32_t>(source.Vertices.size());
+        const bool hasPosOverrides = (clusterVertexPosOverrides.size() == data.ClusterVertices.size() && !data.ClusterVertices.empty());
         const bool hasQuantNormals = (source.Normals.size() == vertexCount);
         const bool hasQuantUVs = (source.UVs.size() == vertexCount);
         std::vector<glm::vec3> smoothNormals(vertexCount, glm::vec3(0.0f));
@@ -570,10 +573,18 @@ namespace Kite::Detail::ClusterDAG {
         }
 
         double maxAbsCoord = 0.0;
-        for (const auto& v : source.Vertices) {
-            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.x)));
-            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.y)));
-            maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.z)));
+        if (hasPosOverrides) {
+            for (const auto& v : clusterVertexPosOverrides) {
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.x)));
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.y)));
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.z)));
+            }
+        } else {
+            for (const auto& v : source.Vertices) {
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.x)));
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.y)));
+                maxAbsCoord = std::max(maxAbsCoord, static_cast<double>(std::fabs(v.z)));
+            }
         }
         double maxClusterSpan = 0.0;
         for (const auto& n : data.Nodes) {
@@ -619,13 +630,23 @@ namespace Kite::Detail::ClusterDAG {
             glm::vec2 uvMax(std::numeric_limits<float>::lowest());
 
             for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
-                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
-                qMinX = std::min<int64_t>(qMinX, globalGridX[gv]);
-                qMinY = std::min<int64_t>(qMinY, globalGridY[gv]);
-                qMinZ = std::min<int64_t>(qMinZ, globalGridZ[gv]);
-                qMaxX = std::max<int64_t>(qMaxX, globalGridX[gv]);
-                qMaxY = std::max<int64_t>(qMaxY, globalGridY[gv]);
-                qMaxZ = std::max<int64_t>(qMaxZ, globalGridZ[gv]);
+                const uint32_t slotIdx = n.VertexOffset + lv;
+                const uint32_t gv = data.ClusterVertices[slotIdx];
+                const int64_t qx = (hasPosOverrides && n.Level > 0u)
+                    ? StaticClusterDAGBuilder::QuantizePositionAxis(clusterVertexPosOverrides[slotIdx].x, chosenStepShift)
+                    : globalGridX[gv];
+                const int64_t qy = (hasPosOverrides && n.Level > 0u)
+                    ? StaticClusterDAGBuilder::QuantizePositionAxis(clusterVertexPosOverrides[slotIdx].y, chosenStepShift)
+                    : globalGridY[gv];
+                const int64_t qz = (hasPosOverrides && n.Level > 0u)
+                    ? StaticClusterDAGBuilder::QuantizePositionAxis(clusterVertexPosOverrides[slotIdx].z, chosenStepShift)
+                    : globalGridZ[gv];
+                qMinX = std::min<int64_t>(qMinX, qx);
+                qMinY = std::min<int64_t>(qMinY, qy);
+                qMinZ = std::min<int64_t>(qMinZ, qz);
+                qMaxX = std::max<int64_t>(qMaxX, qx);
+                qMaxY = std::max<int64_t>(qMaxY, qy);
+                qMaxZ = std::max<int64_t>(qMaxZ, qz);
                 const glm::vec2 uv = hasQuantUVs ? source.UVs[gv] : glm::vec2(0.0f);
                 uvMin = glm::min(uvMin, uv);
                 uvMax = glm::max(uvMax, uv);
@@ -659,12 +680,16 @@ namespace Kite::Detail::ClusterDAG {
             data.QuantizedClusterHeaders[ni] = ch;
 
             for (uint32_t lv = 0u; lv < n.VertexCount; ++lv) {
-                const uint32_t gv = data.ClusterVertices[n.VertexOffset + lv];
+                const uint32_t slotIdx = n.VertexOffset + lv;
+                const uint32_t gv = data.ClusterVertices[slotIdx];
                 const glm::vec2 uv = hasQuantUVs ? source.UVs[gv] : glm::vec2(0.0f);
-                const bool isExterior = (data.ClusterVertexBoundaryFlags[n.VertexOffset + lv] & kStaticClusterDAGVertexBoundaryExterior) != 0u;
-                data.QuantizedClusterVertices[n.VertexOffset + lv] = StaticClusterDAGBuilder::EncodeQuantizedClusterVertex(
+                const bool isExterior = (data.ClusterVertexBoundaryFlags[slotIdx] & kStaticClusterDAGVertexBoundaryExterior) != 0u;
+                const glm::vec3& encPos = (hasPosOverrides && n.Level > 0u)
+                    ? clusterVertexPosOverrides[slotIdx]
+                    : source.Vertices[gv];
+                data.QuantizedClusterVertices[slotIdx] = StaticClusterDAGBuilder::EncodeQuantizedClusterVertex(
                     ch,
-                    source.Vertices[gv],
+                    encPos,
                     smoothNormals[gv],
                     smoothTangents[gv],
                     smoothTangentSigns[gv],
