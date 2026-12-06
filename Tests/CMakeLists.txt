@@ -2105,6 +2105,52 @@ if(KITE_BUILD_EDITOR)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(M45FoliagePersistenceAndBrushesTests PROPERTIES LABELS "plugins;foliage;cpu;m45" TIMEOUT 120)
+
+    add_executable(KiteM45FoliageProceduralGrassAndStreamingTests
+        src/Test_M45FoliageProceduralGrassAndStreaming.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePersistence.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageVolumeDsl.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageScatterEngine.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageProceduralGrass.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageCellManager.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliagePhysicsPool.cpp
+    )
+    add_dependencies(KiteM45FoliageProceduralGrassAndStreamingTests
+        KiteTestFoliageRuntimeDll
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteM45FoliageProceduralGrassAndStreamingTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteM45FoliageProceduralGrassAndStreamingTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteM45FoliageProceduralGrassAndStreamingTests PRIVATE
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM45FoliageProceduralGrassAndStreamingTests)
+    endif()
+    add_custom_command(TARGET KiteM45FoliageProceduralGrassAndStreamingTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM45FoliageProceduralGrassAndStreamingTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM45FoliageProceduralGrassAndStreamingTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M45FoliageProceduralGrassAndStreamingTests
+        COMMAND KiteM45FoliageProceduralGrassAndStreamingTests
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(M45FoliageProceduralGrassAndStreamingTests PROPERTIES LABELS "plugins;foliage;cpu;m45" TIMEOUT 120)
 endif()
 
 if(KITE_BUILD_EDITOR)
