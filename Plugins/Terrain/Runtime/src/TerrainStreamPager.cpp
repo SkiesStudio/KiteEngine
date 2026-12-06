@@ -116,6 +116,12 @@ bool TerrainStreamPager::InitializeFromVfs(const char* virtualPath,
             (void)m_HlodSet.DeserializeSection(m_RawHlodBytes.data(), m_RawHlodBytes.size());
         }
     }
+    if (m_HlodSet.GetSuperChunks().empty()) {
+        if (TerrainContainer::LoadHlodSectionFromManifestOrSidecarVfs(virtualPath, assetIO, owner, m_RawHlodBytes) &&
+            !m_RawHlodBytes.empty()) {
+            (void)m_HlodSet.DeserializeSection(m_RawHlodBytes.data(), m_RawHlodBytes.size());
+        }
+    }
 
     terrain.Width = idx.Width;
     terrain.Depth = idx.Depth;

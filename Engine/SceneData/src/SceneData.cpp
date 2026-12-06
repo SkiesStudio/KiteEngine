@@ -760,7 +760,7 @@ namespace Kite {
 
     void SceneData::StorePassiveSection(Entity entity, const std::string& sectionName, const std::vector<std::string>& lines) {
         if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
-        if (DeserializeExtension(entity, sectionName, lines)) return;
+        if (!m_PassiveOnlyDocument && DeserializeExtension(entity, sectionName, lines)) return;
 
         auto& pec = entity.HasComponent<PassiveExtensionComponent>()
             ? entity.GetComponent<PassiveExtensionComponent>()

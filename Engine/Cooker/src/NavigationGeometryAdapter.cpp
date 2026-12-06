@@ -1103,6 +1103,7 @@ namespace Kite {
         }
 
         SceneData sceneData;
+        sceneData.SetPassiveOnlyDocument(true);
         if (!SceneDataDocument::Deserialize(std::string(sceneText), sceneData)) {
             if (outError) *outError = "SceneDataDocument failed deserializing scene";
             return false;

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <sstream>
+#include <unordered_map>
 
 namespace Kite {
     namespace {
@@ -106,8 +107,11 @@ namespace Kite {
         std::span<const glm::vec3> vertices,
         std::span<const u32> indices,
         const JPH::PhysicsMaterial* material,
-        uint32_t* outValidTriangleCount) {
+        uint32_t* outValidTriangleCount,
+        std::span<const u32> perTriangleSurfaceTagIds,
+        uint32_t* outMaterialSlotCount) {
         if (outValidTriangleCount) *outValidTriangleCount = 0;
+        if (outMaterialSlotCount) *outMaterialSlotCount = 0;
         if (vertices.size() < 3 || indices.size() < 3) {
             JPH::ShapeSettings::ShapeResult err;
             err.SetError("Mesh collider requires at least 3 vertices and 1 triangle");
@@ -127,9 +131,45 @@ namespace Kite {
             }
         }
 
+        JPH::PhysicsMaterialList materials;
+        std::unordered_map<uint32_t, uint32_t> tagToMatIdx;
+        PhysicsMaterial baseMatTemplate{};
+        uint64_t baseAssetId = 0u;
+        bool baseIsTrigger = false;
+        uint32_t fallbackTagId = 0u;
+        if (const auto* km = JPH::DynamicCast<KiteJoltMaterial>(material)) {
+            baseMatTemplate.Friction = km->GetFriction();
+            baseMatTemplate.Restitution = km->GetRestitution();
+            baseMatTemplate.Density = km->GetDensity();
+            baseMatTemplate.FrictionCombine = km->GetFrictionCombine();
+            baseMatTemplate.RestitutionCombine = km->GetRestitutionCombine();
+            baseAssetId = km->GetAssetID();
+            baseIsTrigger = km->IsTrigger();
+            fallbackTagId = km->GetSurfaceTagId();
+        }
+        const bool usePerTriTags = !perTriangleSurfaceTagIds.empty();
+        auto resolveMaterialIndex = [&](uint32_t tagId) -> uint32_t {
+            if (!usePerTriTags) return 0u;
+            const auto it = tagToMatIdx.find(tagId);
+            if (it != tagToMatIdx.end()) return it->second;
+            const uint32_t idx = static_cast<uint32_t>(materials.size());
+            PhysicsMaterial matCopy = baseMatTemplate;
+            std::string tagName = SurfaceTagRegistry::Get().Resolve(tagId);
+            if (tagName.empty()) tagName = (tagId == 0u) ? "Default" : ("SurfaceTag_" + std::to_string(tagId));
+            matCopy.Name = tagName;
+            matCopy.SurfaceTag = tagName;
+            materials.emplace_back(new KiteJoltMaterial(matCopy, baseAssetId, tagId, baseIsTrigger));
+            tagToMatIdx.emplace(tagId, idx);
+            return idx;
+        };
+        if (!usePerTriTags && material) {
+            materials.emplace_back(material);
+        }
+
         JPH::IndexedTriangleList joltTris;
         joltTris.reserve(indices.size() / 3);
         for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const size_t triIdx = i / 3u;
             const u32 i0 = indices[i];
             const u32 i1 = indices[i + 1];
             const u32 i2 = indices[i + 2];
@@ -139,7 +179,11 @@ namespace Kite {
             const glm::vec3 e1 = vertices[i1] - vertices[i0];
             const glm::vec3 e2 = vertices[i2] - vertices[i0];
             if (glm::length(glm::cross(e1, e2)) <= 1e-8f) continue;
-            joltTris.emplace_back(i0, i1, i2, 0u);
+            const uint32_t tagId = (triIdx < perTriangleSurfaceTagIds.size())
+                ? perTriangleSurfaceTagIds[triIdx]
+                : fallbackTagId;
+            const uint32_t matIdx = resolveMaterialIndex(tagId);
+            joltTris.emplace_back(i0, i1, i2, matIdx);
         }
 
         if (joltTris.empty()) {
@@ -151,11 +195,10 @@ namespace Kite {
         if (outValidTriangleCount) {
             *outValidTriangleCount = static_cast<uint32_t>(joltTris.size());
         }
-
-        JPH::PhysicsMaterialList materials;
-        if (material) {
-            materials.emplace_back(material);
+        if (outMaterialSlotCount) {
+            *outMaterialSlotCount = static_cast<uint32_t>(materials.size());
         }
+
         JPH::MeshShapeSettings meshSettings(std::move(joltVerts), std::move(joltTris), std::move(materials));
         return meshSettings.Create();
     }
@@ -166,7 +209,8 @@ namespace Kite {
                                                  const SHA256Digest& productKey,
                                                  std::vector<uint8_t>& outBytes,
                                                  CookedPhysicsShapeMetaV1* outMeta,
-                                                 std::string* outError) {
+                                                 std::string* outError,
+                                                 std::span<const u32> perTriangleSurfaceTagIds) {
         outBytes.clear();
         if (outMeta) *outMeta = {};
         if (!PhysicsEngine::IsInitialized()) {
@@ -207,7 +251,9 @@ namespace Kite {
                 joltMaterial.GetPtr());
             countOrTris = static_cast<uint32_t>(vertices.size());
         } else {
-            innerRes = BuildMeshResult(vertices, indices, joltMaterial.GetPtr(), &countOrTris);
+            innerRes = BuildMeshResult(
+                vertices, indices, joltMaterial.GetPtr(), &countOrTris,
+                perTriangleSurfaceTagIds, &materialSlotCount);
         }
 
         if (innerRes.HasError() || !innerRes.IsValid()) {

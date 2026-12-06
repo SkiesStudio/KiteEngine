@@ -54,7 +54,9 @@ namespace Kite {
         KITE_API static JPH::ShapeSettings::ShapeResult BuildMeshResult(std::span<const glm::vec3> vertices,
                                                                std::span<const u32> indices,
                                                                const JPH::PhysicsMaterial* material,
-                                                               uint32_t* outValidTriangleCount = nullptr);
+                                                               uint32_t* outValidTriangleCount = nullptr,
+                                                               std::span<const u32> perTriangleSurfaceTagIds = {},
+                                                               uint32_t* outMaterialSlotCount = nullptr);
 
         KITE_API static bool CookShapeToKTDC(const ShapeDesc& shapeDesc,
                                     std::span<const glm::vec3> vertices,
@@ -62,7 +64,8 @@ namespace Kite {
                                     const SHA256Digest& productKey,
                                     std::vector<uint8_t>& outBytes,
                                     CookedPhysicsShapeMetaV1* outMeta = nullptr,
-                                    std::string* outError = nullptr);
+                                    std::string* outError = nullptr,
+                                    std::span<const u32> perTriangleSurfaceTagIds = {});
 
         KITE_API static JPH::ShapeRefC DeserializeShapeFromKTDC(std::span<const uint8_t> bytes,
                                                        CookedPhysicsShapeMetaV1* outMeta = nullptr,

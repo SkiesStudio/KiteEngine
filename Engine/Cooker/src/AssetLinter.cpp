@@ -23,6 +23,8 @@
 #include <Kite/StaticClusterDAG.hpp>
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureDescriptor.hpp>
+#include <Kite/WorldPartition.hpp>
+#include <Kite/WorldPartitionContainer.hpp>
 #include <Kite/VirtualGeometryPage.hpp>
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/SkeletalClusterData.hpp>
@@ -785,6 +787,7 @@ namespace Kite {
                 if (extLower == ".kitescene") {
                     const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                     SceneData sceneData;
+                    sceneData.SetPassiveOnlyDocument(true);
                     if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
 
                     auto& registry = sceneData.GetRegistry();
@@ -1682,6 +1685,7 @@ namespace Kite {
                 if (extLower == ".kitescene") {
                     const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                     SceneData sceneData;
+                    sceneData.SetPassiveOnlyDocument(true);
                     if (!SceneDataDocument::Deserialize(text, sceneData)) {
                         continue;
                     }
@@ -2213,6 +2217,7 @@ namespace Kite {
 
                 const std::string sceneText = FileSystem::ReadTextFile(sceneFile.AbsolutePath);
                 SceneData sceneData;
+                sceneData.SetPassiveOnlyDocument(true);
                 if (!SceneDataDocument::Deserialize(sceneText, sceneData)) continue;
 
                 auto& reg = sceneData.GetRegistry();
@@ -2236,6 +2241,38 @@ namespace Kite {
                     if (editorOnly) continue;
 
                     const std::string entLabel = "Entity[" + std::to_string(entUuid) + "]";
+
+                    // W004: Float32 far-origin precision risk check (>10 km without UseDoubleTranslation)
+                    if (const auto* tc = reg.try_get<TransformComponent>(ent)) {
+                        const glm::dvec3 p = tc->GetLocalTranslationD();
+                        const double maxAbs = std::max({ std::abs(p.x), std::abs(p.y), std::abs(p.z) });
+                        if (maxAbs > 10000.0 && !tc->UseDoubleTranslation) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Warning,
+                                "W004",
+                                sceneFile.RelativePath,
+                                entLabel + ".TransformComponent",
+                                "",
+                                "Entity placed >10 km from origin without double-precision TranslationD enabled (Float32 precision loss risk)",
+                                prov
+                            });
+                        }
+                    }
+
+                    // W006: Streaming source radius scale diagnostic
+                    if (const auto* wsrc = reg.try_get<WorldStreamingSourceComponent>(ent)) {
+                        if (wsrc->Enabled && (!std::isfinite(wsrc->RadiusScale) || wsrc->RadiusScale <= 0.0f)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Warning,
+                                "W006",
+                                sceneFile.RelativePath,
+                                entLabel + ".WorldStreamingSourceComponent",
+                                "",
+                                "WorldStreamingSourceComponent is enabled with non-positive or invalid RadiusScale",
+                                prov
+                            });
+                        }
+                    }
 
                     for (const auto& sec : *passive) {
                         std::string payloadHex;
@@ -2267,6 +2304,43 @@ namespace Kite {
                                 continue;
                             }
                             if (parsed.IsLegacyV1) continue;
+
+                            // W006: Streaming ring & large non-streaming tile diagnostics
+                            if (parsed.EnableStreaming) {
+                                if (parsed.StreamInRadius < 16.0f || parsed.StreamOutRadius <= parsed.StreamInRadius) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning,
+                                        "W006",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".StreamingRing",
+                                        "",
+                                        "Terrain streaming ring invalid: StreamOutRadius must exceed StreamInRadius (>= 16m)",
+                                        prov
+                                    });
+                                }
+                                if (parsed.StreamMaxConcurrentLoads == 0u || parsed.StreamMaxConcurrentLoads > 16u ||
+                                    parsed.StreamRamBudgetBytes < 16ull * 1024ull * 1024ull) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning,
+                                        "W006",
+                                        sceneFile.RelativePath,
+                                        entLabel + ".StreamingBudget",
+                                        "",
+                                        "Terrain streaming RAM budget or concurrency out of recommended range",
+                                        prov
+                                    });
+                                }
+                            } else if (parsed.Width >= 2049u || parsed.Depth >= 2049u) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Warning,
+                                    "W006",
+                                    sceneFile.RelativePath,
+                                    entLabel + ".EnableStreaming",
+                                    "",
+                                    "Large terrain (>= 2049 vertices) has streaming disabled; enable streaming or multi-tile WorldPartition",
+                                    prov
+                                });
+                            }
 
                             if (isShippingProfile && parsed.DataPath.empty()) {
                                 outDiagnostics.push_back(CookGraphDiagnostic{
@@ -2712,6 +2786,58 @@ namespace Kite {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // W005: Validate KTDC WPAR (.kitecell) containers & referenced terrain/foliage tile paths
+            for (const auto& cellFile : snapshot.Files) {
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(cellFile.RelativePath).extension()));
+                if (extLower != ".kitecell") continue;
+
+                const std::vector<std::string> cellFallbackProv = { cellFile.RelativePath };
+                const std::vector<std::string>& cellProv = FindProvenance(graph, cellFile.NormalizedPath, cellFallbackProv);
+
+                const auto cellBytes = FileSystem::ReadBinaryFile(cellFile.AbsolutePath);
+                WorldPartitionCellPayload cellPayload{};
+                std::string cellErr;
+                if (cellBytes.empty() || !WorldPartitionContainer::DeserializeCell(cellBytes, cellPayload, &cellErr)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "W005",
+                        cellFile.RelativePath,
+                        "WorldPartitionCell",
+                        cellFile.RelativePath,
+                        "Corrupt KTDC WPAR .kitecell container '" + cellFile.RelativePath + "': " + cellErr,
+                        cellProv
+                    });
+                    continue;
+                }
+
+                for (const auto& ref : cellPayload.TerrainTilePaths) {
+                    if (!ref.empty() && resolveSnapshotOrAssetDisk(ref, cellFile.AbsolutePath).empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "W005",
+                            cellFile.RelativePath,
+                            "WorldPartitionCell.TerrainTilePaths",
+                            ref,
+                            "WorldPartition cell '" + cellFile.RelativePath + "' references missing terrain tile '" + ref + "'",
+                            cellProv
+                        });
+                    }
+                }
+                for (const auto& ref : cellPayload.FoliageCellPaths) {
+                    if (!ref.empty() && resolveSnapshotOrAssetDisk(ref, cellFile.AbsolutePath).empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "W005",
+                            cellFile.RelativePath,
+                            "WorldPartitionCell.FoliageCellPaths",
+                            ref,
+                            "WorldPartition cell '" + cellFile.RelativePath + "' references missing foliage cell '" + ref + "'",
+                            cellProv
+                        });
                     }
                 }
             }

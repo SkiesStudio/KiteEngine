@@ -94,6 +94,21 @@ struct StaticPrimitiveBodyDescPOD {
     std::uint64_t UserData;
 };
 
+struct CookedStaticBodyDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* AuthoredRef;
+    const char* ShapeKindTag;
+    float Position[3];
+    float RotationWxyz[4];
+    float Scale[3];
+    float Friction;
+    float Restitution;
+    std::uint8_t LayerIndex;
+    std::uint8_t Reserved[3];
+    std::uint64_t UserData;
+};
+
 struct PhysicsService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -133,11 +148,14 @@ struct PhysicsService {
     PhysicsStatus (*DestroyPluginBody)(void* user, std::uint64_t owner, std::uint64_t sceneId, std::uint64_t bodyId);
     PhysicsStatus (*CreateStaticPrimitiveBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
                                                const StaticPrimitiveBodyDescPOD* desc, std::uint64_t* outBodyId);
+    PhysicsStatus (*CreateCookedStaticBody)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                            const CookedStaticBodyDescPOD* desc, std::uint64_t* outBodyId);
 };
 inline constexpr std::uint32_t kPhysicsServiceV1Size = static_cast<std::uint32_t>(offsetof(PhysicsService, CreateStaticHeightFieldBody));
 static_assert(std::is_standard_layout_v<PhysicsRayHitPOD> && std::is_trivially_copyable_v<PhysicsRayHitPOD>);
 static_assert(std::is_standard_layout_v<StaticHeightFieldBodyDescPOD> && std::is_trivially_copyable_v<StaticHeightFieldBodyDescPOD>);
 static_assert(std::is_standard_layout_v<StaticMeshBodyDescPOD> && std::is_trivially_copyable_v<StaticMeshBodyDescPOD>);
 static_assert(std::is_standard_layout_v<StaticPrimitiveBodyDescPOD> && std::is_trivially_copyable_v<StaticPrimitiveBodyDescPOD>);
+static_assert(std::is_standard_layout_v<CookedStaticBodyDescPOD> && std::is_trivially_copyable_v<CookedStaticBodyDescPOD>);
 static_assert(std::is_standard_layout_v<PhysicsService> && std::is_trivially_copyable_v<PhysicsService>);
 } // namespace Kite::SDK

@@ -37,6 +37,7 @@ void AppendDebugCircleXZ(std::vector<Kite::SDK::DebugLineDesc>& dst,
 
 void SyncModifiedFullTerrain(Data& data, std::uint32_t modMask) {
     auto& st = RuntimeState();
+    data.HasUnbakedRuntimeEdits = true;
     KiteTerrain::TerrainMeshBuilder::SyncChunkMeshesAndMaterials(
         st.Services, st.ProcGeoService, st.Owner, data, false, st.AssetIOService);
     if (data.Running) {
@@ -757,4 +758,14 @@ KITE_PLUGIN_EXPORT void kite_terrain_get_spline_refresh_stats(std::uint64_t* out
     const auto& st = RuntimeState();
     if (outExecuted) *outExecuted = st.SplineRefreshExecutedCount;
     if (outCoalesced) *outCoalesced = st.SplineRefreshCoalescedCount;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_has_cooked_physics(const void* value) noexcept {
+    return value && static_cast<const Data*>(value)->CookedPhysicsBodyId != 0u;
+}
+
+KITE_PLUGIN_EXPORT bool kite_terrain_has_loaded_hlod(void* value) noexcept {
+    if (!value) return false;
+    auto* pager = FindStreamPager(static_cast<Data*>(value));
+    return pager && !pager->GetHlodSet().GetSuperChunks().empty();
 }

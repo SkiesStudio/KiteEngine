@@ -135,6 +135,11 @@ struct TerrainContainer {
                                        const Kite::SDK::AssetIOService* assetIO,
                                        std::uint64_t owner,
                                        std::vector<std::uint8_t>& outHlodBytes);
+
+    static bool LoadHlodSectionFromManifestOrSidecarVfs(const char* virtualPath,
+                                                        const Kite::SDK::AssetIOService* assetIO,
+                                                        std::uint64_t owner,
+                                                        std::vector<std::uint8_t>& outHlodBytes);
 };
 
 } // namespace KiteTerrain

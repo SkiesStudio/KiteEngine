@@ -149,6 +149,8 @@ struct NativeTerrain {
     bool MaterialArraysDirty = true;
     bool SplatsDirty = true;
     bool ErosionPending = false;
+    bool HasUnbakedRuntimeEdits = false;
+    std::uint64_t CookedPhysicsBodyId = 0u;
 
     std::uint32_t ChunksX() const noexcept {
         const std::uint32_t step = (ChunkSize > 1u) ? (ChunkSize - 1u) : 1u;

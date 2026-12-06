@@ -234,6 +234,51 @@ void TerrainPhysics::SyncChunkPhysicsBodies(const Kite::SDK::RuntimeServices* se
         (void)services->GetTransform(services->User, owner, {terrain.SceneId, terrain.EntityId}, &xf);
     }
 
+    if (!terrain.EnableStreaming && !terrain.DataPath.empty() && !terrain.HasUnbakedRuntimeEdits &&
+        physics->StructSize >= sizeof(Kite::SDK::PhysicsService) && physics->CreateCookedStaticBody) {
+        bool anyChunkPhysDirty = false;
+        for (const auto& c : terrain.Chunks) {
+            if ((c.DirtyFlags & 0x38u) != 0u) {
+                anyChunkPhysDirty = true;
+                break;
+            }
+        }
+        if (terrain.CookedPhysicsBodyId != 0u && !forceAllChunks && !anyChunkPhysDirty) {
+            return;
+        }
+        if (terrain.CookedPhysicsBodyId == 0u && forceAllChunks) {
+            Kite::SDK::CookedStaticBodyDescPOD cookedDesc{};
+            cookedDesc.StructSize = sizeof(cookedDesc);
+            cookedDesc.Version = Kite::SDK::Version;
+            cookedDesc.AuthoredRef = terrain.DataPath.c_str();
+            cookedDesc.ShapeKindTag = "TerrainMesh";
+            std::memcpy(cookedDesc.Position, xf.Position, sizeof(cookedDesc.Position));
+            std::memcpy(cookedDesc.RotationWxyz, xf.Rotation, sizeof(cookedDesc.RotationWxyz));
+            std::memcpy(cookedDesc.Scale, xf.Scale, sizeof(cookedDesc.Scale));
+            cookedDesc.Friction = terrain.Friction;
+            cookedDesc.Restitution = terrain.Restitution;
+            cookedDesc.LayerIndex = 0u;
+            cookedDesc.UserData = terrain.EntityId;
+            std::uint64_t cookedId = 0u;
+            if (physics->CreateCookedStaticBody(physics->User, owner, terrain.SceneId, &cookedDesc, &cookedId) ==
+                    Kite::SDK::PhysicsStatus::Ok &&
+                cookedId != 0u) {
+                for (auto& c : terrain.Chunks) {
+                    DestroyChunkBody(physics, owner, terrain.SceneId, c);
+                    c.DirtyFlags &= ~0x38u;
+                }
+                terrain.CookedPhysicsBodyId = cookedId;
+                return;
+            }
+        }
+    }
+    if (terrain.CookedPhysicsBodyId != 0u) {
+        if (physics->DestroyPluginBody && terrain.SceneId != 0u) {
+            (void)physics->DestroyPluginBody(physics->User, owner, terrain.SceneId, terrain.CookedPhysicsBodyId);
+        }
+        terrain.CookedPhysicsBodyId = 0u;
+    }
+
     const bool axisAligned = IsAxisAlignedPositiveScale(xf);
     const std::uint32_t fallbackTagId = ComputeSurfaceTagId(terrain.SurfaceTag);
     std::vector<std::uint32_t> surfaceTagIds;
@@ -534,6 +579,10 @@ void TerrainPhysics::DestroySingleChunkPhysicsBody(const Kite::SDK::PhysicsServi
 void TerrainPhysics::DestroyPhysicsHandles(const Kite::SDK::PhysicsService* physics,
                                            std::uint64_t owner,
                                            NativeTerrain& terrain) {
+    if (terrain.CookedPhysicsBodyId != 0u && physics && physics->DestroyPluginBody && terrain.SceneId != 0u) {
+        (void)physics->DestroyPluginBody(physics->User, owner, terrain.SceneId, terrain.CookedPhysicsBodyId);
+    }
+    terrain.CookedPhysicsBodyId = 0u;
     for (auto& chunk : terrain.Chunks) {
         DestroyChunkBody(physics, owner, terrain.SceneId, chunk);
     }

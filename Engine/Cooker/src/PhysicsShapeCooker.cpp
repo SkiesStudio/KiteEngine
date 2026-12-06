@@ -47,6 +47,13 @@ namespace Kite {
             depsHasher.UpdateU32(static_cast<uint32_t>(request.Material.FrictionCombine));
             depsHasher.UpdateU32(static_cast<uint32_t>(request.Material.RestitutionCombine));
         }
+        if (!request.PerTriangleSurfaceTagIds.empty()) {
+            depsHasher.Update("PER_TRI_TAGS");
+            depsHasher.UpdateU32(static_cast<uint32_t>(request.PerTriangleSurfaceTagIds.size()));
+            depsHasher.Update(
+                request.PerTriangleSurfaceTagIds.data(),
+                request.PerTriangleSurfaceTagIds.size() * sizeof(uint32_t));
+        }
 
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalMeshUUID;
@@ -104,7 +111,8 @@ namespace Kite {
                 productKey,
                 res.CookedBytes,
                 &meta,
-                &res.ErrorMessage)) {
+                &res.ErrorMessage,
+                request.PerTriangleSurfaceTagIds)) {
             return res;
         }
 

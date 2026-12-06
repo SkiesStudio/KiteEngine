@@ -49,6 +49,12 @@ namespace Kite {
         std::string DataPath;
         std::string MaterialPath;
         std::vector<CookedTerrainLayerInfo> Layers;
+        bool EnableStreaming = false;
+        float StreamInRadius = 192.0f;
+        float StreamOutRadius = 256.0f;
+        uint64_t StreamRamBudgetBytes = 64ull * 1024ull * 1024ull;
+        uint64_t StreamVramBudgetBytes = 64ull * 1024ull * 1024ull;
+        uint32_t StreamMaxConcurrentLoads = 4u;
     };
 
     struct ParsedTerrainChunkSplat {
@@ -99,6 +105,7 @@ namespace Kite {
         uint32_t JoltVersion = 0;
         uint32_t JoltFeatures = 0;
         uint32_t TriangleCount = 0;
+        uint32_t MaterialSlotCount = 0;
         std::string ErrorMessage;
     };
 

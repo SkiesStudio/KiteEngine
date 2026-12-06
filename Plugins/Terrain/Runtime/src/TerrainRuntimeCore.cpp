@@ -236,7 +236,9 @@ void* TerrainComponentCreate(void*, Kite::SDK::EntityRef entity, const char* byt
             return raw;
         }
         if (!value->DataPath.empty() && st.AssetIOService) {
-            (void)KiteTerrain::TerrainContainer::LoadFromVfs(value->DataPath.c_str(), st.AssetIOService, st.Owner, *value);
+            if (KiteTerrain::TerrainContainer::LoadFromVfs(value->DataPath.c_str(), st.AssetIOService, st.Owner, *value)) {
+                value->HasUnbakedRuntimeEdits = false;
+            }
         }
         value->EnsureRuntimeStorage(false);
         Data* raw = value.release();
@@ -284,6 +286,7 @@ void* TerrainComponentClone(void*, const void* value, Kite::SDK::EntityRef entit
         copy->SceneId = entity.Scene;
         copy->EntityId = entity.Entity;
         copy->Running = false;
+        copy->CookedPhysicsBodyId = 0u;
         copy->AlbedoArrayTexId = 0u;
         copy->NormalArrayTexId = 0u;
         copy->ORMArrayTexId = 0u;

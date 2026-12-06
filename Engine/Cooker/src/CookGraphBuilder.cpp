@@ -1508,6 +1508,7 @@ namespace Kite {
             void InspectSceneFile(const CookSnapshotFile& file) {
                 const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                 SceneData sceneData;
+                sceneData.SetPassiveOnlyDocument(true);
                 if (!SceneDataDocument::Deserialize(text, sceneData)) {
                     AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_INVALID_SCENE",
                                   file.RelativePath, "Scene", file.RelativePath,

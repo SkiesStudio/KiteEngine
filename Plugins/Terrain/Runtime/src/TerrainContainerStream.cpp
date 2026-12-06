@@ -318,4 +318,112 @@ bool TerrainContainer::ReadHlodSectionFromVfs(const char* virtualPath,
     return ReadVfsRangeHelper(assetIO, owner, virtualPath, index.HlodOffset64, index.HlodSize64, outHlodBytes);
 }
 
+bool TerrainContainer::LoadHlodSectionFromManifestOrSidecarVfs(const char* virtualPath,
+                                                                const Kite::SDK::AssetIOService* assetIO,
+                                                                std::uint64_t owner,
+                                                                std::vector<std::uint8_t>& outHlodBytes) {
+    outHlodBytes.clear();
+    if (!virtualPath || virtualPath[0] == '\0' || !assetIO || !assetIO->ReadVfsBinary || owner == 0u) {
+        return false;
+    }
+
+    auto readWhole = [&](const char* vfsPath, std::vector<std::uint8_t>& dst) -> bool {
+        dst.clear();
+        if (!vfsPath || vfsPath[0] == '\0') return false;
+        return assetIO->ReadVfsBinary(
+                   assetIO->User, owner, vfsPath,
+                   [](void* u, const void* ptr, std::uint64_t sz) -> bool {
+                       auto* vec = static_cast<std::vector<std::uint8_t>*>(u);
+                       if (sz > 0ull && ptr) {
+                           const auto* b = static_cast<const std::uint8_t*>(ptr);
+                           vec->assign(b, b + sz);
+                       }
+                       return true;
+                   },
+                   &dst) == Kite::SDK::AssetIOStatus::Ok &&
+               !dst.empty();
+    };
+
+    auto normalizeRef = [](std::string ref) -> std::string {
+        for (char& c : ref) {
+            if (c == '\\') c = '/';
+            else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        while (ref.rfind("./", 0) == 0) ref.erase(0, 2);
+        while (!ref.empty() && ref.front() == '/') ref.erase(0, 1);
+        if (ref.rfind("assets/", 0) == 0) ref.erase(0, 7);
+        return ref;
+    };
+
+    const std::string normTarget = normalizeRef(virtualPath);
+    std::string hlodVfsPath;
+    std::vector<std::uint8_t> manifestBytes;
+    if (readWhole("derived/cook_manifest.txt", manifestBytes)) {
+        const std::string text(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
+        std::size_t pos = 0u;
+        while (pos < text.size()) {
+            const std::size_t eol = std::min(text.find('\n', pos), text.size());
+            std::string_view line(text.data() + pos, eol - pos);
+            pos = eol + 1u;
+            if (!line.empty() && line.back() == '\r') line.remove_suffix(1u);
+            if (line.rfind("PHYS\t", 0) != 0) continue;
+            std::string_view cols[8]{};
+            std::size_t ci = 0u, cur = 0u;
+            while (ci < 8u) {
+                const std::size_t tab = line.find('\t', cur);
+                if (tab == std::string_view::npos) {
+                    cols[ci++] = line.substr(cur);
+                    break;
+                }
+                cols[ci++] = line.substr(cur, tab - cur);
+                cur = tab + 1u;
+            }
+            if (ci >= 4u && cols[2] == "TerrainHlod" && normalizeRef(std::string(cols[1])) == normTarget) {
+                hlodVfsPath = std::string(cols[3]);
+                break;
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> containerBytes;
+    if (!hlodVfsPath.empty()) {
+        (void)readWhole(hlodVfsPath.c_str(), containerBytes);
+    }
+    if (containerBytes.empty()) {
+        std::string sidecar = virtualPath;
+        const std::size_t dot = sidecar.find_last_of('.');
+        const std::size_t slash = sidecar.find_last_of("/\\");
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
+            sidecar = sidecar.substr(0u, dot) + ".kitehlod";
+        } else {
+            sidecar += ".kitehlod";
+        }
+        if (!readWhole(sidecar.c_str(), containerBytes)) {
+            const std::string appended = std::string(virtualPath) + ".kitehlod";
+            (void)readWhole(appended.c_str(), containerBytes);
+        }
+    }
+    if (containerBytes.size() < sizeof(TerrKTDCHeader)) return false;
+
+    TerrKTDCHeader hdr{};
+    std::memcpy(&hdr, containerBytes.data(), sizeof(hdr));
+    if (std::memcmp(hdr.Magic, "KTDC", 4u) != 0 ||
+        std::memcmp(hdr.DomainFourCC, "HLOD", 4u) != 0 ||
+        hdr.SectionCount == 0u || hdr.SectionCount > 32u) {
+        return false;
+    }
+    const std::size_t tableBytes = static_cast<std::size_t>(hdr.SectionCount) * sizeof(TerrKTDCSectionEntry);
+    if (sizeof(TerrKTDCHeader) + tableBytes > containerBytes.size()) return false;
+    const auto* entries = reinterpret_cast<const TerrKTDCSectionEntry*>(containerBytes.data() + sizeof(TerrKTDCHeader));
+    const auto* secHlod = FindEntry(entries, hdr.SectionCount, "HLOD");
+    if (!secHlod || secHlod->Size64 == 0ull ||
+        secHlod->Offset64 + secHlod->Size64 > containerBytes.size()) {
+        return false;
+    }
+    outHlodBytes.assign(
+        containerBytes.data() + secHlod->Offset64,
+        containerBytes.data() + secHlod->Offset64 + secHlod->Size64);
+    return !outHlodBytes.empty();
+}
+
 } // namespace KiteTerrain

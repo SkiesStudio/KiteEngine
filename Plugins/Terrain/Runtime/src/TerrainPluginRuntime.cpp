@@ -57,6 +57,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_height(void* value, std::uint32_t x, st
     auto& data = *static_cast<Data*>(value);
     data.EnsureRuntimeStorage(false);
     if (x >= data.Width || z >= data.Depth) return false;
+    data.HasUnbakedRuntimeEdits = true;
     data.LayerStack.EnsureBaseCaptured(data);
     if (data.LayerStack.ActiveLayerId == 0u) {
         data.LayerStack.BaseHeights[std::size_t(z) * data.Width + x] = height;
@@ -114,6 +115,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_set_hole(void* value, std::uint32_t qx, std
     auto& data = *static_cast<Data*>(value);
     data.EnsureRuntimeStorage(false);
     if (data.Width < 2u || data.Depth < 2u || qx >= data.Width - 1u || qz >= data.Depth - 1u) return false;
+    data.HasUnbakedRuntimeEdits = true;
     data.HoleQuads[std::size_t(qz) * (data.Width - 1u) + qx] = isHole ? 1u : 0u;
     const std::uint32_t step = (data.ChunkSize > 1u) ? (data.ChunkSize - 1u) : 1u;
     const std::uint32_t cx = std::min(qx / step, data.ChunksX() - 1u);
@@ -210,6 +212,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_save_ktdc(void* value, const char* projectR
     auto& data = *static_cast<Data*>(value);
     if (!KiteTerrain::TerrainContainer::SaveToVfsProject(projectRelPath, data, st.AssetIOService, st.Owner)) return false;
     data.DataPath = projectRelPath;
+    data.HasUnbakedRuntimeEdits = false;
     return true;
 }
 
@@ -219,6 +222,7 @@ KITE_PLUGIN_EXPORT bool kite_terrain_load_ktdc(void* value, const char* virtualP
     auto& data = *static_cast<Data*>(value);
     if (!KiteTerrain::TerrainContainer::LoadFromVfs(virtualPath, st.AssetIOService, st.Owner, data)) return false;
     data.DataPath = virtualPath;
+    data.HasUnbakedRuntimeEdits = false;
     data.MaterialArraysDirty = true;
     data.MarkAllChunksDirty(0x7u);
     return kite_terrain_commit_dirty(value, 0x7u);

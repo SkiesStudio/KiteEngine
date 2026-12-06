@@ -1819,6 +1819,54 @@ if(KITE_BUILD_EDITOR)
     )
     set_tests_properties(M43TerrainAuthoringAndSplineCarveTests PROPERTIES LABELS "plugins;terrain;spline;foliage;cpu;m43" TIMEOUT 90)
 
+    add_executable(KiteM43InfiniteOpenWorldCPUTests
+        src/Test_M43InfiniteOpenWorldCPUTests.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainLayerStack.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainer.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainContainerStream.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
+    )
+    add_dependencies(KiteM43InfiniteOpenWorldCPUTests
+        KiteTestTerrainRuntimeDll
+        KiteTestSplineRuntimeDll
+        KiteTestFoliageRuntimeDll
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteM43InfiniteOpenWorldCPUTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"
+        "${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/include"
+    )
+    target_link_libraries(KiteM43InfiniteOpenWorldCPUTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteM43InfiniteOpenWorldCPUTests PRIVATE
+        KITE_TEST_TERRAIN_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestTerrainRuntimeDll>"
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+        KITE_TEST_FOLIAGE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestFoliageRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM43InfiniteOpenWorldCPUTests)
+    endif()
+    add_custom_command(TARGET KiteM43InfiniteOpenWorldCPUTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM43InfiniteOpenWorldCPUTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM43InfiniteOpenWorldCPUTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M43InfiniteOpenWorldCPUTests
+        COMMAND KiteM43InfiniteOpenWorldCPUTests
+    )
+    set_tests_properties(M43InfiniteOpenWorldCPUTests PROPERTIES LABELS "plugins;terrain;spline;foliage;world;cooker;cpu;m43" TIMEOUT 120)
+
     add_executable(KiteFoliageSDKTests
         src/Test_FoliageSDK.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Foliage/Runtime/src/FoliageContainer.cpp

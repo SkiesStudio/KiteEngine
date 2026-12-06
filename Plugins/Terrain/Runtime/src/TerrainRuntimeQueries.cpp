@@ -50,11 +50,14 @@ bool SampleSceneTerrainSurfaceD(std::uint64_t sceneId,
     for (const auto& c : candidates) {
         Kite::SDK::Transform xf{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
         if (!st.Services->GetTransform(st.Services->User, st.Owner, c.Entity, &xf)) continue;
+        // GetTransform already returns world-space Translation (not rebased by WorldOriginFrame::OriginD).
         const double originForEnt[3]{
-            hasOrigin ? (worldOriginD[0] + static_cast<double>(xf.Position[0])) : static_cast<double>(xf.Position[0]),
-            hasOrigin ? (worldOriginD[1] + static_cast<double>(xf.Position[1])) : static_cast<double>(xf.Position[1]),
-            hasOrigin ? (worldOriginD[2] + static_cast<double>(xf.Position[2])) : static_cast<double>(xf.Position[2])
+            static_cast<double>(xf.Position[0]),
+            static_cast<double>(xf.Position[1]),
+            static_cast<double>(xf.Position[2])
         };
+        (void)hasOrigin;
+        (void)worldOriginD;
         Kite::SDK::Contracts::TerrainSurfaceSampleV1 sample{};
         if (KiteTerrain::SampleTerrainSurfaceAtWorldXZWithFallback(
                 *c.Instance, xf, originForEnt, worldX, worldZ, c.Pager, c.Grid, sample)) {

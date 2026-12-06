@@ -132,6 +132,8 @@ namespace Kite {
         KITE_API void StorePassiveSection(Entity entity, const std::string& sectionName, const std::vector<std::string>& lines);
         KITE_API const std::vector<UnknownComponentSection>* GetPassiveSections(Entity entity) const;
         KITE_API bool HasPassiveSections(Entity entity) const;
+        void SetPassiveOnlyDocument(bool passiveOnly) noexcept { m_PassiveOnlyDocument = passiveOnly; }
+        bool IsPassiveOnlyDocument() const noexcept { return m_PassiveOnlyDocument; }
 
         std::uint64_t GetInstanceId() const { return m_InstanceId; }
         KITE_API static SceneData* FindInstance(std::uint64_t id);
@@ -182,6 +184,7 @@ namespace Kite {
         std::unordered_set<entt::entity> m_Destroying;
         std::uint64_t m_InstanceId = 0;
         std::unordered_map<std::string, std::shared_ptr<SceneExtension>> m_Extensions;
+        bool m_PassiveOnlyDocument = false;
 
         friend class Entity;
         friend class SceneExtensionRegistry;

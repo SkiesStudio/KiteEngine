@@ -255,12 +255,19 @@ namespace Kite {
             std::string opt;
             if (!(in >> opt)) return false;
             if (opt.rfind("streaming=", 0) == 0) {
-                float dummyF = 0.0f;
-                uint64_t dummyU64 = 0ull;
-                uint32_t dummyU32 = 0u;
-                if (!(in >> dummyF >> dummyF >> dummyU64 >> dummyU64 >> dummyU32)) {
+                int en = 0;
+                try {
+                    en = std::stoi(opt.substr(10));
+                } catch (...) {
                     return false;
                 }
+                uint32_t conc = 4u;
+                if (!(in >> out.StreamInRadius >> out.StreamOutRadius >>
+                      out.StreamRamBudgetBytes >> out.StreamVramBudgetBytes >> conc)) {
+                    return false;
+                }
+                out.EnableStreaming = (en != 0);
+                out.StreamMaxConcurrentLoads = std::clamp(conc, 1u, 16u);
             } else {
                 return false;
             }
@@ -530,7 +537,7 @@ namespace Kite {
                                                                 const SHA256Digest& ktdcSourceHash,
                                                                 const SHA256Digest& cookProfileHash) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("KITE_TERRAIN_PHYS_V1");
+        depsHasher.Update("KITE_TERRAIN_PHYS_V2_PERQUAD_TAGS");
         depsHasher.UpdateU32(PhysicsShapeSerializer::GetExpectedJoltVersion());
         depsHasher.UpdateU32(PhysicsShapeSerializer::GetExpectedJoltFeatures());
         depsHasher.UpdateU32(kPhysicsCookedMetaSchemaVersion);
@@ -541,7 +548,7 @@ namespace Kite {
         input.SourceContentHash = ktdcSourceHash;
         input.TransitiveDepsHash = depsHasher.Finalize();
         input.CookProfileHash = cookProfileHash;
-        input.ProducerTag = "TerrainHeightField_PHYS_V1";
+        input.ProducerTag = "TerrainHeightField_PHYS_V2";
         input.ProducerSchemaVersion = ProducerSchemaVersion;
         input.ProducerToolVersion = PhysicsShapeSerializer::GetExpectedJoltVersion();
         return DerivedCacheStore::ComputeProductKey(input);
@@ -554,21 +561,29 @@ namespace Kite {
         outResult.ProductKey = productKey;
         outResult.DerivedPath = "derived/phys/terrain_" + productKey.ToHex().substr(0, 16) + ".kitephys";
 
-        KiteMeshSource meshSrc;
-        meshSrc.Name = "TerrainHeightfield";
-        BuildWalkableTriangles(terrain, meshSrc.Vertices, meshSrc.Indices, nullptr, false);
-        if (meshSrc.Vertices.empty() || meshSrc.Indices.size() < 3u) {
-            outResult.ErrorMessage = "Terrain has no walkable triangles to cook";
-            return false;
+        const std::string fallbackTag = terrain.SurfaceTag.empty() ? "Terrain" : terrain.SurfaceTag;
+        (void)SurfaceTagRegistry::Get().Register(fallbackTag);
+        for (const auto& layer : terrain.Layers) {
+            if (!layer.SurfaceTag.empty()) {
+                (void)SurfaceTagRegistry::Get().Register(layer.SurfaceTag);
+            }
         }
 
         PhysicsShapeCookRequest req;
         req.Kind = PhysicsShapeKind::Mesh;
         req.Scale = glm::vec3(1.0f);
         req.CookMaterialIntoShape = true;
-        req.Material.SurfaceTag = terrain.SurfaceTag.empty() ? "Terrain" : terrain.SurfaceTag;
+        req.Material.SurfaceTag = fallbackTag;
         req.Material.Friction = terrain.Friction;
         req.Material.Restitution = terrain.Restitution;
+
+        KiteMeshSource meshSrc;
+        meshSrc.Name = "TerrainHeightfield";
+        BuildWalkableTriangles(terrain, meshSrc.Vertices, meshSrc.Indices, &req.PerTriangleSurfaceTagIds, false);
+        if (meshSrc.Vertices.empty() || meshSrc.Indices.size() < 3u) {
+            outResult.ErrorMessage = "Terrain has no walkable triangles to cook";
+            return false;
+        }
 
         PhysicsShapeCookResult shapeRes = PhysicsShapeCooker::CookShapeBinary(meshSrc, productKey, req);
         if (!shapeRes.Success) {
@@ -581,6 +596,7 @@ namespace Kite {
         outResult.JoltVersion = shapeRes.JoltVersion;
         outResult.JoltFeatures = shapeRes.JoltFeatures;
         outResult.TriangleCount = shapeRes.TriangleOrVertexCount;
+        outResult.MaterialSlotCount = shapeRes.MaterialSlotCount;
         return true;
     }
 
@@ -608,7 +624,7 @@ namespace Kite {
                                                             const SHA256Digest& layrAndHeightHash,
                                                             const SHA256Digest& cookProfileHash) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("KITE_TERRAIN_HLOD_V1");
+        depsHasher.Update("KITE_TERRAIN_HLOD_V2_SHADED");
         depsHasher.UpdateU32(4u);  // 4x4 superchunk span
         depsHasher.UpdateU32(17u); // 17x17 grid side
 
@@ -618,9 +634,9 @@ namespace Kite {
         input.SourceContentHash = layrAndHeightHash;
         input.TransitiveDepsHash = depsHasher.Finalize();
         input.CookProfileHash = cookProfileHash;
-        input.ProducerTag = "TerrainDistantHLOD_V1";
+        input.ProducerTag = "TerrainDistantHLOD_V2";
         input.ProducerSchemaVersion = ProducerSchemaVersion;
-        input.ProducerToolVersion = 1u;
+        input.ProducerToolVersion = 2u;
         return DerivedCacheStore::ComputeProductKey(input);
     }
 
@@ -696,7 +712,8 @@ namespace Kite {
                 if (endX > startX && endZ > startZ) {
                     const float worldSpan = static_cast<float>(std::max(endX - startX, endZ - startZ)) * terrain.Spacing;
                     const float skirtDrop = std::max(terrain.Spacing * 4.0f, worldSpan * 0.08f);
-                    verts.reserve(N * N);
+                    const float span2 = std::max(1e-4f, 2.0f * terrain.Spacing);
+                    verts.reserve(static_cast<size_t>(N) * N + static_cast<size_t>(N) * 8u);
                     for (uint32_t iz = 0u; iz < N; ++iz) {
                         const float v = static_cast<float>(iz) / static_cast<float>(Q);
                         const float gzF = static_cast<float>(startZ) + v * static_cast<float>(endZ - startZ);
@@ -704,24 +721,105 @@ namespace Kite {
                             const float u = static_cast<float>(ix) / static_cast<float>(Q);
                             const float gxF = static_cast<float>(startX) + u * static_cast<float>(endX - startX);
                             const float y = terrain.Elevation + sampleH(gxF, gzF);
+                            const float hL = sampleH(gxF - 1.0f, gzF);
+                            const float hR = sampleH(gxF + 1.0f, gzF);
+                            const float hD = sampleH(gxF, gzF - 1.0f);
+                            const float hU = sampleH(gxF, gzF + 1.0f);
+                            float nx = -(hR - hL) / span2;
+                            float ny = 1.0f;
+                            float nz = -(hU - hD) / span2;
+                            const float nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                            if (nLen > 1e-6f) {
+                                nx /= nLen; ny /= nLen; nz /= nLen;
+                            } else {
+                                nx = 0.0f; ny = 1.0f; nz = 0.0f;
+                            }
+                            float tx = 1.0f;
+                            float ty = (hR - hL) / span2;
+                            const float tLen = std::sqrt(tx * tx + ty * ty);
+                            if (tLen > 1e-6f) { tx /= tLen; ty /= tLen; }
+
+                            std::array<float, 3> albedo{0.38f, 0.48f, 0.30f};
+                            if (!terrain.Layers.empty()) {
+                                albedo = terrain.Layers[0].GroundAlbedoRGB;
+                                if (!terrain.Chunks.empty() && terrain.SplatResolutionPerChunk > 0u) {
+                                    const uint32_t cx = std::min<uint32_t>(static_cast<uint32_t>(std::max(0.0f, gxF)) / step, terrain.ChunksX - 1u);
+                                    const uint32_t cz = std::min<uint32_t>(static_cast<uint32_t>(std::max(0.0f, gzF)) / step, terrain.ChunksZ - 1u);
+                                    const uint32_t ci = cz * terrain.ChunksX + cx;
+                                    if (ci < terrain.Chunks.size()) {
+                                        const auto& ch = terrain.Chunks[ci];
+                                        const uint32_t res = terrain.SplatResolutionPerChunk;
+                                        const size_t expected = static_cast<size_t>(res) * res * 4u;
+                                        const float lu = std::clamp((gxF - static_cast<float>(cx * step)) / static_cast<float>(step), 0.0f, 1.0f);
+                                        const float lv = std::clamp((gzF - static_cast<float>(cz * step)) / static_cast<float>(step), 0.0f, 1.0f);
+                                        const uint32_t px = std::min<uint32_t>(static_cast<uint32_t>(lu * static_cast<float>(res - 1u)), res - 1u);
+                                        const uint32_t py = std::min<uint32_t>(static_cast<uint32_t>(lv * static_cast<float>(res - 1u)), res - 1u);
+                                        const size_t pOff = (static_cast<size_t>(py) * res + px) * 4u;
+                                        std::array<float, 3> blended{0.0f, 0.0f, 0.0f};
+                                        float wSum = 0.0f;
+                                        const size_t layerCap = std::min<size_t>(terrain.Layers.size(), 8u);
+                                        for (size_t l = 0u; l < layerCap; ++l) {
+                                            uint8_t wU8 = 0u;
+                                            if (l < 4u && ch.Splat0RGBA.size() == expected) wU8 = ch.Splat0RGBA[pOff + l];
+                                            else if (l >= 4u && ch.Splat1RGBA.size() == expected) wU8 = ch.Splat1RGBA[pOff + (l - 4u)];
+                                            if (wU8 > 0u) {
+                                                const float wf = static_cast<float>(wU8) / 255.0f;
+                                                blended[0] += terrain.Layers[l].GroundAlbedoRGB[0] * wf;
+                                                blended[1] += terrain.Layers[l].GroundAlbedoRGB[1] * wf;
+                                                blended[2] += terrain.Layers[l].GroundAlbedoRGB[2] * wf;
+                                                wSum += wf;
+                                            }
+                                        }
+                                        if (wSum > 1e-4f) {
+                                            albedo = {blended[0] / wSum, blended[1] / wSum, blended[2] / wSum};
+                                        }
+                                    }
+                                }
+                            }
+
                             bmin[1] = std::min(bmin[1], y - skirtDrop);
                             bmax[1] = std::max(bmax[1], y);
                             SimpleVert sv{};
                             sv.Pos[0] = gxF * terrain.Spacing; sv.Pos[1] = y; sv.Pos[2] = gzF * terrain.Spacing;
-                            sv.Nrm[1] = 1.0f;
-                            sv.Tan[0] = 1.0f; sv.Tan[3] = 1.0f;
+                            sv.Nrm[0] = nx; sv.Nrm[1] = ny; sv.Nrm[2] = nz;
+                            sv.Tan[0] = tx; sv.Tan[1] = ty; sv.Tan[2] = 0.0f; sv.Tan[3] = 1.0f;
                             sv.UV[0] = u; sv.UV[1] = v;
-                            sv.Col[0] = sv.Col[1] = sv.Col[2] = sv.Col[3] = 1.0f;
+                            sv.Col[0] = albedo[0]; sv.Col[1] = albedo[1]; sv.Col[2] = albedo[2]; sv.Col[3] = 1.0f;
                             verts.push_back(sv);
                         }
                     }
-                    inds.reserve(Q * Q * 6u);
+                    inds.reserve(static_cast<size_t>(Q) * Q * 6u + static_cast<size_t>(Q) * 24u);
                     for (uint32_t qz = 0u; qz < Q; ++qz) {
                         for (uint32_t qx = 0u; qx < Q; ++qx) {
                             const uint32_t i00 = qz * N + qx;
                             inds.push_back(i00); inds.push_back(i00 + N); inds.push_back(i00 + 1u);
                             inds.push_back(i00 + 1u); inds.push_back(i00 + N); inds.push_back(i00 + N + 1u);
                         }
+                    }
+                    auto appendSkirt = [&](uint32_t top0, uint32_t top1, bool reverse) {
+                        const uint32_t s0 = static_cast<uint32_t>(verts.size());
+                        SimpleVert v0 = verts[top0];
+                        v0.Pos[1] -= skirtDrop;
+                        verts.push_back(v0);
+                        const uint32_t s1 = static_cast<uint32_t>(verts.size());
+                        SimpleVert v1 = verts[top1];
+                        v1.Pos[1] -= skirtDrop;
+                        verts.push_back(v1);
+                        if (!reverse) {
+                            inds.push_back(top0); inds.push_back(top1); inds.push_back(s0);
+                            inds.push_back(top1); inds.push_back(s1); inds.push_back(s0);
+                        } else {
+                            inds.push_back(top0); inds.push_back(s0); inds.push_back(top1);
+                            inds.push_back(top1); inds.push_back(s0); inds.push_back(s1);
+                        }
+                    };
+                    for (uint32_t qx = 0u; qx < Q; ++qx) {
+                        appendSkirt(qx, qx + 1u, false);
+                        appendSkirt((N - 1u) * N + qx, (N - 1u) * N + qx + 1u, true);
+                    }
+                    for (uint32_t qz = 0u; qz < Q; ++qz) {
+                        appendSkirt(qz * N, (qz + 1u) * N, true);
+                        appendSkirt(qz * N + (N - 1u), (qz + 1u) * N + (N - 1u), false);
                     }
                 } else {
                     bmin[1] = terrain.Elevation + terrain.MinHeight;

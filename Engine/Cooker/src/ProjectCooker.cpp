@@ -36,6 +36,7 @@
 #include <Kite/SplineCooker.hpp>
 #include <Kite/TerrainCooker.hpp>
 #include <Kite/TextureCooker.hpp>
+#include <Kite/WorldPartitionContainer.hpp>
 #include <Kite/TextureDescriptor.hpp>
 #include <Kite/UUID.hpp>
 #include <Kite/VFXAssetCodec.hpp>
@@ -304,6 +305,7 @@ namespace Kite {
             outStripped.clear();
             outPrunedCount = 0;
             SceneData sceneData;
+            sceneData.SetPassiveOnlyDocument(true);
             if (!SceneDataDocument::Deserialize(text, sceneData)) return false;
 
             auto& reg = sceneData.GetRegistry();
@@ -1041,7 +1043,7 @@ namespace Kite {
                     }
 
                     if (!wroteStrippedDoc) {
-                        const bool allowPkgCompression = (ext != ".kiteterrain" && ext != ".kitefoliagecells");
+                        const bool allowPkgCompression = (ext != ".kiteterrain" && ext != ".kitefoliagecells" && ext != ".kitecell");
                         if (!writer.AddFile(virtPath, path, uuid, assetType, allowPkgCompression)) {
                             throw std::runtime_error("Failed to append required package input");
                         }
@@ -1343,8 +1345,8 @@ namespace Kite {
                                 const std::string hlodDerivedPath = "derived/hlod/terrain_" + hlodKey.ToHex().substr(0, 16) + ".kitehlod";
                                 std::vector<uint8_t> ktdcHlod;
                                 std::string hlodCacheErr;
+                                TerrainHlodCookResult hlodRes{};
                                 auto produceTerrainHlod = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
-                                    TerrainHlodCookResult hlodRes{};
                                     if (!TerrainCooker::CookTerrainHlodBinary(hlodParsed, hlodKey, hlodRes)) {
                                         outErr = hlodRes.ErrorMessage;
                                         return false;
@@ -1363,17 +1365,47 @@ namespace Kite {
                                 } else {
                                     hlodOk = produceTerrainHlod(ktdcHlod, hlodCacheErr);
                                 }
-                                if (hlodOk && !ktdcHlod.empty() && emittedDerivedPhysPaths.insert(hlodDerivedPath).second) {
-                                    if (!writer.AddData(hlodDerivedPath, ktdcHlod.data(), ktdcHlod.size(),
-                                                        UUID(terrUuid), static_cast<uint16_t>(AssetType::Mesh))) {
-                                        throw std::runtime_error("Failed to append cooked terrain HLOD: " + hlodDerivedPath);
+                                if (hlodOk && !ktdcHlod.empty()) {
+                                    CookPhysicsShapeManifestEntry hlodEntry;
+                                    hlodEntry.AuthoredMeshRef = normFile;
+                                    hlodEntry.ShapeKindTag = "TerrainHlod";
+                                    hlodEntry.DerivedPath = hlodDerivedPath;
+                                    hlodEntry.SourceRevision = fnvRevision64(ktdcHlod);
+                                    hlodEntry.TriangleOrVertexCount = hlodRes.Success
+                                        ? hlodRes.SuperChunkCount
+                                        : ((hlodParsed.ChunksX + 3u) / 4u) * ((hlodParsed.ChunksZ + 3u) / 4u);
+                                    cookManifest.AddPhysicsShape(std::move(hlodEntry));
+                                    if (emittedDerivedPhysPaths.insert(hlodDerivedPath).second) {
+                                        if (!writer.AddData(hlodDerivedPath, ktdcHlod.data(), ktdcHlod.size(),
+                                                            UUID(terrUuid), static_cast<uint16_t>(AssetType::Mesh))) {
+                                            throw std::runtime_error("Failed to append cooked terrain HLOD: " + hlodDerivedPath);
+                                        }
+                                        result.TotalAssetsCooked++;
+                                    }
+                                }
+                            }
+                        } else if (fExt == ".kitecell") {
+                            const auto cellBytes = FileSystem::ReadBinaryFile(fileDisk);
+                            WorldPartitionCellPayload cellPayload{};
+                            std::string cellErr;
+                            if (!cellBytes.empty() &&
+                                WorldPartitionContainer::DeserializeCell(cellBytes, cellPayload, &cellErr)) {
+                                if (packagedNormPaths.insert(normFile).second) {
+                                    std::uint64_t cellUuid = 0u;
+                                    FileSystem::ReadFileIdentity(fileDisk, cellUuid);
+                                    if (!writer.AddFile(normFile, fileDisk, UUID(cellUuid),
+                                                        static_cast<uint16_t>(AssetType::Scene), false)) {
+                                        throw std::runtime_error("Failed to append store-only WorldPartition cell: " + normFile);
                                     }
                                     result.TotalAssetsCooked++;
                                 }
+                            } else {
+                                KITE_WARN("ProjectCooker: Skipping corrupt .kitecell '{0}': {1}", normFile, cellErr);
                             }
                         } else if (fExt == ".kitescene") {
                             const std::string sceneText = FileSystem::ReadTextFile(fileDisk);
                             SceneData sceneDocData;
+                            sceneDocData.SetPassiveOnlyDocument(true);
                             if (!SceneDataDocument::Deserialize(sceneText, sceneDocData)) continue;
                             std::uint64_t sceneUuid = 0u;
                             FileSystem::ReadFileIdentity(fileDisk, sceneUuid);

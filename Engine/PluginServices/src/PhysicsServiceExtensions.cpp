@@ -1,5 +1,7 @@
 #include "PluginServicesInternal.hpp"
 #include <Kite/CookManifest.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -268,6 +270,71 @@ void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
 
         const PhysicsBodyHandle handle = physics->CreateBody(bodyDesc);
         if (handle.IsInvalid()) return SDK::PhysicsStatus::InvalidArgument;
+
+        const std::uint64_t id = st->NextPluginPhysicsBodyId++;
+        st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, handle });
+        *outBodyId = id;
+        return SDK::PhysicsStatus::Ok;
+    };
+
+    state.PhysicsApi.CreateCookedStaticBody = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 const SDK::CookedStaticBodyDescPOD* desc,
+                                                 std::uint64_t* outBodyId) -> SDK::PhysicsStatus {
+        PluginServiceSession::State* st = nullptr;
+        PhysicsScene* physics = nullptr;
+        if (const auto s = ValidateStaticPhysicsScene(user, owner, sceneId, st, physics); s != SDK::PhysicsStatus::Ok)
+            return s;
+        if (!desc || !outBodyId || !desc->AuthoredRef || desc->AuthoredRef[0] == '\0' ||
+            !desc->ShapeKindTag || desc->ShapeKindTag[0] == '\0') {
+            return SDK::PhysicsStatus::InvalidArgument;
+        }
+        if (desc->StructSize != sizeof(SDK::CookedStaticBodyDescPOD)) return SDK::PhysicsStatus::InvalidArgument;
+        if (desc->Version != SDK::Version) return SDK::PhysicsStatus::UnsupportedVersion;
+        if (!IsFiniteFloat3(desc->Position) || !IsFiniteQuat4(desc->RotationWxyz) ||
+            !IsFiniteFloat3(desc->Scale) || desc->Scale[0] <= 1e-4f || desc->Scale[1] <= 1e-4f || desc->Scale[2] <= 1e-4f) {
+            return SDK::PhysicsStatus::InvalidArgument;
+        }
+        if (!st->EnsureOwner(owner)) return SDK::PhysicsStatus::InactiveScope;
+
+        std::string cookedPath;
+        if (const auto manifest = CookManifest::GetMounted()) {
+            if (const auto* entry = manifest->FindPhysicsShape(desc->AuthoredRef, desc->ShapeKindTag)) {
+                if (!entry->DerivedPath.empty()) {
+                    cookedPath = entry->DerivedPath;
+                }
+            }
+        }
+        if (cookedPath.empty()) {
+            std::filesystem::path sidecar = PathFromUtf8(desc->AuthoredRef);
+            sidecar.replace_extension(".kitephys");
+            const std::filesystem::path appended = PathFromUtf8(std::string(desc->AuthoredRef) + ".kitephys");
+            if (FileSystem::Exists(sidecar)) {
+                cookedPath = PathToUtf8(sidecar);
+            } else if (FileSystem::Exists(appended)) {
+                cookedPath = PathToUtf8(appended);
+            }
+        }
+        if (cookedPath.empty()) {
+            return SDK::PhysicsStatus::NoBody;
+        }
+
+        BodyDesc bodyDesc{};
+        bodyDesc.Shape.Kind = PhysicsShapeKind::Mesh;
+        bodyDesc.Shape.CookedShapePath = cookedPath;
+        bodyDesc.Shape.Scale = { desc->Scale[0], desc->Scale[1], desc->Scale[2] };
+        bodyDesc.Position = { desc->Position[0], desc->Position[1], desc->Position[2] };
+        bodyDesc.Rotation = glm::normalize(glm::quat(
+            desc->RotationWxyz[0], desc->RotationWxyz[1], desc->RotationWxyz[2], desc->RotationWxyz[3]));
+        bodyDesc.IsDynamic = false;
+        bodyDesc.IsKinematic = false;
+        bodyDesc.Friction = std::isfinite(desc->Friction) ? desc->Friction : 0.85f;
+        bodyDesc.Restitution = std::isfinite(desc->Restitution) ? desc->Restitution : 0.05f;
+        bodyDesc.LayerIndex = desc->LayerIndex;
+        bodyDesc.IsSensor = false;
+        bodyDesc.UserData = desc->UserData;
+
+        const PhysicsBodyHandle handle = physics->CreateBody(bodyDesc);
+        if (handle.IsInvalid()) return SDK::PhysicsStatus::NoBody;
 
         const std::uint64_t id = st->NextPluginPhysicsBodyId++;
         st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, handle });

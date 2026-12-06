@@ -21,6 +21,7 @@ namespace Kite {
         PhysicsMaterial Material;
         uint64_t MaterialAssetID = 0;
         bool CookMaterialIntoShape = false;
+        std::vector<uint32_t> PerTriangleSurfaceTagIds;
     };
 
     struct PhysicsShapeCookResult {
