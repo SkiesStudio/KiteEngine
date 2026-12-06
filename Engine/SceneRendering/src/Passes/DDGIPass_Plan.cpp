@@ -7,6 +7,7 @@
 #include <Kite/ViewContext.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Kite::Passes {
     using namespace RHI;
@@ -40,10 +41,89 @@ namespace Kite::Passes {
             chosen->DirtyQueue.reserve(totalProbes);
             chosen->DirtyHead = 0;
             chosen->DirtyFlags.assign(totalProbes, 0u);
-        } else if (chosen->DirtyFlags.size() != totalProbes) {
-            chosen->DirtyFlags.resize(totalProbes, 0u);
+            chosen->ProbeRelocationCache.assign(totalProbes, glm::vec4(0.0f));
+            chosen->ActiveProbeCount = 0;
+            chosen->RelocatedProbeCount = 0;
+            chosen->InactiveProbeCount = 0;
+        } else {
+            if (chosen->DirtyFlags.size() != totalProbes) {
+                chosen->DirtyFlags.resize(totalProbes, 0u);
+            }
+            if (chosen->ProbeRelocationCache.size() != totalProbes) {
+                chosen->ProbeRelocationCache.resize(totalProbes, glm::vec4(0.0f));
+                RecomputeProbeStateCounts(*chosen);
+            }
         }
         return *chosen;
+    }
+
+    void DDGIPass::RecomputeProbeStateCounts(ViewDirtyState& state) {
+        uint32_t active = 0u;
+        uint32_t relocated = 0u;
+        uint32_t inactive = 0u;
+        for (const auto& entry : state.ProbeRelocationCache) {
+            if (entry.w < -0.5f) {
+                ++inactive;
+            } else if (entry.w > 1.5f) {
+                ++active;
+                ++relocated;
+            } else if (entry.w > 0.5f) {
+                ++active;
+            }
+        }
+        state.ActiveProbeCount = active;
+        state.RelocatedProbeCount = relocated;
+        state.InactiveProbeCount = inactive;
+    }
+
+    void DDGIPass::PollCompletedRelocationReadbacks() {
+        auto& device = RHIDevice::Get();
+        for (auto& slot : m_RelocationReadbackRing) {
+            if (!slot.Pending || !slot.Buffer.IsValid() || slot.Count == 0u) {
+                continue;
+            }
+            if (!slot.Token || !device.IsCompleted(slot.Token)) {
+                continue;
+            }
+            std::array<glm::vec4, DDGIContract::HardMaxProbesPerFrame> readResults{};
+            const uint32_t count = std::min(slot.Count, DDGIContract::HardMaxProbesPerFrame);
+            if (void* mapped = slot.Buffer.Map()) {
+                std::memcpy(readResults.data(), mapped, static_cast<size_t>(count) * sizeof(glm::vec4));
+                slot.Buffer.Unmap();
+
+                for (auto& state : m_ViewDirtyStates) {
+                    if (state.ViewTargetsKey == slot.ViewTargetsKey &&
+                        state.StateHash == slot.StateHash &&
+                        state.ProbeCount == slot.ProbeCount) {
+                        for (uint32_t i = 0u; i < count; ++i) {
+                            const uint32_t globalIdx = slot.ProbeIndices[i];
+                            const uint32_t c = slot.CascadeIndices[i];
+                            if (globalIdx >= state.ProbeRelocationCache.size()) {
+                                continue;
+                            }
+                            glm::vec4 val = readResults[i];
+                            if (!std::isfinite(val.x) || !std::isfinite(val.y) ||
+                                !std::isfinite(val.z) || !std::isfinite(val.w)) {
+                                continue;
+                            }
+                            const glm::vec4 prevVal = state.ProbeRelocationCache[globalIdx];
+                            const float movedDist = glm::length(glm::vec3(val) - glm::vec3(prevVal));
+                            state.ProbeRelocationCache[globalIdx] = val;
+                            if (movedDist > 0.05f &&
+                                globalIdx < state.DirtyFlags.size() && state.DirtyFlags[globalIdx] == 0u) {
+                                state.DirtyFlags[globalIdx] = 1u;
+                                state.DirtyQueue.push_back(DDGIContract::PackUpdateBatchSlot(globalIdx, c, true));
+                            }
+                        }
+                        RecomputeProbeStateCounts(state);
+                        break;
+                    }
+                }
+            }
+            slot.Pending = false;
+            slot.Token = {};
+            slot.Count = 0u;
+        }
     }
 
     void DDGIPass::EnqueuePerimeterDirtyProbes(
@@ -57,6 +137,9 @@ namespace Kite::Passes {
             if (scrollStep.FullReset[c]) {
                 for (uint32_t localIdx = 0u; localIdx < probesPerCascade; ++localIdx) {
                     const uint32_t globalIdx = cascadeBase + localIdx;
+                    if (globalIdx < state.ProbeRelocationCache.size()) {
+                        state.ProbeRelocationCache[globalIdx] = glm::vec4(0.0f);
+                    }
                     if (globalIdx < state.DirtyFlags.size() && state.DirtyFlags[globalIdx] == 0u) {
                         state.DirtyFlags[globalIdx] = 1u;
                         state.DirtyQueue.push_back(DDGIContract::PackUpdateBatchSlot(globalIdx, c, true));
@@ -81,6 +164,9 @@ namespace Kite::Passes {
                             {x, y, z}, scrollStep.ScrollOffset[c], dims);
                         const uint32_t localIdx = DDGIContract::ProbeCoordToIndex(storageCoord, dims);
                         const uint32_t globalIdx = cascadeBase + localIdx;
+                        if (globalIdx < state.ProbeRelocationCache.size()) {
+                            state.ProbeRelocationCache[globalIdx] = glm::vec4(0.0f);
+                        }
                         if (globalIdx < state.DirtyFlags.size() && state.DirtyFlags[globalIdx] == 0u) {
                             state.DirtyFlags[globalIdx] = 1u;
                             state.DirtyQueue.push_back(DDGIContract::PackUpdateBatchSlot(globalIdx, c, true));
@@ -89,6 +175,7 @@ namespace Kite::Passes {
                 }
             }
         }
+        RecomputeProbeStateCounts(state);
     }
 
     bool DDGIPass::BuildPlan(
@@ -117,12 +204,22 @@ namespace Kite::Passes {
         outPlan.NextProbeCursor = 0;
         outPlan.NextCascadeCursor = 0;
         outPlan.PendingDirtyCount = 0;
+        outPlan.ActiveProbeCount = 0;
+        outPlan.RelocatedProbeCount = 0;
+        outPlan.InactiveProbeCount = 0;
+        outPlan.ReadbackSlotIndex = UINT32_MAX;
+        outPlan.AtlasBytes = 0;
+        outPlan.RequestedBackend = DDGIBackendMode::RasterCapture;
+        outPlan.EffectiveBackend = DDGIBackendMode::RasterCapture;
         outPlan.CaptureConstantsCB = nullptr;
         outPlan.Draws.clear();
         outPlan.Faces.clear();
         outPlan.Constants = {};
 
+        PollCompletedRelocationReadbacks();
+
         if (!giFrame.UpdateScheduled || !world.DDGIProbeGrid || !viewTargets) {
+            UpdateMemoryTelemetry(0ull);
             return true;
         }
         auto* irrad = viewTargets->GetDDGI();
@@ -248,6 +345,11 @@ namespace Kite::Passes {
         outPlan.NextProbeCursor = (cascadeCursors[0] % extent.ProbesPerCascade);
         outPlan.NextCascadeCursor = cascadeCursor;
         outPlan.PendingDirtyCount = remainingDirtyCount;
+        outPlan.ActiveProbeCount = dirtyState.ActiveProbeCount;
+        outPlan.RelocatedProbeCount = dirtyState.RelocatedProbeCount;
+        outPlan.InactiveProbeCount = dirtyState.InactiveProbeCount;
+        outPlan.RequestedBackend = giFrame.RequestedBackend;
+        outPlan.EffectiveBackend = giFrame.EffectiveBackend;
         outPlan.ScrollStep = scrollStep;
         outPlan.NextCascadeCursors = cascadeCursors;
         outPlan.CaptureCols = capCols;
@@ -331,6 +433,36 @@ namespace Kite::Passes {
             cb.UpdateBatchPacked[slot >> 2u][slot & 3u] = batchPacked[slot];
         }
 
+        const uint64_t irradBytes = static_cast<uint64_t>(extent.IrradianceWidth) * extent.IrradianceHeight * 8ull;
+        const uint64_t distBytes = static_cast<uint64_t>(extent.DistanceWidth) * extent.DistanceHeight * 8ull;
+        const uint64_t scratchBytes =
+            static_cast<uint64_t>(m_CaptureColor.GetWidth()) * m_CaptureColor.GetHeight() * 8ull +
+            static_cast<uint64_t>(m_CaptureDepth.GetWidth()) * m_CaptureDepth.GetHeight() * 4ull +
+            m_RelocationFeedbackGPU.GetDesc().Size;
+        outPlan.AtlasBytes = irradBytes + distBytes + scratchBytes;
+        UpdateMemoryTelemetry(outPlan.AtlasBytes);
+
+        // Claim an idle non-stalling HostReadback slot for this frame's relocation metadata DMA.
+        auto& device = RHIDevice::Get();
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(m_RelocationReadbackRing.size()); ++i) {
+            auto& rb = m_RelocationReadbackRing[i];
+            if (rb.Buffer.IsValid() && (!rb.Pending || (rb.Token && device.IsCompleted(rb.Token)))) {
+                rb.Pending = true;
+                rb.Token = {};
+                rb.ViewTargetsKey = viewKey;
+                rb.StateHash = stateHash;
+                rb.ProbeCount = extent.ProbeCount;
+                rb.Count = selectedCount;
+                for (uint32_t s = 0u; s < selectedCount; ++s) {
+                    const uint32_t p = batchPacked[s];
+                    rb.ProbeIndices[s] = p & 0xFFFFu;
+                    rb.CascadeIndices[s] = static_cast<uint8_t>((p >> 16u) & 0x3u);
+                }
+                outPlan.ReadbackSlotIndex = i;
+                break;
+            }
+        }
+
         // Multi-bounce capture samples prior-frame DDGI irradiance only when steady-state history exists.
         auto* captureConstsCB = viewCtx.PreparePassUniform("DDGICaptureConsts", sizeof(DDGIContract::DDGIShaderConstants));
         if (!captureConstsCB) {
@@ -358,7 +490,10 @@ namespace Kite::Passes {
             const glm::ivec3 storageCoord = DDGIContract::ProbeIndexToCoord(localStorageIdx, grid.GridDimensions);
             const glm::ivec3 localCoord = DDGIContract::PositiveMod3(
                 storageCoord - scrollStep.ScrollOffset[c], grid.GridDimensions);
-            const glm::vec3 probePos = cascadeOrigins[c] + glm::vec3(localCoord) * cascadeSpacings[c];
+            glm::vec3 probePos = cascadeOrigins[c] + glm::vec3(localCoord) * cascadeSpacings[c];
+            if (giFrame.EnableProbeRelocation && globalIdx < dirtyState.ProbeRelocationCache.size()) {
+                probePos += glm::vec3(dirtyState.ProbeRelocationCache[globalIdx]);
+            }
 
             for (uint32_t face = 0u; face < DDGIContract::FacesPerProbe; ++face) {
                 const uint32_t linearIdx = slot * DDGIContract::FacesPerProbe + face;
@@ -406,6 +541,8 @@ namespace Kite::Passes {
                 target.FaceIndex = face;
                 target.TileX = static_cast<uint32_t>(tile.x);
                 target.TileY = static_cast<uint32_t>(tile.y);
+                target.ProbeWorldPos = probePos;
+                target.CaptureMaxDist = cascadeMaxDists[c];
                 target.SceneCB = sceneCB;
                 target.SkyCB = skyCB;
                 outPlan.Faces.push_back(target);

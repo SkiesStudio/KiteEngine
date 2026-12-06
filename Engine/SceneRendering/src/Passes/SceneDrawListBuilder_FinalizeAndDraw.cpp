@@ -44,7 +44,8 @@ namespace Kite::Passes {
                                                      const RHIPipelineLayout& forwardLayout,
                                                      RHIDescriptorPool& forwardPool,
                                                      std::vector<DDGICaptureDraw>& outDraws,
-                                                     std::string* outError) {
+                                                     std::string* outError,
+                                                     bool useCoarseLOD) {
         outDraws.clear();
         outDraws.reserve(opaqueQueue.size() + culledOpaqueQueue.size());
         size_t captureCustomDrawIdx = 0;
@@ -64,9 +65,34 @@ namespace Kite::Passes {
                     draw.SkinnedMesh = item.SkinnedMesh.get();
                     draw.SubmeshIndex = item.SubmeshIndex;
                     draw.SkinDrawCBOffset = item.SkinDrawCBOffset;
+                    const glm::vec3 bmin = item.SkinnedMesh->GetBoundingMin();
+                    const glm::vec3 bmax = item.SkinnedMesh->GetBoundingMax();
+                    if (glm::any(glm::greaterThan(bmax, bmin))) {
+                        const glm::vec3 localCenter = (bmin + bmax) * 0.5f;
+                        const glm::vec3 localHalf = (bmax - bmin) * 0.5f;
+                        draw.WorldBoundsCenter = glm::vec3(item.PushConsts.Model * glm::vec4(localCenter, 1.0f));
+                        const glm::vec3 s(
+                            glm::length(glm::vec3(item.PushConsts.Model[0])),
+                            glm::length(glm::vec3(item.PushConsts.Model[1])),
+                            glm::length(glm::vec3(item.PushConsts.Model[2])));
+                        draw.WorldBoundsRadius = glm::length(localHalf * s);
+                    }
                 } else {
                     draw.Mesh = item.Mesh.get();
-                    draw.LODIndex = item.LODIndex;
+                    const uint32_t lodCount = item.Mesh->GetLODCount();
+                    draw.LODIndex = (useCoarseLOD && lodCount > 1u) ? (lodCount - 1u) : item.LODIndex;
+                    const glm::vec3 bmin = item.Mesh->GetBoundingMin();
+                    const glm::vec3 bmax = item.Mesh->GetBoundingMax();
+                    if (glm::any(glm::greaterThan(bmax, bmin))) {
+                        const glm::vec3 localCenter = (bmin + bmax) * 0.5f;
+                        const glm::vec3 localHalf = (bmax - bmin) * 0.5f;
+                        draw.WorldBoundsCenter = glm::vec3(item.PushConsts.Model * glm::vec4(localCenter, 1.0f));
+                        const glm::vec3 s(
+                            glm::length(glm::vec3(item.PushConsts.Model[0])),
+                            glm::length(glm::vec3(item.PushConsts.Model[1])),
+                            glm::length(glm::vec3(item.PushConsts.Model[2])));
+                        draw.WorldBoundsRadius = glm::length(localHalf * s);
+                    }
                 }
                 std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
                 if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < materialDraws.size()) {

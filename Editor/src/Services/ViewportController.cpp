@@ -112,7 +112,9 @@ void EditorLayer::UpdateSceneViewportRender(Kite::Timestep ts) {
                                   m_ViewportDebugDraw.ShowLightVolumes ||
                                   m_ViewportDebugDraw.ShowReflectionProbes ||
                                   m_ViewportDebugDraw.ShowNavMesh ||
-                                  m_ViewportDebugDraw.ShowWindFieldGrid;
+                                  m_ViewportDebugDraw.ShowWindFieldGrid ||
+                                  m_ViewportDebugDraw.IsNavChannelEnabled("DDGICascades") ||
+                                  m_ViewportDebugDraw.IsNavChannelEnabled("DDGIProbeStates");
     renderSettings.DebugDraw = m_ViewportDebugDraw;
     m_LastRenderSettings = renderSettings;
     m_LastMainViewFallbacks.clear();
@@ -720,6 +722,15 @@ void EditorLayer::RenderDebugOverlayPopup() {
         m_ViewportDebugDraw.SetChannelEnabled("WindFieldGrid", m_ViewportDebugDraw.ShowWindFieldGrid);
     }
 
+    bool showDDGICascades = m_ViewportDebugDraw.IsNavChannelEnabled("DDGICascades");
+    if (ImGui::Checkbox("DDGI Cascades", &showDDGICascades)) {
+        m_ViewportDebugDraw.SetChannelEnabled("DDGICascades", showDDGICascades);
+    }
+    bool showDDGIProbeStates = m_ViewportDebugDraw.IsNavChannelEnabled("DDGIProbeStates");
+    if (ImGui::Checkbox("DDGI Probe States", &showDDGIProbeStates)) {
+        m_ViewportDebugDraw.SetChannelEnabled("DDGIProbeStates", showDDGIProbeStates);
+    }
+
     ImGui::Separator();
     ImGui::Checkbox("Physics Wireframe [F1]", &m_ShowPhysicsDebug);
     m_ViewportDebugDraw.ShowPhysicsDebug = m_ShowPhysicsDebug;
@@ -752,7 +763,9 @@ void EditorLayer::RenderDebugOverlayPopup() {
                                   m_ViewportDebugDraw.ShowLightVolumes ||
                                   m_ViewportDebugDraw.ShowReflectionProbes ||
                                   m_ViewportDebugDraw.ShowNavMesh ||
-                                  m_ViewportDebugDraw.ShowWindFieldGrid;
+                                  m_ViewportDebugDraw.ShowWindFieldGrid ||
+                                  m_ViewportDebugDraw.IsNavChannelEnabled("DDGICascades") ||
+                                  m_ViewportDebugDraw.IsNavChannelEnabled("DDGIProbeStates");
 
     ImGui::Separator();
     ImGui::TextDisabled("Submitted Lines: %u", Kite::RenderService::Get().GetPhysicsDebugLineCount());

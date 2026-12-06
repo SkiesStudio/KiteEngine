@@ -21,6 +21,7 @@ RWTexture2D<float4> u_IrradianceAtlas : register(u0, space2);
 [[vk::image_format("rgba16f")]]
 #endif
 RWTexture2D<float4> u_DistanceAtlas   : register(u1, space2);
+RWStructuredBuffer<float4> u_RelocationFeedback : register(u2, space2);
 
 static const float3 g_FaceForward[6] = {
     float3( 1.0,  0.0,  0.0),
@@ -338,4 +339,131 @@ void CSUpdateDistanceMoments(uint3 groupID : SV_GroupID, uint3 localID : SV_Grou
 
     uint2 srcCoord = DDGIMirrorInteriorCoord(localID.xy, DDGI_DISTANCE_INTERIOR);
     u_DistanceAtlas[tileOrigin + localID.xy] = gs_DistTile[srcCoord.y * 16u + srcCoord.x];
+}
+
+// Reuses gs_FaceColor, gs_FaceRayDist, and gs_DistTile (keeping total groupshared <= 13 KB).
+[numthreads(16, 16, 1)]
+void CSRelocateAndClassifyProbes(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID) {
+    uint captureSlot = groupID.x;
+    uint updateCount = uint(u_DDGIUpdateParams.y + 0.5);
+    if (captureSlot >= updateCount) {
+        return;
+    }
+
+    uint batchPacked = DDGIUnpackBatchSlot(captureSlot);
+    uint probeIdx = batchPacked & 0xFFFFu;
+    uint cascadeIdx = min((batchPacked >> 16u) & 0x3u, 2u);
+    bool slotReset = ((batchPacked >> 18u) & 1u) != 0u;
+
+    uint localLinear = localID.y * 16u + localID.x;
+    float maxDist = max(u_DDGICascadeOrigin[cascadeIdx].w, 1.0);
+
+    float threadBackCount = 0.0;
+    float closestBackDist = maxDist + 1.0;
+    float3 closestBackDir = float3(0.0, 1.0, 0.0);
+    float closestFrontDist = maxDist + 1.0;
+    float3 closestFrontDir = float3(0.0, 1.0, 0.0);
+    float farthestFrontDist = 0.0;
+
+    for (uint face = 0u; face < 6u; ++face) {
+        float frontFlag = 1.0;
+        float4 rayDist = UnprojectCaptureRay(captureSlot, face, localID.xy, cascadeIdx, frontFlag);
+        if (frontFlag < 0.5) {
+            threadBackCount += 1.0;
+            if (rayDist.w < closestBackDist) {
+                closestBackDist = rayDist.w;
+                closestBackDir = rayDist.xyz;
+            }
+        } else {
+            if (rayDist.w < closestFrontDist) {
+                closestFrontDist = rayDist.w;
+                closestFrontDir = rayDist.xyz;
+            }
+            if (rayDist.w > farthestFrontDist) {
+                farthestFrontDist = rayDist.w;
+            }
+        }
+    }
+
+    gs_FaceColor[localLinear] = float4(closestBackDir, closestBackDist);
+    gs_FaceRayDist[localLinear] = float4(closestFrontDir, closestFrontDist);
+    gs_DistTile[localLinear] = float4(threadBackCount, farthestFrontDist, 0.0, 0.0);
+    GroupMemoryBarrierWithGroupSync();
+
+    if (localLinear == 0u) {
+        float totalBack = 0.0;
+        float cBackDist = maxDist + 1.0;
+        float3 cBackDir = float3(0.0, 1.0, 0.0);
+        float cFrontDist = maxDist + 1.0;
+        float3 cFrontDir = float3(0.0, 1.0, 0.0);
+        float fFrontDist = 0.0;
+
+        for (uint k = 0u; k < 256u; ++k) {
+            float4 bInfo = gs_FaceColor[k];
+            float4 fInfo = gs_FaceRayDist[k];
+            float4 dInfo = gs_DistTile[k];
+            totalBack += dInfo.x;
+            fFrontDist = max(fFrontDist, dInfo.y);
+            if (bInfo.w < cBackDist) {
+                cBackDist = bInfo.w;
+                cBackDir = bInfo.xyz;
+            }
+            if (fInfo.w < cFrontDist) {
+                cFrontDist = fInfo.w;
+                cFrontDir = fInfo.xyz;
+            }
+        }
+
+        uint atlasCols = max(uint(u_DDGIGridOrigin.w + 0.5), 1u);
+        uint atlasRows = max(uint(u_DDGIFlags.w + 0.5), 1u);
+        int2 metaTexel = DDGIProbeDataTexel(probeIdx, atlasCols, atlasRows);
+        bool resetAll = slotReset || (u_DDGIFlags.z > 0.5);
+        float4 prevData = resetAll ? float4(0.0, 0.0, 0.0, 0.0) : u_DistanceAtlas[metaTexel];
+        float3 prevOffset = prevData.xyz;
+        if (any(isnan(prevOffset)) || any(isinf(prevOffset))) {
+            prevOffset = float3(0.0, 0.0, 0.0);
+        }
+
+        float backfaceRatio = saturate(totalBack / 1536.0);
+        float3 spacing = max(u_DDGICascadeSpacing[cascadeIdx].xyz, float3(0.05, 0.05, 0.05));
+        float minSpacing = min(spacing.x, min(spacing.y, spacing.z));
+        float minFrontDist = min(max(u_DDGIRelocationParams.x, 0.02), minSpacing * 0.35);
+        float3 maxOffset = spacing * clamp(u_DDGIRelocationParams.y, 0.0, 0.45);
+        uint featureFlags = uint(u_DDGIClipParams.w + 0.5);
+
+        float3 newOffset = prevOffset;
+        if ((featureFlags & 1u) != 0u) {
+            float3 delta = float3(0.0, 0.0, 0.0);
+            if (backfaceRatio > DDGI_BACKFACE_REJECT_RATIO && cBackDist < maxDist) {
+                delta = cBackDir * (cBackDist + minFrontDist * 0.5);
+            } else if (cFrontDist < minFrontDist && fFrontDist > minFrontDist) {
+                delta = -cFrontDir * (minFrontDist - cFrontDist);
+            } else if (cFrontDist > minFrontDist * 2.5 && backfaceRatio < 0.02 && length(prevOffset) > 1e-3) {
+                delta = -prevOffset * 0.1;
+            }
+            newOffset = clamp(prevOffset + delta, -maxOffset, maxOffset);
+            if (any(isnan(newOffset)) || any(isinf(newOffset))) {
+                newOffset = float3(0.0, 0.0, 0.0);
+            }
+        } else {
+            newOffset = float3(0.0, 0.0, 0.0);
+        }
+
+        float state = 1.0;
+        if ((featureFlags & 2u) != 0u) {
+            if (backfaceRatio >= DDGI_BACKFACE_REJECT_RATIO) {
+                state = -1.0;
+            } else if (length(newOffset) > 0.01) {
+                state = 2.0;
+            } else {
+                state = 1.0;
+            }
+        } else if (length(newOffset) > 0.01) {
+            state = 2.0;
+        }
+
+        float4 packed = float4(newOffset, state);
+        u_DistanceAtlas[metaTexel] = packed;
+        u_RelocationFeedback[captureSlot] = packed;
+    }
 }

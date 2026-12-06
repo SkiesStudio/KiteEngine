@@ -1,5 +1,6 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/Navigation/NavTypes.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
 #include <Kite/WindField.hpp>
@@ -213,6 +214,45 @@ namespace Kite::Detail::SceneExtract {
                         emitWireCircle(zp, z.Radius, {0.0f, 0.0f, 1.0f}, zoneCol, 20, true);
                     } else {
                         emitWireBox(zp - z.HalfExtents, zp + z.HalfExtents, zoneCol, true);
+                    }
+                }
+            }
+        }
+
+        if (world.DDGIProbeGrid && world.DDGIProbeGrid->Enabled) {
+            const auto& ddgi = *world.DDGIProbeGrid;
+            const uint32_t cascadeCount = DDGIContract::ResolveEffectiveCascadeCount(ddgi);
+            const glm::ivec3 dims = glm::max(ddgi.GridDimensions, glm::ivec3(1));
+
+            if (options.DebugDraw.IsNavChannelEnabled("DDGICascades")) {
+                static constexpr glm::vec4 kCascadeColors[3] = {
+                    { 0.15f, 0.90f, 1.00f, 0.95f },
+                    { 0.25f, 1.00f, 0.35f, 0.85f },
+                    { 1.00f, 0.72f, 0.15f, 0.75f }
+                };
+                for (uint32_t c = 0u; c < cascadeCount; ++c) {
+                    const glm::vec3 origin = DDGIContract::ComputeCascadeWorldOrigin(ddgi, c, world.Camera.Position);
+                    const glm::vec3 spacing = DDGIContract::ComputeCascadeSpacing(ddgi, c);
+                    const glm::vec3 bmax = origin + glm::vec3(dims - 1) * spacing;
+                    emitWireBox(origin, bmax, kCascadeColors[c], true);
+                }
+            }
+
+            if (options.DebugDraw.IsNavChannelEnabled("DDGIProbeStates")) {
+                const glm::vec3 origin0 = DDGIContract::ComputeCascadeWorldOrigin(ddgi, 0u, world.Camera.Position);
+                const glm::vec3 spacing0 = DDGIContract::ComputeCascadeSpacing(ddgi, 0u);
+                const int maxDim = std::max({ dims.x, dims.y, dims.z });
+                const int step = std::max(1, maxDim / 8);
+                const float crossR = std::clamp(std::min({ spacing0.x, spacing0.y, spacing0.z }) * 0.12f, 0.08f, 0.45f);
+                const glm::vec4 probeCol(0.30f, 0.95f, 0.55f, 0.85f);
+                for (int y = 0; y < dims.y; y += step) {
+                    for (int z = 0; z < dims.z; z += step) {
+                        for (int x = 0; x < dims.x; x += step) {
+                            const glm::vec3 p = origin0 + glm::vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)) * spacing0;
+                            pushLine(p - glm::vec3(crossR, 0.0f, 0.0f), p + glm::vec3(crossR, 0.0f, 0.0f), probeCol, true);
+                            pushLine(p - glm::vec3(0.0f, crossR, 0.0f), p + glm::vec3(0.0f, crossR, 0.0f), probeCol, true);
+                            pushLine(p - glm::vec3(0.0f, 0.0f, crossR), p + glm::vec3(0.0f, 0.0f, crossR), probeCol, true);
+                        }
                     }
                 }
             }

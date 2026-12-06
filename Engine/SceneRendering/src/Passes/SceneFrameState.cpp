@@ -259,7 +259,8 @@ namespace Kite::Passes {
         std::string ddgiDrawError;
         if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, DrawList.DDGIOpaqueCulledQueue,
                                                     BuildBuiltinBindContext(), ForwardPass->GetPipelineLayout(),
-                                                    ForwardPass->GetDescriptorPool(), ddgiDraws, &ddgiDrawError)) {
+                                                    ForwardPass->GetDescriptorPool(), ddgiDraws, &ddgiDrawError,
+                                                    CurrentGIFrame.UseCoarseLODCapture)) {
             return false;
         }
         RHISkyboxConstants skyboxBase{};
@@ -353,6 +354,11 @@ namespace Kite::Passes {
             LastGIFrame->CascadeCount = DDGIPlanData.CascadeCount;
             LastGIFrame->ProbesPerCascade = DDGIPlanData.ProbesPerCascade;
             LastGIFrame->PendingDirtyCount = DDGIPlanData.PendingDirtyCount;
+            LastGIFrame->ActiveProbeCount = DDGIPlanData.ActiveProbeCount;
+            LastGIFrame->RelocatedProbeCount = DDGIPlanData.RelocatedProbeCount;
+            LastGIFrame->InactiveProbeCount = DDGIPlanData.InactiveProbeCount;
+            LastGIFrame->AtlasBytes = DDGIPlanData.AtlasBytes;
+            LastGIFrame->EffectiveBackend = DDGIPlanData.EffectiveBackend;
             LastGIFrame->Diagnostic = DDGIPlanData.ResetSeed
                 ? "ddgi_experimental_seeded_and_sampling: multi-cascade toroidal capture + diffuse GI active"
                 : "ddgi_experimental_active: multi-cascade toroidal capture + diffuse GI sampling";

@@ -365,7 +365,8 @@ namespace Kite::Passes {
                                    const RHI::RHIPipelineLayout& forwardLayout,
                                    RHI::RHIDescriptorPool& forwardPool,
                                    std::vector<DDGICaptureDraw>& outDraws,
-                                   std::string* outError);
+                                   std::string* outError,
+                                   bool useCoarseLOD = true);
 
         bool RenderDrawItem(RHI::RHICommandBuffer& commands,
                             const DrawItem& item,

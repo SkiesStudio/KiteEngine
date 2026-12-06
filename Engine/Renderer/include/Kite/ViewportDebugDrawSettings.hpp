@@ -33,7 +33,9 @@ namespace Kite {
             {"TextureMipStreaming", false},
             {"FoliageCells", false},
             {"FoliageCollisionPool", false},
-            {"GrassBendMap", false}
+            {"GrassBendMap", false},
+            {"DDGICascades", false},
+            {"DDGIProbeStates", false}
         };
 
         static ViewportDebugDrawSettings Disabled() {

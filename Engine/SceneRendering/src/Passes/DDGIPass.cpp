@@ -1,6 +1,7 @@
 #include "DDGIPass.hpp"
 #include "SceneFrameState.hpp"
 #include <Kite/GIService.hpp>
+#include <Kite/MemoryTelemetry.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
@@ -33,6 +34,7 @@ namespace Kite::Passes {
         ringDesc.PoolDesc.MaxTextures = 16;
         ringDesc.PoolDesc.MaxSamplers = 8;
         ringDesc.PoolDesc.MaxStorageTextures = 8;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 8;
         ringDesc.PoolDesc.MaxConstantBuffers = 8;
         ringDesc.MinSlots = 3;
         ringDesc.MaxSlots = 8;
@@ -70,12 +72,28 @@ namespace Kite::Passes {
             Shutdown();
             return false;
         }
+        if (m_MemoryTelemetryDomainId == UINT32_MAX) {
+            m_MemoryTelemetryDomainId = MemoryTelemetryRegistry::Get().RegisterCustomDomain(
+                "DDGICascadeAtlas", MemoryDomainKind::PhysicalBacking);
+        }
+        UpdateMemoryTelemetry(0ull);
         m_Initialized = true;
         return true;
     }
 
     bool DDGIPass::BeginFrame() {
-        return m_Initialized && m_ConstantRing.AcquireIdle() != nullptr;
+        if (!m_Initialized || m_ConstantRing.AcquireIdle() == nullptr) {
+            return false;
+        }
+        if (m_LastRecordedReadbackSlot < m_RelocationReadbackRing.size()) {
+            auto& stale = m_RelocationReadbackRing[m_LastRecordedReadbackSlot];
+            if (!stale.Token) {
+                stale.Pending = false;
+                stale.Count = 0u;
+            }
+            m_LastRecordedReadbackSlot = UINT32_MAX;
+        }
+        return true;
     }
 
     void DDGIPass::Shutdown() {
@@ -84,8 +102,21 @@ namespace Kite::Passes {
         m_SeedPipeline = nullptr;
         m_IrradiancePipeline = nullptr;
         m_DistancePipeline = nullptr;
+        m_RelocatePipeline = nullptr;
         m_CaptureColor.Shutdown();
         m_CaptureDepth.Shutdown();
+        m_RelocationFeedbackGPU.Shutdown();
+        for (auto& slot : m_RelocationReadbackRing) {
+            slot.Buffer.Shutdown();
+            slot.Token = {};
+            slot.Pending = false;
+            slot.Count = 0;
+        }
+        m_LastRecordedReadbackSlot = UINT32_MAX;
+        for (auto& state : m_ViewDirtyStates) {
+            state = {};
+        }
+        UpdateMemoryTelemetry(0ull);
         m_PipelineLayout.Shutdown();
         m_ConstantRing.Shutdown();
         m_DisabledConstantBuffer.Shutdown();
@@ -94,7 +125,27 @@ namespace Kite::Passes {
         m_SeedShader = {};
         m_UpdateIrradianceShader = {};
         m_UpdateDistanceShader = {};
+        m_RelocateShader = {};
         m_Initialized = false;
+    }
+
+    void DDGIPass::ResetMemoryTelemetry() {
+        UpdateMemoryTelemetry(0ull);
+    }
+
+    void DDGIPass::UpdateMemoryTelemetry(uint64_t bytes) {
+        if (m_MemoryTelemetryDomainId != UINT32_MAX) {
+            MemoryTelemetryRegistry::Get().SetGauge(m_MemoryTelemetryDomainId, bytes);
+        }
+    }
+
+    void DDGIPass::StampCompletion(RHI::RHICompletionToken token) {
+        m_DescriptorRing.StampAllActiveInUse(token);
+        m_ConstantRing.StampAllActiveInUse(token);
+        if (m_LastRecordedReadbackSlot < m_RelocationReadbackRing.size()) {
+            m_RelocationReadbackRing[m_LastRecordedReadbackSlot].Token = token;
+            m_LastRecordedReadbackSlot = UINT32_MAX;
+        }
     }
 
     bool DDGIPass::CompileShaders(const RHIDevice& device) {
@@ -106,7 +157,9 @@ namespace Kite::Passes {
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSUpdateIrradiance", RHIShaderStage::Compute,
                    m_UpdateIrradianceShader, "DDGIPass Irradiance CS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSUpdateDistanceMoments", RHIShaderStage::Compute,
-                   m_UpdateDistanceShader, "DDGIPass Distance CS");
+                   m_UpdateDistanceShader, "DDGIPass Distance CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSRelocateAndClassifyProbes", RHIShaderStage::Compute,
+                   m_RelocateShader, "DDGIPass Relocate CS");
     }
 
     bool DDGIPass::CreatePipelineLayout() {
@@ -128,20 +181,26 @@ namespace Kite::Passes {
         ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
         ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
-        nri::DescriptorRangeDesc storage{};
-        storage.baseRegisterIndex = 0;
-        storage.descriptorNum = 2;
-        storage.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
-        storage.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        storage.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        nri::DescriptorRangeDesc storageRanges[2]{};
+        storageRanges[0].baseRegisterIndex = 0;
+        storageRanges[0].descriptorNum = 2;
+        storageRanges[0].descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        storageRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        storageRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        storageRanges[1].baseRegisterIndex = 2;
+        storageRanges[1].descriptorNum = 1;
+        storageRanges[1].descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
+        storageRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        storageRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
         nri::DescriptorSetDesc sets[2]{};
         sets[0].registerSpace = 1;
         sets[0].ranges = ranges;
         sets[0].rangeNum = 2;
         sets[1].registerSpace = 2;
-        sets[1].ranges = &storage;
-        sets[1].rangeNum = 1;
+        sets[1].ranges = storageRanges;
+        sets[1].rangeNum = 2;
 
         nri::PipelineLayoutDesc layout{};
         layout.rootRegisterSpace = 0;
@@ -163,9 +222,11 @@ namespace Kite::Passes {
         m_SeedPipeline = createCS(m_SeedShader);
         m_IrradiancePipeline = createCS(m_UpdateIrradianceShader);
         m_DistancePipeline = createCS(m_UpdateDistanceShader);
+        m_RelocatePipeline = createCS(m_RelocateShader);
         return m_SeedPipeline != nullptr &&
                m_IrradiancePipeline != nullptr &&
-               m_DistancePipeline != nullptr;
+               m_DistancePipeline != nullptr &&
+               m_RelocatePipeline != nullptr;
     }
 
     bool DDGIPass::EnsureScratchTargets() {
@@ -196,13 +257,41 @@ namespace Kite::Passes {
                 return false;
             }
         }
+        if (!m_RelocationFeedbackGPU.IsValid() ||
+            m_RelocationFeedbackGPU.GetHandle().Epoch != epoch) {
+            if (!m_RelocationFeedbackGPU.Init(RHIBufferDesc::Structured(
+                    DDGIContract::HardMaxProbesPerFrame,
+                    sizeof(glm::vec4),
+                    true,
+                    RHIMemoryLocation::Device,
+                    "DDGIRelocationFeedbackGPU"))) {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < m_RelocationReadbackRing.size(); ++i) {
+            auto& slot = m_RelocationReadbackRing[i];
+            if (!slot.Buffer.IsValid() || slot.Buffer.GetHandle().Epoch != epoch) {
+                slot.Token = {};
+                slot.Pending = false;
+                slot.Count = 0;
+                RHIBufferDesc rbDesc{};
+                rbDesc.Size = static_cast<uint64_t>(DDGIContract::HardMaxProbesPerFrame) * sizeof(glm::vec4);
+                rbDesc.Usage = RHIBufferUsage::None;
+                rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+                rbDesc.DebugName = "DDGIRelocationReadback_" + std::to_string(i);
+                if (!slot.Buffer.Init(rbDesc)) {
+                    return false;
+                }
+            }
+        }
         return m_CaptureColor.GetRTV() && m_CaptureColor.GetSRV() &&
-               m_CaptureDepth.GetDSV() && m_CaptureDepth.GetSRV();
+               m_CaptureDepth.GetDSV() && m_CaptureDepth.GetSRV() &&
+               m_RelocationFeedbackGPU.IsValid() && m_RelocationFeedbackGPU.GetUAV();
     }
 
     bool DDGIPass::EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV) {
         if (!m_Sampler.IsValid() || !m_CaptureColor.GetSRV() || !m_CaptureDepth.GetSRV() ||
-            !irradUAV || !distUAV) {
+            !irradUAV || !distUAV || !m_RelocationFeedbackGPU.GetUAV()) {
             return false;
         }
         if (!m_DescriptorRing.EnsureIdleSlot(false)) {
@@ -219,7 +308,8 @@ namespace Kite::Passes {
                pool->UpdateTexture(textureSet, 0, 1, m_CaptureDepth.GetSRV()) &&
                pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) &&
                pool->UpdateStorageTexture(storageSet, 0, 0, irradUAV) &&
-               pool->UpdateStorageTexture(storageSet, 0, 1, distUAV);
+               pool->UpdateStorageTexture(storageSet, 0, 1, distUAV) &&
+               pool->UpdateBufferRange(storageSet, 1, 0, { m_RelocationFeedbackGPU.GetUAV() });
     }
 
     RenderPassResult DDGIPass::Configure(const RenderPassContext& context) {
@@ -456,6 +546,10 @@ namespace Kite::Passes {
         if (!textureSet) {
             return false;
         }
+        if (!m_RelocationFeedbackGPU.IsValid() ||
+            !graph.DeclareBuffer("DDGIUpdate", m_RelocationFeedbackGPU.AcquireLease(), RHIAccess::ShaderResourceStorage)) {
+            return false;
+        }
 
         // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
         if (plan.NeedsClearPass && !graph.DeclareRead("DDGISeed", textureSet)) {
@@ -548,6 +642,13 @@ namespace Kite::Passes {
                 cmd.SetRootDescriptor(0, face.SceneCB->GetCBV());
 
                 for (const auto& draw : plan.Draws) {
+                    if (draw.WorldBoundsRadius > 0.0f && face.CaptureMaxDist > 0.0f) {
+                        const glm::vec3 d = draw.WorldBoundsCenter - face.ProbeWorldPos;
+                        const float maxR = face.CaptureMaxDist + draw.WorldBoundsRadius;
+                        if (glm::dot(d, d) > maxR * maxR) {
+                            continue;
+                        }
+                    }
                     nri::Pipeline* desiredPipeline = draw.IsSkinned ? inputs.SkinnedCapturePipeline : inputs.CapturePipeline;
                     if (!desiredPipeline) {
                         recorder.EndRendering();
@@ -671,6 +772,14 @@ namespace Kite::Passes {
         return cmd.IsRecording();
     }
 
+    bool DDGIPass::DispatchRTDDGIUpdate(const DDGIPlan& plan, std::string* outFallbackReason) const {
+        (void)plan;
+        if (outFallbackReason) {
+            *outFallbackReason = "RT-DDGI deferred to M16 Ray Tracing; executing raster compute fallback";
+        }
+        return false;
+    }
+
     bool DDGIPass::RecordUpdate(
         RHICommandBuffer& cmd,
         const DDGIPlan& plan,
@@ -678,6 +787,12 @@ namespace Kite::Passes {
         uint32_t& outDispatchCount) {
         if (!plan.Active) {
             return true;
+        }
+        if (plan.EffectiveBackend == DDGIBackendMode::RTDDGI) {
+            std::string rtFallback;
+            if (DispatchRTDDGIUpdate(plan, &rtFallback)) {
+                return cmd.IsRecording();
+            }
         }
         auto* poolPtr = m_DescriptorRing.GetActivePool();
         auto* textureSet = m_DescriptorRing.GetActiveSet(0);
@@ -706,6 +821,23 @@ namespace Kite::Passes {
         cmd.SetPipeline(m_DistancePipeline);
         cmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
+
+        cmd.SetPipeline(m_RelocatePipeline);
+        cmd.Dispatch(plan.UpdateCount, 1u, 1u);
+        ++outDispatchCount;
+
+        if (plan.ReadbackSlotIndex < m_RelocationReadbackRing.size() &&
+            plan.UpdateCount > 0u &&
+            m_RelocationFeedbackGPU.IsValid()) {
+            auto& rb = m_RelocationReadbackRing[plan.ReadbackSlotIndex];
+            if (rb.Buffer.IsValid()) {
+                const uint64_t copyBytes = static_cast<uint64_t>(plan.UpdateCount) * sizeof(glm::vec4);
+                cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::ShaderResourceStorage, RHIAccess::CopySource);
+                cmd.CopyBuffer(*rb.Buffer.GetNative(), 0ull, *m_RelocationFeedbackGPU.GetNative(), 0ull, copyBytes);
+                cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::CopySource, RHIAccess::ShaderResourceStorage);
+                m_LastRecordedReadbackSlot = plan.ReadbackSlotIndex;
+            }
+        }
 
         return cmd.IsRecording();
     }

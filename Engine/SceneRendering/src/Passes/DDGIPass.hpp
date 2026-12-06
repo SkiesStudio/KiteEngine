@@ -44,6 +44,8 @@ namespace Kite::Passes {
         uint32_t SubmeshIndex = 0;
         uint32_t SkinDrawCBOffset = 0;
         bool IsSkinned = false;
+        glm::vec3 WorldBoundsCenter{ 0.0f };
+        float WorldBoundsRadius = 0.0f;
         nri::Descriptor* MaterialCBV = nullptr;
         nri::DescriptorSet* MaterialSet = nullptr;
         std::array<float, 32> PushConstants{};
@@ -54,6 +56,8 @@ namespace Kite::Passes {
         uint32_t FaceIndex = 0;
         uint32_t TileX = 0;
         uint32_t TileY = 0;
+        glm::vec3 ProbeWorldPos{ 0.0f };
+        float CaptureMaxDist = 0.0f;
         RHI::RHIBuffer* SceneCB = nullptr;
         RHI::RHIBuffer* SkyCB = nullptr;
     };
@@ -73,6 +77,13 @@ namespace Kite::Passes {
         uint32_t NextProbeCursor = 0;
         uint32_t NextCascadeCursor = 0;
         uint32_t PendingDirtyCount = 0;
+        uint32_t ActiveProbeCount = 0;
+        uint32_t RelocatedProbeCount = 0;
+        uint32_t InactiveProbeCount = 0;
+        uint32_t ReadbackSlotIndex = UINT32_MAX;
+        uint64_t AtlasBytes = 0;
+        DDGIBackendMode RequestedBackend = DDGIBackendMode::RasterCapture;
+        DDGIBackendMode EffectiveBackend = DDGIBackendMode::RasterCapture;
         uint32_t CaptureCols = 0;
         uint32_t CaptureRows = 0;
         uint32_t CaptureWidth = 0;
@@ -166,10 +177,12 @@ namespace Kite::Passes {
 
         bool IsInitialized() const {
             return m_Initialized && m_PipelineLayout.IsValid() &&
-                   m_SeedPipeline != nullptr && m_IrradiancePipeline != nullptr && m_DistancePipeline != nullptr &&
+                   m_SeedPipeline != nullptr && m_IrradiancePipeline != nullptr &&
+                   m_DistancePipeline != nullptr && m_RelocatePipeline != nullptr &&
                    m_ConstantRing.IsValid() && m_DisabledConstantBuffer.IsValid();
         }
         bool EnsureScratchTargets();
+        void ResetMemoryTelemetry();
 
         const RHI::RHITexture& GetCaptureColor() const { return m_CaptureColor; }
         const RHI::RHITexture& GetCaptureDepth() const { return m_CaptureDepth; }
@@ -233,10 +246,8 @@ namespace Kite::Passes {
             const DDGIPlan& plan,
             PassRecorder& recorder,
             uint32_t& outDispatchCount);
-        void StampCompletion(RHI::RHICompletionToken token) {
-            m_DescriptorRing.StampAllActiveInUse(token);
-            m_ConstantRing.StampAllActiveInUse(token);
-        }
+        bool DispatchRTDDGIUpdate(const DDGIPlan& plan, std::string* outFallbackReason = nullptr) const;
+        void StampCompletion(RHI::RHICompletionToken token);
 
     private:
         struct ViewDirtyState {
@@ -246,6 +257,22 @@ namespace Kite::Passes {
             std::vector<uint32_t> DirtyQueue;
             size_t DirtyHead = 0;
             std::vector<uint8_t> DirtyFlags;
+            std::vector<glm::vec4> ProbeRelocationCache;
+            uint32_t ActiveProbeCount = 0;
+            uint32_t RelocatedProbeCount = 0;
+            uint32_t InactiveProbeCount = 0;
+        };
+
+        struct RelocationReadbackSlot {
+            RHI::RHIBuffer Buffer;
+            RHI::RHICompletionToken Token{};
+            uint64_t ViewTargetsKey = 0;
+            uint64_t StateHash = 0;
+            uint32_t ProbeCount = 0;
+            uint32_t Count = 0;
+            std::array<uint32_t, DDGIContract::HardMaxProbesPerFrame> ProbeIndices{};
+            std::array<uint8_t, DDGIContract::HardMaxProbesPerFrame> CascadeIndices{};
+            bool Pending = false;
         };
 
         ViewDirtyState& AcquireViewDirtyState(uint64_t viewTargetsKey, uint64_t stateHash, uint32_t totalProbes, bool resetSeed);
@@ -255,6 +282,9 @@ namespace Kite::Passes {
             uint32_t probesPerCascade,
             uint32_t cascadeCount,
             const DDGIContract::DDGIScrollStep& scrollStep);
+        void PollCompletedRelocationReadbacks();
+        static void RecomputeProbeStateCounts(ViewDirtyState& state);
+        void UpdateMemoryTelemetry(uint64_t bytes);
         bool CompileShaders(const RHI::RHIDevice& device);
         bool CreatePipelineLayout();
         bool CreatePipelines();
@@ -264,13 +294,19 @@ namespace Kite::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_SeedPipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_IrradiancePipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_DistancePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_RelocatePipeline;
         RHI::RHITexture m_CaptureColor;
         RHI::RHITexture m_CaptureDepth;
+        RHI::RHIBuffer m_RelocationFeedbackGPU;
+        std::array<RelocationReadbackSlot, 3> m_RelocationReadbackRing;
+        uint32_t m_LastRecordedReadbackSlot = UINT32_MAX;
+        uint32_t m_MemoryTelemetryDomainId = UINT32_MAX;
         RHI::RHIBufferRing m_ConstantRing;
         RHI::RHIBuffer m_DisabledConstantBuffer;
         RHI::RHIShaderBytecode m_SeedShader;
         RHI::RHIShaderBytecode m_UpdateIrradianceShader;
         RHI::RHIShaderBytecode m_UpdateDistanceShader;
+        RHI::RHIShaderBytecode m_RelocateShader;
         RHI::RHISampler m_Sampler;
         RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;

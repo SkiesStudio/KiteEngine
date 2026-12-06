@@ -178,6 +178,9 @@ namespace Kite {
         lt.DDGICaptureDepthRes = lt.UseDDGI ? graph.Import("DDGICaptureDepth", m_DDGIPass->GetCaptureDepth().GetNative()) : base.SceneDepth;
         lt.DDGIOutput = lt.UseDDGI ? graph.Import("DDGIOutput", lt.DDGIIrradTex->GetNative(), !lt.DDGIResetSeed) : output;
         lt.DDGIDistanceOutput = lt.UseDDGI ? graph.Import("DDGIDistanceOutput", lt.DDGIDistTex->GetNative(), !lt.DDGIResetSeed) : output;
+        if (!lt.UseDDGI && m_DDGIPass) {
+            m_DDGIPass->ResetMemoryTelemetry();
+        }
 
         pp.VelocityTex = viewTargets ? viewTargets->GetVelocity() : nullptr;
         pp.MotionPreviousDepth = viewTargets ? viewTargets->Get(RHIViewTarget::MotionPreviousDepth) : nullptr;
