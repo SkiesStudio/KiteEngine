@@ -103,6 +103,7 @@ namespace Kite {
                 AddBuiltin(MemoryDomain::UnifiedGeometryArena, "UnifiedGeometryArena", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::NaniteFixedSlotPagePool, "NaniteFixedSlotPagePool", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::VSMPhysicalPagePool, "VSMPhysicalPagePool", MemoryDomainKind::LogicalBreakdown);
+                AddBuiltin(MemoryDomain::VirtualSplatPool, "VirtualSplatPool", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::TransientDeformedArena, "TransientDeformedArena", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientUnaliased, "RHITransientUnaliased", MemoryDomainKind::LogicalBreakdown);
                 AddBuiltin(MemoryDomain::RHITransientAliased, "RHITransientAliased", MemoryDomainKind::LogicalBreakdown);

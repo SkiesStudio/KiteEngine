@@ -234,7 +234,8 @@ namespace {
                 }
                 return false;
             }
-            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || n.Type == "WaterRibbonSurface" || IsParticleOnlyGraphNode(n.Type)) {
+            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || n.Type == "TerrainVirtualSplatBlend" ||
+                n.Type == "WaterRibbonSurface" || IsParticleOnlyGraphNode(n.Type)) {
                 if (outError) {
                     *outError = {"MG_WPO_UNSUPPORTED_NODE",
                         "Node '" + n.Type + "' is unsupported in WorldPositionOffset subgraph",
@@ -275,11 +276,19 @@ namespace {
                 elig.Reason = "MG_BINDLESS_UNSUPPORTED_NODE: node '" + node.Type + "' lacks matching HLSL lowering";
                 return elig;
             }
-            if (lowering->UsesTexture2DArray || !lowering->TextureSlots.empty() || node.Type == "TerrainSplatBlend") {
+            if (lowering->UsesTexture2DArray || node.Type == "TerrainSplatBlend") {
                 elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
                 return elig;
             }
-            if (lowering->TexturePathProperty) {
+            if (!lowering->TextureSlots.empty()) {
+                for (const auto& slot : lowering->TextureSlots) {
+                    if (slot.IsTextureArray) {
+                        elig.Reason = "MG_BINDLESS_TEXTURE2DARRAY: Texture2DArray material graphs route via ForwardOpaquePass";
+                        return elig;
+                    }
+                    ++texCount;
+                }
+            } else if (lowering->TexturePathProperty) {
                 ++texCount;
             }
         }
@@ -488,9 +497,6 @@ namespace {
             std::optional<MaterialHLSLTexture> texture;
             std::map<std::string, std::pair<std::string, std::string>> namedSlots;
             if (!lowering->TextureSlots.empty()) {
-                if (emitBindlessSpace9 || emitBindlessCompute) {
-                    Fail("MG_BINDLESS_TEXTURE2DARRAY", "Multi-slot Texture2DArray node requires fixed-slot space1 pipeline", node.ID);
-                }
                 for (const auto& slotSpec : lowering->TextureSlots) {
                     const auto binding = static_cast<uint32_t>(source.Textures.size());
                     MaterialHLSLTexture slotTex{
@@ -505,10 +511,27 @@ namespace {
                         slotSpec.IsTextureArray,
                         slotSpec.SlotName
                     };
-                    declarations << "// [TextureColorSpace(" << slotTex.ColorSpace << ")] [TextureSampler(" << slotTex.SamplerSymbol << ", " << slotTex.Sampler << ")]\n";
-                    declarations << (slotTex.IsTextureArray ? "Texture2DArray " : "Texture2D ") << slotTex.TextureSymbol << " : register(t" << binding << ", space1);\n";
-                    declarations << "SamplerState " << slotTex.SamplerSymbol << " : register(s" << binding << ", space1);\n";
-                    namedSlots.emplace(slotSpec.SlotName, std::pair<std::string, std::string>{slotTex.TextureSymbol, slotTex.SamplerSymbol});
+                    if (emitBindlessSpace9 || emitBindlessCompute) {
+                        if (slotSpec.IsTextureArray) {
+                            Fail("MG_BINDLESS_TEXTURE2DARRAY", "Multi-slot Texture2DArray node requires fixed-slot space1 pipeline", node.ID);
+                        }
+                        if (binding >= kMaxMaterialGraphBindlessTexturesTier2) {
+                            Fail("MG_BINDLESS_TEXTURE_LIMIT", "Bindless graph exceeded max 8 texture slots", node.ID);
+                        }
+                        declarations << "// [BindlessSlot(" << binding << ")] [TextureColorSpace(" << slotTex.ColorSpace << ")] [TextureSampler(" << slotTex.SamplerSymbol << ", " << slotTex.Sampler << ")]\n";
+                        const char vecIdx = (binding < 4u) ? '0' : '1';
+                        static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
+                        const std::string texExpr = std::string("g_BindlessTextures2D[NonUniformResourceIndex(mg_BindlessTex") +
+                            vecIdx + "." + kComponents[binding % 4u] + ")]";
+                        const std::string smpExpr = std::string("g_BindlessSamplers[NonUniformResourceIndex(mg_BindlessSmp") +
+                            vecIdx + "." + kComponents[binding % 4u] + ")]";
+                        namedSlots.emplace(slotSpec.SlotName, std::pair<std::string, std::string>{texExpr, smpExpr});
+                    } else {
+                        declarations << "// [TextureColorSpace(" << slotTex.ColorSpace << ")] [TextureSampler(" << slotTex.SamplerSymbol << ", " << slotTex.Sampler << ")]\n";
+                        declarations << (slotTex.IsTextureArray ? "Texture2DArray " : "Texture2D ") << slotTex.TextureSymbol << " : register(t" << binding << ", space1);\n";
+                        declarations << "SamplerState " << slotTex.SamplerSymbol << " : register(s" << binding << ", space1);\n";
+                        namedSlots.emplace(slotSpec.SlotName, std::pair<std::string, std::string>{slotTex.TextureSymbol, slotTex.SamplerSymbol});
+                    }
                     source.Textures.push_back(std::move(slotTex));
                 }
             }

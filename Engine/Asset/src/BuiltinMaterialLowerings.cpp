@@ -1107,6 +1107,14 @@ namespace {
                 {"SplatWeightArray0", "Linear", "LinearClamp", "White", true},
                 {"SplatWeightArray1", "Linear", "LinearClamp", "White", true}
             }});
+            add({"TerrainVirtualSplatBlend", 1, 1, EmitTerrainVirtualSplatBlendHLSL, {}, {}, {}, {}, false, {
+                {"SplatAtlas0", "Linear", "LinearClamp", "White", false},
+                {"SplatAtlas1", "Linear", "LinearClamp", "White", false},
+                {"SplatIndirection", "Linear", "PointClamp", "White", false},
+                {"LayerAlbedoAtlas", "sRGB", "LinearRepeat", "White", false},
+                {"LayerNormalAtlas", "Linear", "LinearRepeat", "FlatNormal", false},
+                {"LayerORMAtlas", "Linear", "LinearRepeat", "White", false}
+            }});
             add({"WaterRibbonSurface", 1, 1, WaterRibbonSurface, {}, {}, {}});
             add({"FoliageWindBend", 1, 1, FoliageWindBend, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});

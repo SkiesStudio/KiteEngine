@@ -30,6 +30,7 @@ namespace Kite {
         UnifiedGeometryArena,
         NaniteFixedSlotPagePool,
         VSMPhysicalPagePool,
+        VirtualSplatPool,
         TransientDeformedArena,
         RHITransientUnaliased,
         RHITransientAliased,

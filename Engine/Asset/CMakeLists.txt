@@ -9,6 +9,7 @@ add_library(KiteAsset OBJECT
     src/MaterialGraphHLSL.cpp
     src/MaterialGraphResources.cpp
     src/BuiltinMaterialLowerings.cpp
+    src/BuiltinMaterialLowerings_Terrain.cpp
     src/MaterialGraphSession.cpp
     src/MaterialInstance.cpp
     src/MaterialFunction.cpp

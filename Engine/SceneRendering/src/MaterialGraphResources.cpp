@@ -29,12 +29,19 @@ bool MaterialGraphRuntime::UploadNativeResources(const MaterialGraphDocument& do
         if(!entry.Texture && !image.Source.SourceKey.empty() && image.Source.Image) {
             entry.Texture = ImageTextureCache::GetNative(image.Source);
         }
-        if(!entry.Texture && image.Binding.IsTextureArray && (!image.Source.Image || image.Binding.Path.empty())) {
-            entry.Texture = (image.Binding.Fallback == "FlatNormal" || image.Binding.SlotName == "NormalArray")
-                ? RHI::RHIMaterial::GetDefaultFlatNormalTexture2DArray()
-                : RHI::RHIMaterial::GetDefaultWhiteTexture2DArray();
+        if(!entry.Texture && (image.Binding.IsTextureArray || !image.Binding.SlotName.empty()) &&
+           (!image.Source.Image || image.Binding.Path.empty())) {
+            if (image.Binding.IsTextureArray) {
+                entry.Texture = (image.Binding.Fallback == "FlatNormal" || image.Binding.SlotName == "NormalArray")
+                    ? RHI::RHIMaterial::GetDefaultFlatNormalTexture2DArray()
+                    : RHI::RHIMaterial::GetDefaultWhiteTexture2DArray();
+            } else {
+                entry.Texture = (image.Binding.Fallback == "FlatNormal" || image.Binding.SlotName == "LayerNormalAtlas")
+                    ? RHI::RHIMaterial::GetDefaultFlatNormalTexture()
+                    : RHI::RHIMaterial::GetDefaultWhiteTexture();
+            }
             if(!entry.Texture || !entry.Texture->IsValid())
-                return fail("MG_TEXTURE_GPU","Texture2DArray fallback creation failed: "+image.Binding.TextureSymbol,&image.Binding);
+                return fail("MG_TEXTURE_GPU","Procedural slot fallback creation failed: "+image.Binding.TextureSymbol,&image.Binding);
         }
         if(!entry.Texture) {
             if(!image.Source.Image)

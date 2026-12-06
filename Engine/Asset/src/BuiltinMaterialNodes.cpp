@@ -520,6 +520,46 @@ namespace {
         }};
         Add(registry, std::move(terrainSplat));
 
+        MaterialNodeDefinition terrainVirtualSplat; terrainVirtualSplat.Type = "TerrainVirtualSplatBlend"; terrainVirtualSplat.Revision = 1;
+        auto tvIndirSize = Input("indirectionSize", Type::Float2, 0.0f); tvIndirSize.Default->Components = {64.0f, 64.0f};
+        auto tvAtlasParams = Input("atlasParams", Type::Float4, 0.0f); tvAtlasParams.Default->Components = {16.0f, 16.0f, 32.0f, 1.0f};
+        auto tvTile0 = Input("layerTiling0", Type::Float4, 0.25f);
+        auto tvTile1 = Input("layerTiling1", Type::Float4, 0.25f);
+        auto tvRgh0 = Input("layerRoughness0", Type::Float4, 1.0f);
+        auto tvRgh1 = Input("layerRoughness1", Type::Float4, 1.0f);
+        auto tvMet0 = Input("layerMetallic0", Type::Float4, 0.0f);
+        auto tvMet1 = Input("layerMetallic1", Type::Float4, 0.0f);
+        terrainVirtualSplat.Signatures = {{
+            {
+                Input("uv", Type::Float2, 0.0f),
+                Input("tileCoord", Type::Float2, 0.0f),
+                std::move(tvIndirSize),
+                std::move(tvAtlasParams),
+                Input("layerCount", Type::Float, 4.0f),
+                std::move(tvTile0),
+                std::move(tvTile1),
+                std::move(tvRgh0),
+                std::move(tvRgh1),
+                std::move(tvMet0),
+                std::move(tvMet1),
+                Input("farTilingScale", Type::Float, 0.05f),
+                Input("farBlendStart", Type::Float, 40.0f),
+                Input("farBlendEnd", Type::Float, 140.0f),
+                Input("heightContrast", Type::Float, 0.25f),
+                Input("triplanarThreshold", Type::Float, 0.55f),
+                Input("worldOriginXZ", Type::Float2, 0.0f)
+            },
+            {
+                {"baseColor", Type::Float3, {}},
+                {"normal", Type::Float3, {}},
+                {"roughness", Type::Float, {}},
+                {"metallic", Type::Float, {}},
+                {"ao", Type::Float, {}},
+                {"groundTint", Type::Float3, {}}
+            }
+        }};
+        Add(registry, std::move(terrainVirtualSplat));
+
         MaterialNodeDefinition waterRibbon; waterRibbon.Type = "WaterRibbonSurface"; waterRibbon.Revision = 1;
         auto shallowIn = Input("shallowColor", Type::Float3, 0.0f); shallowIn.Default->Components = {0.12f, 0.58f, 0.62f};
         auto deepIn = Input("deepColor", Type::Float3, 0.0f); deepIn.Default->Components = {0.02f, 0.14f, 0.28f};

@@ -60,3 +60,12 @@ namespace Kite::MaterialGraphInternal {
         }
     }
 }
+
+namespace Kite {
+    struct MaterialHLSLNodeContext;
+    struct MaterialHLSLNodeEmission;
+    bool EmitTerrainVirtualSplatBlendHLSL(
+        const MaterialHLSLNodeContext& context,
+        MaterialHLSLNodeEmission& output,
+        MaterialGraphDiagnostic& error);
+}

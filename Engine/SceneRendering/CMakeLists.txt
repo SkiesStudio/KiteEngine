@@ -81,6 +81,7 @@ add_library(KiteSceneRendering OBJECT
     src/VirtualGeometryStreamer_Streaming.cpp
     src/VirtualGeometryStreamer_InMemory.cpp
     src/ProceduralVirtualGeometryRegistry.cpp
+    src/VirtualSplatPagePool.cpp
     src/VirtualGeometryStreamer_AsyncCopy.cpp
     src/VirtualGeometryStreamer_QueriesAndTest.cpp
     src/VirtualGeometryStreamer_SceneIntegration.cpp

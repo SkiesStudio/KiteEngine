@@ -1,5 +1,6 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/ProceduralVirtualGeometryRegistry.hpp>
+#include <Kite/VirtualSplatPagePool.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
@@ -354,6 +355,7 @@ namespace Kite::Detail::SceneExtract {
             const auto extVGTiles = scene.ExtractExtensionVirtualGeometryTiles();
             const auto extSplatPages = scene.ExtractExtensionVirtualSplatPages();
             if (!extSplatPages.empty()) {
+                auto& splatPool = VirtualSplatPagePool::Get();
                 world.VirtualSplatPages.reserve(extSplatPages.size());
                 for (const auto& sp : extSplatPages) {
                     RenderVirtualSplatPage dst{};
@@ -364,10 +366,25 @@ namespace Kite::Detail::SceneExtract {
                     dst.Flags = sp.Flags;
                     dst.Splat0RGBA = sp.Splat0RGBA;
                     dst.Splat1RGBA = sp.Splat1RGBA;
+                    if (sp.Splat0RGBA && !sp.Splat0RGBA->empty()) {
+                        std::span<const uint8_t> s1 = sp.Splat1RGBA
+                            ? std::span<const uint8_t>(*sp.Splat1RGBA)
+                            : std::span<const uint8_t>{};
+                        splatPool.UpsertPage(
+                            sp.TileX, sp.TileZ, sp.ContentRevision, sp.PageResolution,
+                            *sp.Splat0RGBA, s1, currentTick);
+                    }
                     world.VirtualSplatPages.push_back(std::move(dst));
                 }
+                splatPool.UploadDirtyToGPU(nativeReady, deviceEpoch);
             }
             if (!extVGTiles.empty()) {
+                auto& splatPool = VirtualSplatPagePool::Get();
+                const auto poolSplat0 = splatPool.GetSplatAtlas0Texture();
+                const auto poolSplat1 = splatPool.GetSplatAtlas1Texture();
+                const auto poolIndir = splatPool.GetIndirectionTexture();
+                const uint64_t poolRev = splatPool.GetStats().ContentRevision;
+
                 std::vector<ResolvedVirtualGeometryTileOutput> resolvedTiles;
                 ProceduralVirtualGeometryRegistry::Get().SyncTiles(
                     extVGTiles, nativeReady, deviceEpoch, resolvedTiles);
@@ -402,6 +419,17 @@ namespace Kite::Detail::SceneExtract {
                         rt.ContentRevision,
                         resolvedProcTextures,
                         matRec);
+                    auto appendSlotIfMissing = [&](const char* slotName, const std::shared_ptr<const RHI::RHITexture>& tex) {
+                        if (!tex || !tex->IsValid()) return;
+                        for (const auto& ov : matRec.ProceduralTextureOverrides) {
+                            if (ov.SlotName == slotName) return;
+                        }
+                        matRec.ProceduralTextureOverrides.push_back({ slotName, tex, poolRev });
+                        matRec.ContentRevision ^= (poolRev + 0x9e3779b97f4a7c15ull);
+                    };
+                    appendSlotIfMissing("SplatAtlas0", poolSplat0);
+                    appendSlotIfMissing("SplatAtlas1", poolSplat1);
+                    appendSlotIfMissing("SplatIndirection", poolIndir);
                     world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
                 }
             }

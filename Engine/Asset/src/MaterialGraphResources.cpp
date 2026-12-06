@@ -116,9 +116,10 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                (texture.Sampler!="LinearRepeat" && texture.Sampler!="LinearClamp" && texture.Sampler!="PointRepeat" && texture.Sampler!="PointClamp") ||
                (texture.Fallback!="Error" && texture.Fallback!="White" && texture.Fallback!="FlatNormal" && texture.Fallback!="Magenta") ||
                (texture.Fallback=="FlatNormal" && texture.ColorSpace!="Linear"))Fail("MG_RESOURCE","Invalid sampling/fallback contract");
-            if (texture.IsTextureArray && texture.Path.empty()) {
+            if ((texture.IsTextureArray || !texture.SlotName.empty()) && texture.Path.empty()) {
                 ImageSourceData proceduralSource{};
-                proceduralSource.SourceKey = "procedural-array:" + (texture.SlotName.empty() ? texture.TextureSymbol : texture.SlotName);
+                proceduralSource.SourceKey = std::string(texture.IsTextureArray ? "procedural-array:" : "procedural-2d:") +
+                    (texture.SlotName.empty() ? texture.TextureSymbol : texture.SlotName);
                 proceduralSource.RequestKey = proceduralSource.SourceKey;
                 Field(candidate.Key, proceduralSource.SourceKey);
                 Field(candidate.Key, texture.TextureSymbol);
