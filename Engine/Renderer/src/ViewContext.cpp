@@ -95,6 +95,7 @@ namespace Kite {
         m_FrameActive = false;
         m_FrameIndex = 0;
         m_DeviceEpoch = 0;
+        m_LastSubmittedFrameCompletion = {};
         m_TargetGeneration = 0;
         m_TargetIdentity.reset();
         m_HasInput = false;
@@ -126,6 +127,7 @@ namespace Kite {
         m_Initialized = false;
         m_FrameIndex = 0;
         m_DeviceEpoch = 0;
+        m_LastSubmittedFrameCompletion = {};
         m_TargetGeneration = 0;
         m_TargetIdentity.reset();
         m_HasInput = false;
@@ -551,6 +553,7 @@ namespace Kite {
     void ViewContext::RequestReset(ViewResetReason reason) {
         m_ResetReasons |= reason;
         if (Any(reason & ViewResetReason::DeviceEpoch)) {
+            m_LastSubmittedFrameCompletion = {};
             m_FroxelHistories.clear();
             m_DDGIHistories.clear();
             m_ExposureHistories.clear();
@@ -632,27 +635,28 @@ namespace Kite {
             return RHI::RHIQueueType::Graphics;
         };
         const RHI::RHIQueueType targetQueue = mapQueue(graph.GetEffectivePassQueue(passIdx));
+        bool emittedComputePrepWork = false;
+        RHI::RHICompletionToken switchedPrevToken{};
         if (targetQueue != m_Frame.GetActiveQueueType()) {
             if (m_Frame.GetActiveQueueType() == RHI::RHIQueueType::Graphics &&
                 targetQueue == RHI::RHIQueueType::AsyncCompute) {
                 auto* gfxCmd = m_Frame.GetCommands();
-                if (!gfxCmd || !graph.PrepareTexturesForComputeQueue(passIdx, *gfxCmd)) {
+                if (!gfxCmd || !graph.PrepareTexturesForComputeQueue(passIdx, *gfxCmd, &emittedComputePrepWork)) {
                     return nullptr;
                 }
             }
-            RHI::RHICompletionToken prevToken{};
-            if (!m_Frame.SwitchQueue(targetQueue, {}, &prevToken)) {
+            if (!m_Frame.SwitchQueue(targetQueue, {}, &switchedPrevToken)) {
                 return nullptr;
             }
             for (uint32_t p : m_CurrentBatchPasses) {
                 if (p < m_PassSubmittedTokens.size()) {
-                    m_PassSubmittedTokens[p] = prevToken;
+                    m_PassSubmittedTokens[p] = switchedPrevToken;
                 }
             }
             m_CurrentBatchPasses.clear();
         }
 
-        std::vector<RHI::RHIQueueWaitDesc> newWaits;
+        uint64_t requiredWaitValue[3]{0ull, 0ull, 0ull};
         const size_t tIdx = static_cast<size_t>(targetQueue);
         for (const auto& sync : graph.GetCrossQueueSyncs()) {
             if (sync.WaitPassIndex != passIdx || sync.SignalPassIndex >= m_PassSubmittedTokens.size()) continue;
@@ -660,11 +664,29 @@ namespace Kite {
             if (!sigToken) continue;
             const size_t sIdx = static_cast<size_t>(sigToken.Queue);
             if (sIdx == tIdx) continue;
-            if (sigToken.Value > m_WaitedFenceValues[tIdx][sIdx]) {
-                if (auto* fence = device.GetQueueTimelineFence(sigToken.Queue)) {
-                    newWaits.push_back({fence, sigToken.Value, nri::StageBits::ALL});
-                    m_WaitedFenceValues[tIdx][sIdx] = sigToken.Value;
-                }
+            requiredWaitValue[sIdx] = std::max(requiredWaitValue[sIdx], sigToken.Value);
+        }
+        if (emittedComputePrepWork && switchedPrevToken) {
+            const size_t sIdx = static_cast<size_t>(switchedPrevToken.Queue);
+            if (sIdx != tIdx) {
+                requiredWaitValue[sIdx] = std::max(requiredWaitValue[sIdx], switchedPrevToken.Value);
+            }
+        }
+        if (targetQueue == RHI::RHIQueueType::AsyncCompute &&
+            m_LastSubmittedFrameCompletion &&
+            m_LastSubmittedFrameCompletion.Epoch == device.GetEpoch() &&
+            m_LastSubmittedFrameCompletion.Queue == RHI::RHIQueueType::Graphics) {
+            const size_t gfxIdx = static_cast<size_t>(RHI::RHIQueueType::Graphics);
+            if (gfxIdx != tIdx) {
+                requiredWaitValue[gfxIdx] = std::max(requiredWaitValue[gfxIdx], m_LastSubmittedFrameCompletion.Value);
+            }
+        }
+        std::vector<RHI::RHIQueueWaitDesc> newWaits;
+        for (size_t sIdx = 0; sIdx < 3; ++sIdx) {
+            if (sIdx == tIdx || requiredWaitValue[sIdx] <= m_WaitedFenceValues[tIdx][sIdx]) continue;
+            if (auto* fence = device.GetQueueTimelineFence(static_cast<RHI::RHIQueueType>(sIdx))) {
+                newWaits.push_back({fence, requiredWaitValue[sIdx], nri::StageBits::ALL});
+                m_WaitedFenceValues[tIdx][sIdx] = requiredWaitValue[sIdx];
             }
         }
         if (!newWaits.empty()) {
@@ -716,6 +738,7 @@ namespace Kite {
             return false;
         }
         const auto completion = m_Frame.GetCompletion();
+        m_LastSubmittedFrameCompletion = completion;
         for (auto& [name, ring] : m_PassUniforms) {
             (void)name;
             ring.StampAllActiveInUse(completion);
@@ -733,6 +756,7 @@ namespace Kite {
     bool ViewContext::AbandonFrame() {
         if (!m_FrameActive) return true;
         const bool result = m_Frame.Abandon();
+        m_LastSubmittedFrameCompletion = {};
         m_FroxelHistories.erase(m_TargetIdentity);
         m_DDGIHistories.erase(m_TargetIdentity);
         m_ExposureHistories.erase(m_TargetIdentity);

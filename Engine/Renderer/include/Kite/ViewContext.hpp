@@ -240,6 +240,7 @@ namespace Kite {
         bool m_AllowAsyncCompute = true;
         std::vector<uint32_t> m_CurrentBatchPasses;
         std::vector<RHI::RHICompletionToken> m_PassSubmittedTokens;
+        RHI::RHICompletionToken m_LastSubmittedFrameCompletion{};
         uint64_t m_WaitedFenceValues[3][3]{};
         uint64_t m_FrameIndex = 0;
         uint64_t m_DeviceEpoch = 0;

@@ -478,8 +478,9 @@ namespace Kite::RHI {
         const auto command = AcquireNative(commands);
         if (command.m_Generation->InRendering) return false;
         const auto foundBefore = command.m_Generation->PendingStates.find(previous.m_Generation.get());
-        if (foundBefore == command.m_Generation->PendingStates.end()) return false;
-        const auto& before = foundBefore->second.State;
+        const auto& before = (foundBefore != command.m_Generation->PendingStates.end())
+            ? foundBefore->second.State
+            : previous.m_Generation->State;
         const auto foundAfter = command.m_Generation->PendingStates.find(next.m_Generation.get());
         if (foundAfter != command.m_Generation->PendingStates.end()) return false;
         const auto& after = next.m_Generation->State;

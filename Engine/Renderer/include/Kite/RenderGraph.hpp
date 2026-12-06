@@ -133,7 +133,7 @@ namespace Kite {
         KITE_API bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
         KITE_API bool BeginPass(std::string_view name, RHI::RHICommandBuffer& commands);
         KITE_API void PrepareForQueueSwitch();
-        KITE_API bool PrepareTexturesForComputeQueue(uint32_t startPassIndex, RHI::RHICommandBuffer& graphicsCommands);
+        KITE_API bool PrepareTexturesForComputeQueue(uint32_t startPassIndex, RHI::RHICommandBuffer& graphicsCommands, bool* outEmittedWork = nullptr);
         void SetPassObserver(IRenderGraphPassObserver* observer) { m_PassObserver = observer; }
         // Validate and retain a descriptor's actual transitive inputs against
         // the compiled pass. This never adds inputs or injects a late barrier.

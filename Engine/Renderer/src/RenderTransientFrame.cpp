@@ -659,7 +659,9 @@ namespace Kite {
 
     bool RenderTransientBorrowScope::EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
                                                             const std::vector<nri::Texture*>& textures,
-                                                            const std::vector<RHI::RHIResourceLayout>& layouts) {
+                                                            const std::vector<RHI::RHIResourceLayout>& layouts,
+                                                            bool* outEmittedAny) {
+        if (outEmittedAny) *outEmittedAny = false;
         auto& device = RHI::RHIDevice::Get();
         if (!device.CanSubmit() || !m_Pending || m_Pending->Epoch != device.GetEpoch() || !m_Pending->CachedAllocationSlot) {
             m_Error = "No active transient borrow scope for alias barriers";
@@ -669,10 +671,11 @@ namespace Kite {
         auto& resources = frame.CachedAllocationSlot->Resources;
         auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
             const uint32_t targetSlot = frame.Slots[targetRes];
+            const auto* targetView = resources.Get(targetSlot);
             const auto* targetReq = resources.GetRequirements(targetSlot);
             const uint64_t targetOffset = resources.GetByteOffset(targetSlot);
             const uint32_t targetHeap = resources.GetHeapIndex(targetSlot);
-            if (!targetReq || targetHeap == UINT32_MAX) {
+            if (!targetView || !targetReq || targetHeap == UINT32_MAX) {
                 m_Error = "Transient alias destination requirements missing";
                 return false;
             }
@@ -699,13 +702,14 @@ namespace Kite {
                     const bool overlapsTarget = prevHeap == targetHeap &&
                         prevOffset < targetEnd && targetOffset < (prevOffset + prevReq->SizeBytes);
                     if (overlapsTarget) {
-                        if (device.GetResources().HasPendingState(commands.GetNative(), prevView->Lease)) {
+                        if (device.GetResources().CanAliasAfterUse(commands.GetNative(), prevView->Lease, targetView->Lease)) {
                             RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
                             if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
                             if (!resources.RecordAlias(commands, prevSlot, targetSlot, prevAccess, nextAccess)) {
                                 m_Error = "Transient borrow scope alias barrier failed";
                                 return false;
                             }
+                            if (outEmittedAny) *outEmittedAny = true;
                         } else if (event.Previous < visited.size() && !visited[event.Previous]) {
                             visited[event.Previous] = true;
                             worklist.push_back(event.Previous);
@@ -756,7 +760,9 @@ namespace Kite {
 
     bool RenderTransientBorrowScope::EmitAliasesForBuffers(RHI::RHICommandBuffer& commands,
                                                            const std::vector<nri::Buffer*>& buffers,
-                                                           const std::vector<RHI::RHIAccess>& accesses) {
+                                                           const std::vector<RHI::RHIAccess>& accesses,
+                                                           bool* outEmittedAny) {
+        if (outEmittedAny) *outEmittedAny = false;
         auto& device = RHI::RHIDevice::Get();
         if (!device.CanSubmit() || !m_Pending || m_Pending->Epoch != device.GetEpoch() || !m_Pending->CachedAllocationSlot) {
             m_Error = "No active transient borrow scope for buffer alias barriers";
@@ -766,10 +772,11 @@ namespace Kite {
         auto& resources = frame.CachedAllocationSlot->Resources;
         auto emitRecursive = [&](Graph::Resource targetRes, RHI::RHIAccess nextAccess) -> bool {
             const uint32_t targetSlot = frame.Slots[targetRes];
+            const auto* targetView = resources.Get(targetSlot);
             const auto* targetReq = resources.GetRequirements(targetSlot);
             const uint64_t targetOffset = resources.GetByteOffset(targetSlot);
             const uint32_t targetHeap = resources.GetHeapIndex(targetSlot);
-            if (!targetReq || targetHeap == UINT32_MAX) {
+            if (!targetView || !targetReq || targetHeap == UINT32_MAX) {
                 m_Error = "Transient alias destination buffer requirements missing";
                 return false;
             }
@@ -796,13 +803,14 @@ namespace Kite {
                     const bool overlapsTarget = prevHeap == targetHeap &&
                         prevOffset < targetEnd && targetOffset < (prevOffset + prevReq->SizeBytes);
                     if (overlapsTarget) {
-                        if (device.GetResources().HasPendingState(commands.GetNative(), prevView->Lease)) {
+                        if (device.GetResources().CanAliasAfterUse(commands.GetNative(), prevView->Lease, targetView->Lease)) {
                             RHI::RHIAccess prevAccess = RHI::RHIAccess::None;
                             if (!ResolveAliasPreviousAccess(frame.Plan, event, prevAccess, m_Error)) return false;
                             if (!resources.RecordAlias(commands, prevSlot, targetSlot, prevAccess, nextAccess)) {
                                 m_Error = "Transient borrow scope buffer alias barrier failed";
                                 return false;
                             }
+                            if (outEmittedAny) *outEmittedAny = true;
                         } else if (event.Previous < visited.size() && !visited[event.Previous]) {
                             visited[event.Previous] = true;
                             worklist.push_back(event.Previous);

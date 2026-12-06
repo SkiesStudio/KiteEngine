@@ -135,10 +135,12 @@ namespace Kite {
         KITE_API RHI::RHIBuffer* GetBuffer(RenderTransientGraph::Resource resource) const;
         KITE_API bool EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
                                              const std::vector<nri::Texture*>& textures,
-                                             const std::vector<RHI::RHIResourceLayout>& layouts);
+                                             const std::vector<RHI::RHIResourceLayout>& layouts,
+                                             bool* outEmittedAny = nullptr);
         KITE_API bool EmitAliasesForBuffers(RHI::RHICommandBuffer& commands,
                                             const std::vector<nri::Buffer*>& buffers,
-                                            const std::vector<RHI::RHIAccess>& accesses);
+                                            const std::vector<RHI::RHIAccess>& accesses,
+                                            bool* outEmittedAny = nullptr);
         KITE_API bool KeepAliveAll(RHI::RHICommandBuffer& commands) const;
         KITE_API bool MarkSubmitted(const RHI::RHICompletionToken& token);
         KITE_API void Abandon();
