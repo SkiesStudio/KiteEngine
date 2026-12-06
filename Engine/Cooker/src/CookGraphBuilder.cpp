@@ -883,6 +883,79 @@ namespace Kite {
                                 nodePrefix + ".DeformerMeshPath", parsed.DeformerMeshPath,
                                 CookTargetKind::Mesh, splineReq);
                         }
+                        if (!parsed.DeformerMaterialPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".DeformerMaterialPath", parsed.DeformerMaterialPath,
+                                CookTargetKind::Material, splineReq);
+                        }
+                        if (!parsed.DeformerStartCapMeshPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".DeformerStartCapMeshPath", parsed.DeformerStartCapMeshPath,
+                                CookTargetKind::Mesh, splineReq);
+                        }
+                        if (!parsed.DeformerEndCapMeshPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".DeformerEndCapMeshPath", parsed.DeformerEndCapMeshPath,
+                                CookTargetKind::Mesh, splineReq);
+                        }
+                        for (size_t slotIdx = 0u; slotIdx < parsed.MaterialSlots.size(); ++slotIdx) {
+                            if (!parsed.MaterialSlots[slotIdx].empty()) {
+                                EmitReferenceEdge(
+                                    sourceUUID, sourcePath, sourceDirRel,
+                                    nodePrefix + ".MaterialSlots[" + std::to_string(slotIdx) + "]",
+                                    parsed.MaterialSlots[slotIdx],
+                                    CookTargetKind::Material, splineReq);
+                            }
+                        }
+                    }
+                } else if (sectionName == kSplineJunctionPassiveSection) {
+                    const AssetEdgeRequirement juncReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex, payloadText;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    ParsedPassiveJunction parsedJ{};
+                    if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                        SplineCooker::ParsePassiveJunctionPayload(payloadText, parsedJ) && !parsedJ.MaterialPath.empty()) {
+                        EmitReferenceEdge(
+                            sourceUUID, sourcePath, sourceDirRel,
+                            nodePrefix + ".MaterialPath", parsedJ.MaterialPath,
+                            CookTargetKind::Material, juncReq);
+                    }
+                } else if (sectionName == kSplineScatterPassiveSection) {
+                    const AssetEdgeRequirement scReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
+                    std::string payloadHex, payloadText;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (getKV(l, k, v) && k == "Payload" && !v.empty()) {
+                            payloadHex = std::move(v);
+                            break;
+                        }
+                    }
+                    ParsedPassiveScatter parsedS{};
+                    if (!payloadHex.empty() && TerrainCooker::HexDecode(payloadHex, payloadText) &&
+                        SplineCooker::ParsePassiveScatterPayload(payloadText, parsedS)) {
+                        if (!parsedS.MeshPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".MeshPath", parsedS.MeshPath,
+                                CookTargetKind::Mesh, scReq);
+                        }
+                        if (!parsedS.MaterialPath.empty()) {
+                            EmitReferenceEdge(
+                                sourceUUID, sourcePath, sourceDirRel,
+                                nodePrefix + ".MaterialPath", parsedS.MaterialPath,
+                                CookTargetKind::Material, scReq);
+                        }
                     }
                 } else if (sectionName == "KitePlugin_6b6974652e73706c696e652f5761746572526962626f6e") {
                     const AssetEdgeRequirement waterReq = isEditorOnly

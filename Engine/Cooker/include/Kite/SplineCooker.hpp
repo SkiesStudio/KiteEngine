@@ -14,6 +14,8 @@
 namespace Kite {
 
     inline constexpr std::string_view kSplinePluginPassiveSection = "KitePlugin_6b6974652e73706c696e652f53706c696e65";
+    inline constexpr std::string_view kSplineJunctionPassiveSection = "KitePlugin_6b6974652e73706c696e652f4a756e6374696f6e";
+    inline constexpr std::string_view kSplineScatterPassiveSection = "KitePlugin_6b6974652e73706c696e652f53706c696e6553636174746572";
 
     enum class CookedSplineInterpolationMode : uint32_t {
         Linear = 0,
@@ -58,9 +60,31 @@ namespace Kite {
         float DeformerSpacing = 0.0f;
         uint32_t DefaultSurfaceTagId = 0u;
         float Tension = 0.0f;
+        std::string DeformerMaterialPath;
+        std::string DeformerStartCapMeshPath;
+        std::string DeformerEndCapMeshPath;
         std::vector<std::string> MaterialSlots;
         std::vector<CookedSplineControlPoint> ControlPoints;
         std::vector<CookedSplineProfileVertex> CustomProfile;
+    };
+
+    struct ParsedPassiveJunction {
+        uint8_t Topology = 0u;
+        float FilletRadius = 3.0f;
+        float InnerIslandRadius = 4.0f;
+        float DefaultWidth = 8.0f;
+        bool GenerateCollider = true;
+        bool ExportNavRoad = true;
+        std::string MaterialPath;
+        std::string SurfaceTag = "Asphalt";
+        std::vector<float> ArmFallbackAnglesDeg;
+        std::vector<float> ArmWidths;
+    };
+
+    struct ParsedPassiveScatter {
+        std::string MeshPath;
+        std::string MaterialPath;
+        bool Visible = true;
     };
 
     struct SplinePhysicsCookResult {
@@ -82,10 +106,16 @@ namespace Kite {
         static constexpr uint32_t ProducerSchemaVersion = 1;
 
         static bool ParsePassiveSplinePayload(std::string_view payloadText, ParsedPassiveSpline& out);
+        static bool ParsePassiveJunctionPayload(std::string_view payloadText, ParsedPassiveJunction& out);
+        static bool ParsePassiveScatterPayload(std::string_view payloadText, ParsedPassiveScatter& out);
 
         static void BuildExtrudedRoadTriangles(const ParsedPassiveSpline& spline,
                                                std::vector<glm::vec3>& outVertices,
                                                std::vector<uint32_t>& outIndices);
+
+        static void BuildJunctionNavTriangles(const ParsedPassiveJunction& junction,
+                                              std::vector<glm::vec3>& outVertices,
+                                              std::vector<uint32_t>& outIndices);
 
         static bool HasDegenerateOrSelfIntersectingSegments(const ParsedPassiveSpline& spline,
                                                             std::string* outReason = nullptr);

@@ -1,4 +1,5 @@
 #include "PluginServicesInternal.hpp"
+#include <Kite/CookManifest.hpp>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -169,6 +170,41 @@ void InitPhysicsServiceExtensions(PluginServiceSession::State& state) {
         nativeDesc.LayerIndex = desc->LayerIndex;
         nativeDesc.IsTrigger = (desc->IsTrigger != 0u);
         nativeDesc.UserData = desc->UserData;
+
+        if (!nativeDesc.IsTrigger && desc->UserData != 0u) {
+            if (const auto manifest = CookManifest::GetMounted()) {
+                const std::string suffix = "#" + std::to_string(desc->UserData);
+                for (const auto& entry : manifest->GetSortedPhysicsEntries()) {
+                    if (entry.ShapeKindTag == "SplineRoadMesh" &&
+                        !entry.DerivedPath.empty() &&
+                        entry.AuthoredMeshRef.size() >= suffix.size() &&
+                        entry.AuthoredMeshRef.compare(
+                            entry.AuthoredMeshRef.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                        BodyDesc bodyDesc{};
+                        bodyDesc.Shape.Kind = PhysicsShapeKind::Mesh;
+                        bodyDesc.Shape.CookedShapePath = entry.DerivedPath;
+                        bodyDesc.Shape.Scale = glm::vec3{1.0f};
+                        bodyDesc.Position = nativeDesc.Position;
+                        bodyDesc.Rotation = nativeDesc.Rotation;
+                        bodyDesc.IsDynamic = false;
+                        bodyDesc.IsKinematic = false;
+                        bodyDesc.Friction = nativeDesc.Friction;
+                        bodyDesc.Restitution = nativeDesc.Restitution;
+                        bodyDesc.LayerIndex = nativeDesc.LayerIndex;
+                        bodyDesc.IsSensor = false;
+                        bodyDesc.UserData = desc->UserData;
+                        const PhysicsBodyHandle cookedHandle = physics->CreateBody(bodyDesc);
+                        if (!cookedHandle.IsInvalid()) {
+                            const std::uint64_t id = st->NextPluginPhysicsBodyId++;
+                            st->PluginPhysicsBodies[owner].emplace(id, PluginOwnedPhysicsBody{ sceneId, cookedHandle });
+                            *outBodyId = id;
+                            return SDK::PhysicsStatus::Ok;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
 
         const PhysicsBodyHandle handle = physics->CreateStaticMeshBody(nativeDesc);
         if (handle.IsInvalid()) return SDK::PhysicsStatus::InvalidArgument;

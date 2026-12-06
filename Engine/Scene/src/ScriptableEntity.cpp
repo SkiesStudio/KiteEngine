@@ -759,6 +759,92 @@ namespace Kite {
             worldPos);
     }
 
+    float ScriptableEntity::GetSplineLength(Entity splineEntity) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return 0.0f;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return 0.0f;
+        return WorldQueryRegistry::GetSplineLength(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()));
+    }
+
+    SplineQuerySample ScriptableEntity::SampleSplineAtParam(Entity splineEntity, float t01) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return {};
+        return WorldQueryRegistry::SampleSplineAtParam(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            t01);
+    }
+
+    uint32_t ScriptableEntity::GetSplinePointCount(Entity splineEntity) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return 0u;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return 0u;
+        return WorldQueryRegistry::GetSplinePointCount(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()));
+    }
+
+    SplineControlPointQuery ScriptableEntity::GetSplineControlPoint(Entity splineEntity, uint32_t index) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return {};
+        return WorldQueryRegistry::GetSplineControlPoint(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            index);
+    }
+
+    float ScriptableEntity::SampleSplineAttribute(Entity splineEntity, uint32_t attrIndex, float distance, float defaultValue) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return defaultValue;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return defaultValue;
+        return WorldQueryRegistry::SampleSplineAttribute(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            attrIndex, distance, defaultValue);
+    }
+
+    bool ScriptableEntity::ClearSplinePoints(Entity splineEntity) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return false;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return false;
+        return WorldQueryRegistry::ClearSplinePoints(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()));
+    }
+
+    bool ScriptableEntity::AddSplinePoint(Entity splineEntity, const glm::vec3& localPos, float width, float rollDeg) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return false;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return false;
+        return WorldQueryRegistry::AddSplinePoint(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            localPos, width, rollDeg);
+    }
+
+    bool ScriptableEntity::SetSplinePoint(Entity splineEntity, uint32_t index, const glm::vec3& localPos, float width, float rollDeg) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return false;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return false;
+        return WorldQueryRegistry::SetSplinePoint(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()),
+            index, localPos, width, rollDeg);
+    }
+
+    bool ScriptableEntity::RebuildSpline(Entity splineEntity) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return false;
+        const Entity target = splineEntity ? splineEntity : m_Entity;
+        if (!target) return false;
+        return WorldQueryRegistry::RebuildSpline(
+            m_Entity.GetSceneData()->GetInstanceId(),
+            static_cast<uint64_t>(target.GetUUID()));
+    }
+
     FoliageFellResult ScriptableEntity::FellFoliageInstance(const glm::vec3& worldPos, float searchRadius) const {
         if (!m_Entity || !m_Entity.GetSceneData()) return {};
         return WorldQueryRegistry::FellFoliageInstance(

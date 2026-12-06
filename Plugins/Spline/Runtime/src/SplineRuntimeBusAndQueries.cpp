@@ -24,9 +24,11 @@ void FillSplineSampleV1(const KiteSpline::SplineFrameSample& src,
 }
 
 void FillWorldSplineSamplePOD(const KiteSpline::SplineFrameSample& src,
+                              KiteSpline::SplineForwardAxis fwdAxis,
                               Kite::SDK::WorldSplineSamplePOD* dst) {
+    const std::uint32_t origSize = dst->StructSize;
     *dst = {};
-    dst->StructSize = sizeof(*dst);
+    dst->StructSize = origSize ? origSize : sizeof(*dst);
     dst->Version = Kite::SDK::Version;
     dst->Valid = 1u;
     dst->ClosedLoop = src.ClosedLoop ? 1u : 0u;
@@ -38,6 +40,17 @@ void FillWorldSplineSamplePOD(const KiteSpline::SplineFrameSample& src,
     dst->Width = src.Width;
     dst->RollDeg = src.RollDeg;
     dst->SurfaceTagId = src.SurfaceTagId;
+    if (origSize == 0u || origSize >= sizeof(Kite::SDK::WorldSplineSamplePOD)) {
+        dst->Param = src.Param;
+        dst->HeightScale = src.HeightScale;
+        KiteSpline::SplineArcLengthTable::FrameToQuaternionWxyz(
+            src.Right, src.Up, src.Tangent, dst->OrientationWxyz, fwdAxis);
+    }
+}
+
+KiteSpline::SplineForwardAxis LookupSplineForwardAxis(std::uint64_t sceneId, std::uint64_t entityId) {
+    const auto it = SceneSplines.find({sceneId, entityId});
+    return (it != SceneSplines.end() && it->second) ? it->second->ForwardAxis : KiteSpline::SplineForwardAxis::NegZ;
 }
 
 bool BusGetTotalLength(void*, std::uint64_t sceneId, std::uint64_t entityId, float* outLength) {
@@ -176,7 +189,7 @@ bool WorldQuerySplineAtDistance(void*,
     if (!outSample || !std::isfinite(distance)) return false;
     const auto* table = GetOrBuildWorldSplineTable(sceneId, entityId);
     if (!table) return false;
-    FillWorldSplineSamplePOD(table->SampleAtDistance(distance), outSample);
+    FillWorldSplineSamplePOD(table->SampleAtDistance(distance), LookupSplineForwardAxis(sceneId, entityId), outSample);
     return true;
 }
 
@@ -188,7 +201,106 @@ bool WorldQuerySplineClosest(void*,
     if (!outSample || !worldPos3) return false;
     const auto* table = GetOrBuildWorldSplineTable(sceneId, entityId);
     if (!table) return false;
-    FillWorldSplineSamplePOD(table->ClosestPoint(worldPos3), outSample);
+    FillWorldSplineSamplePOD(table->ClosestPoint(worldPos3), LookupSplineForwardAxis(sceneId, entityId), outSample);
+    return true;
+}
+
+bool WorldExtGetLength(void*, std::uint64_t sceneId, std::uint64_t entityId, float* outLength) {
+    if (!outLength) return false;
+    *outLength = 0.0f;
+    const auto* table = GetOrBuildWorldSplineTable(sceneId, entityId);
+    if (!table) return false;
+    *outLength = table->TotalLength();
+    return true;
+}
+
+bool WorldExtSampleAtParam(void*, std::uint64_t sceneId, std::uint64_t entityId, float t01, Kite::SDK::WorldSplineSamplePOD* outSample) {
+    if (!outSample || !std::isfinite(t01)) return false;
+    const auto* table = GetOrBuildWorldSplineTable(sceneId, entityId);
+    if (!table) return false;
+    FillWorldSplineSamplePOD(table->SampleAtParam(t01), LookupSplineForwardAxis(sceneId, entityId), outSample);
+    return true;
+}
+
+bool WorldExtGetPointCount(void*, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t* outCount) {
+    if (!outCount) return false;
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second) return false;
+    *outCount = static_cast<std::uint32_t>(it->second->ControlPoints.size());
+    return true;
+}
+
+bool WorldExtGetControlPoint(void*, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t index,
+                             Kite::SDK::WorldSplineControlPointPOD* outPoint) {
+    if (!outPoint) return false;
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second || index >= it->second->ControlPoints.size()) return false;
+    const auto& cp = it->second->ControlPoints[index];
+    std::memcpy(outPoint->Position, cp.Position.data(), sizeof(outPoint->Position));
+    std::memcpy(outPoint->TangentIn, cp.TangentIn.data(), sizeof(outPoint->TangentIn));
+    std::memcpy(outPoint->TangentOut, cp.TangentOut.data(), sizeof(outPoint->TangentOut));
+    outPoint->Width = cp.Width;
+    outPoint->RollDeg = cp.RollDeg;
+    outPoint->TangentMode = static_cast<std::uint32_t>(cp.TangentMode);
+    outPoint->HeightScale = cp.HeightScale;
+    return true;
+}
+
+bool WorldExtSampleAttribute(void*, std::uint64_t sceneId, std::uint64_t entityId,
+                             std::uint32_t attrIndex, float distance, float* outValue) {
+    if (!outValue || attrIndex >= KiteSpline::kSplineMaxCustomAttributes || !std::isfinite(distance)) return false;
+    const auto* table = GetOrBuildWorldSplineTable(sceneId, entityId);
+    if (!table) return false;
+    *outValue = table->SampleAtDistance(distance).CustomAttributes[attrIndex];
+    return true;
+}
+
+bool WorldExtClearPoints(void*, std::uint64_t sceneId, std::uint64_t entityId) {
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second) return false;
+    it->second->ControlPoints.clear();
+    it->second->GeometryDirty = true;
+    return true;
+}
+
+bool WorldExtAddPoint(void*, std::uint64_t sceneId, std::uint64_t entityId,
+                      const float* localPos3, float width, float rollDeg) {
+    if (!localPos3) return false;
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second) return false;
+    KiteSpline::SplineControlPoint cp{};
+    std::memcpy(cp.Position.data(), localPos3, sizeof(cp.Position));
+    cp.Width = (width > 0.0f) ? width : it->second->Width;
+    cp.RollDeg = rollDeg;
+    it->second->ControlPoints.push_back(cp);
+    it->second->GeometryDirty = true;
+    return true;
+}
+
+bool WorldExtSetPoint(void*, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t index,
+                      const float* localPos3, float width, float rollDeg) {
+    if (!localPos3) return false;
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second || index >= it->second->ControlPoints.size()) return false;
+    auto& cp = it->second->ControlPoints[index];
+    std::memcpy(cp.Position.data(), localPos3, sizeof(cp.Position));
+    if (width > 0.0f) cp.Width = width;
+    cp.RollDeg = rollDeg;
+    it->second->GeometryDirty = true;
+    return true;
+}
+
+bool WorldExtRebuildSpline(void*, std::uint64_t sceneId, std::uint64_t entityId) {
+    const auto it = SceneSplines.find({sceneId, entityId});
+    if (it == SceneSplines.end() || !it->second) return false;
+    Data& sp = *it->second;
+    if (sp.ControlPoints.size() >= 2u) {
+        KiteSpline::AutoComputeKnotTangents(sp);
+        NotifySplineModifiedImpl(sp);
+    } else {
+        DestroySplineRuntimeHandles(sp);
+        InvalidateSplineTableCache(sceneId, entityId);
+    }
     return true;
 }
 
@@ -353,6 +465,22 @@ void RegisterBusAndQueryProviders() {
             WorldQueryService->User, Owner, kWorldQueryProviderId,
             &WorldQuerySplineAtDistance, &WorldQuerySplineClosest, nullptr);
     }
+    if (WorldQueryService && WorldQueryService->RegisterSplineExtendedProvider) {
+        Kite::SDK::WorldSplineExtendedProviderPOD ext{};
+        ext.StructSize = sizeof(ext);
+        ext.Version = Kite::SDK::Version;
+        ext.GetLength = &WorldExtGetLength;
+        ext.SampleAtParam = &WorldExtSampleAtParam;
+        ext.GetPointCount = &WorldExtGetPointCount;
+        ext.GetControlPoint = &WorldExtGetControlPoint;
+        ext.SampleAttribute = &WorldExtSampleAttribute;
+        ext.ClearPoints = &WorldExtClearPoints;
+        ext.AddPoint = &WorldExtAddPoint;
+        ext.SetPoint = &WorldExtSetPoint;
+        ext.RebuildSpline = &WorldExtRebuildSpline;
+        WorldQueryService->RegisterSplineExtendedProvider(
+            WorldQueryService->User, Owner, kWorldQueryProviderId, &ext);
+    }
     if (NavService && NavService->RegisterWalkableGeometryProvider) {
         NavService->RegisterWalkableGeometryProvider(
             NavService->User, Owner, kNavProviderId, &NavWalkableSplineProvider, nullptr);
@@ -362,6 +490,9 @@ void RegisterBusAndQueryProviders() {
 void UnregisterBusAndQueryProviders() {
     if (NavService && NavService->UnregisterWalkableGeometryProvider && Owner != 0u) {
         NavService->UnregisterWalkableGeometryProvider(NavService->User, Owner, kNavProviderId);
+    }
+    if (WorldQueryService && WorldQueryService->UnregisterSplineExtendedProvider && Owner != 0u) {
+        WorldQueryService->UnregisterSplineExtendedProvider(WorldQueryService->User, Owner, kWorldQueryProviderId);
     }
     if (WorldQueryService && WorldQueryService->UnregisterSplineCurveProvider && Owner != 0u) {
         WorldQueryService->UnregisterSplineCurveProvider(WorldQueryService->User, Owner, kWorldQueryProviderId);

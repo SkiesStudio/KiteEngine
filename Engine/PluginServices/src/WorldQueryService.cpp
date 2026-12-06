@@ -33,6 +33,14 @@ void FillSplineSamplePOD(const SplineQuerySample& src, SDK::WorldSplineSamplePOD
     dst.Width = src.Width;
     dst.RollDeg = src.RollDeg;
     dst.SurfaceTagId = src.SurfaceTagId;
+    if (dst.StructSize == 0u || dst.StructSize >= sizeof(SDK::WorldSplineSamplePOD)) {
+        dst.Param = src.Param;
+        dst.HeightScale = src.HeightScale;
+        dst.OrientationWxyz[0] = src.Orientation.w;
+        dst.OrientationWxyz[1] = src.Orientation.x;
+        dst.OrientationWxyz[2] = src.Orientation.y;
+        dst.OrientationWxyz[3] = src.Orientation.z;
+    }
 }
 
 void CopySplineSampleFromPOD(const SDK::WorldSplineSamplePOD& pod, SplineQuerySample& dst) {
@@ -46,6 +54,13 @@ void CopySplineSampleFromPOD(const SDK::WorldSplineSamplePOD& pod, SplineQuerySa
     dst.Width = pod.Width;
     dst.RollDeg = pod.RollDeg;
     dst.SurfaceTagId = pod.SurfaceTagId;
+    if (pod.StructSize == 0u || pod.StructSize >= sizeof(SDK::WorldSplineSamplePOD)) {
+        dst.Param = pod.Param;
+        dst.HeightScale = pod.HeightScale > 0.0f ? pod.HeightScale : 1.0f;
+        dst.Orientation = glm::quat(
+            pod.OrientationWxyz[0], pod.OrientationWxyz[1],
+            pod.OrientationWxyz[2], pod.OrientationWxyz[3]);
+    }
 }
 
 } // namespace
@@ -115,6 +130,8 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
                 SDK::WorldSplineSamplePOD pod{};
                 pod.StructSize = sizeof(pod);
                 pod.Version = SDK::Version;
+                pod.HeightScale = 1.0f;
+                pod.OrientationWxyz[0] = 1.0f;
                 if (!Checked([&] { return atDistFn(providerUser, sceneId, entityUuid, distance, &pod); }) || pod.Valid == 0u) {
                     return false;
                 }
@@ -128,6 +145,8 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
                 SDK::WorldSplineSamplePOD pod{};
                 pod.StructSize = sizeof(pod);
                 pod.Version = SDK::Version;
+                pod.HeightScale = 1.0f;
+                pod.OrientationWxyz[0] = 1.0f;
                 const float pos[3] = { worldPos.x, worldPos.y, worldPos.z };
                 if (!Checked([&] { return closestFn(providerUser, sceneId, entityUuid, pos, &pod); }) || pod.Valid == 0u) {
                     return false;
@@ -173,7 +192,7 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
                                                     SDK::WorldSplineSamplePOD* outSample) -> SDK::WorldQueryStatus {
         PluginServiceSession::State* st = nullptr;
         if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
-        if (!outSample || outSample->StructSize != sizeof(SDK::WorldSplineSamplePOD))
+        if (!outSample || outSample->StructSize < SDK::kWorldSplineSamplePODV1Size)
             return SDK::WorldQueryStatus::InvalidArgument;
         if (outSample->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
         if (!std::isfinite(distance)) return SDK::WorldQueryStatus::InvalidArgument;
@@ -188,7 +207,7 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
                                                   SDK::WorldSplineSamplePOD* outSample) -> SDK::WorldQueryStatus {
         PluginServiceSession::State* st = nullptr;
         if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
-        if (!outSample || outSample->StructSize != sizeof(SDK::WorldSplineSamplePOD))
+        if (!outSample || outSample->StructSize < SDK::kWorldSplineSamplePODV1Size)
             return SDK::WorldQueryStatus::InvalidArgument;
         if (outSample->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
         if (!IsFiniteFloat3(worldPos3)) return SDK::WorldQueryStatus::InvalidArgument;
@@ -283,6 +302,205 @@ void InitWorldQueryService(PluginServiceSession::State& state) {
         std::snprintf(outResult->SpeciesId, sizeof(outResult->SpeciesId), "%s", res.SpeciesId.c_str());
         std::snprintf(outResult->DynamicPrefabPath, sizeof(outResult->DynamicPrefabPath), "%s", res.DynamicPrefabPath.c_str());
         return res.Felled ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.RegisterSplineExtendedProvider = [](void* user, std::uint64_t owner, std::uint64_t providerId,
+                                                            const SDK::WorldSplineExtendedProviderPOD* callbacks) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!callbacks || callbacks->StructSize != sizeof(SDK::WorldSplineExtendedProviderPOD))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (callbacks->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        auto ctx = st->EnsureOwner(owner);
+        if (!ctx || !ctx->Code) return SDK::WorldQueryStatus::InactiveScope;
+
+        const SDK::WorldSplineExtendedProviderPOD copy = *callbacks;
+        WorldQueryRegistry::SplineExtendedCallbacks native{};
+        auto weak = st->weak_from_this();
+        auto lease = ctx->Code;
+        native.GetLength = [weak, lease, owner, fn = copy.GetLength, u = copy.ProviderUser](
+                               uint64_t sId, uint64_t eId, float& outLen) -> bool {
+            auto locked = weak.lock();
+            return locked && locked->Access(owner) && lease && fn &&
+                   Checked([&] { return fn(u, sId, eId, &outLen); });
+        };
+        native.SampleAtParam = [weak, lease, owner, fn = copy.SampleAtParam, u = copy.ProviderUser](
+                                   uint64_t sId, uint64_t eId, float t01, SplineQuerySample& outSample) -> bool {
+            auto locked = weak.lock();
+            if (!locked || !locked->Access(owner) || !lease || !fn) return false;
+            SDK::WorldSplineSamplePOD pod{};
+            pod.StructSize = sizeof(pod);
+            pod.Version = SDK::Version;
+            pod.HeightScale = 1.0f;
+            pod.OrientationWxyz[0] = 1.0f;
+            if (!Checked([&] { return fn(u, sId, eId, t01, &pod); }) || pod.Valid == 0u) return false;
+            CopySplineSampleFromPOD(pod, outSample);
+            return true;
+        };
+        native.GetPointCount = [weak, lease, owner, fn = copy.GetPointCount, u = copy.ProviderUser](
+                                   uint64_t sId, uint64_t eId, uint32_t& outCount) -> bool {
+            auto locked = weak.lock();
+            return locked && locked->Access(owner) && lease && fn &&
+                   Checked([&] { return fn(u, sId, eId, &outCount); });
+        };
+        native.GetControlPoint = [weak, lease, owner, fn = copy.GetControlPoint, u = copy.ProviderUser](
+                                     uint64_t sId, uint64_t eId, uint32_t idx, SplineControlPointQuery& outPt) -> bool {
+            auto locked = weak.lock();
+            if (!locked || !locked->Access(owner) || !lease || !fn) return false;
+            SDK::WorldSplineControlPointPOD pod{};
+            pod.StructSize = sizeof(pod);
+            pod.Version = SDK::Version;
+            if (!Checked([&] { return fn(u, sId, eId, idx, &pod); })) return false;
+            outPt.Valid = true;
+            outPt.Position = { pod.Position[0], pod.Position[1], pod.Position[2] };
+            outPt.TangentIn = { pod.TangentIn[0], pod.TangentIn[1], pod.TangentIn[2] };
+            outPt.TangentOut = { pod.TangentOut[0], pod.TangentOut[1], pod.TangentOut[2] };
+            outPt.Width = pod.Width;
+            outPt.RollDeg = pod.RollDeg;
+            outPt.TangentMode = pod.TangentMode;
+            outPt.HeightScale = pod.HeightScale;
+            return true;
+        };
+        native.SampleAttribute = [weak, lease, owner, fn = copy.SampleAttribute, u = copy.ProviderUser](
+                                     uint64_t sId, uint64_t eId, uint32_t attrIdx, float dist, float& outVal) -> bool {
+            auto locked = weak.lock();
+            return locked && locked->Access(owner) && lease && fn &&
+                   Checked([&] { return fn(u, sId, eId, attrIdx, dist, &outVal); });
+        };
+        native.ClearPoints = [weak, lease, owner, fn = copy.ClearPoints, u = copy.ProviderUser](
+                                 uint64_t sId, uint64_t eId) -> bool {
+            auto locked = weak.lock();
+            return locked && locked->Access(owner) && lease && fn &&
+                   Checked([&] { return fn(u, sId, eId); });
+        };
+        native.AddPoint = [weak, lease, owner, fn = copy.AddPoint, u = copy.ProviderUser](
+                              uint64_t sId, uint64_t eId, const glm::vec3& localPos, float width, float rollDeg) -> bool {
+            auto locked = weak.lock();
+            if (!locked || !locked->Access(owner) || !lease || !fn) return false;
+            const float p[3]{ localPos.x, localPos.y, localPos.z };
+            return Checked([&] { return fn(u, sId, eId, p, width, rollDeg); });
+        };
+        native.SetPoint = [weak, lease, owner, fn = copy.SetPoint, u = copy.ProviderUser](
+                              uint64_t sId, uint64_t eId, uint32_t index, const glm::vec3& localPos, float width, float rollDeg) -> bool {
+            auto locked = weak.lock();
+            if (!locked || !locked->Access(owner) || !lease || !fn) return false;
+            const float p[3]{ localPos.x, localPos.y, localPos.z };
+            return Checked([&] { return fn(u, sId, eId, index, p, width, rollDeg); });
+        };
+        native.RebuildSpline = [weak, lease, owner, fn = copy.RebuildSpline, u = copy.ProviderUser](
+                                   uint64_t sId, uint64_t eId) -> bool {
+            auto locked = weak.lock();
+            return locked && locked->Access(owner) && lease && fn &&
+                   Checked([&] { return fn(u, sId, eId); });
+        };
+
+        return WorldQueryRegistry::RegisterSplineExtendedProvider(owner, providerId, std::move(native))
+            ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::InvalidArgument;
+    };
+
+    state.WorldQueryApi.UnregisterSplineExtendedProvider = [](void* user, std::uint64_t owner, std::uint64_t providerId) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        return WorldQueryRegistry::UnregisterSplineExtendedProvider(owner, providerId)
+            ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.GetSplineLength = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                             std::uint64_t entityId, float* outLength) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outLength) return SDK::WorldQueryStatus::InvalidArgument;
+        *outLength = WorldQueryRegistry::GetSplineLength(sceneId, entityId);
+        return (*outLength > 0.0f) ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.SampleSplineAtParam = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 std::uint64_t entityId, float t01,
+                                                 SDK::WorldSplineSamplePOD* outSample) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outSample || outSample->StructSize < SDK::kWorldSplineSamplePODV1Size)
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (outSample->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        if (!std::isfinite(t01)) return SDK::WorldQueryStatus::InvalidArgument;
+        const SplineQuerySample sample = WorldQueryRegistry::SampleSplineAtParam(sceneId, entityId, t01);
+        FillSplineSamplePOD(sample, *outSample);
+        return sample.Valid ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.GetSplinePointCount = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                 std::uint64_t entityId, std::uint32_t* outCount) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outCount) return SDK::WorldQueryStatus::InvalidArgument;
+        *outCount = WorldQueryRegistry::GetSplinePointCount(sceneId, entityId);
+        return (*outCount > 0u) ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.GetSplineControlPoint = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   std::uint64_t entityId, std::uint32_t index,
+                                                   SDK::WorldSplineControlPointPOD* outPoint) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outPoint || outPoint->StructSize != sizeof(SDK::WorldSplineControlPointPOD))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        if (outPoint->Version != SDK::Version) return SDK::WorldQueryStatus::UnsupportedVersion;
+        const SplineControlPointQuery pt = WorldQueryRegistry::GetSplineControlPoint(sceneId, entityId, index);
+        if (!pt.Valid) return SDK::WorldQueryStatus::NotFound;
+        outPoint->Position[0] = pt.Position.x; outPoint->Position[1] = pt.Position.y; outPoint->Position[2] = pt.Position.z;
+        outPoint->TangentIn[0] = pt.TangentIn.x; outPoint->TangentIn[1] = pt.TangentIn.y; outPoint->TangentIn[2] = pt.TangentIn.z;
+        outPoint->TangentOut[0] = pt.TangentOut.x; outPoint->TangentOut[1] = pt.TangentOut.y; outPoint->TangentOut[2] = pt.TangentOut.z;
+        outPoint->Width = pt.Width;
+        outPoint->RollDeg = pt.RollDeg;
+        outPoint->TangentMode = pt.TangentMode;
+        outPoint->HeightScale = pt.HeightScale;
+        return SDK::WorldQueryStatus::Ok;
+    };
+
+    state.WorldQueryApi.SampleSplineAttribute = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                                   std::uint64_t entityId, std::uint32_t attrIndex,
+                                                   float distance, float* outValue) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!outValue || !std::isfinite(distance)) return SDK::WorldQueryStatus::InvalidArgument;
+        *outValue = WorldQueryRegistry::SampleSplineAttribute(sceneId, entityId, attrIndex, distance, 0.0f);
+        return SDK::WorldQueryStatus::Ok;
+    };
+
+    state.WorldQueryApi.ClearSplinePoints = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                               std::uint64_t entityId) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        return WorldQueryRegistry::ClearSplinePoints(sceneId, entityId) ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.AddSplinePoint = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                            std::uint64_t entityId, const float* localPos3,
+                                            float width, float rollDeg) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!IsFiniteFloat3(localPos3) || !std::isfinite(width) || !std::isfinite(rollDeg))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        return WorldQueryRegistry::AddSplinePoint(sceneId, entityId, {localPos3[0], localPos3[1], localPos3[2]}, width, rollDeg)
+            ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.SetSplinePoint = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                            std::uint64_t entityId, std::uint32_t index, const float* localPos3,
+                                            float width, float rollDeg) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        if (!IsFiniteFloat3(localPos3) || !std::isfinite(width) || !std::isfinite(rollDeg))
+            return SDK::WorldQueryStatus::InvalidArgument;
+        return WorldQueryRegistry::SetSplinePoint(sceneId, entityId, index, {localPos3[0], localPos3[1], localPos3[2]}, width, rollDeg)
+            ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
+    };
+
+    state.WorldQueryApi.RebuildSpline = [](void* user, std::uint64_t owner, std::uint64_t sceneId,
+                                           std::uint64_t entityId) -> SDK::WorldQueryStatus {
+        PluginServiceSession::State* st = nullptr;
+        if (const auto s = ValidateWorldQueryCall(user, owner, st); s != SDK::WorldQueryStatus::Ok) return s;
+        return WorldQueryRegistry::RebuildSpline(sceneId, entityId) ? SDK::WorldQueryStatus::Ok : SDK::WorldQueryStatus::NotFound;
     };
 }
 

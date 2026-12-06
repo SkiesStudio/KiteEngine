@@ -28,6 +28,20 @@ namespace Kite {
         float Width = 0.0f;
         float RollDeg = 0.0f;
         uint32_t SurfaceTagId = 0u;
+        float Param = 0.0f;
+        float HeightScale = 1.0f;
+        glm::quat Orientation{ 1.0f, 0.0f, 0.0f, 0.0f };
+    };
+
+    struct SplineControlPointQuery {
+        bool Valid = false;
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 TangentIn{ 0.0f };
+        glm::vec3 TangentOut{ 0.0f };
+        float Width = 8.0f;
+        float RollDeg = 0.0f;
+        uint32_t TangentMode = 0u;
+        float HeightScale = 1.0f;
     };
 
     struct FoliageFellResult {
@@ -56,6 +70,18 @@ namespace Kite {
         using FoliageFellProviderFn = std::function<bool(
             uint64_t sceneId, const glm::vec3& worldPos, float searchRadius, FoliageFellResult& outResult)>;
 
+        struct SplineExtendedCallbacks {
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, float& outLen)> GetLength;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, float t01, SplineQuerySample& outSample)> SampleAtParam;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, uint32_t& outCount)> GetPointCount;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, uint32_t index, SplineControlPointQuery& outPt)> GetControlPoint;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, uint32_t attrIdx, float dist, float& outVal)> SampleAttribute;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid)> ClearPoints;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, const glm::vec3& localPos, float width, float rollDeg)> AddPoint;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid, uint32_t index, const glm::vec3& localPos, float width, float rollDeg)> SetPoint;
+            std::function<bool(uint64_t sceneId, uint64_t entityUuid)> RebuildSpline;
+        };
+
         KITE_API static bool RegisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId,
                                                             TerrainSurfaceProviderFn fn);
         KITE_API static bool UnregisterTerrainSurfaceProvider(uint64_t ownerId, uint64_t providerId);
@@ -66,6 +92,9 @@ namespace Kite {
         KITE_API static bool RegisterFoliageInteractionProvider(uint64_t ownerId, uint64_t providerId,
                                                                 FoliageFellProviderFn fn);
         KITE_API static bool UnregisterFoliageInteractionProvider(uint64_t ownerId, uint64_t providerId);
+        KITE_API static bool RegisterSplineExtendedProvider(uint64_t ownerId, uint64_t providerId,
+                                                            SplineExtendedCallbacks callbacks);
+        KITE_API static bool UnregisterSplineExtendedProvider(uint64_t ownerId, uint64_t providerId);
         KITE_API static void UnregisterAllProvidersForOwner(uint64_t ownerId);
 
         [[nodiscard]] KITE_API static TerrainSurfaceSample SampleTerrainSurface(
@@ -74,6 +103,20 @@ namespace Kite {
             uint64_t sceneId, uint64_t entityUuid, float distance);
         [[nodiscard]] KITE_API static SplineQuerySample ClosestPointOnSpline(
             uint64_t sceneId, uint64_t entityUuid, const glm::vec3& worldPos);
+        [[nodiscard]] KITE_API static float GetSplineLength(uint64_t sceneId, uint64_t entityUuid);
+        [[nodiscard]] KITE_API static SplineQuerySample SampleSplineAtParam(
+            uint64_t sceneId, uint64_t entityUuid, float t01);
+        [[nodiscard]] KITE_API static uint32_t GetSplinePointCount(uint64_t sceneId, uint64_t entityUuid);
+        [[nodiscard]] KITE_API static SplineControlPointQuery GetSplineControlPoint(
+            uint64_t sceneId, uint64_t entityUuid, uint32_t index);
+        [[nodiscard]] KITE_API static float SampleSplineAttribute(
+            uint64_t sceneId, uint64_t entityUuid, uint32_t attrIndex, float distance, float defaultValue = 0.0f);
+        KITE_API static bool ClearSplinePoints(uint64_t sceneId, uint64_t entityUuid);
+        KITE_API static bool AddSplinePoint(uint64_t sceneId, uint64_t entityUuid,
+                                            const glm::vec3& localPos, float width = -1.0f, float rollDeg = 0.0f);
+        KITE_API static bool SetSplinePoint(uint64_t sceneId, uint64_t entityUuid, uint32_t index,
+                                            const glm::vec3& localPos, float width = -1.0f, float rollDeg = 0.0f);
+        KITE_API static bool RebuildSpline(uint64_t sceneId, uint64_t entityUuid);
         [[nodiscard]] KITE_API static FoliageFellResult FellFoliageInstance(
             uint64_t sceneId, const glm::vec3& worldPos, float searchRadius = 2.0f);
     };

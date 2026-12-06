@@ -92,13 +92,21 @@ namespace Kite {
                     const glm::vec3 p3 = (!spline.ClosedLoop && segIdx + 2u >= n)
                         ? (p2 * 2.0f - p1)
                         : ToVec3(WrappedCP(pts, static_cast<std::ptrdiff_t>(segIdx) + 2, spline.ClosedLoop).Position);
+                    const float dt01 = std::max(1e-3f, std::sqrt(std::max(1e-4f, glm::length(p1 - p0))));
+                    const float dt12 = std::max(1e-3f, std::sqrt(std::max(1e-4f, glm::length(p2 - p1))));
+                    const float dt23 = std::max(1e-3f, std::sqrt(std::max(1e-4f, glm::length(p3 - p2))));
+                    const float tScale = std::clamp(1.0f - spline.Tension, 0.0f, 1.0f);
+                    const glm::vec3 m0 = ((p1 - p0) / dt01 - (p2 - p0) / (dt01 + dt12) + (p2 - p1) / dt12) * (dt12 * tScale);
+                    const glm::vec3 m1 = ((p2 - p1) / dt12 - (p3 - p1) / (dt12 + dt23) + (p3 - p2) / dt23) * (dt12 * tScale);
                     const float u2 = u * u;
                     const float u3 = u2 * u;
-                    const glm::vec3 a = p0 * -0.5f + p1 * 1.5f - p2 * 1.5f + p3 * 0.5f;
-                    const glm::vec3 b = p0 - p1 * 2.5f + p2 * 2.0f - p3 * 0.5f;
-                    const glm::vec3 c = p0 * -0.5f + p2 * 0.5f;
-                    outPos = a * u3 + b * u2 + c * u + p1;
-                    outDeriv = a * (3.0f * u2) + b * (2.0f * u) + c;
+                    const float h00 = 2.0f * u3 - 3.0f * u2 + 1.0f;
+                    const float h10 = u3 - 2.0f * u2 + u;
+                    const float h01 = -2.0f * u3 + 3.0f * u2;
+                    const float h11 = u3 - u2;
+                    outPos = p1 * h00 + m0 * h10 + p2 * h01 + m1 * h11;
+                    outDeriv = p1 * (6.0f * u2 - 6.0f * u) + m0 * (3.0f * u2 - 4.0f * u + 1.0f) +
+                               p2 * (-6.0f * u2 + 6.0f * u) + m1 * (3.0f * u2 - 2.0f * u);
                     break;
                 }
                 case CookedSplineInterpolationMode::CubicBezier: {
@@ -138,7 +146,8 @@ namespace Kite {
         }
 
         bool SegmentsIntersectXZ(const glm::vec2& p, const glm::vec2& p2,
-                                 const glm::vec2& q, const glm::vec2& q2) noexcept {
+                                 const glm::vec2& q, const glm::vec2& q2,
+                                 double& outT, double& outU) noexcept {
             const glm::vec2 r = p2 - p;
             const glm::vec2 s = q2 - q;
             const double denom = Cross2XZ(r, s);
@@ -146,9 +155,9 @@ namespace Kite {
             if (std::abs(denom) < 1e-8) {
                 return false;
             }
-            const double t = Cross2XZ(qp, s) / denom;
-            const double u = Cross2XZ(qp, r) / denom;
-            return t > 1e-4 && t < (1.0 - 1e-4) && u > 1e-4 && u < (1.0 - 1e-4);
+            outT = Cross2XZ(qp, s) / denom;
+            outU = Cross2XZ(qp, r) / denom;
+            return outT > 1e-4 && outT < (1.0 - 1e-4) && outU > 1e-4 && outU < (1.0 - 1e-4);
         }
 
     } // namespace
@@ -220,10 +229,9 @@ namespace Kite {
                 matSlotCount > 32u || attrCount > 8u) {
                 return false;
             }
-            std::string dummy;
-            if (!TerrainCooker::DecodeHexToken(defMatTok, dummy) ||
-                !TerrainCooker::DecodeHexToken(defStartCapTok, dummy) ||
-                !TerrainCooker::DecodeHexToken(defEndCapTok, dummy)) {
+            if (!TerrainCooker::DecodeHexToken(defMatTok, out.DeformerMaterialPath) ||
+                !TerrainCooker::DecodeHexToken(defStartCapTok, out.DeformerStartCapMeshPath) ||
+                !TerrainCooker::DecodeHexToken(defEndCapTok, out.DeformerEndCapMeshPath)) {
                 return false;
             }
         }
@@ -304,6 +312,99 @@ namespace Kite {
         return in.eof();
     }
 
+    bool SplineCooker::ParsePassiveJunctionPayload(std::string_view payloadText, ParsedPassiveJunction& out) {
+        out = {};
+        std::istringstream in{std::string(payloadText)};
+        in.imbue(std::locale::classic());
+        std::string tag;
+        if (!(in >> tag) || tag != "junction-native-v1") return false;
+        uint32_t topo = 0u, genCol = 1u, navRoad = 1u, armCount = 0u;
+        std::string matTok, tagTok;
+        if (!(in >> topo >> out.FilletRadius >> out.InnerIslandRadius >> out.DefaultWidth >>
+              genCol >> navRoad >> matTok >> tagTok >> armCount) ||
+            topo > 3u || armCount > 8u ||
+            !TerrainCooker::DecodeHexToken(matTok, out.MaterialPath) ||
+            !TerrainCooker::DecodeHexToken(tagTok, out.SurfaceTag)) {
+            return false;
+        }
+        out.Topology = static_cast<uint8_t>(topo);
+        out.GenerateCollider = (genCol != 0u);
+        out.ExportNavRoad = (navRoad != 0u);
+        out.ArmFallbackAnglesDeg.resize(armCount);
+        out.ArmWidths.resize(armCount);
+        for (uint32_t i = 0u; i < armCount; ++i) {
+            uint64_t uuidSkip = 0u;
+            uint32_t attachSkip = 0u, crossSkip = 0u;
+            float rollSkip = 0.0f;
+            if (!(in >> uuidSkip >> attachSkip >> out.ArmWidths[i] >> out.ArmFallbackAnglesDeg[i] >> rollSkip >> crossSkip)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool SplineCooker::ParsePassiveScatterPayload(std::string_view payloadText, ParsedPassiveScatter& out) {
+        out = {};
+        std::istringstream in{std::string(payloadText)};
+        in.imbue(std::locale::classic());
+        std::string tag;
+        if (!(in >> tag) || tag != "spline-scatter-v1") return false;
+        uint64_t uuidSkip = 0u;
+        uint32_t modeSkip = 0u, seedSkip = 0u, maxSkip = 0u, alignSkip = 0u, snapSkip = 0u, visU32 = 1u;
+        float fSkip = 0.0f;
+        std::string meshTok, matTok;
+        if (!(in >> uuidSkip >> modeSkip >> fSkip >> fSkip >> seedSkip >> maxSkip >>
+              fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >> fSkip >>
+              alignSkip >> snapSkip >> visU32 >> fSkip >> meshTok >> matTok) ||
+            !TerrainCooker::DecodeHexToken(meshTok, out.MeshPath) ||
+            !TerrainCooker::DecodeHexToken(matTok, out.MaterialPath)) {
+            return false;
+        }
+        out.Visible = (visU32 != 0u);
+        return true;
+    }
+
+    void SplineCooker::BuildJunctionNavTriangles(const ParsedPassiveJunction& junction,
+                                                 std::vector<glm::vec3>& outVertices,
+                                                 std::vector<uint32_t>& outIndices) {
+        outVertices.clear();
+        outIndices.clear();
+        float maxW = std::max(0.5f, junction.DefaultWidth);
+        for (float aw : junction.ArmWidths) maxW = std::max(maxW, aw);
+        const float outerR = (junction.Topology == 3u)
+            ? std::max(junction.InnerIslandRadius + maxW, maxW * 0.9f + junction.FilletRadius) + maxW * 0.45f
+            : std::max(maxW * 0.65f + junction.FilletRadius, 3.0f) + maxW * 0.45f;
+        const float innerR = (junction.Topology == 3u)
+            ? std::clamp(junction.InnerIslandRadius, 0.5f, outerR - 1.0f)
+            : 0.0f;
+
+        constexpr uint32_t kSectors = 24u;
+        if (innerR > 0.2f) {
+            for (uint32_t i = 0u; i <= kSectors; ++i) {
+                const float theta = (static_cast<float>(i) / static_cast<float>(kSectors)) * 2.0f * kPi;
+                const float cx = std::cos(theta), sz = std::sin(theta);
+                outVertices.push_back({cx * innerR, 0.02f, sz * innerR});
+                outVertices.push_back({cx * outerR, 0.02f, sz * outerR});
+            }
+            for (uint32_t i = 0u; i < kSectors; ++i) {
+                const uint32_t a = i * 2u, b = a + 1u, c = a + 2u, d = a + 3u;
+                outIndices.push_back(a); outIndices.push_back(b); outIndices.push_back(c);
+                outIndices.push_back(b); outIndices.push_back(d); outIndices.push_back(c);
+            }
+        } else {
+            outVertices.push_back({0.0f, 0.02f, 0.0f});
+            for (uint32_t i = 0u; i <= kSectors; ++i) {
+                const float theta = (static_cast<float>(i) / static_cast<float>(kSectors)) * 2.0f * kPi;
+                outVertices.push_back({std::cos(theta) * outerR, 0.02f, std::sin(theta) * outerR});
+            }
+            for (uint32_t i = 0u; i < kSectors; ++i) {
+                outIndices.push_back(0u);
+                outIndices.push_back(i + 2u);
+                outIndices.push_back(i + 1u);
+            }
+        }
+    }
+
     void SplineCooker::BuildExtrudedRoadTriangles(const ParsedPassiveSpline& spline,
                                                   std::vector<glm::vec3>& outVertices,
                                                   std::vector<uint32_t>& outIndices) {
@@ -313,6 +414,28 @@ namespace Kite {
             return;
         }
 
+        const float refHalfW = std::max(0.1f, spline.Width * 0.5f);
+        std::vector<glm::vec2> profilePts;
+        if (spline.ProfileKind == 1u) { // CrownedRoadWithCurbs
+            const float curbW = std::min(0.45f, refHalfW * 0.15f);
+            const float curbH = 0.16f;
+            const float crownH = 0.08f;
+            profilePts = {
+                {-refHalfW - curbW, 0.0f}, {-refHalfW - curbW, curbH}, {-refHalfW, curbH},
+                {-refHalfW, 0.0f}, {0.0f, crownH}, {refHalfW, 0.0f},
+                {refHalfW, curbH}, {refHalfW + curbW, curbH}, {refHalfW + curbW, 0.0f}
+            };
+        } else if (spline.ProfileKind == 2u) { // TrenchChannel
+            const float innerW = refHalfW * 0.65f;
+            const float depth = std::max(0.5f, refHalfW * 0.35f);
+            profilePts = { {-refHalfW, 0.0f}, {-innerW, -depth}, {innerW, -depth}, {refHalfW, 0.0f} };
+        } else if (spline.ProfileKind == 3u && spline.CustomProfile.size() >= 2u) {
+            profilePts.reserve(spline.CustomProfile.size());
+            for (const auto& pv : spline.CustomProfile) profilePts.push_back({pv.OffsetX, pv.OffsetY});
+        } else {
+            profilePts = { {-refHalfW, 0.0f}, {0.0f, 0.0f}, {refHalfW, 0.0f} };
+        }
+
         const size_t n = spline.ControlPoints.size();
         const size_t segCount = spline.ClosedLoop ? n : (n - 1u);
         const uint32_t subSteps = 8u;
@@ -320,7 +443,9 @@ namespace Kite {
         struct FramePt {
             glm::vec3 Pos{ 0.0f };
             glm::vec3 Right{ 1.0f, 0.0f, 0.0f };
+            glm::vec3 Up{ 0.0f, 1.0f, 0.0f };
             float Width = 8.0f;
+            float HeightScale = 1.0f;
         };
         std::vector<FramePt> ring;
         ring.reserve(segCount * subSteps + 1u);
@@ -348,37 +473,38 @@ namespace Kite {
                 const glm::vec3 right = SafeNorm(glm::cross(t, bankedUp), glm::vec3{ 1.0f, 0.0f, 0.0f });
                 const float w = (cp0.Width > 0.0f ? cp0.Width : spline.Width) * (1.0f - u) +
                                 (cp1.Width > 0.0f ? cp1.Width : spline.Width) * u;
+                const float hs = cp0.HeightScale * (1.0f - u) + cp1.HeightScale * u;
 
-                ring.push_back(FramePt{ pos, right, w });
+                ring.push_back(FramePt{ pos, right, bankedUp, w, std::max(0.01f, hs) });
                 prevT = t;
                 prevUp = up;
             }
         }
 
-        if (ring.size() < 2u) {
-            return;
-        }
+        if (ring.size() < 2u || profilePts.size() < 2u) return;
 
-        outVertices.reserve(ring.size() * 2u);
+        const size_t pvCount = profilePts.size();
+        outVertices.reserve(ring.size() * pvCount);
         for (const auto& f : ring) {
-            const float hw = f.Width * 0.5f;
-            outVertices.push_back(f.Pos - f.Right * hw);
-            outVertices.push_back(f.Pos + f.Right * hw);
+            const float wScale = std::max(0.01f, f.Width * 0.5f) / refHalfW;
+            for (const glm::vec2& pv : profilePts) {
+                outVertices.push_back(f.Pos + f.Right * (pv.x * wScale) + f.Up * (pv.y * f.HeightScale));
+            }
         }
 
-        outIndices.reserve((ring.size() - 1u) * 6u);
+        const size_t quadsAcross = pvCount - 1u;
+        outIndices.reserve((ring.size() - 1u) * quadsAcross * 6u);
         for (size_t i = 0u; i + 1u < ring.size(); ++i) {
-            const uint32_t l0 = static_cast<uint32_t>(i * 2u);
-            const uint32_t r0 = l0 + 1u;
-            const uint32_t l1 = static_cast<uint32_t>((i + 1u) * 2u);
-            const uint32_t r1 = l1 + 1u;
-            // CCW +Y-up strip
-            outIndices.push_back(l0);
-            outIndices.push_back(r0);
-            outIndices.push_back(r1);
-            outIndices.push_back(l0);
-            outIndices.push_back(r1);
-            outIndices.push_back(l1);
+            const uint32_t row0 = static_cast<uint32_t>(i * pvCount);
+            const uint32_t row1 = static_cast<uint32_t>((i + 1u) * pvCount);
+            for (size_t k = 0u; k < quadsAcross; ++k) {
+                const uint32_t i00 = row0 + static_cast<uint32_t>(k);
+                const uint32_t i01 = i00 + 1u;
+                const uint32_t i10 = row1 + static_cast<uint32_t>(k);
+                const uint32_t i11 = i10 + 1u;
+                outIndices.push_back(i00); outIndices.push_back(i01); outIndices.push_back(i11);
+                outIndices.push_back(i00); outIndices.push_back(i11); outIndices.push_back(i10);
+            }
         }
     }
 
@@ -409,20 +535,30 @@ namespace Kite {
             }
         }
 
-        // Check non-adjacent XZ polyline segments for crossing self-intersections
+        // Check non-adjacent XZ polyline segments for crossing self-intersections with 3D bridge clearance
         if (segCount >= 3u) {
+            constexpr float kBridgeVerticalClearanceMeters = 2.0f;
             for (size_t i = 0u; i < segCount; ++i) {
-                const glm::vec2 a0{ spline.ControlPoints[i].Position[0], spline.ControlPoints[i].Position[2] };
-                const glm::vec2 a1{ spline.ControlPoints[(i + 1u) % n].Position[0], spline.ControlPoints[(i + 1u) % n].Position[2] };
+                const glm::vec3 pA0 = ToVec3(spline.ControlPoints[i].Position);
+                const glm::vec3 pA1 = ToVec3(spline.ControlPoints[(i + 1u) % n].Position);
+                const glm::vec2 a0{ pA0.x, pA0.z };
+                const glm::vec2 a1{ pA1.x, pA1.z };
                 for (size_t j = i + 2u; j < segCount; ++j) {
                     if (spline.ClosedLoop && i == 0u && j + 1u == segCount) {
                         continue; // adjacent across loop wrap
                     }
-                    const glm::vec2 b0{ spline.ControlPoints[j].Position[0], spline.ControlPoints[j].Position[2] };
-                    const glm::vec2 b1{ spline.ControlPoints[(j + 1u) % n].Position[0], spline.ControlPoints[(j + 1u) % n].Position[2] };
-                    if (SegmentsIntersectXZ(a0, a1, b0, b1)) {
-                        if (outReason) *outReason = "Spline segments self-intersect in XZ plane";
-                        return true;
+                    const glm::vec3 pB0 = ToVec3(spline.ControlPoints[j].Position);
+                    const glm::vec3 pB1 = ToVec3(spline.ControlPoints[(j + 1u) % n].Position);
+                    const glm::vec2 b0{ pB0.x, pB0.z };
+                    const glm::vec2 b1{ pB1.x, pB1.z };
+                    double t = 0.0, u = 0.0;
+                    if (SegmentsIntersectXZ(a0, a1, b0, b1, t, u)) {
+                        const float yA = pA0.y + (pA1.y - pA0.y) * static_cast<float>(t);
+                        const float yB = pB0.y + (pB1.y - pB0.y) * static_cast<float>(u);
+                        if (std::abs(yA - yB) < kBridgeVerticalClearanceMeters) {
+                            if (outReason) *outReason = "Spline segments self-intersect in XZ plane without vertical clearance";
+                            return true;
+                        }
                     }
                 }
             }

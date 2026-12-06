@@ -638,6 +638,8 @@ namespace Kite {
             std::string TerrainDataPath;
             bool HasSplineV2 = false;
             ParsedPassiveSpline SplineData;
+            bool HasJunctionV1 = false;
+            ParsedPassiveJunction JunctionData;
         };
 
         bool IsSectionStaticDynamicBody(const ComponentPropertyTree& rbTree) {
@@ -884,6 +886,19 @@ namespace Kite {
                         parsed.ExportNavRoad) {
                         outSnap.HasSplineV2 = true;
                         outSnap.SplineData = std::move(parsed);
+                    }
+                }
+            }
+
+            if (const auto it = comps.find(std::string(kSplineJunctionPassiveSection)); it != comps.end()) {
+                if (const auto p = it->second.Properties.find("Payload"); p != it->second.Properties.end()) {
+                    std::string decoded;
+                    ParsedPassiveJunction parsedJ{};
+                    if (TerrainCooker::HexDecode(p->second.StringVal, decoded) &&
+                        SplineCooker::ParsePassiveJunctionPayload(decoded, parsedJ) &&
+                        parsedJ.ExportNavRoad) {
+                        outSnap.HasJunctionV1 = true;
+                        outSnap.JunctionData = std::move(parsedJ);
                     }
                 }
             }
@@ -1452,6 +1467,20 @@ namespace Kite {
                                 builder.AppendTriangleSoup(
                                     roadVerts,
                                     roadIndices,
+                                    s.WorldTransform,
+                                    0u,
+                                    Navigation::NavAreaId::Road,
+                                    Navigation::NavGeometrySourceKind::ExternalProvider);
+                            }
+                        }
+                        if (s.HasJunctionV1) {
+                            std::vector<glm::vec3> jVerts;
+                            std::vector<uint32_t> jIndices;
+                            SplineCooker::BuildJunctionNavTriangles(s.JunctionData, jVerts, jIndices);
+                            if (!jVerts.empty() && !jIndices.empty()) {
+                                builder.AppendTriangleSoup(
+                                    jVerts,
+                                    jIndices,
                                     s.WorldTransform,
                                     0u,
                                     Navigation::NavAreaId::Road,

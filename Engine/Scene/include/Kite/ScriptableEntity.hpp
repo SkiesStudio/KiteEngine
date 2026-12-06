@@ -350,6 +350,15 @@ namespace Kite {
         KITE_API TerrainSurfaceSample SampleTerrainSurface(float worldX, float worldZ) const;
         KITE_API SplineQuerySample SampleSplineAtDistance(Entity splineEntity, float distance) const;
         KITE_API SplineQuerySample ClosestPointOnSpline(Entity splineEntity, const glm::vec3& worldPos) const;
+        KITE_API float GetSplineLength(Entity splineEntity = Entity{}) const;
+        KITE_API SplineQuerySample SampleSplineAtParam(Entity splineEntity, float t01) const;
+        KITE_API uint32_t GetSplinePointCount(Entity splineEntity = Entity{}) const;
+        KITE_API SplineControlPointQuery GetSplineControlPoint(Entity splineEntity, uint32_t index) const;
+        KITE_API float SampleSplineAttribute(Entity splineEntity, uint32_t attrIndex, float distance, float defaultValue = 0.0f) const;
+        KITE_API bool ClearSplinePoints(Entity splineEntity = Entity{}) const;
+        KITE_API bool AddSplinePoint(Entity splineEntity, const glm::vec3& localPos, float width = -1.0f, float rollDeg = 0.0f) const;
+        KITE_API bool SetSplinePoint(Entity splineEntity, uint32_t index, const glm::vec3& localPos, float width = -1.0f, float rollDeg = 0.0f) const;
+        KITE_API bool RebuildSpline(Entity splineEntity = Entity{}) const;
         [[nodiscard]] KITE_API FoliageFellResult FellFoliageInstance(const glm::vec3& worldPos, float searchRadius = 2.0f) const;
 
         virtual void OnCreate() {}

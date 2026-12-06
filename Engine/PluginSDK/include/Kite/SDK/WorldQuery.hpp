@@ -42,9 +42,45 @@ struct WorldSplineSamplePOD {
     float Width;
     float RollDeg;
     std::uint32_t SurfaceTagId;
+    float Param;
+    float HeightScale;
+    float OrientationWxyz[4];
 };
+inline constexpr std::uint32_t kWorldSplineSamplePODV1Size =
+    static_cast<std::uint32_t>(offsetof(WorldSplineSamplePOD, Param));
 static_assert(std::is_standard_layout_v<WorldSplineSamplePOD> &&
               std::is_trivially_copyable_v<WorldSplineSamplePOD>);
+
+struct WorldSplineControlPointPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    float Position[3];
+    float TangentIn[3];
+    float TangentOut[3];
+    float Width;
+    float RollDeg;
+    std::uint32_t TangentMode;
+    float HeightScale;
+};
+static_assert(std::is_standard_layout_v<WorldSplineControlPointPOD> &&
+              std::is_trivially_copyable_v<WorldSplineControlPointPOD>);
+
+struct WorldSplineExtendedProviderPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    void* ProviderUser;
+    bool (*GetLength)(void* user, std::uint64_t sceneId, std::uint64_t entityId, float* outLength);
+    bool (*SampleAtParam)(void* user, std::uint64_t sceneId, std::uint64_t entityId, float t01, WorldSplineSamplePOD* outSample);
+    bool (*GetPointCount)(void* user, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t* outCount);
+    bool (*GetControlPoint)(void* user, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t index, WorldSplineControlPointPOD* outPoint);
+    bool (*SampleAttribute)(void* user, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t attrIndex, float distance, float* outValue);
+    bool (*ClearPoints)(void* user, std::uint64_t sceneId, std::uint64_t entityId);
+    bool (*AddPoint)(void* user, std::uint64_t sceneId, std::uint64_t entityId, const float* localPos3, float width, float rollDeg);
+    bool (*SetPoint)(void* user, std::uint64_t sceneId, std::uint64_t entityId, std::uint32_t index, const float* localPos3, float width, float rollDeg);
+    bool (*RebuildSpline)(void* user, std::uint64_t sceneId, std::uint64_t entityId);
+};
+static_assert(std::is_standard_layout_v<WorldSplineExtendedProviderPOD> &&
+              std::is_trivially_copyable_v<WorldSplineExtendedProviderPOD>);
 
 using WorldTerrainQueryFn = bool (*)(void* providerUser, std::uint64_t sceneId,
     float worldX, float worldZ, WorldTerrainSamplePOD* outSample);
@@ -98,9 +134,32 @@ struct WorldQueryService {
     WorldQueryStatus (*UnregisterFoliageInteractionProvider)(void* user, std::uint64_t owner, std::uint64_t providerId);
     WorldQueryStatus (*FellFoliageInstance)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         const float* worldPos3, float searchRadius, WorldFoliageFellResultPOD* outResult);
+    WorldQueryStatus (*RegisterSplineExtendedProvider)(void* user, std::uint64_t owner, std::uint64_t providerId,
+        const WorldSplineExtendedProviderPOD* callbacks);
+    WorldQueryStatus (*UnregisterSplineExtendedProvider)(void* user, std::uint64_t owner, std::uint64_t providerId);
+    WorldQueryStatus (*GetSplineLength)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, float* outLength);
+    WorldQueryStatus (*SampleSplineAtParam)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, float t01, WorldSplineSamplePOD* outSample);
+    WorldQueryStatus (*GetSplinePointCount)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, std::uint32_t* outCount);
+    WorldQueryStatus (*GetSplineControlPoint)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, std::uint32_t index, WorldSplineControlPointPOD* outPoint);
+    WorldQueryStatus (*SampleSplineAttribute)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, std::uint32_t attrIndex, float distance, float* outValue);
+    WorldQueryStatus (*ClearSplinePoints)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId);
+    WorldQueryStatus (*AddSplinePoint)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, const float* localPos3, float width, float rollDeg);
+    WorldQueryStatus (*SetSplinePoint)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId, std::uint32_t index, const float* localPos3, float width, float rollDeg);
+    WorldQueryStatus (*RebuildSpline)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t entityId);
 };
 inline constexpr std::uint32_t kWorldQueryServiceV1Size =
     static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterFoliageInteractionProvider));
+inline constexpr std::uint32_t kWorldQueryServiceV2Size =
+    static_cast<std::uint32_t>(offsetof(WorldQueryService, RegisterSplineExtendedProvider));
 static_assert(std::is_standard_layout_v<WorldQueryService> &&
               std::is_trivially_copyable_v<WorldQueryService>);
 
