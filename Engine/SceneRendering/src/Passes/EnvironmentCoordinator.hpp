@@ -52,6 +52,10 @@ namespace Kite::Passes {
         void SetIBLMaps(const std::shared_ptr<RHI::RHITexture>& irradiance,
                         const std::shared_ptr<RHI::RHITexture>& prefilter,
                         const std::shared_ptr<RHI::RHITexture>& brdfLUT);
+        void SetDynamicSkyIBL(const std::shared_ptr<RHI::RHITexture>& irradiance,
+                              const std::shared_ptr<RHI::RHITexture>& prefilter);
+        void ClearDynamicSkyIBL();
+        bool HasDynamicSkyIBL() const { return m_UseDynamicSkyIBL; }
         void SetUseIBL(bool useIBL) {
             m_UseIBL = useIBL;
             m_IBLAllowed = useIBL;
@@ -128,6 +132,9 @@ namespace Kite::Passes {
         std::shared_ptr<RHI::RHITexture> m_IrradianceMap;
         std::shared_ptr<RHI::RHITexture> m_PrefilterMap;
         std::shared_ptr<RHI::RHITexture> m_BRDFLUT;
+        std::shared_ptr<RHI::RHITexture> m_DynamicSkyIrradiance;
+        std::shared_ptr<RHI::RHITexture> m_DynamicSkyPrefilter;
+        bool m_UseDynamicSkyIBL = false;
         bool m_UseIBL = false;
         bool m_IBLAllowed = true;
         bool m_PreparedManualIBL = false;

@@ -44,10 +44,15 @@ namespace Kite::Passes {
     struct PhysicalAtmosphereFrameBinding {
         bool Enabled = false;
         bool RunAerialPerspective = true;
+        bool RunDynamicIBLCapture = false;
+        bool RunDynamicIBLConvolve = false;
         RenderGraph::Resource TransmittanceRes = UINT32_MAX;
         RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
         RenderGraph::Resource SkyViewRes = UINT32_MAX;
         RenderGraph::Resource AerialPerspectiveRes = UINT32_MAX;
+        RenderGraph::Resource DynamicSkyCubeRes = UINT32_MAX;
+        RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
+        RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
         const RenderWorld* World = nullptr;
         const PerspectiveCamera* Camera = nullptr;
         const SceneRenderSettings* Settings = nullptr;
@@ -80,6 +85,12 @@ namespace Kite::Passes {
                    m_AerialPerspectiveLUT.IsValid();
         }
 
+        void PrepareFramePlan(const RenderWorld& world,
+                              const SceneLighting& lighting,
+                              const SceneRenderSettings& settings,
+                              bool atmosphereEnabled,
+                              bool allowIBLCycleAdvance,
+                              uint64_t deviceEpoch);
         void SetFrameInputs(const PhysicalAtmosphereFrameBinding& binding);
         void ClearFrameInputs() { m_Frame.reset(); }
         void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
@@ -100,6 +111,27 @@ namespace Kite::Passes {
         RHI::RHITexture* GetAerialPerspectiveLUT() { return &m_AerialPerspectiveLUT; }
         const RHI::RHITexture* GetAerialPerspectiveLUT() const { return &m_AerialPerspectiveLUT; }
 
+        RHI::RHITexture* GetDynamicSkyCube() { return &m_DynamicSkyCube; }
+        RHI::RHITexture* GetDynamicIBLWriteIrradiance() {
+            return m_DynamicIrradiance[m_IBL.WriteSlot].get();
+        }
+        RHI::RHITexture* GetDynamicIBLWritePrefilter() {
+            return m_DynamicPrefilter[m_IBL.WriteSlot].get();
+        }
+        std::shared_ptr<RHI::RHITexture> GetPublishedDynamicSkyIrradiance() const {
+            return m_IBL.HasPublished ? m_DynamicIrradiance[m_IBL.PublishedSlot] : nullptr;
+        }
+        std::shared_ptr<RHI::RHITexture> GetPublishedDynamicSkyPrefilter() const {
+            return m_IBL.HasPublished ? m_DynamicPrefilter[m_IBL.PublishedSlot] : nullptr;
+        }
+
+        bool HasDynamicIBLCaptureThisFrame() const { return m_IBLRunCaptureThisFrame; }
+        bool HasDynamicIBLConvolveThisFrame() const { return m_IBLRunConvolveThisFrame; }
+        bool HasPublishedDynamicSkyIBL() const { return m_IBL.HasPublished; }
+        uint32_t GetDynamicSkyIBLGeneration() const { return m_IBL.Generation; }
+        uint32_t GetDynamicSkyIBLRefreshCount() const { return m_IBL.RefreshCount; }
+        uint32_t GetDynamicSkyIBLFacesUpdatedLastFrame() const { return m_IBL.FacesUpdatedLastFrame; }
+
         const RHI::RHITexture& GetFallbackWhite2D() const { return m_FallbackWhite2D; }
         const RHI::RHITexture& GetFallbackNeutralAerial3D() const { return m_FallbackNeutralAerial3D; }
 
@@ -115,21 +147,46 @@ namespace Kite::Passes {
         bool CreatePipelines();
         bool CreatePersistentTextures();
         bool EnsureDescriptorSets();
+        bool IsDynamicIBLReady() const;
 
         static uint64_t ComputeStaticParamsHash(const RenderSkyboxData& sky);
+        static uint64_t ComputeDynamicIBLHash(const RenderWorld& world, const SceneLighting& lighting);
         RHIPhysicalAtmosphereConstants BuildConstants(const PhysicalAtmosphereFrameBinding& b) const;
 
+        struct DynamicIBLState {
+            uint32_t Generation = 0u;
+            uint32_t RefreshCount = 0u;
+            uint32_t FacesUpdatedLastFrame = 0u;
+            uint32_t PublishedSlot = 0u;
+            uint32_t WriteSlot = 0u;
+            uint32_t StageCursor = 0u; // 0..5 = SkyCube faces, 6..11 = Convolve+Prefilter faces
+            bool HasPublished = false;
+            bool CycleActive = false;
+            bool PendingHashRestart = false;
+            uint64_t ActiveCycleHash = 0ull;
+            uint64_t LastPublishedHash = 0ull;
+            uint64_t PendingRestartHash = 0ull;
+            uint64_t LastDeviceEpoch = 0ull;
+        };
+
         RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_IBLPipelineLayout;
         uint32_t m_RootSignatureDwords = 0u;
         RHI::RHIResourceRef<nri::Pipeline> m_TransmittancePipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_MultiScatteringPipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_SkyViewPipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_AerialPerspectivePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_CaptureSkyFacePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_ConvolveIrradiancePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_PrefilterSpecularPipeline;
 
         RHI::RHIShaderBytecode m_TransmittanceCS;
         RHI::RHIShaderBytecode m_MultiScatteringCS;
         RHI::RHIShaderBytecode m_SkyViewCS;
         RHI::RHIShaderBytecode m_AerialPerspectiveCS;
+        RHI::RHIShaderBytecode m_CaptureSkyFaceCS;
+        RHI::RHIShaderBytecode m_ConvolveIrradianceCS;
+        RHI::RHIShaderBytecode m_PrefilterSpecularCS;
 
         RHI::RHISampler m_LinearClampSampler;
         RHI::RHIDescriptorRing m_DescriptorRing;
@@ -138,8 +195,17 @@ namespace Kite::Passes {
         RHI::RHITexture m_MultiScatteringLUT;
         RHI::RHITexture m_SkyViewLUT;
         RHI::RHITexture m_AerialPerspectiveLUT;
+        RHI::RHITexture m_DynamicSkyCube;
+        std::array<std::shared_ptr<RHI::RHITexture>, 2> m_DynamicIrradiance;
+        std::array<std::shared_ptr<RHI::RHITexture>, 2> m_DynamicPrefilter;
         RHI::RHITexture m_FallbackWhite2D;
         RHI::RHITexture m_FallbackNeutralAerial3D;
+
+        DynamicIBLState m_IBL{};
+        bool m_IBLRunCaptureThisFrame = false;
+        bool m_IBLRunConvolveThisFrame = false;
+        uint32_t m_IBLStartStage = 0u;
+        uint32_t m_IBLEndStage = 0u;
 
         uint64_t m_LastStaticHash = 0ull;
         uint64_t m_LastDeviceEpoch = 0ull;

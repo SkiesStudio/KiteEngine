@@ -579,6 +579,10 @@ namespace Kite {
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
         KITE_API uint32_t GetPhysicalAtmosphereRootSignatureDwords() const;
+        KITE_API bool HasPublishedDynamicSkyIBL() const;
+        KITE_API uint32_t GetDynamicSkyIBLGeneration() const;
+        KITE_API uint32_t GetDynamicSkyIBLRefreshCount() const;
+        KITE_API uint32_t GetDynamicSkyIBLFacesUpdatedLastFrame() const;
         KITE_API void SetAsyncMaterialGraphCompilation(bool enabled);
         KITE_API bool IsAsyncMaterialGraphCompilationEnabled() const;
         KITE_API AsyncMaterialCompileStats GetAsyncMaterialCompileStats() const;

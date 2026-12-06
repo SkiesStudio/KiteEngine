@@ -947,6 +947,22 @@ namespace Kite {
         return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetMaxRootSignatureDwords() : 0u;
     }
 
+    bool RHISceneRenderer::HasPublishedDynamicSkyIBL() const {
+        return m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->HasPublishedDynamicSkyIBL();
+    }
+
+    uint32_t RHISceneRenderer::GetDynamicSkyIBLGeneration() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetDynamicSkyIBLGeneration() : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetDynamicSkyIBLRefreshCount() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetDynamicSkyIBLRefreshCount() : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetDynamicSkyIBLFacesUpdatedLastFrame() const {
+        return m_PhysicalAtmospherePass ? m_PhysicalAtmospherePass->GetDynamicSkyIBLFacesUpdatedLastFrame() : 0u;
+    }
+
     void RHISceneRenderer::SetAsyncMaterialGraphCompilation(bool enabled) {
         m_CustomProgramCache.SetAsyncMaterialGraphCompilation(enabled);
     }

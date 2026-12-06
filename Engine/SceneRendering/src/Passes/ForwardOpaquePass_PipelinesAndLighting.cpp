@@ -354,7 +354,8 @@ namespace Kite::Passes {
         const auto& lighting = fs.Lighting.Scene;
         env.SetPreparedManualIBL(env.GetUseIBL() && world.Skybox.Type == 1 && world.Skybox.HDRPath.empty());
         const bool skyIBLAvailable = env.IsIBLAllowed() &&
-            (env.GetEnvironment().Ready() || env.IsPreparedManualIBL()) && lighting.EnvironmentLighting;
+            (env.GetEnvironment().Ready() || env.IsPreparedManualIBL() || env.HasDynamicSkyIBL()) &&
+            lighting.EnvironmentLighting;
         const auto resolvedReflection = b.ReflectionSvc->ResolvePublication(*b.Reflection, fs.ReflectionPub, fs.UseSSR, skyIBLAvailable);
         if (b.OutReflectionFrame) *b.OutReflectionFrame = resolvedReflection;
         if (resolvedReflection.State == ReflectionState::Fallback || !resolvedReflection.Diagnostic.empty()) {

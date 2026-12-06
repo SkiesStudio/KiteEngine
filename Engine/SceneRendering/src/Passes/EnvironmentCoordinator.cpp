@@ -39,6 +39,9 @@ namespace Kite::Passes {
         m_IrradianceMap.reset();
         m_PrefilterMap.reset();
         m_BRDFLUT.reset();
+        m_DynamicSkyIrradiance.reset();
+        m_DynamicSkyPrefilter.reset();
+        m_UseDynamicSkyIBL = false;
         m_UseIBL = false;
         m_IBLAllowed = true;
     }
@@ -69,12 +72,43 @@ namespace Kite::Passes {
         m_BoundIBL = {};
     }
 
+    void EnvironmentCoordinator::SetDynamicSkyIBL(const std::shared_ptr<RHITexture>& irradiance,
+                                                  const std::shared_ptr<RHITexture>& prefilter) {
+        const bool nextValid = irradiance && irradiance->IsValid() && prefilter && prefilter->IsValid();
+        if (!nextValid) {
+            ClearDynamicSkyIBL();
+            return;
+        }
+        const bool changed = !m_UseDynamicSkyIBL ||
+                             m_DynamicSkyIrradiance.get() != irradiance.get() ||
+                             m_DynamicSkyPrefilter.get() != prefilter.get();
+        m_IBLAllowed = true;
+        m_DynamicSkyIrradiance = irradiance;
+        m_DynamicSkyPrefilter = prefilter;
+        m_UseDynamicSkyIBL = true;
+        if (changed) {
+            m_BoundIBL = {};
+        }
+    }
+
+    void EnvironmentCoordinator::ClearDynamicSkyIBL() {
+        if (m_UseDynamicSkyIBL || m_DynamicSkyIrradiance || m_DynamicSkyPrefilter) {
+            m_DynamicSkyIrradiance.reset();
+            m_DynamicSkyPrefilter.reset();
+            m_UseDynamicSkyIBL = false;
+            m_BoundIBL = {};
+        }
+    }
+
     bool EnvironmentCoordinator::IsCaptureFeedbackTexture(const RHITexture& texture) const {
         if (!m_CaptureCoordinator) return false;
         return m_CaptureCoordinator->IsCaptureFeedbackTexture(texture);
     }
 
     std::shared_ptr<RHITexture> EnvironmentCoordinator::ActiveIrradiance() const {
+        if (m_UseDynamicSkyIBL && m_DynamicSkyIrradiance && m_DynamicSkyIrradiance->IsValid()) {
+            return m_DynamicSkyIrradiance;
+        }
         auto ready = m_Environment.Ready();
         auto texture = ready ? ready->Irradiance : (m_PreparedManualIBL ? m_IrradianceMap : nullptr);
         if (texture && IsCaptureFeedbackTexture(*texture)) texture.reset();
@@ -82,6 +116,9 @@ namespace Kite::Passes {
     }
 
     std::shared_ptr<RHITexture> EnvironmentCoordinator::ActivePrefilter() const {
+        if (m_UseDynamicSkyIBL && m_DynamicSkyPrefilter && m_DynamicSkyPrefilter->IsValid()) {
+            return m_DynamicSkyPrefilter;
+        }
         auto ready = m_Environment.Ready();
         auto texture = ready ? ready->Prefilter : (m_PreparedManualIBL ? m_PrefilterMap : nullptr);
         if (texture && IsCaptureFeedbackTexture(*texture)) texture.reset();

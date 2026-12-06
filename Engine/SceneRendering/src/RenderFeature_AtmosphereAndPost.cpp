@@ -92,10 +92,21 @@ namespace Kite {
                     bs->PhysicalAtmospherePass->SetFrameInputs({
                         atmo && atmo->UsePhysicalAtmosphere,
                         runAerial,
+                        atmo && atmo->UsePhysicalAtmosphere && atmo->UseDynamicSkyIBL &&
+                            bs->PhysicalAtmospherePass->HasDynamicIBLCaptureThisFrame() &&
+                            atmo->DynamicSkyCubeRes != UINT32_MAX,
+                        atmo && atmo->UsePhysicalAtmosphere && atmo->UseDynamicSkyIBL &&
+                            bs->PhysicalAtmospherePass->HasDynamicIBLConvolveThisFrame() &&
+                            atmo->DynamicSkyCubeRes != UINT32_MAX &&
+                            atmo->DynamicIBLIrradRes != UINT32_MAX &&
+                            atmo->DynamicIBLPrefilterRes != UINT32_MAX,
                         atmo ? atmo->TransmittanceRes : UINT32_MAX,
                         atmo ? atmo->MultiScatteringRes : UINT32_MAX,
                         atmo ? atmo->SkyViewRes : UINT32_MAX,
                         atmo ? atmo->AerialPerspectiveRes : UINT32_MAX,
+                        atmo ? atmo->DynamicSkyCubeRes : UINT32_MAX,
+                        atmo ? atmo->DynamicIBLIrradRes : UINT32_MAX,
+                        atmo ? atmo->DynamicIBLPrefilterRes : UINT32_MAX,
                         ctx.World,
                         &view.Camera,
                         ctx.Settings,

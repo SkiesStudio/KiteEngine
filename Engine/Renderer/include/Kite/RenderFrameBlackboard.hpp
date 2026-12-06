@@ -520,6 +520,9 @@ namespace Kite {
         RenderGraph::Resource MultiScatteringRes = UINT32_MAX;
         RenderGraph::Resource SkyViewRes = UINT32_MAX;
         RenderGraph::Resource AerialPerspectiveRes = UINT32_MAX;
+        RenderGraph::Resource DynamicSkyCubeRes = UINT32_MAX;
+        RenderGraph::Resource DynamicIBLIrradRes = UINT32_MAX;
+        RenderGraph::Resource DynamicIBLPrefilterRes = UINT32_MAX;
         RenderGraph::Resource CloudColorRes = UINT32_MAX;
         RenderGraph::Resource CloudShadowMapRes = UINT32_MAX;
 

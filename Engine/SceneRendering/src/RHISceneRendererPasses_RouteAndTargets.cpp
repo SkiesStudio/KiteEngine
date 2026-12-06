@@ -410,9 +410,15 @@ namespace Kite {
         if (atmo.UsePhysicalAtmosphere) {
             atmo.AerialPerspectiveMaxDistMeters = (std::max)(0.5f, world.Skybox.AerialPerspectiveDistanceKm) * 1000.0f;
             atmo.AerialPerspectiveIntensity = (std::max)(0.0f, world.Skybox.AerialPerspectiveIntensity);
+            atmo.UseDynamicSkyIBL = settings.EnableDynamicSkyIBL;
         }
 
         s.lightingFrame = m_LightingService.BuildFrame(world, settings);
+        if (m_PhysicalAtmospherePass) {
+            m_PhysicalAtmospherePass->PrepareFramePlan(
+                world, s.lightingFrame.Scene, settings,
+                atmo.UsePhysicalAtmosphere, !base.IsSubCaptureView, base.DeviceEpoch);
+        }
         const bool wantsAerialOnlyFogPass = !settings.EnableVolumetricFog &&
             atmo.UsePhysicalAtmosphere && atmo.AerialPerspectiveIntensity > 0.0f;
         if (settings.EnableVolumetricFog) {

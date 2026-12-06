@@ -2,6 +2,7 @@
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
+#include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
@@ -276,6 +277,35 @@ namespace Kite {
                                                  s.atmosphere.AerialPerspectiveLUT && s.atmosphere.AerialPerspectiveLUT->IsValid())
                 ? graph.Import("AtmoAerialPerspectiveLUT", s.atmosphere.AerialPerspectiveLUT->GetNative(), false)
                 : output;
+
+            const bool iblCap = m_PhysicalAtmospherePass->HasDynamicIBLCaptureThisFrame();
+            const bool iblConv = m_PhysicalAtmospherePass->HasDynamicIBLConvolveThisFrame();
+            if (iblCap || iblConv) {
+                auto* skyCube = m_PhysicalAtmospherePass->GetDynamicSkyCube();
+                s.atmosphere.DynamicSkyCubeRes = (skyCube && skyCube->IsValid())
+                    ? graph.Import("AtmoDynamicSkyCube", skyCube->GetNative(), true)
+                    : output;
+            }
+            if (iblConv) {
+                auto* irradWrite = m_PhysicalAtmospherePass->GetDynamicIBLWriteIrradiance();
+                auto* prefilterWrite = m_PhysicalAtmospherePass->GetDynamicIBLWritePrefilter();
+                s.atmosphere.DynamicIBLIrradRes = (irradWrite && irradWrite->IsValid())
+                    ? graph.Import("AtmoDynamicIBLIrrad", irradWrite->GetNative(), true)
+                    : output;
+                s.atmosphere.DynamicIBLPrefilterRes = (prefilterWrite && prefilterWrite->IsValid())
+                    ? graph.Import("AtmoDynamicIBLPrefilter", prefilterWrite->GetNative(), true)
+                    : output;
+            }
+        }
+        if (m_EnvironmentCoordinator) {
+            if (s.atmosphere.UsePhysicalAtmosphere && settings.EnableDynamicSkyIBL &&
+                m_PhysicalAtmospherePass && m_PhysicalAtmospherePass->HasPublishedDynamicSkyIBL()) {
+                m_EnvironmentCoordinator->SetDynamicSkyIBL(
+                    m_PhysicalAtmospherePass->GetPublishedDynamicSkyIrradiance(),
+                    m_PhysicalAtmospherePass->GetPublishedDynamicSkyPrefilter());
+            } else {
+                m_EnvironmentCoordinator->ClearDynamicSkyIBL();
+            }
         }
         RHITexture* resolvedFogMediaTex = pp.UseFog ? (pp.FogHistoryWrite ? pp.FogHistoryWrite : pp.FroxelScatteringTex) : nullptr;
         pp.FogResolved = pp.UseFog ? (pp.FogHistoryWrite ? pp.FogHistoryOutput : pp.FogScattering) : output;
