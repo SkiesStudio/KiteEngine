@@ -210,6 +210,9 @@ bool FoliageProceduralGrassStreamer::GenerateTileSync(const ScatterEnvironmentCo
         grp.MeshPaths = sp.MeshPaths;
         grp.LODDistances = sp.LODDistances;
         grp.LODCount = sp.LODCount;
+        grp.ImpostorAlbedoPath = sp.ImpostorAlbedoPath;
+        grp.ImpostorNormalPath = sp.ImpostorNormalPath;
+        grp.ImpostorDepthPath = sp.ImpostorDepthPath;
         grp.ShadowPolicy = sp.ShadowPolicy;
         grp.CullDistance = sp.CullDistance;
         grp.ScaleToZeroStart = sp.ScaleToZeroStart;

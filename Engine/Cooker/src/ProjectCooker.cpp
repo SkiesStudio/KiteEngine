@@ -1587,6 +1587,89 @@ namespace Kite {
                             result.TotalAssetsCooked++;
                         }
                     }
+
+                    // M45-D1.1: Auto-bake octahedral impostors for multi-LOD (.kitefoliage / .kitefoliagespecies) assets missing impostor atlases
+                    std::unordered_set<std::string> emittedDerivedImpostorPaths;
+                    for (const auto& fileDisk : assetFiles) {
+                        if (IsCancelled(settings)) {
+                            result.Cancelled = true;
+                            result.ErrorMessage = "Cook cancelled";
+                            return result;
+                        }
+                        std::string fExt = PathToUtf8(fileDisk.extension());
+                        std::transform(fExt.begin(), fExt.end(), fExt.begin(), [](unsigned char c) {
+                            return static_cast<char>(std::tolower(c));
+                        });
+                        if (fExt != ".kitefoliage" && fExt != ".kitefoliagespecies") continue;
+
+                        FoliageSpeciesAsset sp{};
+                        if (!FoliageSpeciesAsset::Load(fileDisk, sp)) continue;
+                        if (sp.LODCount < 3u) continue;
+                        const bool missingPath =
+                            sp.ImpostorAlbedoPath.empty() ||
+                            sp.ImpostorNormalPath.empty() ||
+                            sp.ImpostorDepthPath.empty();
+                        if (!missingPath) continue;
+
+                        std::string safeId = sp.SpeciesId.empty() ? sp.Name : sp.SpeciesId;
+                        for (char& ch : safeId) {
+                            if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-') {
+                                ch = '_';
+                            }
+                        }
+                        if (safeId.empty()) safeId = "species";
+
+                        std::string meshResolved;
+                        if (!sp.MeshPaths[0].empty()) {
+                            std::error_code mEc;
+                            const auto relM = assetDir / PathFromUtf8(sp.MeshPaths[0]);
+                            if (std::filesystem::is_regular_file(relM, mEc)) {
+                                meshResolved = PathToUtf8(relM);
+                            } else {
+                                meshResolved = sp.MeshPaths[0];
+                            }
+                        }
+                        std::string matResolved;
+                        if (!sp.MaterialPath.empty()) {
+                            std::error_code matEc;
+                            const auto relMat = assetDir / PathFromUtf8(sp.MaterialPath);
+                            if (std::filesystem::is_regular_file(relMat, matEc)) {
+                                matResolved = PathToUtf8(relMat);
+                            } else {
+                                matResolved = sp.MaterialPath;
+                            }
+                        }
+
+                        std::uint64_t spUuid = 0u;
+                        FileSystem::ReadFileIdentity(fileDisk, spUuid);
+                        FoliageImpostorBakeRequest impReq{};
+                        impReq.SpeciesId = safeId;
+                        impReq.MeshPath = meshResolved;
+                        impReq.MaterialPath = matResolved;
+                        impReq.TileResolution = 64u;
+                        impReq.GridSize = 8u;
+                        impReq.Profile = activeProfile;
+                        impReq.SourceUUID = spUuid;
+
+                        const FoliageImpostorBakeResult impRes = FoliageImpostorBaker::BakeToMemory(impReq);
+                        if (!impRes.Success) continue;
+
+                        const std::string baseImp = "derived/foliage/impostors/" + safeId;
+                        const std::array<std::pair<std::string, const std::vector<uint8_t>*>, 3> impPayloads = {{
+                            { baseImp + "_albedo.kitetex", &impRes.AlbedoKiteTex },
+                            { baseImp + "_normal.kitetex", &impRes.NormalKiteTex },
+                            { baseImp + "_depth.kitetex", &impRes.DepthKiteTex }
+                        }};
+                        for (const auto& [derivedImpPath, bytesPtr] : impPayloads) {
+                            if (!bytesPtr->empty() && emittedDerivedImpostorPaths.insert(derivedImpPath).second) {
+                                if (!writer.AddData(derivedImpPath, bytesPtr->data(), bytesPtr->size(),
+                                                    UUID(spUuid), static_cast<uint16_t>(AssetType::Texture))) {
+                                    throw std::runtime_error("Failed to append auto-baked impostor atlas: " + derivedImpPath);
+                                }
+                                result.TotalAssetsCooked++;
+                            }
+                        }
+                    }
                 }
 
                 if (settings.CookNavMeshes) {

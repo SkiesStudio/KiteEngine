@@ -378,6 +378,9 @@ void EnsureSpeciesGroupFromDesc(FoliageSpatialCell& cell,
         g.MeshPaths = tmpl->MeshPaths;
         g.LODDistances = tmpl->LODDistances;
         g.LODCount = tmpl->LODCount;
+        g.ImpostorAlbedoPath = tmpl->ImpostorAlbedoPath;
+        g.ImpostorNormalPath = tmpl->ImpostorNormalPath;
+        g.ImpostorDepthPath = tmpl->ImpostorDepthPath;
         g.ShadowPolicy = tmpl->ShadowPolicy;
         g.CullDistance = tmpl->CullDistance;
         g.ScaleToZeroStart = tmpl->ScaleToZeroStart;

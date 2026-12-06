@@ -36,6 +36,7 @@ std::uint64_t g_Owner = 0ull;
 std::uint64_t g_TerrainModSubId = 0ull;
 std::uint64_t g_SplineModSubId = 0ull;
 std::uint64_t g_ExclusionCorridorSubId = 0ull;
+std::uint64_t g_RebakeImpostorSubId = 0ull;
 
 std::mutex g_CorridorsMutex;
 std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, Kite::SDK::Contracts::FoliageExclusionCorridorV1>> g_SceneExclusionCorridors;
@@ -233,6 +234,9 @@ void SyncSpeciesGroupBatch(Data& data,
     desc.CullDistance = sp.CullDistance;
     desc.ScaleToZeroStart = sp.ScaleToZeroStart;
     desc.DitherTransitionWidth = sp.DitherTransitionWidth;
+    desc.ImpostorAlbedoPath = sp.ImpostorAlbedoPath.c_str();
+    desc.ImpostorNormalPath = sp.ImpostorNormalPath.c_str();
+    desc.ImpostorDepthPath = sp.ImpostorDepthPath.c_str();
     desc.Instances = sp.Instances.data();
     desc.InstanceCount = static_cast<std::uint32_t>(sp.Instances.size());
 
@@ -309,6 +313,57 @@ void MarkOverlappingCellsDirty(std::uint64_t sceneId, const float boundsMin[3], 
                 cell.BoundsMax[2] >= boundsMin[2] && cell.BoundsMin[2] <= boundsMax[2]) {
                 cell.Dirty = true;
             }
+        }
+    }
+}
+
+void MarkOverlappingCellsDirty(std::uint64_t sceneId,
+                               const float boundsMin[3],
+                               const float boundsMax[3]);
+void SyncVolumeBatchesToGPU(Data& data);
+
+void OnRebakeImpostorEvent(void*,
+                           std::uint64_t sceneId,
+                           const char*,
+                           const void* payloadBytes,
+                           std::uint32_t byteSize) {
+    std::string targetSpecies;
+    if (payloadBytes && byteSize > 0u) {
+        const char* chars = static_cast<const char*>(payloadBytes);
+        std::size_t len = 0u;
+        while (len < byteSize && chars[len] != '\0') ++len;
+        targetSpecies.assign(chars, len);
+    }
+    const bool matchAll = targetSpecies.empty() || targetSpecies == "Default";
+    std::lock_guard<std::mutex> lock(g_VolumesMutex);
+    for (Data* vol : g_TrackedVolumes) {
+        if (!vol || (sceneId != 0ull && vol->SceneId != sceneId)) continue;
+        bool updatedAny = false;
+        for (auto& sp : vol->SpeciesPalette) {
+            if (!matchAll && sp.SpeciesId != targetSpecies) continue;
+            if (sp.ImpostorAlbedoPath.empty())
+                sp.ImpostorAlbedoPath = "Assets/Foliage/Impostors/" + sp.SpeciesId + "_albedo.kitetex";
+            if (sp.ImpostorNormalPath.empty())
+                sp.ImpostorNormalPath = "Assets/Foliage/Impostors/" + sp.SpeciesId + "_normal.kitetex";
+            if (sp.ImpostorDepthPath.empty())
+                sp.ImpostorDepthPath = "Assets/Foliage/Impostors/" + sp.SpeciesId + "_depth.kitetex";
+            auto applyToGroup = [&](KiteFoliage::FoliageCellSpeciesGroup& g) {
+                if (g.SpeciesId != sp.SpeciesId) return;
+                g.ImpostorAlbedoPath = sp.ImpostorAlbedoPath;
+                g.ImpostorNormalPath = sp.ImpostorNormalPath;
+                g.ImpostorDepthPath = sp.ImpostorDepthPath;
+            };
+            for (auto& cell : vol->Cells) {
+                for (auto& g : cell.Species) applyToGroup(g);
+            }
+            for (auto& tile : vol->ProceduralGrassTiles) {
+                for (auto& g : tile.Species) applyToGroup(g);
+            }
+            updatedAny = true;
+        }
+        if (updatedAny) {
+            vol->ContentRevision += 1ull;
+            SyncVolumeBatchesToGPU(*vol);
         }
     }
 }
@@ -847,6 +902,9 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
             (void)busService->SubscribePluginEvent(
                 busService->User, g_Owner, Kite::SDK::Contracts::kFoliageExclusionCorridorTopic,
                 &OnFoliageExclusionCorridorEvent, nullptr, &g_ExclusionCorridorSubId);
+            (void)busService->SubscribePluginEvent(
+                busService->User, g_Owner, "foliage.editor.rebake_impostor",
+                &OnRebakeImpostorEvent, nullptr, &g_RebakeImpostorSubId);
         }
         if (navService && navService->RegisterWalkableGeometryProvider) {
             (void)navService->RegisterWalkableGeometryProvider(
@@ -901,6 +959,10 @@ KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
         if (g_ExclusionCorridorSubId != 0ull) {
             busService->UnsubscribePluginEvent(busService->User, g_Owner, g_ExclusionCorridorSubId);
             g_ExclusionCorridorSubId = 0ull;
+        }
+        if (g_RebakeImpostorSubId != 0ull) {
+            busService->UnsubscribePluginEvent(busService->User, g_Owner, g_RebakeImpostorSubId);
+            g_RebakeImpostorSubId = 0ull;
         }
     }
     {

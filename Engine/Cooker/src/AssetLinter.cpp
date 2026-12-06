@@ -2989,6 +2989,42 @@ namespace Kite {
                         spProv
                     });
                 }
+
+                // F007 (Warning): Octahedral impostor atlas consistency & missing referenced .kitetex
+                const uint32_t impPresent =
+                    (!sp.ImpostorAlbedoPath.empty() ? 1u : 0u) +
+                    (!sp.ImpostorNormalPath.empty() ? 1u : 0u) +
+                    (!sp.ImpostorDepthPath.empty() ? 1u : 0u);
+                if (impPresent > 0u && impPresent < 3u) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "F007",
+                        spFile.RelativePath,
+                        "ImpostorPaths",
+                        sp.Name,
+                        "Partial octahedral impostor texture set; Albedo, Normal, and Depth paths must all be populated",
+                        spProv
+                    });
+                }
+                const std::array<std::pair<const char*, const std::string*>, 3> impChecks = {{
+                    { "ImpostorAlbedoPath", &sp.ImpostorAlbedoPath },
+                    { "ImpostorNormalPath", &sp.ImpostorNormalPath },
+                    { "ImpostorDepthPath", &sp.ImpostorDepthPath }
+                }};
+                for (const auto& [fieldName, refPtr] : impChecks) {
+                    if (!refPtr->empty() &&
+                        resolveSnapshotOrAssetDisk(*refPtr, spFile.AbsolutePath).empty()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning,
+                            "F007",
+                            spFile.RelativePath,
+                            fieldName,
+                            *refPtr,
+                            "Referenced foliage impostor texture '" + *refPtr + "' not found in project snapshot",
+                            spProv
+                        });
+                    }
+                }
             }
         }
 

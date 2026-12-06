@@ -53,6 +53,9 @@ struct FoliageCellSpeciesGroup {
     std::array<std::string, 4> MeshPaths{};
     std::array<float, 4> LODDistances{25.0f, 75.0f, 150.0f, 250.0f};
     std::uint32_t LODCount = 1u;
+    std::string ImpostorAlbedoPath;
+    std::string ImpostorNormalPath;
+    std::string ImpostorDepthPath;
     Kite::SDK::FoliageShadowPolicy ShadowPolicy = Kite::SDK::FoliageShadowPolicy::Full;
     float CullDistance = 250.0f;
     float ScaleToZeroStart = 200.0f;
