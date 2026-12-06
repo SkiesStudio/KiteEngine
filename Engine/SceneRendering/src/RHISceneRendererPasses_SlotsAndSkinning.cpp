@@ -12,6 +12,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/StaticMeshlet.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/RHI/RHIBindless.hpp>
 
@@ -733,6 +734,30 @@ namespace Kite {
 
         m_PassScheduler.Clear();
         s.schedulerScope.Scheduler = &m_PassScheduler;
+
+        if (m_GeometryArena && m_GeometryArena->IsValid()) {
+            auto* uploadCmd = (viewCtx.Commands() && viewCtx.Commands()->IsRecording())
+                ? viewCtx.Commands()
+                : nullptr;
+            for (const auto& rec : world.MeshTable) {
+                if (!rec.NativeView || !rec.NativeView->IsValid() ||
+                    !rec.CBVHBlob || rec.CBVHBlob->empty()) {
+                    continue;
+                }
+                if (!m_GeometryArena->HasMeshletsForMeshView(rec.NativeView)) {
+                    AssetGeometryAdmissionRequest admReq{};
+                    admReq.AssetKey = rec.ProceduralAssetKey;
+                    admReq.AssetName = rec.MeshURI;
+                    admReq.FallbackMeshView = rec.NativeView;
+                    admReq.OptionalMeshlets = (rec.OptionalMeshlets && !rec.OptionalMeshlets->Empty())
+                        ? rec.OptionalMeshlets.get()
+                        : nullptr;
+                    admReq.OptionalHierarchyData = rec.CBVHBlob->data();
+                    admReq.OptionalHierarchyBytes = rec.CBVHBlob->size();
+                    m_GeometryArena->AdmitAssetGeneration(admReq, uploadCmd, nullptr);
+                }
+            }
+        }
 
         GPUInstanceStreamSlice instanceSlice{};
         if (m_InstanceStream && m_InstanceStream->IsValid()) {

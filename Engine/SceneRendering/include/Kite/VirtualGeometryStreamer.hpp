@@ -89,6 +89,16 @@ namespace Kite {
                                              uint32_t& outAssetID,
                                              std::string* outError = nullptr);
 
+        /// Registers an in-memory VirtualGeometryPageData (e.g. Nanite Landscape tile) without disk I/O.
+        KITE_API bool RegisterInMemoryStreamingAsset(std::shared_ptr<const VirtualGeometryPageData> pageData,
+                                                     uint32_t& outAssetID,
+                                                     std::string* outError = nullptr);
+
+        /// Registers an in-memory serialized VPAG section payload without disk I/O.
+        KITE_API bool RegisterInMemoryStreamingAssetFromBytes(std::span<const uint8_t> vpagSectionBytes,
+                                                              uint32_t& outAssetID,
+                                                              std::string* outError = nullptr);
+
         /// Unregisters an asset, invalidating in-flight worker jobs and retiring all owned VRAM slots behind inFlightToken.
         KITE_API bool UnregisterStreamingAsset(uint32_t assetID, RHI::RHICompletionToken inFlightToken = {});
 
@@ -229,6 +239,7 @@ namespace Kite {
             uint32_t GroupMapCount = 0u;
             std::filesystem::path KitebinPath;
             std::shared_ptr<const VirtualGeometryOpenedStream> Stream;
+            std::shared_ptr<const VirtualGeometryPageData> InMemoryPages;
             std::vector<PageResidencyState> PageStates;
             std::vector<uint16_t> PagePhysicalSlots;
             std::vector<uint64_t> PageLastTouchedClock;
@@ -263,6 +274,11 @@ namespace Kite {
             RHI::RHICompletionToken CutToken{};
         };
 
+        bool RegisterOpenedStreamEntry(const std::filesystem::path& kitebinPath,
+                                       std::shared_ptr<const VirtualGeometryOpenedStream> stream,
+                                       std::shared_ptr<const VirtualGeometryPageData> inMemoryPages,
+                                       uint32_t& outAssetID,
+                                       std::string* outError);
         bool CreatePipelinesAndBuffers();
         bool InitSceneMapBuffers();
         void ReleaseSceneMapBuffers();

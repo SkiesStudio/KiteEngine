@@ -154,6 +154,8 @@ namespace Kite {
         KITE_API std::vector<ExtensionProceduralTexture> ExtractExtensionProceduralTextures() const;
         KITE_API std::vector<ExtensionInstancedBatch> ExtractExtensionInstancedBatches() const;
         KITE_API std::vector<ExtensionFoliageBendStamp> ExtractExtensionFoliageBendStamps() const;
+        KITE_API std::vector<ExtensionVirtualGeometryTile> ExtractExtensionVirtualGeometryTiles() const;
+        KITE_API std::vector<ExtensionVirtualSplatPage> ExtractExtensionVirtualSplatPages() const;
         class ExtensionTransaction {
         public:
             explicit ExtensionTransaction(SceneData& scene) : Scene(scene) { scene.BeginExtensionTransaction(); }

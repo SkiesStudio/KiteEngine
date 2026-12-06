@@ -123,6 +123,16 @@ std::vector<ExtensionFoliageBendStamp> SceneData::ExtractExtensionFoliageBendSta
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractFoliageBendStamps(stamps);
     return stamps;
 }
+std::vector<ExtensionVirtualGeometryTile> SceneData::ExtractExtensionVirtualGeometryTiles() const {
+    std::vector<ExtensionVirtualGeometryTile> tiles;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractVirtualGeometryTiles(tiles);
+    return tiles;
+}
+std::vector<ExtensionVirtualSplatPage> SceneData::ExtractExtensionVirtualSplatPages() const {
+    std::vector<ExtensionVirtualSplatPage> pages;
+    for (const auto& [key, extension] : m_Extensions) if (extension) extension->ExtractVirtualSplatPages(pages);
+    return pages;
+}
 void SceneData::BeginExtensionTransaction() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->BeginTransaction();
 }

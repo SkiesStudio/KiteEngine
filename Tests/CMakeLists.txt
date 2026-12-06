@@ -1340,6 +1340,7 @@ if(KITE_BUILD_EDITOR)
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainStreamPager.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainWorldGrid.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainHLOD.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainNaniteBridge.cpp
     )
     target_include_directories(KiteTestTerrainRuntimeDll PRIVATE
         "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include"

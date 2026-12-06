@@ -21,6 +21,8 @@
 namespace Kite {
     class Material;
     struct KiteMeshSource;
+    struct StaticMeshletData;
+    struct VirtualGeometryPageData;
     namespace RHI {
         class RHIMesh;
         class RHIMeshView;
@@ -134,6 +136,21 @@ namespace Kite {
         std::optional<BuiltinMeshId> BuiltinId;
         std::shared_ptr<RHI::RHIMesh> NativeMesh;
         std::shared_ptr<const RHI::RHIMeshView> NativeView;
+        std::shared_ptr<const StaticMeshletData> OptionalMeshlets;
+        std::shared_ptr<const std::vector<uint8_t>> CBVHBlob;
+        std::shared_ptr<const VirtualGeometryPageData> InMemoryVPAG;
+        uint64_t ProceduralAssetKey = 0ull;
+        uint64_t ProceduralContentRevision = 0ull;
+    };
+
+    struct RenderVirtualSplatPage {
+        int32_t TileX = 0;
+        int32_t TileZ = 0;
+        uint64_t ContentRevision = 0ull;
+        uint32_t PageResolution = 0u;
+        uint32_t Flags = 0u;
+        std::shared_ptr<const std::vector<uint8_t>> Splat0RGBA;
+        std::shared_ptr<const std::vector<uint8_t>> Splat1RGBA;
     };
 
     using RenderMaterialRecord = RenderMaterialData;
@@ -573,6 +590,7 @@ namespace Kite {
             Skins.clear();
             InstancedBatches.clear();
             FoliageBendStamps.clear();
+            VirtualSplatPages.clear();
             GrassBendMap = RenderGrassBendMapState{};
             VFX.Clear();
             DebugLines.clear();
@@ -717,6 +735,7 @@ namespace Kite {
         std::vector<RenderSkinInstance> Skins;
         std::vector<RenderInstancedBatch> InstancedBatches;
         std::vector<RenderFoliageBendStamp> FoliageBendStamps;
+        std::vector<RenderVirtualSplatPage> VirtualSplatPages;
         RenderGrassBendMapState GrassBendMap;
         RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;

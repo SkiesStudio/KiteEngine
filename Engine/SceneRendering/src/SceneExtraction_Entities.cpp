@@ -1,4 +1,5 @@
-﻿#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ProceduralVirtualGeometryRegistry.hpp>
 #include <Kite/PersistentGrassBendMap.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/LocalShadowMap.hpp>
@@ -58,6 +59,132 @@
 #include "SceneExtractionInternal.hpp"
 
 namespace Kite::Detail::SceneExtract {
+
+    namespace {
+        void ResolveProceduralMaterialRecord(
+            const std::string& materialPath,
+            const std::vector<ExtensionProceduralScalarOverride>& scalarOverrides,
+            const std::vector<ExtensionProceduralTextureBinding>& textureBindings,
+            uint64_t contentRevision,
+            const std::unordered_map<ProceduralTextureCacheKey, std::pair<std::shared_ptr<const RHI::RHITexture>, uint64_t>, ProceduralTextureCacheKeyHasher>& resolvedProcTextures,
+            RenderMaterialRecord& matRec) {
+            matRec.MaterialPath = materialPath;
+            if (!materialPath.empty()) {
+                const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(materialPath));
+                const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath);
+                if (fmt == MaterialAssetFormat::Graph) {
+                    MaterialComponent matComp;
+                    matComp.AssetPath = materialPath;
+                    matComp.UseMaterialGraph = true;
+                    MaterialGraphDocument doc;
+                    if (MaterialGraph::Load(resolvedMatPath, doc)) {
+                        matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+                        matComp.CullMode = StringToCullMode(doc.CullMode);
+                        matComp.DepthWrite = doc.DepthWrite;
+                        matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                            : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                            : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                    }
+                    matComp.SyncToRHI();
+                    matRec.UseMaterialGraph = true;
+                    matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                } else if (fmt == MaterialAssetFormat::Instance) {
+                    ResolvedMaterialInstance resolvedInstance;
+                    MaterialGraphDiagnostic instDiag;
+                    if (MaterialInstanceResolver::ResolveFromPath(resolvedMatPath, resolvedInstance, &instDiag)) {
+                        MaterialComponent matComp;
+                        matComp.AssetPath = resolvedInstance.RootMasterPath;
+                        matComp.UseMaterialGraph = true;
+                        matComp.SurfaceType = StringToSurfaceType(resolvedInstance.EffectiveMasterGraph.SurfaceType);
+                        matComp.CullMode = StringToCullMode(resolvedInstance.EffectiveMasterGraph.CullMode);
+                        matComp.DepthWrite = resolvedInstance.EffectiveMasterGraph.DepthWrite;
+                        matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                            : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                            : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                        matComp.SyncToRHI();
+                        matRec.MaterialPath = resolvedInstance.RootMasterPath;
+                        matRec.MaterialInstancePath = resolvedInstance.InstancePath;
+                        matRec.GraphPermutationKey = resolvedInstance.PermutationKey;
+                        matRec.UseMaterialGraph = true;
+                        matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                        for (const auto& [name, val] : resolvedInstance.EffectiveScalarOverrides) {
+                            RenderGraphOverride rgo;
+                            rgo.Name = name;
+                            rgo.Type = static_cast<RenderGraphOverrideType>(val.Type);
+                            for (size_t c = 0; c < 4 && c < val.Components.size(); ++c) rgo.Value[c] = val.Components[c];
+                            matRec.GraphOverrides.push_back(std::move(rgo));
+                        }
+                        for (const auto& [name, texPath] : resolvedInstance.EffectiveTextureOverrides) {
+                            matRec.GraphTextureOverrides.push_back({name, texPath, 0ull});
+                        }
+                    } else {
+                        MaterialComponent matComp;
+                        matComp.AlbedoColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+                        matComp.EmissionColor = glm::vec3(1.0f, 0.0f, 1.0f);
+                        matComp.EmissionIntensity = 1.0f;
+                        matComp.SyncToRHI();
+                        matRec.MaterialInstanceError = true;
+                        matRec.MaterialInstanceDiagnostic = instDiag.Code + ": " + instDiag.Message;
+                        matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                    }
+                } else {
+                    MaterialComponent matComp;
+                    matComp.AssetPath = materialPath;
+                    matComp.MaterialAsset = MaterialCache::GetMaterial(resolvedMatPath);
+                    if (matComp.MaterialAsset) {
+                        matComp.SyncFromAsset();
+                    }
+                    matComp.SyncToRHI();
+                    matRec.MaterialAsset = matComp.MaterialAsset;
+                    matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                }
+            } else {
+                float proceduralCheckerScale = 0.0f;
+                for (const auto& sov : scalarOverrides) {
+                    if (sov.Name == "ProceduralWorldChecker" && sov.Value[0] > 0.0f) {
+                        proceduralCheckerScale = sov.Value[0];
+                        break;
+                    }
+                }
+                if (proceduralCheckerScale > 0.0f) {
+                    matRec.RHIMaterialAsset.reset();
+                    matRec.PatternMode = 0;
+                    matRec.AlbedoColor = glm::vec4(0.36f, 0.36f, 0.38f, 1.0f);
+                    matRec.SecondaryColor = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
+                    matRec.TileScale = glm::vec2(proceduralCheckerScale, proceduralCheckerScale);
+                    matRec.Roughness = 0.88f;
+                    matRec.Metallic = 0.0f;
+                } else {
+                    MaterialComponent defaultMat;
+                    defaultMat.SyncToRHI();
+                    matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
+                }
+            }
+
+            matRec.GraphOverrides.reserve(matRec.GraphOverrides.size() + scalarOverrides.size());
+            for (const auto& sov : scalarOverrides) {
+                RenderGraphOverride rgo;
+                rgo.Name = sov.Name;
+                const uint8_t count = std::clamp<uint8_t>(sov.ComponentCount, 1u, 4u);
+                rgo.Type = static_cast<RenderGraphOverrideType>(count - 1u);
+                rgo.Value = sov.Value;
+                matRec.GraphOverrides.push_back(std::move(rgo));
+            }
+            matRec.ContentRevision = contentRevision;
+            matRec.ProceduralTextureOverrides.reserve(textureBindings.size());
+            for (const auto& tb : textureBindings) {
+                const ProceduralTextureCacheKey tkey{ tb.OwnerId, tb.TextureId };
+                if (const auto texIt = resolvedProcTextures.find(tkey); texIt != resolvedProcTextures.end()) {
+                    RenderProceduralTextureOverride rtov;
+                    rtov.SlotName = tb.SlotName;
+                    rtov.Texture = texIt->second.first;
+                    rtov.ContentRevision = texIt->second.second;
+                    matRec.ContentRevision ^= (rtov.ContentRevision + 0x9e3779b97f4a7c15ull);
+                    matRec.ProceduralTextureOverrides.push_back(std::move(rtov));
+                }
+            }
+        }
+    } // namespace
 
     void ExtractProceduralAndFoliage(const Scene& scene,
                                      const SceneExtractionOptions& options,
@@ -212,122 +339,69 @@ namespace Kite::Detail::SceneExtract {
 
                     meshRec.MeshURI = "procedural://" + std::to_string(pm.OwnerId) + "/" + std::to_string(pm.ProxyId);
                     rmi.CastsShadows = pm.CastsShadows;
-                    matRec.MaterialPath = pm.MaterialPath;
-                    if (!pm.MaterialPath.empty()) {
-                        const auto resolvedMatPath = FileSystem::ResolveAssetPath(PathFromUtf8(pm.MaterialPath));
-                        const auto fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedMatPath);
-                        if (fmt == MaterialAssetFormat::Graph) {
-                            MaterialComponent matComp;
-                            matComp.AssetPath = pm.MaterialPath;
-                            matComp.UseMaterialGraph = true;
-                            MaterialGraphDocument doc;
-                            if (MaterialGraph::Load(resolvedMatPath, doc)) {
-                                matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
-                                matComp.CullMode = StringToCullMode(doc.CullMode);
-                                matComp.DepthWrite = doc.DepthWrite;
-                                matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
-                                    : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
-                                    : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                            }
-                            matComp.SyncToRHI();
-                            matRec.UseMaterialGraph = true;
-                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
-                        } else if (fmt == MaterialAssetFormat::Instance) {
-                            ResolvedMaterialInstance resolvedInstance;
-                            MaterialGraphDiagnostic instDiag;
-                            if (MaterialInstanceResolver::ResolveFromPath(resolvedMatPath, resolvedInstance, &instDiag)) {
-                                MaterialComponent matComp;
-                                matComp.AssetPath = resolvedInstance.RootMasterPath;
-                                matComp.UseMaterialGraph = true;
-                                matComp.SurfaceType = StringToSurfaceType(resolvedInstance.EffectiveMasterGraph.SurfaceType);
-                                matComp.CullMode = StringToCullMode(resolvedInstance.EffectiveMasterGraph.CullMode);
-                                matComp.DepthWrite = resolvedInstance.EffectiveMasterGraph.DepthWrite;
-                                matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
-                                    : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
-                                    : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                                matComp.SyncToRHI();
-                                matRec.MaterialPath = resolvedInstance.RootMasterPath;
-                                matRec.MaterialInstancePath = resolvedInstance.InstancePath;
-                                matRec.GraphPermutationKey = resolvedInstance.PermutationKey;
-                                matRec.UseMaterialGraph = true;
-                                matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
-                                for (const auto& [name, val] : resolvedInstance.EffectiveScalarOverrides) {
-                                    RenderGraphOverride rgo;
-                                    rgo.Name = name;
-                                    rgo.Type = static_cast<RenderGraphOverrideType>(val.Type);
-                                    for (size_t c = 0; c < 4 && c < val.Components.size(); ++c) rgo.Value[c] = val.Components[c];
-                                    matRec.GraphOverrides.push_back(std::move(rgo));
-                                }
-                                for (const auto& [name, texPath] : resolvedInstance.EffectiveTextureOverrides) {
-                                    matRec.GraphTextureOverrides.push_back({name, texPath, 0ull});
-                                }
-                            } else {
-                                MaterialComponent matComp;
-                                matComp.AlbedoColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
-                                matComp.EmissionColor = glm::vec3(1.0f, 0.0f, 1.0f);
-                                matComp.EmissionIntensity = 1.0f;
-                                matComp.SyncToRHI();
-                                matRec.MaterialInstanceError = true;
-                                matRec.MaterialInstanceDiagnostic = instDiag.Code + ": " + instDiag.Message;
-                                matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
-                            }
-                        } else {
-                            MaterialComponent matComp;
-                            matComp.AssetPath = pm.MaterialPath;
-                            matComp.MaterialAsset = MaterialCache::GetMaterial(resolvedMatPath);
-                            if (matComp.MaterialAsset) {
-                                matComp.SyncFromAsset();
-                            }
-                            matComp.SyncToRHI();
-                            matRec.MaterialAsset = matComp.MaterialAsset;
-                            matRec.RHIMaterialAsset = matComp.RHIMaterialAsset;
-                        }
-                    } else {
-                        float proceduralCheckerScale = 0.0f;
-                        for (const auto& sov : pm.ScalarOverrides) {
-                            if (sov.Name == "ProceduralWorldChecker" && sov.Value[0] > 0.0f) {
-                                proceduralCheckerScale = sov.Value[0];
-                                break;
-                            }
-                        }
-                        if (proceduralCheckerScale > 0.0f) {
-                            // Matte anti-aliased world checkerboard for unmaterialized procedural meshes.
-                            matRec.RHIMaterialAsset.reset();
-                            matRec.PatternMode = 0;
-                            matRec.AlbedoColor = glm::vec4(0.36f, 0.36f, 0.38f, 1.0f);
-                            matRec.SecondaryColor = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
-                            matRec.TileScale = glm::vec2(proceduralCheckerScale, proceduralCheckerScale);
-                            matRec.Roughness = 0.88f;
-                            matRec.Metallic = 0.0f;
-                        } else {
-                            MaterialComponent defaultMat;
-                            defaultMat.SyncToRHI();
-                            matRec.RHIMaterialAsset = defaultMat.RHIMaterialAsset;
-                        }
-                    }
+                    ResolveProceduralMaterialRecord(
+                        pm.MaterialPath,
+                        pm.ScalarOverrides,
+                        pm.TextureBindings,
+                        pm.ContentRevision,
+                        resolvedProcTextures,
+                        matRec);
+                    world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
+                }
+            }
 
-                    matRec.GraphOverrides.reserve(pm.ScalarOverrides.size());
-                    for (const auto& sov : pm.ScalarOverrides) {
-                        RenderGraphOverride rgo;
-                        rgo.Name = sov.Name;
-                        const uint8_t count = std::clamp<uint8_t>(sov.ComponentCount, 1u, 4u);
-                        rgo.Type = static_cast<RenderGraphOverrideType>(count - 1u);
-                        rgo.Value = sov.Value;
-                        matRec.GraphOverrides.push_back(std::move(rgo));
+            // 6b2. Nanite virtual geometry terrain tiles + virtual splat pages
+            const auto extVGTiles = scene.ExtractExtensionVirtualGeometryTiles();
+            const auto extSplatPages = scene.ExtractExtensionVirtualSplatPages();
+            if (!extSplatPages.empty()) {
+                world.VirtualSplatPages.reserve(extSplatPages.size());
+                for (const auto& sp : extSplatPages) {
+                    RenderVirtualSplatPage dst{};
+                    dst.TileX = sp.TileX;
+                    dst.TileZ = sp.TileZ;
+                    dst.ContentRevision = sp.ContentRevision;
+                    dst.PageResolution = sp.PageResolution;
+                    dst.Flags = sp.Flags;
+                    dst.Splat0RGBA = sp.Splat0RGBA;
+                    dst.Splat1RGBA = sp.Splat1RGBA;
+                    world.VirtualSplatPages.push_back(std::move(dst));
+                }
+            }
+            if (!extVGTiles.empty()) {
+                std::vector<ResolvedVirtualGeometryTileOutput> resolvedTiles;
+                ProceduralVirtualGeometryRegistry::Get().SyncTiles(
+                    extVGTiles, nativeReady, deviceEpoch, resolvedTiles);
+                const glm::dvec3 originD = motionResolver.ApplyOrigin ? motionResolver.ViewOriginD : glm::dvec3(0.0);
+                for (const auto& rt : resolvedTiles) {
+                    if (!rt.NativeView || !rt.NativeView->IsValid()) {
+                        continue;
                     }
-                    matRec.ContentRevision = pm.ContentRevision;
-                    matRec.ProceduralTextureOverrides.reserve(pm.TextureBindings.size());
-                    for (const auto& tb : pm.TextureBindings) {
-                        const ProceduralTextureCacheKey tkey{ tb.OwnerId, tb.TextureId };
-                        if (const auto texIt = resolvedProcTextures.find(tkey); texIt != resolvedProcTextures.end()) {
-                            RenderProceduralTextureOverride rtov;
-                            rtov.SlotName = tb.SlotName;
-                            rtov.Texture = texIt->second.first;
-                            rtov.ContentRevision = texIt->second.second;
-                            matRec.ContentRevision ^= (rtov.ContentRevision + 0x9e3779b97f4a7c15ull);
-                            matRec.ProceduralTextureOverrides.push_back(std::move(rtov));
-                        }
-                    }
+                    RenderMeshInstance rmi{};
+                    const glm::vec3 relPos = glm::vec3(rt.WorldOriginD - originD);
+                    rmi.WorldTransform = glm::translate(glm::mat4(1.0f), relPos);
+                    rmi.PrevWorldTransform = rmi.WorldTransform;
+                    rmi.HasMotionHistory = false;
+                    rmi.CastsShadows = ((rt.Flags & 0x2u) != 0u);
+
+                    RenderMeshRecord meshRec{};
+                    meshRec.MeshURI = "nanite_tile://" + std::to_string(rt.OwnerId) + "/" + std::to_string(rt.TileId);
+                    meshRec.StreamingKitebinPath = rt.CookedVPAGVfsPath;
+                    meshRec.NativeMesh = rt.NativeMesh;
+                    meshRec.NativeView = rt.NativeView;
+                    meshRec.OptionalMeshlets = rt.Meshlets;
+                    meshRec.CBVHBlob = rt.CBVHBlob;
+                    meshRec.InMemoryVPAG = rt.InMemoryVPAG;
+                    meshRec.ProceduralAssetKey = rt.ProceduralAssetKey;
+                    meshRec.ProceduralContentRevision = rt.ContentRevision;
+
+                    RenderMaterialRecord matRec{};
+                    ResolveProceduralMaterialRecord(
+                        rt.MaterialPath,
+                        rt.ScalarOverrides,
+                        rt.TextureBindings,
+                        rt.ContentRevision,
+                        resolvedProcTextures,
+                        matRec);
                     world.EmplaceMeshInstance(rmi, std::move(meshRec), std::move(matRec));
                 }
             }

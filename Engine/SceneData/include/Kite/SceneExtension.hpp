@@ -153,6 +153,49 @@ struct ExtensionFoliageBendStamp {
     float Strength = 1.0f;
 };
 
+enum class ExtensionVirtualGeometryTileMode : std::uint8_t {
+    NaniteVirtualTile = 0,
+    PatchLODPreview = 1
+};
+
+struct ExtensionVirtualGeometryTile {
+    std::uint64_t OwnerId = 0;
+    std::uint64_t TileId = 0;
+    std::int32_t TileX = 0;
+    std::int32_t TileZ = 0;
+    std::uint64_t ContentRevision = 1;
+    std::shared_ptr<void> CodeLease;
+    ExtensionVirtualGeometryTileMode Mode = ExtensionVirtualGeometryTileMode::NaniteVirtualTile;
+    std::uint32_t Flags = 0u; // bits mirror ProceduralVirtualGeometryTileFlags
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> LocalBoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> LocalBoundsMax{0.0f, 0.0f, 0.0f};
+    std::int32_t QuantizeStepShift = -13;
+    std::uint32_t GridWidth = 0;
+    std::uint32_t GridDepth = 0;
+    std::string MaterialPath;
+    std::string CookedVPAGVfsPath;
+    std::shared_ptr<const std::vector<std::uint8_t>> CookedVPAGBytes;
+    std::shared_ptr<const std::vector<std::uint8_t>> CookedCDAGBytes;
+    std::shared_ptr<const std::vector<ExtensionProceduralVertex>> InlineVertices;
+    std::shared_ptr<const std::vector<std::uint32_t>> InlineIndices;
+    std::shared_ptr<const std::vector<std::uint8_t>> LockedVertexMask;
+    std::vector<ExtensionProceduralScalarOverride> ScalarOverrides;
+    std::vector<ExtensionProceduralTextureBinding> TextureBindings;
+};
+
+struct ExtensionVirtualSplatPage {
+    std::uint64_t OwnerId = 0;
+    std::int32_t TileX = 0;
+    std::int32_t TileZ = 0;
+    std::uint64_t ContentRevision = 1;
+    std::uint32_t PageResolution = 0;
+    std::uint32_t Flags = 0;
+    std::shared_ptr<void> CodeLease;
+    std::shared_ptr<const std::vector<std::uint8_t>> Splat0RGBA;
+    std::shared_ptr<const std::vector<std::uint8_t>> Splat1RGBA;
+};
+
 // Host-owned implementations isolate optional systems from the data/simulation
 // layers. Extension objects retain any executable code required by their data.
 class SceneExtension {
@@ -174,6 +217,8 @@ public:
     virtual void ExtractProceduralTextures(std::vector<ExtensionProceduralTexture>&) const {}
     virtual void ExtractInstancedBatches(std::vector<ExtensionInstancedBatch>&) const {}
     virtual void ExtractFoliageBendStamps(std::vector<ExtensionFoliageBendStamp>&) const {}
+    virtual void ExtractVirtualGeometryTiles(std::vector<ExtensionVirtualGeometryTile>&) const {}
+    virtual void ExtractVirtualSplatPages(std::vector<ExtensionVirtualSplatPage>&) const {}
     virtual void BeginTransaction() {}
     virtual bool EndTransaction(bool) { return true; }
 };

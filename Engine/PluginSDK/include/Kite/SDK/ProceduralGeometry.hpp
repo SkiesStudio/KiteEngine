@@ -161,6 +161,69 @@ struct FoliageBendStampPOD {
 static_assert(std::is_standard_layout_v<FoliageBendStampPOD> &&
               std::is_trivially_copyable_v<FoliageBendStampPOD>);
 
+enum class ProceduralVirtualGeometryTileMode : std::uint32_t {
+    NaniteVirtualTile = 0,
+    PatchLODPreview = 1
+};
+
+enum ProceduralVirtualGeometryTileFlags : std::uint32_t {
+    ProceduralVGTileFlagVisible = 1u << 0,
+    ProceduralVGTileFlagCastsShadows = 1u << 1,
+    ProceduralVGTileFlagBorderLocked = 1u << 2,
+    ProceduralVGTileFlagStreamingVfsBacked = 1u << 3
+};
+
+struct ProceduralVirtualGeometryTileDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::uint64_t TileId;
+    std::int32_t TileX;
+    std::int32_t TileZ;
+    std::uint64_t ContentRevision;
+    ProceduralVirtualGeometryTileMode Mode;
+    std::uint32_t Flags;
+    double WorldOriginD[3];
+    float LocalBoundsMin[3];
+    float LocalBoundsMax[3];
+    std::int32_t QuantizeStepShift;
+    std::uint32_t GridWidth;
+    std::uint32_t GridDepth;
+    const char* MaterialPath;
+    const char* CookedVPAGVfsPath;
+    const std::uint8_t* CookedVPAGBytes;
+    std::uint64_t CookedVPAGByteCount;
+    const std::uint8_t* CookedCDAGBytes;
+    std::uint64_t CookedCDAGByteCount;
+    const ProceduralVertexPOD* InlineVertices;
+    std::uint32_t InlineVertexCount;
+    const std::uint32_t* InlineIndices;
+    std::uint32_t InlineIndexCount;
+    const std::uint8_t* LockedVertexMask;
+    std::uint32_t LockedVertexMaskCount;
+    const ProceduralScalarOverridePOD* ScalarOverrides;
+    std::uint32_t ScalarOverrideCount;
+    const ProceduralTextureBindingPOD* TextureBindings;
+    std::uint32_t TextureBindingCount;
+};
+static_assert(std::is_standard_layout_v<ProceduralVirtualGeometryTileDescPOD> &&
+              std::is_trivially_copyable_v<ProceduralVirtualGeometryTileDescPOD>);
+
+struct ProceduralVirtualSplatPageDescPOD {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    std::int32_t TileX;
+    std::int32_t TileZ;
+    std::uint64_t ContentRevision;
+    std::uint32_t PageResolution;
+    std::uint32_t Flags;
+    const std::uint8_t* Splat0RGBA;
+    std::uint64_t Splat0ByteCount;
+    const std::uint8_t* Splat1RGBA;
+    std::uint64_t Splat1ByteCount;
+};
+static_assert(std::is_standard_layout_v<ProceduralVirtualSplatPageDescPOD> &&
+              std::is_trivially_copyable_v<ProceduralVirtualSplatPageDescPOD>);
+
 struct ProceduralGeometryService {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -203,6 +266,12 @@ struct ProceduralGeometryService {
         std::uint64_t batchId);
     ProceduralGeometryStatus (*SetFoliageInteractionStamps)(void* user, std::uint64_t owner, std::uint64_t sceneId,
         const FoliageBendStampPOD* stamps, std::uint32_t stampCount);
+    ProceduralGeometryStatus (*RegisterVirtualGeometryTile)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const ProceduralVirtualGeometryTileDescPOD* desc);
+    ProceduralGeometryStatus (*UpdateVirtualSplatPage)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        const ProceduralVirtualSplatPageDescPOD* desc);
+    ProceduralGeometryStatus (*UnregisterVirtualGeometryTile)(void* user, std::uint64_t owner, std::uint64_t sceneId,
+        std::uint64_t tileId);
 };
 static_assert(std::is_standard_layout_v<ProceduralGeometryService> &&
               std::is_trivially_copyable_v<ProceduralGeometryService>);

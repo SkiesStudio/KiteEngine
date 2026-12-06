@@ -593,6 +593,8 @@ void InitProceduralGeometryService(PluginServiceSession::State& state) {
         bucket->BendStamps = std::move(next);
         return SDK::ProceduralGeometryStatus::Ok;
     };
+
+    InitProceduralGeometryService_Nanite(state);
 }
 
 } // namespace Kite::PluginServicesDetail

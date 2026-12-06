@@ -180,12 +180,48 @@ struct StoredFoliageBendStamp {
     float Strength = 1.0f;
 };
 
+struct StoredVirtualGeometryTile {
+    std::uint64_t TileId = 0;
+    std::int32_t TileX = 0;
+    std::int32_t TileZ = 0;
+    std::uint64_t ContentRevision = 1;
+    ExtensionVirtualGeometryTileMode Mode = ExtensionVirtualGeometryTileMode::NaniteVirtualTile;
+    std::uint32_t Flags = 0u;
+    std::array<double, 3> WorldOriginD{0.0, 0.0, 0.0};
+    std::array<float, 3> LocalBoundsMin{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> LocalBoundsMax{0.0f, 0.0f, 0.0f};
+    std::int32_t QuantizeStepShift = -13;
+    std::uint32_t GridWidth = 0;
+    std::uint32_t GridDepth = 0;
+    std::string MaterialPath;
+    std::string CookedVPAGVfsPath;
+    std::shared_ptr<const std::vector<std::uint8_t>> CookedVPAGBytes;
+    std::shared_ptr<const std::vector<std::uint8_t>> CookedCDAGBytes;
+    std::shared_ptr<const std::vector<ExtensionProceduralVertex>> InlineVertices;
+    std::shared_ptr<const std::vector<std::uint32_t>> InlineIndices;
+    std::shared_ptr<const std::vector<std::uint8_t>> LockedVertexMask;
+    std::vector<ExtensionProceduralScalarOverride> ScalarOverrides;
+    std::vector<ExtensionProceduralTextureBinding> TextureBindings;
+};
+
+struct StoredVirtualSplatPage {
+    std::int32_t TileX = 0;
+    std::int32_t TileZ = 0;
+    std::uint64_t ContentRevision = 1;
+    std::uint32_t PageResolution = 0;
+    std::uint32_t Flags = 0;
+    std::shared_ptr<const std::vector<std::uint8_t>> Splat0RGBA;
+    std::shared_ptr<const std::vector<std::uint8_t>> Splat1RGBA;
+};
+
 struct OwnerProceduralBucket {
     std::shared_ptr<void> CodeLease;
     std::unordered_map<std::uint64_t, StoredProceduralProxy> Proxies;
     std::unordered_map<std::uint64_t, StoredProceduralTexture> Textures;
     std::unordered_map<std::uint64_t, StoredInstancedBatch> InstancedBatches;
     std::vector<StoredFoliageBendStamp> BendStamps;
+    std::unordered_map<std::uint64_t, StoredVirtualGeometryTile> VirtualGeometryTiles;
+    std::unordered_map<std::uint64_t, StoredVirtualSplatPage> VirtualSplatPages;
 };
 
 // EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
@@ -1046,6 +1082,60 @@ public:
         }
     }
 
+    void ExtractVirtualGeometryTiles(std::vector<ExtensionVirtualGeometryTile>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& [tileId, t] : bucket.VirtualGeometryTiles) {
+                (void)tileId;
+                ExtensionVirtualGeometryTile out;
+                out.OwnerId = owner;
+                out.TileId = t.TileId;
+                out.TileX = t.TileX;
+                out.TileZ = t.TileZ;
+                out.ContentRevision = t.ContentRevision;
+                out.CodeLease = bucket.CodeLease;
+                out.Mode = t.Mode;
+                out.Flags = t.Flags;
+                out.WorldOriginD = t.WorldOriginD;
+                out.LocalBoundsMin = t.LocalBoundsMin;
+                out.LocalBoundsMax = t.LocalBoundsMax;
+                out.QuantizeStepShift = t.QuantizeStepShift;
+                out.GridWidth = t.GridWidth;
+                out.GridDepth = t.GridDepth;
+                out.MaterialPath = t.MaterialPath;
+                out.CookedVPAGVfsPath = t.CookedVPAGVfsPath;
+                out.CookedVPAGBytes = t.CookedVPAGBytes;
+                out.CookedCDAGBytes = t.CookedCDAGBytes;
+                out.InlineVertices = t.InlineVertices;
+                out.InlineIndices = t.InlineIndices;
+                out.LockedVertexMask = t.LockedVertexMask;
+                out.ScalarOverrides = t.ScalarOverrides;
+                out.TextureBindings = t.TextureBindings;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
+    void ExtractVirtualSplatPages(std::vector<ExtensionVirtualSplatPage>& output) const override {
+        for (const auto& [owner, bucket] : ProceduralBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& [key, p] : bucket.VirtualSplatPages) {
+                (void)key;
+                ExtensionVirtualSplatPage out;
+                out.OwnerId = owner;
+                out.TileX = p.TileX;
+                out.TileZ = p.TileZ;
+                out.ContentRevision = p.ContentRevision;
+                out.PageResolution = p.PageResolution;
+                out.Flags = p.Flags;
+                out.CodeLease = bucket.CodeLease;
+                out.Splat0RGBA = p.Splat0RGBA;
+                out.Splat1RGBA = p.Splat1RGBA;
+                output.push_back(std::move(out));
+            }
+        }
+    }
+
     void BeginTransaction() override { ++Transactions; }
     bool EndTransaction(bool commit) override {
         if (!Transactions) return false;
@@ -1085,6 +1175,7 @@ inline bool IsFiniteQuat4(const float* q) {
 }
 
 void InitProceduralGeometryService(PluginServiceSession::State& state);
+void InitProceduralGeometryService_Nanite(PluginServiceSession::State& state);
 void InitAssetIOService(PluginServiceSession::State& state);
 void InitPhysicsServiceExtensions(PluginServiceSession::State& state);
 void DestroyOwnerPluginPhysicsBodies(PluginServiceSession::State& state, std::uint64_t owner);

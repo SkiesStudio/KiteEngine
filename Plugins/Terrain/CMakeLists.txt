@@ -18,6 +18,7 @@ if(COMMAND kite_add_plugin_module)
         Runtime/src/TerrainStreamPager.cpp
         Runtime/src/TerrainWorldGrid.cpp
         Runtime/src/TerrainHLOD.cpp
+        Runtime/src/TerrainNaniteBridge.cpp
     )
     if(TARGET TerrainRuntime)
         target_include_directories(TerrainRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/include")

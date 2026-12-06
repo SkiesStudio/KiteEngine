@@ -808,8 +808,13 @@ namespace Kite {
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
         std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
         std::unique_ptr<GPUInstanceStream> m_InstanceStream;
+        struct CachedInMemoryVPAG {
+            uint64_t Revision = 0ull;
+            uint32_t AssetID = 0u;
+        };
         std::unique_ptr<VirtualGeometryStreamer> m_VirtualGeometryStreamer;
         std::unordered_map<std::string, uint32_t> m_VPAGPathCache;
+        std::unordered_map<uint64_t, CachedInMemoryVPAG> m_InMemoryVPAGCache;
         std::unique_ptr<IRenderPass> m_VGUpdatePass;
         std::unique_ptr<IRenderPass> m_VGFeedbackPass;
         uint32_t m_VGFrameCounter = 0u;

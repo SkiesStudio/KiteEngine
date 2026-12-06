@@ -1,6 +1,7 @@
 add_library(KitePluginServices STATIC
     src/PluginServices.cpp
     src/ProceduralGeometryService.cpp
+    src/ProceduralGeometryService_Nanite.cpp
     src/AssetIOService.cpp
     src/PhysicsServiceExtensions.cpp
     src/NavigationServiceExtensions.cpp

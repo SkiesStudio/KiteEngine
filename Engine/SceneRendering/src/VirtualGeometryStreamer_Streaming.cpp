@@ -463,12 +463,13 @@ namespace Kite {
 
             const std::filesystem::path assetPath = entry.KitebinPath;
             const std::shared_ptr<const VirtualGeometryOpenedStream> streamPtr = entry.Stream;
+            const std::shared_ptr<const VirtualGeometryPageData> inMemoryPages = entry.InMemoryPages;
             const uint32_t assetGen = entry.Generation;
             const bool isRoot = (item.PageIndex < streamPtr->Directory.RootPageCount);
             const OwnerToken ownerTok = m_AsyncOwner.GetToken();
             const std::shared_ptr<AsyncDecodeSink> sink = m_AsyncSink;
 
-            auto executeDecode = [assetPath, streamPtr, ownerTok, sink, item, assetGen, isRoot]() {
+            auto executeDecode = [assetPath, streamPtr, inMemoryPages, ownerTok, sink, item, assetGen, isRoot]() {
                 KITE_PROFILE_SCOPE("VirtualGeometryStreamer::WorkerRangeReadAndLZ4Decode");
                 DecodedReadyPage outPage{};
                 outPage.AssetID = item.AssetID;
@@ -482,6 +483,13 @@ namespace Kite {
                     if (isRoot && item.PageIndex < streamPtr->RootPagePayloads.size()) {
                         outPage.UncompressedPayload = streamPtr->RootPagePayloads[item.PageIndex];
                         outPage.Success = true;
+                    } else if (inMemoryPages && item.PageIndex < inMemoryPages->PagePayloads.size()) {
+                        outPage.Success = VirtualGeometryPageBuilder::DecodePagePayload(
+                            inMemoryPages->Directory,
+                            item.PageIndex,
+                            inMemoryPages->PagePayloads[item.PageIndex],
+                            outPage.UncompressedPayload,
+                            &ioErr);
                     } else {
                         outPage.Success = VirtualGeometryPageBuilder::ReadAndDecodePageFromFile(
                             assetPath, *streamPtr, item.PageIndex, outPage.UncompressedPayload, &ioErr);

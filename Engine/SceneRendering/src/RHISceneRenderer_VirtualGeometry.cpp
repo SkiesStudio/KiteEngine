@@ -229,6 +229,7 @@ namespace Kite {
         m_VGUpdatePass.reset();
         m_VGFeedbackPass.reset();
         m_VPAGPathCache.clear();
+        m_InMemoryVPAGCache.clear();
         if (m_VirtualGeometryStreamer) {
             m_VirtualGeometryStreamer->Shutdown();
             m_VirtualGeometryStreamer.reset();
@@ -259,6 +260,38 @@ namespace Kite {
         std::vector<uint32_t> meshAssetIDs(world.MeshTable.size(), 0u);
         for (size_t mi = 0u; mi < world.MeshTable.size(); ++mi) {
             const auto& rec = world.MeshTable[mi];
+            if (rec.InMemoryVPAG && !rec.InMemoryVPAG->Empty() && rec.ProceduralAssetKey != 0ull) {
+                auto cachedMem = m_InMemoryVPAGCache.find(rec.ProceduralAssetKey);
+                if (cachedMem != m_InMemoryVPAGCache.end() &&
+                    cachedMem->second.Revision == rec.ProceduralContentRevision &&
+                    cachedMem->second.AssetID != 0u) {
+                    meshAssetIDs[mi] = cachedMem->second.AssetID;
+                    continue;
+                }
+                if (!m_VirtualGeometryStreamer) {
+                    auto streamer = std::make_unique<VirtualGeometryStreamer>();
+                    if (!streamer->Init(MakeDefaultVGStreamerDesc(
+                            settings.VirtualGeometryPoolBudgetMB,
+                            settings.VirtualGeometryMaxPageUploadsPerFrame))) {
+                        KITE_CORE_WARN("RHISceneRenderer: VirtualGeometryStreamer init failed: {0}", streamer->GetDiagnostic());
+                        continue;
+                    }
+                    m_VirtualGeometryStreamer = std::move(streamer);
+                }
+                if (cachedMem != m_InMemoryVPAGCache.end() && cachedMem->second.AssetID != 0u) {
+                    m_VirtualGeometryStreamer->UnregisterStreamingAsset(cachedMem->second.AssetID);
+                }
+                uint32_t registeredID = 0u;
+                std::string regErr;
+                if (m_VirtualGeometryStreamer->RegisterInMemoryStreamingAsset(rec.InMemoryVPAG, registeredID, &regErr) &&
+                    registeredID != 0u) {
+                    m_InMemoryVPAGCache[rec.ProceduralAssetKey] = { rec.ProceduralContentRevision, registeredID };
+                    meshAssetIDs[mi] = registeredID;
+                } else {
+                    KITE_CORE_WARN("RHISceneRenderer: RegisterInMemoryStreamingAsset failed: {0}", regErr);
+                }
+                continue;
+            }
             const std::string candidate = !rec.StreamingKitebinPath.empty()
                 ? rec.StreamingKitebinPath
                 : (EndsWithCaseInsensitive(rec.MeshURI, ".kitebin") ? rec.MeshURI : std::string{});
