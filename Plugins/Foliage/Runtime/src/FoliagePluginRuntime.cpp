@@ -3,6 +3,7 @@
 #include <KiteFoliage/FoliageCellManager.hpp>
 #include <KiteFoliage/FoliageContainer.hpp>
 #include <KiteFoliage/FoliagePhysicsPool.hpp>
+#include <KiteFoliage/FoliageProceduralGrass.hpp>
 #include <KiteFoliage/FoliageScatterEngine.hpp>
 #include <KiteFoliage/NativeFoliage.hpp>
 
@@ -43,6 +44,7 @@ std::mutex g_VolumesMutex;
 std::vector<Data*> g_TrackedVolumes;
 std::atomic<std::uint32_t> g_SubmittedAsyncJobs{0u};
 std::atomic<std::uint32_t> g_CompletedAsyncJobs{0u};
+std::atomic<std::uint32_t> g_PendingStreamingJobs{0u};
 constexpr std::uint64_t kFoliageNavProviderId = 0x464F4C4E41563031ull;
 constexpr std::uint64_t kFoliageInteractProviderId = 0x464F4C46454C4C31ull;
 
@@ -200,47 +202,70 @@ void OnNavWalkableGeometryRequest(void*,
     }
 }
 
+void SyncSpeciesGroupBatch(Data& data,
+                           const float boundsMin[3],
+                           const float boundsMax[3],
+                           bool visible,
+                           KiteFoliage::FoliageCellSpeciesGroup& sp) {
+    if (sp.Instances.empty()) {
+        if (sp.BatchId != 0ull && procGeoService->DestroyInstancedBatch) {
+            procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, sp.BatchId);
+            sp.BatchId = 0ull;
+        }
+        return;
+    }
+    Kite::SDK::InstancedBatchDescPOD desc{};
+    desc.StructSize = sizeof(desc);
+    desc.Version = Kite::SDK::Version;
+    desc.SpeciesId = sp.SpeciesId.c_str();
+    desc.MaterialPath = sp.MaterialPath.c_str();
+    const char* meshPtrs[4]{
+        sp.MeshPaths[0].c_str(), sp.MeshPaths[1].c_str(),
+        sp.MeshPaths[2].c_str(), sp.MeshPaths[3].c_str()
+    };
+    desc.MeshPaths = meshPtrs;
+    desc.LODDistances = sp.LODDistances.data();
+    desc.LODCount = std::clamp<std::uint32_t>(sp.LODCount, 1u, 4u);
+    desc.ShadowPolicy = sp.ShadowPolicy;
+    desc.Visible = visible ? 1u : 0u;
+    std::copy_n(boundsMin, 3, desc.BoundsMin);
+    std::copy_n(boundsMax, 3, desc.BoundsMax);
+    desc.CullDistance = sp.CullDistance;
+    desc.ScaleToZeroStart = sp.ScaleToZeroStart;
+    desc.DitherTransitionWidth = sp.DitherTransitionWidth;
+    desc.Instances = sp.Instances.data();
+    desc.InstanceCount = static_cast<std::uint32_t>(sp.Instances.size());
+
+    std::uint64_t assignedId = sp.BatchId;
+    if (procGeoService->UpsertInstancedBatch(
+            procGeoService->User, g_Owner, data.SceneId, sp.BatchId, &desc, &assignedId) ==
+        Kite::SDK::ProceduralGeometryStatus::Ok) {
+        sp.BatchId = assignedId;
+        data.TotalGpuBatchUploads += 1ull;
+    }
+}
+
 void SyncVolumeBatchesToGPU(Data& data) {
     if (!procGeoService || !procGeoService->UpsertInstancedBatch || g_Owner == 0ull || data.SceneId == 0ull) {
         return;
     }
+    if (data.ContentRevision == data.LastSyncedContentRevision) {
+        return;
+    }
     for (auto& cell : data.Cells) {
+        const bool vis = data.Visible && cell.Resident;
         for (auto& sp : cell.Species) {
-            if (sp.Instances.empty()) {
-                if (sp.BatchId != 0ull && procGeoService->DestroyInstancedBatch) {
-                    procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, sp.BatchId);
-                    sp.BatchId = 0ull;
-                }
-                continue;
-            }
-            Kite::SDK::InstancedBatchDescPOD desc{};
-            desc.StructSize = sizeof(desc);
-            desc.Version = Kite::SDK::Version;
-            desc.SpeciesId = sp.SpeciesId.c_str();
-            desc.MaterialPath = sp.MaterialPath.c_str();
-            const char* meshPtrs[4]{
-                sp.MeshPaths[0].c_str(), sp.MeshPaths[1].c_str(),
-                sp.MeshPaths[2].c_str(), sp.MeshPaths[3].c_str()
-            };
-            desc.MeshPaths = meshPtrs;
-            desc.LODDistances = sp.LODDistances.data();
-            desc.LODCount = std::clamp<std::uint32_t>(sp.LODCount, 1u, 4u);
-            desc.ShadowPolicy = sp.ShadowPolicy;
-            desc.Visible = (data.Visible && cell.Resident) ? 1u : 0u;
-            std::copy_n(cell.BoundsMin.begin(), 3, desc.BoundsMin);
-            std::copy_n(cell.BoundsMax.begin(), 3, desc.BoundsMax);
-            desc.CullDistance = sp.CullDistance;
-            desc.ScaleToZeroStart = sp.ScaleToZeroStart;
-            desc.DitherTransitionWidth = sp.DitherTransitionWidth;
-            desc.Instances = sp.Instances.data();
-            desc.InstanceCount = static_cast<std::uint32_t>(sp.Instances.size());
-
-            std::uint64_t assignedId = sp.BatchId;
-            if (procGeoService->UpsertInstancedBatch(
-                    procGeoService->User, g_Owner, data.SceneId, sp.BatchId, &desc, &assignedId) ==
-                Kite::SDK::ProceduralGeometryStatus::Ok) {
-                sp.BatchId = assignedId;
-            }
+            SyncSpeciesGroupBatch(data, cell.BoundsMin.data(), cell.BoundsMax.data(), vis, sp);
+        }
+    }
+    for (auto& tile : data.ProceduralGrassTiles) {
+        const float ox = static_cast<float>(tile.TileX) * tile.TileSizeMeters;
+        const float oz = static_cast<float>(tile.TileZ) * tile.TileSizeMeters;
+        const float bMin[3]{ox, -64.0f, oz};
+        const float bMax[3]{ox + tile.TileSizeMeters, 256.0f, oz + tile.TileSizeMeters};
+        const bool vis = data.Visible && tile.Resident;
+        for (auto& sp : tile.Species) {
+            SyncSpeciesGroupBatch(data, bMin, bMax, vis, sp);
         }
     }
     if (procGeoService->SetFoliageInteractionStamps) {
@@ -249,6 +274,7 @@ void SyncVolumeBatchesToGPU(Data& data) {
             data.InteractionStamps.empty() ? nullptr : data.InteractionStamps.data(),
             static_cast<std::uint32_t>(data.InteractionStamps.size()));
     }
+    data.LastSyncedContentRevision = data.ContentRevision;
 }
 
 void DestroyVolumeBatches(Data& data) {
@@ -262,7 +288,16 @@ void DestroyVolumeBatches(Data& data) {
             }
             cell.BatchId = 0ull;
         }
+        for (auto& tile : data.ProceduralGrassTiles) {
+            for (auto& sp : tile.Species) {
+                if (sp.BatchId != 0ull) {
+                    procGeoService->DestroyInstancedBatch(procGeoService->User, g_Owner, data.SceneId, sp.BatchId);
+                    sp.BatchId = 0ull;
+                }
+            }
+        }
     }
+    data.ProceduralGrassTiles.clear();
 }
 
 void MarkOverlappingCellsDirty(std::uint64_t sceneId, const float boundsMin[3], const float boundsMax[3]) {
@@ -461,8 +496,22 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
     }
 
     if (d->EnableStreaming && hasObserver != 0u) {
-        KiteFoliage::FoliageCellManager::UpdateStreamingResidency(
-            *d, procGeoService, assetIOService, g_Owner, obsPos[0], obsPos[2]);
+        KiteFoliage::FoliageCellManager::UpdateStreamingResidencyD(
+            *d, services, procGeoService, assetIOService, g_Owner,
+            static_cast<double>(obsPos[0]), static_cast<double>(obsPos[2]), false, &g_PendingStreamingJobs);
+    }
+    bool hasProceduralGrass = false;
+    for (const auto& sp : d->SpeciesPalette) {
+        if (sp.IsProceduralOnly && sp.DensityPerSqM > 0.0f) {
+            hasProceduralGrass = true;
+            break;
+        }
+    }
+    if (hasProceduralGrass && hasObserver != 0u && d->Visible) {
+        const auto env = BuildScatterEnv(d->SceneId);
+        KiteFoliage::FoliageProceduralGrassStreamer::UpdateRing(
+            *d, services, procGeoService, g_Owner, env,
+            static_cast<double>(obsPos[0]), static_cast<double>(obsPos[2]), true, &g_PendingStreamingJobs);
     }
     if (hasObserver != 0u && d->Visible) {
         d->PhysicsPool.Update(*d, physicsService, g_Owner, obsPos[0], obsPos[1], obsPos[2]);
@@ -492,6 +541,7 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
                     }
                 }
                 c = std::move(nextCell);
+                ++d->ContentRevision;
             }
         }
     }
@@ -613,13 +663,45 @@ KITE_PLUGIN_EXPORT KiteFoliage::CellStreamingStats kite_foliage_get_streaming_st
     if (!d) return {};
     const std::uint32_t submitted = g_SubmittedAsyncJobs.load(std::memory_order_relaxed);
     const std::uint32_t completed = g_CompletedAsyncJobs.load(std::memory_order_acquire);
-    const std::uint32_t pending = (submitted > completed) ? (submitted - completed) : 0u;
-    return KiteFoliage::FoliageCellManager::ComputeStats(*d, pending);
+    const std::uint32_t pendingAsync = (submitted > completed) ? (submitted - completed) : 0u;
+    const std::uint32_t pendingStream = g_PendingStreamingJobs.load(std::memory_order_acquire);
+    return KiteFoliage::FoliageCellManager::ComputeStats(*d, pendingAsync + pendingStream);
 }
 
 KITE_PLUGIN_EXPORT void kite_foliage_sync_batches(void* compPtr) noexcept {
     auto* d = static_cast<Data*>(compPtr);
     if (!d) return;
+    d->ContentRevision += 1ull;
+    SyncVolumeBatchesToGPU(*d);
+}
+
+KITE_PLUGIN_EXPORT std::uint64_t kite_foliage_get_gpu_upload_count(const void* compPtr) noexcept {
+    const auto* d = static_cast<const Data*>(compPtr);
+    return d ? d->TotalGpuBatchUploads : 0ull;
+}
+
+KITE_PLUGIN_EXPORT void kite_foliage_tick_streaming_d(void* compPtr,
+                                                      double observerX,
+                                                      double observerZ,
+                                                      bool asyncLoad) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return;
+    KiteFoliage::FoliageCellManager::UpdateStreamingResidencyD(
+        *d, services, procGeoService, assetIOService, g_Owner,
+        observerX, observerZ, asyncLoad, &g_PendingStreamingJobs);
+    SyncVolumeBatchesToGPU(*d);
+}
+
+KITE_PLUGIN_EXPORT void kite_foliage_tick_procedural_grass(void* compPtr,
+                                                             double anchorX,
+                                                             double anchorZ,
+                                                             bool asyncWorkers) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return;
+    const auto env = BuildScatterEnv(d->SceneId);
+    KiteFoliage::FoliageProceduralGrassStreamer::UpdateRing(
+        *d, services, procGeoService, g_Owner, env,
+        anchorX, anchorZ, asyncWorkers, &g_PendingStreamingJobs);
     SyncVolumeBatchesToGPU(*d);
 }
 

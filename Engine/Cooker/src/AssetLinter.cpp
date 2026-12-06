@@ -2855,10 +2855,10 @@ namespace Kite {
                 }
             }
 
-            // Validate .kitefoliage species descriptors (F001-F004)
+            // Validate .kitefoliage / .kitefoliagespecies descriptors (F001-F006)
             for (const auto& spFile : snapshot.Files) {
                 const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(spFile.RelativePath).extension()));
-                if (extLower != ".kitefoliage") continue;
+                if (extLower != ".kitefoliage" && extLower != ".kitefoliagespecies") continue;
 
                 const std::vector<std::string> spFallbackProv = { spFile.RelativePath };
                 const std::vector<std::string>& spProv = FindProvenance(graph, spFile.NormalizedPath, spFallbackProv);
@@ -2957,6 +2957,35 @@ namespace Kite {
                         "ImpostorAlbedoPath",
                         sp.Name,
                         "Foliage species with LODCount >= 3 has empty ImpostorAlbedoPath",
+                        spProv
+                    });
+                }
+
+                // F005 (Warning): Excessive procedural grass ring radius or density budget
+                if (sp.IsProceduralOnly && (sp.ProceduralRingRadius > 160.0f || sp.DensityPerSqM > 64.0f)) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "F005",
+                        spFile.RelativePath,
+                        "ProceduralRingRadius",
+                        sp.Name,
+                        "Procedural foliage species exceeds recommended ring radius (>160m) or density (>64/sqm)",
+                        spProv
+                    });
+                }
+
+                // F006 (Error): Inverted scatter bounds or all-zero 8-channel splat mask
+                float splatSum = 0.0f;
+                for (float w : sp.SplatLayerWeights) splatSum += std::max(0.0f, w);
+                if (sp.MinScale > sp.MaxScale || sp.MinSlopeDeg > sp.MaxSlopeDeg ||
+                    sp.MinHeight > sp.MaxHeight || splatSum <= 1e-4f) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "F006",
+                        spFile.RelativePath,
+                        "ScatterBounds",
+                        sp.Name,
+                        "Foliage species has inverted scale/slope/height bounds or all-zero splat mask weights",
                         spProv
                     });
                 }

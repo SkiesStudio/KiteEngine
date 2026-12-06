@@ -36,6 +36,16 @@ public:
                                          float observerX,
                                          float observerZ);
 
+    static void UpdateStreamingResidencyD(NativeFoliageVolume& volume,
+                                          const Kite::SDK::RuntimeServices* services,
+                                          const Kite::SDK::ProceduralGeometryService* procGeo,
+                                          const Kite::SDK::AssetIOService* assetIO,
+                                          std::uint64_t owner,
+                                          double observerX,
+                                          double observerZ,
+                                          bool asyncLoad = false,
+                                          std::atomic<std::uint32_t>* outPendingJobs = nullptr);
+
     static CellStreamingStats ComputeStats(const NativeFoliageVolume& volume,
                                            std::uint32_t pendingAsyncJobs = 0u);
 
