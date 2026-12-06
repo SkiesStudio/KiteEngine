@@ -65,6 +65,28 @@ struct GPUMeshletDescriptor {
     uint4 IndexRangeAndMeta;  // x = ExpandedBaseIndex, y = IndexCount, z = asuint(BaseVertex), w = MaterialSlot
 };
 
+#define KITE_GPU_FOLIAGE_META_FLAG_ACTIVE           1u
+#define KITE_GPU_FOLIAGE_META_FLAG_SHADOW_NEAR_ONLY 2u
+
+struct GPUFoliageInstanceMeta {
+    float ScaleToZeroStart;
+    float CullDistance;
+    float DitherTransitionWidth;
+    float PerInstanceRandom;
+    uint  GroundColorTintRGBA8;
+    uint  Seed;
+    uint  FoliageFlags;
+    uint  Reserved;
+};
+
+float4 KiteUnpackRGBA8(uint packed) {
+    return float4(
+        float((packed >> 0u) & 0xFFu) / 255.0f,
+        float((packed >> 8u) & 0xFFu) / 255.0f,
+        float((packed >> 16u) & 0xFFu) / 255.0f,
+        float((packed >> 24u) & 0xFFu) / 255.0f);
+}
+
 float4 KiteInstanceTransformPoint(GPUInstanceData inst, float3 localPos) {
     return inst.WorldCol0 * localPos.x +
            inst.WorldCol1 * localPos.y +

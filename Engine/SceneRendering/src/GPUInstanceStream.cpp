@@ -36,7 +36,19 @@ namespace Kite {
         if (!candidate.Init(bufDesc)) {
             return false;
         }
+        RHI::RHIBufferDesc metaDesc = RHI::RHIBufferDesc::Structured(
+            cap,
+            sizeof(GPUFoliageInstanceMeta),
+            false,
+            RHI::RHIMemoryLocation::HostUpload,
+            (m_Desc.DebugName.empty() ? "GPUInstanceStream" : m_Desc.DebugName) + "_FoliageMeta_Slot" + std::to_string(slotIdx));
+        RHI::RHIBuffer candidateMeta;
+        if (!candidateMeta.Init(metaDesc)) {
+            candidate.Shutdown();
+            return false;
+        }
         slot.Buffer = std::move(candidate);
+        slot.FoliageMetaBuffer = std::move(candidateMeta);
         slot.InstanceCapacity = cap;
         ResetSlotSync(slot);
         return true;
@@ -81,6 +93,7 @@ namespace Kite {
         for (auto& slot : m_Slots) {
             ReleaseSlotRetentions(slot);
             slot.Buffer.Shutdown();
+            slot.FoliageMetaBuffer.Shutdown();
             slot.InFlightToken = {};
             slot.Recording = false;
             slot.InstanceCount = 0u;
@@ -296,6 +309,7 @@ namespace Kite {
         auto ensureCapacityForIndex = [&](size_t idx) {
             if (idx >= vs.ShadowInstances.size()) {
                 vs.ShadowInstances.resize(idx + 1u);
+                vs.ShadowFoliageMeta.resize(idx + 1u);
                 vs.SlotChangedEpoch.resize(idx + 1u, 0ull);
             }
         };
@@ -666,7 +680,8 @@ namespace Kite {
             } else {
                 ++m_FoliageBatchCacheMisses;
                 cached.Instances.clear();
-                Detail::BuildSingleInstancedBatchGPUData(batch, cached.Instances, cached.ArenaHandle, arena, uploadCmd);
+                cached.FoliageMeta.clear();
+                Detail::BuildSingleInstancedBatchGPUData(batch, cached.Instances, &cached.FoliageMeta, cached.ArenaHandle, arena, uploadCmd);
                 cached.ContentRevision = batch.ContentRevision;
                 cached.VisibilityBitmaskHash = visHash;
                 cached.NativeViewGeomGen = geomGen;
@@ -694,9 +709,13 @@ namespace Kite {
                 baseOffset + n > prevShadowCount) {
                 for (size_t i = 0u; i < n; ++i) {
                     const size_t dstIdx = baseOffset + i;
+                    const GPUFoliageInstanceMeta emptyMeta{};
+                    const GPUFoliageInstanceMeta& srcMeta = (i < cached.FoliageMeta.size()) ? cached.FoliageMeta[i] : emptyMeta;
                     if (dstIdx >= prevShadowCount ||
-                        std::memcmp(&vs.ShadowInstances[dstIdx], &cached.Instances[i], sizeof(GPUInstanceData)) != 0) {
+                        std::memcmp(&vs.ShadowInstances[dstIdx], &cached.Instances[i], sizeof(GPUInstanceData)) != 0 ||
+                        std::memcmp(&vs.ShadowFoliageMeta[dstIdx], &srcMeta, sizeof(GPUFoliageInstanceMeta)) != 0) {
                         vs.ShadowInstances[dstIdx] = cached.Instances[i];
+                        vs.ShadowFoliageMeta[dstIdx] = srcMeta;
                         vs.SlotChangedEpoch[dstIdx] = nextEpoch;
                         anyMutation = true;
                     }
@@ -715,6 +734,7 @@ namespace Kite {
         const bool layoutChanged = (totalCount != vs.LastTotalInstances);
         if (layoutChanged) {
             vs.ShadowInstances.resize(totalCount);
+            vs.ShadowFoliageMeta.resize(totalCount);
             vs.SlotChangedEpoch.resize(totalCount);
             vs.LastTotalInstances = totalCount;
             ++vs.LayoutEpoch;
@@ -731,6 +751,7 @@ namespace Kite {
         }
 
         const uint64_t totalBytes = static_cast<uint64_t>(totalCount) * sizeof(GPUInstanceData);
+        const uint64_t totalMetaBytes = static_cast<uint64_t>(totalCount) * sizeof(GPUFoliageInstanceMeta);
         m_LastTotalInstanceCount = totalCount;
         m_LastTotalBytes = totalBytes;
 
@@ -745,7 +766,9 @@ namespace Kite {
             uint64_t uploadedBytes = 0ull;
             if (!Detail::UploadDirtyRuns(
                     slot.Buffer,
+                    &slot.FoliageMetaBuffer,
                     vs.ShadowInstances,
+                    vs.ShadowFoliageMeta,
                     vs.SlotChangedEpoch,
                     slot.LastSyncedEpoch,
                     slot.BaseReservedTags,
@@ -764,7 +787,8 @@ namespace Kite {
             m_LastUploadedBytes = uploadedBytes;
         } else {
             if (totalCount > 0u) {
-                if (!slot.Buffer.UpdateData(vs.ShadowInstances.data(), totalBytes, 0ull)) {
+                if (!slot.Buffer.UpdateData(vs.ShadowInstances.data(), totalBytes, 0ull) ||
+                    !slot.FoliageMetaBuffer.UpdateData(vs.ShadowFoliageMeta.data(), totalMetaBytes, 0ull)) {
                     result.Diagnostic = "INSTANCE_STREAM_UPLOAD_FAILED: UpdateData failed on active slot.";
                     m_LastDiagnostic = result.Diagnostic;
                     return result;
@@ -803,6 +827,8 @@ namespace Kite {
         result.InstanceCount = slot.InstanceCount;
         result.Buffer = &slot.Buffer;
         result.BufferLease = slot.Buffer.AcquireLease();
+        result.FoliageMetaBuffer = &slot.FoliageMetaBuffer;
+        result.FoliageMetaLease = slot.FoliageMetaBuffer.AcquireLease();
         result.WorldMeshToInstanceIndex = vs.WorldToInst;
         result.WorldMeshArenaHandles = vs.WorldArena;
         result.WorldSkinToInstanceIndex = vs.WorldSkinToInst;
@@ -926,10 +952,11 @@ namespace Kite {
     void GPUInstanceStream::BuildInstancedBatchGPUData(const RenderWorld& world,
                                                        std::vector<GPUInstanceData>& outInstances,
                                                        UnifiedGeometryArena* arena,
-                                                       RHI::RHICommandBuffer* uploadCmd) {
+                                                       RHI::RHICommandBuffer* uploadCmd,
+                                                       std::vector<GPUFoliageInstanceMeta>* outFoliageMeta) {
         for (const auto& batch : world.InstancedBatches) {
             ArenaGeometryHandle unusedGeo{};
-            Detail::BuildSingleInstancedBatchGPUData(batch, outInstances, unusedGeo, arena, uploadCmd);
+            Detail::BuildSingleInstancedBatchGPUData(batch, outInstances, outFoliageMeta, unusedGeo, arena, uploadCmd);
         }
     }
 

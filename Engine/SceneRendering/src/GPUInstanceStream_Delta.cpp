@@ -20,8 +20,19 @@ namespace Kite::Detail {
         return h;
     }
 
+    namespace {
+        float ComputeSeedRandom01(uint32_t seed) noexcept {
+            uint32_t x = seed + 0x9E3779B9u;
+            x = (x ^ (x >> 16u)) * 0x85EBCA6Bu;
+            x = (x ^ (x >> 13u)) * 0xC2B2AE35u;
+            x ^= (x >> 16u);
+            return static_cast<float>(x >> 8u) * (1.0f / 16777216.0f);
+        }
+    }
+
     void BuildSingleInstancedBatchGPUData(const RenderInstancedBatch& batch,
                                           std::vector<GPUInstanceData>& outInstances,
+                                          std::vector<GPUFoliageInstanceMeta>* outFoliageMeta,
                                           ArenaGeometryHandle& outArenaHandle,
                                           UnifiedGeometryArena* arena,
                                           RHI::RHICommandBuffer* uploadCmd) {
@@ -90,12 +101,14 @@ namespace Kite::Detail {
 
         const float scaleToZeroStart = std::max(0.0f, batch.ScaleToZeroStart);
         const float cullDistance = std::max(0.0f, batch.CullDistance);
-        uint32_t scaleStartBits = 0u;
-        uint32_t cullDistBits = 0u;
-        std::memcpy(&scaleStartBits, &scaleToZeroStart, sizeof(scaleStartBits));
-        std::memcpy(&cullDistBits, &cullDistance, sizeof(cullDistBits));
+        const float ditherWidth = std::max(0.0f, batch.DitherTransitionWidth);
+        const uint32_t metaFlags = kGPUFoliageMetaFlagActive |
+            (batch.ShadowPolicy == RenderFoliageShadowPolicy::NearOnly ? kGPUFoliageMetaFlagShadowNearOnly : 0u);
 
         outInstances.reserve(outInstances.size() + batch.Instances->size());
+        if (outFoliageMeta) {
+            outFoliageMeta->reserve(outFoliageMeta->size() + batch.Instances->size());
+        }
         for (size_t i = 0; i < batch.Instances->size(); ++i) {
             if (!GPUInstanceStream::IsInstancedMemberVisible(batch, i)) continue;
             const auto& pod = (*batch.Instances)[i];
@@ -133,11 +146,11 @@ namespace Kite::Detail {
                 const bool hasDag = outArenaHandle.HierarchyByteSize > 0ull;
                 data.ClusterAndReserved = glm::uvec4(
                     outArenaHandle.HasMeshlets ? outArenaHandle.MeshletCount : 0u,
-                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteOffset) : scaleStartBits,
-                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteSize) : cullDistBits,
-                    hasDag ? kDefaultGPUInstanceDecalReceiverMask : pod.GroundColorTintRGBA8);
+                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteOffset) : 0u,
+                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteSize) : 0u,
+                    kDefaultGPUInstanceDecalReceiverMask);
             } else {
-                data.ClusterAndReserved = glm::uvec4(0u, scaleStartBits, cullDistBits, pod.GroundColorTintRGBA8);
+                data.ClusterAndReserved = glm::uvec4(0u, 0u, 0u, kDefaultGPUInstanceDecalReceiverMask);
             }
             data.MaterialAndFlags = glm::uvec4(
                 static_cast<uint32_t>(batch.OwnerId & 0xFFFFFFFFull),
@@ -146,11 +159,25 @@ namespace Kite::Detail {
                 bucketKey);
             data.PrimaryGeometryAndMatGen = glm::uvec4(baseIndex, indexCount, baseVertex, matGen);
             outInstances.push_back(data);
+
+            if (outFoliageMeta) {
+                GPUFoliageInstanceMeta meta{};
+                meta.ScaleToZeroStart = scaleToZeroStart;
+                meta.CullDistance = cullDistance;
+                meta.DitherTransitionWidth = ditherWidth;
+                meta.PerInstanceRandom = ComputeSeedRandom01(pod.Seed);
+                meta.GroundColorTintRGBA8 = pod.GroundColorTintRGBA8;
+                meta.Seed = pod.Seed;
+                meta.FoliageFlags = metaFlags;
+                outFoliageMeta->push_back(meta);
+            }
         }
     }
 
     bool UploadDirtyRuns(RHI::RHIBuffer& buffer,
+                         RHI::RHIBuffer* foliageMetaBuffer,
                          const std::vector<GPUInstanceData>& shadow,
+                         const std::vector<GPUFoliageInstanceMeta>& shadowMeta,
                          const std::vector<uint64_t>& slotChangedEpoch,
                          uint64_t slotLastSyncedEpoch,
                          std::vector<uint32_t>& baseReservedTags,
@@ -191,6 +218,13 @@ namespace Kite::Detail {
             const uint64_t byteSize = runCount * sizeof(GPUInstanceData);
             if (!buffer.UpdateData(&shadow[runStart], byteSize, byteOffset)) {
                 return false;
+            }
+            if (foliageMetaBuffer && foliageMetaBuffer->IsValid() && runEnd <= shadowMeta.size()) {
+                const uint64_t metaOffset = static_cast<uint64_t>(runStart) * sizeof(GPUFoliageInstanceMeta);
+                const uint64_t metaSize = runCount * sizeof(GPUFoliageInstanceMeta);
+                if (!foliageMetaBuffer->UpdateData(&shadowMeta[runStart], metaSize, metaOffset)) {
+                    return false;
+                }
             }
             for (size_t k = runStart; k < runEnd; ++k) {
                 baseReservedTags[k] = shadow[k].MaterialAndFlags.x;

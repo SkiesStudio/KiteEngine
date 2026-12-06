@@ -227,10 +227,15 @@ bool Test_DitherLODScaleToZeroAndShadowPolicyCPU() {
     addBatch(4ull, RenderFoliageShadowPolicy::Full, 0.0f, 350.0f, 100.0f); // Beyond 100m CullDistance from camera
 
     std::vector<GPUInstanceData> gpuInsts;
-    GPUInstanceStream::BuildInstancedBatchGPUData(world, gpuInsts);
-    ok &= Check(gpuInsts.size() == 4u, "BuildInstancedBatchGPUData emits 4 foliage instances");
-    for (auto& g : gpuInsts) {
-        g.MaterialAndFlags.z |= kGPUInstanceFlagArenaResident;
+    std::vector<GPUFoliageInstanceMeta> gpuMeta;
+    GPUInstanceStream::BuildInstancedBatchGPUData(world, gpuInsts, nullptr, nullptr, &gpuMeta);
+    ok &= Check(gpuInsts.size() == 4u && gpuMeta.size() == 4u,
+                "BuildInstancedBatchGPUData emits 4 foliage instances + 4 decoupled FoliageInstanceMeta entries");
+    for (size_t i = 0u; i < gpuInsts.size(); ++i) {
+        ok &= Check(gpuInsts[i].ClusterAndReserved.y == 0u && gpuInsts[i].ClusterAndReserved.z == 0u &&
+                        gpuInsts[i].ClusterAndReserved.w == kDefaultGPUInstanceDecalReceiverMask,
+                    "Foliage GPUInstanceData keeps ClusterAndReserved pure for Nanite");
+        gpuInsts[i].MaterialAndFlags.z |= kGPUInstanceFlagArenaResident;
     }
 
     std::vector<GPUGeometryLODRecord> lodRecs(4);
@@ -270,7 +275,7 @@ bool Test_DitherLODScaleToZeroAndShadowPolicyCPU() {
         makeShadowView(2u),
         makeShadowView(3u)
     };
-    const auto cpuOut = GPUIndirectCuller::EvaluateReferenceCPU(gpuInsts, lodRecs, views);
+    const auto cpuOut = GPUIndirectCuller::EvaluateReferenceCPU(gpuInsts, lodRecs, views, gpuMeta);
     ok &= Check(cpuOut.size() == 4u, "EvaluateReferenceCPU returns 4 views");
     // Camera: indices 0, 1, 2 visible; index 3 culled by CullDistance=100 at z=350
     ok &= Check(cpuOut[0].TotalVisibleCount == 3u,
@@ -428,7 +433,8 @@ bool Test_GPURenderingMaterialAndCullParity() {
             pushBatch(4ull, RenderFoliageShadowPolicy::Full, 0.0f, 350.0f, 100.0f);
 
             std::vector<GPUInstanceData> cpuInsts;
-            GPUInstanceStream::BuildInstancedBatchGPUData(world, cpuInsts, nullptr, nullptr);
+            std::vector<GPUFoliageInstanceMeta> cpuMeta;
+            GPUInstanceStream::BuildInstancedBatchGPUData(world, cpuInsts, nullptr, nullptr, &cpuMeta);
             for (auto& ci : cpuInsts) ci.MaterialAndFlags.z |= kGPUInstanceFlagArenaResident;
             std::vector<GPUGeometryLODRecord> lodRecs(4);
             for (auto& r : lodRecs) r.LODSlices[0] = glm::uvec4(0u, 3u, 0u, 0u);
@@ -466,7 +472,7 @@ bool Test_GPURenderingMaterialAndCullParity() {
                     kGPUCullModeEnableFrustum);
             };
             const std::array<GPUCullViewDesc, 3> views{ vCam, makeSv(0u, 1u), makeSv(2u, 2u) };
-            const auto cpuRef = GPUIndirectCuller::EvaluateReferenceCPU(cpuInsts, lodRecs, views);
+            const auto cpuRef = GPUIndirectCuller::EvaluateReferenceCPU(cpuInsts, lodRecs, views, cpuMeta);
 
             GPUIndirectCuller culler;
             ok &= Check(culler.Init(GPUIndirectCullerDesc{}), "GPUIndirectCuller::Init succeeds");
@@ -478,6 +484,7 @@ bool Test_GPURenderingMaterialAndCullParity() {
                         "RenderGraph compiles FoliageCullTest pass");
             ok &= Check(graph.BeginPass("FoliageCullTest", cmd) && culler.RecordCull(cmd),
                         "GPUIndirectCuller::RecordCull executes");
+            graph.EndRecording();
 
             const RHIBuffer* cntBuf = culler.GetActiveCountBuffer();
             RHIBuffer readback;

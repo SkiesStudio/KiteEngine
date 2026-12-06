@@ -54,6 +54,8 @@ namespace Kite {
         uint32_t InstanceCount   = 0u;
         const RHI::RHIBuffer* Buffer = nullptr;
         RHI::RHIResourceLease BufferLease;
+        const RHI::RHIBuffer* FoliageMetaBuffer = nullptr;
+        RHI::RHIResourceLease FoliageMetaLease;
         std::vector<uint32_t> WorldMeshToInstanceIndex;
         std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
         std::vector<uint32_t> WorldSkinToInstanceIndex;
@@ -129,11 +131,13 @@ namespace Kite {
         KITE_API static void BuildInstancedBatchGPUData(const RenderWorld& world,
                                                         std::vector<GPUInstanceData>& outInstances,
                                                         UnifiedGeometryArena* arena = nullptr,
-                                                        RHI::RHICommandBuffer* uploadCmd = nullptr);
+                                                        RHI::RHICommandBuffer* uploadCmd = nullptr,
+                                                        std::vector<GPUFoliageInstanceMeta>* outFoliageMeta = nullptr);
 
     private:
         struct Slot {
             RHI::RHIBuffer Buffer;
+            RHI::RHIBuffer FoliageMetaBuffer;
             RHI::RHICompletionToken InFlightToken{};
             uint64_t SliceGeneration = 0ull;
             uint32_t InstanceCapacity = 0u;

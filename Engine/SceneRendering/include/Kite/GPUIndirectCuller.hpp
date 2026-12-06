@@ -145,7 +145,8 @@ namespace Kite {
         KITE_API static std::vector<GPUCullReferenceViewOutput> EvaluateReferenceCPU(
             std::span<const GPUInstanceData> instances,
             std::span<const GPUGeometryLODRecord> lodRecordsByInstance,
-            std::span<const GPUCullViewDesc> views);
+            std::span<const GPUCullViewDesc> views,
+            std::span<const GPUFoliageInstanceMeta> foliageMeta = {});
 
     private:
         struct SlotScratch {
@@ -171,10 +172,13 @@ namespace Kite {
         std::vector<SlotScratch> m_SlotScratch;
 
         std::vector<GPUCullViewDesc> m_PreparedViews;
+        RHI::RHIBuffer m_FallbackFoliageMetaBuffer;
         RHI::RHIResourceLease m_ActiveInstanceLease;
         nri::Descriptor* m_ActiveInstanceSRV = nullptr;
         RHI::RHIResourceLease m_ActiveArenaLease;
         nri::Descriptor* m_ActiveArenaSRV = nullptr;
+        RHI::RHIResourceLease m_ActiveFoliageMetaLease;
+        nri::Descriptor* m_ActiveFoliageMetaSRV = nullptr;
         uint32_t m_ActiveSlot = 0u;
         uint32_t m_PreparedViewCount = 0u;
         uint32_t m_MaxBlocksThisFrame = 0u;

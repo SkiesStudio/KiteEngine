@@ -73,8 +73,9 @@ RWStructuredBuffer<uint>               g_InstanceLookup : register(u2, space2);
 RWStructuredBuffer<uint>               g_Decisions      : register(u3, space2);
 RWStructuredBuffer<uint>               g_BlockSums      : register(u4, space2);
 
-StructuredBuffer<GPUInstanceData>      g_Instances      : register(t0, space8);
-ByteAddressBuffer                      g_GeometryArena  : register(t1, space8);
+StructuredBuffer<GPUInstanceData>       g_Instances      : register(t0, space8);
+ByteAddressBuffer                       g_GeometryArena  : register(t1, space8);
+StructuredBuffer<GPUFoliageInstanceMeta> g_FoliageMeta   : register(t2, space8);
 
 groupshared uint gs_Scan[256];
 
@@ -310,7 +311,10 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         if (passFilter &&
             ((modeFlags & KITE_CULL_MODE_SHADOW_VIEW) == 0u) &&
             ((flags & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u)) {
-            float cullDist = asfloat(inst.ClusterAndReserved.z);
+            GPUFoliageInstanceMeta fmeta = g_FoliageMeta[instIdx];
+            float cullDist = ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u)
+                ? fmeta.CullDistance
+                : 0.0f;
             if (cullDist > 0.0f) {
                 float3 wc = inst.WorldBoundsSphere.xyz;
                 float3 vp = (view.ViewCol0 * wc.x +

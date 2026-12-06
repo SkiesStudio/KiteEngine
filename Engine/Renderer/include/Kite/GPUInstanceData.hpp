@@ -100,6 +100,26 @@ namespace Kite {
     static_assert(offsetof(GPUMeshletDescriptor, ConeAxisAndFlags) == 32);
     static_assert(offsetof(GPUMeshletDescriptor, IndexRangeAndMeta) == 48);
 
+    inline constexpr uint32_t kGPUFoliageMetaFlagActive         = 1u << 0;
+    inline constexpr uint32_t kGPUFoliageMetaFlagShadowNearOnly = 1u << 1;
+
+    /// Byte-locked 32-byte per-instance foliage metadata descriptor (`t2, space8`).
+    /// Keeps GPUInstanceData::ClusterAndReserved reserved exclusively for Nanite DAG/decals.
+    struct alignas(16) GPUFoliageInstanceMeta {
+        float    ScaleToZeroStart = 0.0f;
+        float    CullDistance = 0.0f;
+        float    DitherTransitionWidth = 0.0f;
+        float    PerInstanceRandom = 0.0f;
+        uint32_t GroundColorTintRGBA8 = 0xFFFFFFFFu;
+        uint32_t Seed = 0u;
+        uint32_t FoliageFlags = 0u;
+        uint32_t Reserved = 0u;
+    };
+
+    static_assert(sizeof(GPUFoliageInstanceMeta) == 32, "GPUFoliageInstanceMeta must be 32 bytes");
+    static_assert(offsetof(GPUFoliageInstanceMeta, ScaleToZeroStart) == 0);
+    static_assert(offsetof(GPUFoliageInstanceMeta, GroundColorTintRGBA8) == 16);
+
     inline void PackMatrixColumns(const glm::mat4& m,
                                   glm::vec4& outCol0,
                                   glm::vec4& outCol1,

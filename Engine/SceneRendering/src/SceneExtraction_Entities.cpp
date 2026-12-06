@@ -501,6 +501,8 @@ namespace Kite::Detail::SceneExtract {
                 rib.ScaleToZeroStart = ib.ScaleToZeroStart;
                 rib.DitherTransitionWidth = ib.DitherTransitionWidth;
                 rib.SpeciesId = ib.SpeciesId;
+                rib.MaterialPath = ib.MaterialPath;
+                rib.Material.MaterialPath = ib.MaterialPath;
                 rib.MeshPaths = ib.MeshPaths;
                 rib.LODDistances = ib.LODDistances;
                 rib.LODCount = ib.LODCount;

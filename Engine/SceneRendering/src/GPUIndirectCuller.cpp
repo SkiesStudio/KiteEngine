@@ -245,7 +245,7 @@ namespace Kite {
             space2Ranges[1] = { 0u, 5u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
             nri::DescriptorRangeDesc space8Ranges[1]{};
-            space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+            space8Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
             nri::DescriptorSetDesc sets[2]{};
             sets[0] = { 2u, space2Ranges, 2u };
@@ -318,6 +318,21 @@ namespace Kite {
             return false;
         }
 
+        if (!m_FallbackFoliageMetaBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u,
+                sizeof(GPUFoliageInstanceMeta),
+                false,
+                RHI::RHIMemoryLocation::HostUpload,
+                (m_Desc.DebugName.empty() ? "GPUIndirectCuller" : m_Desc.DebugName) + "_FallbackFoliageMeta"))) {
+            Shutdown();
+            m_Diagnostic = "GPU_CULLER_INIT: failed to allocate fallback foliage meta buffer.";
+            return false;
+        }
+        {
+            const GPUFoliageInstanceMeta emptyMeta{};
+            (void)m_FallbackFoliageMetaBuffer.UpdateData(&emptyMeta, sizeof(emptyMeta), 0ull);
+        }
+
         m_SlotScratch.resize(m_DescriptorRing.GetSlotCount());
         const uint32_t initViews = std::max(1u, std::min(m_Desc.MaxViews, 16u));
         const uint32_t initDecisions = std::max(256u, initViews * std::min(m_Desc.MaxCandidatesPerView, 256u));
@@ -342,6 +357,9 @@ namespace Kite {
         m_ActiveInstanceSRV = nullptr;
         m_ActiveArenaLease.Reset();
         m_ActiveArenaSRV = nullptr;
+        m_ActiveFoliageMetaLease.Reset();
+        m_ActiveFoliageMetaSRV = nullptr;
+        m_FallbackFoliageMetaBuffer.Shutdown();
         m_SlotScratch.clear();
         m_EvalScanPSO = nullptr;
         m_ScanBlocksPSO = nullptr;
@@ -489,11 +507,15 @@ namespace Kite {
             return false;
         }
 
+        const bool hasMetaBuf = instanceSlice.FoliageMetaBuffer && instanceSlice.FoliageMetaBuffer->IsValid();
+        nri::Descriptor* metaSRV = hasMetaBuf ? instanceSlice.FoliageMetaBuffer->GetSRV() : m_FallbackFoliageMetaBuffer.GetSRV();
+        const RHI::RHIResourceLease metaLease = hasMetaBuf ? instanceSlice.FoliageMetaLease : m_FallbackFoliageMetaBuffer.AcquireLease();
+
         const uint32_t batchSlot = static_cast<uint32_t>(slotIdx);
         auto* argBuf = m_Batch.GetArgumentBuffer(batchSlot);
         auto* cntBuf = m_Batch.GetCountBuffer(batchSlot);
         auto* lkpBuf = m_Batch.GetInstanceLookupBuffer(batchSlot);
-        if (!argBuf || !cntBuf || !lkpBuf ||
+        if (!argBuf || !cntBuf || !lkpBuf || !metaSRV ||
             !pool->UpdateStructuredBuffer(sc.Space2Set, 0u, 0u, sc.ViewBuffer.GetSRV()) ||
             !pool->UpdateBufferRange(sc.Space2Set, 1u, 0u, {
                 argBuf->GetUAV(),
@@ -504,7 +526,8 @@ namespace Kite {
             }) ||
             !pool->UpdateBufferRange(sc.Space8Set, 0u, 0u, {
                 instanceSlice.Buffer->GetSRV(),
-                arena.GetSRV()
+                arena.GetSRV(),
+                metaSRV
             })) {
             m_Diagnostic = "GPU_CULLER_PREPARE: descriptor set update failed.";
             return false;
@@ -520,6 +543,8 @@ namespace Kite {
         m_ActiveInstanceSRV = instanceSlice.Buffer->GetSRV();
         m_ActiveArenaLease = arena.AcquireBufferLease();
         m_ActiveArenaSRV = arena.GetSRV();
+        m_ActiveFoliageMetaLease = metaLease;
+        m_ActiveFoliageMetaSRV = metaSRV;
         m_Prepared = true;
         return true;
     }
@@ -533,6 +558,8 @@ namespace Kite {
                M23GraphContract::DeclareBufferRole(
                    graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
                    m_ActiveArenaLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+               (!m_ActiveFoliageMetaLease.IsLive() ||
+                graph.DeclareBuffer(passName, m_ActiveFoliageMetaLease, RHI::RHIAccess::ShaderResourceRead)) &&
                graph.DeclareBuffer(passName, sc.ViewBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
                M23GraphContract::DeclareBufferRole(
                    graph, passName, M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
@@ -751,7 +778,8 @@ namespace Kite {
     std::vector<GPUCullReferenceViewOutput> GPUIndirectCuller::EvaluateReferenceCPU(
         std::span<const GPUInstanceData> instances,
         std::span<const GPUGeometryLODRecord> lodRecordsByInstance,
-        std::span<const GPUCullViewDesc> views) {
+        std::span<const GPUCullViewDesc> views,
+        std::span<const GPUFoliageInstanceMeta> foliageMeta) {
         std::vector<GPUCullReferenceViewOutput> results(views.size());
         for (size_t vi = 0; vi < views.size(); ++vi) {
             const auto& v = views[vi];
@@ -774,7 +802,9 @@ namespace Kite {
 
                 if ((mode & kGPUCullModeShadowView) == 0u &&
                     (flags & kGPUInstanceFlagInstancedFoliage) != 0u) {
-                    const float cullDist = UIntBitsToFloat(inst.ClusterAndReserved.z);
+                    const float cullDist = (instIdx < foliageMeta.size())
+                        ? foliageMeta[instIdx].CullDistance
+                        : 0.0f;
                     if (cullDist > 0.0f) {
                         const glm::mat4 viewMat = ReconstructMatrix(v.ViewCol0, v.ViewCol1, v.ViewCol2, v.ViewCol3);
                         const glm::vec3 viewPos = glm::vec3(viewMat * glm::vec4(glm::vec3(inst.WorldBoundsSphere), 1.0f));

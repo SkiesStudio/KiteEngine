@@ -572,6 +572,100 @@ namespace Kite {
             }
             batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
         }
+
+        // M45-C1.1: Resolve MeshPaths[0..3], MaterialPath, and optional Impostor textures for world.InstancedBatches
+        const bool nativeReady = RHI::RHIDevice::Get().IsNativeReady();
+        const uint64_t currentEpoch = nativeReady ? RHI::RHIDevice::Get().GetEpoch() : 0ull;
+        for (auto& batch : world.InstancedBatches) {
+            if (!batch.Visible || !batch.Instances || batch.Instances->empty()) {
+                continue;
+            }
+            if (nativeReady) {
+                if (batch.NativeView && !batch.NativeView->IsValid()) {
+                    batch.NativeMesh.reset();
+                    batch.NativeView.reset();
+                }
+                const uint32_t maxLod = std::min<uint32_t>(std::max(1u, batch.LODCount), 4u);
+                for (uint32_t lod = 0u; lod < maxLod; ++lod) {
+                    if (batch.LODNativeViews[lod] && !batch.LODNativeViews[lod]->IsValid()) {
+                        batch.LODNativeMeshes[lod].reset();
+                        batch.LODNativeViews[lod].reset();
+                    }
+                    if (!batch.LODNativeViews[lod] && !batch.MeshPaths[lod].empty()) {
+                        if (lod == 0u && batch.NativeView && batch.NativeView->IsValid()) {
+                            batch.LODNativeMeshes[0] = batch.NativeMesh;
+                            batch.LODNativeViews[0] = batch.NativeView;
+                            continue;
+                        }
+                        MeshInstance3D cand{};
+                        cand.AssetPath = batch.MeshPaths[lod];
+                        if (ResolveMeshResources(cand) && cand.RHIMeshAsset && cand.RHIMeshAsset->IsValid()) {
+                            batch.LODNativeMeshes[lod] = cand.RHIMeshAsset;
+                            batch.LODNativeViews[lod] = cand.RHIMeshAsset->CaptureView();
+                        } else if (auto cachedMesh = RHIMeshRegistry::Get().GetOrCreateMesh(batch.MeshPaths[lod])) {
+                            if (cachedMesh->IsValid()) {
+                                batch.LODNativeMeshes[lod] = cachedMesh;
+                                batch.LODNativeViews[lod] = cachedMesh->CaptureView();
+                            }
+                        }
+                    }
+                }
+                if (!batch.NativeView && batch.LODNativeViews[0] && batch.LODNativeViews[0]->IsValid()) {
+                    batch.NativeMesh = batch.LODNativeMeshes[0];
+                    batch.NativeView = batch.LODNativeViews[0];
+                } else if (batch.NativeView && batch.NativeView->IsValid() && !batch.LODNativeViews[0]) {
+                    batch.LODNativeMeshes[0] = batch.NativeMesh;
+                    batch.LODNativeViews[0] = batch.NativeView;
+                }
+            }
+
+            if (!batch.MaterialPath.empty()) {
+                if (batch.Material.MaterialPath.empty()) {
+                    batch.Material.MaterialPath = batch.MaterialPath;
+                }
+                if (!batch.Material.RHIMaterialAsset && !batch.Material.UseMaterialGraph) {
+                    const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(batch.MaterialPath));
+                    if (!resolvedPath.empty() && FileSystem::Exists(resolvedPath)) {
+                        if (!ApplyGraphMaterialToSkinSnapshot(resolvedPath, batch.Material)) {
+                            if (!batch.Material.MaterialAsset) {
+                                batch.Material.MaterialAsset = MaterialCache::GetMaterial(resolvedPath);
+                            }
+                            if (batch.Material.MaterialAsset) {
+                                ApplyLoadedMaterialToSkinSnapshot(*batch.Material.MaterialAsset, batch.Material);
+                            }
+                            batch.Material.RHIMaterialAsset = MaterialCache::GetRHIMaterial(resolvedPath);
+                        }
+                    }
+                }
+            }
+
+            if (nativeReady) {
+                auto tryResolveImpostorTex = [&](const std::string& assetPath,
+                                                 bool srgb,
+                                                 std::shared_ptr<const RHI::RHITexture>& inOutTex) {
+                    if (assetPath.empty() || (inOutTex && inOutTex->IsValid() && currentEpoch != 0ull)) {
+                        return;
+                    }
+                    const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(assetPath));
+                    if (resolved.empty() || !FileSystem::Exists(resolved)) {
+                        return;
+                    }
+                    ImageDecodeOptions opt{};
+                    opt.SRGB = srgb;
+                    opt.GenerateMips = true;
+                    opt.UsageHint = srgb ? ImageUsageHint::Color_sRGB : ImageUsageHint::Data_Linear;
+                    ImageSourceData src = LoadImageSource(resolved, opt);
+                    if (src.Image && !src.Image->Mips.empty()) {
+                        if (auto tex = ImageTextureCache::GetNative(src); tex && tex->IsValid()) {
+                            inOutTex = std::move(tex);
+                        }
+                    }
+                };
+                tryResolveImpostorTex(batch.ImpostorAlbedoPath, true, batch.ImpostorAlbedoTexture);
+                tryResolveImpostorTex(batch.ImpostorNormalPath, false, batch.ImpostorNormalTexture);
+                tryResolveImpostorTex(batch.ImpostorDepthPath, false, batch.ImpostorDepthTexture);
+            }
+        }
         return true;
     }
 

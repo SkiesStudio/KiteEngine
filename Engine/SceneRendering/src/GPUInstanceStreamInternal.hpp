@@ -61,10 +61,12 @@ namespace Kite::Detail {
         size_t LastShadowOffset = SIZE_MAX;
         size_t LastShadowSize = 0u;
         std::vector<GPUInstanceData> Instances;
+        std::vector<GPUFoliageInstanceMeta> FoliageMeta;
     };
 
     struct InstanceStreamViewMirror {
         std::vector<GPUInstanceData> ShadowInstances;
+        std::vector<GPUFoliageInstanceMeta> ShadowFoliageMeta;
         std::vector<uint64_t> SlotChangedEpoch;
         std::vector<StaticSlotMeta> StaticMeta;
         std::vector<uint32_t> WorldToInst;
@@ -82,6 +84,7 @@ namespace Kite::Detail {
 
     void BuildSingleInstancedBatchGPUData(const RenderInstancedBatch& batch,
                                           std::vector<GPUInstanceData>& outInstances,
+                                          std::vector<GPUFoliageInstanceMeta>* outFoliageMeta,
                                           ArenaGeometryHandle& outArenaHandle,
                                           UnifiedGeometryArena* arena,
                                           RHI::RHICommandBuffer* uploadCmd);
@@ -89,7 +92,9 @@ namespace Kite::Detail {
     uint64_t ComputeFoliageBatchVisibilityHash(const RenderInstancedBatch& batch);
 
     bool UploadDirtyRuns(RHI::RHIBuffer& buffer,
+                         RHI::RHIBuffer* foliageMetaBuffer,
                          const std::vector<GPUInstanceData>& shadow,
+                         const std::vector<GPUFoliageInstanceMeta>& shadowMeta,
                          const std::vector<uint64_t>& slotChangedEpoch,
                          uint64_t slotLastSyncedEpoch,
                          std::vector<uint32_t>& baseReservedTags,
