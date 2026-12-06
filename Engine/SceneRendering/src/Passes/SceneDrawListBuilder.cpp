@@ -558,7 +558,9 @@ namespace Kite::Passes {
                 glm::length(glm::vec3(worldMat[1])),
                 glm::length(glm::vec3(worldMat[2]))
             }));
-            const float localWpoMargin = std::max(0.0f, meshInst.MaxWPOExtent) / minAxisScale;
+            const float maxDispMargin = std::max(0.0f, std::max(
+                meshInst.MaxDisplacementExtent, world.GetMaterialRecord(meshInst).MaxDisplacementExtent));
+            const float localWpoMargin = (std::max(0.0f, meshInst.MaxWPOExtent) + maxDispMargin) / minAxisScale;
             glm::vec3 frustumMin = mesh->GetBoundingMin() - glm::vec3(localWpoMargin);
             glm::vec3 frustumMax = mesh->GetBoundingMax() + glm::vec3(localWpoMargin);
             for (const auto& sd : world.SplineDeforms) {

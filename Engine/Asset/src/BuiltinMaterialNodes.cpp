@@ -716,6 +716,12 @@ namespace {
             pins.push_back(Input("WorldPositionOffset", Type::Float3, 0.0f));
             return pins;
         };
+        auto withDisplacement = [](std::vector<MaterialNodePinDefinition> pins) {
+            pins.push_back(Input("Displacement", Type::Float, 0.0f));
+            pins.push_back(Input("DisplacementMagnitude", Type::Float, 0.0f));
+            pins.push_back(Input("DisplacementCenter", Type::Float, 0.5f));
+            return pins;
+        };
 
         auto sigCoreWPO = withWPO(sigCore);
         auto sigCoreCutoutWPO = withWPO(sigCoreCutout);
@@ -723,6 +729,13 @@ namespace {
         auto sigCoatAnisoWPO = withWPO(sigCoatAniso);
         auto sigExtendedWPO = withWPO(sigExtended);
         auto sigOpticalRefractionWPO = withWPO(sigOpticalRefraction);
+
+        auto sigCoreDisplacement = withDisplacement(sigCore);
+        auto sigCoreCutoutDisplacement = withDisplacement(sigCoreCutout);
+        auto sigCoreWPODisplacement = withDisplacement(sigCoreWPO);
+        auto sigCoreCutoutWPODisplacement = withDisplacement(sigCoreCutoutWPO);
+        auto sigExtendedWPODisplacement = withDisplacement(sigExtendedWPO);
+        auto sigOpticalRefractionWPODisplacement = withDisplacement(sigOpticalRefractionWPO);
 
         surface.Signatures = {
             {std::move(sigCore), {}},
@@ -736,7 +749,13 @@ namespace {
             {std::move(sigExtendedWPO), {}},
             {std::move(sigCoreCutout), {}},
             {std::move(sigCoreCutoutWPO), {}},
-            {std::move(sigOpticalRefractionWPO), {}}
+            {std::move(sigOpticalRefractionWPO), {}},
+            {std::move(sigCoreDisplacement), {}},
+            {std::move(sigCoreCutoutDisplacement), {}},
+            {std::move(sigCoreWPODisplacement), {}},
+            {std::move(sigCoreCutoutWPODisplacement), {}},
+            {std::move(sigExtendedWPODisplacement), {}},
+            {std::move(sigOpticalRefractionWPODisplacement), {}}
         };
         Add(registry, std::move(surface));
     }

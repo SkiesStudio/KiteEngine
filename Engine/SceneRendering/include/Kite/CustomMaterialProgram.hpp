@@ -159,6 +159,11 @@ namespace Kite {
         RHI::RHIShaderBytecode VSMWPORasterVSBytecode;
         RHI::RHIShaderBytecode VSMWPOMeshMSBytecode;
 
+        // M44-D1.1: MaterialGraph adaptive displacement metadata
+        bool UsesDisplacement = false;
+        float DisplacementMagnitudeHint = 0.0f;
+        float DisplacementCenterHint = 0.5f;
+
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
     };

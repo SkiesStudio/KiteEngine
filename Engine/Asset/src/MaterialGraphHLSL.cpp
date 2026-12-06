@@ -251,6 +251,149 @@ namespace {
         return true;
     }
 
+    bool CollectDisplacementNodeIds(
+        const MaterialGraphIR& ir,
+        std::unordered_set<uint64_t>& outNodeIds,
+        float* outMagHint = nullptr,
+        float* outCenterHint = nullptr,
+        MaterialGraphDiagnostic* outError = nullptr) {
+        outNodeIds.clear();
+        if (outMagHint) *outMagHint = 0.0f;
+        if (outCenterHint) *outCenterHint = 0.5f;
+
+        std::unordered_map<uint64_t, const MaterialIRNode*> nodeMap;
+        const MaterialIRNode* outNode = nullptr;
+        for (const auto& n : ir.Nodes) {
+            nodeMap.emplace(n.ID, &n);
+            if (n.ID == ir.OutputNode) outNode = &n;
+        }
+        if (!outNode) return false;
+
+        const MaterialIRInput* dispPin = nullptr;
+        const MaterialIRInput* magPin = nullptr;
+        const MaterialIRInput* centerPin = nullptr;
+        for (const auto& pin : outNode->Inputs) {
+            if (pin.Name == "Displacement") dispPin = &pin;
+            else if (pin.Name == "DisplacementMagnitude") magPin = &pin;
+            else if (pin.Name == "DisplacementCenter") centerPin = &pin;
+        }
+        if (!dispPin && !magPin) return false;
+
+        auto hasNonZeroDefault = [](const MaterialIRInput* pin) {
+            if (!pin || !pin->Default) return false;
+            for (float v : pin->Default->Components) {
+                if (std::abs(v) > 1e-6f) return true;
+            }
+            return false;
+        };
+
+        const bool usesDisplacement =
+            (dispPin && (dispPin->Connection.has_value() || hasNonZeroDefault(dispPin))) ||
+            (magPin && (magPin->Connection.has_value() || hasNonZeroDefault(magPin)));
+        if (!usesDisplacement) return false;
+
+        auto tryConstScalar = [&](const MaterialIRInput* pin, float fallback) -> std::pair<bool, float> {
+            if (!pin) return { true, fallback };
+            if (!pin->Connection) {
+                const float v = (pin->Default && !pin->Default->Components.empty()) ? pin->Default->Components[0] : fallback;
+                return { true, v };
+            }
+            if (auto it = nodeMap.find(pin->Connection->NodeID); it != nodeMap.end() && it->second->Type == "Constant") {
+                for (const auto& prop : it->second->Properties) {
+                    if (prop.first == "value" && std::holds_alternative<MaterialValue>(prop.second)) {
+                        const auto& mv = std::get<MaterialValue>(prop.second);
+                        if (!mv.Components.empty()) {
+                            return { true, mv.Components[0] };
+                        }
+                    }
+                }
+            }
+            return { false, fallback };
+        };
+
+        const auto [staticMag, magVal] = tryConstScalar(magPin, 0.0f);
+        if (outMagHint) {
+            if (staticMag) {
+                *outMagHint = (std::abs(magVal) > 1e-6f) ? std::abs(magVal) : 0.25f;
+            } else {
+                *outMagHint = std::max(0.25f, std::abs(magVal));
+            }
+        }
+        const auto [staticCenter, centerVal] = tryConstScalar(centerPin, 0.5f);
+        if (outCenterHint) {
+            *outCenterHint = staticCenter ? centerVal : 0.5f;
+        }
+
+        std::vector<uint64_t> stack;
+        if (dispPin && dispPin->Connection) stack.push_back(dispPin->Connection->NodeID);
+        if (magPin && magPin->Connection) stack.push_back(magPin->Connection->NodeID);
+        if (centerPin && centerPin->Connection) stack.push_back(centerPin->Connection->NodeID);
+        while (!stack.empty()) {
+            const uint64_t id = stack.back();
+            stack.pop_back();
+            if (!outNodeIds.insert(id).second) continue;
+            auto it = nodeMap.find(id);
+            if (it == nodeMap.end()) continue;
+            for (const auto& pin : it->second->Inputs) {
+                if (pin.Connection) stack.push_back(pin.Connection->NodeID);
+            }
+        }
+
+        for (const auto& n : ir.Nodes) {
+            if (!outNodeIds.contains(n.ID)) continue;
+            if (n.Type == "SampleTexture2D" || n.Type == "TextureParameter2D" || n.Type == "TriplanarSample") {
+                if (outError) {
+                    *outError = {"MG_DISP_TEX_LOD",
+                        "Displacement cannot use implicit-derivative texture node '" + n.Type + "'; use SampleTexture2DLOD instead",
+                        {}, n.ID, "Displacement", "Validation"};
+                } else {
+                    Fail("MG_DISP_TEX_LOD",
+                        "Displacement cannot use implicit-derivative texture node '" + n.Type + "'; use SampleTexture2DLOD instead",
+                        n.ID, "Displacement");
+                }
+                return false;
+            }
+            if (IsPixelOnlyGraphNode(n.Type)) {
+                if (outError) {
+                    *outError = {"MG_DISP_PIXEL_ONLY",
+                        "Pixel-stage node '" + n.Type + "' cannot drive Displacement (tessellation evaluation stage)",
+                        {}, n.ID, "Displacement", "Validation"};
+                } else {
+                    Fail("MG_DISP_PIXEL_ONLY",
+                        "Pixel-stage node '" + n.Type + "' cannot drive Displacement (tessellation evaluation stage)",
+                        n.ID, "Displacement");
+                }
+                return false;
+            }
+            if (IsParticleOnlyGraphNode(n.Type)) {
+                if (outError) {
+                    *outError = {"MG_DISP_PARTICLE_ONLY",
+                        "Particle-stage node '" + n.Type + "' cannot drive Displacement subgraph",
+                        {}, n.ID, "Displacement", "Validation"};
+                } else {
+                    Fail("MG_DISP_PARTICLE_ONLY",
+                        "Particle-stage node '" + n.Type + "' cannot drive Displacement subgraph",
+                        n.ID, "Displacement");
+                }
+                return false;
+            }
+            if (n.Type == "Fresnel" || n.Type == "TerrainSplatBlend" || n.Type == "TerrainVirtualSplatBlend" ||
+                n.Type == "WaterRibbonSurface") {
+                if (outError) {
+                    *outError = {"MG_DISP_UNSUPPORTED_NODE",
+                        "Node '" + n.Type + "' is unsupported in Displacement subgraph",
+                        {}, n.ID, "Displacement", "Validation"};
+                } else {
+                    Fail("MG_DISP_UNSUPPORTED_NODE",
+                        "Node '" + n.Type + "' is unsupported in Displacement subgraph",
+                        n.ID, "Displacement");
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
     MaterialGraphBindlessEligibility EvaluateBindlessEligibilityFromIR(const MaterialGraphIR& ir, const MaterialHLSLRegistry& lowerings) {
         MaterialGraphBindlessEligibility elig{};
         if (ir.SurfaceType != "Opaque" && ir.SurfaceType != "Cutout" &&
@@ -263,6 +406,13 @@ namespace {
         (void)CollectWPONodeIds(ir, wpoNodeIds, &wpoErr);
         if (!wpoErr.Code.empty()) {
             elig.Reason = wpoErr.Code + ": " + wpoErr.Message;
+            return elig;
+        }
+        std::unordered_set<uint64_t> dispNodeIds;
+        MaterialGraphDiagnostic dispErr;
+        (void)CollectDisplacementNodeIds(ir, dispNodeIds, nullptr, nullptr, &dispErr);
+        if (!dispErr.Code.empty()) {
+            elig.Reason = dispErr.Code + ": " + dispErr.Message;
             return elig;
         }
         uint32_t texCount = 0u;
@@ -461,6 +611,13 @@ namespace {
         std::unordered_set<uint64_t> wpoNodeIds;
         const bool usesWPO = CollectWPONodeIds(ir, wpoNodeIds, nullptr);
         source.UsesWPO = usesWPO;
+        std::unordered_set<uint64_t> dispNodeIds;
+        float dispMagHint = 0.0f;
+        float dispCenterHint = 0.5f;
+        const bool usesDisplacement = CollectDisplacementNodeIds(ir, dispNodeIds, &dispMagHint, &dispCenterHint, nullptr);
+        source.UsesDisplacement = usesDisplacement;
+        source.DisplacementMagnitudeHint = dispMagHint;
+        source.DisplacementCenterHint = dispCenterHint;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
         for (const auto& node : ir.Nodes) {
@@ -699,7 +856,10 @@ namespace {
                 auto isKnownSurfaceField = [&](const std::string& name) {
                     return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
                            std::find(optionalFields.begin(), optionalFields.end(), name) != optionalFields.end() ||
-                           name == "WorldPositionOffset";
+                           name == "WorldPositionOffset" ||
+                           name == "Displacement" ||
+                           name == "DisplacementMagnitude" ||
+                           name == "DisplacementCenter";
                 };
                 if (emission.Surface.size() < requiredFields.size()) Fail("MG_HLSL_SURFACE", "Surface lowering requires all six core surface fields", node.ID);
                 for (const auto& [name, expr] : emission.Surface) {
@@ -936,6 +1096,130 @@ namespace {
         }
         source.WPOFunction = wpoStream.str();
         function << source.WPOFunction;
+
+        // Emit shared KiteEvaluateDisplacement subgraph
+        std::ostringstream dispStream;
+        if (usesDisplacement) {
+            dispStream << "#ifndef KITE_MATERIAL_GRAPH_HAS_DISPLACEMENT\n#define KITE_MATERIAL_GRAPH_HAS_DISPLACEMENT 1\n#endif\n";
+        }
+        if (emitBindlessCompute) {
+            dispStream << "float KiteEvaluateDisplacement(float3 worldPos, float3 localPos, float3 worldNormal, float2 uv, float4 vertexColor, float timeSec, uint mg_paramBase) {\n";
+        } else {
+            dispStream << "float KiteEvaluateDisplacement(float3 worldPos, float3 localPos, float3 worldNormal, float2 uv, float4 vertexColor, float timeSec) {\n";
+        }
+        if (!usesDisplacement) {
+            dispStream << "    return 0.0;\n}\n";
+        } else {
+            bool dispHasTex = false;
+            const MaterialIRNode* outNodePtr = nullptr;
+            for (const auto& node : ir.Nodes) {
+                if (dispNodeIds.contains(node.ID) && nodeTextures.contains(node.ID)) {
+                    dispHasTex = true;
+                }
+                if (node.ID == ir.OutputNode) {
+                    outNodePtr = &node;
+                }
+            }
+            if (emitBindlessCompute && dispHasTex) {
+                dispStream << "    uint4 mg_BindlessTex0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 0u);\n"
+                           << "    uint4 mg_BindlessTex1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 16u);\n"
+                           << "    uint4 mg_BindlessSmp0 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 32u);\n"
+                           << "    uint4 mg_BindlessSmp1 = g_MaterialGraphParamHeap.Load4(mg_paramBase + 48u);\n";
+            }
+            if (emitBindlessCompute) {
+                dispStream << computeParamLoads.str();
+            }
+            dispStream << "    float2 graphUV = uv;\n"
+                       << "    float  g_KiteGraphTime = timeSec;\n"
+                       << "    float3 g_KiteGraphWorldPos = worldPos;\n"
+                       << "    float3 g_KiteGraphWorldNormal = worldNormal;\n"
+                       << "    float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);\n"
+                       << "    float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);\n"
+                       << "    float4 g_KiteGraphVertexColor = vertexColor;\n"
+                       << "    float2 g_KiteGraphUV1 = uv;\n"
+                       << "    float3 g_KiteGraphCameraPos = worldPos;\n"
+                       << "    float3 g_KiteGraphObjectPos = worldPos - localPos;\n"
+                       << "    float4 g_KiteGraphObjectBounds = float4(1.0, 1.0, 1.0, 1.0);\n"
+                       << "    float  g_KiteGraphInstanceRandom = 0.0;\n";
+
+            std::map<std::pair<uint64_t, std::string>, std::string> dispOutputs;
+            for (const auto& node : ir.Nodes) {
+                if (!dispNodeIds.contains(node.ID) || node.ID == ir.OutputNode) continue;
+                const auto* definition = definitions.Find(node.Type);
+                const auto* lowering = lowerings.Find(node.Type);
+                std::map<std::string, std::string> dispInputs;
+                for (const auto& input : node.Inputs) {
+                    std::string expr;
+                    if (input.Connection) {
+                        const auto found = dispOutputs.find({input.Connection->NodeID, input.Connection->Pin});
+                        if (found == dispOutputs.end()) {
+                            Fail("MG_DISP_INPUT", "Displacement input is unavailable in topological order", node.ID, input.Name);
+                        }
+                        expr = found->second;
+                        if (input.Conversion == MaterialInputConversion::ScalarSplat) {
+                            std::string comps;
+                            for (size_t i = 0; i < MaterialGraphInternal::Width(input.Type); ++i) {
+                                if (i) comps += ", ";
+                                comps += expr;
+                            }
+                            expr = TypeName(input.Type) + '(' + comps + ')';
+                        }
+                    } else {
+                        expr = Literal(*input.Default);
+                    }
+                    dispInputs.emplace(input.Name, std::move(expr));
+                }
+                std::optional<MaterialHLSLTexture> texOpt;
+                if (auto texIt = nodeTextures.find(node.ID); texIt != nodeTextures.end()) {
+                    texOpt = texIt->second;
+                }
+                const std::string dispTemp = "mg_disp_n" + std::to_string(node.ID) + "_temp";
+                MaterialHLSLNodeContext dispCtx{node, *definition, dispInputs, parameterSymbols,
+                    texOpt ? &texOpt->TextureSymbol : nullptr, texOpt ? &texOpt->SamplerSymbol : nullptr,
+                    dispTemp,
+                    (emitBindlessSpace9 || emitBindlessCompute), texOpt ? texOpt->Binding : 0u,
+                    emitBindlessCompute, nullptr};
+                MaterialHLSLNodeEmission dispEmission;
+                MaterialGraphDiagnostic dispDiag;
+                if (!lowering->Emit(dispCtx, dispEmission, dispDiag)) {
+                    if (dispDiag.Code.empty()) dispDiag.Code = "MG_DISP_EMIT";
+                    if (dispDiag.Message.empty()) dispDiag.Message = "Registered node lowering failed in Displacement";
+                    if (!dispDiag.NodeID) dispDiag.NodeID = node.ID;
+                    throw dispDiag;
+                }
+                dispStream << dispEmission.Statements;
+                if (!dispEmission.Statements.empty() && dispEmission.Statements.back() != '\n') dispStream << '\n';
+                for (const auto& [name, type] : node.Outputs) {
+                    const auto exprIt = dispEmission.Outputs.find(name);
+                    if (exprIt == dispEmission.Outputs.end() || exprIt->second.empty()) {
+                        Fail("MG_DISP_OUTPUT", "Missing Displacement lowering output expression", node.ID, name);
+                    }
+                    const auto sym = "mg_disp_n" + std::to_string(node.ID) + "_o" + std::to_string(dispOutputs.size());
+                    dispStream << "    " << TypeName(type) << ' ' << sym << " = " << exprIt->second << ";\n";
+                    dispOutputs.emplace(std::pair{node.ID, name}, sym);
+                }
+            }
+            auto resolveDispPin = [&](std::string_view pinName, std::string fallbackExpr) -> std::string {
+                if (!outNodePtr) return fallbackExpr;
+                for (const auto& pin : outNodePtr->Inputs) {
+                    if (pin.Name != pinName) continue;
+                    if (pin.Connection) {
+                        return dispOutputs.at({pin.Connection->NodeID, pin.Connection->Pin});
+                    }
+                    if (pin.Default) {
+                        return Literal(*pin.Default);
+                    }
+                    break;
+                }
+                return fallbackExpr;
+            };
+            const std::string dispHeightExpr = resolveDispPin("Displacement", "0.0");
+            const std::string dispMagExpr = resolveDispPin("DisplacementMagnitude", "0.0");
+            const std::string dispCenterExpr = resolveDispPin("DisplacementCenter", "0.5");
+            dispStream << "    return (" << dispHeightExpr << " - " << dispCenterExpr << ") * " << dispMagExpr << ";\n}\n";
+        }
+        source.DisplacementFunction = dispStream.str();
+        function << source.DisplacementFunction;
 
         if (source.UsesRefraction) {
             function << "#ifndef KITE_GRAPH_ALLOW_REFRACTION\n#define KITE_GRAPH_ALLOW_REFRACTION 1\n#endif\n";

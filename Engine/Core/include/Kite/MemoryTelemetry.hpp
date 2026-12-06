@@ -31,6 +31,7 @@ namespace Kite {
         NaniteFixedSlotPagePool,
         VSMPhysicalPagePool,
         VirtualSplatPool,
+        TessellationDiceQueue,
         TransientDeformedArena,
         RHITransientUnaliased,
         RHITransientAliased,

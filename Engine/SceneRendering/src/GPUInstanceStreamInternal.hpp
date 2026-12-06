@@ -19,6 +19,7 @@ namespace Kite::Detail {
         bool HasMotionHistory = false;
         bool CastsShadows = true;
         bool UseCustomShader = false;
+        bool UsesDisplacement = false;
         uint32_t DecalMask = 0u;
         uint32_t MaxWPOBits = 0u;
         uint8_t SelectedLOD = 0u;

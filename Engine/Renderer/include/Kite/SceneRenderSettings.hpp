@@ -175,6 +175,9 @@ namespace Kite {
         bool EnableVirtualGeometryStreaming = true;
         uint32_t VirtualGeometryPoolBudgetMB = 256u;
         uint32_t VirtualGeometryMaxPageUploadsPerFrame = 16u;
+        bool EnableNaniteTessellation = true;
+        float NaniteTessellationTargetEdgePx = 2.0f;
+        uint32_t NaniteTessellationMaxSubdiv = 4u;
 
         // M29 Cluster-DAG Virtual Shadow Maps
         bool EnableVirtualShadowMaps = true;

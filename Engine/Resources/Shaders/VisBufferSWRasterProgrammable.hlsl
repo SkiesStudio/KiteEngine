@@ -229,6 +229,11 @@ void CSVisBufferSWRasterProgrammable(uint3 gid : SV_GroupID, uint gtid : SV_Grou
         : (u_ClusterBaseOffset + gid.x);
 
     const GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
+    if ((u_ModeFlags & KITE_SWRASTER_MODE_INDIRECT_QUEUE) != 0u &&
+        (sc.Flags & KITE_SELECTED_CLUSTER_TESSELLATED) != 0u)
+    {
+        return;
+    }
     const GPUInstanceData inst = g_Instances[sc.InstanceIndex];
 
     gs_HashKey[gtid] = 0xFFFFFFFFu;

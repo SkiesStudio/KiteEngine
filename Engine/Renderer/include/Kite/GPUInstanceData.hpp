@@ -22,6 +22,7 @@ namespace Kite {
     inline constexpr uint32_t kGPUInstanceFlagInstancedFoliage = 1u << 12;
     inline constexpr uint32_t kGPUInstanceFlagDeformedArena    = 1u << 13;
     inline constexpr uint32_t kGPUInstanceFlagHasVPAGStreaming = 1u << 14;
+    inline constexpr uint32_t kGPUInstanceFlagHasDisplacement  = 1u << 15;
 
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;

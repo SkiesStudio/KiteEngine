@@ -88,6 +88,21 @@ namespace Kite::Passes {
                 return RenderPassResult::Failed("VisBufferSWRaster: PrepareProgrammable failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
             }
         }
+        if (runIndirect && m_Owner->m_TessDiceActiveForFrame) {
+            VisBufferTessDispatchInputs tessIn{};
+            tessIn.Base = swIn;
+            tessIn.Base.SWClusterQueue = m_Owner->m_DAGSelector.GetProgrammableQueueBuffer();
+            tessIn.Base.QueueDispatchArgs = m_Owner->m_DAGSelector.GetQueueDispatchArgsBuffer();
+            tessIn.Base.QueueDispatchArgsOffsetBytes = 5ull * sizeof(GPUBVHDispatchArg);
+            tessIn.DisplacementMagnitude = m_Owner->m_TessMaxDisplacementMagnitude;
+            tessIn.DisplacementCenter = m_Owner->m_TessDisplacementCenter;
+            tessIn.TargetEdgePixels = context.Settings ? context.Settings->NaniteTessellationTargetEdgePx : 2.0f;
+            tessIn.MaxSubdiv = context.Settings ? context.Settings->NaniteTessellationMaxSubdiv : 4u;
+            if (!m_Owner->m_SWRasterizer.PrepareTessellation(tessIn) ||
+                !m_Owner->m_SWRasterizer.DeclareTessellationReads(*context.Graph, GetName(), tessIn)) {
+                return RenderPassResult::Failed("VisBufferSWRaster: PrepareTessellation failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
+            }
+        }
         return {};
     }
 
@@ -112,6 +127,14 @@ namespace Kite::Passes {
             }
             if (m_Owner->m_Binding->FrameState && m_Owner->m_Binding->FrameState->DispatchCount) {
                 m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+            }
+        }
+        if (m_Owner->m_TessDiceActiveForFrame && m_Owner->m_SWRasterizer.IsTessellationPrepared()) {
+            if (!m_Owner->m_SWRasterizer.RecordTessellationDice(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferSWRaster: RecordTessellationDice failed");
+            }
+            if (m_Owner->m_Binding->FrameState && m_Owner->m_Binding->FrameState->DispatchCount) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 2u;
             }
         }
         return {};

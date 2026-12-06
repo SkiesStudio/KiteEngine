@@ -157,8 +157,9 @@ namespace Kite {
     inline constexpr uint32_t kVisMaterialFlagPackedORM      = 1u << 9;
     inline constexpr uint32_t kVisMaterialFlagCutout         = 1u << 10;
     inline constexpr uint32_t kVisMaterialFlagQuantizedCDAG  = 1u << 11;
-    inline constexpr uint32_t kVisMaterialFlagDeformedArena  = 1u << 12;
-    inline constexpr uint32_t kVisMaterialFlagVPAGPagePool   = 1u << 13;
+    inline constexpr uint32_t kVisMaterialFlagDeformedArena    = 1u << 12;
+    inline constexpr uint32_t kVisMaterialFlagVPAGPagePool     = 1u << 13;
+    inline constexpr uint32_t kVisMaterialFlagHasDisplacement  = 1u << 14;
 
     /// Byte-locked 32-byte per-draw visibility record in `space8` (`g_VisDrawRecords`).
     struct alignas(16) VisDrawRecord {

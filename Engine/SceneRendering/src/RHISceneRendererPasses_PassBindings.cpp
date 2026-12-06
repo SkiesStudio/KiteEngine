@@ -260,7 +260,7 @@ namespace Kite {
             }
             const bool useVisBufferSW =
                 m_VisibilityBufferScenePass->IsSWRasterAvailable() &&
-                settings.NaniteSWThresholdPx > 0.0f;
+                (settings.NaniteSWThresholdPx > 0.0f || settings.EnableNaniteTessellation);
             if (useVisBufferSW) {
                 vb.EnableSWRasterAndDepthExport = true;
                 vb.VisBuffer64UsesBufferFallback =

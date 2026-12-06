@@ -603,4 +603,49 @@ namespace Kite::Passes {
         return {};
     }
 
+    uint32_t VisibilityBufferScenePass::ApplyTessellationFramePolicy(const RenderPassContext& context,
+                                                                     bool enableSWExport,
+                                                                     bool& ioSWActive) {
+        m_LastTessellatedInstanceCount = 0u;
+        m_TessDiceActiveForFrame = false;
+        m_LastTessellationActive = false;
+        m_TessMaxDisplacementMagnitude = 0.0f;
+        m_TessDisplacementCenter = 0.5f;
+
+        if (!context.World || !context.Settings || !context.Settings->EnableNaniteTessellation) {
+            return 0u;
+        }
+        uint32_t dispCount = 0u;
+        float maxDisp = 0.0f;
+        float centerAccum = 0.0f;
+        for (const auto& meshInst : context.World->Meshes) {
+            const auto& matRec = context.World->GetMaterialRecord(meshInst);
+            const float instMag = std::max(meshInst.MaxDisplacementExtent, matRec.MaxDisplacementExtent);
+            if (matRec.UsesDisplacement || instMag > 0.0f) {
+                ++dispCount;
+                maxDisp = std::max(maxDisp, (instMag > 0.0f) ? instMag : 0.25f);
+                centerAccum += matRec.DisplacementCenter;
+            }
+        }
+        for (const auto& batch : context.World->InstancedBatches) {
+            if (!batch.Visible || !batch.Instances || batch.Instances->empty()) continue;
+            if (batch.Material.UsesDisplacement || batch.Material.MaxDisplacementExtent > 0.0f) {
+                const uint32_t n = static_cast<uint32_t>(batch.Instances->size());
+                dispCount += n;
+                maxDisp = std::max(maxDisp, (batch.Material.MaxDisplacementExtent > 0.0f) ? batch.Material.MaxDisplacementExtent : 0.25f);
+                centerAccum += batch.Material.DisplacementCenter * static_cast<float>(n);
+            }
+        }
+        m_LastTessellatedInstanceCount = dispCount;
+        if (dispCount == 0u || !enableSWExport || !IsSWRasterAvailable() || !m_SWRasterizer.IsTessellationReady()) {
+            return 0u;
+        }
+        m_TessDiceActiveForFrame = true;
+        m_LastTessellationActive = true;
+        m_TessMaxDisplacementMagnitude = maxDisp;
+        m_TessDisplacementCenter = centerAccum / static_cast<float>(dispCount);
+        ioSWActive = true;
+        return kDAGCutFlagEnableTessellation;
+    }
+
 } // namespace Kite::Passes

@@ -558,6 +558,8 @@ namespace Kite::Passes {
         m_FramePrepared = false;
         m_HasEligibleDraws = false;
         m_SWRasterActiveForFrame = false;
+        m_ProgSWRasterActiveForFrame = false;
+        m_TessDiceActiveForFrame = false;
         m_BinnedResolveActive = false;
         m_DeclaredCullMask = 0u;
         m_ActiveCullMask = 0u;

@@ -77,6 +77,25 @@ namespace Kite {
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
     };
 
+    /// Byte-locked 16-byte GPU adaptive tessellation dicer telemetry counters (`u1, space2`).
+    struct alignas(16) VisBufferTessStats {
+        uint32_t ClustersDispatched = 0u;
+        uint32_t MicroTrianglesGenerated = 0u;
+        uint32_t MicroTrianglesRasterized = 0u;
+        uint32_t PixelsWritten = 0u;
+
+        bool operator==(const VisBufferTessStats&) const = default;
+    };
+    static_assert(sizeof(VisBufferTessStats) == 16, "VisBufferTessStats must be 16 bytes");
+
+    struct VisBufferTessDispatchInputs {
+        VisBufferSWDispatchInputs Base{};
+        float DisplacementMagnitude = 0.25f;
+        float DisplacementCenter = 0.5f;
+        float TargetEdgePixels = 2.0f;
+        uint32_t MaxSubdiv = 4u;
+    };
+
     /**
      * @brief M26-D1.1 / M26-D1.2 64-bit Standard-Z InterlockedMin Compute Software Micro-Polygon Rasterizer
      *        and Unified HW/SW `VisBufferDepthExport` merger.
@@ -103,6 +122,11 @@ namespace Kite {
             return m_Initialized && (m_ProgImageReady || m_ProgBufferReady);
         }
         bool IsProgrammablePrepared() const { return m_ProgPrepared; }
+        bool IsTessellationReady() const {
+            return m_Initialized && (m_TessImageReady || m_TessBufferReady);
+        }
+        bool IsTessellationPrepared() const { return m_TessPrepared; }
+        uint64_t GetTessDiceQueueBytes() const { return m_TessDiceQueueBytes; }
         bool UsesBufferFallbackByDefault() const { return m_DefaultUseBufferFallback; }
         bool HasDepthExportPipelines() const { return m_DepthExportImageReady || m_DepthExportBufferReady; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
@@ -141,6 +165,16 @@ namespace Kite {
                                                      const VisBufferSWDispatchInputs& inputs) const;
 
         KITE_API bool RecordProgrammableRaster(RHI::RHICommandBuffer& commands);
+
+        KITE_API bool PrepareTessellation(const VisBufferTessDispatchInputs& inputs);
+
+        KITE_API bool DeclareTessellationReads(RenderGraph& graph,
+                                               std::string_view passName,
+                                               const VisBufferTessDispatchInputs& inputs) const;
+
+        KITE_API bool RecordTessellationDice(RHI::RHICommandBuffer& commands);
+
+        KITE_API bool ReadbackTessStats(VisBufferTessStats& outStats) const;
 
         KITE_API bool PrepareDepthExport(const VisBufferDepthExportInputs& inputs,
                                          bool advanceFrameSlot = false);
@@ -181,7 +215,9 @@ namespace Kite {
             RHI::RHIBuffer ClearConstantsBuffer;
             RHI::RHIBuffer RasterConstantsBuffer;
             RHI::RHIBuffer ProgRasterConstantsBuffer;
+            RHI::RHIBuffer TessConstantsBuffer;
             RHI::RHIBuffer StatsBuffer;
+            RHI::RHIBuffer TessStatsBuffer;
             RHI::RHIBuffer DepthExportConstantsBuffer;
             nri::DescriptorSet* ClearImageSpace2Set = nullptr;
             nri::DescriptorSet* ClearBufferSpace2Set = nullptr;
@@ -192,6 +228,10 @@ namespace Kite {
             nri::DescriptorSet* ProgRasterBufferSpace2Set = nullptr;
             nri::DescriptorSet* ProgRasterSpace8Set = nullptr;
             nri::DescriptorSet* ProgRasterSpace9Set = nullptr;
+            nri::DescriptorSet* TessImageSpace2Set = nullptr;
+            nri::DescriptorSet* TessBufferSpace2Set = nullptr;
+            nri::DescriptorSet* TessSpace8Set = nullptr;
+            nri::DescriptorSet* TessSpace9Set = nullptr;
             nri::DescriptorSet* DepthExportImageSpace8Set = nullptr;
             nri::DescriptorSet* DepthExportBufferSpace8Set = nullptr;
         };
@@ -199,6 +239,8 @@ namespace Kite {
         bool CreatePipelines();
         bool CreateProgrammablePipelines();
         void ShutdownProgrammable();
+        bool CreateTessellationPipelines();
+        void ShutdownTessellation();
         bool InitSlots();
         bool ResolveUseBufferFallback(const VisBufferSWTarget& target, bool& outUseBuffer) const;
         nri::Pipeline* GetOrCreateDepthExportPipeline(nri::Format depthFormat, bool useBufferFallback);
@@ -302,6 +344,36 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveProgVGPagePoolLease;
         RHI::RHIResourceLease m_ActiveProgQueueLease;
         RHI::RHIResourceLease m_ActiveProgDispatchArgsLease;
+
+        bool m_TessImageReady = false;
+        bool m_TessBufferReady = false;
+        bool m_TessPrepared = false;
+        bool m_TessPreparedUseBuffer = false;
+        bool m_TessPreparedUseIndirectQueue = false;
+        uint32_t m_TessPreparedClusterCount = 0u;
+        uint64_t m_TessPreparedQueueArgsOffset = 0ull;
+        uint64_t m_TessDiceQueueBytes = 0ull;
+        nri::Pipeline* m_TessClearStatsImagePSO = nullptr;
+        nri::Pipeline* m_TessClearStatsBufferPSO = nullptr;
+        nri::Pipeline* m_TessDiceImagePSO = nullptr;
+        nri::Pipeline* m_TessDiceBufferPSO = nullptr;
+        nri::Texture* m_ActiveTessImageNative = nullptr;
+        nri::Buffer* m_ActiveTessBufferNative = nullptr;
+        nri::Buffer* m_ActiveTessInstancesNative = nullptr;
+        nri::Buffer* m_ActiveTessSelectedClustersNative = nullptr;
+        nri::Buffer* m_ActiveTessArenaNative = nullptr;
+        nri::Buffer* m_ActiveTessDeformedArenaNative = nullptr;
+        nri::Buffer* m_ActiveTessVGPagePoolNative = nullptr;
+        nri::Buffer* m_ActiveTessQueueNative = nullptr;
+        nri::Buffer* m_ActiveTessDispatchArgsNative = nullptr;
+        RHI::RHIResourceLease m_ActiveTessTargetLease;
+        RHI::RHIResourceLease m_ActiveTessInstancesLease;
+        RHI::RHIResourceLease m_ActiveTessSelectedClustersLease;
+        RHI::RHIResourceLease m_ActiveTessArenaLease;
+        RHI::RHIResourceLease m_ActiveTessDeformedArenaLease;
+        RHI::RHIResourceLease m_ActiveTessVGPagePoolLease;
+        RHI::RHIResourceLease m_ActiveTessQueueLease;
+        RHI::RHIResourceLease m_ActiveTessDispatchArgsLease;
     };
 
 } // namespace Kite

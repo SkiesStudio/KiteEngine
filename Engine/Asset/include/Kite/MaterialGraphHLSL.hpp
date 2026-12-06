@@ -51,6 +51,7 @@ namespace Kite {
         std::string Declarations;
         std::string SurfaceFunction;
         std::string WPOFunction;
+        std::string DisplacementFunction;
         std::vector<MaterialHLSLParameter> Parameters;
         std::vector<MaterialHLSLTexture> Textures;
         std::string SemanticKey;
@@ -65,6 +66,9 @@ namespace Kite {
         bool UsesBindlessCompute = false;
         bool UsesDualCoatAndSheen = false;
         bool UsesWPO = false;
+        bool UsesDisplacement = false;
+        float DisplacementMagnitudeHint = 0.0f;
+        float DisplacementCenterHint = 0.5f;
         bool UsesSceneDepth = false;
         std::vector<MaterialHLSLParamField> ComputeParamLayout;
         uint32_t ComputeParamPayloadBytes = 64u;

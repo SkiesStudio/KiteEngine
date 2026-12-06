@@ -340,8 +340,11 @@ namespace Kite {
                 deformedSkins->SplineMeshAllocations[meshIdx].Valid;
 
             const float maxWPO = std::max(0.0f, meshInst.MaxWPOExtent);
+            const float maxDisp = std::max({ 0.0f, meshInst.MaxDisplacementExtent, matRec.MaxDisplacementExtent });
+            const bool usesDisp = matRec.UsesDisplacement || (maxDisp > 0.0f);
+            const float totalOffsetExtent = maxWPO + maxDisp;
             uint32_t maxWPOBits = 0u;
-            std::memcpy(&maxWPOBits, &maxWPO, sizeof(maxWPOBits));
+            std::memcpy(&maxWPOBits, &totalOffsetExtent, sizeof(maxWPOBits));
             const uint64_t geomGen64 = nativeView->GetGeometryGeneration();
             const uint32_t geomGen = static_cast<uint32_t>(geomGen64 & 0xFFFFFFFFull);
             const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(nativeView->GetLODCount(), 255u));
@@ -379,6 +382,7 @@ namespace Kite {
                 meta.MaxWPOBits == maxWPOBits &&
                 meta.CastsShadows == meshInst.CastsShadows &&
                 meta.UseCustomShader == matRec.UseCustomShader &&
+                meta.UsesDisplacement == usesDisp &&
                 meta.ArenaHandle.Valid == geo.Valid &&
                 (!geo.Valid || (meta.ArenaHandle.VertexByteOffset == geo.VertexByteOffset &&
                                 meta.ArenaHandle.IndexByteOffset == geo.IndexByteOffset &&
@@ -397,9 +401,9 @@ namespace Kite {
                     nativeView->GetBoundingMin(),
                     nativeView->GetBoundingMax(),
                     meshInst.WorldTransform);
-                data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius + maxWPO);
+                data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius + totalOffsetExtent);
                 data.LocalBoundsMinAndScale = glm::vec4(nativeView->GetBoundingMin(), sphere.MaxAxisScale);
-                data.LocalBoundsMaxAndPad = glm::vec4(nativeView->GetBoundingMax(), maxWPO);
+                data.LocalBoundsMaxAndPad = glm::vec4(nativeView->GetBoundingMax(), totalOffsetExtent);
 
                 const uint64_t uuidVal = static_cast<uint64_t>(meshInst.StableUUID);
                 data.IdentityAndGeneration = glm::uvec4(
@@ -419,6 +423,7 @@ namespace Kite {
                 if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
                 if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
                 if (maxWPO > 0.0f) flags |= kGPUInstanceFlagHasWPO;
+                if (usesDisp) flags |= kGPUInstanceFlagHasDisplacement;
 
                 uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
                 data.MaterialAndFlags = glm::uvec4(0u, packedSurfCull, flags, bucketKey);
@@ -497,6 +502,7 @@ namespace Kite {
                 meta.HasMotionHistory = meshInst.HasMotionHistory;
                 meta.CastsShadows = meshInst.CastsShadows;
                 meta.UseCustomShader = matRec.UseCustomShader;
+                meta.UsesDisplacement = usesDisp;
                 meta.DecalMask = meshInst.DecalReceiverMask;
                 meta.MaxWPOBits = maxWPOBits;
                 meta.SelectedLOD = selectedLOD;

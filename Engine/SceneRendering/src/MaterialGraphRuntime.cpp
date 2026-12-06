@@ -350,6 +350,9 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
                 return Fail(error,"MG_RELOAD_PIPELINE","Native particle mesh pipeline validation failed",{},"NativePipeline");
         }
     }
+    native->UsesDisplacement = candidate.Program.Graph.UsesDisplacement;
+    native->DisplacementMagnitudeHint = candidate.Program.Graph.DisplacementMagnitudeHint;
+    native->DisplacementCenterHint = candidate.Program.Graph.DisplacementCenterHint;
     if (candidate.Program.VisMaterialEvalEligibility.Eligible &&
         candidate.Program.VisMaterialEvalCS.IsValid() &&
         candidate.Program.VisMaterialEvalLayoutHash32 != 0u) {

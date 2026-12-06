@@ -731,14 +731,16 @@ namespace Kite::Passes {
             const bool histHiZValid = viewRes.OcclusionHiZ.IsHistoryValid(
                 viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
 
-            const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
-                                  (context.Settings->NaniteSWThresholdPx > 0.0f ||
-                                   (!m_Owner->m_UseMeshShaderForFrame && b.VGBindings.Active));
+            bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
+                            (context.Settings->NaniteSWThresholdPx > 0.0f ||
+                             (!m_Owner->m_UseMeshShaderForFrame && b.VGBindings.Active));
+            const uint32_t tessCutFlags = m_Owner->ApplyTessellationFramePolicy(context, b.EnableSWRasterAndDepthExport, swActive);
             const bool progSWActive = swActive && m_Owner->m_SWRasterizer.IsProgrammableReady();
             m_Owner->m_ProgSWRasterActiveForFrame = progSWActive;
             const RHI::RHIBuffer* vgPool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
             uint32_t cutFlags = kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone |
-                                kDAGCutFlagEnableQueueRoute | (progSWActive ? kDAGCutFlagEnableProgSW : 0u);
+                                kDAGCutFlagEnableQueueRoute | tessCutFlags |
+                                (progSWActive ? kDAGCutFlagEnableProgSW : 0u);
             if (b.VGBindings.Active) {
                 cutFlags |= kDAGCutFlagEnableVPAGStreaming;
                 if (!m_Owner->m_UseMeshShaderForFrame && swActive) {

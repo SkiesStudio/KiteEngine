@@ -415,6 +415,76 @@ namespace Kite {
                 bool instanceFailed = false;
                 MaterialGraphDiagnostic instanceDiag;
 
+                bool usesDisplacement = false;
+                float dispMagHint = 0.0f;
+                float dispCenterHint = 0.5f;
+                auto inspectDocDisplacement = [&](const MaterialGraphDocument& d) {
+                    const MaterialGraphNode* outNode = nullptr;
+                    for (const auto& n : d.Nodes) {
+                        if (n.Type == "PBRMasterOutput") { outNode = &n; break; }
+                    }
+                    if (!outNode) return;
+                    const MaterialGraphPin* dispPin = nullptr;
+                    const MaterialGraphPin* magPin = nullptr;
+                    const MaterialGraphPin* centerPin = nullptr;
+                    for (const auto& inp : outNode->Inputs) {
+                        if (inp.Name == "Displacement") dispPin = &inp;
+                        else if (inp.Name == "DisplacementMagnitude") magPin = &inp;
+                        else if (inp.Name == "DisplacementCenter") centerPin = &inp;
+                    }
+                    auto findConn = [&](std::string_view pinName) -> std::optional<uint64_t> {
+                        for (const auto& c : d.Connections) {
+                            if (c.To.NodeID == outNode->ID && c.To.Pin == pinName) {
+                                return c.From.NodeID;
+                            }
+                        }
+                        return std::nullopt;
+                    };
+                    auto hasNonZeroDefault = [](const MaterialGraphPin* pin) {
+                        if (!pin || !pin->Default) return false;
+                        for (float v : pin->Default->Components) {
+                            if (std::abs(v) > 1e-6f) return true;
+                        }
+                        return false;
+                    };
+                    const auto dispFrom = findConn("Displacement");
+                    const auto magFrom = findConn("DisplacementMagnitude");
+                    const auto centerFrom = findConn("DisplacementCenter");
+                    if (!dispFrom && !hasNonZeroDefault(dispPin) && !magFrom && !hasNonZeroDefault(magPin)) {
+                        return;
+                    }
+                    usesDisplacement = true;
+                    auto tryConstNode = [&](uint64_t nodeID, float& outVal) -> bool {
+                        for (const auto& n : d.Nodes) {
+                            if (n.ID != nodeID || n.Type != "Constant") continue;
+                            for (const auto& prop : n.Properties) {
+                                if (prop.Name == "value" && std::holds_alternative<MaterialValue>(prop.Value)) {
+                                    const auto& mv = std::get<MaterialValue>(prop.Value);
+                                    if (!mv.Components.empty()) {
+                                        outVal = mv.Components[0];
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        return false;
+                    };
+                    float magVal = 0.25f;
+                    if (magFrom) {
+                        float v = 0.25f;
+                        if (tryConstNode(*magFrom, v)) magVal = std::max(0.0f, std::abs(v));
+                    } else if (magPin && magPin->Default && !magPin->Default->Components.empty()) {
+                        magVal = std::max(0.0f, std::abs(magPin->Default->Components[0]));
+                    }
+                    dispMagHint = (magVal > 1e-6f) ? magVal : 0.25f;
+                    if (centerFrom) {
+                        float v = 0.5f;
+                        if (tryConstNode(*centerFrom, v)) dispCenterHint = v;
+                    } else if (centerPin && centerPin->Default && !centerPin->Default->Components.empty()) {
+                        dispCenterHint = centerPin->Default->Components[0];
+                    }
+                };
+
                 if (!matComp.AssetPath.empty() && matComp.AssetPath != "__studio_private_preview__") {
                     if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(matComp.AssetPath)) {
                         matComp.SurfaceType = StringToSurfaceType(builtinDoc->SurfaceType);
@@ -423,6 +493,7 @@ namespace Kite {
                         matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                             : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                             : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                        inspectDocDisplacement(*builtinDoc);
                     } else {
                         const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
                         const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
@@ -435,6 +506,7 @@ namespace Kite {
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                                inspectDocDisplacement(doc);
                             }
                         } else if (fmt == MaterialAssetFormat::Instance) {
                             if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
@@ -445,6 +517,7 @@ namespace Kite {
                                 matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
                                     : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
                                     : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                                inspectDocDisplacement(resolvedInstance.EffectiveMasterGraph);
                             } else {
                                 instanceFailed = true;
                             }
@@ -522,6 +595,9 @@ namespace Kite {
                 out.Emission = matComp.EmissionIntensity;
                 out.TileScale = glm::vec2(mc.TileScale);
                 out.PatternMode = mc.PatternMode;
+                out.UsesDisplacement = usesDisplacement;
+                out.MaxDisplacementExtent = dispMagHint;
+                out.DisplacementCenter = dispCenterHint;
                 return out;
             }
 

@@ -320,10 +320,18 @@ void EmitSelectedClusterVPAG(
     uint qKind = forceVPAGSW ? KITE_CLUSTER_QUEUE_SW : KiteClassifyClusterQueue(node, inst, inp, cut);
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
     bool queueRouteOn = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u;
-    bool progSW = queueRouteOn &&
+    bool isTessellated = queueRouteOn &&
+                         ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_TESSELLATION) != 0u) &&
+                         ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) &&
+                         ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) == 0u) &&
+                         ((inp.MaterialFlags & 2u) == 0u || (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u);
+    if (isTessellated) {
+        qKind = KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+    }
+    bool progSW = !isTessellated && queueRouteOn &&
                   ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u) &&
                   (qKind == KITE_CLUSTER_QUEUE_PROGRAMMABLE);
-    bool stdSW = forceVPAGSW || (queueRouteOn && qKind == KITE_CLUSTER_QUEUE_SW);
+    bool stdSW = !isTessellated && (forceVPAGSW || (queueRouteOn && qKind == KITE_CLUSTER_QUEUE_SW));
 
     GPUSelectedCluster sc;
     sc.InstanceIndex = inp.InstanceIndex;
@@ -332,8 +340,9 @@ void EmitSelectedClusterVPAG(
     sc.IndexCount = idxCount;
     sc.BaseVertex = baseVertex;
     sc.MaterialIndex = inp.MaterialIndex;
-    sc.Flags = (((stdSW || progSW) ? KITE_SELECTED_CLUSTER_SW_RASTER : 0u) |
+    sc.Flags = (((stdSW || progSW || isTessellated) ? KITE_SELECTED_CLUSTER_SW_RASTER : 0u) |
         (progSW ? KITE_SELECTED_CLUSTER_SW_PROG : 0u) |
+        (isTessellated ? KITE_SELECTED_CLUSTER_TESSELLATED : 0u) |
         (isDeformed ? KITE_SELECTED_CLUSTER_DEFORMED_ARENA : 0u) |
         (useVPAG ? KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL : 0u) |
         (vpagCoarserFallback ? KITE_SELECTED_CLUSTER_COARSER_CUT : 0u));
@@ -509,7 +518,13 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
                               ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
     uint discreteQueueKind = KITE_CLUSTER_QUEUE_HW;
     uint discreteExtraFlags = 0u;
-    if (!enableProgSW) {
+    bool isDiscreteTess = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_TESSELLATION) != 0u) &&
+                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_DISPLACEMENT) != 0u) &&
+                          ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) == 0u);
+    if (isDiscreteTess) {
+        discreteQueueKind = KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+        discreteExtraFlags = KITE_SELECTED_CLUSTER_SW_RASTER | KITE_SELECTED_CLUSTER_TESSELLATED;
+    } else if (!enableProgSW) {
         bool isProgrammable = isCutout || isGraphOrCustomWPO || (inst.LocalBoundsMaxAndPad.w > 0.0f);
         discreteQueueKind = isProgrammable ? KITE_CLUSTER_QUEUE_PROGRAMMABLE : KITE_CLUSTER_QUEUE_HW;
     } else if (isCutout && !isGraphOrCustomWPO && cut.CullThresholds.z > 0.0f) {

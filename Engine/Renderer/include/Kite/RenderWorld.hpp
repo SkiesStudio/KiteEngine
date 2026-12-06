@@ -124,6 +124,9 @@ namespace Kite {
         bool AbsorptionEnabled = false;
         glm::vec3 AbsorptionColor{ 0.0f };
         float Dispersion = 0.0f;
+        bool UsesDisplacement = false;
+        float MaxDisplacementExtent = 0.0f;
+        float DisplacementCenter = 0.5f;
     };
 
     inline constexpr uint32_t kInvalidRenderTableIndex = UINT32_MAX;
@@ -189,6 +192,7 @@ namespace Kite {
         glm::mat4 PrevWorldTransform{ 1.0f };
         uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         float MaxWPOExtent = 0.0f;
+        float MaxDisplacementExtent = 0.0f;
         bool HasMotionHistory = false;
         bool CastsShadows = true;
         bool Selected = false;

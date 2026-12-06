@@ -123,6 +123,7 @@ namespace Kite {
         m_ActiveSWQueueLease.Reset();
         m_ActiveDispatchArgsLease.Reset();
         ShutdownProgrammable();
+        ShutdownTessellation();
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
@@ -379,6 +380,7 @@ namespace Kite {
 
         if (m_ImageReady || m_BufferReady) {
             (void)CreateProgrammablePipelines();
+            (void)CreateTessellationPipelines();
         }
         return m_ImageReady || m_BufferReady;
     }
@@ -387,15 +389,18 @@ namespace Kite {
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
-        if (m_ProgImageReady || m_ProgBufferReady) {
+        if (m_ProgImageReady || m_ProgBufferReady || m_TessImageReady || m_TessBufferReady) {
+            const uint32_t space9SetsPerSlot =
+                ((m_ProgImageReady || m_ProgBufferReady) ? 1u : 0u) +
+                ((m_TessImageReady || m_TessBufferReady) ? 1u : 0u);
             ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
-                (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 64u,
-                24u);
-            ringDesc.PoolDesc.MaxStorageTextures = 16u;
-            ringDesc.PoolDesc.MaxStructuredBuffers = 64u;
-            ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
-            ringDesc.PoolDesc.MaxConstantBuffers = 16u;
-            ringDesc.PoolDesc.MaxSamplers = std::max(32u, m_Space9Budget.MaxSamplers + 8u);
+                space9SetsPerSlot * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u),
+                40u);
+            ringDesc.PoolDesc.MaxStorageTextures = 24u;
+            ringDesc.PoolDesc.MaxStructuredBuffers = 96u;
+            ringDesc.PoolDesc.MaxStorageStructuredBuffers = 36u;
+            ringDesc.PoolDesc.MaxConstantBuffers = 24u;
+            ringDesc.PoolDesc.MaxSamplers = space9SetsPerSlot * std::max(32u, m_Space9Budget.MaxSamplers + 8u);
         } else {
             ringDesc.PoolDesc.MaxDescriptorSets = 12u;
             ringDesc.PoolDesc.MaxStorageTextures = 12u;
@@ -428,12 +433,18 @@ namespace Kite {
                 !s.ProgRasterConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
                     sizeof(VisBufferSWRasterConstants), RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_ProgRasterCB_" + std::to_string(i)), &initRaster) ||
+                !s.TessConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(VisBufferSWRasterConstants), RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_TessCB_" + std::to_string(i)), &initRaster) ||
                 !s.DepthExportConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
                     sizeof(VisBufferDepthExportConstants), RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_DepthExportCB_" + std::to_string(i)), &initExport) ||
                 !s.StatsBuffer.Init(RHI::RHIBufferDesc::Structured(
                     4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
-                    m_Desc.DebugName + "_Stats_" + std::to_string(i)))) {
+                    m_Desc.DebugName + "_Stats_" + std::to_string(i))) ||
+                !s.TessStatsBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_TessStats_" + std::to_string(i)))) {
                 m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating per-slot buffers.";
                 return false;
             }
@@ -484,6 +495,29 @@ namespace Kite {
                 s.ProgRasterSpace9Set = pool->AllocateDescriptorSet(progOwner, 2u);
                 if (!s.ProgRasterSpace8Set || !s.ProgRasterSpace9Set) {
                     m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating programmable space8/space9 sets.";
+                    return false;
+                }
+            }
+            if (m_TessImageReady) {
+                s.TessImageSpace2Set = pool->AllocateDescriptorSet(m_ProgRasterImageLayout, 0u);
+                if (!s.TessImageSpace2Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating tessellation image space2 set.";
+                    return false;
+                }
+            }
+            if (m_TessBufferReady) {
+                s.TessBufferSpace2Set = pool->AllocateDescriptorSet(m_ProgRasterBufferLayout, 0u);
+                if (!s.TessBufferSpace2Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating tessellation buffer space2 set.";
+                    return false;
+                }
+            }
+            if (m_TessImageReady || m_TessBufferReady) {
+                RHI::RHIPipelineLayout& tessOwner = m_TessImageReady ? m_ProgRasterImageLayout : m_ProgRasterBufferLayout;
+                s.TessSpace8Set = pool->AllocateDescriptorSet(tessOwner, 1u);
+                s.TessSpace9Set = pool->AllocateDescriptorSet(tessOwner, 2u);
+                if (!s.TessSpace8Set || !s.TessSpace9Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating tessellation space8/space9 sets.";
                     return false;
                 }
             }
@@ -555,6 +589,7 @@ namespace Kite {
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
         m_Prepared = false;
         m_ProgPrepared = false;
+        m_TessPrepared = false;
         m_DepthExportPrepared = false;
         return m_ActiveSlot < m_Slots.size();
     }

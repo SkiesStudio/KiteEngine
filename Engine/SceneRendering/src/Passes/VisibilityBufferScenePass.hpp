@@ -388,6 +388,9 @@ namespace Kite::Passes {
         bool WasLastTwoPhaseHiZUsed() const { return m_LastUsedTwoPhaseHiZ; }
         bool WasLastSWRasterActive() const { return m_LastSWRasterActive; }
         bool WasLastMeshShaderUsed() const { return m_LastUsedMeshShader; }
+        bool WasLastTessellationActive() const { return m_LastTessellationActive; }
+        uint32_t GetLastTessellatedInstanceCount() const { return m_LastTessellatedInstanceCount; }
+        uint64_t GetTessDiceQueueBytes() const { return m_SWRasterizer.GetTessDiceQueueBytes(); }
         uint32_t GetLastDAGCandidateCount() const { return m_LastDAGInputCount; }
         uint32_t GetLastActiveCullMask() const { return m_LastActiveCullMask; }
         uint32_t GetLastActiveWPOCount() const { return m_LastActiveWPOCount; }
@@ -442,6 +445,7 @@ namespace Kite::Passes {
         bool EnsureCullerInitialized(uint32_t cullIdx);
         bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         bool EnsureDeformedCullerInitialized(uint32_t deformIdx);
+        uint32_t ApplyTessellationFramePolicy(const RenderPassContext& context, bool enableSWExport, bool& ioSWActive);
         RenderPassResult ConfigureDeformedAndSplineMeshes(const RenderPassContext& context);
         RenderPassResult ConfigureInstancedBatches(const RenderPassContext& context);
         RenderPassResult PrepareInstancedBatches(const RenderPassContext& context,
@@ -488,12 +492,17 @@ namespace Kite::Passes {
         bool m_SWRasterAvailable = false;
         bool m_SWRasterActiveForFrame = false;
         bool m_ProgSWRasterActiveForFrame = false;
+        bool m_TessDiceActiveForFrame = false;
         bool m_NaniteVisualizeAvailable = false;
         bool m_BinnedResolveActive = false;
         bool m_LastUsedBinnedResolve = false;
         bool m_LastUsedTwoPhaseHiZ = false;
         bool m_LastSWRasterActive = false;
         bool m_LastUsedMeshShader = false;
+        bool m_LastTessellationActive = false;
+        uint32_t m_LastTessellatedInstanceCount = 0u;
+        float m_TessMaxDisplacementMagnitude = 0.25f;
+        float m_TessDisplacementCenter = 0.5f;
         uint32_t m_LastDAGInputCount = 0u;
         uint32_t m_LastActiveCullMask = 0u;
         uint32_t m_LastActiveWPOCount = 0u;

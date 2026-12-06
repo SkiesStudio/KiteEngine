@@ -454,6 +454,8 @@ namespace Kite {
             m_DescriptorRing.StampActiveCompletion(token);
         }
         m_Prepared = false;
+        m_ProgPrepared = false;
+        m_TessPrepared = false;
         m_DepthExportPrepared = false;
     }
 

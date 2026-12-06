@@ -102,6 +102,7 @@ add_library(KiteSceneRendering OBJECT
     src/VisBufferSWRasterizer.cpp
     src/VisBufferSWRasterizer_RecordAndReadback.cpp
     src/VisBufferSWRasterizer_Programmable.cpp
+    src/VisBufferSWRasterizer_Tessellation.cpp
     src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/VisibilityBufferScenePass_DAGSelect.cpp
