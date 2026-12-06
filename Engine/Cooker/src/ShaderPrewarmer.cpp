@@ -2,8 +2,11 @@
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/RHI/RHIPresentationContext.hpp>
 #include <Kite/RHI/RHIShader.hpp>
@@ -758,8 +761,49 @@ namespace Kite {
         }
 
         // -----------------------------------------------------------------
-        // 2. Reachable MaterialGraph Assets (13 blobs + 5 merged reflections)
+        // 2. Reachable MaterialGraph & MaterialInstance (StaticSwitch) Assets
         // -----------------------------------------------------------------
+        std::unordered_set<std::string> seenMaterialVariants;
+        auto prewarmMaterialGraphDoc = [&](const MaterialGraphDocument& doc, const std::string& labelPrefix) -> bool {
+            MaterialGraphDiagnostic diag;
+            MaterialHLSLSource hlsl;
+            std::string semanticKey = doc.Name;
+            if (MaterialGraphHLSL::Lower(doc, hlsl, &diag)) {
+                semanticKey = hlsl.SemanticKey;
+            }
+            const std::string variantKey = std::to_string(doc.Identity) + "|" + semanticKey + "|" + doc.SurfaceType;
+            if (!seenMaterialVariants.insert(variantKey).second) {
+                return true;
+            }
+            for (const auto fmt : targetFormats) {
+                const RHI::RHIType backendType = (fmt == RHI::RHIShaderFormat::SPIRV)
+                    ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
+                std::vector<RHI::RHIShaderCompileDesc> descs;
+                if (!MaterialGraphProgram::EnumerateCompileDescs(
+                        doc, fmt, descs, &diag,
+                        MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backendType)) {
+                    result.ErrorMessage = "ShaderCompileError [" + labelPrefix + "]: " + diag.Code + ": " + diag.Message;
+                    return false;
+                }
+
+                std::vector<RHI::RHIShaderReflection> stageReflections(descs.size());
+                for (size_t i = 0; i < descs.size(); ++i) {
+                    const std::string label = labelPrefix + ":" + descs[i].EntryPoint;
+                    if (!compileAndCollect(descs[i], label, &result.MaterialGraphBlobsCompiled, &stageReflections[i])) {
+                        return false;
+                    }
+                }
+
+                if (!MaterialGraphProgram::ValidatePrewarmedReflections(
+                        doc, fmt, stageReflections, &diag,
+                        MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backendType)) {
+                    result.ErrorMessage = "ShaderCompileError [MaterialGraph Validate " + labelPrefix + "]: " + diag.Code + ": " + diag.Message;
+                    return false;
+                }
+            }
+            return true;
+        };
+
         for (const auto& mgPath : request.MaterialGraphAssets) {
             if (IsCancelled(request)) {
                 result.Cancelled = true;
@@ -772,32 +816,73 @@ namespace Kite {
                 result.ErrorMessage = "ShaderCompileError [MaterialGraph " + PathToUtf8(mgPath) + "]: " + diag.Code + ": " + diag.Message;
                 return result;
             }
+            if (!prewarmMaterialGraphDoc(doc, PathToUtf8(mgPath.filename()))) {
+                return result;
+            }
+        }
 
-            for (const auto fmt : targetFormats) {
-                const RHI::RHIType backendType = (fmt == RHI::RHIShaderFormat::SPIRV)
-                    ? RHI::RHIType::Vulkan : RHI::RHIType::Direct3D12;
-                std::vector<RHI::RHIShaderCompileDesc> descs;
-                if (!MaterialGraphProgram::EnumerateCompileDescs(
-                        doc, fmt, descs, &diag,
-                        MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backendType)) {
-                    result.ErrorMessage = "ShaderCompileError [MaterialGraph " + PathToUtf8(mgPath) + "]: " + diag.Code + ": " + diag.Message;
-                    return result;
+        for (const auto& miPath : request.MaterialInstanceAssets) {
+            if (IsCancelled(request)) {
+                result.Cancelled = true;
+                result.ErrorMessage = "Shader prewarm cancelled";
+                return result;
+            }
+            ResolvedMaterialInstance resolvedInst;
+            MaterialGraphDiagnostic diag;
+            MaterialInstanceLookupFn lookup = [&](std::string_view assetPath, UUID assetUUID) -> MaterialInstanceLoadedAsset {
+                (void)assetUUID;
+                MaterialInstanceLoadedAsset loaded;
+                if (const auto* builtin = BuiltinMasterMaterials::FindBuiltin(assetPath)) {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                    loaded.CanonicalPath = std::string(assetPath);
+                    loaded.IdentityUUID = builtin->Identity;
+                    loaded.Graph = *builtin;
+                    return loaded;
                 }
-
-                std::vector<RHI::RHIShaderReflection> stageReflections(descs.size());
-                for (size_t i = 0; i < descs.size(); ++i) {
-                    const std::string label = PathToUtf8(mgPath.filename()) + ":" + descs[i].EntryPoint;
-                    if (!compileAndCollect(descs[i], label, &result.MaterialGraphBlobsCompiled, &stageReflections[i])) {
-                        return result;
+                std::filesystem::path resolvedDisk;
+                if (!assetPath.empty()) {
+                    const std::filesystem::path p = PathFromUtf8(assetPath);
+                    std::error_code ec;
+                    if (p.is_absolute() && std::filesystem::is_regular_file(p, ec)) {
+                        resolvedDisk = p;
+                    } else if (!miPath.empty() && std::filesystem::is_regular_file(miPath.parent_path() / p, ec)) {
+                        resolvedDisk = (miPath.parent_path() / p).lexically_normal();
+                    } else if (!request.AssetDirectory.empty() && std::filesystem::is_regular_file(request.AssetDirectory / p, ec)) {
+                        resolvedDisk = (request.AssetDirectory / p).lexically_normal();
                     }
                 }
-
-                if (!MaterialGraphProgram::ValidatePrewarmedReflections(
-                        doc, fmt, stageReflections, &diag,
-                        MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backendType)) {
-                    result.ErrorMessage = "ShaderCompileError [MaterialGraph Validate " + PathToUtf8(mgPath) + "]: " + diag.Code + ": " + diag.Message;
-                    return result;
+                if (resolvedDisk.empty()) {
+                    loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Missing;
+                    return loaded;
                 }
+                const AssetKind ak = AssetDSL::PeekAssetKindFromFile(resolvedDisk);
+                loaded.CanonicalPath = PathToUtf8(resolvedDisk);
+                const std::string src = FileSystem::ReadTextFile(resolvedDisk);
+                if (ak == AssetKind::MaterialInstance) {
+                    if (MaterialInstanceCodec::Parse(src, loaded.Instance, nullptr)) {
+                        loaded.IdentityUUID = loaded.Instance.Identity;
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Instance;
+                    } else {
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                    }
+                } else if (ak == AssetKind::Material) {
+                    if (MaterialGraph::Parse(src, loaded.Graph, nullptr)) {
+                        loaded.IdentityUUID = loaded.Graph.Identity;
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                    } else {
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                    }
+                }
+                return loaded;
+            };
+            MaterialInstanceDocument leafInst;
+            if (!MaterialInstanceCodec::Load(miPath, leafInst, &diag) ||
+                !MaterialInstanceResolver::Resolve(leafInst, PathToUtf8(miPath), lookup, resolvedInst, &diag)) {
+                result.ErrorMessage = "ShaderCompileError [MaterialInstance " + PathToUtf8(miPath) + "]: " + diag.Code + ": " + diag.Message;
+                return result;
+            }
+            if (!prewarmMaterialGraphDoc(resolvedInst.EffectiveMasterGraph, PathToUtf8(miPath.filename()))) {
+                return result;
             }
         }
 

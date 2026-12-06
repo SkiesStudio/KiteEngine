@@ -26,6 +26,8 @@ namespace Kite {
         Scene,
         Prefab,
         Material,
+        MaterialInstance,
+        MaterialFunction,
         MaterialGraph,
         Texture,
         TextureDescriptor,

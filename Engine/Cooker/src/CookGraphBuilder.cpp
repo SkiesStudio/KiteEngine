@@ -5,8 +5,11 @@
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/MaterialFunction.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialInstance.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/Plugin.hpp>
 #include <Kite/ProjectSerializer.hpp>
@@ -221,6 +224,8 @@ namespace Kite {
                     switch (k) {
                         case AssetKind::Prefab: return CookTargetKind::Prefab;
                         case AssetKind::Material: return CookTargetKind::Material;
+                        case AssetKind::MaterialInstance: return CookTargetKind::MaterialInstance;
+                        case AssetKind::MaterialFunction: return CookTargetKind::MaterialFunction;
                         case AssetKind::Texture: return CookTargetKind::TextureDescriptor;
                         case AssetKind::Canvas: return CookTargetKind::Canvas;
                         case AssetKind::Skeleton: return CookTargetKind::Skeleton;
@@ -1810,8 +1815,41 @@ namespace Kite {
                                       GetProvenance(file.NormalizedPath));
                         return;
                     }
+                    auto fnLookup = [this, &dirRel](std::string_view fnPath,
+                                                    MaterialFunctionDocument& outFnDoc,
+                                                    MaterialGraphDiagnostic* outErr) -> bool {
+                        if (MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
+                            return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+                        }
+                        std::string relPath, normKey, normErr;
+                        if (NormalizeAssetPath(std::string(fnPath), dirRel, relPath, normKey, normErr)) {
+                            if (const auto it = Snapshot.FileIndexByKey.find(normKey); it != Snapshot.FileIndexByKey.end()) {
+                                return MaterialFunctionCodec::Load(Snapshot.Files[it->second].AbsolutePath, outFnDoc, outErr);
+                            }
+                        }
+                        return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+                    };
+                    MaterialGraphDocument expandedDoc;
+                    std::vector<std::string> referencedFunctions;
+                    if (!MaterialGraphFunctionInliner::ExpandDocument(
+                            graphDoc, expandedDoc, referencedFunctions, fnLookup, &mgErr)) {
+                        AddDiagnostic(CookGraphDiagnosticSeverity::Error, "M001",
+                                      file.RelativePath, mgErr.Field.empty() ? "MaterialFunction" : mgErr.Field,
+                                      file.RelativePath, mgErr.Message,
+                                      GetProvenance(file.NormalizedPath));
+                    } else {
+                        for (const auto& fnRef : referencedFunctions) {
+                            if (MaterialFunctionRegistry::IsBuiltinPath(fnRef)) {
+                                continue;
+                            }
+                            EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                              "MaterialFunctionCall", fnRef,
+                                              CookTargetKind::MaterialFunction,
+                                              AssetEdgeRequirement::RequiredRuntime);
+                        }
+                    }
                     MaterialHLSLSource hlsl;
-                    if (!MaterialGraphHLSL::Lower(graphDoc, hlsl, &mgErr)) {
+                    if (!MaterialGraphHLSL::Lower(expandedDoc.Nodes.empty() ? graphDoc : expandedDoc, hlsl, &mgErr)) {
                         AddDiagnostic(CookGraphDiagnosticSeverity::Error, "LINT_INVALID_MATERIAL_GRAPH",
                                       file.RelativePath, mgErr.Field.empty() ? "Graph" : mgErr.Field,
                                       file.RelativePath, mgErr.Message,
@@ -1872,6 +1910,195 @@ namespace Kite {
                     }
                 };
                 scanMatBlock(scanMatBlock, *doc.Root);
+            }
+
+            void InspectMaterialInstanceFile(const CookSnapshotFile& file) {
+                const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+
+                MaterialInstanceDocument inst;
+                MaterialGraphDiagnostic mgErr;
+                if (!MaterialInstanceCodec::Parse(text, inst, &mgErr)) {
+                    AddDiagnostic(CookGraphDiagnosticSeverity::Error, "M001",
+                                  file.RelativePath, mgErr.Field.empty() ? "MaterialInstance" : mgErr.Field,
+                                  file.RelativePath, mgErr.Message,
+                                  GetProvenance(file.NormalizedPath));
+                    return;
+                }
+
+                if (!inst.ParentMaterialPath.empty() && !BuiltinMasterMaterials::IsBuiltinPath(inst.ParentMaterialPath)) {
+                    const CookTargetKind parentKind = InferTargetKindFromSnapshotOrPath(inst.ParentMaterialPath, &Snapshot);
+                    EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                      "ParentMaterial", inst.ParentMaterialPath,
+                                      parentKind == CookTargetKind::Unknown ? CookTargetKind::Material : parentKind,
+                                      AssetEdgeRequirement::RequiredRuntime);
+                }
+
+                for (const auto& [paramName, texPath] : inst.TextureOverrides) {
+                    if (texPath.empty()) {
+                        continue;
+                    }
+                    const std::string paramLower = ToLowerAscii(paramName);
+                    TextureUsageTag tag = TextureUsageTag::Color_sRGB;
+                    if (paramLower.find("normal") != std::string::npos) {
+                        tag = TextureUsageTag::NormalMap;
+                    } else if (paramLower.find("rough") != std::string::npos ||
+                               paramLower.find("metal") != std::string::npos ||
+                               paramLower.find("ao") != std::string::npos ||
+                               paramLower.find("orm") != std::string::npos ||
+                               paramLower.find("mask") != std::string::npos ||
+                               paramLower.find("height") != std::string::npos) {
+                        tag = TextureUsageTag::Data_Linear;
+                    }
+                    EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                      "TextureOverride." + paramName, texPath,
+                                      CookTargetKind::Texture, AssetEdgeRequirement::RequiredRuntime, tag);
+                }
+
+                auto instLookup = [this, &dirRel](std::string_view assetPath, UUID assetUUID) -> MaterialInstanceLoadedAsset {
+                    MaterialInstanceLoadedAsset loaded;
+                    if (const auto* builtin = BuiltinMasterMaterials::FindBuiltin(assetPath)) {
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                        loaded.CanonicalPath = std::string(assetPath);
+                        loaded.IdentityUUID = builtin->Identity;
+                        loaded.Graph = *builtin;
+                        return loaded;
+                    }
+                    const CookSnapshotFile* foundFile = nullptr;
+                    {
+                        if (!assetPath.empty()) {
+                            std::string relPath, normKey, normErr;
+                            if (NormalizeAssetPath(std::string(assetPath), dirRel, relPath, normKey, normErr)) {
+                                if (const auto it = Snapshot.FileIndexByKey.find(normKey); it != Snapshot.FileIndexByKey.end()) {
+                                    foundFile = &Snapshot.Files[it->second];
+                                }
+                            }
+                        }
+                        if (!foundFile && assetUUID != 0) {
+                            for (const auto& candidate : Snapshot.Files) {
+                                if (candidate.EmbeddedUUID == assetUUID) {
+                                    foundFile = &candidate;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!foundFile) {
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Missing;
+                        return loaded;
+                    }
+                    const AssetKind ak = AssetDSL::PeekAssetKindFromFile(foundFile->AbsolutePath);
+                    const std::string src = FileSystem::ReadTextFile(foundFile->AbsolutePath);
+                    loaded.CanonicalPath = foundFile->RelativePath;
+                    loaded.IdentityUUID = foundFile->EmbeddedUUID;
+                    if (ak == AssetKind::MaterialInstance) {
+                        if (MaterialInstanceCodec::Parse(src, loaded.Instance, nullptr)) {
+                            loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Instance;
+                        } else {
+                            loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                        }
+                    } else if (ak == AssetKind::Material) {
+                        if (MaterialGraph::Parse(src, loaded.Graph, nullptr)) {
+                            loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                        } else {
+                            loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                        }
+                    } else {
+                        loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                    }
+                    return loaded;
+                };
+
+                ResolvedMaterialInstance resolved;
+                if (MaterialInstanceResolver::Resolve(inst, file.RelativePath, instLookup, resolved, &mgErr)) {
+                    for (const auto& depPath : resolved.DependencyPaths) {
+                        if (depPath.empty() || BuiltinMasterMaterials::IsBuiltinPath(depPath) || depPath == file.RelativePath) {
+                            continue;
+                        }
+                        const CookTargetKind depKind = InferTargetKindFromSnapshotOrPath(depPath, &Snapshot);
+                        EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                          "TransitiveParent", depPath,
+                                          depKind == CookTargetKind::Unknown ? CookTargetKind::Material : depKind,
+                                          AssetEdgeRequirement::RequiredRuntime);
+                    }
+                    MaterialGraphDocument expandedDoc;
+                    std::vector<std::string> refFuncs;
+                    auto fnLookup = [this, &dirRel](std::string_view fnPath,
+                                                    MaterialFunctionDocument& outFnDoc,
+                                                    MaterialGraphDiagnostic* outErr) -> bool {
+                        if (MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
+                            return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+                        }
+                        std::string relPath, normKey, normErr;
+                        if (NormalizeAssetPath(std::string(fnPath), dirRel, relPath, normKey, normErr)) {
+                            if (const auto it = Snapshot.FileIndexByKey.find(normKey); it != Snapshot.FileIndexByKey.end()) {
+                                return MaterialFunctionCodec::Load(Snapshot.Files[it->second].AbsolutePath, outFnDoc, outErr);
+                            }
+                        }
+                        return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+                    };
+                    if (MaterialGraphFunctionInliner::ExpandDocument(
+                            resolved.EffectiveMasterGraph, expandedDoc, refFuncs, fnLookup, nullptr)) {
+                        for (const auto& fnRef : refFuncs) {
+                            if (!MaterialFunctionRegistry::IsBuiltinPath(fnRef)) {
+                                EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                                  "TransitiveFunction", fnRef,
+                                                  CookTargetKind::MaterialFunction,
+                                                  AssetEdgeRequirement::RequiredRuntime);
+                            }
+                        }
+                    }
+                }
+            }
+
+            void InspectMaterialFunctionFile(const CookSnapshotFile& file) {
+                const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+
+                MaterialFunctionDocument fnDoc;
+                MaterialGraphDiagnostic mgErr;
+                if (!MaterialFunctionCodec::Parse(text, fnDoc, &mgErr)) {
+                    AddDiagnostic(CookGraphDiagnosticSeverity::Error, "M001",
+                                  file.RelativePath, mgErr.Field.empty() ? "MaterialFunction" : mgErr.Field,
+                                  file.RelativePath, mgErr.Message,
+                                  GetProvenance(file.NormalizedPath));
+                    return;
+                }
+
+                auto findNodePropStr = [](const MaterialGraphNode& n, std::string_view propName) -> std::string {
+                    for (const auto& p : n.Properties) {
+                        if (p.Name == propName) {
+                            if (const auto* s = std::get_if<std::string>(&p.Value)) {
+                                return *s;
+                            }
+                        }
+                    }
+                    return {};
+                };
+                for (const auto& node : fnDoc.Nodes) {
+                    if (node.Type == "MaterialFunctionCall") {
+                        const std::string fnPath = findNodePropStr(node, "FunctionPath");
+                        if (!fnPath.empty() && !MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
+                            EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                              "Node[" + std::to_string(node.ID) + "].FunctionPath",
+                                              fnPath, CookTargetKind::MaterialFunction,
+                                              AssetEdgeRequirement::RequiredRuntime);
+                        }
+                    } else if (node.Type == "TextureSample" || node.Type == "TextureParameter2D" || node.Type == "TriplanarSample") {
+                        const std::string texPath = findNodePropStr(node, "Path");
+                        if (!texPath.empty()) {
+                            std::string cs = findNodePropStr(node, "ColorSpace");
+                            if (cs.empty()) {
+                                cs = "sRGB";
+                            }
+                            EmitReferenceEdge(file.EmbeddedUUID, file.RelativePath, dirRel,
+                                              "Node[" + std::to_string(node.ID) + "].Path",
+                                              texPath, CookTargetKind::Texture,
+                                              AssetEdgeRequirement::OptionalWithFallback,
+                                              UsageFromMaterialColorSpace(cs));
+                        }
+                    }
+                }
             }
 
             void InspectTextureDescriptorFile(const CookSnapshotFile& file) {
@@ -2086,6 +2313,12 @@ namespace Kite {
                         break;
                     case AssetKind::Material:
                         InspectMaterialFile(*file);
+                        break;
+                    case AssetKind::MaterialInstance:
+                        InspectMaterialInstanceFile(*file);
+                        break;
+                    case AssetKind::MaterialFunction:
+                        InspectMaterialFunctionFile(*file);
                         break;
                     case AssetKind::Texture:
                         InspectTextureDescriptorFile(*file);

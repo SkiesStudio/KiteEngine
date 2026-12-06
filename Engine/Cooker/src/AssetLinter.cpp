@@ -1,13 +1,17 @@
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetDSL.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
+#include <Kite/CookedTexture.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/DecodedImage.hpp>
 #include <Kite/DerivedCacheStore.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
+#include <Kite/MaterialFunction.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialInstance.hpp>
 #include <Kite/NavigationGeometryAdapter.hpp>
 #include <Kite/Navigation/NavMeshSerializer.hpp>
 #include <Kite/Navigation/NavigationWorld.hpp>
@@ -2950,6 +2954,394 @@ namespace Kite {
             }
         }
 
+        void ValidateM36MaterialAssets(const CookSnapshot& snapshot,
+                                       const CookGraph& graph,
+                                       const AssetLintOptions& options,
+                                       bool isShippingProfile,
+                                       std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            (void)isShippingProfile;
+            const std::unordered_set<std::string> reachableSet(
+                graph.ReachableRuntimeAssets.begin(),
+                graph.ReachableRuntimeAssets.end());
+            auto isReachable = [&](const std::string& normPath) -> bool {
+                return reachableSet.empty() || reachableSet.count(normPath) > 0;
+            };
+            auto fileExtLower = [](const CookSnapshotFile& f) -> std::string {
+                return ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
+            };
+
+            auto findSnapshotFileByRef = [&](std::string_view rawRef,
+                                             const std::filesystem::path& ownerDirRel,
+                                             UUID uuid = 0) -> const CookSnapshotFile* {
+                if (!rawRef.empty()) {
+                    std::string clean(rawRef);
+                    std::replace(clean.begin(), clean.end(), '\\', '/');
+                    std::string lower = ToLowerAscii(clean);
+                    if (const auto it = snapshot.FileIndexByKey.find(lower); it != snapshot.FileIndexByKey.end()) {
+                        return &snapshot.Files[it->second];
+                    }
+                    if (!ownerDirRel.empty()) {
+                        const std::string joined = ToLowerAscii((ownerDirRel / PathFromUtf8(clean)).lexically_normal().generic_string());
+                        if (const auto it = snapshot.FileIndexByKey.find(joined); it != snapshot.FileIndexByKey.end()) {
+                            return &snapshot.Files[it->second];
+                        }
+                    }
+                }
+                if (uuid != 0) {
+                    for (const auto& candidate : snapshot.Files) {
+                        if (candidate.EmbeddedUUID == uuid) {
+                            return &candidate;
+                        }
+                    }
+                }
+                return nullptr;
+            };
+
+            auto fnLookup = [&](std::string_view fnPath,
+                                MaterialFunctionDocument& outFnDoc,
+                                MaterialGraphDiagnostic* outErr) -> bool {
+                if (MaterialFunctionRegistry::IsBuiltinPath(fnPath)) {
+                    return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+                }
+                if (const auto* f = findSnapshotFileByRef(fnPath, {})) {
+                    return MaterialFunctionCodec::Load(f->AbsolutePath, outFnDoc, outErr);
+                }
+                return MaterialFunctionRegistry::DefaultLookup(fnPath, outFnDoc, outErr);
+            };
+
+            // M001 / M002 / M003: Reachable Material, MaterialFunction, and MaterialInstance checks
+            for (const auto& file : snapshot.Files) {
+                if (fileExtLower(file) == ".kiteasset" && isReachable(file.NormalizedPath)) {
+                    const auto provIt = graph.ProvenanceByAsset.find(file.NormalizedPath);
+                    const std::vector<std::string> prov = (provIt != graph.ProvenanceByAsset.end())
+                        ? provIt->second : std::vector<std::string>{ file.RelativePath };
+                    const std::filesystem::path ownerDirRel = PathFromUtf8(file.RelativePath).parent_path();
+                    const AssetKind kind = AssetDSL::PeekAssetKindFromFile(file.AbsolutePath);
+
+                    if (kind == AssetKind::Material) {
+                        const std::string src = FileSystem::ReadTextFile(file.AbsolutePath);
+                        AssetDocument assetDoc;
+                        if (!AssetDSL::ParseSource(src, assetDoc, nullptr) || !assetDoc.Root) {
+                            continue;
+                        }
+                        if (ToLowerAscii(assetDoc.Root->GetString("type", "")) == "graph") {
+                            MaterialGraphDocument graphDoc;
+                            MaterialGraphDiagnostic mgErr;
+                            if (MaterialGraph::Parse(src, graphDoc, &mgErr)) {
+                                MaterialGraphDocument expandedDoc;
+                                std::vector<std::string> refFns;
+                                if (!MaterialGraphFunctionInliner::ExpandDocument(graphDoc, expandedDoc, refFns, fnLookup, &mgErr)) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Error,
+                                        "M001",
+                                        file.RelativePath,
+                                        mgErr.Field.empty() ? "MaterialFunctionCall" : mgErr.Field,
+                                        file.RelativePath,
+                                        mgErr.Message,
+                                        prov
+                                    });
+                                } else {
+                                    MaterialHLSLSource hlsl;
+                                    if (MaterialGraphHLSL::Lower(expandedDoc, hlsl, &mgErr)) {
+                                        // M003: validate fixed-slot / root descriptor DWORD budget (<= 64 DWORDs)
+                                        const uint32_t estimatedRootDwords = 12u + static_cast<uint32_t>(hlsl.Textures.size()) * 2u;
+                                        if (!hlsl.UsesBindlessSpace9 && estimatedRootDwords > 64u) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "M003",
+                                                file.RelativePath,
+                                                "RootSignature",
+                                                file.RelativePath,
+                                                "MaterialGraph root signature estimate (" + std::to_string(estimatedRootDwords) +
+                                                " DWORDs) exceeds 64-DWORD D3D12 limit",
+                                                prov
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (kind == AssetKind::MaterialFunction) {
+                        MaterialFunctionDocument fnDoc;
+                        MaterialGraphDiagnostic fnErr;
+                        if (!MaterialFunctionCodec::Load(file.AbsolutePath, fnDoc, &fnErr)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "M001",
+                                file.RelativePath,
+                                "MaterialFunction",
+                                file.RelativePath,
+                                fnErr.Message,
+                                prov
+                            });
+                        } else {
+                            // Build temporary single-call wrapper graph to detect cyclic/missing/deep function chains
+                            MaterialGraphDocument probe;
+                            probe.Identity = fnDoc.Identity ? fnDoc.Identity : 1ull;
+                            probe.Name = "LintProbe_" + fnDoc.Name;
+                            MaterialGraphNode callNode;
+                            callNode.ID = 100u;
+                            callNode.Type = "MaterialFunctionCall";
+                            callNode.Properties.push_back(MaterialNodeProperty{ "FunctionPath", file.RelativePath });
+                            probe.Nodes.push_back(std::move(callNode));
+                            MaterialGraphDocument expanded;
+                            std::vector<std::string> refs;
+                            if (!MaterialGraphFunctionInliner::ExpandDocument(probe, expanded, refs, fnLookup, &fnErr)) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "M001",
+                                    file.RelativePath,
+                                    "MaterialFunctionCall",
+                                    file.RelativePath,
+                                    fnErr.Message,
+                                    prov
+                                });
+                            }
+                        }
+                    } else if (kind == AssetKind::MaterialInstance) {
+                        MaterialInstanceDocument inst;
+                        MaterialGraphDiagnostic instErr;
+                        if (!MaterialInstanceCodec::Load(file.AbsolutePath, inst, &instErr)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "M001",
+                                file.RelativePath,
+                                "MaterialInstance",
+                                file.RelativePath,
+                                instErr.Message,
+                                prov
+                            });
+                            continue;
+                        }
+
+                        auto instLookup = [&](std::string_view assetPath, UUID assetUUID) -> MaterialInstanceLoadedAsset {
+                            MaterialInstanceLoadedAsset loaded;
+                            if (const auto* builtin = BuiltinMasterMaterials::FindBuiltin(assetPath)) {
+                                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Graph;
+                                loaded.CanonicalPath = std::string(assetPath);
+                                loaded.IdentityUUID = builtin->Identity;
+                                loaded.Graph = *builtin;
+                                return loaded;
+                            }
+                            const CookSnapshotFile* f = findSnapshotFileByRef(assetPath, ownerDirRel, assetUUID);
+                            if (!f) {
+                                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Missing;
+                                return loaded;
+                            }
+                            loaded.CanonicalPath = f->RelativePath;
+                            loaded.IdentityUUID = f->EmbeddedUUID;
+                            const AssetKind ak = AssetDSL::PeekAssetKindFromFile(f->AbsolutePath);
+                            const std::string text = FileSystem::ReadTextFile(f->AbsolutePath);
+                            if (ak == AssetKind::MaterialInstance) {
+                                loaded.AssetKind = MaterialInstanceCodec::Parse(text, loaded.Instance, nullptr)
+                                    ? MaterialInstanceLoadedAsset::Kind::Instance
+                                    : MaterialInstanceLoadedAsset::Kind::Invalid;
+                            } else if (ak == AssetKind::Material) {
+                                loaded.AssetKind = MaterialGraph::Parse(text, loaded.Graph, nullptr)
+                                    ? MaterialInstanceLoadedAsset::Kind::Graph
+                                    : MaterialInstanceLoadedAsset::Kind::Invalid;
+                            } else {
+                                loaded.AssetKind = MaterialInstanceLoadedAsset::Kind::Invalid;
+                            }
+                            return loaded;
+                        };
+
+                        ResolvedMaterialInstance resolved;
+                        if (!MaterialInstanceResolver::Resolve(inst, file.RelativePath, instLookup, resolved, &instErr)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Error,
+                                "M001",
+                                file.RelativePath,
+                                instErr.Field.empty() ? "ParentMaterial" : instErr.Field,
+                                inst.ParentMaterialPath,
+                                instErr.Code + ": " + instErr.Message,
+                                prov
+                            });
+                            continue;
+                        }
+
+                        // M002: Verify scalar/vector, texture, and color-space overrides match master schema
+                        for (const auto& [paramName, val] : inst.ScalarOverrides) {
+                            const MaterialGraphParameter* masterParam = nullptr;
+                            for (const auto& mp : resolved.EffectiveMasterGraph.Parameters) {
+                                if (mp.Name == paramName) {
+                                    masterParam = &mp;
+                                    break;
+                                }
+                            }
+                            if (!masterParam) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "M002",
+                                    file.RelativePath,
+                                    paramName,
+                                    resolved.RootMasterPath,
+                                    "MaterialInstance override '" + paramName + "' does not exist in master graph parameters",
+                                    prov
+                                });
+                            } else if (masterParam->Default.Type != val.Type) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "M002",
+                                    file.RelativePath,
+                                    paramName,
+                                    resolved.RootMasterPath,
+                                    "MaterialInstance override '" + paramName + "' has mismatched value type vs master parameter",
+                                    prov
+                                });
+                            }
+                        }
+
+                        MaterialHLSLSource masterHlsl;
+                        MaterialGraphDiagnostic hlslErr;
+                        const bool hlslOk = MaterialGraphHLSL::Lower(resolved.EffectiveMasterGraph, masterHlsl, &hlslErr);
+                        for (const auto& [slotKey, texPath] : inst.TextureOverrides) {
+                            const MaterialHLSLTexture* matchedSlot = nullptr;
+                            if (hlslOk) {
+                                for (const auto& ht : masterHlsl.Textures) {
+                                    if (ht.ParameterName == slotKey || ht.SlotName == slotKey || ht.TextureSymbol == slotKey) {
+                                        matchedSlot = &ht;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!matchedSlot) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "M002",
+                                    file.RelativePath,
+                                    slotKey,
+                                    texPath,
+                                    "MaterialInstance texture override '" + slotKey + "' does not match any TextureParameter2D/slot in master graph",
+                                    prov
+                                });
+                            } else if (const auto* texDescFile = findSnapshotFileByRef(texPath, ownerDirRel)) {
+                                if (fileExtLower(*texDescFile) == ".kiteasset" &&
+                                    AssetDSL::PeekAssetKindFromFile(texDescFile->AbsolutePath) == AssetKind::Texture) {
+                                    TextureDescriptor td;
+                                    if (TextureDescriptor::Deserialize(FileSystem::ReadTextFile(texDescFile->AbsolutePath), td)) {
+                                        const std::string csLower = ToLowerAscii(matchedSlot->ColorSpace);
+                                        const bool slotExpectsLinearOrNormal = (csLower == "normal" || csLower == "linear" || csLower == "data");
+                                        const bool texIsLinearOrNormal = (td.Type == "NormalMap" || td.Type == "Data");
+                                        const bool slotExpectsSRGB = (csLower == "srgb" || csLower == "color_srgb" || csLower.empty());
+                                        const bool texIsSRGB = (td.Type == "Color" || td.Type == "Color_sRGB" || td.Type == "UI");
+                                        if ((slotExpectsLinearOrNormal && texIsSRGB) || (slotExpectsSRGB && texIsLinearOrNormal)) {
+                                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                                CookGraphDiagnosticSeverity::Error,
+                                                "M002",
+                                                file.RelativePath,
+                                                slotKey,
+                                                texPath,
+                                                "Color-space mismatch: slot '" + slotKey + "' expects '" + matchedSlot->ColorSpace +
+                                                "' but texture descriptor has type '" + td.Type + "'",
+                                                prov
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // M003: Unknown StaticSwitch override
+                        for (const auto& [swName, swVal] : inst.StaticSwitchOverrides) {
+                            (void)swVal;
+                            bool foundSwitch = false;
+                            for (const auto& node : resolved.EffectiveMasterGraph.Nodes) {
+                                if (node.Type == "StaticSwitch") {
+                                    for (const auto& prop : node.Properties) {
+                                        if (prop.Name == "ParameterName" || prop.Name == "Name") {
+                                            if (const auto* s = std::get_if<std::string>(&prop.Value); s && *s == swName) {
+                                                foundSwitch = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (foundSwitch) {
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!foundSwitch) {
+                                outDiagnostics.push_back(CookGraphDiagnostic{
+                                    CookGraphDiagnosticSeverity::Error,
+                                    "M003",
+                                    file.RelativePath,
+                                    swName,
+                                    resolved.RootMasterPath,
+                                    "MaterialInstance StaticSwitch '" + swName + "' does not exist in master graph",
+                                    prov
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // M004: Cooked .kitetex mip-tail, BCn compliance, and TextureStreamingPool resident-tail budget
+            uint64_t totalTailBytes = 0ull;
+            for (const auto& file : snapshot.Files) {
+                if (fileExtLower(file) != ".kitetex") {
+                    continue;
+                }
+                CookedTextureStreamHeader texHdr{};
+                std::string texErr;
+                if (!CookedTextureCodec::ReadStreamHeaderFromFile(file.AbsolutePath, texHdr, &texErr) || texHdr.Mips.empty()) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "M004",
+                        file.RelativePath,
+                        "CookedTexture",
+                        file.RelativePath,
+                        texErr.empty() ? "Corrupt or unreadable .kitetex header" : texErr,
+                        { file.RelativePath }
+                    });
+                    continue;
+                }
+                const auto& coarsest = texHdr.Mips.back();
+                if ((std::max)(coarsest.Width, coarsest.Height) > 64u) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error,
+                        "M004",
+                        file.RelativePath,
+                        "MipTail",
+                        file.RelativePath,
+                        "Cooked .kitetex '" + file.RelativePath + "' lacks a <= 64x64 resident mip tail (coarsest is " +
+                        std::to_string(coarsest.Width) + "x" + std::to_string(coarsest.Height) + ")",
+                        { file.RelativePath }
+                    });
+                }
+                const auto cookedFmt = static_cast<CookedPixelFormat>(texHdr.Meta.Format);
+                if (!IsBlockCompressedFormat(cookedFmt) &&
+                    (std::max)(texHdr.Meta.Width, texHdr.Meta.Height) > 64u) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning,
+                        "M004",
+                        file.RelativePath,
+                        "PixelFormat",
+                        CookedPixelFormatToString(cookedFmt),
+                        "2D cooked texture '" + file.RelativePath + "' (>64px) is not BCn compressed (" +
+                        CookedPixelFormatToString(cookedFmt) + ")",
+                        { file.RelativePath }
+                    });
+                }
+                for (uint32_t m = texHdr.ResidentTailMip; m < texHdr.Mips.size(); ++m) {
+                    totalTailBytes += texHdr.Mips[m].SizeBytes;
+                }
+            }
+            if (totalTailBytes > options.TextureStreamingPoolBudgetBytes) {
+                outDiagnostics.push_back(CookGraphDiagnostic{
+                    CookGraphDiagnosticSeverity::Error,
+                    "M004",
+                    "TextureStreamingPool",
+                    "BudgetBytes",
+                    "TextureStreamingPool",
+                    "Total resident mip-tail bytes (" + std::to_string(totalTailBytes) +
+                    ") exceed TextureStreamingPool budget (" + std::to_string(options.TextureStreamingPoolBudgetBytes) + ")",
+                    {}
+                });
+            }
+        }
+
     } // namespace
 
     bool AssetLinter::ResolveProfile(const ProjectConfig& config,
@@ -3286,6 +3678,7 @@ namespace Kite {
             ValidateVSMAndSkeletalNanite(
                 snapshot, graph, profile, resolvedProfileName, profileValid, projRelName, report.Diagnostics);
         }
+        ValidateM36MaterialAssets(snapshot, graph, options, isShippingProfile, report.Diagnostics);
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

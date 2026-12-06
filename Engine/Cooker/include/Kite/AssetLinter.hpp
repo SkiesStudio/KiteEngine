@@ -24,6 +24,7 @@ namespace Kite {
         bool ValidateTextures = true;
         bool ValidateNaniteGeometry = true;
         uint32_t NaniteStreamingWarningTriangleThreshold = 50000u;
+        uint64_t TextureStreamingPoolBudgetBytes = 256ull * 1024ull * 1024ull;
         CookGraphBuildOptions GraphOptions;
     };
 

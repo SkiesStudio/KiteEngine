@@ -31,6 +31,7 @@ namespace Kite {
         std::filesystem::path AssetDirectory;
         std::string TargetBackends = "dx12,vulkan";
         std::vector<std::filesystem::path> MaterialGraphAssets;
+        std::vector<std::filesystem::path> MaterialInstanceAssets;
         std::vector<std::filesystem::path> ParticleEmitterAssets;
         std::vector<std::filesystem::path> CustomShaderAssets;
         bool IncludeEngineShaders = true;

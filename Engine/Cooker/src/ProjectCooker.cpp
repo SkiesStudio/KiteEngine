@@ -528,6 +528,7 @@ namespace Kite {
             }
 
             std::vector<std::filesystem::path> prewarmMaterialGraphs;
+            std::vector<std::filesystem::path> prewarmMaterialInstances;
             std::vector<std::filesystem::path> prewarmParticleEmitters;
             std::vector<std::filesystem::path> prewarmCustomShaders;
 
@@ -652,8 +653,9 @@ namespace Kite {
                     }
 
                     if (emittedDerivedTexPaths.insert(derivedPath).second) {
+                        // Store .kitetex uncompressed in KTPK v2 for O(1) FileSystem::ReadFileRange mip streaming (C36-10/C36-12)
                         if (!writer.AddData(derivedPath, ktdcBytes.data(), ktdcBytes.size(),
-                                            UUID(req.SourceUUID), static_cast<uint16_t>(AssetType::Texture))) {
+                                            UUID(req.SourceUUID), static_cast<uint16_t>(AssetType::Texture), false)) {
                             throw std::runtime_error("Failed to append cooked texture: " + derivedPath);
                         }
                         result.TotalAssetsCooked++;
@@ -1065,6 +1067,8 @@ namespace Kite {
                                     prewarmMaterialGraphs.push_back(path);
                                 }
                             }
+                        } else if (kind == AssetKind::MaterialInstance) {
+                            prewarmMaterialInstances.push_back(path);
                         } else if (kind == AssetKind::ParticleEmitter) {
                             prewarmParticleEmitters.push_back(path);
                         }
@@ -1770,6 +1774,7 @@ namespace Kite {
                     prewarmReq.AssetDirectory = assetDir;
                     prewarmReq.TargetBackends = settings.TargetBackends;
                     prewarmReq.MaterialGraphAssets = prewarmMaterialGraphs;
+                    prewarmReq.MaterialInstanceAssets = prewarmMaterialInstances;
                     prewarmReq.ParticleEmitterAssets = prewarmParticleEmitters;
                     prewarmReq.CustomShaderAssets = prewarmCustomShaders;
                     prewarmReq.IncludeEngineShaders = !resolvedShaderDir.empty();
