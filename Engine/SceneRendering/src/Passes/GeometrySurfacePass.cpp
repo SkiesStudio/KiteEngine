@@ -315,7 +315,7 @@ namespace Kite::Passes {
         gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = preLighting;
-        gfxDesc.DepthStencil.DepthCompareOp = preLighting ? nri::CompareOp::LESS : nri::CompareOp::EQUAL;
+        gfxDesc.DepthStencil.DepthCompareOp = preLighting ? nri::CompareOp::GREATER : nri::CompareOp::EQUAL;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { colorFormat };
@@ -399,7 +399,7 @@ namespace Kite::Passes {
         gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS_EQUAL;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER_EQUAL;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
         RHIBlendAttachmentDesc maxBlend{};
         maxBlend.BlendEnabled = true;
@@ -565,7 +565,7 @@ namespace Kite::Passes {
         normalDepthAttachment.descriptor = (i.UseGTAO && i.OpaqueSceneDepth) ? i.OpaqueSceneDepth->GetDSV() : i.SceneDepthDSV;
         normalDepthAttachment.loadOp = i.UseGTAO ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
         normalDepthAttachment.storeOp = nri::StoreOp::STORE;
-        normalDepthAttachment.clearValue.depthStencil.depth = 1.0f;
+        normalDepthAttachment.clearValue.depthStencil.depth = 0.0f;
         normalDepthAttachment.clearValue.depthStencil.stencil = 0;
 
         nri::RenderingDesc normalRenderingDesc{};

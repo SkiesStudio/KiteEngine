@@ -76,7 +76,7 @@ namespace Kite::RHI {
     struct RHIDepthStencilDesc {
         bool DepthTestEnable = true;
         bool DepthWriteEnable = true;
-        nri::CompareOp DepthCompareOp = nri::CompareOp::LESS;
+        nri::CompareOp DepthCompareOp = nri::CompareOp::GREATER;
         bool DepthBoundsTest = false;
         bool StencilEnable = false;
         nri::Format DepthStencilFormat = nri::Format::D32_SFLOAT;

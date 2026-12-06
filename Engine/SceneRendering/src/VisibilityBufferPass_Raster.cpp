@@ -36,7 +36,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
@@ -81,7 +81,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
@@ -136,7 +136,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
@@ -172,7 +172,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
@@ -210,7 +210,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
@@ -258,7 +258,7 @@ namespace Kite {
         gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
         gfx.DepthStencil.DepthTestEnable = true;
         gfx.DepthStencil.DepthWriteEnable = true;
-        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfx.DepthStencil.DepthStencilFormat = depthFormat;
         gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
         gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };

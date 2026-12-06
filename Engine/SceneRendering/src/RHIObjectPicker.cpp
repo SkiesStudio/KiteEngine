@@ -356,7 +356,7 @@ namespace Kite {
             gfxDesc.Rasterizer.FrontCounterClockwise = true;
             gfxDesc.DepthStencil.DepthTestEnable = true;
             gfxDesc.DepthStencil.DepthWriteEnable = true;
-            gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+            gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
             gfxDesc.DepthStencil.DepthStencilFormat = nri::Format::D32_SFLOAT;
             gfxDesc.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
             gfxDesc.ColorAttachmentFormats = { nri::Format::R32_UINT };

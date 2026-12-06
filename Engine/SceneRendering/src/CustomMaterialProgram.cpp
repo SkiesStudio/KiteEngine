@@ -37,8 +37,8 @@ namespace Kite {
         gfxDesc.DepthStencil.DepthCompareOp = (normalPass || stage1DepthEqual) && !depthWrite
             ? nri::CompareOp::EQUAL
             : (!depthWrite && surfaceType < SurfaceType::Transparent
-                ? nri::CompareOp::LESS_EQUAL
-                : nri::CompareOp::LESS);
+                ? nri::CompareOp::GREATER_EQUAL
+                : nri::CompareOp::GREATER);
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
 
         if (surfaceType == Kite::SurfaceType::Transparent) {
@@ -96,7 +96,7 @@ namespace Kite {
         ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
@@ -141,7 +141,7 @@ namespace Kite {
         ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
         gfxDesc.SampleCount = sampleCount;
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
@@ -202,13 +202,13 @@ namespace Kite {
         gfxDesc.DepthStencil.DepthTestEnable = true;
         if (normalPass) {
             gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
-            gfxDesc.DepthStencil.DepthCompareOp = depthWrite ? nri::CompareOp::LESS : nri::CompareOp::LESS_EQUAL;
+            gfxDesc.DepthStencil.DepthCompareOp = depthWrite ? nri::CompareOp::GREATER : nri::CompareOp::GREATER_EQUAL;
         } else {
             const bool writeDepth = !reactivePass && (blendMode == VFXBlendMode::Cutout || depthWrite);
             gfxDesc.DepthStencil.DepthWriteEnable = writeDepth;
             gfxDesc.DepthStencil.DepthCompareOp = (geometryMode == VFXGeometryMode::Mesh && writeDepth)
-                ? nri::CompareOp::LESS
-                : nri::CompareOp::LESS_EQUAL;
+                ? nri::CompareOp::GREATER
+                : nri::CompareOp::GREATER_EQUAL;
         }
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
 

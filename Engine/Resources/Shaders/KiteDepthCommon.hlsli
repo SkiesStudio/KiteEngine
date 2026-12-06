@@ -1,6 +1,18 @@
 #ifndef KITE_DEPTH_COMMON_HLSLI
 #define KITE_DEPTH_COMMON_HLSLI
 
+#define KITE_REVERSED_Z 1
+
+static const float KiteNearDepth       = 1.0f;
+static const float KiteFarDepth        = 0.0f;
+static const float KiteShadowNearDepth = 0.0f;
+static const float KiteShadowFarDepth  = 1.0f;
+
+inline bool KiteDepthCloser(float a, float b)        { return a > b; }
+inline bool KiteDepthCloserOrEqual(float a, float b) { return a >= b; }
+inline bool KiteIsSkyDepth(float rawDepth)           { return rawDepth <= 1e-6f; }
+inline bool KiteIsValidSceneDepth(float rawDepth)    { return isfinite(rawDepth) && rawDepth > 1e-6f && rawDepth <= 1.0f; }
+
 // Linearizes a [0, 1] NDC depth sample into positive camera-space distance using
 // the active RH ZO projection matrix. Supports both Standard-Z ([0,1]) and
 // Reversed-Z ([1,0], finite or infinite far) uniformly without shader branching

@@ -80,7 +80,7 @@ namespace Kite::Passes {
 
         nri::AttachmentDesc velBgAttachments[2]{ velBgColorAttachment, velBgColorAttachment };
         velBgAttachments[1].descriptor = i.MotionPreviousDepth->GetRTV();
-        velBgAttachments[1].clearValue.color.f = { 1.0f, 0.0f, 0.0f, 0.0f };
+        velBgAttachments[1].clearValue.color.f = { 0.0f, 0.0f, 0.0f, 0.0f };
         nri::RenderingDesc velBgRendering{};
         velBgRendering.colors = velBgAttachments;
         velBgRendering.colorNum = 2;

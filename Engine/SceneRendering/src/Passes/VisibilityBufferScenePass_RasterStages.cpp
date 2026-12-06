@@ -259,7 +259,7 @@ namespace Kite::Passes {
         vd.descriptor = b.SceneDepthDSV;
         vd.loadOp = b.PreserveDepth ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
         vd.storeOp = nri::StoreOp::STORE;
-        vd.clearValue.depthStencil.depth = 1.0f;
+        vd.clearValue.depthStencil.depth = 0.0f;
 
         nri::RenderingDesc rd{};
         rd.colors = &vc;

@@ -444,7 +444,7 @@ namespace Kite {
         depthAttachment.descriptor = m_DepthTexture->GetDSV();
         depthAttachment.loadOp = nri::LoadOp::CLEAR;
         depthAttachment.storeOp = nri::StoreOp::STORE;
-        depthAttachment.clearValue.depthStencil.depth = 1.0f;
+        depthAttachment.clearValue.depthStencil.depth = 0.0f;
         depthAttachment.clearValue.depthStencil.stencil = 0;
 
         nri::RenderingDesc renderingDesc = {};

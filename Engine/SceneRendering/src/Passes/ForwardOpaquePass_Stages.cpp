@@ -107,7 +107,7 @@ namespace Kite::Passes {
             depthAttachment.descriptor = f.SceneDepthDSV;
             depthAttachment.loadOp = f.PreserveDepth ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
             depthAttachment.storeOp = nri::StoreOp::STORE;
-            depthAttachment.clearValue.depthStencil.depth = 1.0f;
+            depthAttachment.clearValue.depthStencil.depth = 0.0f;
             depthAttachment.clearValue.depthStencil.stencil = 0;
         }
         nri::RenderingDesc rendering{};
@@ -142,7 +142,7 @@ namespace Kite::Passes {
             }
             nri::ClearAttachmentDesc clearDepth{};
             clearDepth.planes = nri::PlaneBits::DEPTH;
-            clearDepth.value.depthStencil.depth = 1.0f;
+            clearDepth.value.depthStencil.depth = 0.0f;
             clearDepth.value.depthStencil.stencil = 0;
             subClears.push_back(clearDepth);
             commands.ClearAttachments(subClears.data(), static_cast<uint32_t>(subClears.size()), &scissorRect, 1u);
@@ -303,7 +303,7 @@ namespace Kite::Passes {
         depthAttachment.descriptor = f.SceneDepthDSV;
         depthAttachment.loadOp = f.PreserveDepth ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
         depthAttachment.storeOp = nri::StoreOp::STORE;
-        depthAttachment.clearValue.depthStencil.depth = 1.0f;
+        depthAttachment.clearValue.depthStencil.depth = 0.0f;
         depthAttachment.clearValue.depthStencil.stencil = 0;
 
         nri::RenderingDesc rendering{};
@@ -324,7 +324,7 @@ namespace Kite::Passes {
         if (f.ClearDepthSubRect) {
             nri::ClearAttachmentDesc clearDepth{};
             clearDepth.planes = nri::PlaneBits::DEPTH;
-            clearDepth.value.depthStencil.depth = 1.0f;
+            clearDepth.value.depthStencil.depth = 0.0f;
             clearDepth.value.depthStencil.stencil = 0;
             commands.ClearAttachments(&clearDepth, 1u, &scissorRect, 1u);
         }
@@ -522,7 +522,7 @@ namespace Kite::Passes {
             depthAttachment.descriptor = f.SceneDepthDSV;
             depthAttachment.loadOp = (f.PreserveDepth || preDepthRan) ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
             depthAttachment.storeOp = nri::StoreOp::STORE;
-            depthAttachment.clearValue.depthStencil.depth = 1.0f;
+            depthAttachment.clearValue.depthStencil.depth = 0.0f;
             depthAttachment.clearValue.depthStencil.stencil = 0;
         }
 
@@ -574,7 +574,7 @@ namespace Kite::Passes {
         if (!preDepthRan && f.ClearDepthSubRect && f.SceneDepthDSV) {
             nri::ClearAttachmentDesc clearDepth{};
             clearDepth.planes = nri::PlaneBits::DEPTH;
-            clearDepth.value.depthStencil.depth = 1.0f;
+            clearDepth.value.depthStencil.depth = 0.0f;
             clearDepth.value.depthStencil.stencil = 0;
             commands.ClearAttachments(&clearDepth, 1, &scissorRect, 1);
         }

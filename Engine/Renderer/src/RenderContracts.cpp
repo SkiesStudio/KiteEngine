@@ -291,12 +291,12 @@ namespace Kite {
     namespace DepthClipContract {
 
         void GetDepthRange(RendererBackendType /*backend*/, float& outNearZ, float& outFarZ) {
-            outNearZ = 0.0f;
-            outFarZ = 1.0f;
+            outNearZ = 1.0f;
+            outFarZ = 0.0f;
         }
 
         nri::CompareOp GetDefaultDepthCompareOp() {
-            return nri::CompareOp::LESS;
+            return nri::CompareOp::GREATER;
         }
 
     } // namespace DepthClipContract
@@ -326,7 +326,7 @@ namespace Kite {
         RHI::RHIDepthStencilDesc GetDepthStencilDesc(SurfaceType surface, bool depthWriteOverride) {
             RHI::RHIDepthStencilDesc desc;
             desc.DepthTestEnable = true;
-            desc.DepthCompareOp = nri::CompareOp::LESS;
+            desc.DepthCompareOp = nri::CompareOp::GREATER;
             desc.DepthBoundsTest = false;
             desc.StencilEnable = false;
             desc.DepthStencilFormat = nri::Format::D32_SFLOAT;
@@ -1182,10 +1182,10 @@ namespace Kite {
             const glm::vec4 viewPlane = rawViewPlane / nLen;
             if (outViewPlane) *outViewPlane = viewPlane;
 
-            // Find the opposite far frustum corner in view space corresponding to z_ndc = 1 (ZO far plane).
+            // Find the opposite far frustum corner in view space corresponding to z_ndc = 0 (Reversed-Z far plane).
             const float sgnX = ((viewPlane.x * projZO[0][0]) >= 0.0f) ? 1.0f : -1.0f;
             const float sgnY = ((viewPlane.y * projZO[1][1]) >= 0.0f) ? 1.0f : -1.0f;
-            glm::vec4 q = glm::inverse(projZO) * glm::vec4(sgnX, sgnY, 1.0f, 1.0f);
+            glm::vec4 q = glm::inverse(projZO) * glm::vec4(sgnX, sgnY, 0.0f, 1.0f);
             if (!std::isfinite(q.w) || std::abs(q.w) < 1e-6f) {
                 return projZO;
             }
@@ -1199,14 +1199,15 @@ namespace Kite {
                 return projZO;
             }
 
-            // ZO near plane lies at z_clip = M2 . p = 0 and keeps z_clip >= 0.
-            // Scaling viewPlane by (row3 . q) / (viewPlane . q) preserves the far plane at z_clip = w_clip.
+            // Reversed-Z oblique near plane maps the mirror plane to z_clip = w_clip (z_ndc = 1.0)
+            // and the opposite far corner q to z_clip = 0 (z_ndc = 0.0): M2' = row3 - scaledPlane.
             const glm::vec4 scaledPlane = viewPlane * (row3DotQ / planeDotQ);
+            const glm::vec4 revRow2 = row3 - scaledPlane;
             glm::mat4 obliqueZO = projZO;
-            obliqueZO[0][2] = scaledPlane.x;
-            obliqueZO[1][2] = scaledPlane.y;
-            obliqueZO[2][2] = scaledPlane.z;
-            obliqueZO[3][2] = scaledPlane.w;
+            obliqueZO[0][2] = revRow2.x;
+            obliqueZO[1][2] = revRow2.y;
+            obliqueZO[2][2] = revRow2.z;
+            obliqueZO[3][2] = revRow2.w;
             if (!IsFiniteMat4(obliqueZO)) {
                 return projZO;
             }

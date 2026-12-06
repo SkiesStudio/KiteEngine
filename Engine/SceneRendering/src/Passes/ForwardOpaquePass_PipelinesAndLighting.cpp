@@ -66,7 +66,7 @@ namespace Kite::Passes {
         ConfigureForwardRasterAndVertexInput(
             gfxDesc, cullMode, reverseWinding, depthFormat, sampleCount, skinned, indirectArena);
         gfxDesc.DepthStencil.DepthWriteEnable = true;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
         nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
@@ -120,7 +120,7 @@ namespace Kite::Passes {
         ConfigureForwardRasterAndVertexInput(
             gfxDesc, cullMode, reverseWinding, depthFormat, sampleCount, skinned, indirectArena);
         gfxDesc.DepthStencil.DepthWriteEnable = true;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         nri::Pipeline* created = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
         if (created) {
             m_LocalPipelineCache[cacheKey] = created;
@@ -195,7 +195,7 @@ namespace Kite::Passes {
         gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
         gfxDesc.DepthStencil.DepthCompareOp = (!depthWrite && depthEqual)
             ? nri::CompareOp::EQUAL
-            : (!depthWrite && surfaceType < SurfaceType::Transparent ? nri::CompareOp::LESS_EQUAL : nri::CompareOp::LESS);
+            : (!depthWrite && surfaceType < SurfaceType::Transparent ? nri::CompareOp::GREATER_EQUAL : nri::CompareOp::GREATER);
         if (surfaceType == SurfaceType::Transparent) {
             gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::AlphaBlend() };
         } else if (surfaceType == SurfaceType::Additive) {
@@ -236,7 +236,7 @@ namespace Kite::Passes {
         gfxDesc.Rasterizer.FrontCounterClockwise = DepthClipContract::FrontCounterClockwise;
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = true;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::GREATER;
         gfxDesc.DepthStencil.DepthStencilFormat = nri::Format::D32_SFLOAT;
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT };

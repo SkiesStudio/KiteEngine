@@ -661,7 +661,7 @@ namespace Kite::Passes {
         depthAttach.descriptor = m_CaptureDepth.GetDSV();
         depthAttach.loadOp = nri::LoadOp::CLEAR;
         depthAttach.storeOp = nri::StoreOp::STORE;
-        depthAttach.clearValue.depthStencil.depth = 1.0f;
+        depthAttach.clearValue.depthStencil.depth = 0.0f;
 
         nri::RenderingDesc renderDesc{};
         renderDesc.colors = &colorAttach;

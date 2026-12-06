@@ -66,7 +66,7 @@ namespace Kite {
         m_NearClip = nearClip;
         m_FarClip = farClip;
         m_ProjectionMatrix = glm::perspective(glm::radians(fovDegrees), aspectRatio, nearClip, farClip);
-        m_ProjectionMatrixZO = glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspectRatio, nearClip, farClip);
+        m_ProjectionMatrixZO = glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspectRatio, farClip, nearClip);
         m_UnclippedProjectionMatrixZO = m_ProjectionMatrixZO;
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
@@ -86,7 +86,7 @@ namespace Kite {
         const float orthoTop = size * 0.5f;
 
         m_ProjectionMatrix = glm::ortho(orthoLeft, orthoRight, orthoBottom, orthoTop, nearClip, farClip);
-        m_ProjectionMatrixZO = glm::orthoRH_ZO(orthoLeft, orthoRight, orthoBottom, orthoTop, nearClip, farClip);
+        m_ProjectionMatrixZO = glm::orthoRH_ZO(orthoLeft, orthoRight, orthoBottom, orthoTop, farClip, nearClip);
         m_UnclippedProjectionMatrixZO = m_ProjectionMatrixZO;
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
