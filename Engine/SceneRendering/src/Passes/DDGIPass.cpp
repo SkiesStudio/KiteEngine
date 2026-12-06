@@ -598,6 +598,7 @@ namespace Kite::Passes {
         const DDGICaptureRecordInputs& inputs,
         PassRecorder& recorder,
         uint32_t& outDrawCount) {
+        (void)cmd;
         if (!plan.Active) {
             return true;
         }
@@ -613,6 +614,7 @@ namespace Kite::Passes {
             KITE_CORE_ERROR("DDGIPass::RecordCapture BeginPass failed");
             return false;
         }
+        RHICommandBuffer& activeCmd = recorder.Commands();
 
         nri::AttachmentDesc colorAttach{};
         colorAttach.descriptor = m_CaptureColor.GetRTV();
@@ -637,18 +639,18 @@ namespace Kite::Passes {
 
         // Pass 1 across all probe face tiles: opaque geometry
         if (!plan.Draws.empty()) {
-            cmd.SetPipeline(inputs.CapturePipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.ForwardPipelineLayout);
-            cmd.SetRootDescriptor(1, inputs.LightCBV);
-            cmd.SetRootDescriptor(3, inputs.CascadeShadowCBV);
-            cmd.SetRootDescriptor(4, inputs.LocalShadowCBV);
-            cmd.SetRootDescriptor(5, inputs.ReflectionProbeCBV);
-            cmd.SetRootDescriptor(6, inputs.DisabledFogCBV);
-            cmd.SetRootDescriptor(7, plan.CaptureConstantsCB->GetCBV());
+            activeCmd.SetPipeline(inputs.CapturePipeline);
+            activeCmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.ForwardPipelineLayout);
+            activeCmd.SetRootDescriptor(1, inputs.LightCBV);
+            activeCmd.SetRootDescriptor(3, inputs.CascadeShadowCBV);
+            activeCmd.SetRootDescriptor(4, inputs.LocalShadowCBV);
+            activeCmd.SetRootDescriptor(5, inputs.ReflectionProbeCBV);
+            activeCmd.SetRootDescriptor(6, inputs.DisabledFogCBV);
+            activeCmd.SetRootDescriptor(7, plan.CaptureConstantsCB->GetCBV());
             if (inputs.DefaultInstanceCBV) {
-                cmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV);
+                activeCmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV);
             }
-            inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
+            inputs.ForwardDescriptorPool->Bind(activeCmd.GetNative());
             if (!recorder.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS) ||
                 (inputs.ClusteredLightFallbackSet &&
@@ -674,13 +676,13 @@ namespace Kite::Passes {
             const RHIMeshView* boundMesh = nullptr;
             const RHISkinnedMeshView* boundSkinnedMesh = nullptr;
             for (const auto& face : plan.Faces) {
-                cmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
-                                  static_cast<float>(face.TileY) * faceResF,
-                                  faceResF, faceResF, 0.0f, 1.0f });
-                cmd.SetScissor({ static_cast<int16_t>(face.TileX * DDGIContract::CaptureFaceResolution),
-                                 static_cast<int16_t>(face.TileY * DDGIContract::CaptureFaceResolution),
-                                 faceResI, faceResI });
-                cmd.SetRootDescriptor(0, face.SceneCB->GetCBV());
+                activeCmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
+                                        static_cast<float>(face.TileY) * faceResF,
+                                        faceResF, faceResF, 0.0f, 1.0f });
+                activeCmd.SetScissor({ static_cast<int16_t>(face.TileX * DDGIContract::CaptureFaceResolution),
+                                       static_cast<int16_t>(face.TileY * DDGIContract::CaptureFaceResolution),
+                                       faceResI, faceResI });
+                activeCmd.SetRootDescriptor(0, face.SceneCB->GetCBV());
 
                 for (const auto& draw : plan.Draws) {
                     if (draw.WorldBoundsRadius > 0.0f && face.CaptureMaxDist > 0.0f) {
@@ -696,11 +698,11 @@ namespace Kite::Passes {
                         return false;
                     }
                     if (boundPipeline != desiredPipeline) {
-                        cmd.SetPipeline(desiredPipeline);
+                        activeCmd.SetPipeline(desiredPipeline);
                         boundPipeline = desiredPipeline;
                     }
                     if (draw.MaterialCBV != boundMaterialCBV) {
-                        cmd.SetRootDescriptor(2, draw.MaterialCBV);
+                        activeCmd.SetRootDescriptor(2, draw.MaterialCBV);
                         boundMaterialCBV = draw.MaterialCBV;
                     }
                     if (draw.MaterialSet != boundMaterialSet) {
@@ -716,33 +718,33 @@ namespace Kite::Passes {
                             return false;
                         }
                         if (boundInstanceCBV != inputs.SkinDrawConstantsCBV || boundInstanceCBOffset != draw.SkinDrawCBOffset) {
-                            cmd.SetRootDescriptor(8, inputs.SkinDrawConstantsCBV, draw.SkinDrawCBOffset);
+                            activeCmd.SetRootDescriptor(8, inputs.SkinDrawConstantsCBV, draw.SkinDrawCBOffset);
                             boundInstanceCBV = inputs.SkinDrawConstantsCBV;
                             boundInstanceCBOffset = draw.SkinDrawCBOffset;
                         }
-                        cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
+                        activeCmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
                         if (draw.SkinnedMesh != boundSkinnedMesh) {
-                            draw.SkinnedMesh->Bind(cmd);
+                            draw.SkinnedMesh->Bind(activeCmd);
                             boundSkinnedMesh = draw.SkinnedMesh;
                             boundMesh = nullptr;
                         }
-                        draw.SkinnedMesh->DrawSubmesh(cmd, draw.SubmeshIndex, 1u);
+                        draw.SkinnedMesh->DrawSubmesh(activeCmd, draw.SubmeshIndex, 1u);
                         ++outDrawCount;
                     } else {
                         if (boundInstanceCBV != inputs.DefaultInstanceCBV || boundInstanceCBOffset != 0) {
                             if (inputs.DefaultInstanceCBV) {
-                                cmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV, 0);
+                                activeCmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV, 0);
                             }
                             boundInstanceCBV = inputs.DefaultInstanceCBV;
                             boundInstanceCBOffset = 0;
                         }
-                        cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
+                        activeCmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
                         if (draw.Mesh != boundMesh) {
-                            draw.Mesh->Bind(cmd);
+                            draw.Mesh->Bind(activeCmd);
                             boundMesh = draw.Mesh;
                             boundSkinnedMesh = nullptr;
                         }
-                        draw.Mesh->DrawLOD(cmd, draw.LODIndex);
+                        draw.Mesh->DrawLOD(activeCmd, draw.LODIndex);
                         outDrawCount += static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
                     }
                 }
@@ -751,9 +753,9 @@ namespace Kite::Passes {
 
         // Pass 2 across all probe face tiles: procedural/HDR skybox fill at depth == 1.0
         if (plan.HasSkyboxDraw && inputs.SkyboxPipeline && inputs.SkyboxPipelineLayout && inputs.SkyboxDescriptorSet) {
-            cmd.SetPipeline(inputs.SkyboxPipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.SkyboxPipelineLayout);
-            inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
+            activeCmd.SetPipeline(inputs.SkyboxPipeline);
+            activeCmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.SkyboxPipelineLayout);
+            inputs.ForwardDescriptorPool->Bind(activeCmd.GetNative());
             if (!recorder.BindDescriptor(0, inputs.SkyboxDescriptorSet, nri::BindPoint::GRAPHICS)) {
                 recorder.EndRendering();
                 return false;
@@ -763,20 +765,20 @@ namespace Kite::Passes {
                 if (!face.SkyCB) {
                     continue;
                 }
-                cmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
-                                  static_cast<float>(face.TileY) * faceResF,
-                                  faceResF, faceResF, 0.0f, 1.0f });
-                cmd.SetScissor({ static_cast<int16_t>(face.TileX * DDGIContract::CaptureFaceResolution),
-                                 static_cast<int16_t>(face.TileY * DDGIContract::CaptureFaceResolution),
-                                 faceResI, faceResI });
-                cmd.SetRootDescriptor(0, face.SkyCB->GetCBV());
-                cmd.Draw(3, 1, 0, 0);
+                activeCmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
+                                        static_cast<float>(face.TileY) * faceResF,
+                                        faceResF, faceResF, 0.0f, 1.0f });
+                activeCmd.SetScissor({ static_cast<int16_t>(face.TileX * DDGIContract::CaptureFaceResolution),
+                                       static_cast<int16_t>(face.TileY * DDGIContract::CaptureFaceResolution),
+                                       faceResI, faceResI });
+                activeCmd.SetRootDescriptor(0, face.SkyCB->GetCBV());
+                activeCmd.Draw(3, 1, 0, 0);
                 ++outDrawCount;
             }
         }
 
         recorder.EndRendering();
-        return cmd.IsRecording();
+        return activeCmd.IsRecording();
     }
 
     bool DDGIPass::RecordSeedIfNeeded(
@@ -784,6 +786,7 @@ namespace Kite::Passes {
         const DDGIPlan& plan,
         PassRecorder& recorder,
         uint32_t& outDispatchCount) {
+        (void)cmd;
         if (!plan.Active || !plan.NeedsClearPass) {
             return true;
         }
@@ -799,18 +802,19 @@ namespace Kite::Passes {
             !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
-        cmd.SetPipeline(m_SeedPipeline);
-        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-        cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(cmd.GetNative());
+        RHICommandBuffer& activeCmd = recorder.Commands();
+        activeCmd.SetPipeline(m_SeedPipeline);
+        activeCmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
+        activeCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        pool.Bind(activeCmd.GetNative());
         if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
             !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
-        cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
-                     (plan.AtlasExtent.DistanceHeight + 7u) / 8u, 1u);
+        activeCmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
+                           (plan.AtlasExtent.DistanceHeight + 7u) / 8u, 1u);
         ++outDispatchCount;
-        return cmd.IsRecording();
+        return activeCmd.IsRecording();
     }
 
     bool DDGIPass::DispatchRTDDGIUpdate(const DDGIPlan& plan, std::string* outFallbackReason) const {
@@ -826,13 +830,14 @@ namespace Kite::Passes {
         const DDGIPlan& plan,
         PassRecorder& recorder,
         uint32_t& outDispatchCount) {
+        (void)cmd;
         if (!plan.Active) {
             return true;
         }
         if (plan.EffectiveBackend == DDGIBackendMode::RTDDGI) {
             std::string rtFallback;
             if (DispatchRTDDGIUpdate(plan, &rtFallback)) {
-                return cmd.IsRecording();
+                return recorder.Commands().IsRecording();
             }
         }
         auto* poolPtr = m_DescriptorRing.GetActivePool();
@@ -847,24 +852,25 @@ namespace Kite::Passes {
             !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
-        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-        cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(cmd.GetNative());
+        RHICommandBuffer& activeCmd = recorder.Commands();
+        activeCmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
+        activeCmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        pool.Bind(activeCmd.GetNative());
         if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
             !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
 
-        cmd.SetPipeline(m_IrradiancePipeline);
-        cmd.Dispatch(plan.UpdateCount, 1u, 1u);
+        activeCmd.SetPipeline(m_IrradiancePipeline);
+        activeCmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
 
-        cmd.SetPipeline(m_DistancePipeline);
-        cmd.Dispatch(plan.UpdateCount, 1u, 1u);
+        activeCmd.SetPipeline(m_DistancePipeline);
+        activeCmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
 
-        cmd.SetPipeline(m_RelocatePipeline);
-        cmd.Dispatch(plan.UpdateCount, 1u, 1u);
+        activeCmd.SetPipeline(m_RelocatePipeline);
+        activeCmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
 
         if (plan.ReadbackSlotIndex < m_RelocationReadbackRing.size() &&
@@ -873,14 +879,14 @@ namespace Kite::Passes {
             auto& rb = m_RelocationReadbackRing[plan.ReadbackSlotIndex];
             if (rb.Buffer.IsValid()) {
                 const uint64_t copyBytes = static_cast<uint64_t>(plan.UpdateCount) * sizeof(glm::vec4);
-                cmd.KeepAlive(rb.Buffer.AcquireLease());
-                cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::ShaderResourceStorage, RHIAccess::CopySource);
-                cmd.CopyBuffer(*rb.Buffer.GetNative(), 0ull, *m_RelocationFeedbackGPU.GetNative(), 0ull, copyBytes);
-                cmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::CopySource, RHIAccess::ShaderResourceStorage);
+                activeCmd.KeepAlive(rb.Buffer.AcquireLease());
+                activeCmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::ShaderResourceStorage, RHIAccess::CopySource);
+                activeCmd.CopyBuffer(*rb.Buffer.GetNative(), 0ull, *m_RelocationFeedbackGPU.GetNative(), 0ull, copyBytes);
+                activeCmd.TransitionBuffer(m_RelocationFeedbackGPU.GetNative(), RHIAccess::CopySource, RHIAccess::ShaderResourceStorage);
                 m_LastRecordedReadbackSlot = plan.ReadbackSlotIndex;
             }
         }
 
-        return cmd.IsRecording();
+        return activeCmd.IsRecording();
     }
 }
