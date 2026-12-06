@@ -633,10 +633,67 @@ namespace Kite {
         CustomInspectorEntry ddgi;
         ddgi.PostReflectedDrawFn = [](const InspectorDrawContext&, void* compPtr) {
             auto& d = *static_cast<DDGIProbeGridComponent*>(compPtr);
+            d.CascadeCount = std::clamp(d.CascadeCount, 1, static_cast<int>(DDGIContract::MaxCascades));
             d.MaxProbesPerFrame = std::clamp(d.MaxProbesPerFrame, 1, static_cast<int>(DDGIContract::HardMaxProbesPerFrame));
-            const auto budget = DDGIContract::EstimateMemoryBudget(d.GridDimensions, static_cast<uint32_t>(d.MaxProbesPerFrame), false);
+
+            ImGui::Separator();
+            ImGui::TextDisabled("DDGI 2.0 Cascade Presets:");
+            if (ImGui::SmallButton("Indoor 1x (2m)##DDGIIndoor1x")) {
+                d.CascadeCount = 1;
+                d.GridDimensions = { 8, 4, 8 };
+                d.GridSpacing = { 2.0f, 2.0f, 2.0f };
+                d.FollowCamera = false;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Open-World 3x (2/6/18m)##DDGIOpen3x")) {
+                d.CascadeCount = 3;
+                d.GridDimensions = { 8, 4, 8 };
+                d.GridSpacing = { 2.0f, 2.0f, 2.0f };
+                d.CascadeSpacingScale = 3.0f;
+                d.FollowCamera = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Wide 3x (3/9/27m)##DDGIWide3x")) {
+                d.CascadeCount = 3;
+                d.GridDimensions = { 8, 4, 8 };
+                d.GridSpacing = { 3.0f, 3.0f, 3.0f };
+                d.CascadeSpacingScale = 3.0f;
+                d.FollowCamera = true;
+            }
+
+            const uint32_t cascades = static_cast<uint32_t>(d.CascadeCount);
+            const auto budget = DDGIContract::EstimateMemoryBudget(
+                d.GridDimensions, static_cast<uint32_t>(d.MaxProbesPerFrame), false, cascades);
             if (budget.Extent.Valid) {
-                ImGui::TextDisabled("Probes: %u | Est: %.2f MiB", budget.Extent.ProbeCount, static_cast<double>(budget.TotalLogicalBytes) / (1024.0 * 1024.0));
+                ImGui::TextDisabled("Cascades: %u | Probes: %u (%u/cascade) | DDGICascadeAtlas Est: %.2f MiB",
+                                    budget.Extent.CascadeCount,
+                                    budget.Extent.ProbeCount,
+                                    budget.Extent.ProbesPerCascade,
+                                    static_cast<double>(budget.TotalLogicalBytes) / (1024.0 * 1024.0));
+                const float scale = std::clamp(d.CascadeSpacingScale, 1.5f, 8.0f);
+                const glm::vec3 baseSpacing = glm::max(d.GridSpacing, glm::vec3(0.05f));
+                const glm::vec3 spanCount = glm::vec3(glm::max(d.GridDimensions - 1, glm::ivec3(1)));
+                for (uint32_t c = 0u; c < budget.Extent.CascadeCount; ++c) {
+                    const float mult = std::pow(scale, static_cast<float>(c));
+                    const glm::vec3 cSpan = baseSpacing * mult * spanCount;
+                    ImGui::TextDisabled("  C%u: spacing=%.1fm, span=(%.0fx%.0fx%.0fm)",
+                                        c, baseSpacing.x * mult, cSpan.x, cSpan.y, cSpan.z);
+                }
+            }
+
+            const auto& dt = RenderService::Get().GetLastFrameDiagnostics().DDGITelemetry;
+            if (dt.Active) {
+                ImGui::TextDisabled("Live: Backend=%s | Active=%u Reloc=%u Inact=%u Dirty=%u | CoarseLOD=%s",
+                                    dt.EffectiveBackend.c_str(),
+                                    dt.ActiveProbeCount,
+                                    dt.RelocatedProbeCount,
+                                    dt.InactiveProbeCount,
+                                    dt.PendingDirtyCount,
+                                    dt.CoarseLODCaptureEnabled ? "On" : "Off");
+            }
+            if (d.BackendMode == DDGIBackendMode::RTDDGI || dt.RTRequestedFallbackActive) {
+                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1.0f),
+                                   "RTDDGI is deferred to M16 Ray Tracing; deterministically falling back to RasterCapture.");
             }
         };
         reg.Register("DDGIProbeGridComponent", std::move(ddgi));

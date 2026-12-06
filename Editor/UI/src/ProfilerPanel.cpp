@@ -599,6 +599,29 @@ namespace Kite {
                 }
 
                 {
+                    const auto& dt = renderDiag.DDGITelemetry;
+                    const ImGuiTreeNodeFlags ddgiFlags = dt.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+                    if (ImGui::CollapsingHeader("DDGI 2.0 (Toroidal Clipmaps)", ddgiFlags)) {
+                        ImGui::Text("Status: %s | Backend: %s%s | Cascades: %u (%u/cascade)",
+                                    dt.Active ? "Active" : "Off",
+                                    dt.EffectiveBackend.c_str(),
+                                    dt.RTRequestedFallbackActive ? " (RT->Raster fallback)" : "",
+                                    dt.CascadeCount,
+                                    dt.ProbesPerCascade);
+                        ImGui::Text("Probes: Total=%u | Updated=%u | Dirty=%u | CoarseLOD=%s",
+                                    dt.TotalProbeCount,
+                                    dt.UpdatedProbeCount,
+                                    dt.PendingDirtyCount,
+                                    dt.CoarseLODCaptureEnabled ? "On" : "Off");
+                        ImGui::Text("Classification: Active=%u | Relocated=%u | Inactive=%u | DDGICascadeAtlas=%.2f MB",
+                                    dt.ActiveProbeCount,
+                                    dt.RelocatedProbeCount,
+                                    dt.InactiveProbeCount,
+                                    BytesToMB(dt.AtlasBytes));
+                    }
+                }
+
+                {
                     const auto& st = renderDiag.SkeletalNaniteTelemetry;
                     const ImGuiTreeNodeFlags skelFlags = st.Active ? ImGuiTreeNodeFlags_DefaultOpen : 0;
                     if (ImGui::CollapsingHeader("Compute Skeletal Nanite (M29)", skelFlags)) {

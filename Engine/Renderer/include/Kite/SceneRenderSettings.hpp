@@ -89,6 +89,8 @@ namespace Kite {
         bool EnablePlanarReflections = true;
         bool EnableVolumetricFog = true;
         bool EnableDDGI = false;
+        uint32_t DDGIMaxCascades = 3u;
+        uint32_t DDGIMaxProbesPerFrame = 32u;
         bool EnableBloom = true;
         bool EnableAutoExposure = true;
         bool EnableTAA = true;

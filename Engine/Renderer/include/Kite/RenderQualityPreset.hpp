@@ -52,6 +52,8 @@ namespace Kite {
         int ToneMappingMode = 0; // 0 = ACES Filmic (AgX / ACES 2.0 reserved for M37)
         bool EnableVirtualShadowMaps = true;
         float RenderScale = 1.0f;
+        uint32_t DDGIMaxCascades = 2u;
+        uint32_t DDGIMaxProbesPerFrame = 12u;
     };
 
     struct RenderQualityBudgetReport {

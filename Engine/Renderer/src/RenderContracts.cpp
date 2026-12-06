@@ -2028,7 +2028,8 @@ namespace Kite {
                                       uint32_t* outCascadeCount) {
             outGridDims = {0u, 0u, 0u};
             if (outCascadeCount) *outCascadeCount = 1u;
-            outEnable = settings.EnableDDGI && !isSubCapture && settings.MSAASamples == 1u &&
+            outEnable = settings.EnableDDGI && settings.DDGIMaxCascades > 0u &&
+                !isSubCapture && settings.MSAASamples == 1u &&
                 authored && authored->Enabled && ValidateGrid(*authored);
             if (!outEnable) return;
             outGridDims = {
@@ -2037,7 +2038,8 @@ namespace Kite {
                 static_cast<uint32_t>(authored->GridDimensions.z)
             };
             if (outCascadeCount) {
-                *outCascadeCount = ResolveEffectiveCascadeCount(*authored);
+                const uint32_t maxTierCascades = std::clamp(settings.DDGIMaxCascades, 1u, MaxCascades);
+                *outCascadeCount = std::min(ResolveEffectiveCascadeCount(*authored), maxTierCascades);
             }
         }
     } // namespace DDGIContract

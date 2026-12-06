@@ -11,6 +11,11 @@ namespace Kite {
             frame.Diagnostic = "ddgi_disabled_or_no_grid: IBL diffuse fallback";
             return frame;
         }
+        if (settings.DDGIMaxCascades == 0u) {
+            frame.Status = GIFrameStatus::Fallback;
+            frame.Diagnostic = "ddgi_disabled_by_quality_tier: IBL diffuse fallback";
+            return frame;
+        }
         const auto& grid = *world.DDGIProbeGrid;
         const float energy = grid.EnergyMultiplier * settings.DDGIMultiplier;
         std::string reason;
@@ -24,7 +29,14 @@ namespace Kite {
             return frame;
         }
         std::string clampReason;
-        const uint32_t effectiveCascades = DDGIContract::ResolveEffectiveCascadeCount(grid, &clampReason);
+        const uint32_t budgetCascades = DDGIContract::ResolveEffectiveCascadeCount(grid, &clampReason);
+        const uint32_t maxTierCascades = std::clamp(settings.DDGIMaxCascades, 1u, DDGIContract::MaxCascades);
+        const uint32_t effectiveCascades = std::min(budgetCascades, maxTierCascades);
+        if (effectiveCascades < budgetCascades) {
+            if (!clampReason.empty()) clampReason += "; ";
+            clampReason += "DDGI cascades capped from " + std::to_string(budgetCascades) +
+                " to " + std::to_string(effectiveCascades) + " by quality tier";
+        }
         const auto extent = DDGIContract::ComputeAtlasExtent(grid.GridDimensions, effectiveCascades);
         frame.GridDimensions = grid.GridDimensions;
         frame.GridSpacing = grid.GridSpacing;
@@ -43,7 +55,10 @@ namespace Kite {
         frame.UseCoarseLODCapture = grid.UseCoarseLODCapture;
         frame.RequestedBackend = grid.BackendMode;
         frame.EffectiveBackend = DDGIBackendMode::RasterCapture; // M16 RT-DDGI falls back cleanly until RT is enabled
-        frame.MaxProbesPerFrame = std::clamp(static_cast<uint32_t>(grid.MaxProbesPerFrame), 1u, DDGIContract::HardMaxProbesPerFrame);
+        const uint32_t tierMaxProbes = std::max(1u, settings.DDGIMaxProbesPerFrame);
+        frame.MaxProbesPerFrame = std::clamp(
+            std::min(static_cast<uint32_t>(grid.MaxProbesPerFrame), tierMaxProbes),
+            1u, DDGIContract::HardMaxProbesPerFrame);
         frame.UpdateFraction = std::clamp(grid.UpdateFraction, 0.01f, 1.0f);
         frame.Hysteresis = std::clamp(grid.Hysteresis, 0.0f, 0.99f);
         frame.ViewBias = std::max(0.0f, grid.ViewBias);

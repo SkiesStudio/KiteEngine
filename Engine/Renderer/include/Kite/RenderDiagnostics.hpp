@@ -172,6 +172,25 @@ namespace Kite {
         std::string LastBreadcrumbSummary;
     };
 
+    struct RenderDDGIDiagnostic {
+        bool Active = false;
+        uint32_t CascadeCount = 0;
+        uint32_t ProbesPerCascade = 0;
+        uint32_t TotalProbeCount = 0;
+        uint32_t UpdatedProbeCount = 0;
+        uint32_t PendingDirtyCount = 0;
+        uint32_t ActiveProbeCount = 0;
+        uint32_t RelocatedProbeCount = 0;
+        uint32_t InactiveProbeCount = 0;
+        uint64_t AtlasBytes = 0;
+        bool ProbeRelocationEnabled = false;
+        bool ProbeClassificationEnabled = false;
+        bool CoarseLODCaptureEnabled = false;
+        bool RTRequestedFallbackActive = false;
+        std::string EffectiveBackend = "RasterCapture";
+        std::string Diagnostic;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t ResolvedGPUFrameIndex = 0;
@@ -205,6 +224,7 @@ namespace Kite {
         RenderVSMDiagnostic VSMTelemetry{};
         RenderSkeletalNaniteDiagnostic SkeletalNaniteTelemetry{};
         RenderMultiQueueDiagnostic MultiQueueTelemetry{};
+        RenderDDGIDiagnostic DDGITelemetry{};
         double SchedulerConfigureMs = 0.0;
         double SchedulerDeclareMs = 0.0;
         double SchedulerPrepareMs = 0.0;
@@ -262,6 +282,7 @@ namespace Kite {
         void SetVSMDiagnostic(RenderVSMDiagnostic diag) { m_Frame.VSMTelemetry = std::move(diag); }
         void SetSkeletalNaniteDiagnostic(RenderSkeletalNaniteDiagnostic diag) { m_Frame.SkeletalNaniteTelemetry = std::move(diag); }
         void SetMultiQueueDiagnostic(RenderMultiQueueDiagnostic diag) { m_Frame.MultiQueueTelemetry = std::move(diag); }
+        void SetDDGIDiagnostic(RenderDDGIDiagnostic diag) { m_Frame.DDGITelemetry = std::move(diag); }
         void SetSchedulerTimings(double cfgMs,
                                  double declMs,
                                  double prepMs,

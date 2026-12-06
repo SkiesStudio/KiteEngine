@@ -181,6 +181,30 @@ namespace Kite {
             viewCtx.Diagnostics().SetVSMDiagnostic(std::move(vsmDiag));
         }
 
+        {
+            RenderDDGIDiagnostic ddgiDiag{};
+            ddgiDiag.Active = lt.UseDDGI && m_LastGIFrame.SamplingEnabled;
+            ddgiDiag.CascadeCount = m_LastGIFrame.CascadeCount;
+            ddgiDiag.ProbesPerCascade = m_LastGIFrame.ProbesPerCascade;
+            ddgiDiag.TotalProbeCount = m_LastGIFrame.ProbeCount;
+            ddgiDiag.UpdatedProbeCount = m_LastGIFrame.UpdatedProbeCount;
+            ddgiDiag.PendingDirtyCount = m_LastGIFrame.PendingDirtyCount;
+            ddgiDiag.ActiveProbeCount = m_LastGIFrame.ActiveProbeCount;
+            ddgiDiag.RelocatedProbeCount = m_LastGIFrame.RelocatedProbeCount;
+            ddgiDiag.InactiveProbeCount = m_LastGIFrame.InactiveProbeCount;
+            ddgiDiag.AtlasBytes = m_LastGIFrame.AtlasBytes;
+            ddgiDiag.ProbeRelocationEnabled = m_LastGIFrame.EnableProbeRelocation;
+            ddgiDiag.ProbeClassificationEnabled = m_LastGIFrame.EnableProbeClassification;
+            ddgiDiag.CoarseLODCaptureEnabled = m_LastGIFrame.UseCoarseLODCapture;
+            ddgiDiag.RTRequestedFallbackActive =
+                (m_LastGIFrame.RequestedBackend == DDGIBackendMode::RTDDGI &&
+                 m_LastGIFrame.EffectiveBackend == DDGIBackendMode::RasterCapture);
+            ddgiDiag.EffectiveBackend =
+                (m_LastGIFrame.EffectiveBackend == DDGIBackendMode::RTDDGI) ? "RTDDGI" : "RasterCapture";
+            ddgiDiag.Diagnostic = m_LastGIFrame.Diagnostic;
+            viewCtx.Diagnostics().SetDDGIDiagnostic(std::move(ddgiDiag));
+        }
+
         if (s.clusterCullGuard.Prepared && m_ClusterLightCuller) {
             m_ClusterLightCuller->StampCompletion(frameCompletion);
             s.clusterCullGuard.Stamped = true;

@@ -54,6 +54,8 @@ namespace Kite {
         mix(settings.FogColor.y);
         mix(settings.FogColor.z);
         mix(settings.EnableDDGI);
+        mix(settings.DDGIMaxCascades);
+        mix(settings.DDGIMaxProbesPerFrame);
         mix(settings.EnableSubsurfaceScattering);
         mix(settings.EnableBloom);
         mix(settings.EnableAutoExposure);
@@ -205,7 +207,7 @@ namespace Kite {
         std::erase_if(m_TemporalObjectCaches, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(m_LODHistories, [](const auto& entry) { return entry.first.expired(); });
         if (input.CameraCut || !GetFroxelHistory().Valid) m_FroxelHistories.erase(m_TargetIdentity);
-        if (!GetDDGIHistory().Valid) m_DDGIHistories.erase(m_TargetIdentity);
+        if (input.CameraCut || !GetDDGIHistory().Valid) m_DDGIHistories.erase(m_TargetIdentity);
         if (input.CameraCut || !GetExposureHistory().Valid) m_ExposureHistories.erase(m_TargetIdentity);
         if (Any(reasons & (ViewResetReason::Initial | ViewResetReason::Resize | ViewResetReason::ViewSwitch |
                            ViewResetReason::CameraCut | ViewResetReason::SceneRevision | ViewResetReason::MaterialGeneration |
@@ -253,6 +255,7 @@ namespace Kite {
     }
 
     DDGIHistoryFrame ViewContext::GetDDGIHistory() const {
+        if (m_Input.CameraCut) return {};
         const auto it = m_DDGIHistories.find(m_TargetIdentity);
         if (it == m_DDGIHistories.end()) return {};
         const auto& entry = it->second;

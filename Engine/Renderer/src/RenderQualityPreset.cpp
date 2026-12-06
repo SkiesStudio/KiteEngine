@@ -19,7 +19,8 @@ namespace Kite {
                 1u, 2u, 16ull * 1024ull * 1024ull,
                 false, false, false,
                 3u, 16u, VSMFilterMode::HardPCF, 1024u,
-                GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f
+                GeometryVisibilityMode::Auto, true, true, false, true, 0, false, 0.75f,
+                0u, 0u
             },
             // M30 Medium: half-res AO, SSR/decals, M23 CSM/Local shadows, DRS 0.85, FXAA, Bloom+AutoExposure
             RenderQualityTierBudget{
@@ -30,7 +31,8 @@ namespace Kite {
                 1u, 6u, 32ull * 1024ull * 1024ull,
                 false, false, false,
                 4u, 32u, VSMFilterMode::SoftPCF, 2048u,
-                GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, false, 0.85f,
+                1u, 4u
             },
             // M30 High (Production Default): VSM (64 MB), TAA, ACES Filmic, GTAO, Contact, SSR, Planar, Fog, Bloom, AE, Clustered/Bindless, Decals
             RenderQualityTierBudget{
@@ -41,7 +43,8 @@ namespace Kite {
                 2u, 12u, 64ull * 1024ull * 1024ull,
                 false, false, false,
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
-                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
+                2u, 12u
             },
             // M30 Ultra: maximum raster budgets, VSM 6 clipmaps (96 MB, PCSS), optional experimental DDGI opt-in; RT deferred under M16
             RenderQualityTierBudget{
@@ -52,7 +55,8 @@ namespace Kite {
                 4u, 24u, 128ull * 1024ull * 1024ull,
                 false, true, false,
                 6u, 96u, VSMFilterMode::PCSS, 4096u,
-                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
+                3u, 24u
             },
             // Custom fallback descriptor (reports declared default Tier-A raster envelopes)
             RenderQualityTierBudget{
@@ -63,7 +67,8 @@ namespace Kite {
                 2u, 12u, 64ull * 1024ull * 1024ull,
                 false, true, false,
                 4u, 64u, VSMFilterMode::SoftPCF, 4096u,
-                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f
+                GeometryVisibilityMode::Auto, true, true, true, true, 0, true, 1.00f,
+                3u, 32u
             }
         }};
 
@@ -121,6 +126,11 @@ namespace Kite {
                 return false;
             }
             if (!b.SupportsOptionalDDGI && s.EnableDDGI) return false;
+            if (s.EnableDDGI &&
+                (s.DDGIMaxCascades != b.DDGIMaxCascades ||
+                 s.DDGIMaxProbesPerFrame != b.DDGIMaxProbesPerFrame)) {
+                return false;
+            }
             if (b.EnableVirtualShadowMaps && s.EnableVirtualShadowMaps &&
                 (s.VSMDirectionalClipmapCount != b.VSMDirectionalClipmapCount ||
                  s.VSMPhysicalPoolBudgetMB != b.VSMPhysicalPoolBudgetMB ||
@@ -187,6 +197,8 @@ namespace Kite {
         settings.ReflectionCaptureMaxFacesPerFrame = b.ReflectionMaxFacesPerFrame;
         settings.ReflectionCaptureCacheBudgetBytes = b.ReflectionCacheBudgetBytes;
         settings.EnableDDGI = b.SupportsOptionalDDGI ? enableOptionalDDGI : false;
+        settings.DDGIMaxCascades = b.DDGIMaxCascades;
+        settings.DDGIMaxProbesPerFrame = b.DDGIMaxProbesPerFrame;
         settings.GeometryRouteMode = b.GeometryRouteMode;
         settings.EnableClusteredLighting = b.EnableClusteredLighting;
         settings.EnableBindlessMaterials = b.EnableBindlessMaterials;
@@ -366,7 +378,8 @@ namespace Kite {
         if (isCompat) {
             report.DDGIPolicy = "Disabled (no active modern RHI backend)";
         } else if (effective.EnableDDGI) {
-            const auto fallbackGrid = RHI::RHIViewTargets::ComputeDDGIAtlasExtent(4u, 2u, 4u);
+            const uint32_t tierCascades = std::clamp(effective.DDGIMaxCascades, 1u, 3u);
+            const auto fallbackGrid = RHI::RHIViewTargets::ComputeDDGIAtlasExtent(4u, 2u, 4u, tierCascades);
             const auto& grid = (ddgiGrid && ddgiGrid->Valid) ? *ddgiGrid : fallbackGrid;
             report.DDGIMemoryBytes =
                 Bytes2D(grid.IrradianceWidth, grid.IrradianceHeight, RHI::RHITextureFormat::RGBA16_FLOAT) +
