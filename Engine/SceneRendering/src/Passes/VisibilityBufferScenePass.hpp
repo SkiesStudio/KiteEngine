@@ -430,6 +430,8 @@ namespace Kite::Passes {
             CullMode Cull = CullMode::None;
             RHI::RHIShaderBytecode WPOVS;
             RHI::RHIShaderBytecode WPOMS;
+            RHI::RHIShaderBytecode CutoutPS;
+            RHI::RHIShaderBytecode CutoutMeshPS;
         };
 
         bool EnsureCullerInitialized(uint32_t cullIdx);

@@ -78,6 +78,9 @@ struct VSIndirectInput {
 struct VSOutput {
     float4 PositionCS      : SV_Position;
     nointerpolation uint DrawRecordIndex : TEXCOORD0;
+#ifdef KITE_VIS_CUTOUT
+    float2 TexCoord        : TEXCOORD1;
+#endif
 };
 
 float KiteHashInstanceRandomWPO(uint2 identityXY) {
@@ -120,6 +123,9 @@ VSOutput BuildVisWPOOutput(float3 localPos, float3 localNormal, float2 texCoord,
     VSOutput o;
     o.PositionCS = mul(u_ViewProjection, worldPos);
     o.DrawRecordIndex = drawRecordIndex;
+#ifdef KITE_VIS_CUTOUT
+    o.TexCoord = texCoord;
+#endif
     return o;
 }
 

@@ -312,7 +312,8 @@ namespace Kite::Passes {
                     const auto* argBuf = m_Owner->m_WPOCullers[w].GetActivePhase1MeshTaskArgBuffer();
                     const bool recorded = argBuf && m_Owner->m_Pass.RecordWPOMeshShaderIndirect(
                         slot.LayoutHash32, slot.WPOMS, cmd, b.DepthFormat, *argBuf, 0ull,
-                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, w);
+                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, w,
+                        slot.CutoutMeshPS);
                     if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferRaster: RecordWPOMeshShaderIndirect (Phase 1) failed");
@@ -320,7 +321,8 @@ namespace Kite::Passes {
                 } else {
                     const bool recorded = m_Owner->m_Pass.RecordWPOIndirectRaster(
                         slot.LayoutHash32, slot.WPOVS, cmd, b.DepthFormat, m_Owner->m_WPOCullers[w].GetPhase1Batch(),
-                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding);
+                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(),
+                        slot.Cull, fs.ReverseWinding, 0u, slot.CutoutPS);
                     if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferRaster: RecordWPOIndirectRaster (Phase 1) failed");
@@ -733,7 +735,8 @@ namespace Kite::Passes {
                     const auto* argBuf = m_Owner->m_WPOCullers[w].GetActivePhase2MeshTaskArgBuffer();
                     const bool recorded = argBuf && m_Owner->m_Pass.RecordWPOMeshShaderIndirect(
                         slot.LayoutHash32, slot.WPOMS, cmd, b.DepthFormat, *argBuf, 0ull,
-                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, kMaxActiveWPOPassSlots + w);
+                        b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding, kMaxActiveWPOPassSlots + w,
+                        slot.CutoutMeshPS);
                     if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferPhase2Raster: RecordWPOMeshShaderIndirect (Phase 2) failed");
@@ -741,7 +744,8 @@ namespace Kite::Passes {
                 } else {
                     const bool recorded = m_Owner->m_Pass.RecordWPOIndirectRaster(
                         slot.LayoutHash32, slot.WPOVS, cmd, b.DepthFormat, m_Owner->m_WPOCullers[w].GetPhase2Batch(),
-                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(), slot.Cull, fs.ReverseWinding);
+                        m_Owner->m_WPOCullers[w].GetActiveSlot(), b.Width, b.Height, RHIBindlessRegistry::Get(),
+                        slot.Cull, fs.ReverseWinding, 0u, slot.CutoutPS);
                     if (!recorded) {
                         m_Recorder.EndRendering();
                         return RenderPassResult::Failed("VisBufferPhase2Raster: RecordWPOIndirectRaster (Phase 2) failed");

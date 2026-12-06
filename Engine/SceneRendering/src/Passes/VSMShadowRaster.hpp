@@ -21,8 +21,20 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
+
+namespace Kite {
+    class CustomProgramCache;
+    class MaterialTextureCache;
+}
 
 namespace Kite::Passes {
+
+    struct ActiveVSMWPOGraphPass {
+        uint32_t LayoutHash32 = 0u;
+        RHI::RHIShaderBytecode WPOVS;
+        RHI::RHIShaderBytecode WPOMS;
+    };
 
     struct VSMShadowRasterBinding {
         bool Enabled = false;
@@ -33,6 +45,9 @@ namespace Kite::Passes {
         const RHI::RHIBuffer* GeometryArenaBuffer = nullptr;
         const RHI::RHIBuffer* DeformedArenaBuffer = nullptr;
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
+        nri::Descriptor* WindCBV = nullptr;
+        CustomProgramCache* ProgramCache = nullptr;
+        MaterialTextureCache* MaterialTextures = nullptr;
         uint32_t InstanceCount = 0u;
         float TimeSeconds = 0.0f;
         bool ForceHWIndexedFallback = false;
@@ -91,6 +106,7 @@ namespace Kite::Passes {
             nri::DescriptorSet* HWMeshSpace9Set = nullptr;
             RHI::RHIBuffer InstanceMaterialIndexBuffer;
             uint32_t InstanceMaterialCapacity = 0u;
+            RHI::RHIBuffer WindCB;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
         };
@@ -100,16 +116,24 @@ namespace Kite::Passes {
             const RHI::RHITexture* AlbedoTex = nullptr;
             RHI::RHIResourceHandle AlbedoTexHandle{};
             RHI::BindlessResourceHandle AlbedoBindless{};
+            std::vector<RHI::BindlessResourceHandle> ExtraTexBindless;
             RHI::BindlessResourceHandle MaterialBindless{};
+            RHI::BindlessResourceHandle ParamBlockBindless{};
         };
 
         bool CreateSWPipeline(RHI::RHIDevice& device);
         bool CreateHWPipelines(RHI::RHIDevice& device);
+        nri::Pipeline* GetOrCreateWPOGraphHWPipeline(uint32_t layoutHash32,
+                                                   bool meshShader,
+                                                   const RHI::RHIShaderBytecode& vsOrMs);
         bool InitSlots();
         bool EnsureSlotMaterialBufferCapacity(RasterSlot& slot, uint32_t instanceCount);
         bool AcquireSlot(size_t& outSlot);
         void ClearCutoutMaterialCache();
         uint32_t ResolveCutoutMaterialIndex(const RHI::RHIMaterial& mat);
+        uint32_t ResolveGraphMaterialIndex(const RenderMaterialData& matData,
+                                           bool& outHasWPO,
+                                           ActiveVSMWPOGraphPass& outPass);
 
         ShadowRasterStagePass m_StagePass;
         RHI::RHIDevice* m_Device = nullptr;
@@ -145,6 +169,9 @@ namespace Kite::Passes {
 
         uint64_t m_BindlessGeneration = 0ull;
         std::unordered_map<uintptr_t, CachedCutoutMaterial> m_CutoutMaterialCache;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_WPOGraphPSOs;
+        std::unordered_map<std::string, std::string> m_FrameGraphFingerprints;
+        std::vector<ActiveVSMWPOGraphPass> m_FrameWPOGraphPasses;
         std::vector<uint32_t> m_FrameInstMatIndices;
     };
 

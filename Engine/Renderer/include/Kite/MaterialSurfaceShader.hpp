@@ -19,6 +19,8 @@ namespace Kite {
     KITE_API std::string AssembleVisBufferWPORasterShader(std::string_view declarations, std::string_view wpoFunction);
     KITE_API std::string AssembleVisBufferWPOMeshShader(std::string_view declarations, std::string_view wpoFunction);
     KITE_API std::string AssembleVisBufferStage1ExtractWPOShader(std::string_view declarations, std::string_view wpoFunction);
+    KITE_API std::string AssembleVisBufferCutoutGraphPS(std::string_view declarations, std::string_view surfaceFunction);
+    KITE_API std::string AssembleVSMClusterRasterWPOShader(std::string_view declarations, std::string_view wpoFunction);
     // Reserved lighting/visibility inputs are supplied by the renderer, never
     // exposed as editable material properties. Keep physical reflection intact.
     KITE_API bool IsMaterialSurfaceEngineResource(const RHI::RHIShaderResourceBinding& resource);

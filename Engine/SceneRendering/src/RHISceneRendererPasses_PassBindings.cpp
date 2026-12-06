@@ -689,6 +689,9 @@ namespace Kite {
                     : nullptr;
                 rastBind.DeformedArenaBuffer = fs.DeformedSkinSlice.DeformedArenaBuffer;
                 rastBind.InstancesBuffer = fs.InstanceSlice.Valid ? fs.InstanceSlice.Buffer : nullptr;
+                rastBind.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+                rastBind.ProgramCache = fs.ProgramCache;
+                rastBind.MaterialTextures = fs.MaterialTextures;
                 rastBind.InstanceCount = fs.InstanceSlice.Valid ? fs.InstanceSlice.InstanceCount : 0u;
                 rastBind.TimeSeconds = world.SceneTime;
                 rastBind.ForceHWIndexedFallback = m_ForceVSMHWIndexedFallbackForTest;

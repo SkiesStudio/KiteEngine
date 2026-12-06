@@ -184,8 +184,9 @@ namespace Kite {
                                                            RHI::RHIBindlessRegistry& bindless,
                                                            CullMode cullMode,
                                                            bool reverseWinding,
-                                                           uint32_t wpoSpace8VariantSlot) {
-        if (!IsValid() || !m_MeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || !wpoMS.IsValid() ||
+                                                           uint32_t wpoSpace8VariantSlot,
+                                                           const RHI::RHIShaderBytecode& cutoutMeshPS) {
+        if (!IsValid() || !m_MeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || (!wpoMS.IsValid() && !cutoutMeshPS.IsValid()) ||
             !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || wpoSpace8VariantSlot >= 8u ||
             !bindless.IsInitialized()) {
             return false;
@@ -195,7 +196,7 @@ namespace Kite {
         nri::DescriptorSet* space8Set = slot.WPOMeshRasterIndirectSpace8Sets[wpoSpace8VariantSlot];
         if (!pool || !space8Set || !slot.CutoutMeshRasterSpace9Set) return false;
 
-        nri::Pipeline* pso = GetOrCreateWPOMeshRasterPipeline(layoutHash32, wpoMS, depthFormat, cullMode, reverseWinding);
+        nri::Pipeline* pso = GetOrCreateWPOMeshRasterPipeline(layoutHash32, wpoMS, depthFormat, cullMode, reverseWinding, cutoutMeshPS);
         if (!pso) return false;
 
         if (!slot.CutoutMeshRasterSpace9Populated) {

@@ -63,10 +63,16 @@ struct MeshTaskPayload {
 
 struct MeshVertexOut {
     float4 PositionCS : SV_Position;
+#ifdef KITE_VIS_CUTOUT
+    float2 TexCoord   : TEXCOORD1;
+#endif
 };
 
 struct MeshPrimOut {
     nointerpolation uint VisID : TEXCOORD0;
+#ifdef KITE_VIS_CUTOUT
+    nointerpolation uint MaterialIndex : TEXCOORD2;
+#endif
 };
 
 groupshared uint   gs_HashKey[KITE_MESH_HASH_SLOTS];
@@ -79,6 +85,9 @@ groupshared float4 gs_ClipPos[KITE_MESH_MAX_VERTS];
 groupshared uint   gs_VisibleTriCount;
 groupshared uint3  gs_SurvivingTris[KITE_MESH_MAX_TRIS];
 groupshared uint   gs_SurvivingTriID[KITE_MESH_MAX_TRIS];
+#ifdef KITE_VIS_CUTOUT
+groupshared float2 gs_TexCoord[KITE_MESH_MAX_VERTS];
+#endif
 
 uint InsertUniqueVertex(uint globalVertIdx) {
     uint h = (globalVertIdx * 2654435761u) & (KITE_MESH_HASH_SLOTS - 1u);
@@ -247,6 +256,9 @@ void MSMain(
         wpoIn.CameraPos = u_CameraPos.xyz;
         worldPos.xyz += KiteEvaluateWPO(wpoIn, u_TimeParams.x, mat.TextureIndices1AndMeta.x);
         gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+#ifdef KITE_VIS_CUTOUT
+        gs_TexCoord[gtid] = texCoord;
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -276,12 +288,18 @@ void MSMain(
     if (gtid < outVCount) {
         MeshVertexOut mv;
         mv.PositionCS = gs_ClipPos[gtid];
+#ifdef KITE_VIS_CUTOUT
+        mv.TexCoord = gs_TexCoord[gtid];
+#endif
         outVerts[gtid] = mv;
     }
     if (gtid < outTCount) {
         outTris[gtid] = gs_SurvivingTris[gtid];
         MeshPrimOut mp;
         mp.VisID = ((selectedIdx + 1u) << 7u) | (gs_SurvivingTriID[gtid] & 0x7Fu);
+#ifdef KITE_VIS_CUTOUT
+        mp.MaterialIndex = sc.MaterialIndex;
+#endif
         outPrims[gtid] = mp;
     }
 }

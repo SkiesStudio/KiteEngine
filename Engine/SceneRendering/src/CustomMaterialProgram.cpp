@@ -425,9 +425,13 @@ namespace Kite {
 
     CustomProgramKey CustomProgramCache::MakeProgramKey(const std::string& rawShaderPath, RHI::RHIType backend) {
         CustomProgramKey key;
-        key.ShaderPath = rawShaderPath.empty()
-            ? std::string{}
-            : PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(rawShaderPath)).lexically_normal());
+        if (rawShaderPath.empty()) {
+            key.ShaderPath = {};
+        } else if (rawShaderPath.starts_with("builtin://")) {
+            key.ShaderPath = rawShaderPath;
+        } else {
+            key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(rawShaderPath)).lexically_normal());
+        }
         key.Backend = backend;
         return key;
     }

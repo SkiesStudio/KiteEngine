@@ -98,22 +98,27 @@ namespace Kite {
                                                                        const RHI::RHIShaderBytecode& wpoVS,
                                                                        nri::Format depthFormat,
                                                                        CullMode cullMode,
-                                                                       bool reverseWinding) {
-        if (!IsValid() || !m_CutoutRasterLayout.IsValid() || !m_RasterPS.IsValid() || !wpoVS.IsValid() || layoutHash32 == 0u) {
+                                                                       bool reverseWinding,
+                                                                       const RHI::RHIShaderBytecode& cutoutPS) {
+        const RHI::RHIShaderBytecode& vsShader = wpoVS.IsValid() ? wpoVS : m_CutoutRasterVSIndirect;
+        const RHI::RHIShaderBytecode& psShader = cutoutPS.IsValid() ? cutoutPS : m_RasterPS;
+        if (!IsValid() || !m_CutoutRasterLayout.IsValid() || !psShader.IsValid() || !vsShader.IsValid() || layoutHash32 == 0u) {
             return nullptr;
         }
         const uint64_t key =
             (static_cast<uint64_t>(layoutHash32) << 32u) |
             (static_cast<uint64_t>(depthFormat) & 0xFFFFu) |
             ((static_cast<uint64_t>(cullMode) & 0xFFu) << 16u) |
-            (reverseWinding ? (1ull << 24u) : 0ull);
+            (reverseWinding ? (1ull << 24u) : 0ull) |
+            (wpoVS.IsValid() ? (1ull << 25u) : 0ull) |
+            (cutoutPS.IsValid() ? (1ull << 26u) : 0ull);
         if (auto it = m_WPORasterPSOs.find(key); it != m_WPORasterPSOs.end()) {
             return it->second;
         }
 
         RHI::RHIGraphicsPipelineDesc gfx{};
         gfx.Layout = &m_CutoutRasterLayout;
-        gfx.Shaders = { wpoVS, m_RasterPS };
+        gfx.Shaders = { vsShader, psShader };
         gfx.VertexInput.Streams.push_back({ 0u, static_cast<uint16_t>(sizeof(RHI::RHIVertex3D)), nri::VertexStreamStepRate::PER_VERTEX });
         gfx.VertexInput.Attributes = {
             { "POSITION", 0u, 0u, static_cast<uint32_t>(offsetof(RHI::RHIVertex3D, Position)), nri::Format::RGB32_SFLOAT,  0u },
@@ -222,23 +227,29 @@ namespace Kite {
                                                                            const RHI::RHIShaderBytecode& wpoMS,
                                                                            nri::Format depthFormat,
                                                                            CullMode cullMode,
-                                                                           bool reverseWinding) {
+                                                                           bool reverseWinding,
+                                                                           const RHI::RHIShaderBytecode& cutoutMeshPS) {
+        const RHI::RHIShaderBytecode& tsShader = wpoMS.IsValid() ? m_MeshRasterTS : m_CutoutMeshRasterTS;
+        const RHI::RHIShaderBytecode& msShader = wpoMS.IsValid() ? wpoMS : m_CutoutMeshRasterMS;
+        const RHI::RHIShaderBytecode& psShader = cutoutMeshPS.IsValid() ? cutoutMeshPS : m_MeshRasterPS;
         if (!IsValid() || !m_MeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() ||
-            !m_MeshRasterTS.IsValid() || !m_MeshRasterPS.IsValid() || !wpoMS.IsValid() || layoutHash32 == 0u) {
+            !tsShader.IsValid() || !psShader.IsValid() || !msShader.IsValid() || layoutHash32 == 0u) {
             return nullptr;
         }
         const uint64_t key =
             (static_cast<uint64_t>(layoutHash32) << 32u) |
             (static_cast<uint64_t>(depthFormat) & 0xFFFFu) |
             ((static_cast<uint64_t>(cullMode) & 0xFFu) << 16u) |
-            (reverseWinding ? (1ull << 24u) : 0ull);
+            (reverseWinding ? (1ull << 24u) : 0ull) |
+            (wpoMS.IsValid() ? (1ull << 25u) : 0ull) |
+            (cutoutMeshPS.IsValid() ? (1ull << 26u) : 0ull);
         if (auto it = m_WPOMeshRasterPSOs.find(key); it != m_WPOMeshRasterPSOs.end()) {
             return it->second;
         }
 
         RHI::RHIGraphicsPipelineDesc gfx{};
         gfx.Layout = &m_CutoutMeshRasterLayout;
-        gfx.Shaders = { m_MeshRasterTS, wpoMS, m_MeshRasterPS };
+        gfx.Shaders = { tsShader, msShader, psShader };
         gfx.InputAssembly.Topology = nri::Topology::TRIANGLE_LIST;
         gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
         gfx.Rasterizer.CullMode = (cullMode == CullMode::Back) ? nri::CullMode::BACK :
@@ -519,8 +530,9 @@ namespace Kite {
                                                         RHI::RHIBindlessRegistry& bindless,
                                                         CullMode cullMode,
                                                         bool reverseWinding,
-                                                        uint32_t drawCapOverride) {
-        if (!IsValid() || !m_CutoutRasterLayout.IsValid() || !m_RasterPS.IsValid() || !wpoVS.IsValid() ||
+                                                        uint32_t drawCapOverride,
+                                                        const RHI::RHIShaderBytecode& cutoutPS) {
+        if (!IsValid() || !m_CutoutRasterLayout.IsValid() || (!wpoVS.IsValid() && !cutoutPS.IsValid()) ||
             !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() ||
             !indirectBatch.IsValid() || !indirectBatch.HasInstanceLookupBuffer() || !bindless.IsInitialized()) {
             return false;
@@ -531,7 +543,7 @@ namespace Kite {
         if (!pool || !lookupBuf || !lookupBuf->IsValid() || !slot.CutoutRasterSpace8Set || !slot.CutoutRasterSpace9Set) {
             return false;
         }
-        nri::Pipeline* pso = GetOrCreateWPORasterPipeline(layoutHash32, wpoVS, depthFormat, cullMode, reverseWinding);
+        nri::Pipeline* pso = GetOrCreateWPORasterPipeline(layoutHash32, wpoVS, depthFormat, cullMode, reverseWinding, cutoutPS);
         if (!pso) return false;
 
         if (!slot.CutoutRasterSpace9Populated) {

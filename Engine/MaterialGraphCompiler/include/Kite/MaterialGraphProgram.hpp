@@ -82,6 +82,15 @@ namespace Kite {
         RHI::RHIShaderBytecode VisWPORasterVS;
         RHI::RHIShaderBytecode VisWPOMeshMS;
         RHI::RHIShaderBytecode VisStage1ExtractWPOCS;
+
+        // M36-C1.2: Cutout MaterialGraph VisBuffer PS & VSM WPO Shadow Parity VS/MS
+        bool HasVisCutout = false;
+        std::string VisCutoutGraphHLSL;
+        RHI::RHIShaderBytecode VisCutoutGraphPS;
+        RHI::RHIShaderBytecode VisCutoutMeshGraphPS;
+        std::string VSMWPORasterHLSL;
+        RHI::RHIShaderBytecode VSMWPORasterVS;
+        RHI::RHIShaderBytecode VSMWPOMeshMS;
     };
 
     struct DecalExtractedMaterialRecord {

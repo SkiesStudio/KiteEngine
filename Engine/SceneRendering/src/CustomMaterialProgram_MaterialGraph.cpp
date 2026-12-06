@@ -1,5 +1,6 @@
 #include "CustomMaterialProgramInternal.hpp"
 #include <Kite/MaterialInstance.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 
 namespace Kite {
     using namespace Kite::Detail;
@@ -87,7 +88,10 @@ namespace Kite {
         if (!entryPtr) entryPtr = std::make_shared<MaterialGraphCacheEntry>();
         auto& entry = *entryPtr;
 
-        const auto resolvedNative = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
+        const bool isBuiltinMaster = BuiltinMasterMaterials::IsBuiltinPath(key.ShaderPath);
+        const auto resolvedNative = isBuiltinMaster
+            ? std::filesystem::path{}
+            : FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
         const auto publishedIt = m_PublishedGraphOverrides.find(key.ShaderPath);
         const bool hasPublished = (publishedIt != m_PublishedGraphOverrides.end());
         const std::string fpCacheKey = key.PermutationKey.empty()
@@ -101,6 +105,8 @@ namespace Kite {
                 if (!entry.Dependencies.empty()) {
                     fpIt->second += ":" + ComputeFingerprint(entry.Dependencies.front(), entry.Dependencies);
                 }
+            } else if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(key.ShaderPath)) {
+                fpIt->second = "builtin:" + std::to_string(builtinDoc->Identity) + ":" + builtinDoc->Name;
             } else {
                 fpIt->second = ComputeFingerprint(resolvedNative, entry.Dependencies);
             }
@@ -134,6 +140,9 @@ namespace Kite {
             bool parsedDoc = false;
             if (hasPublished) {
                 doc = publishedIt->second.Document;
+                parsedDoc = true;
+            } else if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(key.ShaderPath)) {
+                doc = *builtinDoc;
                 parsedDoc = true;
             } else {
                 const std::string source = FileSystem::ReadTextFile(resolvedNative);

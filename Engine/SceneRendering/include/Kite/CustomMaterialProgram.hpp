@@ -142,6 +142,13 @@ namespace Kite {
         RHI::RHIShaderBytecode VisStage1ExtractWPOCSBytecode;
         bool HasVisWPOPass = false;
 
+        // M36-C1.2: Cutout MaterialGraph VisBuffer PS & VSM WPO Shadow Parity VS/MS
+        RHI::RHIShaderBytecode VisCutoutGraphPSBytecode;
+        RHI::RHIShaderBytecode VisCutoutMeshGraphPSBytecode;
+        bool HasVisCutoutPass = false;
+        RHI::RHIShaderBytecode VSMWPORasterVSBytecode;
+        RHI::RHIShaderBytecode VSMWPOMeshMSBytecode;
+
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
     };

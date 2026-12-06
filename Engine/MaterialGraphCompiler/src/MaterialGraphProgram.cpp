@@ -174,6 +174,7 @@ namespace {
                 wpoVsDesc.EntryPoint = "VSIndirectMain";
                 wpoVsDesc.ShaderModel = "6_0";
                 wpoVsDesc.HLSLVersion = "2021";
+                if (isCutout) wpoVsDesc.Macros = { { "KITE_VIS_CUTOUT", "1" } };
                 outDescs.push_back(std::move(wpoVsDesc));
 
                 RHI::RHIShaderCompileDesc wpoMsDesc;
@@ -185,6 +186,7 @@ namespace {
                 wpoMsDesc.EntryPoint = "MSMain";
                 wpoMsDesc.ShaderModel = "6_5";
                 wpoMsDesc.HLSLVersion = "2021";
+                if (isCutout) wpoMsDesc.Macros = { { "KITE_VIS_CUTOUT", "1" } };
                 outDescs.push_back(std::move(wpoMsDesc));
 
                 RHI::RHIShaderCompileDesc wpoS1Desc;
@@ -197,6 +199,64 @@ namespace {
                 wpoS1Desc.ShaderModel = "6_0";
                 wpoS1Desc.HLSLVersion = "2021";
                 outDescs.push_back(std::move(wpoS1Desc));
+
+                if (!candidate.VSMWPORasterHLSL.empty()) {
+                    RHI::RHIShaderCompileDesc vsmVsDesc;
+                    vsmVsDesc.Source = candidate.VSMWPORasterHLSL;
+                    vsmVsDesc.SourcePath = "VSMClusterRasterHW_WPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                    vsmVsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                    vsmVsDesc.Format = candidate.VSMWPORasterVS.Format;
+                    vsmVsDesc.Stage = RHI::RHIShaderStage::Vertex;
+                    vsmVsDesc.EntryPoint = "VSFallbackMain";
+                    vsmVsDesc.ShaderModel = "6_0";
+                    vsmVsDesc.HLSLVersion = "2021";
+                    vsmVsDesc.Macros = {
+                        { "KITE_VSM_HW_VERTEX_FALLBACK", "1" },
+                        { "KITE_VSM_HW_USE_SPACE9", "1" },
+                        { "KITE_VSM_GRAPH_WPO", "1" }
+                    };
+                    outDescs.push_back(std::move(vsmVsDesc));
+
+                    RHI::RHIShaderCompileDesc vsmMsDesc;
+                    vsmMsDesc.Source = candidate.VSMWPORasterHLSL;
+                    vsmMsDesc.SourcePath = "VSMClusterRasterHW_WPOMesh_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                    vsmMsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                    vsmMsDesc.Format = candidate.VSMWPOMeshMS.Format;
+                    vsmMsDesc.Stage = RHI::RHIShaderStage::Mesh;
+                    vsmMsDesc.EntryPoint = "MSMain";
+                    vsmMsDesc.ShaderModel = "6_5";
+                    vsmMsDesc.HLSLVersion = "2021";
+                    vsmMsDesc.Macros = {
+                        { "KITE_VSM_HW_MESH_SHADER", "1" },
+                        { "KITE_VSM_HW_USE_SPACE9", "1" },
+                        { "KITE_VSM_GRAPH_WPO", "1" }
+                    };
+                    outDescs.push_back(std::move(vsmMsDesc));
+                }
+            }
+            if (candidate.HasVisCutout && !candidate.VisCutoutGraphHLSL.empty()) {
+                RHI::RHIShaderCompileDesc cutPsDesc;
+                cutPsDesc.Source = candidate.VisCutoutGraphHLSL;
+                cutPsDesc.SourcePath = "VisBufferRasterCutoutGraph_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                cutPsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                cutPsDesc.Format = candidate.VisCutoutGraphPS.Format;
+                cutPsDesc.Stage = RHI::RHIShaderStage::Fragment;
+                cutPsDesc.EntryPoint = "PSMain";
+                cutPsDesc.ShaderModel = "6_0";
+                cutPsDesc.HLSLVersion = "2021";
+                outDescs.push_back(std::move(cutPsDesc));
+
+                RHI::RHIShaderCompileDesc cutMsPsDesc;
+                cutMsPsDesc.Source = candidate.VisCutoutGraphHLSL;
+                cutMsPsDesc.SourcePath = "VisBufferMeshCutoutGraph_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                cutMsPsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                cutMsPsDesc.Format = candidate.VisCutoutMeshGraphPS.Format;
+                cutMsPsDesc.Stage = RHI::RHIShaderStage::Fragment;
+                cutMsPsDesc.EntryPoint = "PSMeshMain";
+                cutMsPsDesc.ShaderModel = "6_5";
+                cutMsPsDesc.HLSLVersion = "2021";
+                cutMsPsDesc.Macros = { { "KITE_VIS_MESH_SHADER", "1" } };
+                outDescs.push_back(std::move(cutMsPsDesc));
             }
         }
         return true;
@@ -220,9 +280,13 @@ namespace {
         const bool hasVisWPO = hasVisEvalCS && candidate.HasVisWPO &&
                                !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty() &&
                                !candidate.VisStage1ExtractWPOHLSL.empty();
+        const bool hasVSMWPO = hasVisWPO && !candidate.VSMWPORasterHLSL.empty();
+        const bool hasVisCutout = hasVisEvalCS && candidate.HasVisCutout && !candidate.VisCutoutGraphHLSL.empty();
         const size_t expectedCount = 14u + (isCutout ? 1u : 0u) +
                                      (hasBindlessFrag ? (isCutout ? 3u : 2u) : 0u) +
-                                     (hasVisEvalCS ? 1u : 0u) + (hasVisWPO ? 3u : 0u);
+                                     (hasVisEvalCS ? 1u : 0u) +
+                                     (hasVisWPO ? (hasVSMWPO ? 5u : 3u) : 0u) +
+                                     (hasVisCutout ? 2u : 0u);
         if (stageReflections.size() != expectedCount) {
             if (error) {
                 *error = CompileError(
@@ -312,6 +376,15 @@ namespace {
                     (candidate.VisMaterialEvalLayoutHash & 0xFFFFFFFFull) ^
                     (candidate.VisMaterialEvalLayoutHash >> 32u));
                 candidate.VisMaterialEvalLayoutHash32 = (folded == 0u) ? 1u : folded;
+                if (candidate.VisMaterialEvalGraph.SurfaceType == "Cutout" ||
+                    candidate.VisMaterialEvalGraph.SurfaceType == "AlphaCutout") {
+                    candidate.HasVisCutout = true;
+                    candidate.VisCutoutGraphHLSL = AssembleVisBufferCutoutGraphPS(
+                        candidate.VisMaterialEvalGraph.Declarations,
+                        candidate.VisMaterialEvalGraph.SurfaceFunction);
+                    candidate.VisCutoutGraphPS.Format = format;
+                    candidate.VisCutoutMeshGraphPS.Format = format;
+                }
                 if (candidate.VisMaterialEvalGraph.UsesWPO) {
                     candidate.HasVisWPO = true;
                     candidate.VisWPORasterHLSL = AssembleVisBufferWPORasterShader(
@@ -323,9 +396,14 @@ namespace {
                     candidate.VisStage1ExtractWPOHLSL = AssembleVisBufferStage1ExtractWPOShader(
                         candidate.VisMaterialEvalGraph.Declarations,
                         candidate.VisMaterialEvalGraph.WPOFunction);
+                    candidate.VSMWPORasterHLSL = AssembleVSMClusterRasterWPOShader(
+                        candidate.VisMaterialEvalGraph.Declarations,
+                        candidate.VisMaterialEvalGraph.WPOFunction);
                     candidate.VisWPORasterVS.Format = format;
                     candidate.VisWPOMeshMS.Format = format;
                     candidate.VisStage1ExtractWPOCS.Format = format;
+                    candidate.VSMWPORasterVS.Format = format;
+                    candidate.VSMWPOMeshMS.Format = format;
                 }
             } else {
                 candidate.VisMaterialEvalEligibility.Eligible = false;
@@ -506,6 +584,7 @@ namespace {
             if (visEvalComp.Success && visEvalComp.Bytecode.IsValid()) {
                 candidate.VisMaterialEvalCS = std::move(visEvalComp.Bytecode);
                 candidate.VisMaterialEvalReflection = std::move(visEvalComp.Reflection);
+                const bool isCutoutSurface = (candidate.SurfaceType == "Cutout" || candidate.SurfaceType == "AlphaCutout");
                 if (candidate.HasVisWPO && !candidate.VisWPORasterHLSL.empty() && !candidate.VisWPOMeshHLSL.empty()) {
                     RHI::RHIShaderCompileDesc wpoVsDesc;
                     wpoVsDesc.Source = candidate.VisWPORasterHLSL;
@@ -516,6 +595,7 @@ namespace {
                     wpoVsDesc.EntryPoint = "VSIndirectMain";
                     wpoVsDesc.ShaderModel = "6_0";
                     wpoVsDesc.HLSLVersion = "2021";
+                    if (isCutoutSurface) wpoVsDesc.Macros = { { "KITE_VIS_CUTOUT", "1" } };
                     auto wpoVsComp = compiler.Compile(wpoVsDesc);
                     if (wpoVsComp.Success && wpoVsComp.Bytecode.IsValid()) {
                         candidate.VisWPORasterVS = std::move(wpoVsComp.Bytecode);
@@ -535,6 +615,7 @@ namespace {
                         wpoMsDesc.EntryPoint = "MSMain";
                         wpoMsDesc.ShaderModel = "6_5";
                         wpoMsDesc.HLSLVersion = "2021";
+                        if (isCutoutSurface) wpoMsDesc.Macros = { { "KITE_VIS_CUTOUT", "1" } };
                         auto wpoMsComp = compiler.Compile(wpoMsDesc);
                         if (wpoMsComp.Success && wpoMsComp.Bytecode.IsValid()) {
                             candidate.VisWPOMeshMS = std::move(wpoMsComp.Bytecode);
@@ -554,6 +635,82 @@ namespace {
                             if (wpoS1Comp.Success && wpoS1Comp.Bytecode.IsValid()) {
                                 candidate.VisStage1ExtractWPOCS = std::move(wpoS1Comp.Bytecode);
                             }
+                        }
+
+                        if (!candidate.VSMWPORasterHLSL.empty()) {
+                            RHI::RHIShaderCompileDesc vsmVsDesc;
+                            vsmVsDesc.Source = candidate.VSMWPORasterHLSL;
+                            vsmVsDesc.SourcePath = "VSMClusterRasterHW_WPO_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                            vsmVsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                            vsmVsDesc.Format = candidate.VSMWPORasterVS.Format;
+                            vsmVsDesc.Stage = RHI::RHIShaderStage::Vertex;
+                            vsmVsDesc.EntryPoint = "VSFallbackMain";
+                            vsmVsDesc.ShaderModel = "6_0";
+                            vsmVsDesc.HLSLVersion = "2021";
+                            vsmVsDesc.Macros = {
+                                { "KITE_VSM_HW_VERTEX_FALLBACK", "1" },
+                                { "KITE_VSM_HW_USE_SPACE9", "1" },
+                                { "KITE_VSM_GRAPH_WPO", "1" }
+                            };
+                            auto vsmVsComp = compiler.Compile(vsmVsDesc);
+                            if (vsmVsComp.Success && vsmVsComp.Bytecode.IsValid()) {
+                                candidate.VSMWPORasterVS = std::move(vsmVsComp.Bytecode);
+                            }
+
+                            RHI::RHIShaderCompileDesc vsmMsDesc;
+                            vsmMsDesc.Source = candidate.VSMWPORasterHLSL;
+                            vsmMsDesc.SourcePath = "VSMClusterRasterHW_WPOMesh_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                            vsmMsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                            vsmMsDesc.Format = candidate.VSMWPOMeshMS.Format;
+                            vsmMsDesc.Stage = RHI::RHIShaderStage::Mesh;
+                            vsmMsDesc.EntryPoint = "MSMain";
+                            vsmMsDesc.ShaderModel = "6_5";
+                            vsmMsDesc.HLSLVersion = "2021";
+                            vsmMsDesc.Macros = {
+                                { "KITE_VSM_HW_MESH_SHADER", "1" },
+                                { "KITE_VSM_HW_USE_SPACE9", "1" },
+                                { "KITE_VSM_GRAPH_WPO", "1" }
+                            };
+                            auto vsmMsComp = compiler.Compile(vsmMsDesc);
+                            if (vsmMsComp.Success && vsmMsComp.Bytecode.IsValid()) {
+                                candidate.VSMWPOMeshMS = std::move(vsmMsComp.Bytecode);
+                            }
+                        }
+                    }
+                }
+                if (candidate.HasVisCutout && !candidate.VisCutoutGraphHLSL.empty()) {
+                    RHI::RHIShaderCompileDesc cutPsDesc;
+                    cutPsDesc.Source = candidate.VisCutoutGraphHLSL;
+                    cutPsDesc.SourcePath = "VisBufferRasterCutoutGraph_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                    cutPsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                    cutPsDesc.Format = candidate.VisCutoutGraphPS.Format;
+                    cutPsDesc.Stage = RHI::RHIShaderStage::Fragment;
+                    cutPsDesc.EntryPoint = "PSMain";
+                    cutPsDesc.ShaderModel = "6_0";
+                    cutPsDesc.HLSLVersion = "2021";
+                    auto cutPsComp = compiler.Compile(cutPsDesc);
+                    if (cutPsComp.Success && cutPsComp.Bytecode.IsValid()) {
+                        candidate.VisCutoutGraphPS = std::move(cutPsComp.Bytecode);
+                    } else {
+                        candidate.HasVisCutout = false;
+                        candidate.VisMaterialEvalEligibility.Eligible = false;
+                        candidate.VisMaterialEvalEligibility.Reason = "MG_VIS_CUTOUT_PS_SHADER: " + cutPsComp.ErrorMessage;
+                    }
+
+                    if (candidate.HasVisCutout) {
+                        RHI::RHIShaderCompileDesc cutMsPsDesc;
+                        cutMsPsDesc.Source = candidate.VisCutoutGraphHLSL;
+                        cutMsPsDesc.SourcePath = "VisBufferMeshCutoutGraph_" + candidate.VisMaterialEvalLayoutHashHex + ".hlsl";
+                        cutMsPsDesc.IncludeDirs = RHI::RHIShaderLibrary::Get().GetIncludeDirectories();
+                        cutMsPsDesc.Format = candidate.VisCutoutMeshGraphPS.Format;
+                        cutMsPsDesc.Stage = RHI::RHIShaderStage::Fragment;
+                        cutMsPsDesc.EntryPoint = "PSMeshMain";
+                        cutMsPsDesc.ShaderModel = "6_5";
+                        cutMsPsDesc.HLSLVersion = "2021";
+                        cutMsPsDesc.Macros = { { "KITE_VIS_MESH_SHADER", "1" } };
+                        auto cutMsPsComp = compiler.Compile(cutMsPsDesc);
+                        if (cutMsPsComp.Success && cutMsPsComp.Bytecode.IsValid()) {
+                            candidate.VisCutoutMeshGraphPS = std::move(cutMsPsComp.Bytecode);
                         }
                     }
                 }

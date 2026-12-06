@@ -22,6 +22,7 @@
 #include <Kite/VFXHashPRNG.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/BuiltinMasterMaterials.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/MaterialInstance.hpp>
 #include <Kite/FileSystem.hpp>
@@ -411,29 +412,38 @@ namespace Kite {
                 MaterialGraphDiagnostic instanceDiag;
 
                 if (!matComp.AssetPath.empty() && matComp.AssetPath != "__studio_private_preview__") {
-                    const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
-                    const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
-                    if (fmt == MaterialAssetFormat::Graph) {
-                        MaterialGraphDocument doc;
-                        if (MaterialGraph::Load(resolvedPath, doc)) {
-                            matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
-                            matComp.CullMode = StringToCullMode(doc.CullMode);
-                            matComp.DepthWrite = doc.DepthWrite;
-                            matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
-                                : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
-                                : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                        }
-                    } else if (fmt == MaterialAssetFormat::Instance) {
-                        if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
-                            hasResolvedInstance = true;
-                            matComp.SurfaceType = StringToSurfaceType(resolvedInstance.EffectiveMasterGraph.SurfaceType);
-                            matComp.CullMode = StringToCullMode(resolvedInstance.EffectiveMasterGraph.CullMode);
-                            matComp.DepthWrite = resolvedInstance.EffectiveMasterGraph.DepthWrite;
-                            matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
-                                : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
-                                : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
-                        } else {
-                            instanceFailed = true;
+                    if (const auto* builtinDoc = BuiltinMasterMaterials::FindBuiltin(matComp.AssetPath)) {
+                        matComp.SurfaceType = StringToSurfaceType(builtinDoc->SurfaceType);
+                        matComp.CullMode = StringToCullMode(builtinDoc->CullMode);
+                        matComp.DepthWrite = builtinDoc->DepthWrite;
+                        matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                            : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                            : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                    } else {
+                        const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
+                        const MaterialAssetFormat fmt = MaterialGraphSession::InspectMaterialAssetFile(resolvedPath);
+                        if (fmt == MaterialAssetFormat::Graph) {
+                            MaterialGraphDocument doc;
+                            if (MaterialGraph::Load(resolvedPath, doc)) {
+                                matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+                                matComp.CullMode = StringToCullMode(doc.CullMode);
+                                matComp.DepthWrite = doc.DepthWrite;
+                                matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                                    : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                                    : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                            }
+                        } else if (fmt == MaterialAssetFormat::Instance) {
+                            if (MaterialInstanceResolver::ResolveFromPath(resolvedPath, resolvedInstance, &instanceDiag)) {
+                                hasResolvedInstance = true;
+                                matComp.SurfaceType = StringToSurfaceType(resolvedInstance.EffectiveMasterGraph.SurfaceType);
+                                matComp.CullMode = StringToCullMode(resolvedInstance.EffectiveMasterGraph.CullMode);
+                                matComp.DepthWrite = resolvedInstance.EffectiveMasterGraph.DepthWrite;
+                                matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                                    : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                                    : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                            } else {
+                                instanceFailed = true;
+                            }
                         }
                     }
                 }

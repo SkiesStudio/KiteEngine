@@ -291,15 +291,16 @@ namespace Kite {
             case M23PipelineFamily::VSMShadowRasterHW: {
                 layout.ShaderStages = nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
                 layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, layout.ShaderStages });
+                layout.RootDescriptors.push_back({ 12u, nri::DescriptorType::CONSTANT_BUFFER, layout.ShaderStages });
                 auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
                 AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 1, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s2, nri::DescriptorType::STRUCTURED_BUFFER, 1, 3, layout.ShaderStages);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
                 AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 4, layout.ShaderStages);
                 auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
-                AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, nri::StageBits::FRAGMENT_SHADER);
-                AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, nri::StageBits::FRAGMENT_SHADER);
-                AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, layout.ShaderStages);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, layout.ShaderStages);
+                AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, layout.ShaderStages);
                 break;
             }
             case M23PipelineFamily::ComputeSkeletalSkinning: {
@@ -704,7 +705,12 @@ namespace Kite {
             return MaterialVisibilityEligibility::FallbackForwardCustomHLSL;
         }
         if (surface == SurfaceType::Cutout) {
-            return (!isMaterialGraph && route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)
+            if (isMaterialGraph) {
+                return (isSupportedBindlessGraph && route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)
+                    ? MaterialVisibilityEligibility::EligibleSupportedMaterialGraph
+                    : MaterialVisibilityEligibility::FallbackForwardCutout;
+            }
+            return (route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)
                 ? MaterialVisibilityEligibility::EligibleBuiltInCutout
                 : MaterialVisibilityEligibility::FallbackForwardCutout;
         }

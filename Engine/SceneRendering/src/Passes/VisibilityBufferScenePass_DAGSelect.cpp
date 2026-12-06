@@ -71,12 +71,16 @@ namespace Kite::Passes {
                 surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
                 cull = mat ? mat->GetDesc().CullMode : CullMode::None;
             }
-            if (surf != SurfaceType::Opaque && !(surf == SurfaceType::Cutout && !matRec.UseMaterialGraph)) continue;
-            if (surf == SurfaceType::Opaque && matRec.UseMaterialGraph &&
+            if (surf != SurfaceType::Opaque && surf != SurfaceType::Cutout) continue;
+            const bool isSpecializedGraphSlot =
+                matRec.UseMaterialGraph &&
                 mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native &&
-                mgGen->Native->HasVisMaterialEvalPass && mgGen->Native->HasVisWPOPass &&
-                mgGen->Native->VisWPORasterVSBytecode.IsValid() &&
-                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty()) {
+                mgGen->Native->HasVisMaterialEvalPass &&
+                ((mgGen->Native->HasVisWPOPass && mgGen->Native->VisWPORasterVSBytecode.IsValid()) ||
+                 (surf == SurfaceType::Cutout && mgGen->Native->HasVisCutoutPass &&
+                  mgGen->Native->VisCutoutGraphPSBytecode.IsValid())) &&
+                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty();
+            if (isSpecializedGraphSlot) {
                 const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
                 uint32_t slot = UINT32_MAX;
                 for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
@@ -92,15 +96,21 @@ namespace Kite::Passes {
                 }
                 if (slot != UINT32_MAX) {
                     if (!m_Owner->EnsureWPOCullerInitialized(slot)) {
-                        return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing WPO cluster culler");
+                        return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing specialized MaterialGraph culler");
                     }
                     m_Owner->m_ActiveWPOSlots[slot] = {
-                        h32, cull, mgGen->Native->VisWPORasterVSBytecode, mgGen->Native->VisWPOMeshMSBytecode
+                        h32,
+                        cull,
+                        mgGen->Native->HasVisWPOPass ? mgGen->Native->VisWPORasterVSBytecode : RHI::RHIShaderBytecode{},
+                        mgGen->Native->HasVisWPOPass ? mgGen->Native->VisWPOMeshMSBytecode : RHI::RHIShaderBytecode{},
+                        (surf == SurfaceType::Cutout) ? mgGen->Native->VisCutoutGraphPSBytecode : RHI::RHIShaderBytecode{},
+                        (surf == SurfaceType::Cutout) ? mgGen->Native->VisCutoutMeshGraphPSBytecode : RHI::RHIShaderBytecode{}
                     };
                     m_Owner->m_DeclaredWPOMask |= (1u << slot);
                 }
                 continue;
             }
+            if (surf == SurfaceType::Cutout && matRec.UseMaterialGraph) continue;
             const uint32_t cullIdx = BucketIndexForSurfaceAndCull(surf, cull);
             if (!m_Owner->EnsureCullerInitialized(cullIdx)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing cluster culler for cull mode");
@@ -264,12 +274,21 @@ namespace Kite::Passes {
             const bool itemHasWPO =
                 (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) &&
                 item.CustomGeneration && item.CustomGeneration->HasVisWPOPass;
-            if (itemHasWPO) {
+            const bool itemIsCutoutGraph =
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) &&
+                (item.SurfaceType == SurfaceType::Cutout) &&
+                item.CustomGeneration && item.CustomGeneration->HasVisCutoutPass &&
+                item.CustomGeneration->VisCutoutGraphPSBytecode.IsValid();
+            const bool itemNeedsSpecializedSlot = itemHasWPO || itemIsCutoutGraph;
+            if (itemNeedsSpecializedSlot) {
                 const uint32_t h32 = item.CustomGeneration->VisMaterialEvalLayoutHash32;
-                const bool wpoReady = m_Owner->m_Pass.HasWPORasterPipelines() &&
+                const bool wpoReady = (!itemHasWPO || (m_Owner->m_Pass.HasWPORasterPipelines() &&
                     (!useMeshShaderForFrame || (m_Owner->m_Pass.HasWPOMeshRasterPipelines() &&
-                                                item.CustomGeneration->VisWPOMeshMSBytecode.IsValid()));
-                if (wpoReady) {
+                                                item.CustomGeneration->VisWPOMeshMSBytecode.IsValid()))));
+                const bool cutoutReady = (!itemIsCutoutGraph || (m_Owner->m_Pass.HasCutoutGraphRasterPipelines() &&
+                    (!useMeshShaderForFrame || (m_Owner->m_Pass.HasCutoutGraphMeshPipelines() &&
+                                                item.CustomGeneration->VisCutoutMeshGraphPSBytecode.IsValid()))));
+                if (wpoReady && cutoutReady) {
                     for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
                         if ((m_Owner->m_DeclaredWPOMask & (1u << w)) != 0u &&
                             m_Owner->m_ActiveWPOSlots[w].LayoutHash32 == h32 &&
@@ -284,7 +303,9 @@ namespace Kite::Passes {
                  elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
                  !isCutoutEligible) ||
                 (!isMaterialGraph && itemDualCoatAndSheen) ||
-                (itemHasWPO && wpoSlot == UINT32_MAX)) {
+                (itemNeedsSpecializedSlot && wpoSlot == UINT32_MAX) ||
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
+                 item.SurfaceType == SurfaceType::Cutout && !itemIsCutoutGraph)) {
                 if (elig == MaterialVisibilityEligibility::FallbackForwardSkeletal) {
                     ++skeletalCount;
                 } else {
@@ -446,7 +467,16 @@ namespace Kite::Passes {
                     }
                 }
 
-                const uint64_t paramHash = HashGraphParamContent(gen.VisMaterialEvalLayoutHash32, paramBlock);
+                if (item.SurfaceType == SurfaceType::Cutout) {
+                    texFlags |= kVisMaterialFlagCutout;
+                }
+                const float graphAlphaCutoff = (item.SurfaceType == SurfaceType::Cutout)
+                    ? std::clamp(item.Surface.AlphaCutoff, 0.0f, 1.0f)
+                    : 0.0f;
+                const uint32_t paramHashPayload = static_cast<uint32_t>(
+                    (graphAlphaCutoff != 0.0f) ? 1u : 0u);
+                const uint64_t paramHash = HashGraphParamContent(gen.VisMaterialEvalLayoutHash32, paramBlock) ^
+                    (static_cast<uint64_t>(std::lround(graphAlphaCutoff * 10000.0f)) * 11400714819323198485ull);
                 auto& gBucket = m_Owner->m_GraphParamCache[paramHash];
                 for (auto& cached : gBucket) {
                     if (cached.LayoutHash32 == gen.VisMaterialEvalLayoutHash32 &&
@@ -465,10 +495,11 @@ namespace Kite::Passes {
                         continue;
                     }
                     GPUBindlessMaterialRecord matRec{};
+                    matRec.SheenAndSSS.w = graphAlphaCutoff;
                     matRec.TextureIndices1AndMeta = {
                         paramHandle.Index,
                         gen.VisMaterialEvalLayoutHash32,
-                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, 0u, static_cast<uint16_t>(texFlags)),
+                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, paramHashPayload, static_cast<uint16_t>(texFlags)),
                         1u
                     };
                     matHandle = reg.RegisterMaterialRecord(matRec);
@@ -798,8 +829,8 @@ namespace Kite::Passes {
             cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
             for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
                 if ((m_Owner->m_ActiveWPOMask & (1u << w)) == 0u) continue;
-                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident | kGPUInstanceFlagHasWPO;
-                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned | kGPUInstanceFlagCutout;
+                cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
+                cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned;
                 cullParams.BucketFilter = kGPUPipelineBucketWPOBase + w;
                 if (!m_Owner->m_WPOCullers[w].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,

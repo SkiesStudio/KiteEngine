@@ -363,7 +363,14 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             native->VisWPORasterVSBytecode = candidate.Program.VisWPORasterVS;
             native->VisWPOMeshMSBytecode = candidate.Program.VisWPOMeshMS;
             native->VisStage1ExtractWPOCSBytecode = candidate.Program.VisStage1ExtractWPOCS;
+            native->VSMWPORasterVSBytecode = candidate.Program.VSMWPORasterVS;
+            native->VSMWPOMeshMSBytecode = candidate.Program.VSMWPOMeshMS;
             native->HasVisWPOPass = true;
+        }
+        if (candidate.Program.HasVisCutout && candidate.Program.VisCutoutGraphPS.IsValid()) {
+            native->VisCutoutGraphPSBytecode = candidate.Program.VisCutoutGraphPS;
+            native->VisCutoutMeshGraphPSBytecode = candidate.Program.VisCutoutMeshGraphPS;
+            native->HasVisCutoutPass = true;
         }
     }
     if(resolveCpuResources) {
@@ -412,7 +419,13 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.VisMaterialEvalCS=code->second.VisMaterialEvalCS;
             program.VisWPORasterVS=code->second.VisWPORasterVS;
             program.VisWPOMeshMS=code->second.VisWPOMeshMS;
+            program.VisStage1ExtractWPOCS=code->second.VisStage1ExtractWPOCS;
+            program.VisCutoutGraphPS=code->second.VisCutoutGraphPS;
+            program.VisCutoutMeshGraphPS=code->second.VisCutoutMeshGraphPS;
+            program.VSMWPORasterVS=code->second.VSMWPORasterVS;
+            program.VSMWPOMeshMS=code->second.VSMWPOMeshMS;
             program.HasVisWPO=code->second.HasVisWPO;
+            program.HasVisCutout=code->second.HasVisCutout;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
             program.ReceiverPrepReflection=code->second.ReceiverPrepReflection;
             program.SkinnedReceiverPrepReflection=code->second.SkinnedReceiverPrepReflection;
@@ -444,7 +457,9 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
                 program.BindlessFragment,program.BindlessReceiverPrepFragment,
-                program.VisMaterialEvalCS,program.VisWPORasterVS,program.VisWPOMeshMS,program.HasVisWPO,
+                program.VisMaterialEvalCS,program.VisWPORasterVS,program.VisWPOMeshMS,program.VisStage1ExtractWPOCS,
+                program.VisCutoutGraphPS,program.VisCutoutMeshGraphPS,program.VSMWPORasterVS,program.VSMWPOMeshMS,
+                program.HasVisWPO,program.HasVisCutout,
                 program.Reflection,program.SkinnedReflection,program.ReceiverPrepReflection,program.SkinnedReceiverPrepReflection,
                 program.ParticleBillboardReflection,program.ParticleRibbonReflection,program.ParticleMeshReflection,
                 program.BindlessReflection,program.BindlessReceiverPrepReflection,program.VisMaterialEvalReflection});

@@ -300,9 +300,9 @@ namespace {
         if (!elig.Eligible) {
             return elig;
         }
-        if (ir.SurfaceType != "Opaque") {
+        if (ir.SurfaceType != "Opaque" && ir.SurfaceType != "Cutout") {
             elig.Eligible = false;
-            elig.Reason = "MG_VIS_SURFACE_TYPE: compute VisBuffer resolve only handles Opaque graphs in M26-B1.2 (got '" + ir.SurfaceType + "')";
+            elig.Reason = "MG_VIS_SURFACE_TYPE: compute VisBuffer resolve only handles Opaque or Cutout graphs (got '" + ir.SurfaceType + "')";
             return elig;
         }
         for (const auto& node : ir.Nodes) {

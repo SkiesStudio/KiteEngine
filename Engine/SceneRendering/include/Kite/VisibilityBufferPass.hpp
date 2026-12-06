@@ -260,7 +260,8 @@ namespace Kite {
                                                     const RHI::RHIShaderBytecode& wpoVS,
                                                     nri::Format depthFormat,
                                                     CullMode cullMode,
-                                                    bool reverseWinding);
+                                                    bool reverseWinding,
+                                                    const RHI::RHIShaderBytecode& cutoutPS = {});
 
         KITE_API bool DeclareRasterPass(RenderGraph& graph,
                                         std::string_view passName,
@@ -334,7 +335,8 @@ namespace Kite {
                                      RHI::RHIBindlessRegistry& bindless,
                                      CullMode cullMode = CullMode::Back,
                                      bool reverseWinding = false,
-                                     uint32_t drawCapOverride = 0u);
+                                     uint32_t drawCapOverride = 0u,
+                                     const RHI::RHIShaderBytecode& cutoutPS = {});
 
         bool DeclareMeshRasterPass(RenderGraph& graph,
                                    std::string_view passName,
@@ -395,10 +397,13 @@ namespace Kite {
                                          RHI::RHIBindlessRegistry& bindless,
                                          CullMode cullMode = CullMode::Back,
                                          bool reverseWinding = false,
-                                         uint32_t wpoSpace8VariantSlot = 0u);
+                                         uint32_t wpoSpace8VariantSlot = 0u,
+                                         const RHI::RHIShaderBytecode& cutoutMeshPS = {});
 
         bool HasWPORasterPipelines() const { return IsValid() && m_CutoutRasterLayout.IsValid() && m_RasterPS.IsValid(); }
         bool HasWPOMeshRasterPipelines() const { return IsValid() && m_MeshRasterAvailable && m_CutoutMeshRasterLayout.IsValid(); }
+        bool HasCutoutGraphRasterPipelines() const { return IsValid() && m_CutoutRasterAvailable && m_CutoutRasterLayout.IsValid() && m_CutoutRasterVSIndirect.IsValid(); }
+        bool HasCutoutGraphMeshPipelines() const { return IsValid() && m_CutoutMeshRasterAvailable && m_CutoutMeshRasterLayout.IsValid() && m_CutoutMeshRasterTS.IsValid() && m_CutoutMeshRasterMS.IsValid(); }
 
         bool DeclareMaterialEvaluateReads(RenderGraph& graph,
                                           std::string_view passName,
@@ -530,7 +535,8 @@ namespace Kite {
                                                         const RHI::RHIShaderBytecode& wpoMS,
                                                         nri::Format depthFormat,
                                                         CullMode cullMode,
-                                                        bool reverseWinding);
+                                                        bool reverseWinding,
+                                                        const RHI::RHIShaderBytecode& cutoutMeshPS = {});
 
         VisibilityBufferPassDesc m_Desc{};
         std::string m_Diagnostic;

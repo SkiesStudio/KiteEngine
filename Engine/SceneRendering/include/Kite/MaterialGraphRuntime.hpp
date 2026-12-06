@@ -95,8 +95,10 @@ namespace Kite {
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment, ReceiverPrepFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
             RHI::RHIShaderBytecode BindlessFragment, BindlessReceiverPrepFragment;
-            RHI::RHIShaderBytecode VisMaterialEvalCS, VisWPORasterVS, VisWPOMeshMS;
+            RHI::RHIShaderBytecode VisMaterialEvalCS, VisWPORasterVS, VisWPOMeshMS, VisStage1ExtractWPOCS;
+            RHI::RHIShaderBytecode VisCutoutGraphPS, VisCutoutMeshGraphPS, VSMWPORasterVS, VSMWPOMeshMS;
             bool HasVisWPO = false;
+            bool HasVisCutout = false;
             RHI::RHIShaderReflection Reflection, SkinnedReflection, ReceiverPrepReflection, SkinnedReceiverPrepReflection;
             RHI::RHIShaderReflection ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
             RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection, VisMaterialEvalReflection;
