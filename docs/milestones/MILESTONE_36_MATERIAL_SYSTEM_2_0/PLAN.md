@@ -1,6 +1,6 @@
 # Milestone 36 — Material System 2.0: MaterialInstance, MaterialFunction, Expanded Nodes, Cutout VisBuffer & Texture Streaming Plan
 
-**Status:** Proposed — scheduled directly atop **M26/M28/M33 Wave 0** (parallel or post-[Milestone 34](../MILESTONE_34_ADVANCED_WORLD_AND_STREAMING/PLAN.md) / [Milestone 35](../MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md)) in Era 6; execution starts only when explicitly released.  
+**Status:** **Completed & Verified** (`feat/m36-material-2.0`, `c9e2d5d5`..`b5fd33c9`, `C36-01`..`C36-12`; interactive Editor GUI visual inspection `NOT RUN` — see [`M36_CLOSURE_REPORT.md`](../../../docs/reviews/M36_CLOSURE_REPORT.md)) — rebased atop **M30** ahead of [**M36B Pre-M37 Render Hardening**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) and **M37**.  
 **Execution Structure:** **4 Release Waves / 8 Batches (`M36-A0`..`M36-D2`) / 16 Atomic Checkpoints (`M36-A0.1` → `M36-D2.2`)** across Phases `65.0`–`65.3`, covering **12 canonical requirements (`C36-01`..`C36-12`)**.  
 **Baseline:** Post-M26 (two-stage `VisMaterialEvaluate` + `VisMaterialGraphEvaluate` + `VisDeferredLighting`, persistent `RHIBindlessRegistry` `space9`), M28 (Decal/Probe route unification), [M29B](../MILESTONE_29B_RENDER_HARDENING_AND_CONCURRENCY/PLAN.md) (`RenderMaterialTable` handle-indexed snapshots, `AsyncCopyQueue` DMA streaming & `enkiTS` Async PSO infrastructure when available, falling back cleanly to graphics-queue upload), [M30](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md) (Production Quality Preset Defaults & Benchmark Rollout), M33 Wave 0 (`RenderProceduralTextureOverride`, `(MaterialGen, TextureOverrideKey)` descriptor caching, `Texture2DArray` reflection), M24 (`MemoryTelemetryRegistry`, `ViewportDebugDrawSettings`), and M21 (`KTDC`/`KTPK` v2, `.kitetex`, `.kiteshader`, `CookGraphBuilder`). Feeds cleanly into [**M36B Pre-M37 Render Hardening**](../MILESTONE_36B_RENDER_OPTIMIZATION_AND_REVERSED_Z/PLAN.md) ahead of **M37**.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -66,18 +66,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C36-01` | Expanded Mesh/Scene inputs (`VertexColor`, `InstanceRandom`, `WorldNormal`, etc.) & full Math/Control nodes | `M36-A0.1`, `M36-A0.2`, `M36-A1.2` | §1.1, §4.1 | `MaterialGraphNodesTests` | Pending |
-| `C36-02` | Texture & Procedural nodes (`TextureParameter2D`, `TriplanarSample`, `POM`, `SimplexNoise`/`VoronoiNoise`/`FBM`) | `M36-A1.1`, `M36-A1.2` | §1.1, §4.1 | `MaterialGraphNodesTests` | Pending |
-| `C36-03` | `AssetKind::MaterialInstance` multi-level inheritance + cycle detection + `StaticSwitch` IR folding | `M36-B1.1`, `M36-B2.1`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Pending |
-| `C36-04` | Zero-recompile `MaterialInstance` Scalar/Vector & `TextureParameter2D` `space9` / `(MaterialGen, TextureOverrideKey)` binding | `M36-B1.2`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Pending |
-| `C36-05` | Editor `MaterialInstance` Inspector UI, override toggles, reset-to-parent & Undo/Redo | `M36-B2.1`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Pending |
-| `C36-06` | `AssetKind::MaterialFunction` compile-time inlined subgraphs, built-in `MF_*` library & `MaterialLayerBlend` | `M36-C1.1`, `M36-C2.2` | §1.3, §4.2 | `MaterialFunctionsAndCutoutVisTests` | Pending |
-| `C36-07` | Transitive dependency tracking across `MaterialInstance` & `MaterialFunction` in `MaterialGraphIR` & `CookGraphBuilder` | `M36-C1.1`, `M36-D2.1` | §1.3, §4.2 | `MaterialFunctionsAndCutoutVisTests` | Pending |
-| `C36-08` | `Cutout` MaterialGraph execution in M26 Two-Stage VisBuffer (`VisMaterialGraphEvaluate`) with Forward+ parity | `M36-C1.2`, `M36-C2.2` | §1.4, §4.3 | `MaterialFunctionsAndCutoutVisTests` | Pending |
-| `C36-09` | Built-in Master Graph consolidation (`M_StandardPBR`, `M_Clearcoat`, `M_Subsurface`, `M_GlassRefraction`) & lossless legacy `Material` migration | `M36-C2.1`, `M36-C2.2` | §1.4, §4.3 | `MaterialFunctionsAndCutoutVisTests` | Pending |
-| `C36-10` | Camera-distance mip-level `.kitetex` streaming over `FileSystem::ReadFileRange`, resident mip tail, M24 `"TextureStreamingPool"` & `TextureMipStreaming` | `M36-D1.1`, `M36-D2.2` | §1.5, §4.4 | `TextureStreamingAndMaterial2Tests` | Pending |
-| `C36-11` | Non-blocking async shader + PSO compilation with deterministic placeholder fallback (`0` frame hitches) | `M36-D1.2`, `M36-D2.2` | §1.5, §4.4 | `TextureStreamingAndMaterial2Tests` | Pending |
-| `C36-12` | `ShaderPrewarmer` `StaticSwitch` prewarming, `TextureCooker` streamable layout, `AssetLinter` `M001`–`M004` & Strict VFS Runtime | `M36-D2.1`, `M36-D2.2` | §1.6, §4.4 | `TextureStreamingAndMaterial2Tests`, `ArchitectureBoundaryChecks` | Pending |
+| `C36-01` | Expanded Mesh/Scene inputs (`VertexColor`, `InstanceRandom`, `WorldNormal`, etc.) & full Math/Control nodes | `M36-A0.1`, `M36-A0.2`, `M36-A1.2` | §1.1, §4.1 | `MaterialGraphNodesTests` | Completed (`c9e2d5d5`) |
+| `C36-02` | Texture & Procedural nodes (`TextureParameter2D`, `TriplanarSample`, `POM`, `SimplexNoise`/`VoronoiNoise`/`FBM`) | `M36-A1.1`, `M36-A1.2` | §1.1, §4.1 | `MaterialGraphNodesTests` | Completed (`c9e2d5d5`) |
+| `C36-03` | `AssetKind::MaterialInstance` multi-level inheritance + cycle detection + `StaticSwitch` IR folding | `M36-B1.1`, `M36-B2.1`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Completed (`3950b983`) |
+| `C36-04` | Zero-recompile `MaterialInstance` Scalar/Vector & `TextureParameter2D` `space9` / `(MaterialGen, TextureOverrideKey)` binding | `M36-B1.2`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Completed (`3950b983`) |
+| `C36-05` | Editor `MaterialInstance` Inspector UI, override toggles, reset-to-parent & Undo/Redo | `M36-B2.1`, `M36-B2.2` | §1.2, §4.2 | `MaterialInstanceTests` | Completed (`3950b983`; GUI `NOT RUN`) |
+| `C36-06` | `AssetKind::MaterialFunction` compile-time inlined subgraphs, built-in `MF_*` library & `MaterialLayerBlend` | `M36-C1.1`, `M36-C2.2` | §1.3, §4.2 | `MaterialFunctionsAndCutoutVisTests` | Completed (`9aab44f1`, `38a37bd9`) |
+| `C36-07` | Transitive dependency tracking across `MaterialInstance` & `MaterialFunction` in `MaterialGraphIR` & `CookGraphBuilder` | `M36-C1.1`, `M36-D2.1` | §1.3, §4.2 | `MaterialFunctionsAndCutoutVisTests`, `TextureStreamingAndMaterial2Tests` | Completed (`9aab44f1`, `54f9d2ea`) |
+| `C36-08` | `Cutout` MaterialGraph execution in M26 Two-Stage VisBuffer (`VisMaterialGraphEvaluate`) with Forward+ parity | `M36-C1.2`, `M36-C2.2` | §1.4, §4.3 | `MaterialFunctionsAndCutoutVisTests` | Completed (`8afb1558`, `38a37bd9`) |
+| `C36-09` | Built-in Master Graph consolidation (`M_StandardPBR`, `M_Clearcoat`, `M_Subsurface`, `M_GlassRefraction`) & lossless legacy `Material` migration | `M36-C2.1`, `M36-C2.2` | §1.4, §4.3 | `MaterialFunctionsAndCutoutVisTests` | Completed (`da7d7f13`, `38a37bd9`) |
+| `C36-10` | Camera-distance mip-level `.kitetex` streaming over `FileSystem::ReadFileRange`, resident mip tail, M24 `"TextureStreamingPool"` & `TextureMipStreaming` | `M36-D1.1`, `M36-D2.2` | §1.5, §4.4 | `TextureStreamingAndMaterial2Tests` | Completed (`8e8de6e8`, `b5fd33c9`) |
+| `C36-11` | Non-blocking async shader + PSO compilation with deterministic placeholder fallback (`0` frame hitches) | `M36-D1.2`, `M36-D2.2` | §1.5, §4.4 | `TextureStreamingAndMaterial2Tests` | Completed (`a56688be`, `b5fd33c9`) |
+| `C36-12` | `ShaderPrewarmer` `StaticSwitch` prewarming, `TextureCooker` streamable layout, `AssetLinter` `M001`–`M004` & Strict VFS Runtime | `M36-D2.1`, `M36-D2.2` | §1.6, §4.4 | `TextureStreamingAndMaterial2Tests`, `ArchitectureBoundaryChecks` | Completed (`54f9d2ea`, `b5fd33c9`) |
 
 ---
 
