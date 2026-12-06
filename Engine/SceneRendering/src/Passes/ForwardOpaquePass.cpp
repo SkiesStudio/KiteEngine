@@ -176,29 +176,30 @@ namespace Kite::Passes {
             return false;
         }
 
-        std::vector<nri::Descriptor*> defaultSRVs = {
-            whiteTex->GetSRV(),
-            normalTex->GetSRV(),
-            roughTex->GetSRV(),
-            blackTex->GetSRV(),
-            whiteTex->GetSRV(),
-            blackTex->GetSRV(),
-            irradianceTex->GetSRV(),
-            prefilterTex->GetSRV(),
-            brdfLUTTex->GetSRV()
-        };
+        std::array<nri::Descriptor*, static_cast<size_t>(RHITextureSlot::Count) + 7> defaultSRVs{};
+        size_t srvIdx = 0;
+        defaultSRVs[srvIdx++] = whiteTex->GetSRV();
+        defaultSRVs[srvIdx++] = normalTex->GetSRV();
+        defaultSRVs[srvIdx++] = roughTex->GetSRV();
+        defaultSRVs[srvIdx++] = blackTex->GetSRV();
+        defaultSRVs[srvIdx++] = whiteTex->GetSRV();
+        defaultSRVs[srvIdx++] = blackTex->GetSRV();
+        defaultSRVs[srvIdx++] = irradianceTex->GetSRV();
+        defaultSRVs[srvIdx++] = prefilterTex->GetSRV();
+        defaultSRVs[srvIdx++] = brdfLUTTex->GetSRV();
         for (uint32_t texSlot = 6; texSlot < static_cast<uint32_t>(RHITextureSlot::Count); ++texSlot) {
             auto fallback = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(texSlot));
             if (!fallback || !fallback->IsValid()) {
                 return false;
             }
-            defaultSRVs.push_back(fallback->GetSRV());
+            defaultSRVs[srvIdx++] = fallback->GetSRV();
         }
-        defaultSRVs.push_back(blackTex->GetSRV());
-        defaultSRVs.push_back(whiteTex->GetSRV());
-        defaultSRVs.push_back(m_ShadowPass->GetCascadedShadows().GetSRV());
-        defaultSRVs.push_back(m_ShadowPass->GetLocalShadows().GetSRV());
-        if (!slot.DescriptorPool.UpdateTextureRange(slot.DefaultDescriptorSet, 0, 0, defaultSRVs)) {
+        defaultSRVs[srvIdx++] = blackTex->GetSRV();
+        defaultSRVs[srvIdx++] = whiteTex->GetSRV();
+        defaultSRVs[srvIdx++] = m_ShadowPass->GetCascadedShadows().GetSRV();
+        defaultSRVs[srvIdx++] = m_ShadowPass->GetLocalShadows().GetSRV();
+        if (!slot.DescriptorPool.UpdateTextureRange(slot.DefaultDescriptorSet, 0, 0,
+                std::span<nri::Descriptor* const>(defaultSRVs.data(), srvIdx))) {
             return false;
         }
 
@@ -263,9 +264,8 @@ namespace Kite::Passes {
         }
         if (m_ClusterFallbackSRVs[0] && m_ClusterFallbackSRVs[1] &&
             m_ClusterFallbackSRVs[2] && m_ClusterFallbackSRVs[3]) {
-            const std::vector<nri::Descriptor*> srvs(m_ClusterFallbackSRVs.begin(), m_ClusterFallbackSRVs.end());
-            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, srvs) ||
-                !slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
+            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, m_ClusterFallbackSRVs) ||
+                !slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, m_ClusterFallbackSRVs)) {
                 return false;
             }
         }
@@ -423,7 +423,6 @@ namespace Kite::Passes {
             return false;
         }
         m_ClusterFallbackSRVs = { hdr, grid, indices, lights };
-        const std::vector<nri::Descriptor*> srvs(m_ClusterFallbackSRVs.begin(), m_ClusterFallbackSRVs.end());
         const std::array<RHIResourceHandle, 4> handles = {
             m_Device->GetResources().AcquireNative(hdr).GetHandle(),
             m_Device->GetResources().AcquireNative(grid).GetHandle(),
@@ -438,11 +437,11 @@ namespace Kite::Passes {
                 !slot.ClusteredLightDescriptorSet) {
                 continue;
             }
-            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, srvs)) {
+            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, m_ClusterFallbackSRVs)) {
                 return false;
             }
             if (!IsSlotBusy(*m_Device, slot)) {
-                if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
+                if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, m_ClusterFallbackSRVs)) {
                     return false;
                 }
                 slot.BoundClusterLightSRVs = handles;
@@ -474,7 +473,7 @@ namespace Kite::Passes {
         if (slot.BoundClusterLightSRVs == handles) {
             return true;
         }
-        const std::vector<nri::Descriptor*> srvs = { hdr, grid, indices, lights };
+        const std::array<nri::Descriptor*, 4> srvs = { hdr, grid, indices, lights };
         if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
             return false;
         }

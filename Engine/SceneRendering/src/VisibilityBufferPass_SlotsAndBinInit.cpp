@@ -480,7 +480,7 @@ namespace Kite {
                 return false;
             }
         }
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 2> space8SRVs = {
             instancesBuffer->GetSRV(),
             slot.DrawRecordsBuffer.GetSRV()
         };
@@ -526,7 +526,7 @@ namespace Kite {
             m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: failed updating RasterCameraCB.";
             return false;
         }
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 2> space8SRVs = {
             instancesBuffer->GetSRV(),
             gpuDrawRecordsBuffer->GetSRV()
         };

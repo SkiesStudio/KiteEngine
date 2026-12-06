@@ -593,7 +593,7 @@ namespace Kite {
         const RHI::RHIBuffer& defArenaBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid())
             ? *inputs.DeformedArena
             : *inputs.GeometryArena;
-        const std::vector<nri::Descriptor*> s8SRVs = {
+        const std::array<nri::Descriptor*, 5> s8SRVs = {
             inputs.Instances->GetSRV(),
             inputs.SelectedClusters->GetSRV(),
             inputs.GeometryArena->GetSRV(),

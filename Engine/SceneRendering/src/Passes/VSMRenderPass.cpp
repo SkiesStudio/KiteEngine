@@ -435,9 +435,9 @@ namespace Kite::Passes {
         auto* mgr = m_Owner->m_Frame->Manager;
         auto& mgrSlot = mgr->GetActiveSlot();
 
-        const std::vector<nri::Descriptor*> depthSRV = { m_Owner->m_Frame->SceneDepthTex->GetSRV() };
-        const std::vector<nri::Descriptor*> viewsSRV = { mgrSlot.ViewDescUploadBuffer.GetSRV() };
-        const std::vector<nri::Descriptor*> uavBufs = {
+        const std::array<nri::Descriptor*, 1> depthSRV = { m_Owner->m_Frame->SceneDepthTex->GetSRV() };
+        const std::array<nri::Descriptor*, 1> viewsSRV = { mgrSlot.ViewDescUploadBuffer.GetSRV() };
+        const std::array<nri::Descriptor*, 2> uavBufs = {
             mgr->GetPageRequestBuffer().GetUAV(),
             mgr->GetMarkStatsBuffer().GetUAV()
         };
@@ -464,8 +464,8 @@ namespace Kite::Passes {
             passSlot.LastMarkUAVs[1] = uavBufs[1];
         }
         if (mgr->GetDirtyTileCount() > 0u) {
-            const std::vector<nri::Descriptor*> dirtyListSRV = { mgr->GetDirtyTileListBuffer().GetSRV() };
-            const std::vector<nri::Descriptor*> poolUAV = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
+            const std::array<nri::Descriptor*, 1> dirtyListSRV = { mgr->GetDirtyTileListBuffer().GetSRV() };
+            const std::array<nri::Descriptor*, 1> poolUAV = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
             if (!dirtyListSRV[0] || !poolUAV[0]) {
                 return RenderPassResult::Failed("VSMMarkPages: missing dirty tile clear descriptor handles");
             }
@@ -681,11 +681,11 @@ namespace Kite::Passes {
         auto* mgr = m_Owner->m_Frame->Manager;
         auto& mgrSlot = mgr->GetActiveSlot();
 
-        const std::vector<nri::Descriptor*> srvs = {
+        const std::array<nri::Descriptor*, 2> srvs = {
             mgrSlot.ViewDescUploadBuffer.GetSRV(),
             mgr->GetVirtualPageTableBuffer().GetSRV()
         };
-        const std::vector<nri::Descriptor*> uavs = {
+        const std::array<nri::Descriptor*, 1> uavs = {
             mgr->GetDirtyPyramidBuffer().GetUAV()
         };
         if (!srvs[0] || !srvs[1] || !uavs[0]) {

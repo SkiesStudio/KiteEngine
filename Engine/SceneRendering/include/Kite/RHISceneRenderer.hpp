@@ -2,6 +2,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/TrackedTempArena.hpp>
 #include <Kite/RenderFrameBlackboard.hpp>
+#include <Kite/RenderGraph.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -819,6 +820,8 @@ namespace Kite {
         RenderFeatureRegistry m_FeatureRegistry;
         TrackedTempArena m_FrameBlackboardArena{ 256ull * 1024ull, MemoryDomain::RenderExtractionScratch };
         bool m_BlackboardArenaInUse = false;
+        RenderGraph m_FrameGraph;
+        bool m_FrameGraphInUse = false;
 
         LightingService m_LightingService;
         ReflectionService m_ReflectionService;

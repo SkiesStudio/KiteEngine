@@ -409,11 +409,11 @@ namespace Kite {
             return false;
         }
 
-        const std::vector<nri::Descriptor*> texSRVs = {
+        const std::array<nri::Descriptor*, 2> texSRVs = {
             inputs.VisBuffer->GetSRV(),
             overdrawTex->GetSRV()
         };
-        const std::vector<nri::Descriptor*> bufSRVs = {
+        const std::array<nri::Descriptor*, 8> bufSRVs = {
             drawRecBuf->GetSRV(),
             selClusterBuf->GetSRV(),
             arenaBuf->GetSRV(),
@@ -423,7 +423,7 @@ namespace Kite {
             vsmPageTableBuf->GetSRV(),
             vsmViewsBuf->GetSRV()
         };
-        const std::vector<nri::Descriptor*> sceneDepthSRV = {
+        const std::array<nri::Descriptor*, 1> sceneDepthSRV = {
             sceneDepthTex->GetSRV()
         };
         if (!pool->UpdateTextureRange(slot.Space8Set, 0u, 0u, texSRVs) ||

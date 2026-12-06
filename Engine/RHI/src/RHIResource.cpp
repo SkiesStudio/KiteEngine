@@ -86,6 +86,7 @@ namespace Kite::RHI {
         std::vector<RHICachedAccessEntry> CachedAccesses;
         std::vector<nri::Texture*> CachedTextures;
         std::vector<nri::Buffer*> CachedBuffers;
+        std::vector<nri::Buffer*> CachedAccessBuffers;
         std::vector<std::weak_ptr<RHIResourceGeneration>> CachedUniqueDeps;
         ~RHIResourceGeneration() { Retire(); }
         void Retire() {
@@ -94,6 +95,7 @@ namespace Kite::RHI {
             CachedAccesses.clear();
             CachedTextures.clear();
             CachedBuffers.clear();
+            CachedAccessBuffers.clear();
             CachedUniqueDeps.clear();
             RangeAliases.clear();
             if (Owner) Owner->AccessCacheMutationSeq.fetch_add(1, std::memory_order_release);
@@ -126,6 +128,7 @@ namespace Kite::RHI {
             gen.CachedAccesses.clear();
             gen.CachedTextures.clear();
             gen.CachedBuffers.clear();
+            gen.CachedAccessBuffers.clear();
             gen.CachedUniqueDeps.clear();
             const uint64_t ownerEpoch = owner.Epoch;
             struct AccessKey {
@@ -164,6 +167,10 @@ namespace Kite::RHI {
                         acc.Access,
                         acc.Layout
                     });
+                    if (acc.Buffer &&
+                        std::find(gen.CachedAccessBuffers.begin(), gen.CachedAccessBuffers.end(), acc.Buffer) == gen.CachedAccessBuffers.end()) {
+                        gen.CachedAccessBuffers.push_back(acc.Buffer);
+                    }
                 }
             };
             std::unordered_set<RHIResourceGeneration*> visited;
@@ -179,6 +186,7 @@ namespace Kite::RHI {
                     gen.CachedAccesses.clear();
                     gen.CachedTextures.clear();
                     gen.CachedBuffers.clear();
+                    gen.CachedAccessBuffers.clear();
                     gen.CachedUniqueDeps.clear();
                     gen.CachedAllDepsLive = false;
                     gen.CachedTypedValid = false;
@@ -658,6 +666,11 @@ namespace Kite::RHI {
         }
         return out;
     }
+    std::span<nri::Buffer* const> RHIResourceService::GetCachedBuffers(const RHIResourceLease& resource) const {
+        if (!RHIRecordingState::EnsureAccessCache(resource)) return {};
+        const auto& cached = resource.m_Generation->CachedAccessBuffers;
+        return std::span<nri::Buffer* const>(cached.data(), cached.size());
+    }
     bool RHIResourceService::HasLiveDependencies(const RHIResourceLease& resource) const {
         return RHIRecordingState::EnsureAccessCache(resource);
     }
@@ -761,6 +774,13 @@ namespace Kite::RHI {
         }
     }
     bool RHIResourceService::ReplaceDescriptorRange(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot, std::vector<RHIResourceLease> resources, const std::vector<const void*>& aliases, std::function<bool()> nativeUpdate) {
+        if (!nativeUpdate) return false;
+        auto thunk = [](void* ctx) -> bool {
+            return (*static_cast<std::function<bool()>*>(ctx))();
+        };
+        return ReplaceDescriptorRangeSpan(lease, range, baseSlot, resources, aliases, thunk, &nativeUpdate);
+    }
+    bool RHIResourceService::ReplaceDescriptorRangeSpan(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot, std::span<const RHIResourceLease> resources, std::span<const void* const> aliases, bool (*nativeUpdate)(void*), void* userData) {
         if (resources.size() != aliases.size()) return false;
         if (!nativeUpdate) return false;
         if (!IsOwnerThread() || !lease.IsLive() || lease.GetHandle().Epoch != GetEpoch() ||
@@ -832,9 +852,9 @@ namespace Kite::RHI {
                 accesses.push_back({resources[i], resources[i].m_Generation->NativeTexture,
                     resources[i].m_Generation->NativeBuffer, view->second.first, view->second.second});
             pendingAccesses.emplace_back(key, std::move(accesses));
-            pendingRanges.emplace_back(key, std::vector<RHIResourceLease>{std::move(resources[i])});
+            pendingRanges.emplace_back(key, std::vector<RHIResourceLease>{resources[i]});
         }
-        if (!nativeUpdate()) return false;
+        if (!nativeUpdate(userData)) return false;
         for (size_t idx = 0; idx < pendingRanges.size(); ++idx) {
             const uint64_t key = pendingRanges[idx].first;
             lease.m_Generation->Ranges[key] = std::move(pendingRanges[idx].second);
@@ -843,6 +863,7 @@ namespace Kite::RHI {
         for (auto& [key, vals] : pendingAccesses) lease.m_Generation->RangeAccesses[key] = std::move(vals);
         lease.m_Generation->AccessCacheValid = false;
         lease.m_Generation->CachedAccesses.clear();
+        lease.m_Generation->CachedAccessBuffers.clear();
         lease.m_Generation->CachedUniqueDeps.clear();
         return true;
     }

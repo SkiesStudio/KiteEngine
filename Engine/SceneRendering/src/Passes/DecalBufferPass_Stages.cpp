@@ -209,13 +209,13 @@ namespace Kite::Passes {
             }
         }
         const auto& f = *m_Owner.m_Frame;
-        const std::vector<nri::Descriptor*> space2UAVs = {
+        const std::array<nri::Descriptor*, 3> space2UAVs = {
             slot.TileDecalCountsBuf.GetUAV(),
             slot.TileDecalIndicesBuf.GetUAV(),
             slot.OverflowTelemetryBuf.GetUAV()
         };
-        const std::vector<nri::Descriptor*> space2SRVs = { f.SceneDepthTex->GetSRV() };
-        const std::vector<nri::Descriptor*> space8SRVs = { slot.DecalVolumesBuf.GetSRV() };
+        const std::array<nri::Descriptor*, 1> space2SRVs = { f.SceneDepthTex->GetSRV() };
+        const std::array<nri::Descriptor*, 1> space8SRVs = { slot.DecalVolumesBuf.GetSRV() };
         if (!slot.Pool.UpdateBufferRange(slot.CullSpace2Set, 0u, 0u, space2UAVs) ||
             !slot.Pool.UpdateTextureRange(slot.CullSpace2Set, 1u, 0u, space2SRVs) ||
             !slot.Pool.UpdateBufferRange(slot.CullSpace8Set, 0u, 0u, space8SRVs)) {
@@ -357,19 +357,19 @@ namespace Kite::Passes {
             }
         }
 
-        const std::vector<nri::Descriptor*> space2UAVs = {
+        const std::array<nri::Descriptor*, 4> space2UAVs = {
             f.DBufferBaseColorTex->GetUAV(),
             f.DBufferNormalTex->GetUAV(),
             f.DBufferRoughMetalTex->GetUAV(),
             f.CorrespondenceHashTex->GetUAV()
         };
-        const std::vector<nri::Descriptor*> space2SRVs = {
+        const std::array<nri::Descriptor*, 4> space2SRVs = {
             f.SceneDepthTex->GetSRV(),
             f.Stage1GeomNormalTex->GetSRV(),
             f.Stage1LayerMaskTex->GetSRV(),
             m_Owner.m_FallbackFloatTex.GetSRV()
         };
-        const std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 4> space8SRVs = {
             slot.DecalVolumesBuf.GetSRV(),
             slot.TileDecalCountsBuf.GetSRV(),
             slot.TileDecalIndicesBuf.GetSRV(),
@@ -478,7 +478,7 @@ namespace Kite::Passes {
         if (!slot.PassConstantsCB.UpdateData(sizeWords.data(), sizeof(sizeWords))) {
             return RenderPassResult::Failed("DecalCorrClear: failed updating ClearCorrConstants CB");
         }
-        const std::vector<nri::Descriptor*> space2UAVs{ c.Tex->GetUAV() };
+        const std::array<nri::Descriptor*, 1> space2UAVs{ c.Tex->GetUAV() };
         if (!slot.ClearCorrSpace2Set ||
             !slot.Pool.UpdateTextureRange(slot.ClearCorrSpace2Set, 0u, 0u, space2UAVs)) {
             return RenderPassResult::Failed("DecalCorrClear: failed updating space2 UAV descriptor");

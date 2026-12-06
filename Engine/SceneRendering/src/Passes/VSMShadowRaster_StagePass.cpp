@@ -476,18 +476,18 @@ namespace Kite::Passes {
             }
         }
 
-        const std::vector<nri::Descriptor*> poolUav = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
-        const std::vector<nri::Descriptor*> swS2Srvs = {
+        const std::array<nri::Descriptor*, 1> poolUav = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
+        const std::array<nri::Descriptor*, 3> swS2Srvs = {
             mgrSlot.ViewDescUploadBuffer.GetSRV(),
             cull->GetSWQueueBuffer().GetSRV(),
             cull->GetSelectedClustersBuffer().GetSRV()
         };
-        const std::vector<nri::Descriptor*> hwS2Srvs = {
+        const std::array<nri::Descriptor*, 3> hwS2Srvs = {
             mgrSlot.ViewDescUploadBuffer.GetSRV(),
             cull->GetHWQueueBuffer().GetSRV(),
             cull->GetSelectedClustersBuffer().GetSRV()
         };
-        const std::vector<nri::Descriptor*> finUavs = { mgr->GetVirtualPageTableBuffer().GetUAV() };
+        const std::array<nri::Descriptor*, 1> finUavs = { mgr->GetVirtualPageTableBuffer().GetUAV() };
         if (!poolUav[0] || !swS2Srvs[0] || !swS2Srvs[1] || !swS2Srvs[2] || !hwS2Srvs[1] || !finUavs[0]) {
             return RenderPassResult::Failed("VSMShadowRaster: missing SW/Finalize descriptor handles");
         }
@@ -514,12 +514,12 @@ namespace Kite::Passes {
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
         const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
         nri::Descriptor* deformSrv = useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV();
-        const std::vector<nri::Descriptor*> swS8Srvs = {
+        const std::array<nri::Descriptor*, 3> swS8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             deformSrv
         };
-        const std::vector<nri::Descriptor*> hwS8Srvs = {
+        const std::array<nri::Descriptor*, 4> hwS8Srvs = {
             swS8Srvs[0],
             swS8Srvs[1],
             slot.InstanceMaterialIndexBuffer.GetSRV(),

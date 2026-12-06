@@ -519,7 +519,7 @@ namespace Kite::Passes {
                                                          nri::DescriptorSet* defaultSet,
                                                          uint32_t rangeIndex,
                                                          uint32_t baseSlot,
-                                                         const std::vector<nri::Descriptor*>& descriptors) const {
+                                                         std::span<nri::Descriptor* const> descriptors) const {
         if (defaultSet && !forwardPool.UpdateTextureRange(defaultSet, rangeIndex, baseSlot, descriptors)) return false;
         for (const auto& draw : ActiveMaterialDraws()) {
             if (!forwardPool.UpdateTextureRange(draw->Set, rangeIndex, baseSlot, descriptors)) return false;

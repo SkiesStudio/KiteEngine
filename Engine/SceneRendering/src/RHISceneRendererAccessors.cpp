@@ -240,7 +240,7 @@ namespace Kite {
             auto& pool = m_ForwardOpaquePass->GetDescriptorPool();
             auto* defaultSet = m_ForwardOpaquePass->GetDefaultDescriptorSet();
             if (irradiance && prefilter && brdfLUT && defaultSet && pool.IsValid() && !pool.IsInUse()) {
-                std::vector<nri::Descriptor*> descriptors = {
+                const std::array<nri::Descriptor*, 3> descriptors = {
                     irradiance->GetSRV(),
                     prefilter->GetSRV(),
                     brdfLUT->GetSRV()

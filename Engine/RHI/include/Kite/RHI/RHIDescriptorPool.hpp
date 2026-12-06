@@ -7,6 +7,7 @@
 
 #include <vector>
 #include <span>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <cstdint>
@@ -66,18 +67,24 @@ namespace Kite::RHI {
 
         // Update texture range within a descriptor set
         KITE_API bool UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors);
-        KITE_API bool UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
+        bool UpdateTextureRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::initializer_list<nri::Descriptor*> descriptors) {
+            return UpdateTextureRange(set, rangeIndex, baseSlot, std::span<nri::Descriptor* const>(descriptors.begin(), descriptors.size()));
+        }
         KITE_API bool UpdateTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
         KITE_API bool UpdateStorageTexture(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* uav);
 
         // Update sampler range within a descriptor set
         KITE_API bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> samplers);
-        KITE_API bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers);
+        bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::initializer_list<nri::Descriptor*> samplers) {
+            return UpdateSamplerRange(set, rangeIndex, baseSlot, std::span<nri::Descriptor* const>(samplers.begin(), samplers.size()));
+        }
         KITE_API bool UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler);
 
         // Update structured/storage buffer descriptor range within a descriptor set
         KITE_API bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::span<nri::Descriptor* const> descriptors);
-        KITE_API bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
+        bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, std::initializer_list<nri::Descriptor*> descriptors) {
+            return UpdateBufferRange(set, rangeIndex, baseSlot, std::span<nri::Descriptor* const>(descriptors.begin(), descriptors.size()));
+        }
         KITE_API bool UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
 
         // Publish a fresh arena; outstanding leases retain the old descriptor sets.

@@ -372,7 +372,7 @@ namespace Kite {
             return false;
         }
 
-        const std::vector<nri::Descriptor*> reqUavs = {
+        const std::array<nri::Descriptor*, 4> reqUavs = {
             m_PageReqHeaderBuf.GetUAV(),
             m_PageReqRecordsBuf.GetUAV(),
             m_PageReqHashKeysBuf.GetUAV(),
@@ -385,11 +385,11 @@ namespace Kite {
 
         const uint64_t rbBytes = sizeof(GPUPageRequestHeader) +
             static_cast<uint64_t>(m_Desc.MaxPageRequestsPerFrame) * sizeof(GPUPageRequestRecord);
-        const std::vector<nri::Descriptor*> fixupUavs = {
+        const std::array<nri::Descriptor*, 2> fixupUavs = {
             m_PageTableBuf.GetUAV(),
             m_GroupResidencyMaskBuf.GetUAV()
         };
-        const std::vector<nri::Descriptor*> cutUavs = {
+        const std::array<nri::Descriptor*, 4> cutUavs = {
             m_PageReqHashKeysBuf.GetUAV(),
             m_PageReqHashPrioritiesBuf.GetUAV(),
             m_CutOutputsBuf.GetUAV(),
@@ -449,9 +449,9 @@ namespace Kite {
                 return false;
             }
 
-            const std::vector<nri::Descriptor*> synthSrv = { slot.SyntheticInputBuffer.GetSRV() };
-            const std::vector<nri::Descriptor*> fixupSrv = { slot.FixupCommandsBuffer.GetSRV() };
-            const std::vector<nri::Descriptor*> cutSrvs = {
+            const std::array<nri::Descriptor*, 1> synthSrv = { slot.SyntheticInputBuffer.GetSRV() };
+            const std::array<nri::Descriptor*, 1> fixupSrv = { slot.FixupCommandsBuffer.GetSRV() };
+            const std::array<nri::Descriptor*, 3> cutSrvs = {
                 m_PageTableBuf.GetSRV(),
                 m_GroupResidencyMaskBuf.GetSRV(),
                 slot.CutNodesBuffer.GetSRV()

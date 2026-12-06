@@ -134,7 +134,7 @@ namespace Kite::Passes {
                                emissiveStrength > 1.0f ||
                                std::abs(lodDitherParams.x) > 0.5f);
 
-        std::vector<nri::Descriptor*> srvs(kForwardTextureCount);
+        std::array<nri::Descriptor*, kForwardTextureCount> srvs{};
         uint32_t effectiveFlags = materialData.Flags.x;
         if (!ResolveBuiltinTextureBindings(surface, ctx.MaterialTextures, ctx.FeedbackFilter, resource.Textures, effectiveFlags)) {
             return false;

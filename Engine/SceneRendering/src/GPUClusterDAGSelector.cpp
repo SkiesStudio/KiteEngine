@@ -410,7 +410,7 @@ namespace Kite {
             return false;
         }
 
-        std::vector<nri::Descriptor*> space2UAVs = {
+        const std::array<nri::Descriptor*, 14> space2UAVs = {
             argBuf->GetUAV(),
             cntBuf->GetUAV(),
             lkpBuf->GetUAV(),
@@ -426,19 +426,21 @@ namespace Kite {
             slot.ProgrammableQueueBuffer.GetUAV(),
             slot.BVHDispatchArgsBuffer.GetUAV()
         };
-        std::vector<nri::Descriptor*> space2TraverseUAVs(space2UAVs.begin(), space2UAVs.begin() + 13u);
-        std::vector<nri::Descriptor*> space2SRVs = {
+        const std::span<nri::Descriptor* const> space2TraverseUAVs(space2UAVs.data(), 13u);
+        const std::array<nri::Descriptor*, 2> space2SRVs = {
             slot.CutConstantsBuffer.GetSRV(),
             slot.InputsBuffer.GetSRV()
         };
         const RHI::RHIBuffer& activeDeformedArena =
             (deformedArena && deformedArena->IsValid()) ? *deformedArena : geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
-        std::vector<nri::Descriptor*> space8DefSRVs = { activeDeformedArena.GetSRV() };
+        const std::array<nri::Descriptor*, 2> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
+        const std::array<nri::Descriptor*, 1> space8DefSRVs = { activeDeformedArena.GetSRV() };
 
         nri::Descriptor* failSRV = m_FailOpenHiZTex.GetSRV();
-        std::vector<nri::Descriptor*> histTexSRVs(16u, failSRV);
-        std::vector<nri::Descriptor*> curTexSRVs(16u, failSRV);
+        std::array<nri::Descriptor*, 16> histTexSRVs{};
+        histTexSRVs.fill(failSRV);
+        std::array<nri::Descriptor*, 16> curTexSRVs{};
+        curTexSRVs.fill(failSRV);
         m_ActiveHistoryHiZLeases.clear();
         m_ActiveCurrentHiZLeases.clear();
         m_ActiveHistoryHiZNatives.clear();

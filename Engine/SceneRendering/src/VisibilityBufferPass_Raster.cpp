@@ -609,7 +609,7 @@ namespace Kite {
             }
         }
         const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 6> space8SRVs = {
             instancesBuffer->GetSRV(),
             slot.MeshClustersBuffer.GetSRV(),
             geometryArena->GetSRV(),
@@ -662,7 +662,7 @@ namespace Kite {
             return false;
         }
         const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 6> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
@@ -721,7 +721,7 @@ namespace Kite {
             return false;
         }
         const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 6> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
@@ -783,7 +783,7 @@ namespace Kite {
             return false;
         }
         const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 6> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
@@ -845,7 +845,7 @@ namespace Kite {
             return false;
         }
         const RHI::RHIBuffer& deformBuf = (deformedArena && deformedArena->IsValid()) ? *deformedArena : *geometryArena;
-        std::vector<nri::Descriptor*> space8SRVs = {
+        const std::array<nri::Descriptor*, 6> space8SRVs = {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),

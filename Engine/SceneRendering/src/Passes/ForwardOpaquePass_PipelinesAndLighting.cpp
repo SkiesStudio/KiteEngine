@@ -363,13 +363,13 @@ namespace Kite::Passes {
         const std::array<std::shared_ptr<RHITexture>, 3> ibl = {
             env.ActiveIrradiance(), env.ActivePrefilter(), env.ActiveBRDF()};
         std::array<RHIResourceHandle, 3> identities{};
-        std::vector<nri::Descriptor*> descriptors;
+        std::array<nri::Descriptor*, 3> descriptors{};
         for (size_t i = 0; i < 3; ++i) {
             if (!ibl[i] || !ibl[i]->GetSRV()) {
                 return RenderPassResult::Failed("lighting/environment preparation failed");
             }
             identities[i] = ibl[i]->GetHandle();
-            descriptors.push_back(ibl[i]->GetSRV());
+            descriptors[i] = ibl[i]->GetSRV();
         }
         if (identities != activeSlot.BoundIBL) {
             if (!builder.UpdateAllMaterialTextures(activeSlot.DescriptorPool, activeSlot.DefaultDescriptorSet, 0, 6, descriptors)) {
@@ -416,14 +416,16 @@ namespace Kite::Passes {
         if (!neutral || !defaultPrefilter || !fallbackBlack || !fallbackTransparentBlack) {
             return RenderPassResult::Failed("LightingAndShadows: default textures unavailable");
         }
-        std::vector<nri::Descriptor*> probeSRVs(MaxActiveReflectionProbes, defaultPrefilter->GetSRV());
-        std::vector<nri::Descriptor*> probeOctSRVs(MaxActiveReflectionProbes, fallbackBlack->GetSRV());
-        std::vector<nri::Descriptor*> fallbackDBufferSRVs = {
+        std::array<nri::Descriptor*, MaxActiveReflectionProbes> probeSRVs{};
+        probeSRVs.fill(defaultPrefilter->GetSRV());
+        std::array<nri::Descriptor*, MaxActiveReflectionProbes> probeOctSRVs{};
+        probeOctSRVs.fill(fallbackBlack->GetSRV());
+        const std::array<nri::Descriptor*, 3> fallbackDBufferSRVs = {
             fallbackTransparentBlack->GetSRV(),
             fallbackTransparentBlack->GetSRV(),
             fallbackTransparentBlack->GetSRV()
         };
-        std::vector<nri::Descriptor*> dBufferSRVs = fallbackDBufferSRVs;
+        std::array<nri::Descriptor*, 3> dBufferSRVs = fallbackDBufferSRVs;
         if (fs.UseDecals) {
             if (fs.DecalDBufferBaseColor && fs.DecalDBufferBaseColor->IsValid()) {
                 dBufferSRVs[0] = fs.DecalDBufferBaseColor->GetSRV();

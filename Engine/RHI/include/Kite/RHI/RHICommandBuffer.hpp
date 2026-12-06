@@ -185,6 +185,9 @@ namespace Kite::RHI {
         bool m_IsExecutable = false;
         bool m_NeedsRecreation = false;
         RHICommandCounters m_Counters{};
+        std::vector<nri::GlobalBarrierDesc> m_ScratchGlobalBarriers;
+        std::vector<nri::BufferBarrierDesc> m_ScratchBufferBarriers;
+        std::vector<nri::TextureBarrierDesc> m_ScratchTextureBarriers;
     };
 
 }

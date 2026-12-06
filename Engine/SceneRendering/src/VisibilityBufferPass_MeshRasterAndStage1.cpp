@@ -446,9 +446,9 @@ namespace Kite {
         const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
         const auto& deformBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? *inputs.DeformedArena : m_FallbackZeroUIntBuf;
         const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
-        const std::vector<nri::Descriptor*> space8TexSRVs = { inputs.VisBuffer->GetSRV() };
-        const std::vector<nri::Descriptor*> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV(), deformBuf.GetSRV() };
-        const std::vector<nri::Descriptor*> space2UAVs = {
+        const std::array<nri::Descriptor*, 1> space8TexSRVs = { inputs.VisBuffer->GetSRV() };
+        const std::array<nri::Descriptor*, 4> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV(), deformBuf.GetSRV() };
+        const std::array<nri::Descriptor*, 2> space2UAVs = {
             inputs.OutReceiverGeometricNormal->GetUAV(),
             inputs.OutReceiverLayerMask->GetUAV()
         };

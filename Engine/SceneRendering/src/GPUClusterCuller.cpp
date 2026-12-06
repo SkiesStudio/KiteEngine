@@ -509,8 +509,10 @@ namespace Kite {
         auto* failTex = pyramid.GetFailOpenTexture();
         if (!failTex || !failTex->IsValid()) return false;
 
-        std::vector<nri::Descriptor*> histSRVs(16u, failTex->GetSRV());
-        std::vector<nri::Descriptor*> curSRVs(16u, failTex->GetSRV());
+        std::array<nri::Descriptor*, 16> histSRVs{};
+        histSRVs.fill(failTex->GetSRV());
+        std::array<nri::Descriptor*, 16> curSRVs{};
+        curSRVs.fill(failTex->GetSRV());
         m_ActiveHistoryHiZLeases.clear();
         m_ActiveCurrentHiZLeases.clear();
         auto histPtrs = pyramid.GetHistoryLevelPtrs();
@@ -537,7 +539,7 @@ namespace Kite {
         const RHI::RHIBuffer* activeDeformedArena = (deformedArena && deformedArena->IsValid())
             ? deformedArena
             : arena.GetBuffer();
-        const std::vector<nri::Descriptor*> dagSRVs = {
+        const std::array<nri::Descriptor*, 3> dagSRVs = {
             activeDagSel.GetSRV(), activeDagArg.GetSRV(), activeDeformedArena->GetSRV()
         };
 

@@ -410,7 +410,7 @@ namespace Kite::Passes {
                                        nri::DescriptorSet* defaultSet,
                                        uint32_t rangeIndex,
                                        uint32_t baseSlot,
-                                       const std::vector<nri::Descriptor*>& descriptors) const;
+                                       std::span<nri::Descriptor* const> descriptors) const;
 
         bool UpdateAllMaterialTexture(RHI::RHIDescriptorPool& forwardPool,
                                       nri::DescriptorSet* defaultSet,

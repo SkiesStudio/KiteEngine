@@ -24,6 +24,9 @@ namespace Kite::RHI {
         , m_IsExecutable(other.m_IsExecutable)
         , m_NeedsRecreation(other.m_NeedsRecreation)
         , m_Counters(other.m_Counters)
+        , m_ScratchGlobalBarriers(std::move(other.m_ScratchGlobalBarriers))
+        , m_ScratchBufferBarriers(std::move(other.m_ScratchBufferBarriers))
+        , m_ScratchTextureBarriers(std::move(other.m_ScratchTextureBarriers))
     {
         other.m_CommandBuffer = nullptr;
         other.m_CommandAllocator = nullptr;
@@ -49,6 +52,9 @@ namespace Kite::RHI {
             m_IsExecutable = other.m_IsExecutable;
             m_NeedsRecreation = other.m_NeedsRecreation;
             m_Counters = other.m_Counters;
+            m_ScratchGlobalBarriers = std::move(other.m_ScratchGlobalBarriers);
+            m_ScratchBufferBarriers = std::move(other.m_ScratchBufferBarriers);
+            m_ScratchTextureBarriers = std::move(other.m_ScratchTextureBarriers);
 
             other.m_CommandBuffer = nullptr;
             other.m_CommandAllocator = nullptr;
@@ -340,9 +346,12 @@ namespace Kite::RHI {
         const auto& core = rhiDevice.GetNRICore();
         if (!core.CmdBarrier) return;
 
-        std::vector<nri::GlobalBarrierDesc> nriGlobals;
-        std::vector<nri::BufferBarrierDesc> nriBuffers;
-        std::vector<nri::TextureBarrierDesc> nriTextures;
+        auto& nriGlobals = m_ScratchGlobalBarriers;
+        auto& nriBuffers = m_ScratchBufferBarriers;
+        auto& nriTextures = m_ScratchTextureBarriers;
+        nriGlobals.clear();
+        nriBuffers.clear();
+        nriTextures.clear();
 
         nriGlobals.reserve(barrierGroup.GetGlobalCount());
         for (const auto& g : barrierGroup.GetGlobals()) {

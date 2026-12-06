@@ -455,7 +455,7 @@ namespace Kite::Passes {
         auto& mgrSlot = mgr->GetActiveSlot();
         auto& slot = m_Owner->m_Slots[m_Owner->m_ActiveSlot];
 
-        const std::vector<nri::Descriptor*> s2Srvs = {
+        const std::array<nri::Descriptor*, 3> s2Srvs = {
             mgrSlot.ViewDescUploadBuffer.GetSRV(),
             mgr->GetVirtualPageTableBuffer().GetSRV(),
             mgr->GetDirtyPyramidBuffer().GetSRV()
@@ -464,7 +464,7 @@ namespace Kite::Passes {
             ? f.VPAGPageRequestBuffer->GetUAV()
             : m_Owner->m_DummyVPAGRequestBuffer.GetUAV();
 
-        const std::vector<nri::Descriptor*> s2CullUavs = {
+        const std::array<nri::Descriptor*, 8> s2CullUavs = {
             m_Owner->m_NodeQueueA.GetUAV(),
             m_Owner->m_NodeQueueB.GetUAV(),
             m_Owner->m_SelectedClustersBuffer.GetUAV(),
@@ -474,7 +474,7 @@ namespace Kite::Passes {
             vpagUav,
             m_Owner->m_IndirectArgsBuffer.GetUAV()
         };
-        const std::vector<nri::Descriptor*> s2TravUavs(s2CullUavs.begin(), s2CullUavs.begin() + 7u);
+        const std::span<nri::Descriptor* const> s2TravUavs(s2CullUavs.data(), 7u);
 
         if (!s2Srvs[0] || !s2Srvs[1] || !s2Srvs[2] ||
             !s2CullUavs[0] || !s2CullUavs[1] || !s2CullUavs[2] || !s2CullUavs[3] ||
@@ -507,7 +507,7 @@ namespace Kite::Passes {
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
         const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
-        const std::vector<nri::Descriptor*> s8Srvs = {
+        const std::array<nri::Descriptor*, 3> s8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()

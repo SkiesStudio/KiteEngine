@@ -87,7 +87,7 @@ namespace Kite {
                 std::chrono::steady_clock::now() - t0).count();
             if (ms > m_LastTimings.SlowestPrepareMs) {
                 m_LastTimings.SlowestPrepareMs = ms;
-                m_LastTimings.SlowestPreparePass = std::string(pass->GetName());
+                m_LastTimings.SlowestPreparePass.assign(pass->GetName());
             }
             if (result.Status == RenderPassStatus::Disabled)
                 result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
@@ -158,7 +158,7 @@ namespace Kite {
                 std::chrono::steady_clock::now() - passRecStart).count();
             if (passRecMs > m_LastTimings.SlowestRecordMs) {
                 m_LastTimings.SlowestRecordMs = passRecMs;
-                m_LastTimings.SlowestRecordPass = std::string(pass->GetName());
+                m_LastTimings.SlowestRecordPass.assign(pass->GetName());
             }
             if (result.Status == RenderPassStatus::Disabled)
                 result = RenderPassResult::Failed("Disabled is only valid during Configure, before graph declaration");
@@ -176,7 +176,16 @@ namespace Kite {
     }
 
     RenderPassResult RenderPassScheduler::Execute(const RenderPassContext& context, bool strictPhysicalResources, bool validateBindings) {
-        m_LastTimings = {};
+        m_LastTimings.ConfigureMs = 0.0;
+        m_LastTimings.DeclareMs = 0.0;
+        m_LastTimings.PrepareMs = 0.0;
+        m_LastTimings.CompileMs = 0.0;
+        m_LastTimings.RecordMs = 0.0;
+        m_LastTimings.FinalizeMs = 0.0;
+        m_LastTimings.SlowestPrepareMs = 0.0;
+        m_LastTimings.SlowestRecordMs = 0.0;
+        m_LastTimings.SlowestPreparePass.clear();
+        m_LastTimings.SlowestRecordPass.clear();
         RenderPassResult result = RenderPassResult::Failed("pass execution did not complete");
         auto finish = [&](RenderPassScheduler*) {
             const auto tFin = std::chrono::steady_clock::now();

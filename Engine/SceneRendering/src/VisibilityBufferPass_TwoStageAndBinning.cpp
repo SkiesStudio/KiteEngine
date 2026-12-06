@@ -20,7 +20,7 @@ namespace Kite {
         auto pref = inputs.PrefilterSRV ? inputs.PrefilterSRV : RHI::RHIMaterial::GetDefaultPrefilterCubemap()->GetSRV();
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
 
-        std::vector<nri::Descriptor*> space2UAVs = {
+        const std::array<nri::Descriptor*, 8> space2UAVs = {
             (inputs.GBuffer[0] && inputs.GBuffer[0]->IsValid()) ? inputs.GBuffer[0]->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.GBuffer[1] && inputs.GBuffer[1]->IsValid()) ? inputs.GBuffer[1]->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.GBuffer[2] && inputs.GBuffer[2]->IsValid()) ? inputs.GBuffer[2]->GetUAV() : m_FallbackFloatUAV.GetUAV(),
@@ -30,8 +30,8 @@ namespace Kite {
             (inputs.OutReceiverMotionValidity && inputs.OutReceiverMotionValidity->IsValid()) ? inputs.OutReceiverMotionValidity->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutCorrespondenceID && inputs.OutCorrespondenceID->IsValid()) ? inputs.OutCorrespondenceID->GetUAV() : m_FallbackUIntUAV.GetUAV()
         };
-        std::vector<nri::Descriptor*> space2UAVBufs = { slot.WaveTelemetryBuffer.GetUAV() };
-        std::vector<nri::Descriptor*> space4SRVs = {
+        const std::array<nri::Descriptor*, 1> space2UAVBufs = { slot.WaveTelemetryBuffer.GetUAV() };
+        const std::array<nri::Descriptor*, 16> space4SRVs = {
             white->GetSRV(), white->GetSRV(),
             pref, pref, pref, pref,
             white->GetSRV(),
@@ -41,22 +41,22 @@ namespace Kite {
             inputs.DecalDBufferNormalSRV ? inputs.DecalDBufferNormalSRV : transparentBlack->GetSRV(),
             inputs.DecalDBufferRoughMetalSRV ? inputs.DecalDBufferRoughMetalSRV : transparentBlack->GetSRV()
         };
-        std::vector<nri::Descriptor*> space8TexSRVs = {
+        const std::array<nri::Descriptor*, 3> space8TexSRVs = {
             inputs.VisBuffer->GetSRV(),
             inputs.SceneDepth->GetSRV(),
             (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid()) ? inputs.PrevCorrespondence->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
-        std::vector<nri::Descriptor*> space8BufSRVs = {
+        const std::array<nri::Descriptor*, 5> space8BufSRVs = {
             inputs.GeometryArena->GetSRV(),
             inputs.Instances->GetSRV(),
             recBuf.GetSRV(),
             tileListBuf.GetSRV(),
             binTelemetryBuf.GetSRV()
         };
-        std::vector<nri::Descriptor*> space8DecCorrSRVs = {
+        const std::array<nri::Descriptor*, 1> space8DecCorrSRVs = {
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
-        std::vector<nri::Descriptor*> space8DeformSRVs = {
+        const std::array<nri::Descriptor*, 1> space8DeformSRVs = {
             (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? inputs.DeformedArena->GetSRV() : inputs.GeometryArena->GetSRV()
         };
 
@@ -123,7 +123,7 @@ namespace Kite {
 
         if ((modeFlags & kVisResolveBinFlagRecordWaveStats) != 0u) {
             if (!EnsureWaveClearInitialized()) return false;
-            std::vector<nri::Descriptor*> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
+            const std::array<nri::Descriptor*, 1> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
             if (!pool->UpdateBufferRange(slot.WaveClearSpace2Set, 0u, 0u, waveClearUAVs)) {
                 return false;
             }
@@ -303,12 +303,12 @@ namespace Kite {
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
 
-        std::vector<nri::Descriptor*> dlHdrUAV = { inputs.OutHDRColor->GetUAV() };
-        std::vector<nri::Descriptor*> dlReflUAVs = {
+        const std::array<nri::Descriptor*, 1> dlHdrUAV = { inputs.OutHDRColor->GetUAV() };
+        const std::array<nri::Descriptor*, 2> dlReflUAVs = {
             (inputs.OutReflectionEnvironment && inputs.OutReflectionEnvironment->IsValid()) ? inputs.OutReflectionEnvironment->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutReflectionResponse && inputs.OutReflectionResponse->IsValid()) ? inputs.OutReflectionResponse->GetUAV() : m_FallbackFloatUAV.GetUAV()
         };
-        std::vector<nri::Descriptor*> dlSRVs = {
+        const std::array<nri::Descriptor*, 10> dlSRVs = {
             inputs.GBuffer[0]->GetSRV(),
             inputs.GBuffer[1]->GetSRV(),
             inputs.GBuffer[2]->GetSRV(),
@@ -316,13 +316,13 @@ namespace Kite {
             irr, pref, lut, casDepth, locDepth,
             inputs.SceneDepth->GetSRV()
         };
-        std::vector<nri::Descriptor*> space3SRVs = {
+        const std::array<nri::Descriptor*, 4> space3SRVs = {
             inputs.ClusterHeaderSRV ? inputs.ClusterHeaderSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusterGridSRV ? inputs.ClusterGridSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusterIndicesSRV ? inputs.ClusterIndicesSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusteredLightsSRV ? inputs.ClusteredLightsSRV : m_FallbackZeroUIntBuf.GetSRV()
         };
-        std::vector<nri::Descriptor*> space4SRVs = {
+        const std::array<nri::Descriptor*, 16> space4SRVs = {
             gtaoSRV, gtaoDepthSRV,
             probe0, probe1, probe2, probe3,
             ltc,
@@ -332,19 +332,19 @@ namespace Kite {
             transparentBlack->GetSRV(),
             transparentBlack->GetSRV()
         };
-        std::vector<nri::Descriptor*> space5SRVs = { froxel, froxel };
+        const std::array<nri::Descriptor*, 2> space5SRVs = { froxel, froxel };
 
         const bool hasLiveVSM = inputs.UseVSM && inputs.VSMPhysicalPages && inputs.VSMPhysicalPages->IsValid() &&
                                 inputs.VSMPageTable && inputs.VSMPageTable->IsValid() &&
                                 inputs.VSMViewDescs && inputs.VSMViewDescs->IsValid() &&
                                 inputs.VSMReceiverCBV != nullptr;
-        std::vector<nri::Descriptor*> dlVsmCBVs = {
+        const std::array<nri::Descriptor*, 1> dlVsmCBVs = {
             hasLiveVSM ? inputs.VSMReceiverCBV : m_FallbackVSMCB.GetCBV()
         };
-        std::vector<nri::Descriptor*> dlVsmTexSRVs = {
+        const std::array<nri::Descriptor*, 1> dlVsmTexSRVs = {
             hasLiveVSM ? inputs.VSMPhysicalPages->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
-        std::vector<nri::Descriptor*> dlVsmBufSRVs = {
+        const std::array<nri::Descriptor*, 2> dlVsmBufSRVs = {
             hasLiveVSM ? inputs.VSMPageTable->GetSRV() : m_FallbackZeroUIntBuf.GetSRV(),
             hasLiveVSM ? inputs.VSMViewDescs->GetSRV() : m_FallbackZeroUIntBuf.GetSRV()
         };
@@ -584,33 +584,33 @@ namespace Kite {
 
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
 
-        std::vector<nri::Descriptor*> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
+        const std::array<nri::Descriptor*, 1> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
         if (!pool->UpdateBufferRange(slot.WaveClearSpace2Set, 0u, 0u, waveClearUAVs)) {
             m_BinningDiagnostic = "VIS_BIN_CLASSIFY: failed updating wave telemetry clear descriptor.";
             return false;
         }
 
-        std::vector<nri::Descriptor*> binSpace2UAVs = {
+        const std::array<nri::Descriptor*, 5> binSpace2UAVs = {
             inputs.OutHDRColor->GetUAV(),
             (inputs.OutReceiverNormal && inputs.OutReceiverNormal->IsValid()) ? inputs.OutReceiverNormal->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutReceiverMaterial && inputs.OutReceiverMaterial->IsValid()) ? inputs.OutReceiverMaterial->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutReceiverMotionValidity && inputs.OutReceiverMotionValidity->IsValid()) ? inputs.OutReceiverMotionValidity->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutCorrespondenceID && inputs.OutCorrespondenceID->IsValid()) ? inputs.OutCorrespondenceID->GetUAV() : m_FallbackUIntUAV.GetUAV()
         };
-        std::vector<nri::Descriptor*> binSpace2UAVBufs = {
+        const std::array<nri::Descriptor*, 3> binSpace2UAVBufs = {
             slot.BinArgsBuffer.GetUAV(),
             slot.BinTileListBuffer.GetUAV(),
             slot.BinTelemetryBuffer.GetUAV()
         };
-        std::vector<nri::Descriptor*> binSpace2ReflUAVs = {
+        const std::array<nri::Descriptor*, 2> binSpace2ReflUAVs = {
             (inputs.OutReflectionEnvironment && inputs.OutReflectionEnvironment->IsValid()) ? inputs.OutReflectionEnvironment->GetUAV() : m_FallbackFloatUAV.GetUAV(),
             (inputs.OutReflectionResponse && inputs.OutReflectionResponse->IsValid()) ? inputs.OutReflectionResponse->GetUAV() : m_FallbackFloatUAV.GetUAV()
         };
-        std::vector<nri::Descriptor*> binSpace2GBuf2UAVs = {
+        const std::array<nri::Descriptor*, 1> binSpace2GBuf2UAVs = {
             (inputs.GBuffer[2] && inputs.GBuffer[2]->IsValid()) ? inputs.GBuffer[2]->GetUAV() : m_FallbackFloatUAV.GetUAV()
         };
-        std::vector<nri::Descriptor*> binSpace8Tex = { inputs.VisBuffer->GetSRV() };
-        std::vector<nri::Descriptor*> binSpace8Buf = { recBuf.GetSRV() };
+        const std::array<nri::Descriptor*, 1> binSpace8Tex = { inputs.VisBuffer->GetSRV() };
+        const std::array<nri::Descriptor*, 1> binSpace8Buf = { recBuf.GetSRV() };
 
         if (!pool->UpdateTextureRange(slot.BinningSpace2Set, 0u, 0u, binSpace2UAVs) ||
             !pool->UpdateBufferRange(slot.BinningSpace2Set, 1u, 0u, binSpace2UAVBufs) ||

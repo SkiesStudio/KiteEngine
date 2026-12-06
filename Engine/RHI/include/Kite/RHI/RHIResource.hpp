@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <span>
 #include <NRI.h>
 
 namespace Kite::RHI {
@@ -118,6 +119,7 @@ namespace Kite::RHI {
         KITE_API RHIResourceLease PublishBufferCBV(std::string name, nri::Descriptor* descriptor,
             const RHIResourceLease& backing, std::function<void()> cleanup);
         KITE_API std::vector<RHIResourceAccess> GetAccesses(const RHIResourceLease& resource) const;
+        KITE_API std::span<nri::Buffer* const> GetCachedBuffers(const RHIResourceLease& resource) const;
         KITE_API bool HasLiveDependencies(const RHIResourceLease& resource) const;
         KITE_API bool CollectDescriptorReadTargets(const void* alias,
                                                    bool includeTextures,
@@ -171,6 +173,9 @@ namespace Kite::RHI {
         KITE_API bool ReplaceDescriptorRange(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot,
             std::vector<RHIResourceLease> resources, const std::vector<const void*>& aliases,
             std::function<bool()> nativeUpdate);
+        KITE_API bool ReplaceDescriptorRangeSpan(const RHIResourceLease& lease, uint32_t range, uint32_t baseSlot,
+            std::span<const RHIResourceLease> resources, std::span<const void* const> aliases,
+            bool (*nativeUpdate)(void*), void* userData);
         std::shared_ptr<RHIResourceOwner> m_Owner;
     };
 

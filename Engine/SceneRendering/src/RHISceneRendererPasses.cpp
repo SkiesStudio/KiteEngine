@@ -29,6 +29,7 @@
 #include <Kite/Log.hpp>
 #include <Kite/RHI/RHIPipeline.hpp>
 #include <chrono>
+#include <optional>
 
 namespace Kite {
     using namespace RHI;
@@ -49,7 +50,29 @@ namespace Kite {
             return false;
         }
 
-        RenderGraph graph;
+        struct FrameGraphGuard {
+            bool& Flag;
+            RenderGraph& CachedGraph;
+            std::optional<RenderGraph> FallbackGraph;
+            RenderGraph* ActiveGraph = nullptr;
+            FrameGraphGuard(bool& flag, RenderGraph& cachedGraph)
+                : Flag(flag), CachedGraph(cachedGraph) {
+                if (!Flag) {
+                    Flag = true;
+                    CachedGraph.Reset();
+                    ActiveGraph = &CachedGraph;
+                } else {
+                    ActiveGraph = &FallbackGraph.emplace();
+                }
+            }
+            ~FrameGraphGuard() {
+                if (!FallbackGraph.has_value()) {
+                    CachedGraph.Reset();
+                    Flag = false;
+                }
+            }
+        } graphGuard(m_FrameGraphInUse, m_FrameGraph);
+        RenderGraph& graph = *graphGuard.ActiveGraph;
         struct BlackboardArenaGuard {
             bool& Flag;
             TrackedTempArena& Arena;

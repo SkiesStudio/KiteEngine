@@ -13,12 +13,29 @@
 
 namespace Kite {
     namespace {
+        uint64_t HashPassName(std::string_view name) {
+            uint64_t h = 14695981039346656037ull;
+            for (const unsigned char c : name) {
+                h ^= c;
+                h *= 1099511628211ull;
+            }
+            return h ? h : 1ull;
+        }
+
         uint64_t MixSignature(uint64_t h, const void* data, size_t size) {
             const auto* bytes = static_cast<const uint8_t*>(data);
             for (size_t i = 0; i < size; ++i) {
                 h ^= bytes[i];
                 h *= 1099511628211ull;
             }
+            return h ? h : 1ull;
+        }
+
+        uint64_t HashResourceHandle(const RHI::RHIResourceHandle& handle) {
+            uint64_t h = 14695981039346656037ull;
+            h = MixSignature(h, &handle.Epoch, sizeof(handle.Epoch));
+            h = MixSignature(h, &handle.Slot, sizeof(handle.Slot));
+            h = MixSignature(h, &handle.Generation, sizeof(handle.Generation));
             return h ? h : 1ull;
         }
 
@@ -172,7 +189,173 @@ namespace Kite {
             KeptAliveCommandHandles.clear();
             TextureToTGraph.clear();
             BufferToTGraph.clear();
-            LastStats = {};
+            LastStats.Valid = false;
+            LastStats.UsesPlacedMemory = false;
+            LastStats.UsesAliasing = false;
+            LastStats.FromPlanCache = false;
+            LastStats.FromAllocationCache = false;
+            LastStats.NativeRequestedBytes = 0;
+            LastStats.AllocatedBackingBytes = 0;
+            LastStats.EstimatedPlanBytes = 0;
+            LastStats.HeapCount = 0;
+            LastStats.AliasEventCount = 0;
+            LastStats.Diagnostic.clear();
+        }
+    };
+
+    struct RenderGraph::CompileScratch {
+        struct NameSlot {
+            uint64_t Hash = 0;
+            uint32_t PassIndex = UINT32_MAX;
+        };
+        struct TexSubMeta {
+            uint16_t Mips = 1;
+            uint16_t Layers = 1;
+            uint32_t BaseSub = 0;
+        };
+        struct ReaderNode {
+            uint32_t PassIndex = 0;
+            uint32_t Next = UINT32_MAX;
+        };
+        struct UsedRangeNode {
+            RHI::RHISubresourceRange Range;
+            uint32_t Next = UINT32_MAX;
+        };
+        struct BufferState {
+            BufferResource TransientSlot = UINT32_MAX;
+            RHI::RHIResourceHandle Handle{};
+            bool Defined = false;
+            int32_t Writer = -1;
+            uint32_t ReaderHead = UINT32_MAX;
+        };
+        struct HandleSlot {
+            uint64_t Hash = 0;
+            RHI::RHIResourceHandle Handle{};
+            uint32_t StateIndex = UINT32_MAX;
+        };
+
+        std::vector<Pass> PassPool;
+        std::vector<Texture> TexturePool;
+
+        std::vector<NameSlot> PassNameSlots;
+        uint32_t PassNameMask = 0;
+
+        std::vector<uint8_t> HasSubresourceUse;
+        std::vector<uint16_t> InferredMips;
+        std::vector<uint16_t> InferredLayers;
+        std::vector<TexSubMeta> TexMeta;
+        std::vector<uint8_t> SubDefined;
+        std::vector<int32_t> SubWriter;
+        std::vector<uint32_t> SubReaderHead;
+        std::vector<ReaderNode> ReaderPool;
+
+        std::vector<uint32_t> TexUseStamp;
+        std::vector<uint32_t> TexUseRangeHead;
+        std::vector<UsedRangeNode> UsedRangePool;
+
+        std::vector<BufferState> BufferStates;
+        std::vector<uint32_t> TransientBufToState;
+        std::vector<HandleSlot> HandleSlots;
+        uint32_t HandleMask = 0;
+
+        std::vector<uint8_t> KeepPass;
+        std::vector<uint32_t> WorkQueue;
+        std::vector<std::array<int32_t, 3>> KnownQueuePass;
+        std::vector<uint8_t> LiveTex;
+        std::vector<uint8_t> LiveBuf;
+
+        std::vector<nri::Texture*> PassTextures;
+        std::vector<RHI::RHIResourceLayout> PassLayouts;
+        std::vector<nri::Buffer*> PassBuffers;
+        std::vector<RHI::RHIAccess> PassAccesses;
+        std::vector<nri::Buffer*> SeenBuffers;
+        RHI::RHIBarrierGroup BarrierGroup;
+
+        void ResetPassNameTable(size_t passCount) {
+            size_t cap = 16;
+            const size_t minCap = passCount * 2 + 4;
+            while (cap < minCap) cap <<= 1;
+            if (PassNameSlots.size() < cap) {
+                PassNameSlots.resize(cap);
+            } else {
+                cap = PassNameSlots.size();
+            }
+            PassNameMask = static_cast<uint32_t>(cap - 1);
+            std::fill(PassNameSlots.begin(), PassNameSlots.end(), NameSlot{});
+        }
+
+        bool InsertPassName(const std::vector<Pass>& passes, uint64_t hash, std::string_view name, uint32_t passIndex) {
+            uint32_t idx = static_cast<uint32_t>(hash) & PassNameMask;
+            for (;;) {
+                auto& slot = PassNameSlots[idx];
+                if (slot.PassIndex == UINT32_MAX) {
+                    slot.Hash = hash;
+                    slot.PassIndex = passIndex;
+                    return true;
+                }
+                if (slot.Hash == hash && passes[slot.PassIndex].Name == name) {
+                    return false;
+                }
+                idx = (idx + 1u) & PassNameMask;
+            }
+        }
+
+        uint32_t FindPassName(const std::vector<Pass>& passes, uint64_t hash, std::string_view name) const {
+            if (PassNameSlots.empty()) return UINT32_MAX;
+            uint32_t idx = static_cast<uint32_t>(hash) & PassNameMask;
+            for (;;) {
+                const auto& slot = PassNameSlots[idx];
+                if (slot.PassIndex == UINT32_MAX) return UINT32_MAX;
+                if (slot.Hash == hash && passes[slot.PassIndex].Name == name) return slot.PassIndex;
+                idx = (idx + 1u) & PassNameMask;
+            }
+        }
+
+        void ResetHandleTable(size_t expectedHandles) {
+            size_t cap = 16;
+            const size_t minCap = expectedHandles * 2 + 4;
+            while (cap < minCap) cap <<= 1;
+            if (HandleSlots.size() < cap) {
+                HandleSlots.resize(cap);
+            } else {
+                cap = HandleSlots.size();
+            }
+            HandleMask = static_cast<uint32_t>(cap - 1);
+            std::fill(HandleSlots.begin(), HandleSlots.end(), HandleSlot{});
+        }
+
+        void InsertHandle(uint64_t hash, const RHI::RHIResourceHandle& handle, uint32_t stateIndex) {
+            uint32_t idx = static_cast<uint32_t>(hash) & HandleMask;
+            for (;;) {
+                auto& slot = HandleSlots[idx];
+                if (slot.StateIndex == UINT32_MAX) {
+                    slot.Hash = hash;
+                    slot.Handle = handle;
+                    slot.StateIndex = stateIndex;
+                    return;
+                }
+                if (slot.Hash == hash && slot.Handle == handle) {
+                    slot.StateIndex = stateIndex;
+                    return;
+                }
+                idx = (idx + 1u) & HandleMask;
+            }
+        }
+
+        uint32_t FindHandle(uint64_t hash, const RHI::RHIResourceHandle& handle) const {
+            if (HandleSlots.empty()) return UINT32_MAX;
+            uint32_t idx = static_cast<uint32_t>(hash) & HandleMask;
+            for (;;) {
+                const auto& slot = HandleSlots[idx];
+                if (slot.StateIndex == UINT32_MAX) return UINT32_MAX;
+                if (slot.Hash == hash && slot.Handle == handle) return slot.StateIndex;
+                idx = (idx + 1u) & HandleMask;
+            }
+        }
+
+        void PushReader(uint32_t& head, uint32_t passIndex) {
+            ReaderPool.push_back({passIndex, head});
+            head = static_cast<uint32_t>(ReaderPool.size() - 1);
         }
     };
 
@@ -188,6 +371,13 @@ namespace Kite {
         return *m_Transient;
     }
 
+    RenderGraph::CompileScratch& RenderGraph::EnsureScratch() {
+        if (!m_CompileScratch) {
+            m_CompileScratch = std::make_unique<CompileScratch>();
+        }
+        return *m_CompileScratch;
+    }
+
     void RenderGraph::Reset() {
         EndRecording();
         m_BackendPolicy = nullptr;
@@ -196,13 +386,38 @@ namespace Kite {
         m_PrePassBufferAliasHook = {};
         m_ActiveCommands = nullptr;
         m_PassOpen = false;
+        auto& scratch = EnsureScratch();
+        for (auto& t : m_Textures) {
+            t.Name.clear();
+            t.Native = nullptr;
+            t.Defined = false;
+            t.Lease.Reset();
+            t.IsTransient = false;
+            t.TransientSlot = UINT32_MAX;
+            scratch.TexturePool.push_back(std::move(t));
+        }
         m_Textures.clear();
+        for (auto& p : m_Passes) {
+            p.Name.clear();
+            p.NameHash = 0;
+            p.Uses.clear();
+            p.Required.clear();
+            p.Dependencies.clear();
+            p.DataDependencies.clear();
+            p.Buffers.clear();
+            p.RequiredFeatures.clear();
+            p.RequestedQueue = PassQueue::Graphics;
+            p.EffectiveQueue = PassQueue::Graphics;
+            p.Culled = false;
+            scratch.PassPool.push_back(std::move(p));
+        }
         m_Passes.clear();
         m_LivePassOrder.clear();
         m_OutputTextures.clear();
         m_OutputBuffers.clear();
         m_OutputBufferHandles.clear();
         m_SideEffectPassNames.clear();
+        m_SideEffectPassHashes.clear();
         m_EnableDeadPassCulling = false;
         m_ViewKindValue = 0;
         m_AsyncComputeOverride.reset();
@@ -277,10 +492,15 @@ namespace Kite {
 
     void RenderGraph::MarkPassSideEffect(std::string_view passName) {
         if (passName.empty()) return;
-        std::string s(passName);
-        if (std::find(m_SideEffectPassNames.begin(), m_SideEffectPassNames.end(), s) == m_SideEffectPassNames.end()) {
-            m_SideEffectPassNames.push_back(std::move(s));
+        const uint64_t h = HashPassName(passName);
+        for (size_t i = 0; i < m_SideEffectPassNames.size(); ++i) {
+            if (m_SideEffectPassHashes[i] == h && m_SideEffectPassNames[i] == passName) {
+                m_EnableDeadPassCulling = true;
+                return;
+            }
         }
+        m_SideEffectPassNames.emplace_back(passName);
+        m_SideEffectPassHashes.push_back(h);
         m_EnableDeadPassCulling = true;
     }
 
@@ -290,7 +510,8 @@ namespace Kite {
 
     bool RenderGraph::RequirePassFeatures(std::string_view name, std::vector<BackendFeature> features) {
         if (m_Sealed) return Fail("Feature declaration after graph compile");
-        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        const uint64_t h = HashPassName(name);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
         if (pass == m_Passes.end()) return Fail(std::string(name) + ": feature declaration references unknown pass");
         for (BackendFeature f : features) {
             if (std::find(pass->RequiredFeatures.begin(), pass->RequiredFeatures.end(), f) == pass->RequiredFeatures.end()) {
@@ -302,12 +523,15 @@ namespace Kite {
 
     bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined, std::string resourceName) {
         if (m_Sealed) return Fail("Buffer declaration after graph compile");
-        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
-        const std::string tag = resourceName.empty() ? std::string{} : (" (" + resourceName + ")");
+        const uint64_t h = HashPassName(name);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
+        auto makeTag = [&]() -> std::string {
+            return resourceName.empty() ? std::string{} : (" (" + resourceName + ")");
+        };
         if (pass == m_Passes.end() || !lease.IsLive() || access == RHI::RHIAccess::None)
-            return Fail(std::string(name) + ": invalid buffer input" + tag);
+            return Fail(std::string(name) + ": invalid buffer input" + makeTag());
         for (auto& use : pass->Buffers) if (use.Lease.GetHandle() == lease.GetHandle()) {
-            if (use.Mode != mode) return Fail(std::string(name) + ": conflicting buffer access" + tag);
+            if (use.Mode != mode) return Fail(std::string(name) + ": conflicting buffer access" + makeTag());
             use.Access |= access;
             if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
             return true;
@@ -318,7 +542,8 @@ namespace Kite {
 
     bool RenderGraph::DeclareTransientBuffer(std::string_view name, BufferResource buffer, RHI::RHIAccess access, Access mode) {
         if (m_Sealed) return Fail("Transient buffer declaration after graph compile");
-        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        const uint64_t h = HashPassName(name);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
         if (pass == m_Passes.end() || !m_Transient || buffer >= m_Transient->Buffers.size() || access == RHI::RHIAccess::None) {
             return Fail(std::string(name) + ": invalid transient buffer input");
         }
@@ -342,7 +567,8 @@ namespace Kite {
         auto& resources = RHI::RHIDevice::Get().GetResources();
         auto lease = resources.AcquireNative(alias);
         if (!lease.IsLive() || !resources.HasLiveDependencies(lease)) return Fail(std::string(name) + ": input has no live generation");
-        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        const uint64_t h = HashPassName(name);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == name; });
         if (pass == m_Passes.end()) return Fail(std::string(name) + ": input has no pass");
         struct PendingBufferDeclare {
             RHI::RHIResourceLease Resource;
@@ -451,7 +677,19 @@ namespace Kite {
         if (texture) for (Resource i = 0; i < m_Textures.size(); ++i)
             if (!m_Textures[i].IsTransient && m_Textures[i].Native == texture) return i;
         auto lease = texture ? RHI::RHIDevice::Get().GetResources().AcquireNative(texture) : RHI::RHIResourceLease{};
-        m_Textures.push_back({std::move(name), texture, defined, std::move(lease), false, UINT32_MAX});
+        auto& scratch = EnsureScratch();
+        Texture tex{};
+        if (!scratch.TexturePool.empty()) {
+            tex = std::move(scratch.TexturePool.back());
+            scratch.TexturePool.pop_back();
+        }
+        tex.Name = std::move(name);
+        tex.Native = texture;
+        tex.Defined = defined;
+        tex.Lease = std::move(lease);
+        tex.IsTransient = false;
+        tex.TransientSlot = UINT32_MAX;
+        m_Textures.push_back(std::move(tex));
         return static_cast<Resource>(m_Textures.size() - 1);
     }
 
@@ -459,10 +697,25 @@ namespace Kite {
         if (m_Sealed) { Fail("CreateTexture after graph compile"); return UINT32_MAX; }
         m_Compiled = false;
         auto& ts = EnsureTransient();
+        auto& scratch = EnsureScratch();
         const uint32_t slot = static_cast<uint32_t>(ts.Textures.size());
         const Resource id = static_cast<Resource>(m_Textures.size());
-        m_Textures.push_back({name.empty() ? ("TransientTex_" + std::to_string(slot)) : std::move(name),
-                              nullptr, false, {}, true, slot});
+        Texture tex{};
+        if (!scratch.TexturePool.empty()) {
+            tex = std::move(scratch.TexturePool.back());
+            scratch.TexturePool.pop_back();
+        }
+        if (name.empty()) {
+            tex.Name = "TransientTex_" + std::to_string(slot);
+        } else {
+            tex.Name = std::move(name);
+        }
+        tex.Native = nullptr;
+        tex.Defined = false;
+        tex.Lease.Reset();
+        tex.IsTransient = true;
+        tex.TransientSlot = slot;
+        m_Textures.push_back(std::move(tex));
         auto texDesc = desc;
         if (texDesc.DebugName.empty()) texDesc.DebugName = m_Textures.back().Name;
         ts.Textures.push_back({std::move(texDesc), allowAlias, id});
@@ -507,18 +760,30 @@ namespace Kite {
     void RenderGraph::AddPass(std::string name, PassQueue queue, std::vector<Use> uses, std::vector<std::string> dependencies) {
         if (m_Sealed) { Fail("Pass declaration after graph compile"); return; }
         m_Compiled = false;
+        auto& scratch = EnsureScratch();
         Pass pass{};
+        if (!scratch.PassPool.empty()) {
+            pass = std::move(scratch.PassPool.back());
+            scratch.PassPool.pop_back();
+        }
         pass.Name = std::move(name);
+        pass.NameHash = HashPassName(pass.Name);
         pass.Uses = std::move(uses);
         pass.Required = std::move(dependencies);
+        pass.Dependencies.clear();
+        pass.DataDependencies.clear();
+        pass.Buffers.clear();
+        pass.RequiredFeatures.clear();
         pass.RequestedQueue = queue;
         pass.EffectiveQueue = queue;
+        pass.Culled = false;
         m_Passes.push_back(std::move(pass));
     }
 
     bool RenderGraph::SetPassQueue(std::string_view passName, PassQueue queue) {
         if (m_Sealed) return Fail("Queue declaration after graph compile");
-        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == passName; });
+        const uint64_t h = HashPassName(passName);
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.NameHash == h && p.Name == passName; });
         if (pass == m_Passes.end()) return Fail(std::string(passName) + ": queue declaration references unknown pass");
         m_Compiled = false;
         pass->RequestedQueue = queue;
@@ -527,15 +792,17 @@ namespace Kite {
     }
 
     RenderGraph::PassQueue RenderGraph::GetPassQueue(std::string_view passName) const {
+        const uint64_t h = HashPassName(passName);
         for (const auto& pass : m_Passes) {
-            if (pass.Name == passName) return pass.RequestedQueue;
+            if (pass.NameHash == h && pass.Name == passName) return pass.RequestedQueue;
         }
         return PassQueue::Graphics;
     }
 
     RenderGraph::PassQueue RenderGraph::GetEffectivePassQueue(std::string_view passName) const {
+        const uint64_t h = HashPassName(passName);
         for (const auto& pass : m_Passes) {
-            if (pass.Name == passName) return pass.EffectiveQueue;
+            if (pass.NameHash == h && pass.Name == passName) return pass.EffectiveQueue;
         }
         return PassQueue::Graphics;
     }
@@ -564,18 +831,21 @@ namespace Kite {
                                      std::any_of(ts.Buffers.begin(), ts.Buffers.end(), [](const TransientState::BufferEntry& b) { return b.IsTransient; });
         if (!hasAnyTransient) return true;
 
-        std::vector<bool> liveTex(m_Textures.size(), false);
-        std::vector<bool> liveBuf(ts.Buffers.size(), false);
+        auto& scratch = EnsureScratch();
+        scratch.LiveTex.assign(m_Textures.size(), 0);
+        scratch.LiveBuf.assign(ts.Buffers.size(), 0);
+        auto& liveTex = scratch.LiveTex;
+        auto& liveBuf = scratch.LiveBuf;
         for (uint32_t passIdx : m_LivePassOrder) {
             const auto& pass = m_Passes[passIdx];
             for (const auto& use : pass.Uses) {
                 if (use.Texture < liveTex.size() && m_Textures[use.Texture].IsTransient) {
-                    liveTex[use.Texture] = true;
+                    liveTex[use.Texture] = 1;
                 }
             }
             for (const auto& buse : pass.Buffers) {
                 if (buse.TransientBuffer < liveBuf.size() && ts.Buffers[buse.TransientBuffer].IsTransient) {
-                    liveBuf[buse.TransientBuffer] = true;
+                    liveBuf[buse.TransientBuffer] = 1;
                 }
             }
         }
@@ -812,31 +1082,17 @@ namespace Kite {
         m_CrossQueueSyncs.clear();
         m_CompileStats = {};
 
-        struct BufferState {
-            BufferResource TransientSlot = UINT32_MAX;
-            RHI::RHIResourceHandle Handle;
-            bool Defined = false;
-            int64_t Writer = -1;
-            std::vector<uint32_t> Readers;
-        };
-        struct SubresourceTracker {
-            uint16_t Mips = 1;
-            uint16_t Layers = 1;
-            std::vector<bool> Defined;
-            std::vector<int64_t> Writers;
-            std::vector<std::vector<uint32_t>> Readers;
-        };
-        std::vector<BufferState> buffers;
-        std::vector<SubresourceTracker> texTrackers(m_Textures.size());
+        auto& scratch = EnsureScratch();
+        scratch.HasSubresourceUse.assign(m_Textures.size(), 0);
+        scratch.InferredMips.assign(m_Textures.size(), 1);
+        scratch.InferredLayers.assign(m_Textures.size(), 1);
+        scratch.TexMeta.resize(m_Textures.size());
         {
-            std::vector<bool> hasSubresourceUse(m_Textures.size(), false);
-            std::vector<uint16_t> inferredMips(m_Textures.size(), 1);
-            std::vector<uint16_t> inferredLayers(m_Textures.size(), 1);
             for (const auto& pass : m_Passes) {
                 for (const auto& use : pass.Uses) {
                     if (use.Texture >= m_Textures.size()) continue;
                     if (!use.Subresource.IsWholeResource()) {
-                        hasSubresourceUse[use.Texture] = true;
+                        scratch.HasSubresourceUse[use.Texture] = 1;
                     }
                     const uint16_t mEnd = use.Subresource.MipNum == nri::REMAINING
                         ? static_cast<uint16_t>(use.Subresource.MipOffset + 1u)
@@ -844,16 +1100,20 @@ namespace Kite {
                     const uint16_t lEnd = use.Subresource.LayerNum == nri::REMAINING
                         ? static_cast<uint16_t>(use.Subresource.LayerOffset + 1u)
                         : static_cast<uint16_t>(use.Subresource.LayerOffset + use.Subresource.LayerNum);
-                    inferredMips[use.Texture] = std::max(inferredMips[use.Texture], mEnd);
-                    inferredLayers[use.Texture] = std::max(inferredLayers[use.Texture], lEnd);
+                    scratch.InferredMips[use.Texture] = std::max(scratch.InferredMips[use.Texture], mEnd);
+                    scratch.InferredLayers[use.Texture] = std::max(scratch.InferredLayers[use.Texture], lEnd);
                 }
             }
             const bool canQueryNative = RHI::RHIDevice::Get().IsNativeReady();
+            uint32_t totalSubs = 0;
             for (size_t t = 0; t < m_Textures.size(); ++t) {
-                auto& tr = texTrackers[t];
-                if (hasSubresourceUse[t]) {
-                    uint16_t mips = inferredMips[t];
-                    uint16_t layers = inferredLayers[t];
+                auto& meta = scratch.TexMeta[t];
+                meta.Mips = 1;
+                meta.Layers = 1;
+                meta.BaseSub = totalSubs;
+                if (scratch.HasSubresourceUse[t]) {
+                    uint16_t mips = scratch.InferredMips[t];
+                    uint16_t layers = scratch.InferredLayers[t];
                     if (m_Textures[t].IsTransient && m_Transient && m_Textures[t].TransientSlot < m_Transient->Textures.size()) {
                         const auto& td = m_Transient->Textures[m_Textures[t].TransientSlot].Desc;
                         mips = std::max<uint16_t>(mips, static_cast<uint16_t>(std::max(1u, td.MipLevels)));
@@ -863,24 +1123,47 @@ namespace Kite {
                         mips = std::max<uint16_t>(mips, std::max<uint16_t>(1u, nd.mipNum));
                         layers = std::max<uint16_t>(layers, std::max<uint16_t>(1u, nd.layerNum));
                     }
-                    tr.Mips = mips;
-                    tr.Layers = layers;
+                    meta.Mips = mips;
+                    meta.Layers = layers;
                 }
-                const size_t totalSub = static_cast<size_t>(tr.Mips) * tr.Layers;
-                tr.Defined.assign(totalSub, m_Textures[t].Defined);
-                tr.Writers.assign(totalSub, -1);
-                tr.Readers.resize(totalSub);
+                totalSubs += static_cast<uint32_t>(meta.Mips) * meta.Layers;
+            }
+            scratch.SubDefined.resize(totalSubs);
+            scratch.SubWriter.assign(totalSubs, -1);
+            scratch.SubReaderHead.assign(totalSubs, UINT32_MAX);
+            scratch.ReaderPool.clear();
+            for (size_t t = 0; t < m_Textures.size(); ++t) {
+                const auto& meta = scratch.TexMeta[t];
+                const uint32_t subCount = static_cast<uint32_t>(meta.Mips) * meta.Layers;
+                const uint8_t defVal = m_Textures[t].Defined ? 1u : 0u;
+                std::fill_n(scratch.SubDefined.begin() + meta.BaseSub, subCount, defVal);
             }
         }
-        std::unordered_map<std::string, uint32_t> names;
+
+        scratch.ResetPassNameTable(m_Passes.size());
+        scratch.TexUseStamp.assign(m_Textures.size(), 0);
+        scratch.TexUseRangeHead.assign(m_Textures.size(), UINT32_MAX);
+        scratch.UsedRangePool.clear();
+
+        scratch.BufferStates.clear();
+        const size_t transientBufCount = m_Transient ? m_Transient->Buffers.size() : 0;
+        scratch.TransientBufToState.assign(transientBufCount, UINT32_MAX);
+        size_t totalBufferUses = 0;
+        for (const auto& pass : m_Passes) {
+            totalBufferUses += pass.Buffers.size();
+        }
+        scratch.ResetHandleTable(totalBufferUses);
 
         for (uint32_t p = 0; p < m_Passes.size(); ++p) {
             auto& pass = m_Passes[p];
             pass.Dependencies.clear();
             pass.DataDependencies.clear();
             pass.Culled = false;
+            if (pass.NameHash == 0 && !pass.Name.empty()) {
+                pass.NameHash = HashPassName(pass.Name);
+            }
 
-            if (pass.Name.empty() || !names.insert({pass.Name, p}).second) {
+            if (pass.Name.empty() || !scratch.InsertPassName(m_Passes, pass.NameHash, pass.Name, p)) {
                 return Fail("Duplicate or empty pass name: " + pass.Name);
             }
             if (m_BackendPolicy) {
@@ -902,24 +1185,33 @@ namespace Kite {
             };
 
             for (const auto& required : pass.Required) {
-                auto found = names.find(required);
-                if (found == names.end() || found->second == p) {
+                const uint64_t reqHash = HashPassName(required);
+                const uint32_t foundIdx = scratch.FindPassName(m_Passes, reqHash, required);
+                if (foundIdx == UINT32_MAX || foundIdx == p) {
                     return Fail(pass.Name + ": dependency must precede its consumer: " + required);
                 }
-                depend(found->second);
-                dataDepend(found->second);
+                depend(foundIdx);
+                dataDepend(foundIdx);
             }
 
-            std::unordered_map<Resource, std::vector<RHI::RHISubresourceRange>> usedRanges;
+            scratch.UsedRangePool.clear();
+            const uint32_t passStamp = p + 1u;
             for (const auto& use : pass.Uses) {
                 if (use.Texture >= m_Textures.size()) return Fail(pass.Name + ": undefined resource");
-                auto& ranges = usedRanges[use.Texture];
-                for (const auto& prevRange : ranges) {
-                    if (RHI::SubresourceRangesOverlap(prevRange, use.Subresource)) {
-                        return Fail(pass.Name + ": aliased or duplicate resource use");
+                if (scratch.TexUseStamp[use.Texture] != passStamp) {
+                    scratch.TexUseStamp[use.Texture] = passStamp;
+                    scratch.TexUseRangeHead[use.Texture] = UINT32_MAX;
+                } else {
+                    uint32_t uIdx = scratch.TexUseRangeHead[use.Texture];
+                    while (uIdx != UINT32_MAX) {
+                        if (RHI::SubresourceRangesOverlap(scratch.UsedRangePool[uIdx].Range, use.Subresource)) {
+                            return Fail(pass.Name + ": aliased or duplicate resource use");
+                        }
+                        uIdx = scratch.UsedRangePool[uIdx].Next;
                     }
                 }
-                ranges.push_back(use.Subresource);
+                scratch.UsedRangePool.push_back({use.Subresource, scratch.TexUseRangeHead[use.Texture]});
+                scratch.TexUseRangeHead[use.Texture] = static_cast<uint32_t>(scratch.UsedRangePool.size() - 1);
                 const auto& texture = m_Textures[use.Texture];
 
                 const bool reads = use.Mode != Access::Write || use.LoadOp == Load::Load;
@@ -940,76 +1232,95 @@ namespace Kite {
                     return Fail(pass.Name + ": invalid attachment load declaration: " + texture.Name);
                 if (!writes && use.StoreOp == Store::Discard) return Fail(pass.Name + ": read cannot discard contents");
 
-                auto& tr = texTrackers[use.Texture];
+                const auto& meta = scratch.TexMeta[use.Texture];
                 const uint16_t mipBegin = use.Subresource.MipOffset;
                 const uint16_t mipCount = use.Subresource.MipNum == nri::REMAINING
-                    ? (mipBegin < tr.Mips ? static_cast<uint16_t>(tr.Mips - mipBegin) : 0u)
+                    ? (mipBegin < meta.Mips ? static_cast<uint16_t>(meta.Mips - mipBegin) : 0u)
                     : use.Subresource.MipNum;
                 const uint16_t layerBegin = use.Subresource.LayerOffset;
                 const uint16_t layerCount = use.Subresource.LayerNum == nri::REMAINING
-                    ? (layerBegin < tr.Layers ? static_cast<uint16_t>(tr.Layers - layerBegin) : 0u)
+                    ? (layerBegin < meta.Layers ? static_cast<uint16_t>(meta.Layers - layerBegin) : 0u)
                     : use.Subresource.LayerNum;
                 if (mipCount == 0 || layerCount == 0 ||
-                    mipBegin + mipCount > tr.Mips || layerBegin + layerCount > tr.Layers) {
+                    mipBegin + mipCount > meta.Mips || layerBegin + layerCount > meta.Layers) {
                     return Fail(pass.Name + ": subresource range out of bounds: " + texture.Name);
                 }
 
                 for (uint16_t l = layerBegin; l < layerBegin + layerCount; ++l) {
                     for (uint16_t m = mipBegin; m < mipBegin + mipCount; ++m) {
-                        const size_t subIdx = static_cast<size_t>(l) * tr.Mips + m;
-                        if (reads && !tr.Defined[subIdx]) {
+                        const uint32_t subIdx = meta.BaseSub + static_cast<uint32_t>(l) * meta.Mips + m;
+                        if (reads && !scratch.SubDefined[subIdx]) {
                             return Fail(pass.Name + ": read/LOAD before stored write: " + texture.Name);
                         }
-                        if (tr.Writers[subIdx] >= 0) {
-                            depend(static_cast<uint32_t>(tr.Writers[subIdx]));
-                            if (reads) dataDepend(static_cast<uint32_t>(tr.Writers[subIdx]));
+                        if (scratch.SubWriter[subIdx] >= 0) {
+                            depend(static_cast<uint32_t>(scratch.SubWriter[subIdx]));
+                            if (reads) dataDepend(static_cast<uint32_t>(scratch.SubWriter[subIdx]));
                         }
                         if (writes) {
-                            for (auto prior : tr.Readers[subIdx]) depend(prior); // WAR as well as RAW/WAW.
-                            tr.Readers[subIdx].clear();
-                            tr.Writers[subIdx] = p;
-                            tr.Defined[subIdx] = use.StoreOp == Store::Preserve;
+                            uint32_t rIdx = scratch.SubReaderHead[subIdx];
+                            while (rIdx != UINT32_MAX) {
+                                depend(scratch.ReaderPool[rIdx].PassIndex); // WAR as well as RAW/WAW.
+                                rIdx = scratch.ReaderPool[rIdx].Next;
+                            }
+                            scratch.SubReaderHead[subIdx] = UINT32_MAX;
+                            scratch.SubWriter[subIdx] = static_cast<int32_t>(p);
+                            scratch.SubDefined[subIdx] = (use.StoreOp == Store::Preserve) ? 1u : 0u;
                         } else {
-                            tr.Readers[subIdx].push_back(p);
+                            scratch.PushReader(scratch.SubReaderHead[subIdx], p);
                         }
                     }
                 }
             }
 
             for (const auto& use : pass.Buffers) {
-                const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+                auto makeTag = [&]() -> std::string {
+                    return use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+                };
                 const bool isTransientBuf = (use.TransientBuffer != UINT32_MAX && m_Transient &&
                                              use.TransientBuffer < m_Transient->Buffers.size() &&
                                              m_Transient->Buffers[use.TransientBuffer].IsTransient);
                 if (!isTransientBuf && !use.Lease.IsLive()) {
-                    return Fail(pass.Name + ": missing buffer generation" + tag);
+                    return Fail(pass.Name + ": missing buffer generation" + makeTag());
                 }
                 const auto writes = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
                 if ((use.Mode == Access::Read) == ((use.Access & writes) != RHI::RHIAccess::None))
-                    return Fail(pass.Name + ": buffer layout/access mismatch" + tag);
+                    return Fail(pass.Name + ": buffer layout/access mismatch" + makeTag());
 
-                auto state = std::find_if(buffers.begin(), buffers.end(), [&](const BufferState& b) {
-                    if (use.TransientBuffer != UINT32_MAX && b.TransientSlot != UINT32_MAX) {
-                        return b.TransientSlot == use.TransientBuffer;
-                    }
-                    return b.Handle && b.Handle == use.Lease.GetHandle();
-                });
-                if (state == buffers.end()) {
-                    buffers.push_back({use.TransientBuffer, use.Lease.GetHandle(), use.Defined, -1, {}});
-                    state = buffers.end() - 1;
+                const auto handle = use.Lease.GetHandle();
+                uint32_t stateIdx = UINT32_MAX;
+                if (use.TransientBuffer < scratch.TransientBufToState.size()) {
+                    stateIdx = scratch.TransientBufToState[use.TransientBuffer];
                 }
-                if (use.Mode != Access::Write && !state->Defined) return Fail(pass.Name + ": buffer read before stored write" + tag);
-                if (state->Writer >= 0) {
-                    depend(static_cast<uint32_t>(state->Writer));
-                    if (use.Mode != Access::Write) dataDepend(static_cast<uint32_t>(state->Writer));
+                if (stateIdx == UINT32_MAX && handle) {
+                    stateIdx = scratch.FindHandle(HashResourceHandle(handle), handle);
+                }
+                if (stateIdx == UINT32_MAX) {
+                    stateIdx = static_cast<uint32_t>(scratch.BufferStates.size());
+                    scratch.BufferStates.push_back({use.TransientBuffer, handle, use.Defined, -1, UINT32_MAX});
+                    if (use.TransientBuffer < scratch.TransientBufToState.size()) {
+                        scratch.TransientBufToState[use.TransientBuffer] = stateIdx;
+                    }
+                    if (handle) {
+                        scratch.InsertHandle(HashResourceHandle(handle), handle, stateIdx);
+                    }
+                }
+                auto& bstate = scratch.BufferStates[stateIdx];
+                if (use.Mode != Access::Write && !bstate.Defined) return Fail(pass.Name + ": buffer read before stored write" + makeTag());
+                if (bstate.Writer >= 0) {
+                    depend(static_cast<uint32_t>(bstate.Writer));
+                    if (use.Mode != Access::Write) dataDepend(static_cast<uint32_t>(bstate.Writer));
                 }
                 if (use.Mode == Access::Read) {
-                    state->Readers.push_back(p);
+                    scratch.PushReader(bstate.ReaderHead, p);
                 } else {
-                    for (auto reader : state->Readers) depend(reader);
-                    state->Readers.clear();
-                    state->Writer = p;
-                    state->Defined = true;
+                    uint32_t rIdx = bstate.ReaderHead;
+                    while (rIdx != UINT32_MAX) {
+                        depend(scratch.ReaderPool[rIdx].PassIndex);
+                        rIdx = scratch.ReaderPool[rIdx].Next;
+                    }
+                    bstate.ReaderHead = UINT32_MAX;
+                    bstate.Writer = static_cast<int32_t>(p);
+                    bstate.Defined = true;
                 }
             }
         }
@@ -1018,17 +1329,24 @@ namespace Kite {
                                    !m_OutputBuffers.empty() || !m_OutputBufferHandles.empty() ||
                                    !m_SideEffectPassNames.empty();
         if (cullingActive && !m_Passes.empty()) {
-            std::vector<bool> keep(m_Passes.size(), false);
-            std::queue<uint32_t> work;
+            scratch.KeepPass.assign(m_Passes.size(), 0);
+            scratch.WorkQueue.clear();
             auto enqueuePass = [&](uint32_t idx) {
-                if (idx < m_Passes.size() && !keep[idx]) {
-                    keep[idx] = true;
-                    work.push(idx);
+                if (idx < m_Passes.size() && !scratch.KeepPass[idx]) {
+                    scratch.KeepPass[idx] = 1;
+                    scratch.WorkQueue.push_back(idx);
                 }
             };
             for (uint32_t p = 0; p < m_Passes.size(); ++p) {
                 const auto& pass = m_Passes[p];
-                if (std::find(m_SideEffectPassNames.begin(), m_SideEffectPassNames.end(), pass.Name) != m_SideEffectPassNames.end()) {
+                bool isSideEffect = false;
+                for (size_t s = 0; s < m_SideEffectPassNames.size(); ++s) {
+                    if (pass.NameHash == m_SideEffectPassHashes[s] && pass.Name == m_SideEffectPassNames[s]) {
+                        isSideEffect = true;
+                        break;
+                    }
+                }
+                if (isSideEffect) {
                     enqueuePass(p);
                     continue;
                 }
@@ -1054,15 +1372,15 @@ namespace Kite {
                 }
                 if (writesOutput) enqueuePass(p);
             }
-            while (!work.empty()) {
-                const uint32_t cur = work.front();
-                work.pop();
+            size_t queueHead = 0;
+            while (queueHead < scratch.WorkQueue.size()) {
+                const uint32_t cur = scratch.WorkQueue[queueHead++];
                 for (uint32_t dep : m_Passes[cur].DataDependencies) {
                     enqueuePass(dep);
                 }
             }
             for (uint32_t p = 0; p < m_Passes.size(); ++p) {
-                m_Passes[p].Culled = !keep[p];
+                m_Passes[p].Culled = !scratch.KeepPass[p];
                 if (!m_Passes[p].Culled) {
                     m_LivePassOrder.push_back(p);
                 } else {
@@ -1106,7 +1424,8 @@ namespace Kite {
                 }
             }
 
-            std::vector<std::array<int32_t, 3>> knownQueuePass(m_Passes.size(), {-1, -1, -1});
+            scratch.KnownQueuePass.assign(m_Passes.size(), std::array<int32_t, 3>{-1, -1, -1});
+            auto& knownQueuePass = scratch.KnownQueuePass;
             for (uint32_t p : m_LivePassOrder) {
                 const auto& pass = m_Passes[p];
                 const size_t waitQIdx = static_cast<size_t>(pass.EffectiveQueue);
@@ -1172,12 +1491,14 @@ namespace Kite {
                     }
                 }
                 for (const auto& use : pass.Buffers) {
-                    const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+                    auto makeTag = [&]() -> std::string {
+                        return use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+                    };
                     bool physical = false;
-                    for (const auto& input : resources.GetAccesses(use.Lease)) {
-                        if (!input.Buffer) continue;
+                    for (nri::Buffer* buf : resources.GetCachedBuffers(use.Lease)) {
+                        if (!buf) continue;
                         physical = true;
-                        const auto usage = core.GetBufferDesc(*input.Buffer).usage;
+                        const auto usage = core.GetBufferDesc(*buf).usage;
                         const auto supports = [&](RHI::RHIAccess access, nri::BufferUsageBits flag) {
                             return (use.Access & access) == RHI::RHIAccess::None || bool(usage & flag);
                         };
@@ -1187,11 +1508,11 @@ namespace Kite {
                             !supports(RHI::RHIAccess::ShaderResourceRead, nri::BufferUsageBits::SHADER_RESOURCE) ||
                             !supports(RHI::RHIAccess::ShaderResourceStorage, nri::BufferUsageBits::SHADER_RESOURCE_STORAGE) ||
                             !supports(RHI::RHIAccess::ArgumentBuffer, nri::BufferUsageBits::ARGUMENT)) {
-                            return Fail(pass.Name + ": physical buffer usage does not support declaration" + tag);
+                            return Fail(pass.Name + ": physical buffer usage does not support declaration" + makeTag());
                         }
                     }
                     if (!use.Lease.IsLive() || !physical) {
-                        return Fail(pass.Name + ": missing buffer generation" + tag);
+                        return Fail(pass.Name + ": missing buffer generation" + makeTag());
                     }
                 }
             }
@@ -1354,43 +1675,44 @@ namespace Kite {
             if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
         }
 
+        auto& scratch = EnsureScratch();
         if (needTextureAliasHook) {
-            std::vector<nri::Texture*> passTextures;
-            std::vector<RHI::RHIResourceLayout> passLayouts;
-            passTextures.reserve(m_Passes[passIndex].Uses.size());
-            passLayouts.reserve(m_Passes[passIndex].Uses.size());
+            scratch.PassTextures.clear();
+            scratch.PassLayouts.clear();
+            scratch.PassTextures.reserve(m_Passes[passIndex].Uses.size());
+            scratch.PassLayouts.reserve(m_Passes[passIndex].Uses.size());
             for (const auto& use : m_Passes[passIndex].Uses) {
-                passTextures.push_back(m_Textures[use.Texture].Native);
-                passLayouts.push_back(use.Layout);
+                scratch.PassTextures.push_back(m_Textures[use.Texture].Native);
+                scratch.PassLayouts.push_back(use.Layout);
             }
             if (m_Transient && m_Transient->ScopeActive &&
-                !m_Transient->Scope.EmitAliasesForTextures(commands, passTextures, passLayouts)) {
+                !m_Transient->Scope.EmitAliasesForTextures(commands, scratch.PassTextures, scratch.PassLayouts)) {
                 return Fail(std::string(name) + ": transient texture alias barrier failed: " + m_Transient->Scope.GetError());
             }
-            if (m_PrePassAliasHook && !m_PrePassAliasHook(name, passTextures, passLayouts, commands)) {
+            if (m_PrePassAliasHook && !m_PrePassAliasHook(name, scratch.PassTextures, scratch.PassLayouts, commands)) {
                 return Fail(std::string(name) + ": transient alias barrier failed");
             }
         }
 
         auto& resources = RHI::RHIDevice::Get().GetResources();
         if (needBufferAliasHook && !m_Passes[passIndex].Buffers.empty()) {
-            std::vector<nri::Buffer*> passBuffers;
-            std::vector<RHI::RHIAccess> passAccesses;
-            passBuffers.reserve(m_Passes[passIndex].Buffers.size());
-            passAccesses.reserve(m_Passes[passIndex].Buffers.size());
+            scratch.PassBuffers.clear();
+            scratch.PassAccesses.clear();
+            scratch.PassBuffers.reserve(m_Passes[passIndex].Buffers.size());
+            scratch.PassAccesses.reserve(m_Passes[passIndex].Buffers.size());
             for (const auto& use : m_Passes[passIndex].Buffers) {
-                for (const auto& input : resources.GetAccesses(use.Lease)) {
-                    if (!input.Buffer) continue;
-                    passBuffers.push_back(input.Buffer);
-                    passAccesses.push_back(use.Access);
+                for (nri::Buffer* buf : resources.GetCachedBuffers(use.Lease)) {
+                    if (!buf) continue;
+                    scratch.PassBuffers.push_back(buf);
+                    scratch.PassAccesses.push_back(use.Access);
                     break;
                 }
             }
             if (m_Transient && m_Transient->ScopeActive &&
-                !m_Transient->Scope.EmitAliasesForBuffers(commands, passBuffers, passAccesses)) {
+                !m_Transient->Scope.EmitAliasesForBuffers(commands, scratch.PassBuffers, scratch.PassAccesses)) {
                 return Fail(std::string(name) + ": transient buffer alias barrier failed: " + m_Transient->Scope.GetError());
             }
-            if (m_PrePassBufferAliasHook && !m_PrePassBufferAliasHook(name, passBuffers, passAccesses, commands)) {
+            if (m_PrePassBufferAliasHook && !m_PrePassBufferAliasHook(name, scratch.PassBuffers, scratch.PassAccesses, commands)) {
                 return Fail(std::string(name) + ": transient buffer alias barrier failed");
             }
         }
@@ -1400,7 +1722,8 @@ namespace Kite {
             return Fail(std::string(name) + ": command access scope unavailable");
         m_Commands = native;
         m_CommandLease = commandLease;
-        RHI::RHIBarrierGroup barrierGroup;
+        auto& barrierGroup = scratch.BarrierGroup;
+        barrierGroup.Clear();
         for (const auto& use : m_Passes[passIndex].Uses) {
             auto& texture = m_Textures[use.Texture];
             if (!texture.Native) return Fail(std::string(name) + ": missing physical texture: " + texture.Name);
@@ -1410,11 +1733,13 @@ namespace Kite {
             // journal, not an instruction to discard an already written image.
             barrierGroup.AddTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout, use.Subresource);
         }
-        std::vector<nri::Buffer*> seenBuffers;
+        scratch.SeenBuffers.clear();
         for (const auto& use : m_Passes[passIndex].Buffers) {
-            const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+            auto makeTag = [&]() -> std::string {
+                return use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
+            };
             if (!use.Lease.IsLive())
-                return Fail(std::string(name) + ": dead buffer generation" + tag);
+                return Fail(std::string(name) + ": dead buffer generation" + makeTag());
             if (use.Access == RHI::RHIAccess::ConstantBuffer && resources.IsHostBackedBuffer(use.Lease)) {
                 // Host-upload pass uniforms are frequently updated via RHIBuffer::UpdateData
                 // immediately after BeginPass; SetRootDescriptor / DeclareDescriptorRead retains
@@ -1422,17 +1747,17 @@ namespace Kite {
                 continue;
             }
             if (!commands.KeepAlive(use.Lease))
-                return Fail(std::string(name) + ": dead buffer generation" + tag);
+                return Fail(std::string(name) + ": dead buffer generation" + makeTag());
             const auto writeMask = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
             const auto initialAccess = ((use.Access & writeMask) != RHI::RHIAccess::None)
                 ? (use.Access & writeMask)
                 : use.Access;
             const auto afterStage = RHI::GetDefaultStageForBufferAccess(initialAccess);
-            for (const auto& input : resources.GetAccesses(use.Lease)) {
-                if (!input.Buffer) continue;
-                if (std::find(seenBuffers.begin(), seenBuffers.end(), input.Buffer) != seenBuffers.end()) continue;
-                seenBuffers.push_back(input.Buffer);
-                barrierGroup.AddBuffer(input.Buffer, RHI::RHIAccess::None, initialAccess, RHI::RHIPipelineStage::None, afterStage);
+            for (nri::Buffer* buf : resources.GetCachedBuffers(use.Lease)) {
+                if (!buf) continue;
+                if (std::find(scratch.SeenBuffers.begin(), scratch.SeenBuffers.end(), buf) != scratch.SeenBuffers.end()) continue;
+                scratch.SeenBuffers.push_back(buf);
+                barrierGroup.AddBuffer(buf, RHI::RHIAccess::None, initialAccess, RHI::RHIPipelineStage::None, afterStage);
             }
         }
         if (!barrierGroup.IsEmpty()) {
@@ -1504,8 +1829,9 @@ namespace Kite {
     }
 
     bool RenderGraph::IsPassCulled(std::string_view passName) const {
+        const uint64_t h = HashPassName(passName);
         for (const auto& pass : m_Passes) {
-            if (pass.Name == passName) return pass.Culled;
+            if (pass.NameHash == h && pass.Name == passName) return pass.Culled;
         }
         return false;
     }
@@ -1531,8 +1857,9 @@ namespace Kite {
     }
 
     int32_t RenderGraph::FindPassIndex(std::string_view passName) const {
+        const uint64_t h = HashPassName(passName);
         for (size_t i = 0; i < m_Passes.size(); ++i) {
-            if (m_Passes[i].Name == passName) {
+            if (m_Passes[i].NameHash == h && m_Passes[i].Name == passName) {
                 return static_cast<int32_t>(i);
             }
         }

@@ -178,6 +178,7 @@ namespace Kite {
         };
         struct Pass {
             std::string Name;
+            uint64_t NameHash = 0;
             std::vector<Use> Uses;
             std::vector<std::string> Required;
             std::vector<uint32_t> Dependencies;
@@ -197,7 +198,9 @@ namespace Kite {
             bool Culled = false;
         };
         struct TransientState;
+        struct CompileScratch;
         TransientState& EnsureTransient();
+        CompileScratch& EnsureScratch();
         bool RealizeTransients(bool strictPhysicalResources);
         bool Validate(const RHI::RHIResourceAccess& access);
         bool Fail(std::string error);
@@ -209,6 +212,7 @@ namespace Kite {
         std::vector<BufferResource> m_OutputBuffers;
         std::vector<RHI::RHIResourceHandle> m_OutputBufferHandles;
         std::vector<std::string> m_SideEffectPassNames;
+        std::vector<uint64_t> m_SideEffectPassHashes;
         bool m_EnableDeadPassCulling = false;
         uint8_t m_ViewKindValue = 0;
         std::optional<bool> m_AsyncComputeOverride;
@@ -216,6 +220,7 @@ namespace Kite {
         std::vector<CrossQueueSync> m_CrossQueueSyncs;
         CompileStats m_CompileStats{};
         std::unique_ptr<TransientState> m_Transient;
+        std::unique_ptr<CompileScratch> m_CompileScratch;
         PrePassAliasHook m_PrePassAliasHook;
         PrePassBufferAliasHook m_PrePassBufferAliasHook;
         IRenderGraphPassObserver* m_PassObserver = nullptr;
