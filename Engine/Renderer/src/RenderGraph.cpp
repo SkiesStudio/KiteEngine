@@ -1533,6 +1533,8 @@ namespace Kite {
         m_ActiveCommands = nullptr;
         if (m_Commands) {
             RHI::RHIDevice::Get().GetResources().ClearAccessValidator(m_Commands, this);
+            m_Commands = nullptr;
+            m_CommandLease = {};
         }
     }
 

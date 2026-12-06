@@ -186,6 +186,7 @@ namespace Kite {
         const RHI::RHIFrameContext& Frame() const { return m_Frame; }
         RHI::RHICommandBuffer* Commands() { return m_Frame.GetCommands(); }
         RHI::RHICommandBuffer* EnsureQueueForGraphPass(RenderGraph& graph, std::string_view passName);
+        RHI::RHICommandBuffer* EnsureQueueForGraphPassRange(RenderGraph& graph, uint32_t startPassIndex, uint32_t endPassIndex);
         void SetAllowAsyncCompute(bool enable) { m_AllowAsyncCompute = enable; }
         bool IsAsyncComputeAllowed() const { return m_AllowAsyncCompute; }
         RHI::RHICompletionToken GetCompletion() const { return m_Frame.GetCompletion(); }

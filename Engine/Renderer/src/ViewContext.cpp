@@ -667,23 +667,42 @@ namespace Kite {
 
     RHI::RHICommandBuffer* ViewContext::EnsureQueueForGraphPass(RenderGraph& graph, std::string_view passName) {
         if (!m_FrameActive) return nullptr;
-        auto& device = RHI::RHIDevice::Get();
         const int32_t signedIdx = graph.FindPassIndex(passName);
         if (signedIdx < 0) return m_Frame.GetCommands();
         const uint32_t passIdx = static_cast<uint32_t>(signedIdx);
-        if (!m_CurrentBatchPasses.empty() && m_CurrentBatchPasses.back() == passIdx) {
+        return EnsureQueueForGraphPassRange(graph, passIdx, passIdx + 1u);
+    }
+
+    RHI::RHICommandBuffer* ViewContext::EnsureQueueForGraphPassRange(RenderGraph& graph, uint32_t startPassIndex, uint32_t endPassIndex) {
+        if (!m_FrameActive) return nullptr;
+        auto& device = RHI::RHIDevice::Get();
+        const uint32_t passCount = graph.GetPassCount();
+        const uint32_t clampedEnd = std::min(endPassIndex, passCount);
+        std::vector<uint32_t> livePasses;
+        livePasses.reserve(clampedEnd > startPassIndex ? clampedEnd - startPassIndex : 0u);
+        for (uint32_t p = startPassIndex; p < clampedEnd; ++p) {
+            if (!graph.IsPassCulled(p)) {
+                livePasses.push_back(p);
+            }
+        }
+        if (livePasses.empty()) return m_Frame.GetCommands();
+
+        if (m_PassSubmittedTokens.size() < passCount) {
+            m_PassSubmittedTokens.resize(passCount, {});
+        }
+
+        const uint32_t firstPassIdx = livePasses.front();
+        if (livePasses.size() == 1u && !m_CurrentBatchPasses.empty() && m_CurrentBatchPasses.back() == firstPassIdx) {
             return m_Frame.GetCommands();
         }
-        if (m_PassSubmittedTokens.size() < graph.GetPassCount()) {
-            m_PassSubmittedTokens.resize(graph.GetPassCount(), {});
-        }
+
         auto mapQueue = [&](RenderGraph::PassQueue pq) -> RHI::RHIQueueType {
             if (pq == RenderGraph::PassQueue::AsyncCompute && m_AllowAsyncCompute && device.HasHardwareComputeQueue()) {
                 return RHI::RHIQueueType::AsyncCompute;
             }
             return RHI::RHIQueueType::Graphics;
         };
-        const RHI::RHIQueueType targetQueue = mapQueue(graph.GetEffectivePassQueue(passIdx));
+        const RHI::RHIQueueType targetQueue = mapQueue(graph.GetEffectivePassQueue(firstPassIdx));
         bool emittedComputePrepWork = false;
         RHI::RHICompletionToken switchedPrevToken{};
         if (targetQueue != m_Frame.GetActiveQueueType()) {
@@ -691,7 +710,7 @@ namespace Kite {
             if (m_Frame.GetActiveQueueType() == RHI::RHIQueueType::Graphics &&
                 targetQueue == RHI::RHIQueueType::AsyncCompute) {
                 auto* gfxCmd = m_Frame.GetCommands();
-                if (!gfxCmd || !graph.PrepareTexturesForComputeQueue(passIdx, *gfxCmd, &emittedComputePrepWork)) {
+                if (!gfxCmd || !graph.PrepareTexturesForComputeQueue(firstPassIdx, *gfxCmd, &emittedComputePrepWork)) {
                     return nullptr;
                 }
             }
@@ -709,7 +728,8 @@ namespace Kite {
         uint64_t requiredWaitValue[3]{0ull, 0ull, 0ull};
         const size_t tIdx = static_cast<size_t>(targetQueue);
         for (const auto& sync : graph.GetCrossQueueSyncs()) {
-            if (sync.WaitPassIndex != passIdx || sync.SignalPassIndex >= m_PassSubmittedTokens.size()) continue;
+            if (sync.SignalPassIndex >= m_PassSubmittedTokens.size()) continue;
+            if (std::find(livePasses.begin(), livePasses.end(), sync.WaitPassIndex) == livePasses.end()) continue;
             const auto sigToken = m_PassSubmittedTokens[sync.SignalPassIndex];
             if (!sigToken) continue;
             const size_t sIdx = static_cast<size_t>(sigToken.Queue);
@@ -756,7 +776,11 @@ namespace Kite {
                 m_Frame.AddPendingWaits(targetQueue, newWaits);
             }
         }
-        m_CurrentBatchPasses.push_back(passIdx);
+        for (uint32_t p : livePasses) {
+            if (std::find(m_CurrentBatchPasses.begin(), m_CurrentBatchPasses.end(), p) == m_CurrentBatchPasses.end()) {
+                m_CurrentBatchPasses.push_back(p);
+            }
+        }
         return m_Frame.GetCommands();
     }
 

@@ -772,6 +772,42 @@ namespace Kite::RHI {
         const RHIQueueType qType = ResolveQueueType(queue);
         auto& timeline = m_QueueTimelines[QueueIndex(qType)];
         if (timeline.SubmittedValue == UINT64_MAX) return false;
+
+        // D3D12 cross-queue hardening: on some D3D12 drivers (observed on NVIDIA RTX 3070
+        // 32.0.16.1088 without the D3D12 Debug Layer), Graphics ExecuteCommandLists can
+        // synchronously return DXGI_ERROR_DEVICE_REMOVED (0x887A0005) when submitting a
+        // command list that consumes an AsyncCompute output while that AsyncCompute
+        // timeline fence has not yet signaled. All dependencies of the compute batch are
+        // already submitted, so waiting for the waited compute fence here is deadlock-free
+        // while preserving AsyncCompute overlap with independent Graphics batches.
+        if (GetBackend() == RHIType::Direct3D12 && qType == RHIQueueType::Graphics &&
+            desc.waitFenceNum > 0 && desc.waitFences && m_NRI.Core.GetFenceValue) {
+            auto& compTimeline = m_QueueTimelines[QueueIndex(RHIQueueType::AsyncCompute)];
+            if (compTimeline.Fence && compTimeline.Queue != m_GraphicsQueue && compTimeline.Fence != timeline.Fence) {
+                uint64_t requiredCompWait = 0;
+                for (uint32_t i = 0; i < desc.waitFenceNum; ++i) {
+                    const auto& w = desc.waitFences[i];
+                    if (w.fence == compTimeline.Fence && w.value > requiredCompWait && w.value <= compTimeline.SubmittedValue) {
+                        requiredCompWait = w.value;
+                    }
+                }
+                if (requiredCompWait > 0) {
+                    const uint64_t completedComp = m_NRI.Core.GetFenceValue(*compTimeline.Fence);
+                    if (completedComp == UINT64_MAX) {
+                        return ObserveResult(nri::Result::DEVICE_LOST, "QueueSubmit", "AsyncCompute fence lost");
+                    }
+                    if (completedComp < requiredCompWait) {
+                        if (!WaitForFence(compTimeline.Fence, requiredCompWait, 5000u)) {
+                            return false;
+                        }
+                        if (requiredCompWait > compTimeline.CompletedValue) {
+                            compTimeline.CompletedValue = requiredCompWait;
+                        }
+                    }
+                }
+            }
+        }
+
         std::vector<const void*> commands;
         for (uint32_t i = 0; i < desc.commandBufferNum; ++i) commands.push_back(desc.commandBuffers[i]);
         RHIRecordingLease uses = std::move(externalUses);
@@ -817,11 +853,26 @@ namespace Kite::RHI {
         nriWaits.reserve(waits.size());
         for (const auto& w : waits) {
             if (!w.Fence || w.Value == 0) continue;
-            nri::FenceSubmitDesc fd{};
-            fd.fence = w.Fence;
-            fd.value = w.Value;
-            fd.stages = w.Stages;
-            nriWaits.push_back(fd);
+            auto it = std::find_if(nriWaits.begin(), nriWaits.end(), [&](const nri::FenceSubmitDesc& existing) {
+                return existing.fence == w.Fence;
+            });
+            if (it != nriWaits.end()) {
+                it->value = std::max(it->value, w.Value);
+                if (it->stages == nri::StageBits::ALL || w.Stages == nri::StageBits::ALL) {
+                    it->stages = nri::StageBits::ALL;
+                } else if (it->stages == nri::StageBits::NONE) {
+                    it->stages = w.Stages;
+                } else if (w.Stages != nri::StageBits::NONE) {
+                    it->stages = static_cast<nri::StageBits>(
+                        static_cast<uint32_t>(it->stages) | static_cast<uint32_t>(w.Stages));
+                }
+            } else {
+                nri::FenceSubmitDesc fd{};
+                fd.fence = w.Fence;
+                fd.value = w.Value;
+                fd.stages = w.Stages;
+                nriWaits.push_back(fd);
+            }
         }
         nri::QueueSubmitDesc submitDesc{};
         submitDesc.commandBuffers = commandBuffers.empty() ? nullptr : commandBuffers.data();

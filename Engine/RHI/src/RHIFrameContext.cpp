@@ -320,18 +320,19 @@ namespace Kite::RHI {
         if (!activeCmd || !activeCmd->IsExecutable()) return false;
         auto& device = RHIDevice::Get();
         const size_t curIdx = static_cast<size_t>(frame.ActiveQueue);
-        if (frame.ActiveQueue == RHIQueueType::Graphics &&
-            frame.LastAsyncComputeToken &&
-            frame.LastAsyncComputeToken.Value > frame.LastGraphicsWaitedComputeValue) {
-            if (auto* compFence = device.GetQueueTimelineFence(RHIQueueType::AsyncCompute)) {
-                frame.PendingWaits[curIdx].push_back({compFence, frame.LastAsyncComputeToken.Value, nri::StageBits::ALL});
+        auto* compFence = (frame.ActiveQueue == RHIQueueType::Graphics)
+            ? device.GetQueueTimelineFence(RHIQueueType::AsyncCompute)
+            : nullptr;
+        if (compFence) {
+            for (const auto& w : frame.PendingWaits[curIdx]) {
+                if (w.Fence == compFence && w.Value > frame.LastGraphicsWaitedComputeValue) {
+                    frame.LastGraphicsWaitedComputeValue = w.Value;
+                }
             }
-        }
-        for (const auto& w : frame.PendingWaits[curIdx]) {
-            if (frame.ActiveQueue == RHIQueueType::Graphics &&
-                w.Fence == device.GetQueueTimelineFence(RHIQueueType::AsyncCompute) &&
-                w.Value > frame.LastGraphicsWaitedComputeValue) {
-                frame.LastGraphicsWaitedComputeValue = w.Value;
+            if (frame.LastAsyncComputeToken &&
+                frame.LastAsyncComputeToken.Value > frame.LastGraphicsWaitedComputeValue) {
+                frame.PendingWaits[curIdx].push_back({compFence, frame.LastAsyncComputeToken.Value, nri::StageBits::ALL});
+                frame.LastGraphicsWaitedComputeValue = frame.LastAsyncComputeToken.Value;
             }
         }
         RHICompletionToken finalToken{};
