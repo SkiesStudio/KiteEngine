@@ -5,6 +5,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/VisibilityBufferData.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
 #include <Kite/RHI/RHIDescriptorRing.hpp>
@@ -98,6 +99,10 @@ namespace Kite {
 
         bool SupportsImagePath() const { return m_ImageReady; }
         bool SupportsBufferFallbackPath() const { return m_BufferReady; }
+        bool IsProgrammableReady() const {
+            return m_Initialized && (m_ProgImageReady || m_ProgBufferReady);
+        }
+        bool IsProgrammablePrepared() const { return m_ProgPrepared; }
         bool UsesBufferFallbackByDefault() const { return m_DefaultUseBufferFallback; }
         bool HasDepthExportPipelines() const { return m_DepthExportImageReady || m_DepthExportBufferReady; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
@@ -125,6 +130,17 @@ namespace Kite {
         KITE_API bool RecordClear(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordRaster(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordClearAndRaster(RHI::RHICommandBuffer& commands);
+
+        KITE_API bool PrepareProgrammable(const VisBufferSWDispatchInputs& inputs,
+                                          float timeSec = 0.0f,
+                                          float windStrength = 0.0f,
+                                          float windFreq = 1.5f);
+
+        KITE_API bool DeclareProgrammableRasterReads(RenderGraph& graph,
+                                                     std::string_view passName,
+                                                     const VisBufferSWDispatchInputs& inputs) const;
+
+        KITE_API bool RecordProgrammableRaster(RHI::RHICommandBuffer& commands);
 
         KITE_API bool PrepareDepthExport(const VisBufferDepthExportInputs& inputs,
                                          bool advanceFrameSlot = false);
@@ -164,6 +180,7 @@ namespace Kite {
         struct SlotResources {
             RHI::RHIBuffer ClearConstantsBuffer;
             RHI::RHIBuffer RasterConstantsBuffer;
+            RHI::RHIBuffer ProgRasterConstantsBuffer;
             RHI::RHIBuffer StatsBuffer;
             RHI::RHIBuffer DepthExportConstantsBuffer;
             nri::DescriptorSet* ClearImageSpace2Set = nullptr;
@@ -171,11 +188,17 @@ namespace Kite {
             nri::DescriptorSet* RasterImageSpace2Set = nullptr;
             nri::DescriptorSet* RasterBufferSpace2Set = nullptr;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
+            nri::DescriptorSet* ProgRasterImageSpace2Set = nullptr;
+            nri::DescriptorSet* ProgRasterBufferSpace2Set = nullptr;
+            nri::DescriptorSet* ProgRasterSpace8Set = nullptr;
+            nri::DescriptorSet* ProgRasterSpace9Set = nullptr;
             nri::DescriptorSet* DepthExportImageSpace8Set = nullptr;
             nri::DescriptorSet* DepthExportBufferSpace8Set = nullptr;
         };
 
         bool CreatePipelines();
+        bool CreateProgrammablePipelines();
+        void ShutdownProgrammable();
         bool InitSlots();
         bool ResolveUseBufferFallback(const VisBufferSWTarget& target, bool& outUseBuffer) const;
         nri::Pipeline* GetOrCreateDepthExportPipeline(nri::Format depthFormat, bool useBufferFallback);
@@ -249,6 +272,36 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveVGPagePoolLease;
         RHI::RHIResourceLease m_ActiveSWQueueLease;
         RHI::RHIResourceLease m_ActiveDispatchArgsLease;
+
+        RHI::BindlessTierBudget m_Space9Budget{};
+        bool m_ProgImageReady = false;
+        bool m_ProgBufferReady = false;
+        bool m_ProgPrepared = false;
+        bool m_ProgPreparedUseBuffer = false;
+        bool m_ProgPreparedUseIndirectQueue = false;
+        uint32_t m_ProgPreparedClusterCount = 0u;
+        uint64_t m_ProgPreparedQueueArgsOffset = 0ull;
+        RHI::RHIPipelineLayout m_ProgRasterImageLayout;
+        RHI::RHIPipelineLayout m_ProgRasterBufferLayout;
+        nri::Pipeline* m_ProgRasterImagePSO = nullptr;
+        nri::Pipeline* m_ProgRasterBufferPSO = nullptr;
+        nri::Texture* m_ActiveProgImageNative = nullptr;
+        nri::Buffer* m_ActiveProgBufferNative = nullptr;
+        nri::Buffer* m_ActiveProgInstancesNative = nullptr;
+        nri::Buffer* m_ActiveProgSelectedClustersNative = nullptr;
+        nri::Buffer* m_ActiveProgArenaNative = nullptr;
+        nri::Buffer* m_ActiveProgDeformedArenaNative = nullptr;
+        nri::Buffer* m_ActiveProgVGPagePoolNative = nullptr;
+        nri::Buffer* m_ActiveProgQueueNative = nullptr;
+        nri::Buffer* m_ActiveProgDispatchArgsNative = nullptr;
+        RHI::RHIResourceLease m_ActiveProgTargetLease;
+        RHI::RHIResourceLease m_ActiveProgInstancesLease;
+        RHI::RHIResourceLease m_ActiveProgSelectedClustersLease;
+        RHI::RHIResourceLease m_ActiveProgArenaLease;
+        RHI::RHIResourceLease m_ActiveProgDeformedArenaLease;
+        RHI::RHIResourceLease m_ActiveProgVGPagePoolLease;
+        RHI::RHIResourceLease m_ActiveProgQueueLease;
+        RHI::RHIResourceLease m_ActiveProgDispatchArgsLease;
     };
 
 } // namespace Kite

@@ -74,6 +74,20 @@ namespace Kite::Passes {
             !m_Owner->m_SWRasterizer.DeclareClearAndRasterReads(*context.Graph, GetName(), swIn)) {
             return RenderPassResult::Failed("VisBufferSWRaster: Prepare failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
         }
+        if (runIndirect && m_Owner->m_ProgSWRasterActiveForFrame) {
+            VisBufferSWDispatchInputs progIn = swIn;
+            progIn.SWClusterQueue = m_Owner->m_DAGSelector.GetProgrammableQueueBuffer();
+            progIn.QueueDispatchArgs = m_Owner->m_DAGSelector.GetQueueDispatchArgsBuffer();
+            progIn.QueueDispatchArgsOffsetBytes = 5ull * sizeof(GPUBVHDispatchArg);
+            const float windSpeed = (fs.World && fs.World->Wind.Enabled != 0u)
+                ? std::max(0.0f, fs.World->Wind.GlobalDirAndSpeed.w)
+                : 0.0f;
+            const float windFreq = fs.World ? std::max(0.1f, fs.World->Wind.GlobalGustAndTurb.y * 4.0f) : 1.5f;
+            if (!m_Owner->m_SWRasterizer.PrepareProgrammable(progIn, b.TimeParams.x, windSpeed, windFreq) ||
+                !m_Owner->m_SWRasterizer.DeclareProgrammableRasterReads(*context.Graph, GetName(), progIn)) {
+                return RenderPassResult::Failed("VisBufferSWRaster: PrepareProgrammable failed: " + m_Owner->m_SWRasterizer.GetDiagnostic());
+            }
+        }
         return {};
     }
 
@@ -91,6 +105,14 @@ namespace Kite::Passes {
         }
         if (m_Owner->m_Binding->FrameState && m_Owner->m_Binding->FrameState->DispatchCount) {
             m_Owner->m_Binding->FrameState->DispatchCount += 2u;
+        }
+        if (m_Owner->m_ProgSWRasterActiveForFrame && m_Owner->m_SWRasterizer.IsProgrammablePrepared()) {
+            if (!m_Owner->m_SWRasterizer.RecordProgrammableRaster(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferSWRaster: RecordProgrammableRaster failed");
+            }
+            if (m_Owner->m_Binding->FrameState && m_Owner->m_Binding->FrameState->DispatchCount) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+            }
         }
         return {};
     }

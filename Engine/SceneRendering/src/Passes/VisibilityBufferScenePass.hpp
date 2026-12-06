@@ -442,6 +442,16 @@ namespace Kite::Passes {
         bool EnsureCullerInitialized(uint32_t cullIdx);
         bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         bool EnsureDeformedCullerInitialized(uint32_t deformIdx);
+        RenderPassResult ConfigureInstancedBatches(const RenderPassContext& context);
+        RenderPassResult PrepareInstancedBatches(const RenderPassContext& context,
+                                                 bool useMeshShaderForFrame,
+                                                 bool cutoutRasterReady,
+                                                 uint32_t maxInstances,
+                                                 std::vector<DAGInstanceInput>& dagInputs,
+                                                 std::vector<GPUInstanceBucketPatch>& bucketPatches,
+                                                 uint32_t& eligibleCount,
+                                                 uint32_t& fallbackCount,
+                                                 uint32_t& visBindlessGraphCount);
         bool EnsureSceneCapacities(uint32_t instanceEstimate, uint32_t clusterBudget);
         VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
@@ -476,6 +486,7 @@ namespace Kite::Passes {
         bool m_UseMeshShaderForFrame = false;
         bool m_SWRasterAvailable = false;
         bool m_SWRasterActiveForFrame = false;
+        bool m_ProgSWRasterActiveForFrame = false;
         bool m_NaniteVisualizeAvailable = false;
         bool m_BinnedResolveActive = false;
         bool m_LastUsedBinnedResolve = false;

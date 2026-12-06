@@ -163,6 +163,7 @@ namespace Kite::Passes {
         GPUInstanceStream* InstanceStream = nullptr;
         GPUInstanceStreamSlice InstanceSlice{};
         ComputeSkinningFrameSlice DeformedSkinSlice{};
+        std::vector<uint8_t> HandledInstancedBatches;
         VirtualGeometrySceneBindings VGBindings{};
         const VirtualGeometryStreamer* VGStreamer = nullptr;
 

@@ -319,6 +319,11 @@ void EmitSelectedClusterVPAG(
 
     uint qKind = forceVPAGSW ? KITE_CLUSTER_QUEUE_SW : KiteClassifyClusterQueue(node, inst, inp, cut);
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
+    bool queueRouteOn = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u;
+    bool progSW = queueRouteOn &&
+                  ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u) &&
+                  (qKind == KITE_CLUSTER_QUEUE_PROGRAMMABLE);
+    bool stdSW = forceVPAGSW || (queueRouteOn && qKind == KITE_CLUSTER_QUEUE_SW);
 
     GPUSelectedCluster sc;
     sc.InstanceIndex = inp.InstanceIndex;
@@ -327,9 +332,8 @@ void EmitSelectedClusterVPAG(
     sc.IndexCount = idxCount;
     sc.BaseVertex = baseVertex;
     sc.MaterialIndex = inp.MaterialIndex;
-    sc.Flags = (((forceVPAGSW || ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW))
-        ? KITE_SELECTED_CLUSTER_SW_RASTER
-        : 0u) |
+    sc.Flags = (((stdSW || progSW) ? KITE_SELECTED_CLUSTER_SW_RASTER : 0u) |
+        (progSW ? KITE_SELECTED_CLUSTER_SW_PROG : 0u) |
         (isDeformed ? KITE_SELECTED_CLUSTER_DEFORMED_ARENA : 0u) |
         (useVPAG ? KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL : 0u) |
         (vpagCoarserFallback ? KITE_SELECTED_CLUSTER_COARSER_CUT : 0u));
@@ -498,11 +502,27 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
-    bool isProgrammable =
-        ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u) ||
-        ((inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u) ||
-        (inst.LocalBoundsMaxAndPad.w > 0.0f);
-    uint discreteQueueKind = isProgrammable ? KITE_CLUSTER_QUEUE_PROGRAMMABLE : KITE_CLUSTER_QUEUE_HW;
+    bool enableProgSW = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u;
+    bool isCutout = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u) ||
+                    ((inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u);
+    bool isGraphOrCustomWPO = ((inp.MaterialFlags & 2u) != 0u) ||
+                              ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
+    uint discreteQueueKind = KITE_CLUSTER_QUEUE_HW;
+    uint discreteExtraFlags = 0u;
+    if (!enableProgSW) {
+        bool isProgrammable = isCutout || isGraphOrCustomWPO || (inst.LocalBoundsMaxAndPad.w > 0.0f);
+        discreteQueueKind = isProgrammable ? KITE_CLUSTER_QUEUE_PROGRAMMABLE : KITE_CLUSTER_QUEUE_HW;
+    } else if (isCutout && !isGraphOrCustomWPO && cut.CullThresholds.z > 0.0f) {
+        GPUClusterDAGNode approxNode = (GPUClusterDAGNode)0;
+        approxNode.SelfSphere = float4(
+            0.5f * (inst.LocalBoundsMinAndScale.xyz + inst.LocalBoundsMaxAndPad.xyz),
+            0.5f * length(inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz));
+        approxNode.IndexRangeAndMeta.y = max(totalTris, 1u) * 3u;
+        if (KiteClassifyClusterQueue(approxNode, inst, inp, cut) == KITE_CLUSTER_QUEUE_PROGRAMMABLE) {
+            discreteQueueKind = KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+            discreteExtraFlags = KITE_SELECTED_CLUSTER_SW_RASTER | KITE_SELECTED_CLUSTER_SW_PROG;
+        }
+    }
 
     uint argCap = GetEffectiveArgCapacity(cut);
     uint gen = KitePackDAGGeometryGeneration(inst.IdentityAndGeneration.w, lod, KITE_CDAG_INVALID_INDEX);
@@ -552,7 +572,7 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
         sc.IndexCount = chunkIndexCount;
         sc.BaseVertex = bv;
         sc.MaterialIndex = inp.MaterialIndex;
-        sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;
+        sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB | discreteExtraFlags;
         sc.GeometryGeneration = gen;
         g_OutSelectedClusters[slot] = sc;
 
@@ -640,7 +660,9 @@ void CSFinalizeMeshTaskArg() {
     g_BVHDispatchArgs[4] = hwArg;
 
     GPUBVHDispatchArg progArg;
-    progArg.DispatchX = (progCount > 0u) ? ((progCount + 31u) >> 5u) : 0u;
+    progArg.DispatchX = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u)
+        ? progCount
+        : ((progCount > 0u) ? ((progCount + 31u) >> 5u) : 0u);
     progArg.DispatchY = 1u;
     progArg.DispatchZ = 1u;
     progArg.ActiveCount = progCount;

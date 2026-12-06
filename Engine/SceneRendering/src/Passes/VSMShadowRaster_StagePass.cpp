@@ -435,6 +435,80 @@ namespace Kite::Passes {
                         }
                     }
                 }
+                const auto& instRanges = f.InstanceSlice->WorldInstancedBatchRanges;
+                for (size_t bi = 0u; bi < f.World->InstancedBatches.size() && bi < instRanges.size(); ++bi) {
+                    const auto& batch = f.World->InstancedBatches[bi];
+                    const auto& range = instRanges[bi];
+                    if (!batch.Visible || range.InstanceCount == 0u ||
+                        range.FirstInstance + range.InstanceCount > f.InstanceCount) {
+                        continue;
+                    }
+                    uint32_t batchEntry = 0u;
+                    const auto& matData = batch.Material;
+                    if (matData.UseMaterialGraph) {
+                        bool hasWPO = false;
+                        ActiveVSMWPOGraphPass pass{};
+                        const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
+                        if (matIdx != 0u) {
+                            batchEntry = matIdx | (hasWPO ? 0x40000000u : 0u);
+                            m_Owner->m_FrameHasSpace9Casters = true;
+                            if (hasWPO && pass.LayoutHash32 != 0u) {
+                                const bool found = std::any_of(
+                                    m_Owner->m_FrameWPOGraphPasses.begin(),
+                                    m_Owner->m_FrameWPOGraphPasses.end(),
+                                    [&](const auto& existing) { return existing.LayoutHash32 == pass.LayoutHash32; });
+                                if (!found) {
+                                    m_Owner->m_FrameWPOGraphPasses.push_back(std::move(pass));
+                                }
+                            }
+                        }
+                    } else if (matData.RHIMaterialAsset &&
+                               matData.RHIMaterialAsset->GetSurfaceType() == SurfaceType::Cutout) {
+                        const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*matData.RHIMaterialAsset);
+                        batchEntry = cutoutIdx;
+                        if (cutoutIdx != 0u) {
+                            m_Owner->m_FrameHasSpace9Casters = true;
+                        }
+                    }
+                    if (batchEntry != 0u) {
+                        for (uint32_t ii = 0u; ii < range.InstanceCount; ++ii) {
+                            m_Owner->m_FrameInstMatIndices[range.FirstInstance + ii] = batchEntry;
+                        }
+                    }
+                }
+                const auto& skinMap = f.InstanceSlice->WorldSkinToInstanceIndex;
+                for (size_t si = 0u; si < f.World->Skins.size() && si < skinMap.size(); ++si) {
+                    const uint32_t gpuInst = skinMap[si];
+                    if (gpuInst >= f.InstanceCount) continue;
+                    const auto& skin = f.World->Skins[si];
+                    if (!skin.Visible || skin.SubmeshMaterials.empty()) continue;
+                    const auto& matData = skin.SubmeshMaterials[0];
+                    if (matData.UseMaterialGraph) {
+                        bool hasWPO = false;
+                        ActiveVSMWPOGraphPass pass{};
+                        const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
+                        if (matIdx != 0u) {
+                            m_Owner->m_FrameInstMatIndices[gpuInst] = matIdx | (hasWPO ? 0x40000000u : 0u);
+                            m_Owner->m_FrameHasSpace9Casters = true;
+                            if (hasWPO && pass.LayoutHash32 != 0u) {
+                                const bool found = std::any_of(
+                                    m_Owner->m_FrameWPOGraphPasses.begin(),
+                                    m_Owner->m_FrameWPOGraphPasses.end(),
+                                    [&](const auto& existing) { return existing.LayoutHash32 == pass.LayoutHash32; });
+                                if (!found) {
+                                    m_Owner->m_FrameWPOGraphPasses.push_back(std::move(pass));
+                                }
+                            }
+                        }
+                    } else if (matData.RHIMaterialAsset &&
+                               matData.RHIMaterialAsset->GetSurfaceType() == SurfaceType::Cutout) {
+                        const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*matData.RHIMaterialAsset);
+                        m_Owner->m_FrameInstMatIndices[gpuInst] = cutoutIdx;
+                        if (cutoutIdx != 0u) {
+                            m_Owner->m_FrameHasSpace9Casters = true;
+                        }
+                    }
+                }
             }
             if (m_Owner->m_FrameHasSpace9Casters) {
                 (void)bindless.FlushMaterialHeap();

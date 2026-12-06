@@ -101,9 +101,11 @@ add_library(KiteSceneRendering OBJECT
     src/VisibilityBufferPass_TwoStageAndBinning.cpp
     src/VisBufferSWRasterizer.cpp
     src/VisBufferSWRasterizer_RecordAndReadback.cpp
+    src/VisBufferSWRasterizer_Programmable.cpp
     src/NaniteVisualizePass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
     src/Passes/VisibilityBufferScenePass_DAGSelect.cpp
+    src/Passes/VisibilityBufferScenePass_InstancedAndDeformed.cpp
     src/Passes/VisibilityBufferScenePass_RasterStages.cpp
     src/Passes/VisibilityBufferScenePass_SWDepthStage1.cpp
     src/Passes/VisibilityBufferScenePass_ResolveAndVisualize.cpp

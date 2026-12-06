@@ -1,0 +1,541 @@
+#include "VisibilityBufferScenePassInternal.hpp"
+#include <Kite/MaterialTextureCache.hpp>
+
+namespace Kite::Passes {
+    using namespace Kite::RHI;
+    using namespace Kite::Passes::Detail;
+
+    namespace {
+        CullMode ResolveGraphCullMode(const MaterialGraphReadyGeneration& gen) {
+            if (!gen.Program.Graph.Warnings.empty() || !gen.Resources.Warnings.empty()) {
+                return CullMode::None;
+            }
+            if (gen.Program.CullMode == "Back") return CullMode::Back;
+            if (gen.Program.CullMode == "Front") return CullMode::Front;
+            return CullMode::None;
+        }
+
+        SurfaceType ResolveGraphSurfaceType(const MaterialGraphReadyGeneration& gen) {
+            if (gen.Program.SurfaceType == "Cutout" || gen.Program.SurfaceType == "AlphaCutout") return SurfaceType::Cutout;
+            if (gen.Program.SurfaceType == "Transparent") return SurfaceType::Transparent;
+            if (gen.Program.SurfaceType == "Additive") return SurfaceType::Additive;
+            return SurfaceType::Opaque;
+        }
+    } // namespace
+
+    RenderPassResult VisibilityBufferScenePass::ConfigureInstancedBatches(const RenderPassContext& context) {
+        if (!m_Binding.has_value() || !context.World || !m_Binding->FrameState) {
+            return {};
+        }
+        auto& b = *m_Binding;
+        auto& dev = RHIDevice::Get();
+        std::unordered_map<std::string, std::string> tmpGraphFingerprints;
+
+        for (const auto& batch : context.World->InstancedBatches) {
+            if (!batch.Visible || !batch.NativeView || !batch.NativeView->IsValid() ||
+                !batch.Instances || batch.Instances->empty()) {
+                continue;
+            }
+            const auto& matRec = batch.Material;
+            if (matRec.UseCustomShader && !matRec.UseMaterialGraph) continue;
+
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::None;
+            std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
+            if (matRec.UseMaterialGraph) {
+                if (b.FrameState->ViewOverrides && b.FrameState->ViewOverrides->MaterialGraphGenerationOverride) {
+                    mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
+                        b.FrameState->ViewOverrides->MaterialGraphGenerationOverride);
+                } else if (b.FrameState->ProgramCache && !matRec.MaterialPath.empty()) {
+                    mgGen = b.FrameState->ProgramCache->SelectMaterialGraph(
+                        matRec.MaterialPath, dev, tmpGraphFingerprints, matRec.GraphPermutationKey).Generation;
+                }
+                if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
+                    surf = ResolveGraphSurfaceType(*mgGen);
+                    cull = ResolveGraphCullMode(*mgGen);
+                }
+            } else {
+                const ResolvedSurface resolved = MaterialResolver::Resolve(matRec);
+                surf = resolved.Surface;
+                cull = resolved.Cull;
+            }
+
+            if (surf != SurfaceType::Opaque && surf != SurfaceType::Cutout) continue;
+
+            const bool isSpecializedGraphSlot =
+                matRec.UseMaterialGraph &&
+                mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native &&
+                mgGen->Native->HasVisMaterialEvalPass &&
+                ((mgGen->Native->HasVisWPOPass && mgGen->Native->VisWPORasterVSBytecode.IsValid()) ||
+                 (surf == SurfaceType::Cutout && mgGen->Native->HasVisCutoutPass &&
+                  mgGen->Native->VisCutoutGraphPSBytecode.IsValid())) &&
+                mgGen->Program.Graph.Warnings.empty() && mgGen->Resources.Warnings.empty();
+
+            if (isSpecializedGraphSlot) {
+                const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
+                uint32_t slot = UINT32_MAX;
+                for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                    if ((m_DeclaredWPOMask & (1u << w)) != 0u) {
+                        if (m_ActiveWPOSlots[w].LayoutHash32 == h32 &&
+                            m_ActiveWPOSlots[w].Cull == cull) {
+                            slot = w;
+                            break;
+                        }
+                    } else if (slot == UINT32_MAX) {
+                        slot = w;
+                    }
+                }
+                if (slot != UINT32_MAX) {
+                    if (!EnsureWPOCullerInitialized(slot)) {
+                        return RenderPassResult::Failed(
+                            "VisBufferDAGSelect: failed initializing specialized MaterialGraph culler for instanced batch");
+                    }
+                    m_ActiveWPOSlots[slot] = {
+                        h32,
+                        cull,
+                        mgGen->Native->HasVisWPOPass ? mgGen->Native->VisWPORasterVSBytecode : RHI::RHIShaderBytecode{},
+                        mgGen->Native->HasVisWPOPass ? mgGen->Native->VisWPOMeshMSBytecode : RHI::RHIShaderBytecode{},
+                        (surf == SurfaceType::Cutout) ? mgGen->Native->VisCutoutGraphPSBytecode : RHI::RHIShaderBytecode{},
+                        (surf == SurfaceType::Cutout) ? mgGen->Native->VisCutoutMeshGraphPSBytecode : RHI::RHIShaderBytecode{}
+                    };
+                    m_DeclaredWPOMask |= (1u << slot);
+                }
+                continue;
+            }
+
+            if (surf == SurfaceType::Cutout && matRec.UseMaterialGraph) continue;
+            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(surf, cull);
+            if (!EnsureCullerInitialized(cullIdx)) {
+                return RenderPassResult::Failed(
+                    "VisBufferDAGSelect: failed initializing cluster culler for instanced batch");
+            }
+            m_DeclaredCullMask |= (1u << cullIdx);
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::PrepareInstancedBatches(
+        const RenderPassContext& context,
+        bool useMeshShaderForFrame,
+        bool cutoutRasterReady,
+        uint32_t maxInstances,
+        std::vector<DAGInstanceInput>& dagInputs,
+        std::vector<GPUInstanceBucketPatch>& bucketPatches,
+        uint32_t& eligibleCount,
+        uint32_t& fallbackCount,
+        uint32_t& visBindlessGraphCount) {
+        if (!m_Binding.has_value() || !context.World || !m_Binding->FrameState) {
+            return {};
+        }
+        auto& b = *m_Binding;
+        auto& fs = *b.FrameState;
+        auto& reg = RHIBindlessRegistry::Get();
+        auto& dev = RHIDevice::Get();
+
+        fs.HandledInstancedBatches.assign(context.World->InstancedBatches.size(), 0u);
+        if (context.World->InstancedBatches.empty() || !b.EffectiveRoute) {
+            return {};
+        }
+
+        std::unordered_map<std::string, std::string> tmpGraphFingerprints;
+        for (size_t bi = 0u; bi < context.World->InstancedBatches.size(); ++bi) {
+            if (bi >= fs.InstanceSlice.WorldInstancedBatchRanges.size()) break;
+            const auto& batch = context.World->InstancedBatches[bi];
+            const auto& range = fs.InstanceSlice.WorldInstancedBatchRanges[bi];
+            if (!batch.Visible || !batch.NativeView || !batch.NativeView->IsValid() ||
+                range.InstanceCount == 0u || !range.ArenaHandle.Valid || range.ArenaHandle.IndexCount == 0u ||
+                range.FirstInstance + range.InstanceCount > fs.InstanceSlice.InstanceCount) {
+                continue;
+            }
+
+            const auto& matRec = batch.Material;
+            if (matRec.UseCustomShader && !matRec.UseMaterialGraph) {
+                ++fallbackCount;
+                continue;
+            }
+
+            std::shared_ptr<const MaterialGraphReadyGeneration> mgGen;
+            ResolvedShaderSurface resolvedGraph{};
+            bool hasGraphSurface = false;
+            ResolvedSurface resolvedBuiltin{};
+
+            SurfaceType batchSurfType = SurfaceType::Opaque;
+            CullMode batchCull = CullMode::None;
+            bool isSupportedBindlessGraph = false;
+            bool isSSS = false;
+
+            if (matRec.UseMaterialGraph) {
+                if (fs.ViewOverrides && fs.ViewOverrides->MaterialGraphGenerationOverride) {
+                    mgGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
+                        fs.ViewOverrides->MaterialGraphGenerationOverride);
+                } else if (fs.ProgramCache && !matRec.MaterialPath.empty()) {
+                    mgGen = fs.ProgramCache->SelectMaterialGraph(
+                        matRec.MaterialPath, dev, tmpGraphFingerprints, matRec.GraphPermutationKey).Generation;
+                }
+                if (mgGen && mgGen->DeviceEpoch == dev.GetEpoch() && mgGen->Native) {
+                    ResolvedSurface baseSurface{};
+                    baseSurface.Surface = ResolveGraphSurfaceType(*mgGen);
+                    baseSurface.Cull = ResolveGraphCullMode(*mgGen);
+                    baseSurface.RenderQueue = (baseSurface.Surface == SurfaceType::Transparent) ? 3000
+                        : (baseSurface.Surface == SurfaceType::Additive) ? 3100
+                        : (baseSurface.Surface == SurfaceType::Cutout) ? 2450 : 2000;
+
+                    MaterialGraphInstance mgInst{};
+                    for (const auto& ov : matRec.GraphOverrides) {
+                        MaterialValue mv{};
+                        mv.Type = static_cast<MaterialValueType>(ov.Type);
+                        const size_t count = static_cast<size_t>(ov.Type) + 1u;
+                        mv.Components.assign(ov.Value.begin(), ov.Value.begin() + count);
+                        mgInst.Overrides.emplace(ov.Name, std::move(mv));
+                    }
+                    EngineMaterialValues engineVals{};
+                    engineVals.Time = b.TimeParams.x;
+                    engineVals.PrevTime = b.TimeParams.y;
+                    auto variant = MaterialGraphRuntime::ResolveSurface(
+                        *mgGen, baseSurface, mgInst, engineVals,
+                        matRec.ProceduralTextureOverrides, matRec.GraphTextureOverrides);
+                    if (auto* gSurf = std::get_if<ResolvedShaderSurface>(&variant); gSurf && !gSurf->Surface.Fallback) {
+                        resolvedGraph = std::move(*gSurf);
+                        hasGraphSurface = true;
+                        batchSurfType = resolvedGraph.Surface.Surface;
+                        batchCull = resolvedGraph.Surface.Cull;
+                        isSSS = fs.UseSSS && resolvedGraph.Surface.SubsurfaceEnabled && resolvedGraph.Surface.SubsurfaceRadius > 0.0f;
+                        isSupportedBindlessGraph =
+                            mgGen->Native->HasVisMaterialEvalPass &&
+                            mgGen->Native->VisMaterialEvalCSBytecode.IsValid() &&
+                            mgGen->Native->VisMaterialEvalLayoutHash32 != 0u &&
+                            mgGen->Native->BindlessMinRequiredTier <= reg.GetTierBudget().Tier &&
+                            m_Pass.IsTwoStageResolveAvailable();
+                    }
+                }
+            } else {
+                resolvedBuiltin = MaterialResolver::Resolve(matRec);
+                batchSurfType = resolvedBuiltin.Surface;
+                batchCull = resolvedBuiltin.Cull;
+                isSSS = fs.UseSSS && resolvedBuiltin.SubsurfaceEnabled && resolvedBuiltin.SubsurfaceRadius > 0.0f;
+            }
+
+            const bool itemDualCoatAndSheen = !matRec.UseMaterialGraph &&
+                ((resolvedBuiltin.ClearcoatStrength > 0.001f) || (std::abs(resolvedBuiltin.AnisotropyStrength) > 0.001f)) &&
+                resolvedBuiltin.SheenEnabled;
+
+            const auto elig = ClassifyMaterialVisibilityEligibility(
+                *b.EffectiveRoute, batchSurfType, false,
+                matRec.UseCustomShader, matRec.UseMaterialGraph, isSupportedBindlessGraph, isSSS, false);
+            const bool isCutoutEligible = (elig == MaterialVisibilityEligibility::EligibleBuiltInCutout) && cutoutRasterReady;
+
+            uint32_t wpoSlot = UINT32_MAX;
+            const bool itemHasWPO =
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) &&
+                mgGen && mgGen->Native && mgGen->Native->HasVisWPOPass;
+            const bool itemIsCutoutGraph =
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph) &&
+                (batchSurfType == SurfaceType::Cutout) &&
+                mgGen && mgGen->Native && mgGen->Native->HasVisCutoutPass &&
+                mgGen->Native->VisCutoutGraphPSBytecode.IsValid();
+            const bool itemNeedsSpecializedSlot = itemHasWPO || itemIsCutoutGraph;
+            if (itemNeedsSpecializedSlot) {
+                const uint32_t h32 = mgGen->Native->VisMaterialEvalLayoutHash32;
+                const bool wpoReady = (!itemHasWPO || (m_Pass.HasWPORasterPipelines() &&
+                    (!useMeshShaderForFrame || (m_Pass.HasWPOMeshRasterPipelines() &&
+                                                mgGen->Native->VisWPOMeshMSBytecode.IsValid()))));
+                const bool cutoutReady = (!itemIsCutoutGraph || (m_Pass.HasCutoutGraphRasterPipelines() &&
+                    (!useMeshShaderForFrame || (m_Pass.HasCutoutGraphMeshPipelines() &&
+                                                mgGen->Native->VisCutoutMeshGraphPSBytecode.IsValid()))));
+                if (wpoReady && cutoutReady) {
+                    for (uint32_t w = 0u; w < kMaxActiveWPOPassSlots; ++w) {
+                        if ((m_DeclaredWPOMask & (1u << w)) != 0u &&
+                            m_ActiveWPOSlots[w].LayoutHash32 == h32 &&
+                            m_ActiveWPOSlots[w].Cull == batchCull) {
+                            wpoSlot = w;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            const uint32_t cullIdx = BucketIndexForSurfaceAndCull(batchSurfType, batchCull);
+            if ((elig != MaterialVisibilityEligibility::EligibleBuiltInOpaque &&
+                 elig != MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
+                 !isCutoutEligible) ||
+                itemDualCoatAndSheen ||
+                (itemNeedsSpecializedSlot && wpoSlot == UINT32_MAX) ||
+                (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph &&
+                 batchSurfType == SurfaceType::Cutout && !itemIsCutoutGraph) ||
+                (wpoSlot == UINT32_MAX && (m_DeclaredCullMask & (1u << cullIdx)) == 0u) ||
+                (dagInputs.size() + range.InstanceCount > maxInstances)) {
+                ++fallbackCount;
+                continue;
+            }
+
+            BindlessResourceHandle matHandle{};
+            uint32_t texFlags = (batchCull == CullMode::None) ? kVisMaterialFlagTwoSided : 0u;
+            uint32_t dagMatFlags = texFlags;
+
+            if (elig == MaterialVisibilityEligibility::EligibleSupportedMaterialGraph && hasGraphSurface && mgGen && mgGen->Native) {
+                const auto& native = *mgGen->Native;
+                const uint32_t payloadBytes = std::max(64u, native.VisMaterialEvalParamPayloadBytes);
+                std::vector<uint8_t> paramBlock(payloadBytes, 0u);
+                auto* header = reinterpret_cast<uint32_t*>(paramBlock.data());
+                for (size_t s = 0u; s < 8u; ++s) {
+                    header[s] = reg.GetFallbackWhiteIndex();
+                    header[8u + s] = RHIBindlessRegistry::SamplerAniso16xIndex;
+                }
+                for (size_t ti = 0u; ti < resolvedGraph.Textures.size() && ti < 8u; ++ti) {
+                    auto& req = resolvedGraph.Textures[ti];
+                    const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, 7u);
+                    if ((!req.Native || !req.Native->IsValid()) && !req.ResolvedPath.empty() && fs.MaterialTextures) {
+                        std::string diag;
+                        auto tex = fs.MaterialTextures->Get(req.ResolvedPath, req.Role == TextureRole::Color, &diag);
+                        if (tex && tex->IsValid()) req.Native = std::move(tex);
+                    }
+                    if ((!req.Native || !req.Native->IsValid()) && req.FallbackNative && req.FallbackNative->IsValid()) {
+                        req.Native = req.FallbackNative;
+                    }
+                    if (req.Native && req.Native->IsValid()) {
+                        const RHITexture* tex = req.Native.get();
+                        const auto texH = tex->GetHandle();
+                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                                    static_cast<uint64_t>(texH.Generation);
+                        auto cacheIt = m_TextureCache.find(tex);
+                        if (cacheIt != m_TextureCache.end() &&
+                            cacheIt->second.SRV == tex->GetSRV() &&
+                            cacheIt->second.SlotAndGen == slotAndGen &&
+                            cacheIt->second.Handle.IsValid()) {
+                            cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
+                            header[slot] = cacheIt->second.Handle.Index;
+                        } else {
+                            const auto h = reg.RegisterTextureHandle(*tex);
+                            if (h.IsValid()) {
+                                m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
+                                header[slot] = h.Index;
+                            }
+                        }
+                    }
+                    uint32_t smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex;
+                    for (const auto& sp : mgGen->Program.BindingPlan.Samplers) {
+                        if (sp.Address == ShaderAddress{ 1u, req.Address.RegisterIndex }) {
+                            switch (sp.Policy) {
+                                case ShaderSamplerPolicy::LinearClamp:  smpIdx = RHIBindlessRegistry::SamplerLinearClampIndex; break;
+                                case ShaderSamplerPolicy::LinearRepeat: smpIdx = RHIBindlessRegistry::SamplerLinearRepeatIndex; break;
+                                case ShaderSamplerPolicy::PointClamp:   smpIdx = RHIBindlessRegistry::SamplerPointClampIndex; break;
+                                case ShaderSamplerPolicy::PointRepeat:  smpIdx = RHIBindlessRegistry::SamplerPointRepeatIndex; break;
+                                default:                                smpIdx = RHIBindlessRegistry::SamplerAniso16xIndex; break;
+                            }
+                            break;
+                        }
+                    }
+                    header[8u + slot] = smpIdx;
+                }
+                for (const auto& cb : resolvedGraph.Constants.Buffers) {
+                    if (cb.Address == ShaderAddress{ 0u, 2u } && !cb.Bytes.empty() && payloadBytes > 64u) {
+                        const size_t copyBytes = std::min<size_t>(cb.Bytes.size(), payloadBytes - 64u);
+                        std::memcpy(paramBlock.data() + 64u, cb.Bytes.data(), copyBytes);
+                        break;
+                    }
+                }
+                if (batchSurfType == SurfaceType::Cutout) {
+                    texFlags |= kVisMaterialFlagCutout;
+                }
+                const float graphAlphaCutoff = (batchSurfType == SurfaceType::Cutout)
+                    ? std::clamp(resolvedGraph.Surface.AlphaCutoff, 0.0f, 1.0f)
+                    : 0.0f;
+                const uint32_t paramHashPayload = (graphAlphaCutoff != 0.0f) ? 1u : 0u;
+                const uint64_t paramHash = HashGraphParamContent(native.VisMaterialEvalLayoutHash32, paramBlock) ^
+                    (static_cast<uint64_t>(std::lround(graphAlphaCutoff * 10000.0f)) * 11400714819323198485ull);
+                auto& gBucket = m_GraphParamCache[paramHash];
+                for (auto& cached : gBucket) {
+                    if (cached.LayoutHash32 == native.VisMaterialEvalLayoutHash32 &&
+                        cached.ParamBytes == paramBlock &&
+                        cached.MatHandle.IsValid() && cached.ParamHandle.IsValid()) {
+                        cached.LastUsedFrame = m_CacheFrameCounter;
+                        matHandle = cached.MatHandle;
+                        break;
+                    }
+                }
+                if (!matHandle.IsValid()) {
+                    const auto paramHandle = reg.AllocateMaterialGraphParamBlock(paramBlock.data(), payloadBytes);
+                    if (!paramHandle.IsValid()) {
+                        ++fallbackCount;
+                        continue;
+                    }
+                    GPUBindlessMaterialRecord gpRec{};
+                    gpRec.SheenAndSSS.w = graphAlphaCutoff;
+                    gpRec.TextureIndices1AndMeta = {
+                        paramHandle.Index,
+                        native.VisMaterialEvalLayoutHash32,
+                        PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, paramHashPayload, static_cast<uint16_t>(texFlags)),
+                        1u
+                    };
+                    matHandle = reg.RegisterMaterialRecord(gpRec);
+                    if (!matHandle.IsValid()) {
+                        reg.FreeMaterialGraphParamBlock(paramHandle, {});
+                        ++fallbackCount;
+                        continue;
+                    }
+                    if (matHandle.Index >= 1u) {
+                        gBucket.push_back({
+                            native.VisMaterialEvalLayoutHash32,
+                            std::move(paramBlock),
+                            paramHandle,
+                            matHandle,
+                            m_CacheFrameCounter
+                        });
+                        ++m_ActiveCachedMaterials;
+                    }
+                }
+                const bool alreadyReg = std::any_of(
+                    m_ActiveGraphEvaluators.begin(),
+                    m_ActiveGraphEvaluators.end(),
+                    [&](const auto& ev) { return ev.LayoutHash == native.VisMaterialEvalLayoutHash; });
+                if (!alreadyReg) {
+                    m_ActiveGraphEvaluators.push_back({
+                        native.VisMaterialEvalLayoutHash,
+                        native.VisMaterialEvalLayoutHash32,
+                        native.VisMaterialEvalCSBytecode,
+                        native.HasVisWPOPass ? native.VisStage1ExtractWPOCSBytecode : RHI::RHIShaderBytecode{}
+                    });
+                }
+                dagMatFlags = kVisMaterialFlagMaterialGraph | texFlags;
+                visBindlessGraphCount += range.InstanceCount;
+            } else {
+                RHIObjectPushConstants pushConsts{};
+                resolvedBuiltin.ApplyToPushConstants(pushConsts);
+                const uint32_t shadingMode = static_cast<uint32_t>(
+                    std::clamp(static_cast<int>(std::lround(pushConsts.Params.y)), 0, 6));
+                auto regSlot = [&](RHITextureSlot slot, uint32_t flagBit, uint32_t fbIdx) -> uint32_t {
+                    const size_t idx = static_cast<size_t>(slot);
+                    std::shared_ptr<const RHITexture> texPtr = resolvedBuiltin.Textures[idx].Native;
+                    if ((!texPtr || !texPtr->IsValid()) && !resolvedBuiltin.Textures[idx].Path.empty() && fs.MaterialTextures) {
+                        texPtr = fs.MaterialTextures->Get(
+                            resolvedBuiltin.Textures[idx].Path,
+                            slot == RHITextureSlot::Albedo || slot == RHITextureSlot::Emissive);
+                    }
+                    if (texPtr && texPtr->IsValid()) {
+                        const RHITexture* tex = texPtr.get();
+                        const auto texH = tex->GetHandle();
+                        const uint64_t slotAndGen = (static_cast<uint64_t>(texH.Slot) << 32u) |
+                                                    static_cast<uint64_t>(texH.Generation);
+                        auto cacheIt = m_TextureCache.find(tex);
+                        if (cacheIt != m_TextureCache.end() &&
+                            cacheIt->second.SRV == tex->GetSRV() &&
+                            cacheIt->second.SlotAndGen == slotAndGen &&
+                            cacheIt->second.Handle.IsValid()) {
+                            cacheIt->second.LastUsedFrame = m_CacheFrameCounter;
+                            texFlags |= flagBit;
+                            return cacheIt->second.Handle.Index;
+                        }
+                        const auto h = reg.RegisterTextureHandle(*tex);
+                        if (h.IsValid()) {
+                            m_TextureCache[tex] = { h, tex->GetSRV(), slotAndGen, m_CacheFrameCounter };
+                            texFlags |= flagBit;
+                            return h.Index;
+                        }
+                    }
+                    return fbIdx;
+                };
+
+                const uint32_t albedoIdx   = regSlot(RHITextureSlot::Albedo,    kVisMaterialFlagHasAlbedoTex,   reg.GetFallbackWhiteIndex());
+                const uint32_t normalIdx   = regSlot(RHITextureSlot::Normal,    kVisMaterialFlagHasNormalTex,   reg.GetFallbackFlatNormalIndex());
+                const uint32_t roughIdx    = regSlot(RHITextureSlot::Roughness, kVisMaterialFlagHasRoughTex,    reg.GetFallbackHalfRoughnessIndex());
+                const uint32_t metalIdx    = regSlot(RHITextureSlot::Metallic,  kVisMaterialFlagHasMetalTex,    reg.GetFallbackBlackIndex());
+                const uint32_t aoIdx       = regSlot(RHITextureSlot::AO,        kVisMaterialFlagHasAOTex,       reg.GetFallbackWhiteIndex());
+                const uint32_t emissiveIdx = regSlot(RHITextureSlot::Emissive,  kVisMaterialFlagHasEmissiveTex, reg.GetFallbackBlackIndex());
+                if (shadingMode == 6u && (texFlags & kVisMaterialFlagHasRoughTex) != 0u) {
+                    texFlags |= kVisMaterialFlagPackedORM;
+                }
+                if (batchSurfType == SurfaceType::Cutout) {
+                    texFlags |= kVisMaterialFlagCutout;
+                }
+
+                GPUBindlessMaterialRecord gpRec{};
+                gpRec.BaseColor = pushConsts.ColorPrimary;
+                gpRec.SecondaryColor = (shadingMode == 3u || shadingMode >= 5u)
+                    ? glm::vec4(resolvedBuiltin.EmissionColor, resolvedBuiltin.EmissionIntensity)
+                    : pushConsts.ColorSecondary;
+                gpRec.PBRParams = {
+                    pushConsts.Params.z,
+                    pushConsts.Params.w,
+                    1.0f,
+                    resolvedBuiltin.NormalStrength
+                };
+                gpRec.UVAndCoat = (shadingMode < 5u)
+                    ? glm::vec4(pushConsts.Params.x, pushConsts.Params.x, 0.0f, 0.0f)
+                    : glm::vec4(resolvedBuiltin.UVScale.x, resolvedBuiltin.UVScale.y,
+                                resolvedBuiltin.UVOffset.x, resolvedBuiltin.UVOffset.y);
+                gpRec.ExtraMaterial = {
+                    resolvedBuiltin.ClearcoatStrength,
+                    resolvedBuiltin.ClearcoatRoughness,
+                    resolvedBuiltin.AnisotropyStrength,
+                    resolvedBuiltin.SheenEnabled ? resolvedBuiltin.SheenRoughness : -1.0f
+                };
+                gpRec.SheenAndSSS = resolvedBuiltin.SheenEnabled ? glm::vec4(resolvedBuiltin.SheenColor, 0.0f) : glm::vec4(0.0f);
+                if (batchSurfType == SurfaceType::Cutout) {
+                    gpRec.SheenAndSSS.w = std::clamp(resolvedBuiltin.AlphaCutoff, 0.0f, 1.0f);
+                }
+                gpRec.TextureIndices0 = { albedoIdx, normalIdx, roughIdx, metalIdx };
+                gpRec.TextureIndices1AndMeta = {
+                    aoIdx,
+                    emissiveIdx,
+                    PackBindlessMaterialMeta(RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, texFlags),
+                    1u
+                };
+
+                const uint64_t matHash = HashBindlessMaterialContent(gpRec);
+                auto& bucket = m_MaterialCache[matHash];
+                for (auto& cached : bucket) {
+                    if (cached.Handle.IsValid() && BindlessMaterialContentEquals(cached.Record, gpRec)) {
+                        cached.LastUsedFrame = m_CacheFrameCounter;
+                        matHandle = cached.Handle;
+                        break;
+                    }
+                }
+                if (!matHandle.IsValid()) {
+                    matHandle = reg.RegisterMaterialRecord(gpRec);
+                    if (!matHandle.IsValid()) {
+                        ++fallbackCount;
+                        continue;
+                    }
+                    if (matHandle.Index >= 1u) {
+                        bucket.push_back({ gpRec, matHandle, m_CacheFrameCounter });
+                        ++m_ActiveCachedMaterials;
+                    }
+                }
+                dagMatFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
+            }
+
+            const uint32_t bucketKey = (wpoSlot != UINT32_MAX) ? (kGPUPipelineBucketWPOBase + wpoSlot) : cullIdx;
+            const GPUInstanceBucketPatch patch{
+                bucketKey,
+                static_cast<uint8_t>(batchCull == CullMode::None ? 1u : 0u),
+                1u,
+                static_cast<uint8_t>(batchSurfType == SurfaceType::Cutout ? 1u : 0u),
+                static_cast<uint8_t>(wpoSlot != UINT32_MAX ? 1u : 0u)
+            };
+
+            for (uint32_t ii = 0u; ii < range.InstanceCount; ++ii) {
+                const uint32_t instIdx = range.FirstInstance + ii;
+                if (instIdx >= bucketPatches.size()) break;
+                DAGInstanceInput dagIn{};
+                dagIn.InstanceIndex = instIdx;
+                dagIn.MaterialIndex = matHandle.Index;
+                dagIn.MaterialFlags = dagMatFlags;
+                dagIn.PartitionBase = 1u + static_cast<uint32_t>(dagInputs.size());
+                dagIn.Reserved0 = 0x80000000u;
+                dagIn.Reserved1 = 0u;
+                dagInputs.push_back(dagIn);
+                bucketPatches[instIdx] = patch;
+            }
+
+            if (wpoSlot != UINT32_MAX) {
+                m_ActiveWPOMask |= (1u << wpoSlot);
+            } else {
+                m_ActiveCullMask |= (1u << cullIdx);
+            }
+            fs.HandledInstancedBatches[bi] = 1u;
+            eligibleCount += range.InstanceCount;
+        }
+        return {};
+    }
+
+} // namespace Kite::Passes

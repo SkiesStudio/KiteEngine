@@ -33,6 +33,7 @@ namespace Kite {
     inline constexpr uint32_t kDAGCutFlagEnableQueueRoute     = 1u << 3;
     inline constexpr uint32_t kDAGCutFlagEnableVPAGStreaming  = 1u << 4;
     inline constexpr uint32_t kDAGCutFlagForceVPAGToSW        = 1u << 5;
+    inline constexpr uint32_t kDAGCutFlagEnableProgSW         = 1u << 6;
     inline constexpr uint32_t kClusterBVHQueueLegacyCDAGBit    = 0x80000000u;
     inline constexpr uint32_t kClusterBVHQueueLeafSlotBit      = 0x40000000u;
     inline constexpr uint32_t kClusterBVHQueueSingleClusterBit = 0x20000000u;
@@ -163,6 +164,7 @@ namespace Kite {
     inline constexpr uint32_t kSelectedClusterFlagSWRaster         = 1u << 3;
     inline constexpr uint32_t kSelectedClusterFlagDeformedArena    = 1u << 4;
     inline constexpr uint32_t kSelectedClusterFlagVPAGPagePool     = 1u << 5;
+    inline constexpr uint32_t kSelectedClusterFlagSWProg           = 1u << 6;
 
     /// Byte-locked 64-byte header at `hierOff + 0` inside UnifiedGeometryArena (`space8`).
     struct alignas(16) GPUClusterDAGHeader {

@@ -122,6 +122,7 @@ namespace Kite {
         m_ActiveVGPagePoolLease.Reset();
         m_ActiveSWQueueLease.Reset();
         m_ActiveDispatchArgsLease.Reset();
+        ShutdownProgrammable();
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
@@ -376,6 +377,9 @@ namespace Kite {
             m_DepthExportBufferReady = true;
         }
 
+        if (m_ImageReady || m_BufferReady) {
+            (void)CreateProgrammablePipelines();
+        }
         return m_ImageReady || m_BufferReady;
     }
 
@@ -383,11 +387,22 @@ namespace Kite {
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
-        ringDesc.PoolDesc.MaxDescriptorSets = 12u;
-        ringDesc.PoolDesc.MaxStorageTextures = 12u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
-        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
-        ringDesc.PoolDesc.MaxConstantBuffers = 12u;
+        if (m_ProgImageReady || m_ProgBufferReady) {
+            ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
+                (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 64u,
+                24u);
+            ringDesc.PoolDesc.MaxStorageTextures = 16u;
+            ringDesc.PoolDesc.MaxStructuredBuffers = 64u;
+            ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
+            ringDesc.PoolDesc.MaxConstantBuffers = 16u;
+            ringDesc.PoolDesc.MaxSamplers = std::max(32u, m_Space9Budget.MaxSamplers + 8u);
+        } else {
+            ringDesc.PoolDesc.MaxDescriptorSets = 12u;
+            ringDesc.PoolDesc.MaxStorageTextures = 12u;
+            ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
+            ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
+            ringDesc.PoolDesc.MaxConstantBuffers = 12u;
+        }
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
             m_Diagnostic = "VISBUFFER_SWRASTER_INIT: descriptor ring init failed.";
@@ -410,6 +425,9 @@ namespace Kite {
                 !s.RasterConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
                     sizeof(VisBufferSWRasterConstants), RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_RasterCB_" + std::to_string(i)), &initRaster) ||
+                !s.ProgRasterConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(VisBufferSWRasterConstants), RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_ProgRasterCB_" + std::to_string(i)), &initRaster) ||
                 !s.DepthExportConstantsBuffer.Init(RHI::RHIBufferDesc::Constant(
                     sizeof(VisBufferDepthExportConstants), RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_DepthExportCB_" + std::to_string(i)), &initExport) ||
@@ -444,6 +462,30 @@ namespace Kite {
             if (!s.RasterSpace8Set) {
                 m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating space8 descriptor set.";
                 return false;
+            }
+
+            if (m_ProgImageReady) {
+                s.ProgRasterImageSpace2Set = pool->AllocateDescriptorSet(m_ProgRasterImageLayout, 0u);
+                if (!s.ProgRasterImageSpace2Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating programmable image space2 set.";
+                    return false;
+                }
+            }
+            if (m_ProgBufferReady) {
+                s.ProgRasterBufferSpace2Set = pool->AllocateDescriptorSet(m_ProgRasterBufferLayout, 0u);
+                if (!s.ProgRasterBufferSpace2Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating programmable buffer space2 set.";
+                    return false;
+                }
+            }
+            if (m_ProgImageReady || m_ProgBufferReady) {
+                RHI::RHIPipelineLayout& progOwner = m_ProgImageReady ? m_ProgRasterImageLayout : m_ProgRasterBufferLayout;
+                s.ProgRasterSpace8Set = pool->AllocateDescriptorSet(progOwner, 1u);
+                s.ProgRasterSpace9Set = pool->AllocateDescriptorSet(progOwner, 2u);
+                if (!s.ProgRasterSpace8Set || !s.ProgRasterSpace9Set) {
+                    m_Diagnostic = "VISBUFFER_SWRASTER_INIT: failed allocating programmable space8/space9 sets.";
+                    return false;
+                }
             }
         }
         return true;
@@ -512,6 +554,7 @@ namespace Kite {
         }
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
         m_Prepared = false;
+        m_ProgPrepared = false;
         m_DepthExportPrepared = false;
         return m_ActiveSlot < m_Slots.size();
     }

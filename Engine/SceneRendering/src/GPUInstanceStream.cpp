@@ -280,6 +280,7 @@ namespace Kite {
         vs.WorldToInst.assign(world.Meshes.size(), UINT32_MAX);
         vs.WorldArena.assign(world.Meshes.size(), ArenaGeometryHandle{});
         vs.WorldSkinToInst.assign(world.Skins.size(), UINT32_MAX);
+        vs.WorldInstancedBatchRanges.assign(world.InstancedBatches.size(), InstancedBatchInstanceRange{});
 
         std::vector<std::shared_ptr<const RHI::RHIMeshView>> retainedMeshes;
         std::vector<std::shared_ptr<const RHI::RHISkinnedMeshView>> retainedSkinned;
@@ -569,7 +570,8 @@ namespace Kite {
         }
 
         // 3. Foliage instanced batches (revision + visibility bitmask cached per view)
-        for (const auto& batch : world.InstancedBatches) {
+        for (size_t batchIdx = 0u; batchIdx < world.InstancedBatches.size(); ++batchIdx) {
+            const auto& batch = world.InstancedBatches[batchIdx];
             if (!batch.Visible || !batch.Instances || batch.Instances->empty()) continue;
 
             uint32_t matGen = 0u;
@@ -639,6 +641,11 @@ namespace Kite {
             const size_t baseOffset = instCursor;
             instCursor += n;
             ensureCapacityForIndex(instCursor > 0u ? instCursor - 1u : 0u);
+            vs.WorldInstancedBatchRanges[batchIdx] = InstancedBatchInstanceRange{
+                static_cast<uint32_t>(baseOffset),
+                static_cast<uint32_t>(n),
+                cached.ArenaHandle
+            };
 
             if (rebuilt ||
                 cached.LastShadowOffset != baseOffset ||
@@ -758,6 +765,7 @@ namespace Kite {
         result.WorldMeshToInstanceIndex = vs.WorldToInst;
         result.WorldMeshArenaHandles = vs.WorldArena;
         result.WorldSkinToInstanceIndex = vs.WorldSkinToInst;
+        result.WorldInstancedBatchRanges = vs.WorldInstancedBatchRanges;
         result.Valid = true;
         return result;
     }

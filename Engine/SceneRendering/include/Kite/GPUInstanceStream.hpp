@@ -42,6 +42,12 @@ namespace Kite {
         std::string DebugName            = "GPUInstanceStream";
     };
 
+    struct InstancedBatchInstanceRange {
+        uint32_t FirstInstance = 0u;
+        uint32_t InstanceCount = 0u;
+        ArenaGeometryHandle ArenaHandle{};
+    };
+
     struct GPUInstanceStreamSlice {
         uint32_t SlotIndex       = UINT32_MAX;
         uint64_t SliceGeneration = 0ull;
@@ -51,6 +57,7 @@ namespace Kite {
         std::vector<uint32_t> WorldMeshToInstanceIndex;
         std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
         std::vector<uint32_t> WorldSkinToInstanceIndex;
+        std::vector<InstancedBatchInstanceRange> WorldInstancedBatchRanges;
         bool     Valid           = false;
         std::string Diagnostic;
     };

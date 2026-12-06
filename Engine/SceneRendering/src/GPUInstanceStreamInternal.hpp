@@ -68,6 +68,7 @@ namespace Kite::Detail {
         std::vector<uint32_t> WorldToInst;
         std::vector<ArenaGeometryHandle> WorldArena;
         std::vector<uint32_t> WorldSkinToInst;
+        std::vector<InstancedBatchInstanceRange> WorldInstancedBatchRanges;
         std::unordered_map<FoliageBatchKey, CachedFoliageBatch, FoliageBatchKeyHasher> FoliageBatches;
         uint64_t MutationEpoch = 1ull;
         uint64_t LayoutEpoch = 1ull;

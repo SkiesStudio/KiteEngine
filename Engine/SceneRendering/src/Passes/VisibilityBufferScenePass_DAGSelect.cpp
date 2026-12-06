@@ -141,6 +141,8 @@ namespace Kite::Passes {
             }
             m_Owner->m_DeclaredDeformedCullMask |= (1u << cullIdx);
         }
+        if (const auto res = m_Owner->ConfigureInstancedBatches(context); !res) return res;
+        m_Owner->m_ProgSWRasterActiveForFrame = false;
         if (m_Owner->m_DeclaredCullMask != 0u) {
             for (uint32_t c = 0u; c < 6u; ++c) {
                 if ((m_Owner->m_DeclaredCullMask & (1u << c)) != 0u) {
@@ -681,6 +683,10 @@ namespace Kite::Passes {
             ++eligibleCount;
         }
 
+        if (const auto res = m_Owner->PrepareInstancedBatches(
+                context, useMeshShaderForFrame, cutoutRasterReady, maxInstances,
+                dagInputs, bucketPatches, eligibleCount, fallbackCount, visBindlessGraphCount); !res) return res;
+
         if (!fs.OpaqueBatchesPrepared || eligibleCount > 0u) {
             if (eligibleCount > 0u) {
                 SceneDrawListBuilder::SortOpaqueQueue(fs.DrawList);
@@ -732,8 +738,11 @@ namespace Kite::Passes {
             const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
                                   (context.Settings->NaniteSWThresholdPx > 0.0f ||
                                    (!m_Owner->m_UseMeshShaderForFrame && b.VGBindings.Active));
+            const bool progSWActive = swActive && m_Owner->m_SWRasterizer.IsProgrammableReady();
+            m_Owner->m_ProgSWRasterActiveForFrame = progSWActive;
             const RHI::RHIBuffer* vgPool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
-            uint32_t cutFlags = kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone | kDAGCutFlagEnableQueueRoute;
+            uint32_t cutFlags = kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone |
+                                kDAGCutFlagEnableQueueRoute | (progSWActive ? kDAGCutFlagEnableProgSW : 0u);
             if (b.VGBindings.Active) {
                 cutFlags |= kDAGCutFlagEnableVPAGStreaming;
                 if (!m_Owner->m_UseMeshShaderForFrame && swActive) {
@@ -810,11 +819,8 @@ namespace Kite::Passes {
                                            (isCutout ? kGPUInstanceFlagCutout : 0u);
                 cullParams.ExcludedFlags = kGPUInstanceFlagIsSkinned | kGPUInstanceFlagHasWPO |
                                            (isCutout ? 0u : kGPUInstanceFlagCutout);
-                if (!isCutout && swActive) {
-                    cullParams.ModeFlags |= kGPUClusterCullSkipSWRaster;
-                } else {
-                    cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
-                }
+                if ((!isCutout && swActive) || (isCutout && progSWActive)) cullParams.ModeFlags |= kGPUClusterCullSkipSWRaster;
+                else cullParams.ModeFlags &= ~kGPUClusterCullSkipSWRaster;
                 cullParams.BucketFilter = c;
                 if (!m_Owner->m_Cullers[c].PrepareTwoPhaseDAG(
                         fs.InstanceSlice, *fs.GeometryArena,
@@ -933,6 +939,7 @@ namespace Kite::Passes {
             }
             m_Owner->m_HasEligibleDraws = false;
             m_Owner->m_LastSWRasterActive = false;
+            m_Owner->m_ProgSWRasterActiveForFrame = false;
             m_Owner->m_LastUsedMeshShader = false;
         }
 

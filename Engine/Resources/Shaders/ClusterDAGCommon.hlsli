@@ -26,6 +26,7 @@
 #define KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE     8u
 #define KITE_DAG_CUT_FLAG_ENABLE_VPAG_STREAMING  16u
 #define KITE_DAG_CUT_FLAG_FORCE_VPAG_SW          32u
+#define KITE_DAG_CUT_FLAG_ENABLE_PROG_SW         64u
 #define KITE_BVH_QUEUE_LEGACY_CDAG_BIT       0x80000000u
 #define KITE_BVH_QUEUE_LEAF_SLOT_BIT         0x40000000u
 #define KITE_BVH_QUEUE_SINGLE_CLUSTER_BIT    0x20000000u
@@ -51,6 +52,7 @@
 #define KITE_SELECTED_CLUSTER_SW_RASTER      8u
 #define KITE_SELECTED_CLUSTER_DEFORMED_ARENA 16u
 #define KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL 32u
+#define KITE_SELECTED_CLUSTER_SW_PROG        64u
 
 #include "VirtualGeometryQuantizedDecode.hlsli"
 
@@ -484,11 +486,19 @@ inline bool KiteIsDAGNodeConeCulled(GPUClusterDAGNode node, GPUInstanceData inst
 }
 
 inline uint KiteClassifyClusterQueue(GPUClusterDAGNode node, GPUInstanceData inst, DAGInstanceInput inp, DAGCutConstants cut) {
-    if ((inst.MaterialAndFlags.z & (KITE_GPU_INSTANCE_FLAG_CUTOUT | KITE_GPU_INSTANCE_FLAG_HAS_WPO)) != 0u ||
-        (inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u ||
-        inst.LocalBoundsMaxAndPad.w > 0.0f) {
-        return KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+    bool enableProgSW = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_PROG_SW) != 0u;
+    bool isCutout = ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u) ||
+                    ((inp.MaterialFlags & KITE_VIS_MATERIAL_FLAG_CUTOUT) != 0u);
+    bool isGraphOrCustomWPO = ((inp.MaterialFlags & 2u) != 0u) ||
+                              ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
+    if (!enableProgSW) {
+        if (isCutout || isGraphOrCustomWPO || inst.LocalBoundsMaxAndPad.w > 0.0f) {
+            return KITE_CLUSTER_QUEUE_PROGRAMMABLE;
+        }
+    } else if (isGraphOrCustomWPO) {
+        return KITE_CLUSTER_QUEUE_HW;
     }
+
     float swThresh = cut.CullThresholds.z;
     if (swThresh <= 0.0f) {
         return KITE_CLUSTER_QUEUE_HW;
@@ -525,9 +535,11 @@ inline uint KiteClassifyClusterQueue(GPUClusterDAGNode node, GPUInstanceData ins
     float triCount = max(float(node.IndexRangeAndMeta.y / 3u), 1.0f);
     float avgTriEdgePx = sqrt(max(screenExtentPx.x * screenExtentPx.y, 0.0f) / triCount);
     float maxExtentPx = max(screenExtentPx.x, screenExtentPx.y);
-    return (avgTriEdgePx <= swThresh && maxExtentPx <= max(64.0f, swThresh * 32.0f))
-        ? KITE_CLUSTER_QUEUE_SW
-        : KITE_CLUSTER_QUEUE_HW;
+    bool isSmallSW = (avgTriEdgePx <= swThresh && maxExtentPx <= max(64.0f, swThresh * 32.0f));
+    if (isCutout) {
+        return isSmallSW ? KITE_CLUSTER_QUEUE_PROGRAMMABLE : KITE_CLUSTER_QUEUE_HW;
+    }
+    return isSmallSW ? KITE_CLUSTER_QUEUE_SW : KITE_CLUSTER_QUEUE_HW;
 }
 
 #endif // KITE_CLUSTER_DAG_COMMON_HLSLI

@@ -67,6 +67,12 @@ namespace Kite::Detail {
                 outArenaHandle = arena->AdmitMeshView(batch.NativeView, uploadCmd);
                 if (outArenaHandle.Valid) {
                     baseFlags |= kGPUInstanceFlagArenaResident;
+                    if (outArenaHandle.HasMeshlets) {
+                        baseFlags |= kGPUInstanceFlagHasMeshlets;
+                    }
+                    if (outArenaHandle.HierarchyByteSize > 0ull) {
+                        baseFlags |= kGPUInstanceFlagHasClusterDAG;
+                    }
                     const auto& slices = batch.NativeView->GetLODSlices();
                     indexCount = !slices.empty() ? slices[0].IndexCount : outArenaHandle.IndexCount;
                     baseIndex = outArenaHandle.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
@@ -110,8 +116,9 @@ namespace Kite::Detail {
             PackMatrixColumns(worldM, data.WorldCol0, data.WorldCol1, data.WorldCol2, data.WorldCol3);
             PackMatrixColumns(worldM, data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
             data.WorldBoundsSphere = glm::vec4(worldCenter, localRadius * maxScale);
+            const float wpoPad = (surf == SurfaceType::Cutout || batch.Material.UseMaterialGraph) ? 0.25f : 0.0f;
             data.LocalBoundsMinAndScale = glm::vec4(localMin, maxScale);
-            data.LocalBoundsMaxAndPad = glm::vec4(localMax, 0.5f);
+            data.LocalBoundsMaxAndPad = glm::vec4(localMax, wpoPad);
             data.IdentityAndGeneration = glm::uvec4(
                 static_cast<uint32_t>(i),
                 static_cast<uint32_t>(batch.BatchId & 0xFFFFFFFFull),
@@ -123,11 +130,12 @@ namespace Kite::Detail {
                     static_cast<uint32_t>(outArenaHandle.IndexByteOffset),
                     outArenaHandle.HasMeshlets ? static_cast<uint32_t>(outArenaHandle.MeshletDescByteOffset) : 0u,
                     static_cast<uint32_t>(outArenaHandle.LODRecordByteOffset));
+                const bool hasDag = outArenaHandle.HierarchyByteSize > 0ull;
                 data.ClusterAndReserved = glm::uvec4(
                     outArenaHandle.HasMeshlets ? outArenaHandle.MeshletCount : 0u,
-                    scaleStartBits,
-                    cullDistBits,
-                    pod.GroundColorTintRGBA8);
+                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteOffset) : scaleStartBits,
+                    hasDag ? static_cast<uint32_t>(outArenaHandle.HierarchyByteSize) : cullDistBits,
+                    hasDag ? kDefaultGPUInstanceDecalReceiverMask : pod.GroundColorTintRGBA8);
             } else {
                 data.ClusterAndReserved = glm::uvec4(0u, scaleStartBits, cullDistBits, pod.GroundColorTintRGBA8);
             }
