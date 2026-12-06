@@ -30,6 +30,8 @@ namespace Kite {
         float RollDeg = 0.0f;
         uint32_t MaterialSlot = 0u;
         uint32_t SurfaceTagId = 0u;
+        uint32_t TangentMode = 0u;
+        float HeightScale = 1.0f;
     };
 
     struct CookedSplineProfileVertex {
@@ -55,6 +57,8 @@ namespace Kite {
         std::string DeformerMeshPath;
         float DeformerSpacing = 0.0f;
         uint32_t DefaultSurfaceTagId = 0u;
+        float Tension = 0.0f;
+        std::vector<std::string> MaterialSlots;
         std::vector<CookedSplineControlPoint> ControlPoints;
         std::vector<CookedSplineProfileVertex> CustomProfile;
     };

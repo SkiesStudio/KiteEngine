@@ -112,8 +112,13 @@ namespace Kite {
                     break;
                 }
                 case CookedSplineInterpolationMode::Hermite: {
+                    if (pts[i0].TangentMode == 1u && pts[i1].TangentMode == 1u) {
+                        outPos = p1 * (1.0f - u) + p2 * u;
+                        outDeriv = p2 - p1;
+                        break;
+                    }
                     const glm::vec3 m0 = ToVec3(pts[i0].TangentOut);
-                    const glm::vec3 m1 = ToVec3(pts[i1].TangentIn);
+                    const glm::vec3 m1 = -ToVec3(pts[i1].TangentIn);
                     const float u2 = u * u;
                     const float u3 = u2 * u;
                     const float h00 = 2.0f * u3 - 3.0f * u2 + 1.0f;
@@ -176,21 +181,53 @@ namespace Kite {
             return in.eof();
         }
 
-        if (tag != "spline-native-v2") {
+        const bool isV2 = (tag == "spline-native-v2");
+        const bool isV3 = (tag == "spline-native-v3");
+        if (!isV2 && !isV3) {
             return false;
         }
 
         uint32_t modeU32 = 1u, closedU32 = 0u, extrudeU32 = 1u, profileKindU32 = 0u;
         uint32_t colliderU32 = 1u, navRoadU32 = 1u;
-        std::string matTok, defTok;
-        size_t cpCount = 0u, profCount = 0u;
+        uint32_t forwardAxisU32 = 0u, startCapU32 = 0u, endCapU32 = 0u;
+        uint32_t deformAxisU32 = 0u, deformScaleWidthU32 = 0u;
+        float chunkLen = 64.0f, creaseAngle = 35.0f;
+        float defLat = 0.0f, defVert = 0.0f, defR0 = 0.0f, defR1 = 1.0f;
+        std::string matTok, defTok, defMatTok, defStartCapTok, defEndCapTok;
+        size_t matSlotCount = 0u, attrCount = 0u, cpCount = 0u, profCount = 0u;
 
-        if (!(in >> out.Width >> out.Step >> modeU32 >> closedU32 >> extrudeU32 >>
-              profileKindU32 >> out.CurvatureTolerance >> out.UVTileLength >>
-              matTok >> colliderU32 >> navRoadU32 >> defTok >>
-              out.DeformerSpacing >> out.DefaultSurfaceTagId >> cpCount >> profCount)) {
-            return false;
+        if (isV2) {
+            if (!(in >> out.Width >> out.Step >> modeU32 >> closedU32 >> extrudeU32 >>
+                  profileKindU32 >> out.CurvatureTolerance >> out.UVTileLength >>
+                  matTok >> colliderU32 >> navRoadU32 >> defTok >>
+                  out.DeformerSpacing >> out.DefaultSurfaceTagId >> cpCount >> profCount)) {
+                return false;
+            }
+        } else {
+            if (!(in >> out.Width >> out.Step >> modeU32 >> closedU32 >> extrudeU32 >>
+                  profileKindU32 >> out.CurvatureTolerance >> out.UVTileLength >>
+                  matTok >> colliderU32 >> navRoadU32 >> defTok >>
+                  out.DeformerSpacing >> out.DefaultSurfaceTagId >>
+                  forwardAxisU32 >> out.Tension >> chunkLen >> creaseAngle >>
+                  startCapU32 >> endCapU32 >> deformAxisU32 >> deformScaleWidthU32 >>
+                  defLat >> defVert >> defR0 >> defR1 >>
+                  defMatTok >> defStartCapTok >> defEndCapTok >>
+                  matSlotCount >> attrCount >> cpCount >> profCount)) {
+                return false;
+            }
+            if (forwardAxisU32 > 5u || deformAxisU32 > 4u ||
+                !std::isfinite(out.Tension) || out.Tension < 0.0f || out.Tension > 1.0f ||
+                matSlotCount > 32u || attrCount > 8u) {
+                return false;
+            }
+            std::string dummy;
+            if (!TerrainCooker::DecodeHexToken(defMatTok, dummy) ||
+                !TerrainCooker::DecodeHexToken(defStartCapTok, dummy) ||
+                !TerrainCooker::DecodeHexToken(defEndCapTok, dummy)) {
+                return false;
+            }
         }
+
         if (modeU32 > static_cast<uint32_t>(CookedSplineInterpolationMode::Hermite) ||
             profileKindU32 > 3u || cpCount < 2u || cpCount > 4096u || profCount > 256u ||
             !std::isfinite(out.Width) || out.Width <= 0.0f ||
@@ -209,6 +246,22 @@ namespace Kite {
         out.GenerateCollider = (colliderU32 != 0u);
         out.ExportNavRoad = (navRoadU32 != 0u);
 
+        if (isV3) {
+            out.MaterialSlots.resize(matSlotCount);
+            for (size_t m = 0u; m < matSlotCount; ++m) {
+                std::string tok;
+                if (!(in >> tok) || !TerrainCooker::DecodeHexToken(tok, out.MaterialSlots[m])) {
+                    return false;
+                }
+            }
+            for (size_t a = 0u; a < attrCount; ++a) {
+                std::string tok, attrName;
+                if (!(in >> tok) || !TerrainCooker::DecodeHexToken(tok, attrName)) {
+                    return false;
+                }
+            }
+        }
+
         out.ControlPoints.resize(cpCount);
         for (auto& cp : out.ControlPoints) {
             if (!(in >> cp.Position[0] >> cp.Position[1] >> cp.Position[2] >>
@@ -216,6 +269,22 @@ namespace Kite {
                   cp.TangentOut[0] >> cp.TangentOut[1] >> cp.TangentOut[2] >>
                   cp.Width >> cp.RollDeg >> cp.MaterialSlot >> cp.SurfaceTagId)) {
                 return false;
+            }
+            if (isV3) {
+                if (!(in >> cp.TangentMode >> cp.HeightScale) || cp.TangentMode > 4u ||
+                    !std::isfinite(cp.HeightScale) || cp.HeightScale <= 0.0f) {
+                    return false;
+                }
+                for (size_t a = 0u; a < attrCount; ++a) {
+                    float attrVal = 0.0f;
+                    if (!(in >> attrVal) || !std::isfinite(attrVal)) {
+                        return false;
+                    }
+                }
+            } else {
+                cp.TangentMode = (out.Mode == CookedSplineInterpolationMode::CubicBezier ||
+                                  out.Mode == CookedSplineInterpolationMode::Hermite) ? 4u : 0u;
+                cp.HeightScale = 1.0f;
             }
             if (!IsFinite3(cp.Position) || !IsFinite3(cp.TangentIn) || !IsFinite3(cp.TangentOut) ||
                 !std::isfinite(cp.Width) || cp.Width <= 0.0f || !std::isfinite(cp.RollDeg)) {

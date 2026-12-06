@@ -28,6 +28,33 @@ enum class SplineProfileKind : std::uint32_t {
     CustomPolyline = 3
 };
 
+enum class SplineKnotTangentMode : std::uint32_t {
+    Auto = 0,
+    Linear = 1,
+    Mirrored = 2,
+    Aligned = 3,
+    Free = 4
+};
+
+enum class SplineForwardAxis : std::uint32_t {
+    NegZ = 0,
+    PosZ = 1,
+    PosX = 2,
+    NegX = 3,
+    PosY = 4,
+    NegY = 5
+};
+
+enum class SplineDeformAxis : std::uint32_t {
+    AutoLongest = 0,
+    PosZ = 1,
+    NegZ = 2,
+    PosX = 3,
+    NegX = 4
+};
+
+inline constexpr std::size_t kSplineMaxCustomAttributes = 8u;
+
 struct SplineControlPoint {
     std::array<float, 3> Position{0.0f, 0.0f, 0.0f};
     std::array<float, 3> TangentIn{-2.0f, 0.0f, 0.0f};
@@ -36,6 +63,11 @@ struct SplineControlPoint {
     float RollDeg = 0.0f;
     std::uint32_t MaterialSlot = 0u;
     std::uint32_t SurfaceTagId = 0u;
+    SplineKnotTangentMode TangentMode = SplineKnotTangentMode::Auto;
+    float HeightScale = 1.0f;
+    std::array<float, kSplineMaxCustomAttributes> CustomAttributes{
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+    };
 };
 
 struct SplineProfileVertex {
@@ -110,6 +142,25 @@ struct NativeSpline {
     float DeformerSpacing = 0.0f;
     std::uint32_t DefaultSurfaceTagId = 0u;
 
+    // M42 Wave 0+ authoring / extrusion / deformer fields (spline-native-v3).
+    SplineForwardAxis ForwardAxis = SplineForwardAxis::NegZ;
+    float Tension = 0.0f;
+    float ChunkLength = 64.0f;
+    float CreaseAngleDeg = 35.0f;
+    bool StartCap = false;
+    bool EndCap = false;
+    SplineDeformAxis DeformerAxis = SplineDeformAxis::AutoLongest;
+    bool DeformerScaleToWidth = false;
+    float DeformerLateralOffset = 0.0f;
+    float DeformerVerticalOffset = 0.0f;
+    float DeformerRangeStart = 0.0f;
+    float DeformerRangeEnd = 1.0f;
+    std::string DeformerMaterialPath;
+    std::string DeformerStartCapMeshPath;
+    std::string DeformerEndCapMeshPath;
+    std::vector<std::string> MaterialSlots;
+    std::array<std::string, kSplineMaxCustomAttributes> AttributeNames{};
+
     // Transient runtime tracking (never serialized).
     bool Running = false;
     std::uint64_t SceneId = 0u;
@@ -120,6 +171,8 @@ struct NativeSpline {
     std::uint64_t DeformerPhysicsBodyId = 0u;
     std::uint64_t GeometryRevision = 0u;
     bool GeometryDirty = true;
+    std::uint64_t LastWorldTransformHash = 0u;
+    bool HasLastWorldTransformHash = false;
     std::array<float, 3> CachedBoundsMin{0.0f, 0.0f, 0.0f};
     std::array<float, 3> CachedBoundsMax{0.0f, 0.0f, 0.0f};
 
@@ -129,6 +182,19 @@ struct NativeSpline {
         if (!std::isfinite(CurvatureTolerance) || CurvatureTolerance < 0.0001f || CurvatureTolerance > 10.0f) return false;
         if (!std::isfinite(UVTileLength) || UVTileLength < 0.01f || UVTileLength > 100000.0f) return false;
         if (!std::isfinite(DeformerSpacing) || DeformerSpacing < 0.0f || DeformerSpacing > 100000.0f) return false;
+        if (static_cast<std::uint32_t>(ForwardAxis) > static_cast<std::uint32_t>(SplineForwardAxis::NegY)) return false;
+        if (static_cast<std::uint32_t>(DeformerAxis) > static_cast<std::uint32_t>(SplineDeformAxis::NegX)) return false;
+        if (!std::isfinite(Tension) || Tension < 0.0f || Tension > 1.0f) return false;
+        if (!std::isfinite(ChunkLength) || ChunkLength < 0.0f || ChunkLength > 100000.0f) return false;
+        if (!std::isfinite(CreaseAngleDeg) || CreaseAngleDeg < 0.0f || CreaseAngleDeg > 180.0f) return false;
+        if (!std::isfinite(DeformerLateralOffset) || std::abs(DeformerLateralOffset) > 10000.0f) return false;
+        if (!std::isfinite(DeformerVerticalOffset) || std::abs(DeformerVerticalOffset) > 10000.0f) return false;
+        if (!std::isfinite(DeformerRangeStart) || DeformerRangeStart < 0.0f || DeformerRangeStart > 1.0f) return false;
+        if (!std::isfinite(DeformerRangeEnd) || DeformerRangeEnd < 0.0f || DeformerRangeEnd > 1.0f ||
+            DeformerRangeStart > DeformerRangeEnd) {
+            return false;
+        }
+        if (MaterialSlots.size() > 32u) return false;
         if (ControlPoints.size() < 2u || ControlPoints.size() > 4096u) return false;
         if (CustomProfile.size() > 256u) return false;
 
@@ -140,6 +206,13 @@ struct NativeSpline {
             }
             if (!std::isfinite(cp.Width) || cp.Width <= 0.0f || cp.Width > 100000.0f) return false;
             if (!std::isfinite(cp.RollDeg) || std::abs(cp.RollDeg) > 3600.0f) return false;
+            if (static_cast<std::uint32_t>(cp.TangentMode) > static_cast<std::uint32_t>(SplineKnotTangentMode::Free)) {
+                return false;
+            }
+            if (!std::isfinite(cp.HeightScale) || cp.HeightScale <= 0.0f || cp.HeightScale > 1000.0f) return false;
+            for (float attrVal : cp.CustomAttributes) {
+                if (!std::isfinite(attrVal)) return false;
+            }
         }
         for (const auto& pv : CustomProfile) {
             if (!std::isfinite(pv.OffsetX) || !std::isfinite(pv.OffsetY) || !std::isfinite(pv.U)) return false;
@@ -166,6 +239,7 @@ struct NativeSpline {
                 cp.Width = parsed.Width;
                 cp.TangentIn = {-2.0f, 0.0f, 0.0f};
                 cp.TangentOut = {2.0f, 0.0f, 0.0f};
+                cp.TangentMode = SplineKnotTangentMode::Auto;
             }
             in >> std::ws;
             if (!in.eof() || !parsed.Valid()) return false;
@@ -207,6 +281,9 @@ struct NativeSpline {
             parsed.GenerateCollider = (colliderU32 != 0u);
             parsed.ExportNavRoad = (navRoadU32 != 0u);
 
+            const bool preserveExplicitTangents =
+                (parsed.Mode == SplineInterpolationMode::CubicBezier ||
+                 parsed.Mode == SplineInterpolationMode::Hermite);
             parsed.ControlPoints.resize(cpCount);
             for (auto& cp : parsed.ControlPoints) {
                 if (!(in >> cp.Position[0] >> cp.Position[1] >> cp.Position[2]
@@ -214,6 +291,109 @@ struct NativeSpline {
                          >> cp.TangentOut[0] >> cp.TangentOut[1] >> cp.TangentOut[2]
                          >> cp.Width >> cp.RollDeg >> cp.MaterialSlot >> cp.SurfaceTagId)) {
                     return false;
+                }
+                cp.TangentMode = preserveExplicitTangents
+                    ? SplineKnotTangentMode::Free
+                    : SplineKnotTangentMode::Auto;
+            }
+
+            parsed.CustomProfile.resize(profCount);
+            for (auto& pv : parsed.CustomProfile) {
+                if (!(in >> pv.OffsetX >> pv.OffsetY >> pv.U >> pv.MaterialSlot)) {
+                    return false;
+                }
+            }
+
+            in >> std::ws;
+            if (!in.eof() || !parsed.Valid()) return false;
+            *this = std::move(parsed);
+            GeometryDirty = true;
+            return true;
+        }
+
+        if (tag == "spline-native-v3") {
+            NativeSpline parsed;
+            std::uint32_t modeU32 = 1u;
+            std::uint32_t closedU32 = 0u;
+            std::uint32_t extrudeU32 = 1u;
+            std::uint32_t profileKindU32 = 0u;
+            std::uint32_t colliderU32 = 1u;
+            std::uint32_t navRoadU32 = 1u;
+            std::uint32_t forwardAxisU32 = 0u;
+            std::uint32_t startCapU32 = 0u;
+            std::uint32_t endCapU32 = 0u;
+            std::uint32_t deformAxisU32 = 0u;
+            std::uint32_t deformScaleWidthU32 = 0u;
+            std::string matTok, deformerTok, defMatTok, defStartCapTok, defEndCapTok;
+            std::size_t matSlotCount = 0u;
+            std::size_t attrCount = 0u;
+            std::size_t cpCount = 0u;
+            std::size_t profCount = 0u;
+
+            if (!(in >> parsed.Width >> parsed.Step >> modeU32 >> closedU32 >> extrudeU32 >>
+                  profileKindU32 >> parsed.CurvatureTolerance >> parsed.UVTileLength >>
+                  matTok >> colliderU32 >> navRoadU32 >> deformerTok >>
+                  parsed.DeformerSpacing >> parsed.DefaultSurfaceTagId >>
+                  forwardAxisU32 >> parsed.Tension >> parsed.ChunkLength >> parsed.CreaseAngleDeg >>
+                  startCapU32 >> endCapU32 >> deformAxisU32 >> deformScaleWidthU32 >>
+                  parsed.DeformerLateralOffset >> parsed.DeformerVerticalOffset >>
+                  parsed.DeformerRangeStart >> parsed.DeformerRangeEnd >>
+                  defMatTok >> defStartCapTok >> defEndCapTok >>
+                  matSlotCount >> attrCount >> cpCount >> profCount)) {
+                return false;
+            }
+            if (modeU32 > static_cast<std::uint32_t>(SplineInterpolationMode::Hermite)) return false;
+            if (profileKindU32 > static_cast<std::uint32_t>(SplineProfileKind::CustomPolyline)) return false;
+            if (forwardAxisU32 > static_cast<std::uint32_t>(SplineForwardAxis::NegY)) return false;
+            if (deformAxisU32 > static_cast<std::uint32_t>(SplineDeformAxis::NegX)) return false;
+            if (matSlotCount > 32u || attrCount > kSplineMaxCustomAttributes ||
+                cpCount < 2u || cpCount > 4096u || profCount > 256u) {
+                return false;
+            }
+            if (!detail::DecodeHexToken(matTok, parsed.MaterialPath) ||
+                !detail::DecodeHexToken(deformerTok, parsed.DeformerMeshPath) ||
+                !detail::DecodeHexToken(defMatTok, parsed.DeformerMaterialPath) ||
+                !detail::DecodeHexToken(defStartCapTok, parsed.DeformerStartCapMeshPath) ||
+                !detail::DecodeHexToken(defEndCapTok, parsed.DeformerEndCapMeshPath)) {
+                return false;
+            }
+
+            parsed.Mode = static_cast<SplineInterpolationMode>(modeU32);
+            parsed.ClosedLoop = (closedU32 != 0u);
+            parsed.EnableExtrusion = (extrudeU32 != 0u);
+            parsed.ProfileKind = static_cast<SplineProfileKind>(profileKindU32);
+            parsed.GenerateCollider = (colliderU32 != 0u);
+            parsed.ExportNavRoad = (navRoadU32 != 0u);
+            parsed.ForwardAxis = static_cast<SplineForwardAxis>(forwardAxisU32);
+            parsed.StartCap = (startCapU32 != 0u);
+            parsed.EndCap = (endCapU32 != 0u);
+            parsed.DeformerAxis = static_cast<SplineDeformAxis>(deformAxisU32);
+            parsed.DeformerScaleToWidth = (deformScaleWidthU32 != 0u);
+
+            parsed.MaterialSlots.resize(matSlotCount);
+            for (std::size_t m = 0u; m < matSlotCount; ++m) {
+                std::string tok;
+                if (!(in >> tok) || !detail::DecodeHexToken(tok, parsed.MaterialSlots[m])) return false;
+            }
+            for (std::size_t a = 0u; a < attrCount; ++a) {
+                std::string tok;
+                if (!(in >> tok) || !detail::DecodeHexToken(tok, parsed.AttributeNames[a])) return false;
+            }
+
+            parsed.ControlPoints.resize(cpCount);
+            for (auto& cp : parsed.ControlPoints) {
+                std::uint32_t tanModeU32 = 0u;
+                if (!(in >> cp.Position[0] >> cp.Position[1] >> cp.Position[2]
+                         >> cp.TangentIn[0] >> cp.TangentIn[1] >> cp.TangentIn[2]
+                         >> cp.TangentOut[0] >> cp.TangentOut[1] >> cp.TangentOut[2]
+                         >> cp.Width >> cp.RollDeg >> cp.MaterialSlot >> cp.SurfaceTagId
+                         >> tanModeU32 >> cp.HeightScale)) {
+                    return false;
+                }
+                if (tanModeU32 > static_cast<std::uint32_t>(SplineKnotTangentMode::Free)) return false;
+                cp.TangentMode = static_cast<SplineKnotTangentMode>(tanModeU32);
+                for (std::size_t a = 0u; a < attrCount; ++a) {
+                    if (!(in >> cp.CustomAttributes[a])) return false;
                 }
             }
 
@@ -236,10 +416,24 @@ struct NativeSpline {
 
     std::string Write() const {
         if (!Valid()) return {};
+        std::size_t activeAttrCount = 0u;
+        for (std::size_t a = 0u; a < kSplineMaxCustomAttributes; ++a) {
+            bool used = !AttributeNames[a].empty();
+            if (!used) {
+                for (const auto& cp : ControlPoints) {
+                    if (cp.CustomAttributes[a] != 0.0f) {
+                        used = true;
+                        break;
+                    }
+                }
+            }
+            if (used) activeAttrCount = a + 1u;
+        }
+
         std::ostringstream out;
         out.imbue(std::locale::classic());
         out << std::setprecision(9)
-            << "spline-native-v2 "
+            << "spline-native-v3 "
             << Width << ' '
             << Step << ' '
             << static_cast<std::uint32_t>(Mode) << ' '
@@ -254,14 +448,41 @@ struct NativeSpline {
             << detail::EncodeHexToken(DeformerMeshPath) << ' '
             << DeformerSpacing << ' '
             << DefaultSurfaceTagId << ' '
+            << static_cast<std::uint32_t>(ForwardAxis) << ' '
+            << Tension << ' '
+            << ChunkLength << ' '
+            << CreaseAngleDeg << ' '
+            << (StartCap ? 1u : 0u) << ' '
+            << (EndCap ? 1u : 0u) << ' '
+            << static_cast<std::uint32_t>(DeformerAxis) << ' '
+            << (DeformerScaleToWidth ? 1u : 0u) << ' '
+            << DeformerLateralOffset << ' '
+            << DeformerVerticalOffset << ' '
+            << DeformerRangeStart << ' '
+            << DeformerRangeEnd << ' '
+            << detail::EncodeHexToken(DeformerMaterialPath) << ' '
+            << detail::EncodeHexToken(DeformerStartCapMeshPath) << ' '
+            << detail::EncodeHexToken(DeformerEndCapMeshPath) << ' '
+            << MaterialSlots.size() << ' '
+            << activeAttrCount << ' '
             << ControlPoints.size() << ' '
             << CustomProfile.size();
 
+        for (const auto& matSlot : MaterialSlots) {
+            out << ' ' << detail::EncodeHexToken(matSlot);
+        }
+        for (std::size_t a = 0u; a < activeAttrCount; ++a) {
+            out << ' ' << detail::EncodeHexToken(AttributeNames[a]);
+        }
         for (const auto& cp : ControlPoints) {
             out << ' ' << cp.Position[0] << ' ' << cp.Position[1] << ' ' << cp.Position[2]
                 << ' ' << cp.TangentIn[0] << ' ' << cp.TangentIn[1] << ' ' << cp.TangentIn[2]
                 << ' ' << cp.TangentOut[0] << ' ' << cp.TangentOut[1] << ' ' << cp.TangentOut[2]
-                << ' ' << cp.Width << ' ' << cp.RollDeg << ' ' << cp.MaterialSlot << ' ' << cp.SurfaceTagId;
+                << ' ' << cp.Width << ' ' << cp.RollDeg << ' ' << cp.MaterialSlot << ' ' << cp.SurfaceTagId
+                << ' ' << static_cast<std::uint32_t>(cp.TangentMode) << ' ' << cp.HeightScale;
+            for (std::size_t a = 0u; a < activeAttrCount; ++a) {
+                out << ' ' << cp.CustomAttributes[a];
+            }
         }
         for (const auto& pv : CustomProfile) {
             out << ' ' << pv.OffsetX << ' ' << pv.OffsetY << ' ' << pv.U << ' ' << pv.MaterialSlot;

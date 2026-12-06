@@ -19,6 +19,46 @@ void NormalizeVec3(float v[3], float fbX, float fbY, float fbZ) {
     }
 }
 
+struct AxisMapping {
+    int FwdComp = 2;
+    int LatComp = 0;
+    float FwdSign = 1.0f;
+    float PosLatSign = -1.0f;
+    float DirLatSign = -1.0f;
+    float MinFwd = 0.0f;
+    float MaxFwd = 0.0f;
+};
+
+AxisMapping ResolveAxisMapping(SplineDeformAxis axis,
+                               const float bmin[3],
+                               const float bmax[3]) {
+    SplineDeformAxis resolved = axis;
+    if (resolved == SplineDeformAxis::AutoLongest) {
+        const float spanX = bmax[0] - bmin[0];
+        const float spanZ = bmax[2] - bmin[2];
+        resolved = (spanZ >= spanX) ? SplineDeformAxis::PosZ : SplineDeformAxis::PosX;
+    }
+
+    // All 4 presets keep det([d/dx | d/dy | d/dz]) == +1 against the spline frame (Right x Tangent = Up).
+    AxisMapping m{};
+    switch (resolved) {
+    case SplineDeformAxis::NegZ:
+        m = {2, 0, -1.0f, 1.0f, 1.0f, bmin[2], bmax[2]};
+        break;
+    case SplineDeformAxis::PosX:
+        m = {0, 2, 1.0f, 1.0f, 1.0f, bmin[0], bmax[0]};
+        break;
+    case SplineDeformAxis::NegX:
+        m = {0, 2, -1.0f, -1.0f, -1.0f, bmin[0], bmax[0]};
+        break;
+    case SplineDeformAxis::PosZ:
+    default:
+        m = {2, 0, 1.0f, -1.0f, -1.0f, bmin[2], bmax[2]};
+        break;
+    }
+    return m;
+}
+
 } // namespace
 
 DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
@@ -27,7 +67,8 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
     const std::vector<std::uint32_t>& sourceIndices,
     const float sourceBoundsMin3[3],
     const float sourceBoundsMax3[3],
-    float customSpacing) {
+    float customSpacing,
+    SplineDeformAxis deformAxis) {
     DeformedMeshResult out{};
     const float totalLen = localTable.TotalLength();
     if (totalLen <= 1e-4f || sourceVertices.empty() || sourceIndices.size() < 3u ||
@@ -35,12 +76,8 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
         return out;
     }
 
-    const float spanX = sourceBoundsMax3[0] - sourceBoundsMin3[0];
-    const float spanZ = sourceBoundsMax3[2] - sourceBoundsMin3[2];
-    const bool forwardIsZ = (spanZ >= 1e-3f) || (spanZ >= spanX);
-    const float minFwd = forwardIsZ ? sourceBoundsMin3[2] : sourceBoundsMin3[0];
-    const float maxFwd = forwardIsZ ? sourceBoundsMax3[2] : sourceBoundsMax3[0];
-    const float rawPieceLen = std::max(0.05f, maxFwd - minFwd);
+    const AxisMapping am = ResolveAxisMapping(deformAxis, sourceBoundsMin3, sourceBoundsMax3);
+    const float rawPieceLen = std::max(0.05f, am.MaxFwd - am.MinFwd);
     const float stepLen = (customSpacing > 1e-3f) ? customSpacing : rawPieceLen;
     const std::uint32_t instanceCount = std::clamp(
         static_cast<std::uint32_t>(std::ceil(totalLen / stepLen)),
@@ -56,7 +93,6 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
     out.LocalBoundsMin[0] = out.LocalBoundsMin[1] = out.LocalBoundsMin[2] = 1e20f;
     out.LocalBoundsMax[0] = out.LocalBoundsMax[1] = out.LocalBoundsMax[2] = -1e20f;
 
-    // Stretch/fit slightly only when tiling seamlessly without custom gaps so end meets curve end.
     const float stretchScale = (customSpacing <= 1e-3f && instanceCount > 0u)
         ? (totalLen / (static_cast<float>(instanceCount) * rawPieceLen))
         : 1.0f;
@@ -67,8 +103,11 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
 
         const std::uint32_t baseVert = static_cast<std::uint32_t>(out.Vertices.size());
         for (const auto& sv : sourceVertices) {
-            const float localFwd = ((forwardIsZ ? sv.Position[2] : sv.Position[0]) - minFwd) * stretchScale;
-            const float localLat = forwardIsZ ? sv.Position[0] : -sv.Position[2];
+            const float rawFwd = (am.FwdSign > 0.0f)
+                ? (sv.Position[am.FwdComp] - am.MinFwd)
+                : (am.MaxFwd - sv.Position[am.FwdComp]);
+            const float localFwd = rawFwd * stretchScale;
+            const float localLat = sv.Position[am.LatComp] * am.PosLatSign;
             const float localVert = sv.Position[1];
 
             const float sampleDist = localTable.IsClosedLoop()
@@ -76,12 +115,12 @@ DeformedMeshResult SplineMeshDeformer::DeformAlongSpline(
                 : std::clamp(startDist + localFwd, 0.0f, totalLen);
             const SplineFrameSample frame = localTable.SampleAtDistance(sampleDist);
 
-            const float nFwd = forwardIsZ ? sv.Normal[2] : sv.Normal[0];
-            const float nLat = forwardIsZ ? sv.Normal[0] : -sv.Normal[2];
+            const float nFwd = sv.Normal[am.FwdComp] * am.FwdSign;
+            const float nLat = sv.Normal[am.LatComp] * am.DirLatSign;
             const float nVert = sv.Normal[1];
 
-            const float tFwd = forwardIsZ ? sv.Tangent[2] : sv.Tangent[0];
-            const float tLat = forwardIsZ ? sv.Tangent[0] : -sv.Tangent[2];
+            const float tFwd = sv.Tangent[am.FwdComp] * am.FwdSign;
+            const float tLat = sv.Tangent[am.LatComp] * am.DirLatSign;
             const float tVert = sv.Tangent[1];
 
             Kite::SDK::ProceduralVertexPOD dv{};

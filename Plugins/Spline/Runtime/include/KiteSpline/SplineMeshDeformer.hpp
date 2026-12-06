@@ -23,7 +23,8 @@ public:
         const std::vector<std::uint32_t>& sourceIndices,
         const float sourceBoundsMin3[3],
         const float sourceBoundsMax3[3],
-        float customSpacing = 0.0f);
+        float customSpacing = 0.0f,
+        SplineDeformAxis deformAxis = SplineDeformAxis::AutoLongest);
 };
 
 } // namespace KiteSpline
