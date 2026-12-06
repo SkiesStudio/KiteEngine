@@ -71,7 +71,9 @@ std::string FoliageSpeciesAsset::Serialize(const FoliageSpeciesAsset& asset) {
     ss << "    maxSlopeDeg: " << asset.MaxSlopeDeg << "\n";
     ss << "    splatLayerWeights: [" << std::setprecision(4)
        << asset.SplatLayerWeights[0] << ", " << asset.SplatLayerWeights[1] << ", "
-       << asset.SplatLayerWeights[2] << ", " << asset.SplatLayerWeights[3] << "]\n";
+       << asset.SplatLayerWeights[2] << ", " << asset.SplatLayerWeights[3] << ", "
+       << asset.SplatLayerWeights[4] << ", " << asset.SplatLayerWeights[5] << ", "
+       << asset.SplatLayerWeights[6] << ", " << asset.SplatLayerWeights[7] << "]\n";
     ss << "    flowmapWeight: " << asset.FlowmapWeight << "\n";
     ss << "    alignToNormalBlend: " << asset.AlignToNormalBlend << "\n";
     ss << "    minScale: " << asset.MinScale << "\n";
@@ -84,6 +86,12 @@ std::string FoliageSpeciesAsset::Serialize(const FoliageSpeciesAsset& asset) {
     ss << "    clusterRadiusMax: " << asset.ClusterRadiusMax << "\n";
     ss << "    clusterCountMin: " << asset.ClusterCountMin << "\n";
     ss << "    clusterCountMax: " << asset.ClusterCountMax << "\n";
+    ss << "    noiseClumpingScale: " << std::setprecision(4) << asset.NoiseClumpingScale << "\n";
+    ss << "    noiseClumpingStrength: " << asset.NoiseClumpingStrength << "\n";
+    ss << "    canopyRadiusMeters: " << std::setprecision(3) << asset.CanopyRadiusMeters << "\n";
+    ss << "    shadeTolerance: " << std::setprecision(4) << asset.ShadeTolerance << "\n";
+    ss << "    isProceduralOnly: " << (asset.IsProceduralOnly ? "true" : "false") << "\n";
+    ss << "    proceduralRingRadius: " << std::setprecision(2) << asset.ProceduralRingRadius << "\n";
     ss << "    enableTrunkCollider: " << (asset.EnableTrunkCollider ? "true" : "false") << "\n";
     ss << "    trunkColliderRadius: " << std::setprecision(3) << asset.TrunkColliderRadius << "\n";
     ss << "    trunkColliderHeight: " << asset.TrunkColliderHeight << "\n";
@@ -137,7 +145,7 @@ bool FoliageSpeciesAsset::Deserialize(std::string_view source, FoliageSpeciesAss
     outAsset.MaxSlopeDeg = doc.Root->GetFloat("maxSlopeDeg", 45.0f);
     if (const auto* prop = doc.Root->GetProperty("splatLayerWeights")) {
         const auto vals = prop->AsFloatArray();
-        for (size_t i = 0; i < std::min<size_t>(vals.size(), 4u); ++i) {
+        for (size_t i = 0; i < std::min<size_t>(vals.size(), 8u); ++i) {
             outAsset.SplatLayerWeights[i] = vals[i];
         }
     }
@@ -153,6 +161,12 @@ bool FoliageSpeciesAsset::Deserialize(std::string_view source, FoliageSpeciesAss
     outAsset.ClusterRadiusMax = doc.Root->GetFloat("clusterRadiusMax", 5.0f);
     outAsset.ClusterCountMin = doc.Root->GetUInt("clusterCountMin", 2u);
     outAsset.ClusterCountMax = doc.Root->GetUInt("clusterCountMax", 6u);
+    outAsset.NoiseClumpingScale = doc.Root->GetFloat("noiseClumpingScale", 0.0f);
+    outAsset.NoiseClumpingStrength = doc.Root->GetFloat("noiseClumpingStrength", 0.0f);
+    outAsset.CanopyRadiusMeters = doc.Root->GetFloat("canopyRadiusMeters", 0.0f);
+    outAsset.ShadeTolerance = doc.Root->GetFloat("shadeTolerance", 1.0f);
+    outAsset.IsProceduralOnly = doc.Root->GetBool("isProceduralOnly", false);
+    outAsset.ProceduralRingRadius = doc.Root->GetFloat("proceduralRingRadius", 60.0f);
     outAsset.EnableTrunkCollider = doc.Root->GetBool("enableTrunkCollider", false);
     outAsset.TrunkColliderRadius = doc.Root->GetFloat("trunkColliderRadius", 0.35f);
     outAsset.TrunkColliderHeight = doc.Root->GetFloat("trunkColliderHeight", 4.0f);

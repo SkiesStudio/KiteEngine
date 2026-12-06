@@ -35,7 +35,7 @@ struct FoliageSpeciesAsset {
     float MaxHeight = 10000.0f;
     float MinSlopeDeg = 0.0f;
     float MaxSlopeDeg = 45.0f;
-    std::array<float, 4> SplatLayerWeights{ 1.0f, 1.0f, 1.0f, 1.0f };
+    std::array<float, 8> SplatLayerWeights{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
     float FlowmapWeight = 0.0f;
     float AlignToNormalBlend = 0.15f;
     float MinScale = 0.85f;
@@ -49,6 +49,12 @@ struct FoliageSpeciesAsset {
     float ClusterRadiusMax = 5.0f;
     uint32_t ClusterCountMin = 2u;
     uint32_t ClusterCountMax = 6u;
+    float NoiseClumpingScale = 0.0f;
+    float NoiseClumpingStrength = 0.0f;
+    float CanopyRadiusMeters = 0.0f;
+    float ShadeTolerance = 1.0f;
+    bool IsProceduralOnly = false;
+    float ProceduralRingRadius = 60.0f;
 
     bool EnableTrunkCollider = false;
     float TrunkColliderRadius = 0.35f;

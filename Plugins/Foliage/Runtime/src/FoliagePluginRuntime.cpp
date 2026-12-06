@@ -124,7 +124,35 @@ bool OnFellFoliageInstance(void*,
     }
     bestGroup->VisibilityBitmask[bestIdx / 64u] &= ~(1ull << (bestIdx % 64u));
     auto& inst = bestGroup->Instances[bestIdx];
-    inst.DensityAndMaskFlags &= ~1u;
+    const bool isManual = (inst.DensityAndMaskFlags & KiteFoliage::kFoliageInstanceFlagManual) != 0u;
+    inst.DensityAndMaskFlags &= ~KiteFoliage::kFoliageInstanceFlagActive;
+    inst.DensityAndMaskFlags |= KiteFoliage::kFoliageInstanceFlagFelled;
+    if (auto* ov = KiteFoliage::FoliageContainer::FindOrCreateOverride(
+            bestVol->Overrides, bestCell->CellX, bestCell->CellZ, true)) {
+        if (isManual) {
+            bool updated = false;
+            for (auto& man : ov->ManualAdditions) {
+                if (man.SpeciesId == bestGroup->SpeciesId &&
+                    man.Instance.Seed == inst.Seed &&
+                    std::fabs(man.Instance.TransformRow0[3] - inst.TransformRow0[3]) < 1e-3f &&
+                    std::fabs(man.Instance.TransformRow2[3] - inst.TransformRow2[3]) < 1e-3f) {
+                    man.Instance = inst;
+                    man.Felled = true;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                ov->ManualAdditions.push_back({bestGroup->SpeciesId, inst, true});
+            }
+        } else {
+            const KiteFoliage::FoliageSuppressedKey key{bestGroup->SpeciesId, inst.Seed};
+            if (std::find(ov->SuppressedKeys.begin(), ov->SuppressedKeys.end(), key) == ov->SuppressedKeys.end()) {
+                ov->SuppressedKeys.push_back(key);
+            }
+        }
+    }
+    bestVol->ContentRevision += 1ull;
 
     if (procGeoService && procGeoService->UpdateInstancedMask && g_Owner != 0ull && bestGroup->BatchId != 0ull) {
         procGeoService->UpdateInstancedMask(
@@ -312,27 +340,7 @@ KiteFoliage::ScatterEnvironmentContext BuildScatterEnv(std::uint64_t sceneId) {
 }
 
 void ParsePayload(Data& d, const char* payload, std::uint32_t bytes) {
-    if (!payload || bytes == 0u) return;
-    std::string_view sv(payload, bytes);
-    std::size_t pos = 0u;
-    while (pos < sv.size()) {
-        std::size_t nl = sv.find('\n', pos);
-        if (nl == std::string_view::npos) nl = sv.size();
-        std::string_view line = sv.substr(pos, nl - pos);
-        pos = nl + 1u;
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1u);
-        const std::size_t eq = line.find('=');
-        if (eq == std::string_view::npos) continue;
-        const std::string_view k = line.substr(0u, eq);
-        const std::string val(line.substr(eq + 1u));
-        if (k == "Visible") d.Visible = (val == "1" || val == "true");
-        else if (k == "EnableStreaming") d.EnableStreaming = (val == "1" || val == "true");
-        else if (k == "StreamInRadius") d.StreamInRadius = std::max(1.0f, std::strtof(val.c_str(), nullptr));
-        else if (k == "StreamOutRadius") d.StreamOutRadius = std::max(1.0f, std::strtof(val.c_str(), nullptr));
-        else if (k == "CellSizeMeters") d.CellSizeMeters = std::max(8.0f, std::strtof(val.c_str(), nullptr));
-        else if (k == "TrunkCollisionRadiusMeters") d.TrunkCollisionRadiusMeters = std::max(1.0f, std::strtof(val.c_str(), nullptr));
-        else if (k == "DataPath") d.DataPath = val;
-    }
+    KiteFoliage::FoliageContainer::ParseNativeVolumePayload(d, payload, bytes);
 }
 
 void* Create(void*, Kite::SDK::EntityRef entity, const char* payload, std::uint32_t bytes) {
@@ -363,21 +371,9 @@ void Destroy(void*, void* raw) {
 bool Serialize(void*, const void* raw, Kite::SDK::TextSink sink, void* sinkUser) {
     const auto* d = static_cast<const Data*>(raw);
     if (!d || !sink) return false;
-    char buf[1024]{};
-    const int n = std::snprintf(
-        buf, sizeof(buf),
-        "Visible=%u\nEnableStreaming=%u\nStreamInRadius=%.3f\nStreamOutRadius=%.3f\n"
-        "CellSizeMeters=%.3f\nTrunkCollisionRadiusMeters=%.3f\nDataPath=%s\n",
-        d->Visible ? 1u : 0u,
-        d->EnableStreaming ? 1u : 0u,
-        static_cast<double>(d->StreamInRadius),
-        static_cast<double>(d->StreamOutRadius),
-        static_cast<double>(d->CellSizeMeters),
-        static_cast<double>(d->TrunkCollisionRadiusMeters),
-        d->DataPath.c_str());
-    if (n <= 0) return false;
-    const std::uint32_t len = static_cast<std::uint32_t>(std::min<int>(n, static_cast<int>(sizeof(buf) - 1u)));
-    return sink(sinkUser, buf, len);
+    const std::string payload = KiteFoliage::FoliageContainer::SerializeNativeVolumePayloadV2(*d);
+    if (payload.empty()) return false;
+    return sink(sinkUser, payload.data(), static_cast<std::uint32_t>(payload.size()));
 }
 
 void* Clone(void*, const void* srcRaw, Kite::SDK::EntityRef dstEntity, const Kite::SDK::EntityRemap*, std::uint32_t) {
@@ -412,11 +408,27 @@ void Start(void*, void* raw, Kite::SDK::EntityRef entity) {
                 d->CellSizeMeters = d->VfsIndex.CellSizeMeters;
             }
         } else {
-            float cellSize = d->CellSizeMeters;
-            if (KiteFoliage::FoliageContainer::LoadFromVfsProject(
-                    d->DataPath.c_str(), assetIOService, g_Owner, cellSize, d->Cells)) {
-                d->CellSizeMeters = cellSize;
+            if (KiteFoliage::FoliageContainer::LoadVolumeFromVfsProject(
+                    d->DataPath.c_str(), assetIOService, g_Owner, *d)) {
                 for (auto& c : d->Cells) c.Resident = true;
+            }
+        }
+    }
+    if (!d->Overrides.empty() && !d->Cells.empty()) {
+        for (auto& c : d->Cells) {
+            const auto* ov = KiteFoliage::FoliageContainer::FindOrCreateOverride(
+                d->Overrides, c.CellX, c.CellZ, false);
+            if (ov && !ov->IsEmpty()) {
+                // Ensure loaded cells retain non-felled/suppressed parity if v1 KTDC had stale data.
+                for (auto& g : c.Species) {
+                    std::erase_if(g.Instances, [&](const Kite::SDK::FoliageInstancePOD& inst) {
+                        if ((inst.DensityAndMaskFlags & KiteFoliage::kFoliageInstanceFlagManual) != 0u) return false;
+                        for (const auto& sk : ov->SuppressedKeys) {
+                            if (sk.Seed == inst.Seed && (sk.SpeciesId.empty() || sk.SpeciesId == g.SpeciesId)) return true;
+                        }
+                        return false;
+                    });
+                }
             }
         }
     }
@@ -468,6 +480,9 @@ void Update(void*, void* raw, Kite::SDK::EntityRef entity, Kite::SDK::Phase phas
             if (KiteFoliage::FoliageScatterEngine::ScatterCellDirect(
                     env, d->SpeciesPalette, c.CellX, c.CellZ, d->CellSizeMeters, 1u, nextCell)) {
                 nextCell.Resident = c.Resident;
+                const auto* ov = KiteFoliage::FoliageContainer::FindOrCreateOverride(
+                    d->Overrides, c.CellX, c.CellZ, false);
+                KiteFoliage::FoliageContainer::MergeProceduralCellWithOverrides(nextCell, ov, d->SpeciesPalette);
                 for (auto& newSp : nextCell.Species) {
                     for (const auto& oldSp : c.Species) {
                         if (oldSp.SpeciesId == newSp.SpeciesId) {
@@ -512,6 +527,10 @@ KITE_PLUGIN_EXPORT bool kite_foliage_scatter_region(void* compPtr,
                     env, d->SpeciesPalette, cx, cz, d->CellSizeMeters, seedOffset, built)) {
                 continue;
             }
+            const auto* ov = KiteFoliage::FoliageContainer::FindOrCreateOverride(
+                d->Overrides, cx, cz, false);
+            KiteFoliage::FoliageContainer::MergeProceduralCellWithOverrides(built, ov, d->SpeciesPalette);
+            d->ContentRevision += 1ull;
             bool replaced = false;
             for (auto& existing : d->Cells) {
                 if (existing.CellX == cx && existing.CellZ == cz) {
@@ -650,6 +669,58 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_foliage_get_exclusion_corridor_count(std::
     std::lock_guard<std::mutex> lock(g_CorridorsMutex);
     const auto it = g_SceneExclusionCorridors.find(sceneId);
     return (it != g_SceneExclusionCorridors.end()) ? static_cast<std::uint32_t>(it->second.size()) : 0u;
+}
+
+KITE_PLUGIN_EXPORT bool kite_foliage_save_volume_data(void* compPtr, const char* projectRelativePath) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d) return false;
+    const char* path = (projectRelativePath && projectRelativePath[0] != '\0')
+        ? projectRelativePath
+        : d->DataPath.c_str();
+    if (!path || path[0] == '\0' || !assetIOService || g_Owner == 0ull) return false;
+    return KiteFoliage::FoliageContainer::SaveVolumeToVfsProject(path, *d, assetIOService, g_Owner);
+}
+
+KITE_PLUGIN_EXPORT bool kite_foliage_load_species_asset(void* compPtr, const char* projectRelativePath) noexcept {
+    auto* d = static_cast<Data*>(compPtr);
+    if (!d || !projectRelativePath || projectRelativePath[0] == '\0' || !assetIOService ||
+        !assetIOService->ReadVfsBinaryRange || g_Owner == 0ull) {
+        return false;
+    }
+    struct StrSink { std::string Text; } sinkUser;
+    auto sink = [](void* u, const void* ptr, std::uint64_t sz) -> bool {
+        auto* s = static_cast<StrSink*>(u);
+        if (!s || (!ptr && sz > 0ull)) return false;
+        s->Text.append(static_cast<const char*>(ptr), static_cast<std::size_t>(sz));
+        return true;
+    };
+    if (assetIOService->ReadVfsBinaryRange(
+            assetIOService->User, g_Owner, projectRelativePath, 0ull, 256ull * 1024ull, sink, &sinkUser) !=
+            Kite::SDK::AssetIOStatus::Ok &&
+        sinkUser.Text.empty()) {
+        return false;
+    }
+    KiteFoliage::FoliageSpeciesRuntimeDesc parsed{};
+    if (!KiteFoliage::FoliageContainer::ParseSpeciesAssetDSL(sinkUser.Text.data(), sinkUser.Text.size(), parsed)) {
+        return false;
+    }
+    parsed.SpeciesAssetPath = projectRelativePath;
+    for (auto& existing : d->SpeciesPalette) {
+        if (existing.SpeciesId == parsed.SpeciesId) {
+            existing = std::move(parsed);
+            d->ContentRevision += 1ull;
+            return true;
+        }
+    }
+    d->SpeciesPalette.push_back(std::move(parsed));
+    d->ContentRevision += 1ull;
+    return true;
+}
+
+KITE_PLUGIN_EXPORT void kite_foliage_mark_content_dirty(void* compPtr) noexcept {
+    if (auto* d = static_cast<Data*>(compPtr)) {
+        d->ContentRevision += 1ull;
+    }
 }
 
 #if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)

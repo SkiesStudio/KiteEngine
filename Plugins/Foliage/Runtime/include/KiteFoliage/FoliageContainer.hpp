@@ -7,10 +7,44 @@
 
 namespace KiteFoliage {
 
+struct FoliageSpeciesRuntimeDesc;
+struct NativeFoliageVolume;
+
 struct FoliageCellCoord {
     std::int32_t CellX = 0;
     std::int32_t CellZ = 0;
     bool operator==(const FoliageCellCoord&) const = default;
+};
+
+struct FoliageOverrideManualEntry {
+    std::string SpeciesId;
+    Kite::SDK::FoliageInstancePOD Instance{};
+    bool Felled = false;
+};
+
+struct FoliageSuppressedKey {
+    std::string SpeciesId;
+    std::uint32_t Seed = 0u;
+    bool operator==(const FoliageSuppressedKey&) const = default;
+};
+
+struct FoliageEraseZone {
+    float CenterX = 0.0f;
+    float CenterZ = 0.0f;
+    float Radius = 0.0f;
+    std::string SpeciesFilterId;
+};
+
+struct FoliageCellOverride {
+    std::int32_t CellX = 0;
+    std::int32_t CellZ = 0;
+    std::vector<FoliageOverrideManualEntry> ManualAdditions;
+    std::vector<FoliageSuppressedKey> SuppressedKeys;
+    std::vector<FoliageEraseZone> EraseZones;
+
+    bool IsEmpty() const noexcept {
+        return ManualAdditions.empty() && SuppressedKeys.empty() && EraseZones.empty();
+    }
 };
 
 struct FoliageCellSpeciesGroup {
@@ -98,6 +132,54 @@ struct FoliageContainer {
                                  float cellSizeMeters,
                                  const Kite::SDK::AssetIOService* assetIO,
                                  std::uint64_t owner);
+
+    // M45-A0.1: Versioned KTDC FOLI v2 (META + CELL + optional SPEC + optional OVRD)
+    static bool SerializeVolumeToBytes(const std::vector<FoliageSpatialCell>& cells,
+                                       float cellSizeMeters,
+                                       const std::vector<FoliageSpeciesRuntimeDesc>& palette,
+                                       const std::vector<FoliageCellOverride>& overrides,
+                                       const Kite::SDK::AssetIOService* assetIO,
+                                       std::uint64_t owner,
+                                       std::vector<std::uint8_t>& outBytes);
+
+    static bool DeserializeVolumeFromBytes(const std::vector<std::uint8_t>& bytes,
+                                           const Kite::SDK::AssetIOService* assetIO,
+                                           std::uint64_t owner,
+                                           float& outCellSizeMeters,
+                                           std::vector<FoliageSpatialCell>& outCells,
+                                           std::vector<FoliageSpeciesRuntimeDesc>& outPalette,
+                                           std::vector<FoliageCellOverride>& outOverrides);
+
+    static bool SaveVolumeToVfsProject(const char* projectRelativePath,
+                                       const NativeFoliageVolume& volume,
+                                       const Kite::SDK::AssetIOService* assetIO,
+                                       std::uint64_t owner);
+
+    static bool LoadVolumeFromVfsProject(const char* projectRelativePath,
+                                         const Kite::SDK::AssetIOService* assetIO,
+                                         std::uint64_t owner,
+                                         NativeFoliageVolume& inOutVolume);
+
+    // M45-A0.1: SDK-pure .kitefoliagespecies DSL helpers & non-destructive layer merge
+    static std::uint64_t ComputeSpeciesSpecHash(const FoliageSpeciesRuntimeDesc& species);
+    static std::string SerializeSpeciesAssetDSL(const FoliageSpeciesRuntimeDesc& species);
+    static bool ParseSpeciesAssetDSL(const char* text,
+                                     std::size_t length,
+                                     FoliageSpeciesRuntimeDesc& outSpecies);
+
+    static FoliageCellOverride* FindOrCreateOverride(std::vector<FoliageCellOverride>& overrides,
+                                                     std::int32_t cellX,
+                                                     std::int32_t cellZ,
+                                                     bool create);
+
+    static void MergeProceduralCellWithOverrides(FoliageSpatialCell& inOutCell,
+                                                 const FoliageCellOverride* cellOverride,
+                                                 const std::vector<FoliageSpeciesRuntimeDesc>& palette);
+
+    static std::string SerializeNativeVolumePayloadV2(const NativeFoliageVolume& volume);
+    static void ParseNativeVolumePayload(NativeFoliageVolume& volume,
+                                         const char* payload,
+                                         std::uint32_t bytes);
 };
 
 } // namespace KiteFoliage
