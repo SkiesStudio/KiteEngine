@@ -168,6 +168,7 @@ namespace Kite::Passes {
             slot.HWMeshSpace9Set = nullptr;
             slot.Completion = {};
             slot.InFlight = false;
+            slot.ResetDescriptorCache();
         }
         m_FallbackSpace8Buffer.Shutdown();
         m_WPOGraphPSOs.clear();
@@ -560,6 +561,7 @@ namespace Kite::Passes {
             }
             slot.Completion = {};
             slot.InFlight = false;
+            slot.ResetDescriptorCache();
         }
         return true;
     }
@@ -976,6 +978,7 @@ namespace Kite::Passes {
         m_Owner->m_FrameInstMatIndices.assign(f.InstanceCount, 0u);
         m_Owner->m_FrameWPOGraphPasses.clear();
         m_Owner->m_FrameGraphFingerprints.clear();
+        m_Owner->m_FrameHasSpace9Casters = false;
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         if (m_Owner->m_HWSpace9Enabled && bindless.IsInitialized()) {
             if (f.InstanceCount > 0u && f.World && f.InstanceSlice && f.InstanceSlice->Valid) {
@@ -990,6 +993,7 @@ namespace Kite::Passes {
                         const uint32_t matIdx = m_Owner->ResolveGraphMaterialIndex(matData, hasWPO, pass);
                         if (matIdx != 0u) {
                             m_Owner->m_FrameInstMatIndices[gpuInst] = matIdx | (hasWPO ? 0x40000000u : 0u);
+                            m_Owner->m_FrameHasSpace9Casters = true;
                             if (hasWPO && pass.LayoutHash32 != 0u) {
                                 bool found = false;
                                 for (const auto& existing : m_Owner->m_FrameWPOGraphPasses) {
@@ -1006,12 +1010,18 @@ namespace Kite::Passes {
                     } else {
                         const auto& rhiMat = matData.RHIMaterialAsset;
                         if (rhiMat && rhiMat->GetSurfaceType() == SurfaceType::Cutout) {
-                            m_Owner->m_FrameInstMatIndices[gpuInst] = m_Owner->ResolveCutoutMaterialIndex(*rhiMat);
+                            const uint32_t cutoutIdx = m_Owner->ResolveCutoutMaterialIndex(*rhiMat);
+                            m_Owner->m_FrameInstMatIndices[gpuInst] = cutoutIdx;
+                            if (cutoutIdx != 0u) {
+                                m_Owner->m_FrameHasSpace9Casters = true;
+                            }
                         }
                     }
                 }
             }
-            (void)bindless.FlushMaterialHeap();
+            if (m_Owner->m_FrameHasSpace9Casters) {
+                (void)bindless.FlushMaterialHeap();
+            }
             (void)graph.DeclareBuffer(
                 GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             if (bindless.GetMaterialGraphParamHeapBuffer().IsValid()) {
@@ -1064,11 +1074,26 @@ namespace Kite::Passes {
             cull->GetSelectedClustersBuffer().GetSRV()
         };
         const std::vector<nri::Descriptor*> finUavs = { mgr->GetVirtualPageTableBuffer().GetUAV() };
-        if (!poolUav[0] || !swS2Srvs[0] || !swS2Srvs[1] || !swS2Srvs[2] || !hwS2Srvs[1] || !finUavs[0] ||
-            !slot.Pool.UpdateTextureRange(slot.SWSpace2Set, 0u, 0u, poolUav) ||
-            !slot.Pool.UpdateBufferRange(slot.SWSpace2Set, 1u, 0u, swS2Srvs) ||
-            !slot.Pool.UpdateBufferRange(slot.FinalizeSpace2Set, 0u, 0u, finUavs)) {
-            return RenderPassResult::Failed("VSMShadowRaster: failed updating SW/Finalize descriptor sets");
+        if (!poolUav[0] || !swS2Srvs[0] || !swS2Srvs[1] || !swS2Srvs[2] || !hwS2Srvs[1] || !finUavs[0]) {
+            return RenderPassResult::Failed("VSMShadowRaster: missing SW/Finalize descriptor handles");
+        }
+        if (slot.LastSWPoolUAV != poolUav[0]) {
+            if (!slot.Pool.UpdateTextureRange(slot.SWSpace2Set, 0u, 0u, poolUav)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating SW pool UAV descriptor");
+            }
+            slot.LastSWPoolUAV = poolUav[0];
+        }
+        if (slot.LastSWS2SRVs[0] != swS2Srvs[0] || slot.LastSWS2SRVs[1] != swS2Srvs[1] || slot.LastSWS2SRVs[2] != swS2Srvs[2]) {
+            if (!slot.Pool.UpdateBufferRange(slot.SWSpace2Set, 1u, 0u, swS2Srvs)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating SW space2 SRVs");
+            }
+            for (size_t i = 0u; i < 3u; ++i) slot.LastSWS2SRVs[i] = swS2Srvs[i];
+        }
+        if (slot.LastFinUAV != finUavs[0]) {
+            if (!slot.Pool.UpdateBufferRange(slot.FinalizeSpace2Set, 0u, 0u, finUavs)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating Finalize UAV");
+            }
+            slot.LastFinUAV = finUavs[0];
         }
 
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
@@ -1086,24 +1111,53 @@ namespace Kite::Passes {
             slot.InstanceMaterialIndexBuffer.GetSRV(),
             deformSrv
         };
-        if (!swS8Srvs[0] || !swS8Srvs[1] || !swS8Srvs[2] || !hwS8Srvs[2] || !hwS8Srvs[3] ||
-            !slot.Pool.UpdateBufferRange(slot.SWSpace8Set, 0u, 0u, swS8Srvs)) {
-            return RenderPassResult::Failed("VSMShadowRaster: failed updating space8 descriptor sets");
+        if (!swS8Srvs[0] || !swS8Srvs[1] || !swS8Srvs[2] || !hwS8Srvs[2] || !hwS8Srvs[3]) {
+            return RenderPassResult::Failed("VSMShadowRaster: missing space8 descriptor handles");
+        }
+        if (slot.LastSWS8SRVs[0] != swS8Srvs[0] || slot.LastSWS8SRVs[1] != swS8Srvs[1] || slot.LastSWS8SRVs[2] != swS8Srvs[2]) {
+            if (!slot.Pool.UpdateBufferRange(slot.SWSpace8Set, 0u, 0u, swS8Srvs)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating SW space8 descriptor set");
+            }
+            for (size_t i = 0u; i < 3u; ++i) slot.LastSWS8SRVs[i] = swS8Srvs[i];
         }
 
         const bool useMeshHW = !f.ForceHWIndexedFallback && (m_Owner->m_RasterHWMeshPSO != nullptr) &&
                                slot.HWMeshSpace2Set && slot.HWMeshSpace8Set;
+        const size_t hwMode = useMeshHW ? 1u : 0u;
         nri::DescriptorSet* hwS2 = useMeshHW ? slot.HWMeshSpace2Set : slot.HWFallbackSpace2Set;
         nri::DescriptorSet* hwS8 = useMeshHW ? slot.HWMeshSpace8Set : slot.HWFallbackSpace8Set;
         nri::DescriptorSet* hwS9 = useMeshHW ? slot.HWMeshSpace9Set : slot.HWFallbackSpace9Set;
-        if (!slot.Pool.UpdateTextureRange(hwS2, 0u, 0u, poolUav) ||
-            !slot.Pool.UpdateBufferRange(hwS2, 1u, 0u, hwS2Srvs) ||
-            !slot.Pool.UpdateBufferRange(hwS8, 0u, 0u, hwS8Srvs)) {
-            return RenderPassResult::Failed("VSMShadowRaster: failed updating HW space2/8 descriptor sets");
+        if (slot.LastHWS2PoolUAV[hwMode] != poolUav[0]) {
+            if (!slot.Pool.UpdateTextureRange(hwS2, 0u, 0u, poolUav)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating HW pool UAV descriptor");
+            }
+            slot.LastHWS2PoolUAV[hwMode] = poolUav[0];
+        }
+        if (slot.LastHWS2SRVs[hwMode][0] != hwS2Srvs[0] || slot.LastHWS2SRVs[hwMode][1] != hwS2Srvs[1] || slot.LastHWS2SRVs[hwMode][2] != hwS2Srvs[2]) {
+            if (!slot.Pool.UpdateBufferRange(hwS2, 1u, 0u, hwS2Srvs)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating HW space2 SRVs");
+            }
+            for (size_t i = 0u; i < 3u; ++i) slot.LastHWS2SRVs[hwMode][i] = hwS2Srvs[i];
+        }
+        if (slot.LastHWS8SRVs[hwMode][0] != hwS8Srvs[0] || slot.LastHWS8SRVs[hwMode][1] != hwS8Srvs[1] ||
+            slot.LastHWS8SRVs[hwMode][2] != hwS8Srvs[2] || slot.LastHWS8SRVs[hwMode][3] != hwS8Srvs[3]) {
+            if (!slot.Pool.UpdateBufferRange(hwS8, 0u, 0u, hwS8Srvs)) {
+                return RenderPassResult::Failed("VSMShadowRaster: failed updating HW space8 descriptor set");
+            }
+            for (size_t i = 0u; i < 4u; ++i) slot.LastHWS8SRVs[hwMode][i] = hwS8Srvs[i];
         }
         if (m_Owner->m_HWSpace9Enabled && hwS9 && RHI::RHIBindlessRegistry::Get().IsInitialized()) {
-            if (!RHI::RHIBindlessRegistry::Get().PopulateSpace9DescriptorSet(slot.Pool, hwS9)) {
-                return RenderPassResult::Failed("VSMShadowRaster: failed populating HW space9 descriptor set");
+            const auto& reg = RHI::RHIBindlessRegistry::Get();
+            const uint64_t initGen = reg.GetInitGeneration();
+            const uint64_t resGen = reg.GetResourceGeneration();
+            const bool needsInit = (slot.HWSpace9InitGen[hwMode] != initGen);
+            const bool needsRefresh = (slot.HWSpace9ResGen[hwMode] != resGen);
+            if (needsInit || needsRefresh) {
+                if (!RHI::RHIBindlessRegistry::Get().PopulateSpace9DescriptorSet(slot.Pool, hwS9)) {
+                    return RenderPassResult::Failed("VSMShadowRaster: failed populating HW space9 descriptor set");
+                }
+                slot.HWSpace9InitGen[hwMode] = initGen;
+                slot.HWSpace9ResGen[hwMode] = resGen;
             }
         }
         return {};
@@ -1200,7 +1254,7 @@ namespace Kite::Passes {
 
                 const VSMHWRasterPushConstants hwPc{
                     cfg.PoolDim, cfg.PageSizeTexels, cfg.TilesPerAxis, kVSMMaxTileBins,
-                    PackShaderTimeBits(f.TimeSeconds), space9Ready ? 1u : 0u, 0u, 0u
+                    PackShaderTimeBits(f.TimeSeconds), (space9Ready && m_Owner->m_FrameHasSpace9Casters) ? 1u : 0u, 0u, 0u
                 };
 
                 const nri::RenderingDesc emptyRender{};

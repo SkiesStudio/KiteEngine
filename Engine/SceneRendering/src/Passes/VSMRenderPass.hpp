@@ -88,8 +88,25 @@ namespace Kite::Passes {
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* ClearTilesSpace2Set = nullptr;
             nri::DescriptorSet* DirtyPyramidSpace2Set = nullptr;
+            nri::Descriptor* LastMarkDepthSRV = nullptr;
+            nri::Descriptor* LastMarkViewsSRV = nullptr;
+            std::array<nri::Descriptor*, 2> LastMarkUAVs{};
+            nri::Descriptor* LastClearListSRV = nullptr;
+            nri::Descriptor* LastClearPoolUAV = nullptr;
+            std::array<nri::Descriptor*, 2> LastPyramidSRVs{};
+            nri::Descriptor* LastPyramidUAV = nullptr;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
+
+            void ResetDescriptorCache() {
+                LastMarkDepthSRV = nullptr;
+                LastMarkViewsSRV = nullptr;
+                LastMarkUAVs = {};
+                LastClearListSRV = nullptr;
+                LastClearPoolUAV = nullptr;
+                LastPyramidSRVs = {};
+                LastPyramidUAV = nullptr;
+            }
         };
 
         bool CreateComputePipelines(RHI::RHIDevice& device);

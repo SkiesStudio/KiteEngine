@@ -40,6 +40,7 @@ namespace Kite::Passes {
             slot.DirtyPyramidSpace2Set = nullptr;
             slot.Completion = {};
             slot.InFlight = false;
+            slot.ResetDescriptorCache();
         }
         m_ClearRequestsPSO = nullptr;
         m_MarkPagesPSO = nullptr;
@@ -321,6 +322,7 @@ namespace Kite::Passes {
             }
             slot.Completion = {};
             slot.InFlight = false;
+            slot.ResetDescriptorCache();
         }
         return true;
     }
@@ -439,19 +441,45 @@ namespace Kite::Passes {
             mgr->GetPageRequestBuffer().GetUAV(),
             mgr->GetMarkStatsBuffer().GetUAV()
         };
-        if (!depthSRV[0] || !viewsSRV[0] || !uavBufs[0] || !uavBufs[1] ||
-            !passSlot.Pool.UpdateTextureRange(passSlot.Space2Set, 0u, 0u, depthSRV) ||
-            !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 1u, 0u, viewsSRV) ||
-            !passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 2u, 0u, uavBufs)) {
-            return RenderPassResult::Failed("VSMMarkPages: failed updating descriptor set");
+        if (!depthSRV[0] || !viewsSRV[0] || !uavBufs[0] || !uavBufs[1]) {
+            return RenderPassResult::Failed("VSMMarkPages: missing descriptor handles");
+        }
+        if (passSlot.LastMarkDepthSRV != depthSRV[0]) {
+            if (!passSlot.Pool.UpdateTextureRange(passSlot.Space2Set, 0u, 0u, depthSRV)) {
+                return RenderPassResult::Failed("VSMMarkPages: failed updating depth descriptor");
+            }
+            passSlot.LastMarkDepthSRV = depthSRV[0];
+        }
+        if (passSlot.LastMarkViewsSRV != viewsSRV[0]) {
+            if (!passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 1u, 0u, viewsSRV)) {
+                return RenderPassResult::Failed("VSMMarkPages: failed updating views descriptor");
+            }
+            passSlot.LastMarkViewsSRV = viewsSRV[0];
+        }
+        if (passSlot.LastMarkUAVs[0] != uavBufs[0] || passSlot.LastMarkUAVs[1] != uavBufs[1]) {
+            if (!passSlot.Pool.UpdateBufferRange(passSlot.Space2Set, 2u, 0u, uavBufs)) {
+                return RenderPassResult::Failed("VSMMarkPages: failed updating UAV descriptors");
+            }
+            passSlot.LastMarkUAVs[0] = uavBufs[0];
+            passSlot.LastMarkUAVs[1] = uavBufs[1];
         }
         if (mgr->GetDirtyTileCount() > 0u) {
             const std::vector<nri::Descriptor*> dirtyListSRV = { mgr->GetDirtyTileListBuffer().GetSRV() };
             const std::vector<nri::Descriptor*> poolUAV = { mgr->GetPhysicalPagePoolTexture().GetUAV() };
-            if (!dirtyListSRV[0] || !poolUAV[0] ||
-                !passSlot.Pool.UpdateBufferRange(passSlot.ClearTilesSpace2Set, 0u, 0u, dirtyListSRV) ||
-                !passSlot.Pool.UpdateTextureRange(passSlot.ClearTilesSpace2Set, 1u, 0u, poolUAV)) {
-                return RenderPassResult::Failed("VSMMarkPages: failed updating dirty tile clear descriptor set");
+            if (!dirtyListSRV[0] || !poolUAV[0]) {
+                return RenderPassResult::Failed("VSMMarkPages: missing dirty tile clear descriptor handles");
+            }
+            if (passSlot.LastClearListSRV != dirtyListSRV[0]) {
+                if (!passSlot.Pool.UpdateBufferRange(passSlot.ClearTilesSpace2Set, 0u, 0u, dirtyListSRV)) {
+                    return RenderPassResult::Failed("VSMMarkPages: failed updating dirty tile list descriptor");
+                }
+                passSlot.LastClearListSRV = dirtyListSRV[0];
+            }
+            if (passSlot.LastClearPoolUAV != poolUAV[0]) {
+                if (!passSlot.Pool.UpdateTextureRange(passSlot.ClearTilesSpace2Set, 1u, 0u, poolUAV)) {
+                    return RenderPassResult::Failed("VSMMarkPages: failed updating dirty tile pool descriptor");
+                }
+                passSlot.LastClearPoolUAV = poolUAV[0];
             }
         }
         return {};
@@ -615,9 +643,10 @@ namespace Kite::Passes {
         if (!m_Owner->m_Initialized || !m_Owner->m_ComputeReady ||
             !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled ||
             !m_Owner->m_Frame->Manager || !m_Owner->m_Frame->Manager->IsInitialized() ||
+            m_Owner->m_Frame->Manager->GetDirtyTileCount() == 0u ||
             !m_Owner->m_DirtyPyramidMip0PSO || !m_Owner->m_DirtyPyramidReducePSO ||
             !context.Capabilities.Compute) {
-            return { RenderPassStatus::Disabled, "VSMDirtyPyramid bypassed" };
+            return { RenderPassStatus::Disabled, "VSMDirtyPyramid bypassed (no dirty tiles)" };
         }
         return {};
     }
@@ -659,10 +688,21 @@ namespace Kite::Passes {
         const std::vector<nri::Descriptor*> uavs = {
             mgr->GetDirtyPyramidBuffer().GetUAV()
         };
-        if (!srvs[0] || !srvs[1] || !uavs[0] ||
-            !passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 0u, 0u, srvs) ||
-            !passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 1u, 0u, uavs)) {
-            return RenderPassResult::Failed("VSMDirtyPyramid: failed updating descriptor set");
+        if (!srvs[0] || !srvs[1] || !uavs[0]) {
+            return RenderPassResult::Failed("VSMDirtyPyramid: missing descriptor handles");
+        }
+        if (passSlot.LastPyramidSRVs[0] != srvs[0] || passSlot.LastPyramidSRVs[1] != srvs[1]) {
+            if (!passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 0u, 0u, srvs)) {
+                return RenderPassResult::Failed("VSMDirtyPyramid: failed updating SRV descriptors");
+            }
+            passSlot.LastPyramidSRVs[0] = srvs[0];
+            passSlot.LastPyramidSRVs[1] = srvs[1];
+        }
+        if (passSlot.LastPyramidUAV != uavs[0]) {
+            if (!passSlot.Pool.UpdateBufferRange(passSlot.DirtyPyramidSpace2Set, 1u, 0u, uavs)) {
+                return RenderPassResult::Failed("VSMDirtyPyramid: failed updating UAV descriptor");
+            }
+            passSlot.LastPyramidUAV = uavs[0];
         }
         return {};
     }

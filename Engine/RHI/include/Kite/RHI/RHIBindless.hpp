@@ -136,6 +136,7 @@ namespace Kite::RHI {
         KITE_API uint32_t GetRegisteredCount() const;
         const BindlessTierBudget& GetTierBudget() const { return m_Budget; }
         uint64_t GetInitGeneration() const { return m_InitGeneration; }
+        uint64_t GetResourceGeneration() const { return m_ResourceGeneration; }
         bool IsMaterialHeapDirty() const { return m_MaterialHeapDirty; }
         KITE_API BindlessRegistryDiagnostics GetDiagnostics() const;
 
@@ -245,6 +246,7 @@ namespace Kite::RHI {
         bool m_Initialized = false;
         uint32_t m_Capacity = kBindlessMaxTextures2D;
         uint64_t m_InitGeneration = 0ull;
+        uint64_t m_ResourceGeneration = 1ull;
         BindlessTierBudget m_Budget{};
         RHIBindlessDesc m_Desc{};
 

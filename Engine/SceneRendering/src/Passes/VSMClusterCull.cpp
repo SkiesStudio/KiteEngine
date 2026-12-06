@@ -82,6 +82,7 @@ namespace Kite::Passes {
             slot.Completion = {};
             slot.InFlight = false;
             slot.HasReadback = false;
+            slot.ResetDescriptorCache();
         }
 
         m_IndirectArgsBuffer.Shutdown();
@@ -111,6 +112,7 @@ namespace Kite::Passes {
         m_LastTelemetry = {};
         m_ActiveSlot = 0u;
         m_RecordedThisFrame = false;
+        m_BypassedLastFrame = false;
         m_Device = nullptr;
         m_DeviceEpoch = 0ull;
         m_ComputeReady = false;
@@ -294,6 +296,7 @@ namespace Kite::Passes {
             slot.Completion = {};
             slot.InFlight = false;
             slot.HasReadback = false;
+            slot.ResetDescriptorCache();
         }
         return true;
     }
@@ -323,6 +326,9 @@ namespace Kite::Passes {
         if (!m_Initialized || !m_Device) return false;
         (void)m_Device->WaitIdle();
         PollCompletedTelemetry();
+        if (m_BypassedLastFrame) {
+            m_LastTelemetry = {};
+        }
         outTelemetry = m_LastTelemetry;
         return true;
     }
@@ -357,8 +363,16 @@ namespace Kite::Passes {
             !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->Enabled ||
             !m_Owner->m_Frame->Manager || !m_Owner->m_Frame->Manager->IsInitialized() ||
             !context.Capabilities.Compute) {
+            m_Owner->m_BypassedLastFrame = true;
+            m_Owner->m_LastTelemetry = {};
             return { RenderPassStatus::Disabled, "VSMClusterCull bypassed" };
         }
+        if (m_Owner->m_Frame->Manager->GetDirtyTileCount() == 0u) {
+            m_Owner->m_BypassedLastFrame = true;
+            m_Owner->m_LastTelemetry = {};
+            return { RenderPassStatus::Disabled, "VSMClusterCull bypassed (no dirty tiles)" };
+        }
+        m_Owner->m_BypassedLastFrame = false;
         return {};
     }
 
@@ -458,11 +472,32 @@ namespace Kite::Passes {
         };
         const std::vector<nri::Descriptor*> s2TravUavs(s2CullUavs.begin(), s2CullUavs.begin() + 7u);
 
-        if (!slot.Pool.UpdateBufferRange(slot.CullSpace2Set, 0u, 0u, s2Srvs) ||
-            !slot.Pool.UpdateBufferRange(slot.CullSpace2Set, 1u, 0u, s2CullUavs) ||
-            !slot.Pool.UpdateBufferRange(slot.TraverseSpace2Set, 0u, 0u, s2Srvs) ||
-            !slot.Pool.UpdateBufferRange(slot.TraverseSpace2Set, 1u, 0u, s2TravUavs)) {
-            return RenderPassResult::Failed("VSMClusterCull: failed updating space2 descriptor sets");
+        if (!s2Srvs[0] || !s2Srvs[1] || !s2Srvs[2] ||
+            !s2CullUavs[0] || !s2CullUavs[1] || !s2CullUavs[2] || !s2CullUavs[3] ||
+            !s2CullUavs[4] || !s2CullUavs[5] || !s2CullUavs[6] || !s2CullUavs[7]) {
+            return RenderPassResult::Failed("VSMClusterCull: missing space2 descriptor handles");
+        }
+        const bool s2SrvDirty = (slot.LastS2SRVs[0] != s2Srvs[0] || slot.LastS2SRVs[1] != s2Srvs[1] || slot.LastS2SRVs[2] != s2Srvs[2]);
+        if (s2SrvDirty) {
+            if (!slot.Pool.UpdateBufferRange(slot.CullSpace2Set, 0u, 0u, s2Srvs) ||
+                !slot.Pool.UpdateBufferRange(slot.TraverseSpace2Set, 0u, 0u, s2Srvs)) {
+                return RenderPassResult::Failed("VSMClusterCull: failed updating space2 SRVs");
+            }
+            for (size_t i = 0u; i < 3u; ++i) slot.LastS2SRVs[i] = s2Srvs[i];
+        }
+        bool s2UavDirty = false;
+        for (size_t i = 0u; i < 8u; ++i) {
+            if (slot.LastS2CullUAVs[i] != s2CullUavs[i]) {
+                s2UavDirty = true;
+                break;
+            }
+        }
+        if (s2UavDirty) {
+            if (!slot.Pool.UpdateBufferRange(slot.CullSpace2Set, 1u, 0u, s2CullUavs) ||
+                !slot.Pool.UpdateBufferRange(slot.TraverseSpace2Set, 1u, 0u, s2TravUavs)) {
+                return RenderPassResult::Failed("VSMClusterCull: failed updating space2 UAVs");
+            }
+            for (size_t i = 0u; i < 8u; ++i) slot.LastS2CullUAVs[i] = s2CullUavs[i];
         }
 
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
@@ -473,10 +508,15 @@ namespace Kite::Passes {
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()
         };
-        if (!s8Srvs[0] || !s8Srvs[1] || !s8Srvs[2] ||
-            !slot.Pool.UpdateBufferRange(slot.CullSpace8Set, 0u, 0u, s8Srvs) ||
-            !slot.Pool.UpdateBufferRange(slot.TraverseSpace8Set, 0u, 0u, s8Srvs)) {
-            return RenderPassResult::Failed("VSMClusterCull: failed updating space8 descriptor sets");
+        if (!s8Srvs[0] || !s8Srvs[1] || !s8Srvs[2]) {
+            return RenderPassResult::Failed("VSMClusterCull: missing space8 descriptor handles");
+        }
+        if (slot.LastS8SRVs[0] != s8Srvs[0] || slot.LastS8SRVs[1] != s8Srvs[1] || slot.LastS8SRVs[2] != s8Srvs[2]) {
+            if (!slot.Pool.UpdateBufferRange(slot.CullSpace8Set, 0u, 0u, s8Srvs) ||
+                !slot.Pool.UpdateBufferRange(slot.TraverseSpace8Set, 0u, 0u, s8Srvs)) {
+                return RenderPassResult::Failed("VSMClusterCull: failed updating space8 descriptor sets");
+            }
+            for (size_t i = 0u; i < 3u; ++i) slot.LastS8SRVs[i] = s8Srvs[i];
         }
         return {};
     }
@@ -549,33 +589,51 @@ namespace Kite::Passes {
             RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 1u, slot.CullSpace8Set, nri::BindPoint::COMPUTE);
         };
 
-        auto uavBarrier = [&]() {
-            RHI::RHIBarrierGroup b;
-            b.AddGlobal({
-                RHI::RHIAccess::ShaderResourceStorage,
-                RHI::RHIAccess::ShaderResourceStorage,
-                RHI::RHIPipelineStage::ComputeShader,
-                RHI::RHIPipelineStage::ComputeShader });
-            cmd.PipelineBarrier(b);
+        auto addComputeUAVBuffer = [](RHI::RHIBarrierGroup& bg, nri::Buffer* buf) {
+            if (buf) {
+                bg.AddBuffer(
+                    buf,
+                    RHI::RHIAccess::ShaderResourceStorage,
+                    RHI::RHIAccess::ShaderResourceStorage,
+                    RHI::RHIPipelineStage::ComputeShader,
+                    RHI::RHIPipelineStage::ComputeShader);
+            }
         };
 
         bindCullLayout();
         cmd.SetPipeline(m_Owner->m_ClearPSO);
         cmd.SetRootConstants(0u, &pc, sizeof(pc), nri::BindPoint::COMPUTE);
         cmd.Dispatch(1u, 1u, 1u);
-        uavBarrier();
+        {
+            RHI::RHIBarrierGroup b;
+            addComputeUAVBuffer(b, m_Owner->m_CullCountersBuffer.GetNative());
+            addComputeUAVBuffer(b, m_Owner->m_IndirectArgsBuffer.GetNative());
+            cmd.PipelineBarrier(b);
+        }
 
         const bool hasGeo = (f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                              f.InstancesBuffer && f.InstancesBuffer->IsValid() &&
                              f.InstanceCount > 0u && viewCount > 0u);
+        const uint32_t maxLevels = std::max(1u, std::min(f.MaxActiveBVHDepth, kVSMMaxBVHDepth));
         if (hasGeo) {
             const uint32_t pairs = f.InstanceCount * viewCount;
             cmd.SetPipeline(m_Owner->m_SeedRootsPSO);
             cmd.SetRootConstants(0u, &pc, sizeof(pc), nri::BindPoint::COMPUTE);
             cmd.Dispatch((pairs + 63u) / 64u, 1u, 1u);
-            uavBarrier();
+            {
+                RHI::RHIBarrierGroup b;
+                addComputeUAVBuffer(b, m_Owner->m_CullCountersBuffer.GetNative());
+                addComputeUAVBuffer(b, m_Owner->m_NodeQueueA.GetNative());
+                addComputeUAVBuffer(b, m_Owner->m_SelectedClustersBuffer.GetNative());
+                addComputeUAVBuffer(b, m_Owner->m_SWQueueBuffer.GetNative());
+                addComputeUAVBuffer(b, m_Owner->m_HWQueueBuffer.GetNative());
+                if (hasVPAG) {
+                    addComputeUAVBuffer(b, f.VPAGPageRequestBuffer->GetNative());
+                }
+                cmd.PipelineBarrier(b);
+            }
 
-            for (uint32_t level = 0u; level < kVSMMaxBVHDepth; ++level) {
+            for (uint32_t level = 0u; level < maxLevels; ++level) {
                 const uint32_t src = level & 1u;
                 pc.SrcQueue = src;
 
@@ -584,13 +642,17 @@ namespace Kite::Passes {
                 cmd.SetRootConstants(0u, &pc, sizeof(pc), nri::BindPoint::COMPUTE);
                 cmd.Dispatch(1u, 1u, 1u);
 
-                cmd.TransitionBuffer(
-                    m_Owner->m_IndirectArgsBuffer.GetNative(),
-                    RHI::RHIAccess::ShaderResourceStorage,
-                    RHI::RHIAccess::ArgumentBuffer,
-                    RHI::RHIPipelineStage::ComputeShader,
-                    RHI::RHIPipelineStage::Indirect);
-                uavBarrier();
+                {
+                    RHI::RHIBarrierGroup prepBarrier;
+                    prepBarrier.AddBuffer(
+                        m_Owner->m_IndirectArgsBuffer.GetNative(),
+                        RHI::RHIAccess::ShaderResourceStorage,
+                        RHI::RHIAccess::ArgumentBuffer,
+                        RHI::RHIPipelineStage::ComputeShader,
+                        RHI::RHIPipelineStage::Indirect);
+                    addComputeUAVBuffer(prepBarrier, m_Owner->m_CullCountersBuffer.GetNative());
+                    cmd.PipelineBarrier(prepBarrier);
+                }
 
                 cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner->m_TraverseLayout);
                 slot.Pool.Bind(cmd.GetNative());
@@ -600,35 +662,58 @@ namespace Kite::Passes {
                 cmd.SetRootConstants(0u, &pc, sizeof(pc), nri::BindPoint::COMPUTE);
                 cmd.DispatchIndirect(m_Owner->m_IndirectArgsBuffer, static_cast<uint64_t>(src) * 16ull);
 
-                cmd.TransitionBuffer(
-                    m_Owner->m_IndirectArgsBuffer.GetNative(),
-                    RHI::RHIAccess::ArgumentBuffer,
-                    RHI::RHIAccess::ShaderResourceStorage,
-                    RHI::RHIPipelineStage::Indirect,
-                    RHI::RHIPipelineStage::ComputeShader);
-                uavBarrier();
+                {
+                    RHI::RHIBarrierGroup postTraverse;
+                    postTraverse.AddBuffer(
+                        m_Owner->m_IndirectArgsBuffer.GetNative(),
+                        RHI::RHIAccess::ArgumentBuffer,
+                        RHI::RHIAccess::ShaderResourceStorage,
+                        RHI::RHIPipelineStage::Indirect,
+                        RHI::RHIPipelineStage::ComputeShader);
+                    addComputeUAVBuffer(postTraverse, m_Owner->m_CullCountersBuffer.GetNative());
+                    addComputeUAVBuffer(postTraverse, m_Owner->m_NodeQueueA.GetNative());
+                    addComputeUAVBuffer(postTraverse, m_Owner->m_NodeQueueB.GetNative());
+                    if (level + 1u == maxLevels) {
+                        addComputeUAVBuffer(postTraverse, m_Owner->m_SelectedClustersBuffer.GetNative());
+                        addComputeUAVBuffer(postTraverse, m_Owner->m_SWQueueBuffer.GetNative());
+                        addComputeUAVBuffer(postTraverse, m_Owner->m_HWQueueBuffer.GetNative());
+                        if (hasVPAG) {
+                            addComputeUAVBuffer(postTraverse, f.VPAGPageRequestBuffer->GetNative());
+                        }
+                    }
+                    cmd.PipelineBarrier(postTraverse);
+                }
             }
 
             bindCullLayout();
             cmd.SetPipeline(m_Owner->m_FinalizeArgsPSO);
             cmd.SetRootConstants(0u, &pc, sizeof(pc), nri::BindPoint::COMPUTE);
             cmd.Dispatch(1u, 1u, 1u);
-            uavBarrier();
         }
-        cmd.TransitionBuffer(
-            m_Owner->m_IndirectArgsBuffer.GetNative(),
-            RHI::RHIAccess::ShaderResourceStorage,
-            RHI::RHIAccess::ArgumentBuffer,
-            RHI::RHIPipelineStage::ComputeShader,
-            RHI::RHIPipelineStage::Indirect);
+
+        {
+            RHI::RHIBarrierGroup endBarrier;
+            endBarrier.AddBuffer(
+                m_Owner->m_IndirectArgsBuffer.GetNative(),
+                RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIAccess::ArgumentBuffer,
+                RHI::RHIPipelineStage::ComputeShader,
+                RHI::RHIPipelineStage::Indirect);
+            endBarrier.AddBuffer(
+                m_Owner->m_CullCountersBuffer.GetNative(),
+                RHI::RHIAccess::ShaderResourceStorage,
+                RHI::RHIAccess::CopySource,
+                RHI::RHIPipelineStage::ComputeShader,
+                RHI::RHIPipelineStage::Copy);
+            cmd.PipelineBarrier(endBarrier);
+        }
 
         const uint64_t cntBytes = 8ull * sizeof(uint32_t);
-        cmd.TransitionBuffer(m_Owner->m_CullCountersBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::CopySource);
         cmd.CopyBuffer(*slot.CountersReadbackBuffer.GetNative(), 0ull, *m_Owner->m_CullCountersBuffer.GetNative(), 0ull, cntBytes);
         cmd.TransitionBuffer(m_Owner->m_CullCountersBuffer.GetNative(), RHI::RHIAccess::CopySource, RHI::RHIAccess::ShaderResourceStorage);
 
         if (f.DispatchCount) {
-            *f.DispatchCount += hasGeo ? (2u + kVSMMaxBVHDepth * 2u + 1u) : 1u;
+            *f.DispatchCount += hasGeo ? (2u + maxLevels * 2u + 1u) : 1u;
         }
         if (!cmd.IsRecording()) {
             return RenderPassResult::Failed("VSMClusterCull: command recording failed: " + context.Graph->GetError());

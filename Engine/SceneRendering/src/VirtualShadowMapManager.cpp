@@ -706,6 +706,11 @@ namespace Kite {
             return false;
         }
         const size_t viewCount = std::min<size_t>(m_Views.size(), kVSMMaxTotalViews);
+        if (m_DirtyPhysicalTiles.empty()) {
+            // DirtyPyramid pass short-circuits on clean frames without dirty tiles, so the root flags are guaranteed 0.
+            outViewRootDirty.assign(viewCount, 0u);
+            return true;
+        }
         const uint64_t totalBytes = static_cast<uint64_t>(viewCount) * kVSMDirtyPyramidEntriesPerView * sizeof(uint32_t);
         RHI::RHIBufferDesc rbDesc{};
         rbDesc.Size = totalBytes;

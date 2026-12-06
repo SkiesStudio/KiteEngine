@@ -286,6 +286,7 @@ namespace Kite::RHI {
         m_MaterialHeapDirty = false;
         m_Initialized = true;
         ++m_InitGeneration;
+        ++m_ResourceGeneration;
         KITE_CORE_INFO("RHIBindlessRegistry: Initialized space9 typed bindless tables (2D: {0}, Cube: {1}, Samplers: {2}, Materials: {3})",
                        m_Budget.MaxTextures2D, m_Budget.MaxTexturesCube, m_Budget.MaxSamplers, m_Budget.MaxMaterials);
         return true;
@@ -371,6 +372,7 @@ namespace Kite::RHI {
         slot.Occupied = true;
         slot.PendingRetire = false;
         ++m_Diagnostics.ActiveTextures2D;
+        ++m_ResourceGeneration;
         return { index, slot.Generation, BindlessResourceDomain::Texture2D };
     }
 
@@ -413,6 +415,7 @@ namespace Kite::RHI {
         }
         slot.SRV = newSRV;
         slot.Lease = RHIDevice::Get().GetResources().AcquireNative(newSRV);
+        ++m_ResourceGeneration;
         return true;
     }
 
@@ -450,6 +453,7 @@ namespace Kite::RHI {
         ++slot.Generation;
         if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
         m_Tex2DFreeList.push_back(index);
+        ++m_ResourceGeneration;
         return true;
     }
 
@@ -476,11 +480,13 @@ namespace Kite::RHI {
                 if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
                 m_Tex2DFreeList.push_back(handle.Index);
                 ++m_Diagnostics.ReclaimedRetirements;
+                ++m_ResourceGeneration;
                 return true;
             }
         }
         slot.PendingRetire = true;
         m_PendingRetirements.push_back({ BindlessResourceDomain::Texture2D, handle.Index, inFlightToken, std::move(slot.Lease) });
+        ++m_ResourceGeneration;
         return true;
     }
 
@@ -510,6 +516,7 @@ namespace Kite::RHI {
         slot.Occupied = true;
         slot.PendingRetire = false;
         ++m_Diagnostics.ActiveTexturesCube;
+        ++m_ResourceGeneration;
         return { idx, slot.Generation, BindlessResourceDomain::TextureCube };
     }
 
@@ -545,6 +552,7 @@ namespace Kite::RHI {
         }
         slot.PendingRetire = true;
         m_PendingRetirements.push_back({ BindlessResourceDomain::TextureCube, handle.Index, inFlightToken, std::move(slot.Lease) });
+        ++m_ResourceGeneration;
         ReclaimRetiredSlotsLocked();
         return true;
     }
@@ -871,6 +879,7 @@ namespace Kite::RHI {
                     if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
                     m_Tex2DFreeList.push_back(item.Index);
                     ++m_Diagnostics.ReclaimedRetirements;
+                    ++m_ResourceGeneration;
                 } else {
                     m_PendingRetirements.push_back(std::move(item));
                 }
@@ -885,6 +894,7 @@ namespace Kite::RHI {
                     if (m_Diagnostics.ActiveTexturesCube > 1u) --m_Diagnostics.ActiveTexturesCube;
                     m_CubeFreeList.push_back(item.Index);
                     ++m_Diagnostics.ReclaimedRetirements;
+                    ++m_ResourceGeneration;
                 } else {
                     m_PendingRetirements.push_back(std::move(item));
                 }

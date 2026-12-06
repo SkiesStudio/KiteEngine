@@ -30,6 +30,7 @@ namespace Kite::Passes {
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
         uint32_t InstanceCount = 0u;
         float SWThresholdPx = 8.0f;
+        uint32_t MaxActiveBVHDepth = kVSMMaxBVHDepth;
         RHI::RHIBuffer* VPAGPageRequestBuffer = nullptr;
         uint32_t* DispatchCount = nullptr;
     };
@@ -90,10 +91,19 @@ namespace Kite::Passes {
             nri::DescriptorSet* CullSpace8Set = nullptr;
             nri::DescriptorSet* TraverseSpace2Set = nullptr;
             nri::DescriptorSet* TraverseSpace8Set = nullptr;
+            std::array<nri::Descriptor*, 3> LastS2SRVs{};
+            std::array<nri::Descriptor*, 8> LastS2CullUAVs{};
+            std::array<nri::Descriptor*, 3> LastS8SRVs{};
             RHI::RHIBuffer CountersReadbackBuffer;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
             bool HasReadback = false;
+
+            void ResetDescriptorCache() {
+                LastS2SRVs = {};
+                LastS2CullUAVs = {};
+                LastS8SRVs = {};
+            }
         };
 
         bool CreatePipelines(RHI::RHIDevice& device);
@@ -134,6 +144,7 @@ namespace Kite::Passes {
         std::array<CullSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
         bool m_RecordedThisFrame = false;
+        bool m_BypassedLastFrame = false;
         VSMCullTelemetry m_LastTelemetry{};
         std::optional<VSMClusterCullBinding> m_Frame;
     };

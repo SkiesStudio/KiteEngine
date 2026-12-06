@@ -80,6 +80,9 @@ int PositiveMod(int value, int modulus) {
 }
 
 void MarkPageEntry(uint entryIndex, uint counterSlot) {
+    if ((g_VSMPageRequests[entryIndex] & VSM_PAGE_FLAG_REQUESTED) != 0u) {
+        return;
+    }
     uint prev = 0u;
     InterlockedOr(g_VSMPageRequests[entryIndex], VSM_PAGE_FLAG_REQUESTED, prev);
     if ((prev & VSM_PAGE_FLAG_REQUESTED) == 0u) {
@@ -127,41 +130,55 @@ void CSClearRequests(uint3 dtid : SV_DispatchThreadID) {
     }
 }
 
+groupshared uint gs_ValidDepthCount;
+
 [numthreads(8, 8, 1)]
-void CSMain(uint3 dtid : SV_DispatchThreadID) {
+void CSMain(uint3 dtid : SV_DispatchThreadID, uint gtid : SV_GroupIndex) {
+    if (gtid == 0u) {
+        gs_ValidDepthCount = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     uint width = u_VSMMark.ViewportAndCounts.x;
     uint height = u_VSMMark.ViewportAndCounts.y;
-    if (dtid.x >= width || dtid.y >= height) {
-        return;
-    }
-
     uint totalViews = u_VSMMark.ViewportAndCounts.w;
-    if (totalViews == 0u) {
-        return;
+    bool active = (dtid.x < width && dtid.y < height && totalViews > 0u);
+
+    float depth = 0.0;
+    if (active) {
+        int2 px = int2(dtid.xy);
+        depth = g_SceneDepth.Load(int3(px, 0));
+        active = (isfinite(depth) && depth > 0.0 && depth < 0.999999);
     }
 
-    int2 px = int2(dtid.xy);
-    float depth = g_SceneDepth.Load(int3(px, 0));
-    if (!isfinite(depth) || depth <= 0.0 || depth >= 0.999999) {
-        return;
+    float3 worldPos = float3(0.0, 0.0, 0.0);
+    float pixelWorldFootprint = 0.0;
+    if (active) {
+        float2 pxCenter = float2(dtid.xy) + 0.5;
+        float ndcX = (pxCenter.x / float(width)) * 2.0 - 1.0;
+        float ndcY = 1.0 - (pxCenter.y / float(height)) * 2.0;
+        float4 clipH = mul(u_VSMMark.InvViewProjectionZO, float4(ndcX, ndcY, depth, 1.0));
+        if (abs(clipH.w) <= 1e-6) {
+            active = false;
+        } else {
+            worldPos = clipH.xyz / clipH.w;
+            // Approximate view-plane world footprint of 1 screen pixel at this depth so
+            // coarse viewports / distant surfaces naturally select an appropriately sized clipmap.
+            float ndcXRight = ((pxCenter.x + 1.0) / float(width)) * 2.0 - 1.0;
+            float4 clipRight = mul(u_VSMMark.InvViewProjectionZO, float4(ndcXRight, ndcY, depth, 1.0));
+            float3 worldRight = (abs(clipRight.w) > 1e-6) ? (clipRight.xyz / clipRight.w) : worldPos;
+            pixelWorldFootprint = length(worldRight - worldPos);
+            InterlockedAdd(gs_ValidDepthCount, 1u);
+        }
     }
 
-    float2 pxCenter = float2(dtid.xy) + 0.5;
-    float ndcX = (pxCenter.x / float(width)) * 2.0 - 1.0;
-    float ndcY = 1.0 - (pxCenter.y / float(height)) * 2.0;
-    float4 clipH = mul(u_VSMMark.InvViewProjectionZO, float4(ndcX, ndcY, depth, 1.0));
-    if (abs(clipH.w) <= 1e-6) {
+    GroupMemoryBarrierWithGroupSync();
+    if (gtid == 0u && gs_ValidDepthCount > 0u) {
+        InterlockedAdd(g_VSMMarkStats[2], gs_ValidDepthCount);
+    }
+    if (!active) {
         return;
     }
-    float3 worldPos = clipH.xyz / clipH.w;
-
-    // Approximate view-plane world footprint of 1 screen pixel at this depth so
-    // coarse viewports / distant surfaces naturally select an appropriately sized clipmap.
-    float ndcXRight = ((pxCenter.x + 1.0) / float(width)) * 2.0 - 1.0;
-    float4 clipRight = mul(u_VSMMark.InvViewProjectionZO, float4(ndcXRight, ndcY, depth, 1.0));
-    float3 worldRight = (abs(clipRight.w) > 1e-6) ? (clipRight.xyz / clipRight.w) : worldPos;
-    float pixelWorldFootprint = length(worldRight - worldPos);
-    InterlockedAdd(g_VSMMarkStats[2], 1u);
 
     uint dirCount = u_VSMMark.ViewportAndCounts.z;
     float transBand = clamp(float(u_VSMMark.PoolBudgetParams.w & 0xFFFFu) * 0.001, 0.0, 0.25);

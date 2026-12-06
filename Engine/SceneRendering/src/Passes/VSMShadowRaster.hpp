@@ -107,8 +107,29 @@ namespace Kite::Passes {
             RHI::RHIBuffer InstanceMaterialIndexBuffer;
             uint32_t InstanceMaterialCapacity = 0u;
             RHI::RHIBuffer WindCB;
+            nri::Descriptor* LastSWPoolUAV = nullptr;
+            std::array<nri::Descriptor*, 3> LastSWS2SRVs{};
+            std::array<nri::Descriptor*, 3> LastSWS8SRVs{};
+            nri::Descriptor* LastFinUAV = nullptr;
+            std::array<nri::Descriptor*, 2> LastHWS2PoolUAV{};
+            std::array<std::array<nri::Descriptor*, 3>, 2> LastHWS2SRVs{};
+            std::array<std::array<nri::Descriptor*, 4>, 2> LastHWS8SRVs{};
+            std::array<uint64_t, 2> HWSpace9InitGen{};
+            std::array<uint64_t, 2> HWSpace9ResGen{};
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
+
+            void ResetDescriptorCache() {
+                LastSWPoolUAV = nullptr;
+                LastSWS2SRVs = {};
+                LastSWS8SRVs = {};
+                LastFinUAV = nullptr;
+                LastHWS2PoolUAV = {};
+                LastHWS2SRVs = {};
+                LastHWS8SRVs = {};
+                HWSpace9InitGen = {};
+                HWSpace9ResGen = {};
+            }
         };
 
         struct CachedCutoutMaterial {
@@ -165,6 +186,7 @@ namespace Kite::Passes {
         std::array<RasterSlot, VirtualShadowMapManager::FrameSlotCount> m_Slots{};
         size_t m_ActiveSlot = 0u;
         bool m_RecordedThisFrame = false;
+        bool m_FrameHasSpace9Casters = false;
         std::optional<VSMShadowRasterBinding> m_Frame;
 
         uint64_t m_BindlessGeneration = 0ull;
