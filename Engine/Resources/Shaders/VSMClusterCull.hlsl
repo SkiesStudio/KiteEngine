@@ -93,6 +93,7 @@ StructuredBuffer<uint>                     g_VGGroupResidencyMask : register(t4,
 StructuredBuffer<uint>                     g_VGClusterPageMap     : register(t5, space8);
 StructuredBuffer<uint>                     g_VGGroupPageMap       : register(t6, space8);
 StructuredBuffer<GPUInstanceStreamingDesc> g_VGInstanceStreaming  : register(t7, space8);
+StructuredBuffer<GPUFoliageInstanceMeta>   g_FoliageMeta          : register(t8, space8);
 
 int PositiveMod(int value, int modulus) {
     int m = value % modulus;
@@ -554,6 +555,23 @@ void CSSeedRoots(uint3 dtid : SV_DispatchThreadID) {
     VSMViewDesc view = g_VSMViews[viewIdx];
     if (view.TableLayoutAndFlags.y == 0u || (view.TableLayoutAndFlags.w & VSM_VIEW_FLAG_ACTIVE) == 0u) {
         return;
+    }
+
+    if ((flags & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        GPUFoliageInstanceMeta fmeta = g_FoliageMeta[instIdx];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+            const bool isDirectional = (view.TableLayoutAndFlags.z == 0u);
+            if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_SHADOW_NEAR_ONLY) != 0u &&
+                isDirectional && viewIdx >= 2u) {
+                return;
+            }
+            if (!isDirectional && fmeta.CullDistance > 0.0f) {
+                float distToLight = length(inst.WorldBoundsSphere.xyz - view.LightPositionOrDir.xyz);
+                if (distToLight > fmeta.CullDistance + inst.WorldBoundsSphere.w) {
+                    return;
+                }
+            }
+        }
     }
 
     float3 wMin, wMax;

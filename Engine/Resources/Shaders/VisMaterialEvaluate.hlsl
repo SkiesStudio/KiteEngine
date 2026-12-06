@@ -128,6 +128,7 @@ StructuredBuffer<uint>            g_BinTelemetrySRV         : register(t7, space
 Texture2D<uint>                   g_DecalCorrespondenceHash : register(t8, space8);
 ByteAddressBuffer                 g_DeformedArena           : register(t9, space8);
 ByteAddressBuffer                 g_VGPagePool              : register(t10, space8);
+StructuredBuffer<GPUFoliageInstanceMeta> g_FoliageMeta      : register(t11, space8);
 
 // =============================================================================
 // space9: Persistent Bindless Resource & Material Heap Tables
@@ -688,6 +689,18 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
             rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, false,
             albedo, roughness, metallic, ao, emissive, N);
+    }
+
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        const GPUFoliageInstanceMeta fmeta = g_FoliageMeta[rec.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+            const float4 groundTint = KiteUnpackRGBA8(fmeta.GroundColorTintRGBA8);
+            if (groundTint.a > 0.0) {
+                const float rootWeight = saturate(1.0 - vertCol.b) * 0.5 + 0.25;
+                albedo.rgb *= lerp(float3(1.0, 1.0, 1.0), groundTint.rgb, rootWeight * groundTint.a);
+            }
+            albedo.rgb *= lerp(0.92, 1.08, saturate(fmeta.PerInstanceRandom));
+        }
     }
 
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;

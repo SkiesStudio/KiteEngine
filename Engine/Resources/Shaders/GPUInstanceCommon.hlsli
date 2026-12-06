@@ -76,7 +76,7 @@ struct GPUFoliageInstanceMeta {
     uint  GroundColorTintRGBA8;
     uint  Seed;
     uint  FoliageFlags;
-    uint  Reserved;
+    float NaniteMaxDistance;
 };
 
 float4 KiteUnpackRGBA8(uint packed) {

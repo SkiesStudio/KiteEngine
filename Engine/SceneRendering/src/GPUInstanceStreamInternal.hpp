@@ -48,6 +48,24 @@ namespace Kite::Detail {
         }
     };
 
+    inline float ComputeFoliageNaniteMaxDistance(const RenderInstancedBatch& batch) noexcept {
+        const float cullDist = std::max(0.0f, batch.CullDistance);
+        const bool hasValidImpostor =
+            batch.ImpostorAlbedoTexture && batch.ImpostorAlbedoTexture->IsValid() &&
+            batch.ImpostorNormalTexture && batch.ImpostorNormalTexture->IsValid() &&
+            batch.ImpostorDepthTexture && batch.ImpostorDepthTexture->IsValid();
+        const float impStartDist = (hasValidImpostor && batch.LODCount >= 2u)
+            ? batch.LODDistances[std::min<uint32_t>(batch.LODCount - 1u, 3u)]
+            : 0.0f;
+        const float impHandoffDist = (impStartDist > 0.0f)
+            ? (impStartDist + std::max(0.5f, batch.DitherTransitionWidth * 0.5f))
+            : 0.0f;
+        if (impHandoffDist > 0.0f) {
+            return (cullDist > 0.0f) ? std::min(cullDist, impHandoffDist) : impHandoffDist;
+        }
+        return cullDist;
+    }
+
     struct CachedFoliageBatch {
         uint64_t ContentRevision = 0ull;
         uint64_t VisibilityBitmaskHash = 0ull;
@@ -56,6 +74,7 @@ namespace Kite::Detail {
         uint32_t ShadowPolicy = 0u;
         uint32_t ScaleStartBits = 0u;
         uint32_t CullDistBits = 0u;
+        uint32_t NaniteMaxDistBits = 0u;
         ArenaGeometryHandle ArenaHandle{};
         uint64_t LastUsedFrame = 0ull;
         size_t LastShadowOffset = SIZE_MAX;

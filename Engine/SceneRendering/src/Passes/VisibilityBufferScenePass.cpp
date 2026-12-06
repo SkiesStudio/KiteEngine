@@ -248,8 +248,16 @@ namespace Kite::Passes {
                         reg.FreeMaterialGraphParamBlock(h, retirementToken);
                     }
                 }
+                if (m_GrassBendBindlessHandle.IsValid()) {
+                    (void)reg.UnregisterTextureDeferred(m_GrassBendBindlessHandle, retirementToken);
+                }
             }
         }
+        m_GrassBendBindlessHandle = {};
+        m_GrassBendBoundTexPtr = nullptr;
+        m_GrassBendBoundSRV = nullptr;
+        m_GrassBendSpace9TexIndex = UINT32_MAX;
+        m_GrassBendBindlessEpoch = 0ull;
         m_MaterialCache.clear();
         m_GraphParamCache.clear();
         m_ActiveGraphEvaluators.clear();
@@ -258,6 +266,41 @@ namespace Kite::Passes {
         m_PendingParamRetirements.clear();
         m_ActiveCachedMaterials = 0u;
         m_BindlessInitGeneration = 0ull;
+    }
+
+    uint32_t VisibilityBufferScenePass::SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap) {
+        if (!bendMap.Texture || !bendMap.Texture->IsValid() || bendMap.CoverageMeters <= 0.0f) {
+            return UINT32_MAX;
+        }
+        auto& bindless = RHIBindlessRegistry::Get();
+        if (!bindless.IsInitialized()) {
+            return UINT32_MAX;
+        }
+        const uint64_t epoch = RHIDevice::Get().GetEpoch();
+        if (m_GrassBendBindlessEpoch != epoch) {
+            m_GrassBendBindlessHandle = {};
+            m_GrassBendBoundTexPtr = nullptr;
+            m_GrassBendBoundSRV = nullptr;
+            m_GrassBendSpace9TexIndex = UINT32_MAX;
+            m_GrassBendBindlessEpoch = epoch;
+        }
+        nri::Descriptor* srv = bendMap.Texture->GetSRV();
+        if (!srv) {
+            return UINT32_MAX;
+        }
+        if (!m_GrassBendBindlessHandle.IsValid()) {
+            m_GrassBendBindlessHandle = bindless.RegisterTextureHandle(srv);
+            m_GrassBendBoundTexPtr = bendMap.Texture.get();
+            m_GrassBendBoundSRV = srv;
+            m_GrassBendSpace9TexIndex = bindless.ResolveTexture2DIndex(m_GrassBendBindlessHandle);
+        } else if (m_GrassBendBoundTexPtr != bendMap.Texture.get() || m_GrassBendBoundSRV != srv) {
+            if (bindless.UpdateTextureSRV(m_GrassBendBindlessHandle, srv)) {
+                m_GrassBendBoundTexPtr = bendMap.Texture.get();
+                m_GrassBendBoundSRV = srv;
+                m_GrassBendSpace9TexIndex = bindless.ResolveTexture2DIndex(m_GrassBendBindlessHandle);
+            }
+        }
+        return m_GrassBendSpace9TexIndex;
     }
 
     void VisibilityBufferScenePass::PruneBindlessCaches(RHIBindlessRegistry& reg, uint32_t reserveSlots) {
@@ -630,6 +673,7 @@ namespace Kite::Passes {
         in.GeometryArena = fs.GeometryArena->GetBuffer();
         in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
         in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
+        in.FoliageMeta = fs.InstanceSlice.FoliageMetaBuffer;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_HasEligibleDraws ? m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;
@@ -653,7 +697,7 @@ namespace Kite::Passes {
         in.ReflectionProbeCBV = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
         in.FroxelFogCBV = fs.ForwardPass->GetOpaqueFogConstantBuffer().GetCBV();
         in.DDGICBV = fs.ActiveForwardDDGICBV;
-        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.WindCBV = nullptr; // VisBufferPass::SetWindEnvironment updates slot.WindCB with GrassBendMap metadata
         in.CloudShadowSRV = (fs.Atmosphere && fs.Atmosphere->UseCloudShadows &&
                              fs.Atmosphere->CloudShadowMapTex && fs.Atmosphere->CloudShadowMapTex->IsValid())
             ? fs.Atmosphere->CloudShadowMapTex->GetSRV() : nullptr;

@@ -113,7 +113,7 @@ namespace Kite {
         uint32_t GroundColorTintRGBA8 = 0xFFFFFFFFu;
         uint32_t Seed = 0u;
         uint32_t FoliageFlags = 0u;
-        uint32_t Reserved = 0u;
+        float    NaniteMaxDistance = 0.0f;
     };
 
     static_assert(sizeof(GPUFoliageInstanceMeta) == 32, "GPUFoliageInstanceMeta must be 32 bytes");

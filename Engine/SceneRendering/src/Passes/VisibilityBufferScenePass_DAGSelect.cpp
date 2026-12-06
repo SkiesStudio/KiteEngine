@@ -700,8 +700,27 @@ namespace Kite::Passes {
         if (!m_Owner->m_Pass.BeginFrame()) {
             return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass BeginFrame failed");
         }
-        if (fs.World && !m_Owner->m_Pass.SetWindEnvironment(fs.World->Wind)) {
-            return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass SetWindEnvironment failed");
+        if (fs.World) {
+            RenderWindEnvironment windEnv = fs.World->Wind;
+            const uint32_t bendTexIdx = m_Owner->SyncGrassBendBindlessTexture(fs.World->GrassBendMap);
+            if (bendTexIdx != UINT32_MAX && fs.World->GrassBendMap.CoverageMeters > 0.0f) {
+                windEnv.GrassBendOriginAndInvCov = glm::vec4(
+                    fs.World->GrassBendMap.WorldOriginXZ.x,
+                    fs.World->GrassBendMap.WorldOriginXZ.y,
+                    1.0f / fs.World->GrassBendMap.CoverageMeters,
+                    1.0f);
+                windEnv.GrassBendBindlessMeta = glm::uvec4(
+                    bendTexIdx,
+                    RHIBindlessRegistry::SamplerLinearClampIndex,
+                    fs.World->GrassBendMap.Resolution,
+                    static_cast<uint32_t>(fs.World->GrassBendMap.ContentRevision & 0xFFFFFFFFull));
+            } else {
+                windEnv.GrassBendOriginAndInvCov = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                windEnv.GrassBendBindlessMeta = glm::uvec4(0xFFFFFFFFu, RHIBindlessRegistry::SamplerLinearClampIndex, 0u, 0u);
+            }
+            if (!m_Owner->m_Pass.SetWindEnvironment(windEnv)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass SetWindEnvironment failed");
+            }
         }
 
         m_Owner->m_UseMeshShaderForFrame = useMeshShaderForFrame;
@@ -786,8 +805,8 @@ namespace Kite::Passes {
             const uint32_t arenaDepth = fs.GeometryArena->GetMaxAdmittedBVHDepth();
             const uint32_t minDepth = fs.DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
             const uint32_t maxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kClusterDAGBVHMaxDepth);
-            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, maxActiveBVHDepth) ||
-                !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr)) {
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, maxActiveBVHDepth, fs.InstanceSlice.FoliageMetaBuffer) ||
+                !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr, fs.InstanceSlice.FoliageMetaBuffer)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }
 

@@ -645,10 +645,13 @@ namespace Kite {
                 : 0ull;
             uint32_t scaleBits = 0u;
             uint32_t cullBits = 0u;
+            uint32_t naniteMaxDistBits = 0u;
             const float scaleZero = std::max(0.0f, batch.ScaleToZeroStart);
             const float cullDist = std::max(0.0f, batch.CullDistance);
+            const float naniteMaxDist = Detail::ComputeFoliageNaniteMaxDistance(batch);
             std::memcpy(&scaleBits, &scaleZero, sizeof(scaleBits));
             std::memcpy(&cullBits, &cullDist, sizeof(cullBits));
+            std::memcpy(&naniteMaxDistBits, &naniteMaxDist, sizeof(naniteMaxDistBits));
 
             const ArenaGeometryHandle batchGeo = (arena && batch.NativeView && batch.NativeView->IsValid())
                 ? arena->AdmitMeshView(batch.NativeView, uploadCmd)
@@ -670,6 +673,7 @@ namespace Kite {
                 cached.ShadowPolicy == static_cast<uint32_t>(batch.ShadowPolicy) &&
                 cached.ScaleStartBits == scaleBits &&
                 cached.CullDistBits == cullBits &&
+                cached.NaniteMaxDistBits == naniteMaxDistBits &&
                 cached.ArenaHandle.Valid == batchGeo.Valid &&
                 (!batchGeo.Valid || (cached.ArenaHandle.VertexByteOffset == batchGeo.VertexByteOffset &&
                                      cached.ArenaHandle.IndexByteOffset == batchGeo.IndexByteOffset));
@@ -689,6 +693,7 @@ namespace Kite {
                 cached.ShadowPolicy = static_cast<uint32_t>(batch.ShadowPolicy);
                 cached.ScaleStartBits = scaleBits;
                 cached.CullDistBits = cullBits;
+                cached.NaniteMaxDistBits = naniteMaxDistBits;
                 rebuilt = true;
             }
             cached.LastUsedFrame = vs.FrameSeq;

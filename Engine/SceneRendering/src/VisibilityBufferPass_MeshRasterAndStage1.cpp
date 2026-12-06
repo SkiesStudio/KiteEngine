@@ -267,6 +267,11 @@ namespace Kite {
         if (inputs.VGPagePool && inputs.VGPagePool->IsValid() && inputs.VGPagePool != inputs.GeometryArena) {
             ok = ok && graph.DeclareBuffer(passName, inputs.VGPagePool->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
+        if (inputs.FoliageMeta && inputs.FoliageMeta->IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, inputs.FoliageMeta->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        } else if (m_FallbackFoliageMetaBuf.IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, m_FallbackFoliageMetaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
 
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
         const nri::Descriptor* readDescs[] = {

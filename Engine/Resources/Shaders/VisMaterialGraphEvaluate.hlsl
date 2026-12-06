@@ -119,6 +119,7 @@ StructuredBuffer<uint>            g_BinTelemetrySRV         : register(t7, space
 Texture2D<uint>                   g_DecalCorrespondenceHash : register(t8, space8);
 ByteAddressBuffer                 g_DeformedArena           : register(t9, space8);
 ByteAddressBuffer                 g_VGPagePool              : register(t10, space8);
+StructuredBuffer<GPUFoliageInstanceMeta> g_FoliageMeta      : register(t11, space8);
 
 // =============================================================================
 // space9: Persistent Bindless Material, MaterialGraph ParamHeap & Texture Tables
@@ -186,6 +187,7 @@ static float3 g_KiteGraphCameraPos = float3(0.0, 0.0, 0.0);
 static float3 g_KiteGraphObjectPos = float3(0.0, 0.0, 0.0);
 static float4 g_KiteGraphObjectBounds = float4(0.5, 0.5, 0.5, 0.8660254);
 static float  g_KiteGraphInstanceRandom = 0.0;
+static float4 g_KiteGraphGroundColorTint = float4(1.0, 1.0, 1.0, 1.0);
 static float4 g_KiteGraphScreenPos = float4(0.0, 0.0, 0.0, 0.0);
 static float  g_KiteGraphSceneDepth = 0.0;
 static float  g_KiteGraphPixelDepth = 0.0;
@@ -462,6 +464,12 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         float3 camPosWPO = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
         float4 instBounds = float4((inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5, max(inst.WorldBoundsSphere.w, 0.001));
         float  instRand = KiteHashInstanceRandom(inst.IdentityAndGeneration.xy);
+        if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+            const GPUFoliageInstanceMeta fmetaWpo = g_FoliageMeta[rec.InstanceIndex];
+            if ((fmetaWpo.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+                instRand = saturate(fmetaWpo.PerInstanceRandom);
+            }
+        }
         KiteWPOInput wpoIn0;
         wpoIn0.LocalPos = v0.Position;
         wpoIn0.WorldPos = wPos0.xyz;
@@ -564,6 +572,17 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         (inst.LocalBoundsMaxAndPad.xyz - inst.LocalBoundsMinAndScale.xyz) * 0.5,
         max(inst.WorldBoundsSphere.w, 0.001));
     g_KiteGraphInstanceRandom = KiteHashInstanceRandom(inst.IdentityAndGeneration.xy);
+    g_KiteGraphGroundColorTint = float4(1.0, 1.0, 1.0, 1.0);
+    bool isActiveInstancedFoliage = false;
+    GPUFoliageInstanceMeta fmeta = (GPUFoliageInstanceMeta)0;
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        fmeta = g_FoliageMeta[rec.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+            isActiveInstancedFoliage = true;
+            g_KiteGraphInstanceRandom = saturate(fmeta.PerInstanceRandom);
+            g_KiteGraphGroundColorTint = KiteUnpackRGBA8(fmeta.GroundColorTintRGBA8);
+        }
+    }
     g_KiteGraphScreenPos = float4(pixelCenter * u_ResolveViewportParams.zw, pixelCenter);
     float rawSceneZ = g_SceneDepth.Load(int3(px, 0));
     g_KiteGraphSceneDepth = KiteLinearizeSceneDepth(rawSceneZ, u_ResolveProjection);
@@ -574,6 +593,13 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     float3 N = KiteEvaluateWorldNormalFromTBN(nrmWS, tangentWS, surf.Normal);
     float3 albedo = surf.BaseColor;
+    if (isActiveInstancedFoliage) {
+        if (g_KiteGraphGroundColorTint.a > 0.0) {
+            const float rootWeight = saturate(1.0 - g_KiteGraphVertexColor.b) * 0.5 + 0.25;
+            albedo *= lerp(float3(1.0, 1.0, 1.0), g_KiteGraphGroundColorTint.rgb, rootWeight * g_KiteGraphGroundColorTint.a);
+        }
+        albedo *= lerp(0.92, 1.08, saturate(fmeta.PerInstanceRandom));
+    }
     float roughness = clamp(surf.Roughness, 0.04, 1.0);
     float metallic = saturate(surf.Metallic);
     float ao = saturate(surf.AO);

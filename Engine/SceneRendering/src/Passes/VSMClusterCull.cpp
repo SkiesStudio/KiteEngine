@@ -1,6 +1,7 @@
 #include "VSMClusterCull.hpp"
 
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUInstanceData.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>
@@ -87,6 +88,7 @@ namespace Kite::Passes {
 
         m_IndirectArgsBuffer.Shutdown();
         m_FallbackSpace8Buffer.Shutdown();
+        m_DummyFoliageMetaBuffer.Shutdown();
         m_DummyVGInstDescBuffer.Shutdown();
         m_DummyVGUintBuffer.Shutdown();
         m_DummyVGPageTableBuffer.Shutdown();
@@ -136,7 +138,7 @@ namespace Kite::Passes {
             s2Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 3u, uavCount, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
-            nri::DescriptorRangeDesc s8Range{ 0u, 8u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 9u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -248,6 +250,7 @@ namespace Kite::Passes {
         argsDesc.MemoryLocation = RHI::RHIMemoryLocation::Device;
         argsDesc.DebugName = "VSMCullIndirectArgs";
 
+        const GPUFoliageInstanceMeta dummyFoliageMeta{};
         if (!m_NodeQueueA.Init(RHI::RHIBufferDesc::Structured(
                 kVSMMaxCullQueueNodes, sizeof(VSMCullQueueNodeCPU), true, RHI::RHIMemoryLocation::Device, "VSMCullQueueA")) ||
             !m_NodeQueueB.Init(RHI::RHIBufferDesc::Structured(
@@ -268,6 +271,8 @@ namespace Kite::Passes {
                 1u, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "VSMDummyVGUint")) ||
             !m_DummyVGInstDescBuffer.Init(RHI::RHIBufferDesc::Structured(
                 1u, sizeof(GPUInstanceStreamingDesc), false, RHI::RHIMemoryLocation::Device, "VSMDummyVGInstDesc")) ||
+            !m_DummyFoliageMetaBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUFoliageInstanceMeta), false, RHI::RHIMemoryLocation::HostUpload, "VSMDummyFoliageMeta"), &dummyFoliageMeta) ||
             !m_FallbackSpace8Buffer.Init(RHI::RHIBufferDesc::Structured(
                 1u, 256u, false, RHI::RHIMemoryLocation::Device, "VSMFallbackSpace8")) ||
             !m_IndirectArgsBuffer.Init(argsDesc)) {
@@ -466,9 +471,19 @@ namespace Kite::Passes {
                     GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
             }
+            if (f.FoliageMetaBuffer && f.FoliageMetaBuffer->IsValid()) {
+                (void)graph.DeclareBuffer(GetName(), f.FoliageMetaBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            } else {
+                (void)graph.DeclareBuffer(
+                    GetName(), m_Owner->m_DummyFoliageMetaBuffer.AcquireLease(),
+                    RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            }
         } else {
             (void)graph.DeclareBuffer(
                 GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
+                RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+            (void)graph.DeclareBuffer(
+                GetName(), m_Owner->m_DummyFoliageMetaBuffer.AcquireLease(),
                 RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
         }
 
@@ -557,7 +572,8 @@ namespace Kite::Passes {
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
         const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
-        const std::array<nri::Descriptor*, 8> s8Srvs = {
+        const bool useLiveFoliageMeta = useLiveGeo && f.FoliageMetaBuffer && f.FoliageMetaBuffer->IsValid();
+        const std::array<nri::Descriptor*, 9> s8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
@@ -565,7 +581,8 @@ namespace Kite::Passes {
             hasLiveVG ? f.VGBindings->GroupResidencyMask->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
             hasLiveVG ? f.VGBindings->ClusterPageMap->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
             hasLiveVG ? f.VGBindings->GroupPageMap->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
-            hasLiveVG ? f.VGBindings->InstanceStreaming->GetSRV() : m_Owner->m_DummyVGInstDescBuffer.GetSRV()
+            hasLiveVG ? f.VGBindings->InstanceStreaming->GetSRV() : m_Owner->m_DummyVGInstDescBuffer.GetSRV(),
+            useLiveFoliageMeta ? f.FoliageMetaBuffer->GetSRV() : m_Owner->m_DummyFoliageMetaBuffer.GetSRV()
         };
         bool s8Missing = false;
         for (auto* d : s8Srvs) {
@@ -575,7 +592,7 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VSMClusterCull: missing space8 descriptor handles");
         }
         bool s8Dirty = false;
-        for (size_t i = 0u; i < 8u; ++i) {
+        for (size_t i = 0u; i < 9u; ++i) {
             if (slot.LastS8SRVs[i] != s8Srvs[i]) {
                 s8Dirty = true;
                 break;
@@ -586,7 +603,7 @@ namespace Kite::Passes {
                 !slot.Pool.UpdateBufferRange(slot.TraverseSpace8Set, 0u, 0u, s8Srvs)) {
                 return RenderPassResult::Failed("VSMClusterCull: failed updating space8 descriptor sets");
             }
-            for (size_t i = 0u; i < 8u; ++i) slot.LastS8SRVs[i] = s8Srvs[i];
+            for (size_t i = 0u; i < 9u; ++i) slot.LastS8SRVs[i] = s8Srvs[i];
         }
         return {};
     }
@@ -657,8 +674,14 @@ namespace Kite::Passes {
             } else {
                 cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
             }
+            if (f.FoliageMetaBuffer && f.FoliageMetaBuffer->IsValid()) {
+                cmd.KeepAlive(f.FoliageMetaBuffer->AcquireLease());
+            } else {
+                cmd.KeepAlive(m_Owner->m_DummyFoliageMetaBuffer.AcquireLease());
+            }
         } else {
             cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
+            cmd.KeepAlive(m_Owner->m_DummyFoliageMetaBuffer.AcquireLease());
         }
 
         const uint32_t viewCount = static_cast<uint32_t>(std::min<size_t>(mgr->GetViews().size(), kVSMMaxTotalViews));

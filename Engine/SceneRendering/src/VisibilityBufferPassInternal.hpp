@@ -2,6 +2,7 @@
 
 #include <Kite/VisibilityBufferPass.hpp>
 #include <Kite/VisBufferInlineShaders.hpp>
+#include <Kite/GPUInstanceData.hpp>
 #include <Kite/RHI/RHIDevice.hpp>
 #include <Kite/RHI/RHIVertexLayout.hpp>
 #include <Kite/RHI/RHIShaderLibrary.hpp>

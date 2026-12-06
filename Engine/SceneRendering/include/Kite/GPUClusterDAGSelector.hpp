@@ -67,7 +67,8 @@ namespace Kite {
                               const ConservativeHiZPyramid* hiZPyramid = nullptr,
                               const RHI::RHIBuffer* deformedArena = nullptr,
                               const VirtualGeometrySceneBindings* vgBindings = nullptr,
-                              uint32_t maxActiveBVHDepth = kClusterDAGBVHMaxDepth);
+                              uint32_t maxActiveBVHDepth = kClusterDAGBVHMaxDepth,
+                              const RHI::RHIBuffer* foliageMeta = nullptr);
 
         KITE_API bool DeclareSelectTextures(RenderGraph& graph,
                                             std::string_view passName,
@@ -80,14 +81,16 @@ namespace Kite {
                                         const RHI::RHIBuffer& geometryArena,
                                         const RHI::RHIBuffer& instancesBuffer,
                                         const RHI::RHIBuffer* deformedArena = nullptr,
-                                        const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
+                                        const VirtualGeometrySceneBindings* vgBindings = nullptr,
+                                        const RHI::RHIBuffer* foliageMeta = nullptr) const;
 
         KITE_API bool DeclareSelectReads(RenderGraph& graph,
                                          std::string_view passName,
                                          const RHI::RHIBuffer& geometryArena,
                                          const RHI::RHIBuffer& instancesBuffer,
                                          const RHI::RHIBuffer* deformedArena = nullptr,
-                                         const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
+                                         const VirtualGeometrySceneBindings* vgBindings = nullptr,
+                                         const RHI::RHIBuffer* foliageMeta = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectPass(RenderGraph& graph,
                                               std::string_view passName,
@@ -97,14 +100,16 @@ namespace Kite {
                                               RenderGraph::Resource failOpenHiZResource,
                                               bool useCurrentPyramidLevels = true,
                                               const RHI::RHIBuffer* deformedArena = nullptr,
-                                              const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
+                                              const VirtualGeometrySceneBindings* vgBindings = nullptr,
+                                              const RHI::RHIBuffer* foliageMeta = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectReads(RenderGraph& graph,
                                                std::string_view passName,
                                                const RHI::RHIBuffer& geometryArena,
                                                const RHI::RHIBuffer& instancesBuffer,
                                                const RHI::RHIBuffer* deformedArena = nullptr,
-                                               const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
+                                               const VirtualGeometrySceneBindings* vgBindings = nullptr,
+                                               const RHI::RHIBuffer* foliageMeta = nullptr) const;
 
         KITE_API bool RecordSelect(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordSelectPhase2(RHI::RHICommandBuffer& commands);
@@ -200,10 +205,12 @@ namespace Kite {
         RHI::RHIBuffer m_DummyVGUintBuf;
         RHI::RHIBuffer m_DummyVGInstDescBuf;
         RHI::RHIBuffer m_DummyVGUAVBuf;
+        RHI::RHIBuffer m_DummyFoliageMetaBuf;
 
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveDeformedArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
+        RHI::RHIResourceLease m_ActiveFoliageMetaLease;
         std::vector<RHI::RHIResourceLease> m_ActiveVGLeases;
         std::vector<nri::Buffer*> m_ActiveVGReadNatives;
         nri::Buffer* m_ActiveVGKeysNative = nullptr;
@@ -215,6 +222,7 @@ namespace Kite {
         nri::Buffer* m_ActiveArenaNative = nullptr;
         nri::Buffer* m_ActiveDeformedArenaNative = nullptr;
         nri::Buffer* m_ActiveInstancesNative = nullptr;
+        nri::Buffer* m_ActiveFoliageMetaNative = nullptr;
     };
 
 } // namespace Kite

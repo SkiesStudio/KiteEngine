@@ -88,6 +88,7 @@ namespace Kite {
                             ? fs->GeometryArena->GetBuffer() : nullptr;
                         cullBind.DeformedArenaBuffer = fs->DeformedSkinSlice.DeformedArenaBuffer;
                         cullBind.InstancesBuffer = fs->InstanceSlice.Valid ? fs->InstanceSlice.Buffer : nullptr;
+                        cullBind.FoliageMetaBuffer = fs->InstanceSlice.Valid ? fs->InstanceSlice.FoliageMetaBuffer : nullptr;
                         cullBind.InstanceCount = fs->InstanceSlice.Valid ? fs->InstanceSlice.InstanceCount : 0u;
                         cullBind.SWThresholdPx = ctx.Settings->NaniteSWThresholdPx;
                         const uint32_t arenaDepth = (fs->GeometryArena && fs->GeometryArena->IsValid())

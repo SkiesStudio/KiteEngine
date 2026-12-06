@@ -76,6 +76,7 @@ namespace Kite {
         const GPUPageTableEntry dummyPT{};
         const uint32_t dummyUint = 0u;
         const GPUInstanceStreamingDesc dummyInst{};
+        const GPUFoliageInstanceMeta dummyFoliageMeta{};
         if (!m_DummyVGPageTableBuf.Init(RHI::RHIBufferDesc::Structured(
                 1u, sizeof(GPUPageTableEntry), false, RHI::RHIMemoryLocation::HostUpload,
                 m_Desc.DebugName + "_DummyVGPageTable"), &dummyPT) ||
@@ -87,7 +88,10 @@ namespace Kite {
                 m_Desc.DebugName + "_DummyVGInstDesc"), &dummyInst) ||
             !m_DummyVGUAVBuf.Init(RHI::RHIBufferDesc::Structured(
                 1u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
-                m_Desc.DebugName + "_DummyVGUAV"))) {
+                m_Desc.DebugName + "_DummyVGUAV")) ||
+            !m_DummyFoliageMetaBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUFoliageInstanceMeta), false, RHI::RHIMemoryLocation::HostUpload,
+                m_Desc.DebugName + "_DummyFoliageMeta"), &dummyFoliageMeta)) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: failed initializing dummy VPAG buffers.";
             Shutdown();
             return false;
@@ -134,7 +138,9 @@ namespace Kite {
         m_HasHistoryHiZ = false;
         m_HasCurrentHiZ = false;
         m_ActiveArenaLease.Reset();
+        m_ActiveDeformedArenaLease.Reset();
         m_ActiveInstancesLease.Reset();
+        m_ActiveFoliageMetaLease.Reset();
         m_ActiveHistoryHiZLeases.clear();
         m_ActiveCurrentHiZLeases.clear();
         m_ActiveHistoryHiZNatives.clear();
@@ -144,12 +150,15 @@ namespace Kite {
         m_ActiveVGKeysNative = nullptr;
         m_ActiveVGPrioNative = nullptr;
         m_ActiveArenaNative = nullptr;
+        m_ActiveDeformedArenaNative = nullptr;
         m_ActiveInstancesNative = nullptr;
+        m_ActiveFoliageMetaNative = nullptr;
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
         m_IndirectBatch.Shutdown();
         m_FailOpenHiZTex.Shutdown();
+        m_DummyFoliageMetaBuf.Shutdown();
         m_DummyVGUAVBuf.Shutdown();
         m_DummyVGInstDescBuf.Shutdown();
         m_DummyVGUintBuf.Shutdown();
@@ -188,7 +197,7 @@ namespace Kite {
             std::array<nri::DescriptorRangeDesc, 3> space8Ranges{};
             space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t0..t1
             space8Ranges[1] = { 2u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::ARRAY };        // t2..t17 Hi-Z levels
-            space8Ranges[2] = { 18u, 6u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t18 DeformedArena + t19..t23 VPAG tables
+            space8Ranges[2] = { 18u, 7u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // t18 DeformedArena + t19..t23 VPAG tables + t24 FoliageMeta
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, space2Ranges.data(), static_cast<uint32_t>(space2Ranges.size()) };
@@ -304,7 +313,7 @@ namespace Kite {
         ringDesc.MinSlots = m_Desc.FrameSlotCount;
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 96u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 112u;
         ringDesc.PoolDesc.MaxStorageBuffers = 12u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 48u;
         ringDesc.PoolDesc.MaxTextures = 64u;
@@ -417,7 +426,8 @@ namespace Kite {
                                         const ConservativeHiZPyramid* hiZPyramid,
                                         const RHI::RHIBuffer* deformedArena,
                                         const VirtualGeometrySceneBindings* vgBindings,
-                                        uint32_t maxActiveBVHDepth) {
+                                        uint32_t maxActiveBVHDepth,
+                                        const RHI::RHIBuffer* foliageMeta) {
         if (!IsValid()) return false;
         if (!geometryArena.IsValid() || !instancesBuffer.IsValid()) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_PREPARE: invalid arena or instances buffer.";
@@ -509,14 +519,17 @@ namespace Kite {
             vgReqKeys.GetUAV(),
             vgReqPrio.GetUAV()
         };
+        const RHI::RHIBuffer& activeFoliageMeta =
+            (foliageMeta && foliageMeta->IsValid()) ? *foliageMeta : m_DummyFoliageMetaBuf;
         const std::array<nri::Descriptor*, 2> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
-        const std::array<nri::Descriptor*, 6> space8DefSRVs = {
+        const std::array<nri::Descriptor*, 7> space8DefSRVs = {
             activeDeformedArena.GetSRV(),
             vgPageTable.GetSRV(),
             vgGroupMask.GetSRV(),
             vgClusterMap.GetSRV(),
             vgGroupMap.GetSRV(),
-            vgInstStream.GetSRV()
+            vgInstStream.GetSRV(),
+            activeFoliageMeta.GetSRV()
         };
 
         nri::Descriptor* failSRV = m_FailOpenHiZTex.GetSRV();
@@ -583,11 +596,13 @@ namespace Kite {
             ? deformedArena->AcquireLease()
             : RHI::RHIResourceLease{};
         m_ActiveInstancesLease = instancesBuffer.AcquireLease();
+        m_ActiveFoliageMetaLease = activeFoliageMeta.AcquireLease();
         m_ActiveArenaNative = geometryArena.GetNative();
         m_ActiveDeformedArenaNative = (deformedArena && deformedArena->IsValid() && deformedArena != &geometryArena)
             ? deformedArena->GetNative()
             : nullptr;
         m_ActiveInstancesNative = instancesBuffer.GetNative();
+        m_ActiveFoliageMetaNative = activeFoliageMeta.GetNative();
         m_ActiveVGLeases.clear();
         m_ActiveVGReadNatives.clear();
         if (vgActive) {
@@ -645,10 +660,11 @@ namespace Kite {
                                                   const RHI::RHIBuffer& geometryArena,
                                                   const RHI::RHIBuffer& instancesBuffer,
                                                   const RHI::RHIBuffer* deformedArena,
-                                                  const VirtualGeometrySceneBindings* vgBindings) const {
+                                                  const VirtualGeometrySceneBindings* vgBindings,
+                                                  const RHI::RHIBuffer* foliageMeta) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         graph.AddPass(std::string(passName), {});
-        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings);
+        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings, foliageMeta);
     }
 
     bool GPUClusterDAGSelector::DeclareSelectReads(RenderGraph& graph,
@@ -656,7 +672,8 @@ namespace Kite {
                                                    const RHI::RHIBuffer& geometryArena,
                                                    const RHI::RHIBuffer& instancesBuffer,
                                                    const RHI::RHIBuffer* deformedArena,
-                                                   const VirtualGeometrySceneBindings* vgBindings) const {
+                                                   const VirtualGeometrySceneBindings* vgBindings,
+                                                   const RHI::RHIBuffer* foliageMeta) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         const uint32_t batchSlot = static_cast<uint32_t>(m_ActiveSlot);
@@ -708,6 +725,13 @@ namespace Kite {
                 RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
         }
         if (ok) {
+            const RHI::RHIBuffer& activeFoliageMeta =
+                (foliageMeta && foliageMeta->IsValid()) ? *foliageMeta : m_DummyFoliageMetaBuf;
+            ok = graph.DeclareBuffer(
+                passName, activeFoliageMeta.AcquireLease(),
+                RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+        }
+        if (ok) {
             auto declVGRead = [&](const RHI::RHIBuffer& buf) -> bool {
                 return graph.DeclareBuffer(passName, buf.AcquireLease(),
                                            RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
@@ -750,10 +774,11 @@ namespace Kite {
                                                         RenderGraph::Resource failOpenHiZResource,
                                                         bool useCurrentPyramidLevels,
                                                         const RHI::RHIBuffer* deformedArena,
-                                                        const VirtualGeometrySceneBindings* vgBindings) const {
+                                                        const VirtualGeometrySceneBindings* vgBindings,
+                                                        const RHI::RHIBuffer* foliageMeta) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         return DeclareSelectTextures(graph, passName, currentHiZResources, failOpenHiZResource, useCurrentPyramidLevels) &&
-               DeclarePhase2SelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings);
+               DeclarePhase2SelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings, foliageMeta);
     }
 
     bool GPUClusterDAGSelector::DeclarePhase2SelectReads(RenderGraph& graph,
@@ -761,8 +786,9 @@ namespace Kite {
                                                          const RHI::RHIBuffer& geometryArena,
                                                          const RHI::RHIBuffer& instancesBuffer,
                                                          const RHI::RHIBuffer* deformedArena,
-                                                         const VirtualGeometrySceneBindings* vgBindings) const {
-        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings);
+                                                         const VirtualGeometrySceneBindings* vgBindings,
+                                                         const RHI::RHIBuffer* foliageMeta) const {
+        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer, deformedArena, vgBindings, foliageMeta);
     }
 
     bool GPUClusterDAGSelector::RecordBVHTraversalPasses(RHI::RHICommandBuffer& commands, uint32_t phase) {

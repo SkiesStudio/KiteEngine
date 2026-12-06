@@ -20,6 +20,7 @@ namespace Kite {
             commands.KeepAlive(m_ActiveDeformedArenaLease);
         }
         commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveFoliageMetaLease);
         for (const auto& vgLease : m_ActiveVGLeases) {
             commands.KeepAlive(vgLease);
         }
@@ -83,6 +84,7 @@ namespace Kite {
         addSRVRead(m_ActiveArenaNative);
         addSRVRead(m_ActiveDeformedArenaNative);
         addSRVRead(m_ActiveInstancesNative);
+        addSRVRead(m_ActiveFoliageMetaNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveHistoryHiZNatives) {
                 if (tex) {
@@ -207,6 +209,7 @@ namespace Kite {
             commands.KeepAlive(m_ActiveDeformedArenaLease);
         }
         commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveFoliageMetaLease);
         for (const auto& vgLease : m_ActiveVGLeases) {
             commands.KeepAlive(vgLease);
         }
@@ -270,6 +273,7 @@ namespace Kite {
         addSRVRead(m_ActiveArenaNative);
         addSRVRead(m_ActiveDeformedArenaNative);
         addSRVRead(m_ActiveInstancesNative);
+        addSRVRead(m_ActiveFoliageMetaNative);
         if (!RHI::RHIDevice::Get().GetResources().HasAccessValidator(commands.GetNative())) {
             for (nri::Texture* tex : m_ActiveCurrentHiZNatives) {
                 if (tex) {

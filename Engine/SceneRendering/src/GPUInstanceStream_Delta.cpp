@@ -102,6 +102,7 @@ namespace Kite::Detail {
         const float scaleToZeroStart = std::max(0.0f, batch.ScaleToZeroStart);
         const float cullDistance = std::max(0.0f, batch.CullDistance);
         const float ditherWidth = std::max(0.0f, batch.DitherTransitionWidth);
+        const float naniteMaxDistance = Detail::ComputeFoliageNaniteMaxDistance(batch);
         const uint32_t metaFlags = kGPUFoliageMetaFlagActive |
             (batch.ShadowPolicy == RenderFoliageShadowPolicy::NearOnly ? kGPUFoliageMetaFlagShadowNearOnly : 0u);
 
@@ -169,6 +170,7 @@ namespace Kite::Detail {
                 meta.GroundColorTintRGBA8 = pod.GroundColorTintRGBA8;
                 meta.Seed = pod.Seed;
                 meta.FoliageFlags = metaFlags;
+                meta.NaniteMaxDistance = naniteMaxDistance;
                 outFoliageMeta->push_back(meta);
             }
         }

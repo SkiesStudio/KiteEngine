@@ -75,6 +75,7 @@ StructuredBuffer<uint>                   g_VGGroupResidencyMask : register(t20, 
 StructuredBuffer<uint>                   g_VGClusterPageMap    : register(t21, space8);
 StructuredBuffer<uint>                   g_VGGroupPageMap      : register(t22, space8);
 StructuredBuffer<GPUInstanceStreamingDesc> g_VGInstanceStreaming : register(t23, space8);
+StructuredBuffer<GPUFoliageInstanceMeta>   g_FoliageMeta         : register(t24, space8);
 
 float KiteLoadHiZMip(uint mip, uint2 coord) {
     int3 p = int3(int2(coord), 0);
@@ -418,6 +419,19 @@ void CSSeedRootQueue(uint3 tid : SV_DispatchThreadID) {
     InterlockedAdd(g_OutIndirectCounts[1], 1u);
     DAGInstanceInput inp = g_DAGInputs[idx];
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
+
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_INSTANCED_FOLIAGE) != 0u) {
+        GPUFoliageInstanceMeta fmeta = g_FoliageMeta[inp.InstanceIndex];
+        if ((fmeta.FoliageFlags & KITE_GPU_FOLIAGE_META_FLAG_ACTIVE) != 0u) {
+            float maxDist = (fmeta.NaniteMaxDistance > 0.0f) ? fmeta.NaniteMaxDistance : fmeta.CullDistance;
+            if (maxDist > 0.0f) {
+                float dist = length(inst.WorldBoundsSphere.xyz - cut.CameraPosAndNear.xyz);
+                if (dist >= maxDist) {
+                    return;
+                }
+            }
+        }
+    }
 
     if (!KiteBVHFrustumTestLocalAABB(cut, inst, inst.LocalBoundsMinAndScale.xyz, inst.LocalBoundsMaxAndPad.xyz)) {
         return;

@@ -463,6 +463,7 @@ namespace Kite::Passes {
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
         void ClearBindlessCaches(RHI::RHICompletionToken retirementToken, bool registryAlive);
         void PruneBindlessCaches(RHI::RHIBindlessRegistry& reg, uint32_t reserveSlots);
+        uint32_t SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap);
 
         VisibilityBufferPass m_Pass;
         VisBufferSWRasterizer m_SWRasterizer;
@@ -515,6 +516,11 @@ namespace Kite::Passes {
         uint32_t m_HiZBuilderIdx = 1u;
         uint32_t m_PreparedEligibleCount = 0u;
         uint32_t m_FrameSeed = 1u;
+        RHI::BindlessResourceHandle m_GrassBendBindlessHandle{};
+        const RHI::RHITexture* m_GrassBendBoundTexPtr = nullptr;
+        nri::Descriptor* m_GrassBendBoundSRV = nullptr;
+        uint32_t m_GrassBendSpace9TexIndex = UINT32_MAX;
+        uint64_t m_GrassBendBindlessEpoch = 0ull;
 
         // Scratch composite PSO (when SceneTarget cannot bind as RGBA16F UAV directly)
         RHI::RHIShaderBytecode m_CompositeVS;

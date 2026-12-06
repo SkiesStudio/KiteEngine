@@ -29,6 +29,7 @@ namespace Kite::Passes {
         const RHI::RHIBuffer* GeometryArenaBuffer = nullptr;
         const RHI::RHIBuffer* DeformedArenaBuffer = nullptr;
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
+        const RHI::RHIBuffer* FoliageMetaBuffer = nullptr;
         uint32_t InstanceCount = 0u;
         float SWThresholdPx = 8.0f;
         uint32_t MaxActiveBVHDepth = kVSMMaxBVHDepth;
@@ -95,7 +96,7 @@ namespace Kite::Passes {
             nri::DescriptorSet* TraverseSpace8Set = nullptr;
             std::array<nri::Descriptor*, 3> LastS2SRVs{};
             std::array<nri::Descriptor*, 9> LastS2CullUAVs{};
-            std::array<nri::Descriptor*, 8> LastS8SRVs{};
+            std::array<nri::Descriptor*, 9> LastS8SRVs{};
             RHI::RHIBuffer CountersReadbackBuffer;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
@@ -143,6 +144,7 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DummyVGPageTableBuffer;
         RHI::RHIBuffer m_DummyVGUintBuffer;
         RHI::RHIBuffer m_DummyVGInstDescBuffer;
+        RHI::RHIBuffer m_DummyFoliageMetaBuffer;
         RHI::RHIBuffer m_FallbackSpace8Buffer;
         RHI::RHIBuffer m_IndirectArgsBuffer;
 

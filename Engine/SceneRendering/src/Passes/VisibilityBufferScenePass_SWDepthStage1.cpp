@@ -307,7 +307,7 @@ namespace Kite::Passes {
         in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
-        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.WindCBV = nullptr;
         in.Bindless = &RHIBindlessRegistry::Get();
         in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
         in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
@@ -353,7 +353,7 @@ namespace Kite::Passes {
         in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
-        in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
+        in.WindCBV = nullptr;
         in.Bindless = &RHIBindlessRegistry::Get();
         in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
         in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
