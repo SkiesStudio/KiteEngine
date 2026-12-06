@@ -1,6 +1,6 @@
 # Milestone 43 — Terrain 2.0, Infinite Multi-Tile World Partition & Spline Integration Plan
 
-- **Status:** **Proposed** (`4` Release Waves / `8` Batches `M43-A0`..`M43-D2` / `16` Atomic Checkpoints `M43-A0.1` → `M43-D2.2`) across Phases `72.0`–`72.3`, covering all **12 canonical requirements (`C43-01`..`C43-12`)**.
+- **Status:** **Completed & Verified** (`4` Release Waves / `8` Batches `M43-A0`..`M43-D2` / `16` Atomic Checkpoints `M43-A0.1` → `M43-D2.2`; [`M43_CLOSURE_REPORT.md`](../../../docs/reviews/M43_CLOSURE_REPORT.md)) across Phases `72.0`–`72.3`, covering all **12 canonical requirements (`C43-01`..`C43-12`)**.
 - **Parallel-Safe Baseline:** Runs directly on `main` post-[M29D](../MILESTONE_29D_PHYSICS_PERFORMANCE_AND_SCALE/PLAN.md), [M33](../../milestones/MILESTONE_33_TERRAIN_AND_SPLINE/PLAN.md)–[M35](../../milestones/MILESTONE_35_FOLIAGE_AND_VEGETATION/PLAN.md), [M41](../MILESTONE_41_PLUGIN_EDITOR_UI_AND_TOOL_MODES/PLAN.md), and [M42 Spline System 2.0](../MILESTONE_42_SPLINE_SYSTEM_2_0/PLAN.md) with **zero touches** to `Engine/SceneRendering`, `Engine/RHI`, `Engine/Renderer`, `Engine/Asset/MaterialGraph*`, or `.hlsl` files—avoiding all conflicts with `M36 -> M36B -> M37 -> M37B`. Hands off cleanly to [**Milestone 44 (Nanite 2.0)**](../MILESTONE_44_NANITE_2_0_STREAMING_FOLIAGE_TESSELLATION/PLAN.md).
 - **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Watchdog & Build Governance:** Wrap every multi-second build, CTest, capture, and export command with `python scripts/run_with_watchdog.py --inactivity-timeout 120 -- ...`, use `-j 8` for builds & pure-CPU (`-L cpu -j 8`) tests, and keep `-L gpu` tests sequential (`-j 1`) per [`GEMINI.md`](../../../GEMINI.md).
@@ -65,18 +65,18 @@
 
 | Req ID | Requirement Summary | Owning Checkpoints | Arch § | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C43-01` | `glm::dvec3` `TransformComponent::TranslationD` LWC synced w/ M29D Double Physics, M22 SpatialGrid & `WorldQueryServiceId = 9` | `M43-A0.1`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Proposed |
-| `C43-02` | Unbounded `(int32_t TX, int32_t TZ)` `WorldPartitionSystem` + `KTDC WPAR` `.kitecell` async `enkiTS` streaming | `M43-A0.2`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Proposed |
-| `C43-03` | Multi-tile authored + procedural infinite seed/biome `TerrainWorldGrid` & async `enkiTS` `TerrainStreamPager` | `M43-A1.1`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Proposed |
-| `C43-04` | Bounded LRU Chunk-Splat Pool (`<= 2048` slices), streaming splat upload, halo normals, per-layer fallback, exact holes, HLOD mask+normals, auto height range | `M43-B1.1`, `M43-B2.2` | §1.2, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Proposed |
-| `C43-05` | Streaming `TerrainQuery` fallback, edge-chunk + per-quad `SurfaceTagId` Physics & NavMesh, `<= 1,000`-line runtime TU splits | `M43-B1.2`, `M43-B2.2` | §1.2, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Proposed |
-| `C43-06` | Batched `TerrainLayerStack::BeginEditBatch`/`EndEditBatch` (`>= 50x` speedup) + `LayerId`-scoped Undo (+ Layer & Erosion Undo) | `M43-B2.1`, `M43-B2.2` | §1.3, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Proposed |
-| `C43-07` | Reactive `Elevation`/`Spacing` w/ Undo, fixed Ramp/Noise, stroke spacing interpolation, terrain-only raycast, real Edit-mode overlays | `M43-C1.1`, `M43-C2.2` | §1.5, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Proposed |
-| `C43-08` | `TerrainSplineCarver` 2.0 (M42 LUT/BVH, segment proj, 5 modes incl. Bridge/River, sloped Junction/Roundabout, Transform sync, `FoliageExclusionCorridor`) | `M43-C1.2`, `M43-C2.2` | §1.4, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Proposed |
-| `C43-09` | Modular Terrain Studio UI (`<= 1,000`L/TU): Creation/Partition Wizard, 8-Layer Material Editor, Heightmap I/O UI, Erosion/Linked Spline UI, Eyedropper/Terrace | `M43-C2.1`, `M43-C2.2` | §1.5, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Proposed |
-| `C43-10` | `TerrainCooker` per-quad `SurfaceTagId` `.kitephys`, shaded `.kitehlod`, `KTDC WPAR` `.kitecell`, Strict VFS load, `AssetLinter` `W004`–`W006` | `M43-D1.1`, `M43-D2.1` | §1.6, §4.4 | `KiteCookerLintTests`, `verify_runtime_export.py` | Proposed |
-| `C43-11` | Cross-plugin integration (`WorldPartition` + `TerrainWorldGrid` + M42 `Spline` + M35 `Foliage` + M31 `NavMesh` + M29D Double Physics at `±50 km`) | `M43-D1.2`, `M43-D2.1` | §4.1–§4.4 | `KiteM43InfiniteOpenWorldCPUTests` | Proposed |
-| `C43-12` | Refreshed docs, `0` architecture violations, all TUs `<= 1,000` lines, Debug/Release CPU+GPU + `5/5` exports, `M43_CLOSURE_REPORT.md` | `M43-D2.1`, `M43-D2.2` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Proposed |
+| `C43-01` | `glm::dvec3` `TransformComponent::TranslationD` LWC synced w/ M29D Double Physics, M22 SpatialGrid & `WorldQueryServiceId = 9` | `M43-A0.1`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Verified |
+| `C43-02` | Unbounded `(int32_t TX, int32_t TZ)` `WorldPartitionSystem` + `KTDC WPAR` `.kitecell` async `enkiTS` streaming | `M43-A0.2`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Verified |
+| `C43-03` | Multi-tile authored + procedural infinite seed/biome `TerrainWorldGrid` & async `enkiTS` `TerrainStreamPager` | `M43-A1.1`, `M43-A1.2` | §1.1, §4.1 | `KiteM43WorldPartitionAndGridTests` | Verified |
+| `C43-04` | Bounded LRU Chunk-Splat Pool (`<= 2048` slices), streaming splat upload, halo normals, per-layer fallback, exact holes, HLOD mask+normals, auto height range | `M43-B1.1`, `M43-B2.2` | §1.2, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Verified |
+| `C43-05` | Streaming `TerrainQuery` fallback, edge-chunk + per-quad `SurfaceTagId` Physics & NavMesh, `<= 1,000`-line runtime TU splits | `M43-B1.2`, `M43-B2.2` | §1.2, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Verified |
+| `C43-06` | Batched `TerrainLayerStack::BeginEditBatch`/`EndEditBatch` (`>= 50x` speedup) + `LayerId`-scoped Undo (+ Layer & Erosion Undo) | `M43-B2.1`, `M43-B2.2` | §1.3, §4.2 | `KiteM43TerrainStreamingAndLayerTests` | Verified |
+| `C43-07` | Reactive `Elevation`/`Spacing` w/ Undo, fixed Ramp/Noise, stroke spacing interpolation, terrain-only raycast, real Edit-mode overlays | `M43-C1.1`, `M43-C2.2` | §1.5, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Verified |
+| `C43-08` | `TerrainSplineCarver` 2.0 (M42 LUT/BVH, segment proj, 5 modes incl. Bridge/River, sloped Junction/Roundabout, Transform sync, `FoliageExclusionCorridor`) | `M43-C1.2`, `M43-C2.2` | §1.4, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Verified |
+| `C43-09` | Modular Terrain Studio UI (`<= 1,000`L/TU): Creation/Partition Wizard, 8-Layer Material Editor, Heightmap I/O UI, Erosion/Linked Spline UI, Eyedropper/Terrace | `M43-C2.1`, `M43-C2.2` | §1.5, §4.3 | `KiteM43TerrainAuthoringAndSplineCarveTests` | Verified |
+| `C43-10` | `TerrainCooker` per-quad `SurfaceTagId` `.kitephys`, shaded `.kitehlod`, `KTDC WPAR` `.kitecell`, Strict VFS load, `AssetLinter` `W004`–`W006` | `M43-D1.1`, `M43-D2.1` | §1.6, §4.4 | `KiteCookerLintTests`, `verify_runtime_export.py` | Verified |
+| `C43-11` | Cross-plugin integration (`WorldPartition` + `TerrainWorldGrid` + M42 `Spline` + M35 `Foliage` + M31 `NavMesh` + M29D Double Physics at `±50 km`) | `M43-D1.2`, `M43-D2.1` | §4.1–§4.4 | `KiteM43InfiniteOpenWorldCPUTests` | Verified |
+| `C43-12` | Refreshed docs, `0` architecture violations, all TUs `<= 1,000` lines, Debug/Release CPU+GPU + `5/5` exports, `M43_CLOSURE_REPORT.md` | `M43-D2.1`, `M43-D2.2` | §2 | `ArchitectureBoundaryChecks`, `verify_runtime_export.py` | Verified |
 
 ---
 
