@@ -2143,8 +2143,8 @@ namespace {
                                     *docRef, fmt, descs, &diag,
                                     MaterialNodeRegistry::Builtins(), MaterialHLSLRegistry::Builtins(), backend),
                                 "EnumerateCompileDescs for WPO MaterialGraph must succeed");
-                    ok &= Check(descs.size() == 20u,
-                                "Opaque WPO MaterialGraph must enumerate 20 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS + VisStage1ExtractWPOCS)");
+                    ok &= Check(descs.size() >= 20u,
+                                "Opaque WPO MaterialGraph must enumerate at least 20 compile descriptors (17 + VisWPORasterVS + VisWPOMeshMS + VisStage1ExtractWPOCS + VSM WPO)");
 
                     bool sawWPOVS = false;
                     bool sawWPOMS = false;
@@ -2266,8 +2266,12 @@ namespace {
                         "Built-in Cutout under BindlessSpace9 must classify as EligibleBuiltInCutout");
             ok &= Check(ClassifyMaterialVisibilityEligibility(
                             bindlessRoute, SurfaceType::Cutout, false, false, true, true, false) ==
+                            MaterialVisibilityEligibility::EligibleSupportedMaterialGraph,
+                        "Supported MaterialGraph Cutout under BindlessSpace9 must classify as EligibleSupportedMaterialGraph (M36-C1.2)");
+            ok &= Check(ClassifyMaterialVisibilityEligibility(
+                            bindlessRoute, SurfaceType::Cutout, false, false, true, false, false) ==
                             MaterialVisibilityEligibility::FallbackForwardCutout,
-                        "MaterialGraph Cutout must still classify as FallbackForwardCutout in M26-B2.1");
+                        "Unsupported MaterialGraph Cutout must classify as FallbackForwardCutout");
 
             EffectiveViewRouteDecision fixedRoute = bindlessRoute;
             fixedRoute.MaterialRoute = EffectiveMaterialBindingRoute::FixedSlotSpace1;

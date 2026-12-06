@@ -2308,6 +2308,24 @@ add_test(
 )
 set_tests_properties(KiteMaterialInstanceTests PROPERTIES LABELS "m36;material;gpu" TIMEOUT 300)
 
+add_executable(KiteMaterialFunctionsAndCutoutVisTests
+    src/Test_MaterialFunctionsAndCutoutVis.cpp
+)
+target_link_libraries(KiteMaterialFunctionsAndCutoutVisTests PRIVATE Kite::Engine)
+target_compile_definitions(KiteMaterialFunctionsAndCutoutVisTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+kite_stage_runtime_dlls(KiteMaterialFunctionsAndCutoutVisTests WITH_DXC)
+if(MSVC)
+    target_compile_options(KiteMaterialFunctionsAndCutoutVisTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteMaterialFunctionsAndCutoutVisTests
+    COMMAND KiteMaterialFunctionsAndCutoutVisTests
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(KiteMaterialFunctionsAndCutoutVisTests PROPERTIES LABELS "m36;material;gpu" TIMEOUT 300)
+
 add_executable(KiteMaterialGraphNodesTests
     src/Test_MaterialGraphNodes.cpp
 )
