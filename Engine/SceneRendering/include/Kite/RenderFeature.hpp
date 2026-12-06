@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/Export.hpp>
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/RenderPass.hpp>
 #include <cstdint>
 #include <memory>
@@ -57,7 +58,7 @@ namespace Kite {
         const RenderWorld* World = nullptr;
         const SceneRenderSettings* Settings = nullptr;
         const RenderBackendPolicy* Policy = nullptr;
-        void* FrameState = nullptr;
+        RenderFrameBlackboard* Blackboard = nullptr;
     };
 
     class IRenderFeature {
@@ -67,6 +68,8 @@ namespace Kite {
         virtual const char* GetName() const = 0;
         virtual RenderFeatureStage GetStage() const = 0;
         virtual bool IsEnabled(const RenderFeatureContext& ctx) const = 0;
+        virtual void DeclareTransients(RenderFeatureContext& ctx) { (void)ctx; }
+        virtual void BindRealizedTransients(RenderFeatureContext& ctx) { (void)ctx; }
         virtual void Setup(RenderFeatureContext& ctx) = 0;
         virtual void RegisterPhasePasses(RenderFrameSchedulePhase phase,
                                          RenderFeatureContext& ctx,
@@ -95,6 +98,8 @@ namespace Kite {
         KITE_API const IRenderFeature* FindByName(std::string_view name) const;
         KITE_API std::vector<std::string> GetRegisteredFeatureNames() const;
 
+        KITE_API void DeclareAllTransients(RenderFeatureContext& ctx) const;
+        KITE_API void BindAllTransients(RenderFeatureContext& ctx) const;
         KITE_API void SetupAll(RenderFeatureContext& ctx) const;
         KITE_API void RegisterAllPasses(RenderFeatureContext& ctx, RenderPassScheduler& scheduler) const;
         KITE_API void PublishAllDiagnostics(RenderFeatureContext& ctx) const;

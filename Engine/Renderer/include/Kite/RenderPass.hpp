@@ -14,6 +14,8 @@
 
 namespace Kite {
 
+    class RenderFrameBlackboard;
+
     enum class RenderPassStatus : uint8_t {
         Supported,
         Disabled,
@@ -59,6 +61,7 @@ namespace Kite {
         RHI::RHICommandBuffer* Commands = nullptr;
         RenderPassCapabilities Capabilities;
         IRenderPassTimestampSink* TimestampSink = nullptr;
+        RenderFrameBlackboard* Blackboard = nullptr;
     };
 
     class IRenderPass {

@@ -1,22 +1,59 @@
 #pragma once
 
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/TemporalService.hpp>
+#include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <NRI.h>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace Kite {
 
+    class ClusterLightCuller;
     class ComputeSkinningArena;
+    class GPUInstanceStream;
+    class LightingService;
+    class MaterialTextureCache;
+    class PhysicsScene;
+    class ReflectionService;
+    class RHIPhysicsDebugRenderer;
+    class UnifiedGeometryArena;
+    class VirtualShadowMapManager;
+    struct DecalOverflowTelemetry;
+    struct EffectiveViewRouteDecision;
+    struct LightingFrame;
+    struct ReceiverSurfaceStats;
+    struct ReflectionFrame;
+    struct RenderViewOverrides;
+
+    namespace RHI {
+        class RHIDevice;
+        class RHITexture;
+        class RHIBuffer;
+    }
+
     namespace Passes {
+        class CaptureCoordinator;
         class ClusterLightCullPass;
         class DDGIPass;
         class DecalBufferPass;
+        class EnvironmentCoordinator;
         class ForwardOpaquePass;
         class FroxelFogPass;
         class GeometrySurfacePass;
         class GTAOPass;
+        class HiZGenerationPass;
         class PlanarReflectionPass;
         class PostProcessPass;
         class ReflectionCapturePass;
+        class SceneDrawListBuilder;
+        struct SceneFrameState;
         class ScreenSpaceReflectionPass;
+        class ShadowPass;
         class SkyboxAndResolvePass;
         class SubsurfaceScatteringPass;
         class TransparentAndRefractionPass;
@@ -24,23 +61,13 @@ namespace Kite {
         class VFXTranslucentPass;
         class VFXViewPreparePass;
         class VisibilityBufferScenePass;
+        struct VisibilityBufferSceneBinding;
         class VSMClusterCull;
         class VSMRenderPass;
         class VSMShadowRaster;
     }
 
-    struct RHISceneRendererFeatureFrameState {
-        // Feature toggles for the current view
-        bool UseDecals = false;
-        bool UseGTAO = false;
-        bool UseVisibilityBuffer = false;
-        bool UseForwardDepthPrepass = false;
-        bool NeedDecalZeroClear = false;
-        bool UseVSM = false;
-        bool UseSurfaceNormalPrepass = false;
-        bool UseVelocity = false;
-        bool EnableNaniteVisualize = false;
-
+    struct BlackboardSceneBindings {
         // Non-owning subsystem references active during RecordFramePasses
         Passes::VFXSimulationPass* VFXSimulationPass = nullptr;
         Passes::VFXViewPreparePass* VFXViewPreparePass = nullptr;
@@ -65,7 +92,61 @@ namespace Kite {
         Passes::PostProcessPass* PostProcessPass = nullptr;
         Passes::ReflectionCapturePass* ReflectionCapturePass = nullptr;
 
-        uint32_t RegisteredPassCount = 0;
+        Passes::EnvironmentCoordinator* EnvCoordinator = nullptr;
+        Passes::CaptureCoordinator* CaptureCoordinator = nullptr;
+        Passes::ShadowPass* ShadowPass = nullptr;
+        Passes::SceneDrawListBuilder* DrawListBuilder = nullptr;
+        Passes::HiZGenerationPass* HiZPass = nullptr;
+        ClusterLightCuller* ClusterCuller = nullptr;
+        UnifiedGeometryArena* GeometryArena = nullptr;
+        GPUInstanceStream* InstanceStream = nullptr;
+        RHIPhysicsDebugRenderer* PhysicsDebugRenderer = nullptr;
+        VirtualShadowMapManager* ActiveVSMManager = nullptr;
+
+        MaterialTextureCache* MaterialTextures = nullptr;
+        LightingService* LightingSvc = nullptr;
+        ReflectionService* ReflectionSvc = nullptr;
+        LightingFrame* OutLightingFrame = nullptr;
+        ReflectionFrame* OutReflectionFrame = nullptr;
+
+        Passes::SceneFrameState* SceneFrame = nullptr;
+        Passes::VisibilityBufferSceneBinding* VisBinding = nullptr;
+        const RenderViewOverrides* ViewOverrides = nullptr;
+        PhysicsScene* Physics = nullptr;
+        const ReflectionFrame* Reflection = nullptr;
+        const TemporalHistorySelection* TemporalSelection = nullptr;
+        const RHIVolumetricFogConstants* ActiveFogConstants = nullptr;
+        const std::vector<uint32_t>* ActiveDecalIndices = nullptr;
+        const DecalOverflowTelemetry* DecalTelemetry = nullptr;
+        const EffectiveViewRouteDecision* EffectiveRoute = nullptr;
+        const ReceiverSurfaceStats* LastReceiverSurfaceStats = nullptr;
+
+        RHI::RHITexture* OpaqueSceneNormal = nullptr;
+        RHI::RHITexture* IntermediateHDRTarget = nullptr;
+        RHI::RHITexture* MSAAColorTarget = nullptr;
+        nri::Texture* ColorTarget = nullptr;
+        nri::Descriptor* ColorRTV = nullptr;
+        nri::Texture* SceneDepthTexture = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Pipeline* ActivePipeline = nullptr;
+
+        glm::mat4 ProjZO{ 1.0f };
+        glm::mat4 ViewProjZO{ 1.0f };
+        glm::mat4 UnjitteredViewProjZO{ 1.0f };
+        ViewPixelRect ViewportPixelRect{};
+
+        uint32_t* LastDrawCallCount = nullptr;
+        bool ForceVSMHWIndexedFallback = false;
+        bool HasPhysicsDebug = false;
+        bool DeferPhysicsDebugOverlay = false;
+
+        std::optional<RenderWorld::SceneIdentity> EffectiveReflectionSource{};
+        nri::QueryPool* TimestampPool = nullptr;
+        RHI::RHIBuffer* TimestampReadback = nullptr;
+        const uint32_t* TimestampQueryCount = nullptr;
+        RHI::RHIDevice* TimestampDevice = nullptr;
+
+        uint32_t RegisteredPassCount = 0u;
     };
 
 } // namespace Kite

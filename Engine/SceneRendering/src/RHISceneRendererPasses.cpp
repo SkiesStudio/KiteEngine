@@ -69,7 +69,27 @@ namespace Kite {
         }
 
         RenderGraph graph;
-        FrameRecordState state(inputs, viewCtx, viewTargets, graph, viewCpuStart);
+        struct BlackboardArenaGuard {
+            bool& Flag;
+            TrackedTempArena& Arena;
+            bool Active = false;
+            BlackboardArenaGuard(bool& flag, TrackedTempArena& arena)
+                : Flag(flag), Arena(arena), Active(!flag) {
+                if (Active) {
+                    Flag = true;
+                    Arena.Reset();
+                }
+            }
+            ~BlackboardArenaGuard() {
+                if (Active) {
+                    Arena.Reset();
+                    Flag = false;
+                }
+            }
+        } bbArenaGuard(m_BlackboardArenaInUse, m_FrameBlackboardArena);
+        FrameRecordState state(
+            inputs, viewCtx, viewTargets, graph, viewCpuStart,
+            bbArenaGuard.Active ? &m_FrameBlackboardArena : nullptr);
         if (!PrepareFrameRouteAndPolicies(state)) {
             return false;
         }
@@ -234,7 +254,7 @@ namespace Kite {
         const auto& captureOriented = s.captureOriented;
         const auto& captureCubemap = s.captureCubemap;
         auto& fs = s.fs;
-        auto& featureState = s.featureState;
+        auto& blackboard = s.blackboard;
         auto& featureCtx = s.featureCtx;
         auto& passContext = s.passContext;
 
@@ -402,39 +422,47 @@ namespace Kite {
             sceneDepthDSV != nullptr, captureActive, useDDGI, exportTimestamps
         });
 
-        // Register persistent IRenderPass objects via RenderFeatureRegistry.
-        featureState = {};
-        featureState.UseDecals = useDecals;
-        featureState.UseGTAO = useGTAO;
-        featureState.UseVisibilityBuffer = useVisibilityBuffer;
-        featureState.UseForwardDepthPrepass = useForwardDepthPrepass;
-        featureState.NeedDecalZeroClear = needDecalZeroClear;
-        featureState.UseVSM = useVSM;
-        featureState.UseSurfaceNormalPrepass = useSurfaceNormalPrepass;
-        featureState.UseVelocity = useVelocity;
-        featureState.EnableNaniteVisualize = (visBinding.VisualizeMode != NaniteVisualizeMode::None);
-        featureState.VFXSimulationPass = m_VFXSimulationPass.get();
-        featureState.VFXViewPreparePass = m_VFXViewPreparePass.get();
-        featureState.VFXTranslucentPass = m_VFXTranslucentPass.get();
-        featureState.ForwardOpaquePass = m_ForwardOpaquePass.get();
-        featureState.ClusterLightCullPass = m_ClusterLightCullPass.get();
-        featureState.GeometrySurfacePass = m_GeometrySurfacePass.get();
-        featureState.GTAOPass = m_GTAOPass.get();
-        featureState.DDGIPass = m_DDGIPass.get();
-        featureState.ComputeSkinningArenaPtr = m_ComputeSkinningArena.get();
-        featureState.VisibilityBufferScenePass = m_VisibilityBufferScenePass.get();
-        featureState.DecalBufferPass = m_DecalBufferPass.get();
-        featureState.VSMRenderPass = m_VSMRenderPass.get();
-        featureState.VSMClusterCull = m_VSMClusterCull.get();
-        featureState.VSMShadowRaster = m_VSMShadowRaster.get();
-        featureState.SubsurfaceScatteringPass = m_SubsurfaceScatteringPass.get();
-        featureState.SSRPass = m_SSRPass.get();
-        featureState.PlanarReflectionPass = m_PlanarReflectionPass.get();
-        featureState.FroxelFogPass = m_FroxelFogPass.get();
-        featureState.TransparentAndRefractionPass = m_TransparentAndRefractionPass.get();
-        featureState.SkyboxAndResolvePass = m_SkyboxAndResolvePass.get();
-        featureState.PostProcessPass = m_PostProcessPass.get();
-        featureState.ReflectionCapturePass = m_ReflectionCapturePass.get();
+        // Populate typed RenderFrameBlackboard domains and register IRenderPass objects via RenderFeatureRegistry.
+        auto& bbVis = blackboard.Emplace<BlackboardVisibility>();
+        bbVis.UseDecals = useDecals;
+        bbVis.UseVisibilityBuffer = useVisibilityBuffer;
+        bbVis.UseForwardDepthPrepass = useForwardDepthPrepass;
+        bbVis.NeedDecalZeroClear = needDecalZeroClear;
+        bbVis.UseSurfaceNormalPrepass = useSurfaceNormalPrepass;
+        bbVis.EnableNaniteVisualize = (visBinding.VisualizeMode != NaniteVisualizeMode::None);
+
+        auto& bbShadow = blackboard.Emplace<BlackboardShadow>();
+        bbShadow.UseVSM = useVSM;
+
+        auto& bbLighting = blackboard.Emplace<BlackboardLighting>();
+        bbLighting.UseGTAO = useGTAO;
+
+        auto& bbPost = blackboard.Emplace<BlackboardPostProcess>();
+        bbPost.UseVelocity = useVelocity;
+
+        auto& bbScene = blackboard.Emplace<BlackboardSceneBindings>();
+        bbScene.VFXSimulationPass = m_VFXSimulationPass.get();
+        bbScene.VFXViewPreparePass = m_VFXViewPreparePass.get();
+        bbScene.VFXTranslucentPass = m_VFXTranslucentPass.get();
+        bbScene.ForwardOpaquePass = m_ForwardOpaquePass.get();
+        bbScene.ClusterLightCullPass = m_ClusterLightCullPass.get();
+        bbScene.GeometrySurfacePass = m_GeometrySurfacePass.get();
+        bbScene.GTAOPass = m_GTAOPass.get();
+        bbScene.DDGIPass = m_DDGIPass.get();
+        bbScene.ComputeSkinningArenaPtr = m_ComputeSkinningArena.get();
+        bbScene.VisibilityBufferScenePass = m_VisibilityBufferScenePass.get();
+        bbScene.DecalBufferPass = m_DecalBufferPass.get();
+        bbScene.VSMRenderPass = m_VSMRenderPass.get();
+        bbScene.VSMClusterCull = m_VSMClusterCull.get();
+        bbScene.VSMShadowRaster = m_VSMShadowRaster.get();
+        bbScene.SubsurfaceScatteringPass = m_SubsurfaceScatteringPass.get();
+        bbScene.SSRPass = m_SSRPass.get();
+        bbScene.PlanarReflectionPass = m_PlanarReflectionPass.get();
+        bbScene.FroxelFogPass = m_FroxelFogPass.get();
+        bbScene.TransparentAndRefractionPass = m_TransparentAndRefractionPass.get();
+        bbScene.SkyboxAndResolvePass = m_SkyboxAndResolvePass.get();
+        bbScene.PostProcessPass = m_PostProcessPass.get();
+        bbScene.ReflectionCapturePass = m_ReflectionCapturePass.get();
 
         featureCtx = {};
         featureCtx.Renderer = this;
@@ -443,7 +471,7 @@ namespace Kite {
         featureCtx.World = &world;
         featureCtx.Settings = &settings;
         featureCtx.Policy = &backendPolicy;
-        featureCtx.FrameState = &featureState;
+        featureCtx.Blackboard = &blackboard;
 
         m_FeatureRegistry.SetupAll(featureCtx);
         m_FeatureRegistry.RegisterAllPasses(featureCtx, m_PassScheduler);
@@ -457,6 +485,7 @@ namespace Kite {
         passContext.Commands = &Commands();
         passContext.Capabilities = capabilities;
         passContext.TimestampSink = nullptr;
+        passContext.Blackboard = &blackboard;
 
     }
 

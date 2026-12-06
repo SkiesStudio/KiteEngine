@@ -1,5 +1,7 @@
 #pragma once
 #include <Kite/Export.hpp>
+#include <Kite/TrackedTempArena.hpp>
+#include <Kite/RenderFrameBlackboard.hpp>
 #include <map>
 #include <string>
 #include <string_view>
@@ -812,6 +814,8 @@ namespace Kite {
         ViewContext m_PlanarViewContext;
         RenderPassScheduler m_PassScheduler;
         RenderFeatureRegistry m_FeatureRegistry;
+        TrackedTempArena m_FrameBlackboardArena{ 256ull * 1024ull, MemoryDomain::RenderExtractionScratch };
+        bool m_BlackboardArenaInUse = false;
 
         LightingService m_LightingService;
         ReflectionService m_ReflectionService;

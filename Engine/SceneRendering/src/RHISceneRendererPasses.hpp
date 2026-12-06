@@ -152,12 +152,14 @@ namespace Kite {
                          ViewContext& inViewCtx,
                          std::shared_ptr<RHI::RHIViewTargets> inViewTargets,
                          RenderGraph& inGraph,
-                         std::chrono::steady_clock::time_point inViewCpuStart)
+                         std::chrono::steady_clock::time_point inViewCpuStart,
+                         TrackedTempArena* inBlackboardArena = nullptr)
             : inputs(inInputs),
               viewCtx(inViewCtx),
               viewTargets(std::move(inViewTargets)),
               graph(inGraph),
-              viewCpuStart(inViewCpuStart) {}
+              viewCpuStart(inViewCpuStart),
+              blackboard(inBlackboardArena) {}
 
         const FramePassInputs& inputs;
         ViewContext& viewCtx;
@@ -383,7 +385,7 @@ namespace Kite {
         const RHI::RHITexture* visReceiverNormalTex = nullptr;
         RenderGraph::Resource visReceiverMotionRes = UINT32_MAX;
         const RHI::RHITexture* visReceiverMotionTex = nullptr;
-        RHISceneRendererFeatureFrameState featureState{};
+        RenderFrameBlackboard blackboard;
         RenderFeatureContext featureCtx{};
         RenderPassContext passContext{};
 
