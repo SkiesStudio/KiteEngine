@@ -2412,3 +2412,32 @@ add_test(
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_tests_properties(KiteReversedZPrecisionTests PROPERTIES LABELS "m36b;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM44LiveVPAGAndLWCTests
+    src/Test_M44LiveVPAGAndLWC.cpp
+)
+target_link_libraries(KiteM44LiveVPAGAndLWCTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+)
+target_compile_definitions(KiteM44LiveVPAGAndLWCTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM44LiveVPAGAndLWCTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM44LiveVPAGAndLWCTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM44LiveVPAGAndLWCTests
+    COMMAND KiteM44LiveVPAGAndLWCTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44LiveVPAGAndLWCTests PROPERTIES LABELS "m44;nanite;lwc;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM44LiveVPAGAndLWCTests_GPU
+    COMMAND KiteM44LiveVPAGAndLWCTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44LiveVPAGAndLWCTests_GPU PROPERTIES LABELS "m44;nanite;lwc;gpu;validation" TIMEOUT 300)
