@@ -144,8 +144,8 @@ namespace Kite {
         int SchemaVersion = CurrentSchemaVersion;
         std::string Name = "Untitled";
         std::filesystem::path StartScene;
-        std::filesystem::path AssetDirectory = "assets";
-        std::filesystem::path ScriptDirectory = "Scripts";
+        std::filesystem::path AssetDirectory = "Content";
+        std::filesystem::path ScriptDirectory = "Source";
         std::string RHIBackend = "Direct3D12"; // "Direct3D12", "Vulkan", "OpenGL"
         std::vector<std::string> SelectedPlugins;
         std::vector<std::filesystem::path> IncludedScenes;
@@ -200,8 +200,12 @@ namespace Kite {
         KITE_API static const std::filesystem::path& GetProjectDirectory();
         KITE_API static std::filesystem::path GetAssetDirectory();
         KITE_API static std::filesystem::path GetAssetFileSystemPath(const std::filesystem::path& path);
+        KITE_API static std::filesystem::path GetConfigDirectory();
         KITE_API static std::filesystem::path GetScriptDirectory();
+        KITE_API static std::filesystem::path GetPluginsDirectory();
+        KITE_API static std::filesystem::path GetIntermediateDirectory();
         KITE_API static std::filesystem::path GetScriptIntermediateDirectory();
+        KITE_API static std::filesystem::path GetSavedDirectory();
 
         KITE_API static std::shared_ptr<Project> GetActive();
         KITE_API static void SetActive(std::shared_ptr<Project> project);

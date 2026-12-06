@@ -199,7 +199,7 @@ namespace {
         const auto projectRoot = projectPath.parent_path();
 
         auto assetDir = project->GetConfig().AssetDirectory;
-        if (assetDir.empty()) assetDir = "assets";
+        if (assetDir.empty()) assetDir = "Content";
         if (assetDir.is_relative()) assetDir = projectRoot / assetDir;
 
         settings.ProjectPath = projectPath;

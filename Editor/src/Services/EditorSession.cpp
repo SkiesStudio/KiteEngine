@@ -214,9 +214,11 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     if (!CheckDocuments("open-scene", "Save or discard edits before opening a scene.", [this, filepath] { OpenScene(filepath); })) return;
     std::filesystem::path targetPath = filepath;
     if (targetPath.empty()) {
-        auto scenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
+        auto scenesDir = Kite::FileSystem::ResolveAssetPath("Scenes");
         if (!std::filesystem::exists(scenesDir)) {
-            std::filesystem::create_directories(scenesDir);
+            const auto legacyScenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
+            if (std::filesystem::exists(legacyScenesDir)) scenesDir = legacyScenesDir;
+            else std::filesystem::create_directories(scenesDir);
         }
         std::string defaultPathStr = Kite::PathToUtf8(scenesDir);
 
@@ -323,9 +325,11 @@ bool EditorLayer::SaveScene(const std::filesystem::path& filepath) {
 }
 
 bool EditorLayer::SaveSceneAs() {
-    auto scenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
+    auto scenesDir = Kite::FileSystem::ResolveAssetPath("Scenes");
     if (!std::filesystem::exists(scenesDir)) {
-        std::filesystem::create_directories(scenesDir);
+        const auto legacyScenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
+        if (std::filesystem::exists(legacyScenesDir)) scenesDir = legacyScenesDir;
+        else std::filesystem::create_directories(scenesDir);
     }
     std::string defaultPathStr = Kite::PathToUtf8(scenesDir);
 
@@ -358,18 +362,24 @@ void EditorLayer::NewProject() {
     }
 
     auto projectDir = target.parent_path();
-    auto assetDir = projectDir / "assets";
-    std::filesystem::create_directories(assetDir / "scenes");
-    std::filesystem::create_directories(assetDir / "models");
-    std::filesystem::create_directories(assetDir / "textures");
-    std::filesystem::create_directories(assetDir / "shaders");
+    auto assetDir = projectDir / "Content";
+    std::filesystem::create_directories(projectDir / "Config");
+    std::filesystem::create_directories(assetDir / "Scenes");
+    std::filesystem::create_directories(assetDir / "Models");
+    std::filesystem::create_directories(assetDir / "Materials");
+    std::filesystem::create_directories(assetDir / "Textures");
+    std::filesystem::create_directories(assetDir / "Shaders");
+    std::filesystem::create_directories(projectDir / "Source");
+    std::filesystem::create_directories(projectDir / "Plugins");
+    std::filesystem::create_directories(projectDir / "Intermediate");
+    std::filesystem::create_directories(projectDir / "Saved" / "Logs");
+    std::filesystem::create_directories(projectDir / "Saved" / "Screenshots");
 
     auto project = Kite::Project::New(projectDir);
     project->GetConfig().Name = Kite::PathToUtf8(target.stem());
-    project->GetConfig().AssetDirectory = "assets";
-    project->GetConfig().ScriptDirectory = "Scripts";
+    project->GetConfig().AssetDirectory = "Content";
+    project->GetConfig().ScriptDirectory = "Source";
     project->GetConfig().StartScene.clear();
-    std::filesystem::create_directories(projectDir / project->GetConfig().ScriptDirectory);
 
     if (!m_Attaching) {
         Kite::ProjectSerializer serializer(project);

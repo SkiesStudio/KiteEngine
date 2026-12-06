@@ -107,6 +107,6 @@ test_output/
 /docs/agents/.exchange-*.tmp
 /scripts/__pycache__/
 
-# Generated per-project native plugin build cache and immutable artifacts.
-**/Intermediate/Plugins/
-**/Intermediate/Scripts/
+# Generated per-project intermediate caches and saved runtime/editor outputs (UE-style project layout)
+**/Intermediate/
+**/Saved/

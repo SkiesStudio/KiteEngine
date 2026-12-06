@@ -208,7 +208,7 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         const auto& config = project->GetConfig();
         const auto projectRoot = request.ProjectPath.parent_path();
         const auto assets = config.AssetDirectory.is_absolute() ? config.AssetDirectory : projectRoot / config.AssetDirectory;
-        const auto scriptsRel = config.ScriptDirectory.empty() ? std::filesystem::path("Scripts") : config.ScriptDirectory;
+        const auto scriptsRel = config.ScriptDirectory.empty() ? std::filesystem::path("Source") : config.ScriptDirectory;
         if (scriptsRel.is_absolute() || !Within(projectRoot / scriptsRel, projectRoot)) throw std::runtime_error("Script directory must be relative to the project root");
         if (config.StartScene.is_absolute() || (!config.StartScene.empty() && !Within(assets / config.StartScene, assets))) throw std::runtime_error("Startup scene must be relative to the asset root");
         if (!config.StartScene.empty() && !std::filesystem::is_regular_file(assets / config.StartScene)) throw std::runtime_error("Required startup scene is missing");

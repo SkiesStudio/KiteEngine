@@ -104,7 +104,7 @@ namespace {
 
         // 1. Live .kitescene deserialization + extraction + render smoke across all 4 repo scenes
         const std::array<const char*, 4> liveScenes = {
-            "Samples/Sandbox/assets/scenes/M15_Showcase.kitescene",
+            "Samples/Sandbox/Content/scenes/M15_Showcase.kitescene",
             "Samples/AnimationDemo/assets/scenes/HumanoidLocomotion.kitescene",
             "Samples/VFXDemo/assets/scenes/VFXGallery.kitescene",
             "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene"

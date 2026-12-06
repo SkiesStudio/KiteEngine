@@ -330,8 +330,8 @@ namespace Kite {
         fout << "  SchemaVersion: " << config.SchemaVersion << "\n";
         fout << "  Name: " << config.Name << "\n";
         fout << "  StartScene: " << PathToUtf8(config.StartScene) << "\n";
-        fout << "  AssetDirectory: " << PathToUtf8(config.AssetDirectory) << "\n";
-        if (!config.ScriptDirectory.empty() && config.ScriptDirectory != "Scripts") {
+        fout << "  AssetDirectory: " << (config.AssetDirectory.empty() ? std::string("Content") : PathToUtf8(config.AssetDirectory)) << "\n";
+        if (!config.ScriptDirectory.empty() && config.ScriptDirectory != "Source") {
             fout << "  ScriptDirectory: " << PathToUtf8(config.ScriptDirectory) << "\n";
         }
         fout << "  RHIBackend: " << config.RHIBackend << "\n";
@@ -467,26 +467,19 @@ namespace Kite {
             std::string Body;
         };
         const ConfigFileSpec specs[3] = {
-            {"Engine.yaml", "# Kite Engine Configuration\n", SerializeEngineConfigBody(config)},
-            {"Physics.yaml", "# Kite Engine Physics Configuration\n", SerializePhysicsConfigBody(config)},
-            {"Input.yaml", "# Kite Engine Input Configuration\n", SerializeInputConfigBody(config)},
+            {"Engine.yaml", "# Kite Engine Configuration (Render & Cook Settings)\n", SerializeEngineConfigBody(config)},
+            {"Physics.yaml", "# Kite Engine Physics & Collision Layer Configuration\n", SerializePhysicsConfigBody(config)},
+            {"Input.yaml", "# Kite Engine Input Bindings Configuration\n", SerializeInputConfigBody(config)},
         };
 
         std::error_code ec;
+        std::filesystem::create_directories(configDir, ec);
         for (const auto& spec : specs) {
             const auto cfgPath = configDir / spec.Filename;
-            if (!spec.Body.empty()) {
-                std::filesystem::create_directories(configDir, ec);
-                if (!FileSystem::WriteTextFileAtomically(cfgPath, std::string(spec.Header) + spec.Body, &outError)) {
-                    KITE_ERROR("ProjectSerializer: Failed to atomically save config '{0}': {1}", PathToUtf8(cfgPath), outError);
-                    return false;
-                }
-            } else if (std::filesystem::exists(cfgPath, ec)) {
-                std::filesystem::remove(cfgPath, ec);
+            if (!FileSystem::WriteTextFileAtomically(cfgPath, std::string(spec.Header) + spec.Body, &outError)) {
+                KITE_ERROR("ProjectSerializer: Failed to atomically save config '{0}': {1}", PathToUtf8(cfgPath), outError);
+                return false;
             }
-        }
-        if (std::filesystem::exists(configDir, ec) && std::filesystem::is_empty(configDir, ec)) {
-            std::filesystem::remove(configDir, ec);
         }
 
         KITE_INFO("ProjectSerializer: Successfully saved project to '{0}'", PathToUtf8(filepath));
@@ -518,6 +511,8 @@ namespace Kite {
         ProjectConfig parsedConfig{};
         bool sawSchema = false;
         bool sawCookProfiles = false;
+        bool sawAssetDir = false;
+        bool sawScriptDir = false;
         std::vector<std::string> selectedPlugins;
         std::vector<ProjectCookProfileConfig> parsedProfiles;
 
@@ -580,9 +575,11 @@ namespace Kite {
                     section = Section::None;
                 } else if (trimmed.rfind("AssetDirectory:", 0) == 0) {
                     parsedConfig.AssetDirectory = PathFromUtf8(Trim(trimmed.substr(15)));
+                    sawAssetDir = true;
                     section = Section::None;
                 } else if (trimmed.rfind("ScriptDirectory:", 0) == 0) {
                     parsedConfig.ScriptDirectory = PathFromUtf8(Trim(trimmed.substr(16)));
+                    sawScriptDir = true;
                     section = Section::None;
                 } else if (trimmed.rfind("RHIBackend:", 0) == 0) {
                     parsedConfig.RHIBackend = Trim(trimmed.substr(11));
@@ -856,8 +853,19 @@ namespace Kite {
             KITE_WARN("ProjectSerializer: unsupported or missing project schema in '{0}'", PathToUtf8(filepath));
             return false;
         }
-        if (parsedConfig.ScriptDirectory.empty()) {
-            parsedConfig.ScriptDirectory = "Scripts";
+        if (!sawAssetDir || parsedConfig.AssetDirectory.empty()) {
+            const auto contentProbe = parentDir.empty() ? std::filesystem::path("Content") : (parentDir / "Content");
+            const auto legacyProbe = parentDir.empty() ? std::filesystem::path("assets") : (parentDir / "assets");
+            parsedConfig.AssetDirectory = (FileSystem::Exists(contentProbe) || !FileSystem::Exists(legacyProbe))
+                ? std::filesystem::path("Content")
+                : std::filesystem::path("assets");
+        }
+        if (!sawScriptDir || parsedConfig.ScriptDirectory.empty()) {
+            const auto sourceProbe = parentDir.empty() ? std::filesystem::path("Source") : (parentDir / "Source");
+            const auto legacyProbe = parentDir.empty() ? std::filesystem::path("Scripts") : (parentDir / "Scripts");
+            parsedConfig.ScriptDirectory = (FileSystem::Exists(sourceProbe) || !FileSystem::Exists(legacyProbe))
+                ? std::filesystem::path("Source")
+                : std::filesystem::path("Scripts");
         } else {
             const auto normScript = parsedConfig.ScriptDirectory.lexically_normal();
             if (parsedConfig.ScriptDirectory.is_absolute() ||

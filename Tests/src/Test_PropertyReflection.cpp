@@ -548,8 +548,8 @@ Entities:
         const std::filesystem::path root = GetSourceRoot();
         const std::vector<SampleSceneEntry> sampleScenes = {
             { root / "Samples" / "AnimationDemo", root / "Samples" / "AnimationDemo" / "assets" / "scenes" / "HumanoidLocomotion.kitescene" },
-            { root / "Samples" / "Sandbox",       root / "Samples" / "Sandbox"       / "assets" / "scenes" / "M15_Showcase.kitescene" },
-            { root / "Samples" / "Sandbox",       root / "Samples" / "Sandbox"       / "assets" / "scenes" / "Test.kitescene" },
+            { root / "Samples" / "Sandbox",       root / "Samples" / "Sandbox"       / "Content" / "scenes" / "M15_Showcase.kitescene" },
+            { root / "Samples" / "Sandbox",       root / "Samples" / "Sandbox"       / "Content" / "scenes" / "Test.kitescene" },
             { root / "Samples" / "VFXDemo",       root / "Samples" / "VFXDemo"       / "assets" / "scenes" / "VFXGallery.kitescene" },
         };
 
@@ -562,7 +562,10 @@ Entities:
             if (!std::filesystem::exists(scenePath)) continue;
 
             std::error_code cwdEc;
-            Kite::FileSystem::SetAssetDirectory(entry.ProjectDir / "assets");
+            const auto contentDir = std::filesystem::exists(entry.ProjectDir / "Content")
+                ? (entry.ProjectDir / "Content")
+                : (entry.ProjectDir / "assets");
+            Kite::FileSystem::SetAssetDirectory(contentDir);
             std::filesystem::current_path(entry.ProjectDir, cwdEc);
 
             Kite::Scene s1;

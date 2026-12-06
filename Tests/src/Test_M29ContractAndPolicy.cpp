@@ -363,11 +363,17 @@ namespace {
             const std::filesystem::path engineCfg = tmpDir / "Config" / "Engine.yaml";
             const std::filesystem::path physicsCfg = tmpDir / "Config" / "Physics.yaml";
             const std::filesystem::path inputCfg = tmpDir / "Config" / "Input.yaml";
+            const std::string physText = readText(physicsCfg);
+            const std::string inputText = readText(inputCfg);
             ok &= Check(std::filesystem::is_regular_file(engineCfg) &&
                         readText(engineCfg).find("VSMPhysicalPoolBudgetMB: 128") != std::string::npos &&
-                        !std::filesystem::exists(physicsCfg) &&
-                        !std::filesystem::exists(inputCfg),
-                        "Config/Engine.yaml must hold non-default CookProfiles while default Physics/Input files are omitted");
+                        std::filesystem::is_regular_file(physicsCfg) &&
+                        std::filesystem::is_regular_file(inputCfg) &&
+                        physText.find("PhysicsSettings:") == std::string::npos &&
+                        physText.find("LayerNames:") == std::string::npos &&
+                        physText.find("LayerCollisionMatrix:") == std::string::npos &&
+                        inputText.find("InputBindings:") == std::string::npos,
+                        "UE-style Config/{Engine,Physics,Input}.yaml must be created with sparse overrides only");
         }
         {
             auto loaded = std::make_shared<Project>();
@@ -398,8 +404,13 @@ namespace {
                         "Sparse Config/Physics.yaml overrides must round-trip cleanly");
             proj->GetConfig().PhysicsSettings = ProjectPhysicsSettings{};
             proj->GetConfig().LayerNames = ProjectConfig::MakeDefaultLayerNames();
-            ok &= Check(ProjectSerializer(proj).Serialize(projFile) && !std::filesystem::exists(physicsCfg),
-                        "Resetting Physics overrides back to defaults must remove Config/Physics.yaml");
+            const std::string resetPhysText = (ProjectSerializer(proj).Serialize(projFile) && std::filesystem::is_regular_file(physicsCfg))
+                ? readText(physicsCfg)
+                : std::string();
+            ok &= Check(!resetPhysText.empty() &&
+                        resetPhysText.find("PhysicsSettings:") == std::string::npos &&
+                        resetPhysText.find("LayerNames:") == std::string::npos,
+                        "Resetting Physics overrides back to defaults must clear PhysicsSettings/LayerNames while keeping Config/Physics.yaml");
         }
         // Negative value rejection
         {

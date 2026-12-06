@@ -3,7 +3,7 @@ Project:
   SchemaVersion: 2
   Name: Sandbox
   StartScene: scenes/Test.kitescene
-  AssetDirectory: assets
+  AssetDirectory: Content
   RHIBackend: Direct3D12
   Plugins:
     - kite.foliage

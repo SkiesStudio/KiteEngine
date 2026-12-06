@@ -38,18 +38,46 @@ namespace Kite {
         return GetAssetDirectory() / path;
     }
 
+    std::filesystem::path Project::GetConfigDirectory() {
+        if (s_ActiveProject) {
+            return (s_ActiveProject->m_ProjectDirectory / "Config").lexically_normal();
+        }
+        return {};
+    }
+
     std::filesystem::path Project::GetScriptDirectory() {
         if (s_ActiveProject) {
             const auto& configured = s_ActiveProject->m_Config.ScriptDirectory;
-            const auto rel = configured.empty() ? std::filesystem::path("Scripts") : configured;
+            const auto rel = configured.empty() ? std::filesystem::path("Source") : configured;
             return (rel.is_absolute() ? rel : (s_ActiveProject->m_ProjectDirectory / rel)).lexically_normal();
         }
-        return (std::filesystem::current_path() / "Scripts").lexically_normal();
+        return (std::filesystem::current_path() / "Source").lexically_normal();
+    }
+
+    std::filesystem::path Project::GetPluginsDirectory() {
+        if (s_ActiveProject) {
+            return (s_ActiveProject->m_ProjectDirectory / "Plugins").lexically_normal();
+        }
+        return {};
+    }
+
+    std::filesystem::path Project::GetIntermediateDirectory() {
+        if (s_ActiveProject) {
+            return (s_ActiveProject->m_ProjectDirectory / "Intermediate").lexically_normal();
+        }
+        return {};
     }
 
     std::filesystem::path Project::GetScriptIntermediateDirectory() {
         if (s_ActiveProject) {
             return (s_ActiveProject->m_ProjectDirectory / "Intermediate" / "Scripts").lexically_normal();
+        }
+        return {};
+    }
+
+    std::filesystem::path Project::GetSavedDirectory() {
+        if (s_ActiveProject) {
+            return (s_ActiveProject->m_ProjectDirectory / "Saved").lexically_normal();
         }
         return {};
     }
@@ -66,8 +94,8 @@ namespace Kite {
     std::shared_ptr<Project> Project::New(const std::filesystem::path& directory) {
         auto project = std::make_shared<Project>();
         project->m_Config.Name = "Untitled Project";
-        project->m_Config.AssetDirectory = "assets";
-        project->m_Config.ScriptDirectory = "Scripts";
+        project->m_Config.AssetDirectory = "Content";
+        project->m_Config.ScriptDirectory = "Source";
         project->m_Config.StartScene.clear();
         project->m_ProjectDirectory = std::filesystem::absolute(directory.empty() ? std::filesystem::current_path() : directory);
         return project;
@@ -113,7 +141,7 @@ namespace Kite {
         }
         const auto oldScripts = GetScriptDirectory();
         const auto scriptRel = s_ActiveProject->m_Config.ScriptDirectory.empty()
-            ? std::filesystem::path("Scripts") : s_ActiveProject->m_Config.ScriptDirectory;
+            ? std::filesystem::path("Source") : s_ActiveProject->m_Config.ScriptDirectory;
         const auto newScripts = scriptRel.is_absolute() ? oldScripts : (target.parent_path() / scriptRel);
         if (oldScripts.lexically_normal() != newScripts.lexically_normal() && std::filesystem::exists(oldScripts)) {
             const auto relativeDestination = std::filesystem::weakly_canonical(newScripts)
@@ -124,6 +152,17 @@ namespace Kite {
             }
             if (std::filesystem::exists(newScripts) && !std::filesystem::is_empty(newScripts)) {
                 KITE_WARN("Project: Save As requires an empty destination script directory: {0}", PathToUtf8(newScripts));
+                return false;
+            }
+        }
+        const auto oldConfig = s_ActiveProject->m_ProjectDirectory / "Config";
+        const auto newConfig = target.parent_path() / "Config";
+        if (oldConfig.lexically_normal() != newConfig.lexically_normal() && std::filesystem::exists(oldConfig)) {
+            const auto relativeDestination = std::filesystem::weakly_canonical(newConfig)
+                .lexically_relative(std::filesystem::weakly_canonical(oldConfig));
+            if ((!relativeDestination.empty() && *relativeDestination.begin() != "..") ||
+                (std::filesystem::exists(newConfig) && !std::filesystem::is_empty(newConfig))) {
+                KITE_WARN("Project: Save As requires an empty Config destination outside its source tree");
                 return false;
             }
         }
@@ -155,6 +194,11 @@ namespace Kite {
             std::filesystem::create_directories(newScripts.parent_path(), error);
             std::filesystem::copy(oldScripts, newScripts, std::filesystem::copy_options::recursive, error);
             if (error) { KITE_ERROR("Project: Failed to preserve project scripts on Save As: {0}", error.message()); return false; }
+        }
+        if (oldConfig.lexically_normal() != newConfig.lexically_normal() && std::filesystem::exists(oldConfig)) {
+            std::filesystem::create_directories(newConfig.parent_path(), error);
+            std::filesystem::copy(oldConfig, newConfig, std::filesystem::copy_options::recursive, error);
+            if (error) { KITE_ERROR("Project: Failed to preserve project Config on Save As: {0}", error.message()); return false; }
         }
         ProjectSerializer serializer(s_ActiveProject);
         if (serializer.Serialize(target)) {

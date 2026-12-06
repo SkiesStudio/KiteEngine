@@ -17,7 +17,7 @@ Colors are linear shader values. Metals need direct light or explicitly enabled
 Skybox Environment Lighting to show reflections; a visible sky alone adds no
 lighting. None of these materials emits light.
 
-The Sandbox scene uses `assets/lighting/Studio_Softbox.hdr` as a small neutral
+The Sandbox scene uses `Content/lighting/Studio_Softbox.hdr` as a small neutral
 studio environment so these materials have readable reflections in both native
 and OpenGL views.
 
