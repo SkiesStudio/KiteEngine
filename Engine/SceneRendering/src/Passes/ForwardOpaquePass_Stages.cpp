@@ -686,6 +686,31 @@ namespace Kite::Passes {
             }
         }
 
+        if (m_FoliageImpostorPass &&
+            m_FoliageImpostorPass->HasEligibleImpostors(*context.World) &&
+            !reflectionMRT && !sssMRT) {
+            uint32_t impostorInstances = 0u;
+            const std::array<nri::Format, 1> impostorColorFmts{ f.SceneTargetFormat };
+            const glm::vec3 camPos3(fs.SceneConstants.CameraPosition);
+            if (m_FoliageImpostorPass->RenderImpostors(
+                    commands,
+                    *context.World,
+                    *context.Camera,
+                    impostorColorFmts,
+                    f.DepthFormat,
+                    f.SampleCount,
+                    true,
+                    drawRef,
+                    impostorInstances,
+                    &fs.SceneConstants.ViewProjection,
+                    &camPos3)) {
+                entityRef += impostorInstances;
+                if (activeSlot.DescriptorPool.IsValid()) {
+                    commands.SetDescriptorPool(activeSlot.DescriptorPool.GetNative());
+                }
+            }
+        }
+
         const bool linearHdrOutput = context.Settings->EnableToneMapping || fs.CaptureLinearHdr;
         if (!m_SkyboxPass->RecordSkybox(
                 commands, activeSlot.DescriptorPool, m_Recorder,

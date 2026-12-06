@@ -39,6 +39,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/ForwardOpaquePass_PipelinesAndLighting.cpp
     src/Passes/ForwardOpaquePass_IndirectAndPrepass.cpp
     src/Passes/ForwardOpaquePass_Stages.cpp
+    src/Passes/FoliageImpostorPass.cpp
     src/Passes/TransparentAndRefractionPass.cpp
     src/Passes/VFXSimulationPass.cpp
     src/Passes/VFXSimulationPass_RecordAndReadback.cpp

@@ -310,6 +310,10 @@ namespace Kite {
                 { "GrassBendMapUpdateCS.hlsl", {
                     { "CSMain", S::Compute }
                 } },
+                { "FoliageImpostorPass.hlsl", {
+                    { "VSMain", S::Vertex },
+                    { "PSMain", S::Fragment }
+                } },
                 { "MotionVectorsVisComposite.hlsl", {
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }

@@ -552,7 +552,10 @@ namespace Kite::Passes {
         nri::DescriptorSet* activeVsmSet = (!isPreOpaque && fs.UseVSM && fs.ActiveVSMManager)
             ? activeSlot.VSMDescriptorSet
             : activeSlot.VSMFallbackDescriptorSet;
-        return fs.DeclareForwardPassReads(graph, passName) &&
+        const bool impostorReadsOk = isPreOpaque || !m_FoliageImpostorPass || !fs.World ||
+            m_FoliageImpostorPass->DeclareGraphReads(graph, passName, *fs.World);
+        return impostorReadsOk &&
+               fs.DeclareForwardPassReads(graph, passName) &&
                batchesOk &&
                graph.DeclareRead(passName, m_DefaultInstanceBuffer.GetCBV()) &&
                graph.DeclareRead(passName, activeSlot.ForwardFogFallbackDescriptorSet) &&

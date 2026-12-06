@@ -2,6 +2,7 @@
 
 #include "EnvironmentCoordinator.hpp"
 #include "PassShaderUtils.hpp"
+#include <Kite/FoliageImpostorPass.hpp>
 #include <Kite/GPUIndirectCuller.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
@@ -410,6 +411,7 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
         GPUIndirectCuller m_CameraIndirectCuller;
+        std::unique_ptr<FoliageImpostorPass> m_FoliageImpostorPass;
         std::vector<IndirectDrawBucket> m_IndirectBuckets;
         uint32_t m_CameraIndirectCandidateCount = 0u;
         bool m_CameraIndirectActive = false;

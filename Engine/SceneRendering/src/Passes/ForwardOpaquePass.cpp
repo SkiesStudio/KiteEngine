@@ -147,6 +147,11 @@ namespace Kite::Passes {
                 m_CameraIndirectCuller.Shutdown();
             }
         }
+        m_FoliageImpostorPass = std::make_unique<FoliageImpostorPass>();
+        if (!m_FoliageImpostorPass->Init(device)) {
+            KITE_CORE_WARN("ForwardOpaquePass: FoliageImpostorPass init failed; octahedral impostors disabled.");
+            m_FoliageImpostorPass.reset();
+        }
         return true;
     }
 
@@ -415,6 +420,9 @@ namespace Kite::Passes {
         if (!EnsureActiveSlotReady(true)) {
             return false;
         }
+        if (m_FoliageImpostorPass) {
+            m_FoliageImpostorPass->BeginFrame();
+        }
         m_InFrame = true;
         return true;
     }
@@ -607,6 +615,10 @@ namespace Kite::Passes {
         m_ForwardDepthPrepassStage.Finalize({}, {});
         m_CameraIndirectStage.Finalize({}, {});
         m_CameraIndirectCuller.Shutdown();
+        if (m_FoliageImpostorPass) {
+            m_FoliageImpostorPass->Shutdown();
+            m_FoliageImpostorPass.reset();
+        }
         m_IndirectBuckets.clear();
         m_CameraIndirectCandidateCount = 0u;
         m_CameraIndirectActive = false;
