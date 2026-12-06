@@ -23,6 +23,8 @@ cbuffer EngineWind : register(b12, space0)
     float  g_WindSimTime;
     float  g_WindPad0;
     KiteWindZoneGPU g_WindZones[KITE_MAX_RENDER_WIND_ZONES];
+    float4 g_GrassBendOriginAndInvCov;
+    uint4  g_GrassBendBindlessMeta;
 };
 
 float3 KiteWindSafeNormalize(float3 v, float3 fallback)
@@ -168,6 +170,25 @@ float3 KiteSampleEngineWindWithMask(float3 worldPos, float evalTime, uint layerM
 float3 KiteSampleEngineWind(float3 worldPos, float evalTime)
 {
     return KiteSampleEngineWindWithMask(worldPos, evalTime, 0xFFFFFFFFu);
+}
+
+float2 KiteComputeGrassBendUV(float3 worldPos)
+{
+    return (worldPos.xz - g_GrassBendOriginAndInvCov.xy) * g_GrassBendOriginAndInvCov.z;
+}
+
+float2 KiteSampleGrassBendTexture(Texture2D bendTex, SamplerState linearSampler, float3 worldPos)
+{
+    if (g_GrassBendOriginAndInvCov.w <= 0.5 || g_GrassBendBindlessMeta.x == 0xFFFFFFFFu) {
+        return float2(0.0, 0.0);
+    }
+    const float2 uv = KiteComputeGrassBendUV(worldPos);
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        return float2(0.0, 0.0);
+    }
+    const float2 edgeDist = min(uv, 1.0 - uv);
+    const float edgeFade = smoothstep(0.0, 0.05, min(edgeDist.x, edgeDist.y));
+    return bendTex.SampleLevel(linearSampler, uv, 0.0).xy * edgeFade;
 }
 
 #endif

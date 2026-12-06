@@ -605,8 +605,25 @@ namespace Kite::Passes {
         }
 
         {
+            RenderWindEnvironment windEnv = world.Wind;
+            const uint32_t bendTexIdx = m_Owner->SyncGrassBendBindlessTexture(world.GrassBendMap);
+            if (bendTexIdx != UINT32_MAX && world.GrassBendMap.CoverageMeters > 0.0f) {
+                windEnv.GrassBendOriginAndInvCov = glm::vec4(
+                    world.GrassBendMap.WorldOriginXZ.x,
+                    world.GrassBendMap.WorldOriginXZ.y,
+                    1.0f / world.GrassBendMap.CoverageMeters,
+                    1.0f);
+                windEnv.GrassBendBindlessMeta = glm::uvec4(
+                    bendTexIdx,
+                    RHIBindlessRegistry::SamplerLinearClampIndex,
+                    world.GrassBendMap.Resolution,
+                    static_cast<uint32_t>(world.GrassBendMap.ContentRevision & 0xFFFFFFFFull));
+            } else {
+                windEnv.GrassBendOriginAndInvCov = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
+                windEnv.GrassBendBindlessMeta = glm::uvec4(0xFFFFFFFFu, RHIBindlessRegistry::SamplerLinearClampIndex, 0u, 0u);
+            }
             std::array<uint8_t, (sizeof(RenderWindEnvironment) + 255u) & ~255u> paddedWind{};
-            std::memcpy(paddedWind.data(), &world.Wind, sizeof(RenderWindEnvironment));
+            std::memcpy(paddedWind.data(), &windEnv, sizeof(RenderWindEnvironment));
             if (!m_Owner->GetWindConstantBuffer().IsValid() ||
                 !m_Owner->GetWindConstantBuffer().UpdateData(paddedWind.data(), paddedWind.size())) {
                 return RenderPassResult::Failed("wind uniform update failed");

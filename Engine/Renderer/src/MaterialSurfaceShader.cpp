@@ -114,7 +114,7 @@ namespace Kite {
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
                 : buffer.Name == "VolumetricFogConstants" ? 368u
                 : buffer.Name == "DDGIConstants" ? 512u
-                : buffer.Name == "EngineWind" ? 1072u
+                : buffer.Name == "EngineWind" ? 1104u
                 : buffer.Name == "VSMReceiverConstants" ? 256u
                 : 1680u;
             if (buffer.Size != expected) {

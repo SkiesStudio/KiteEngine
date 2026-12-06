@@ -550,6 +550,7 @@ namespace {
         bool usesNoiseHelpers = false;
         bool usesDitherHelper = false;
         bool usesSceneDepth = false;
+        bool usesGrassBendMap = false;
         for (const auto& node : ir.Nodes) {
             const auto* l = lowerings.Find(node.Type);
             if (l && (l->TexturePathProperty || !l->TextureSlots.empty())) {
@@ -563,6 +564,9 @@ namespace {
             }
             if (node.Type == "SceneDepth") {
                 usesSceneDepth = true;
+            }
+            if (node.Type == "FoliageWindBend") {
+                usesGrassBendMap = true;
             }
         }
         source.UsesSceneDepth = usesSceneDepth;
@@ -587,6 +591,8 @@ namespace {
                              << "    uint4 mg_BindlessSmp0;\n"
                              << "    uint4 mg_BindlessSmp1;\n"
                              << "};\n";
+            }
+            if (hasAnyTextureNode || usesGrassBendMap) {
                 declarations << "Texture2D g_BindlessTextures2D[] : register(t2048, space9);\n";
                 declarations << "SamplerState g_BindlessSamplers[] : register(s2600, space9);\n";
             }

@@ -26,7 +26,9 @@ namespace Kite {
         float WindSimTime = 0.0f;
         float Pad0 = 0.0f;
         std::array<RenderWindZoneGPU, kMaxRenderWindZones> Zones{};
+        glm::vec4 GrassBendOriginAndInvCov{ 0.0f, 0.0f, 0.0f, 0.0f };
+        glm::uvec4 GrassBendBindlessMeta{ 0xFFFFFFFFu, 1u, 0u, 0u };
     };
-    static_assert(sizeof(RenderWindEnvironment) == 1072);
+    static_assert(sizeof(RenderWindEnvironment) == 1104);
 
 } // namespace Kite

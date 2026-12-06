@@ -566,6 +566,41 @@ namespace Kite::Passes {
         return bindless.PopulateSpace9DescriptorSet(slot.DescriptorPool, slot.BindlessSpace9Set);
     }
 
+    uint32_t ForwardOpaquePass::SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap) {
+        if (!bendMap.Texture || !bendMap.Texture->IsValid() || bendMap.CoverageMeters <= 0.0f) {
+            return UINT32_MAX;
+        }
+        auto& bindless = RHIBindlessRegistry::Get();
+        if (!bindless.IsInitialized()) {
+            return UINT32_MAX;
+        }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : RHIDevice::Get().GetEpoch();
+        if (m_GrassBendBindlessEpoch != epoch) {
+            m_GrassBendBindlessHandle = {};
+            m_GrassBendBoundTexPtr = nullptr;
+            m_GrassBendBoundSRV = nullptr;
+            m_GrassBendSpace9TexIndex = UINT32_MAX;
+            m_GrassBendBindlessEpoch = epoch;
+        }
+        nri::Descriptor* srv = bendMap.Texture->GetSRV();
+        if (!srv) {
+            return UINT32_MAX;
+        }
+        if (!m_GrassBendBindlessHandle.IsValid()) {
+            m_GrassBendBindlessHandle = bindless.RegisterTextureHandle(srv);
+            m_GrassBendBoundTexPtr = bendMap.Texture.get();
+            m_GrassBendBoundSRV = srv;
+            m_GrassBendSpace9TexIndex = bindless.ResolveTexture2DIndex(m_GrassBendBindlessHandle);
+        } else if (m_GrassBendBoundTexPtr != bendMap.Texture.get() || m_GrassBendBoundSRV != srv) {
+            if (bindless.UpdateTextureSRV(m_GrassBendBindlessHandle, srv)) {
+                m_GrassBendBoundTexPtr = bendMap.Texture.get();
+                m_GrassBendBoundSRV = srv;
+                m_GrassBendSpace9TexIndex = bindless.ResolveTexture2DIndex(m_GrassBendBindlessHandle);
+            }
+        }
+        return m_GrassBendSpace9TexIndex;
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_PreOpaqueStage.Finalize({}, {});
@@ -583,6 +618,14 @@ namespace Kite::Passes {
         m_FallbackInstanceDataBuffer.Shutdown();
         m_FallbackIndirectMaterialBuffer.Shutdown();
         m_FallbackFoliageMetaBuffer.Shutdown();
+        if (m_GrassBendBindlessHandle.IsValid() && RHIBindlessRegistry::Get().IsInitialized()) {
+            (void)RHIBindlessRegistry::Get().UnregisterTextureDeferred(m_GrassBendBindlessHandle);
+        }
+        m_GrassBendBindlessHandle = {};
+        m_GrassBendBoundTexPtr = nullptr;
+        m_GrassBendBoundSRV = nullptr;
+        m_GrassBendSpace9TexIndex = UINT32_MAX;
+        m_GrassBendBindlessEpoch = 0ull;
         m_FallbackVSMCB.Shutdown();
         m_FallbackVSMTexture.Shutdown();
         m_FallbackVSMBuffer.Shutdown();
@@ -809,7 +852,8 @@ namespace Kite::Passes {
         vsmSpace2Ranges[2] = { 15u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::NONE };
 
         std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
-        RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+        RHIBindlessRegistry::FillSpace9DescriptorRanges(
+            m_Space9Budget, s9Ranges, nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
 
         nri::DescriptorSetDesc descriptorSets[8]{};
         descriptorSets[0].registerSpace = 1;

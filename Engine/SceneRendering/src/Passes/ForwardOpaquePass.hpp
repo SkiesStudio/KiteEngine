@@ -352,6 +352,7 @@ namespace Kite::Passes {
                                                       bool indirectArena,
                                                       bool depthEqual = false);
         bool DeclareForwardSceneReads(RenderGraph& graph, const char* passName, const SceneFrameState& fs);
+        uint32_t SyncGrassBendBindlessTexture(const RenderGrassBendMapState& bendMap);
         bool BindCameraIndirectAndDraw(RHI::RHICommandBuffer& commands,
                                        PassRecorder& recorder,
                                        const SceneFrameState& fs,
@@ -413,6 +414,11 @@ namespace Kite::Passes {
         uint32_t m_CameraIndirectCandidateCount = 0u;
         bool m_CameraIndirectActive = false;
         bool m_CameraIndirectPreparedThisFrame = false;
+        RHI::BindlessResourceHandle m_GrassBendBindlessHandle{};
+        const RHI::RHITexture* m_GrassBendBoundTexPtr = nullptr;
+        nri::Descriptor* m_GrassBendBoundSRV = nullptr;
+        uint32_t m_GrassBendSpace9TexIndex = UINT32_MAX;
+        uint64_t m_GrassBendBindlessEpoch = 0ull;
 
         bool m_Initialized = false;
         std::optional<ForwardOpaqueBinding> m_Frame;

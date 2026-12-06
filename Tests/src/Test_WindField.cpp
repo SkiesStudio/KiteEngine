@@ -182,7 +182,7 @@ namespace {
         bool ok = true;
 
         static_assert(sizeof(Kite::RenderWindZoneGPU) == 64);
-        static_assert(sizeof(Kite::RenderWindEnvironment) == 1072);
+        static_assert(sizeof(Kite::RenderWindEnvironment) == 1104);
 
         Kite::Scene scene;
         auto camEnt = scene.CreateEntity("Cam");
@@ -294,7 +294,7 @@ namespace {
             }
         }
         ok &= Check(foundReflectedWindCB,
-                    "MaterialGraphProgram reflection exposes EngineWind CB at space0, b12 with exact 1072-byte size");
+                    "MaterialGraphProgram reflection exposes EngineWind CB at space0, b12 with exact 1104-byte size");
 
         bool strippedFromEditablePlan = true;
         for (const auto& buf : prog.BindingPlan.Buffers) {
