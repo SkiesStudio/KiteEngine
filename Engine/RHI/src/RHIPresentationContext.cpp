@@ -149,7 +149,7 @@ namespace Kite::RHI {
     bool RHIPresentationContext::Shutdown() {
         if (!m_Storage) return true;
         auto& device = RHIDevice::Get();
-        if (m_Storage->Epoch == device.GetEpoch() && device.IsNativeReady() && !device.WaitIdle()) return false;
+        if (m_Storage->Epoch == device.GetEpoch() && device.IsNativeReady() && device.GetState() != RHIDeviceState::Lost && !device.WaitIdle()) return false;
         m_Storage.reset(); return true;
     }
     void RHIPresentationContext::RequestNextFrameCapture(FrameCaptureCallback callback) {
@@ -158,9 +158,9 @@ namespace Kite::RHI {
     RHIPresentOutcome RHIPresentationContext::RenderFrame(uint32_t width, uint32_t height, bool vsync,
         const Recorder& prepare, const Recorder& draw, nri::Texture* blitSource) {
         auto& device = RHIDevice::Get();
-        if (!m_Storage || m_Storage->Epoch != device.GetEpoch()) return RHIPresentOutcome::Failed;
+        if (!m_Storage || m_Storage->Epoch != device.GetEpoch() || device.GetState() == RHIDeviceState::Lost) return RHIPresentOutcome::Failed;
         auto& state = *m_Storage;
-        if (!width || !height) { state.SwapChain.Resize(0, 0); return RHIPresentOutcome::Skipped; }
+        if (!width || !height) { state.SwapChain.Configure(0, 0, vsync); return RHIPresentOutcome::Skipped; }
         if (state.SwapChain.NeedsResize() || state.SwapChain.IsMinimized() || width != state.SwapChain.GetWidth() ||
             height != state.SwapChain.GetHeight() || vsync != state.SwapChain.IsVSync())
             if (!state.Reconfigure(width, height, vsync)) return RHIPresentOutcome::Failed;

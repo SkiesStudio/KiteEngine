@@ -177,6 +177,12 @@ void EditorLayer::OnAttach() {
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
     auto* imguiLayer = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
     m_ImGuiLayer = imguiLayer;
+    if (m_ImGuiLayer) {
+        const float dpiScale = window.GetContentScale();
+        if (dpiScale > 0.5f && std::abs(dpiScale - m_ImGuiLayer->GetCurrentDpiScale()) >= 0.01f) {
+            m_ImGuiLayer->RebuildForDpiScale(dpiScale);
+        }
+    }
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_PrefabStudioPanel.InitRHI(imguiLayer);
     m_PrefabStudioPanel.SetOpenPrefabCallback([this](const std::filesystem::path& path) {
@@ -777,6 +783,12 @@ void EditorLayer::PollAsyncViewportPick() {
 }
 
 void EditorLayer::OnUpdate(Kite::Timestep ts) {
+    if (m_ImGuiLayer) {
+        const float dpiScale = Kite::Application::Get().GetWindow().GetContentScale();
+        if (dpiScale > 0.5f && std::abs(dpiScale - m_ImGuiLayer->GetCurrentDpiScale()) >= 0.01f) {
+            m_ImGuiLayer->RebuildForDpiScale(dpiScale);
+        }
+    }
     SyncRenderWorkerCounters();
     PollAsyncViewportPick();
     PollExportWorkers();

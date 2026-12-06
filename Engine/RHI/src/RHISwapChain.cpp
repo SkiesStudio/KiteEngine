@@ -217,6 +217,7 @@ namespace Kite::RHI {
             return sc.AcquireNextTexture(*m_SwapChain, *m_Textures[acquireIndex].AcquireSemaphore, m_CurrentTextureIndex);
         });
         if (result == nri::Result::OUT_OF_DATE) m_NeedsResize = true;
+        if (result == nri::Result::DEVICE_LOST) device.ObserveResult(result, "AcquireNextTexture", "swapchain device lost");
         if (result != nri::Result::SUCCESS) return false;
         if (m_CurrentTextureIndex >= m_Textures.size()) return device.ObserveResult(nri::Result::FAILURE, "AcquireNextTexture", "invalid backbuffer index");
         m_Acquired = true;
@@ -285,6 +286,8 @@ namespace Kite::RHI {
         nri::Result res = ScopedRHIFault::Invoke("QueuePresent", [&] { return sc.QueuePresent(*m_SwapChain, *releaseSemaphore, signalValue); });
         if (res == nri::Result::OUT_OF_DATE) {
             m_NeedsResize = true;
+        } else if (res == nri::Result::DEVICE_LOST) {
+            device.ObserveResult(res, "QueuePresent", "swapchain device lost");
         }
 
         return (res == nri::Result::SUCCESS);
@@ -299,7 +302,7 @@ namespace Kite::RHI {
 
     bool RHISwapChain::Configure(uint32_t width, uint32_t height, bool vsync) {
         if (!m_Initialized) return false;
-        if (!width || !height) { m_IsMinimized = true; return true; }
+        if (!width || !height) { m_IsMinimized = true; m_NeedsResize = true; return true; }
         const bool changed = m_IsMinimized || m_NeedsResize || m_Desc.Width != width || m_Desc.Height != height || m_Desc.VSync != vsync;
         m_IsMinimized = false;
         if (!changed) return true;
