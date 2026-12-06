@@ -4,21 +4,24 @@
 #if defined(__spirv__)
 struct FoliageImpostorPush_t {
     float4x4 ViewProj;
-    float4   CameraPosAndGrid;
+    float3   CameraPos;
+    uint     PackedOffsetAndGrid;
     float4   SunDirAndIntensity;
     float4   SunColorAndAmbient;
     float4   FadeAndParams;
 };
 [[vk::push_constant]] FoliageImpostorPush_t FoliageImpostorPush;
-#define u_ViewProj           (FoliageImpostorPush.ViewProj)
-#define u_CameraPosAndGrid   (FoliageImpostorPush.CameraPosAndGrid)
-#define u_SunDirAndIntensity (FoliageImpostorPush.SunDirAndIntensity)
-#define u_SunColorAndAmbient (FoliageImpostorPush.SunColorAndAmbient)
-#define u_FadeAndParams      (FoliageImpostorPush.FadeAndParams)
+#define u_ViewProj            (FoliageImpostorPush.ViewProj)
+#define u_CameraPos           (FoliageImpostorPush.CameraPos)
+#define u_PackedOffsetAndGrid (FoliageImpostorPush.PackedOffsetAndGrid)
+#define u_SunDirAndIntensity  (FoliageImpostorPush.SunDirAndIntensity)
+#define u_SunColorAndAmbient  (FoliageImpostorPush.SunColorAndAmbient)
+#define u_FadeAndParams       (FoliageImpostorPush.FadeAndParams)
 #else
 cbuffer FoliageImpostorPush : register(b0, space0) {
     float4x4 u_ViewProj;
-    float4   u_CameraPosAndGrid;
+    float3   u_CameraPos;
+    uint     u_PackedOffsetAndGrid;
     float4   u_SunDirAndIntensity;
     float4   u_SunColorAndAmbient;
     float4   u_FadeAndParams;
@@ -69,10 +72,10 @@ PSInput VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
         float2(0.0, 1.0), float2(1.0, 0.0), float2(0.0, 0.0)
     };
 
-    const GPUImpostorInstance inst = g_ImpostorInstances[(asuint(u_CameraPosAndGrid.w) >> 8u) + iid];
+    const GPUImpostorInstance inst = g_ImpostorInstances[(u_PackedOffsetAndGrid >> 8u) + iid];
     const float2 corner = kQuadPos[vid];
     const float baseRadius = max(0.25, u_FadeAndParams.w) * max(0.05, inst.Scale);
-    const float3 camPos = u_CameraPosAndGrid.xyz;
+    const float3 camPos = u_CameraPos;
     const float3 center = inst.WorldPos + float3(0.0, baseRadius, 0.0);
 
     const float3 toCam = camPos - center;
@@ -86,7 +89,7 @@ PSInput VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     const float3 camUp = normalize(cross(fwd, right));
     const float3 worldPos = center + right * (corner.x * radius) + camUp * (corner.y * radius);
 
-    const uint packedMeta = asuint(u_CameraPosAndGrid.w);
+    const uint packedMeta = u_PackedOffsetAndGrid;
     const float grid = max(2.0, float(packedMeta & 0xFFu));
     const float2 octUV = KiteEncodeOctahedralHemi(fwd) * (grid - 1.0);
     const float2 cellF = floor(octUV);
@@ -114,7 +117,7 @@ float4 SampleOctTile(Texture2D<float4> tex, uint cellX, uint cellY, float grid, 
 }
 
 float4 PSMain(PSInput input) : SV_Target0 {
-    const uint packedMeta = asuint(u_CameraPosAndGrid.w);
+    const uint packedMeta = u_PackedOffsetAndGrid;
     const float grid = max(2.0, float(packedMeta & 0xFFu));
     const uint4 c = input.OctCells;
     const float2 f = input.OctFrac;
@@ -147,7 +150,7 @@ float4 PSMain(PSInput input) : SV_Target0 {
     const float depthSample = SampleOctTile(g_ImpostorDepth, c.x, c.y, grid, input.LocalUV).r;
 
     const float3 sunDir = normalize(u_SunDirAndIntensity.xyz + float3(0.0, 1e-4, 0.0));
-    const float3 viewDir = normalize(u_CameraPosAndGrid.xyz - input.WorldPos);
+    const float3 viewDir = normalize(u_CameraPos - input.WorldPos);
     const float ndotl = saturate(dot(worldNormal, sunDir) * 0.8 + 0.2);
     const float backLight = pow(saturate(dot(-sunDir, viewDir)), 3.0) * 0.35;
     const float ao = lerp(1.0, 0.72, depthSample * 0.5);

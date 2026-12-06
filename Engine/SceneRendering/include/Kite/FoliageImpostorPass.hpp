@@ -51,6 +51,9 @@ namespace Kite {
         KITE_API void BeginFrame();
 
         KITE_API bool HasEligibleImpostors(const RenderWorld& world) const;
+        KITE_API bool PrepareImpostors(const RenderWorld& world,
+                                       const PerspectiveCamera& camera,
+                                       const glm::vec3* camPosOverride = nullptr);
         KITE_API bool DeclareGraphReads(RenderGraph& graph, const char* passName, const RenderWorld& world);
 
         KITE_API bool RenderImpostors(RHI::RHICommandBuffer& cmd,
@@ -66,6 +69,16 @@ namespace Kite {
                                       const glm::vec3* camPosOverride = nullptr);
 
     private:
+        struct PreparedBatch {
+            uint32_t InstanceOffset = 0u;
+            uint32_t InstanceCount = 0u;
+            float ScaleToZeroStart = 200.0f;
+            float CullDistance = 250.0f;
+            float DitherTransitionWidth = 8.0f;
+            float BillboardRadius = 3.0f;
+            nri::DescriptorSet* DescriptorSet = nullptr;
+        };
+
         struct RingSlot {
             RHI::RHIBuffer InstanceBuffer;
             uint32_t InstanceCapacity = 0u;
@@ -91,6 +104,7 @@ namespace Kite {
         uint32_t m_RingIndex = 0u;
         std::unordered_map<uint64_t, nri::Pipeline*> m_Pipelines;
         std::vector<GPUImpostorInstance> m_UploadScratch;
+        std::vector<PreparedBatch> m_PreparedBatches;
         bool m_Initialized = false;
     };
 

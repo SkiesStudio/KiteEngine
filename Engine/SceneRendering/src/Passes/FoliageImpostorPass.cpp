@@ -18,7 +18,8 @@ namespace {
 
     struct alignas(16) FoliageImpostorPushConstants {
         glm::mat4 ViewProj{ 1.0f };
-        glm::vec4 CameraPosAndPacked{ 0.0f };
+        glm::vec3 CameraPos{ 0.0f };
+        uint32_t  PackedOffsetAndGrid = 8u;
         glm::vec4 SunDirAndIntensity{ 0.0f, 1.0f, 0.0f, 3.0f };
         glm::vec4 SunColorAndAmbient{ 1.0f, 0.98f, 0.94f, 0.25f };
         glm::vec4 FadeAndParams{ 200.0f, 250.0f, 8.0f, 2.5f };
@@ -31,12 +32,6 @@ namespace {
         h *= 0x85EBCA6Bu;
         h ^= h >> 13u;
         return static_cast<float>(h & 0xFFFFu) * (1.0f / 65535.0f);
-    }
-
-    float PackUintAsFloatBits(uint32_t v) noexcept {
-        float f = 0.0f;
-        std::memcpy(&f, &v, sizeof(f));
-        return f;
     }
 
     uint64_t MakePipelineKey(std::span<const nri::Format> colorFormats,
@@ -188,6 +183,7 @@ void FoliageImpostorPass::Shutdown() {
     m_Initialized = false;
     m_Pipelines.clear();
     m_UploadScratch.clear();
+    m_PreparedBatches.clear();
     for (auto& slot : m_Slots) {
         slot.Sets.clear();
         slot.SetCursor = 0u;
@@ -209,6 +205,7 @@ void FoliageImpostorPass::BeginFrame() {
     auto& slot = m_Slots[m_RingIndex];
     slot.InstanceWriteOffset = 0u;
     slot.SetCursor = 0u;
+    m_PreparedBatches.clear();
 }
 
 bool FoliageImpostorPass::HasEligibleImpostors(const RenderWorld& world) const {
@@ -254,13 +251,131 @@ nri::DescriptorSet* FoliageImpostorPass::AllocateOrReuseSet(RingSlot& slot) {
     return set;
 }
 
-bool FoliageImpostorPass::DeclareGraphReads(RenderGraph& graph, const char* passName, const RenderWorld& world) {
-    if (!m_Initialized || !passName) return true;
+bool FoliageImpostorPass::PrepareImpostors(const RenderWorld& world,
+                                           const PerspectiveCamera& camera,
+                                           const glm::vec3* camPosOverride) {
+    m_PreparedBatches.clear();
+    if (!m_Initialized) return true;
 
-    uint32_t maxInstances = 0u;
+    auto& slot = m_Slots[m_RingIndex];
+    const glm::vec3 camPos = camPosOverride ? *camPosOverride : camera.GetPosition();
+    m_UploadScratch.clear();
+
+    struct PendingBatch {
+        uint32_t Offset = 0u;
+        uint32_t Count = 0u;
+        float ScaleToZeroStart = 200.0f;
+        float CullDistance = 250.0f;
+        float DitherTransitionWidth = 8.0f;
+        float BillboardRadius = 3.0f;
+        const RenderInstancedBatch* Source = nullptr;
+    };
+    std::vector<PendingBatch> pending;
+
     for (const auto& batch : world.InstancedBatches) {
         if (!BatchHasValidImpostor(batch)) continue;
-        maxInstances += static_cast<uint32_t>(batch.Instances->size());
+
+        const float impStartDist = (batch.LODCount >= 2u)
+            ? batch.LODDistances[std::min<uint32_t>(batch.LODCount - 1u, 3u)]
+            : 0.0f;
+        const float cullDist = std::max(impStartDist + 1.0f, batch.CullDistance);
+        const float halfDither = std::max(0.5f, batch.DitherTransitionWidth * 0.5f);
+
+        const uint32_t startOffset = static_cast<uint32_t>(m_UploadScratch.size());
+        const auto& instances = *batch.Instances;
+        for (size_t i = 0u; i < instances.size(); ++i) {
+            if (!IsInstanceBitVisible(batch, i)) continue;
+            const auto& pod = instances[i];
+            if ((pod.DensityAndMaskFlags & 1u) == 0u) continue;
+            if (m_UploadScratch.size() >= kMaxImpostorCapacity) break;
+
+            const glm::vec3 pos(pod.TransformRow0[3], pod.TransformRow1[3], pod.TransformRow2[3]);
+            const float dist = glm::length(pos - camPos);
+            if (dist >= cullDist) continue;
+            if (impStartDist > 0.0f && dist < (impStartDist - halfDither)) continue;
+
+            const float sx = glm::length(glm::vec3(pod.TransformRow0[0], pod.TransformRow1[0], pod.TransformRow2[0]));
+            const float sy = glm::length(glm::vec3(pod.TransformRow0[1], pod.TransformRow1[1], pod.TransformRow2[1]));
+            const float sz = glm::length(glm::vec3(pod.TransformRow0[2], pod.TransformRow1[2], pod.TransformRow2[2]));
+            const float scale = std::max({ sx, sy, sz, 0.05f });
+
+            float fade = 1.0f;
+            if (impStartDist > 0.0f && dist < (impStartDist + halfDither)) {
+                fade = std::clamp((dist - (impStartDist - halfDither)) / (2.0f * halfDither), 0.0f, 1.0f);
+            }
+
+            GPUImpostorInstance gpu{};
+            gpu.WorldPos = pos;
+            gpu.Scale = scale;
+            gpu.GroundTintRGBA8 = pod.GroundColorTintRGBA8;
+            gpu.PerInstanceRandom = ComputeSeedRandom01(pod.Seed);
+            gpu.ImpostorFade = fade;
+            gpu.Flags = pod.DensityAndMaskFlags;
+            m_UploadScratch.push_back(gpu);
+        }
+
+        const uint32_t count = static_cast<uint32_t>(m_UploadScratch.size()) - startOffset;
+        if (count == 0u) continue;
+
+        const glm::vec3 ext = 0.5f * glm::max(batch.BoundsMax - batch.BoundsMin, glm::vec3(1.0f));
+        const float billboardRadius = std::clamp(glm::length(ext), 1.5f, 12.0f);
+        pending.push_back(PendingBatch{
+            startOffset,
+            count,
+            batch.ScaleToZeroStart,
+            cullDist,
+            batch.DitherTransitionWidth,
+            billboardRadius,
+            &batch
+        });
+    }
+
+    if (m_UploadScratch.empty() || pending.empty()) {
+        return true;
+    }
+
+    const uint32_t totalInstances = static_cast<uint32_t>(m_UploadScratch.size());
+    if (!EnsureRingSlotCapacity(slot, totalInstances)) {
+        return false;
+    }
+    if (!slot.InstanceBuffer.UpdateData(
+            m_UploadScratch.data(),
+            static_cast<uint64_t>(totalInstances) * sizeof(GPUImpostorInstance),
+            0ull)) {
+        return false;
+    }
+
+    slot.InstanceWriteOffset = totalInstances;
+    slot.SetCursor = 0u;
+    for (const auto& pb : pending) {
+        nri::DescriptorSet* set = AllocateOrReuseSet(slot);
+        if (!set) break;
+        if (!slot.DescriptorPool.UpdateStructuredBuffer(set, 0u, 0u, slot.InstanceBuffer.GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(set, 1u, 0u, pb.Source->ImpostorAlbedoTexture->GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(set, 2u, 0u, pb.Source->ImpostorNormalTexture->GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(set, 3u, 0u, pb.Source->ImpostorDepthTexture->GetSRV()) ||
+            !slot.DescriptorPool.UpdateSampler(set, 4u, 0u, m_LinearSampler.GetNative())) {
+            return false;
+        }
+        m_PreparedBatches.push_back(PreparedBatch{
+            pb.Offset,
+            pb.Count,
+            pb.ScaleToZeroStart,
+            pb.CullDistance,
+            pb.DitherTransitionWidth,
+            pb.BillboardRadius,
+            set
+        });
+    }
+    return true;
+}
+
+bool FoliageImpostorPass::DeclareGraphReads(RenderGraph& graph, const char* passName, const RenderWorld& world) {
+    if (!m_Initialized || !passName) return true;
+    if (m_PreparedBatches.empty()) return true;
+
+    for (const auto& batch : world.InstancedBatches) {
+        if (!BatchHasValidImpostor(batch)) continue;
         nri::Descriptor* albSRV = batch.ImpostorAlbedoTexture->GetSRV();
         nri::Descriptor* nrmSRV = batch.ImpostorNormalTexture->GetSRV();
         nri::Descriptor* depSRV = batch.ImpostorDepthTexture->GetSRV();
@@ -270,12 +385,13 @@ bool FoliageImpostorPass::DeclareGraphReads(RenderGraph& graph, const char* pass
             return false;
         }
     }
-    if (maxInstances == 0u) return true;
+    for (const auto& pb : m_PreparedBatches) {
+        if (pb.DescriptorSet && !graph.DeclareRead(passName, pb.DescriptorSet)) {
+            return false;
+        }
+    }
 
     auto& slot = m_Slots[m_RingIndex];
-    if (!EnsureRingSlotCapacity(slot, maxInstances)) {
-        return false;
-    }
     return graph.DeclareBuffer(passName, slot.InstanceBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
 }
 
@@ -321,6 +437,9 @@ bool FoliageImpostorPass::RenderImpostors(RHI::RHICommandBuffer& cmd,
     if (!m_Initialized || !cmd.IsRecording() || colorAttachmentFormats.empty()) {
         return false;
     }
+    if (m_PreparedBatches.empty()) {
+        return true;
+    }
 
     nri::Pipeline* pso = GetOrCreatePipeline(colorAttachmentFormats, depthFormat, sampleCount, reversedZ);
     if (!pso) {
@@ -336,99 +455,30 @@ bool FoliageImpostorPass::RenderImpostors(RHI::RHICommandBuffer& cmd,
         ? glm::normalize(dirLight.Direction)
         : glm::vec3(0.0f, 1.0f, 0.0f);
 
-    bool pipelineBound = false;
+    cmd.SetDescriptorPool(slot.DescriptorPool.GetNative());
+    cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
+    cmd.SetPipeline(pso);
 
-    for (const auto& batch : world.InstancedBatches) {
-        if (!BatchHasValidImpostor(batch)) continue;
+    for (const auto& pb : m_PreparedBatches) {
+        if (!pb.DescriptorSet || pb.InstanceCount == 0u) continue;
 
-        const float impStartDist = (batch.LODCount >= 2u)
-            ? batch.LODDistances[std::min<uint32_t>(batch.LODCount - 1u, 3u)]
-            : 0.0f;
-        const float cullDist = std::max(impStartDist + 1.0f, batch.CullDistance);
-        const float halfDither = std::max(0.5f, batch.DitherTransitionWidth * 0.5f);
-
-        m_UploadScratch.clear();
-        const auto& instances = *batch.Instances;
-        for (size_t i = 0u; i < instances.size(); ++i) {
-            if (!IsInstanceBitVisible(batch, i)) continue;
-            const auto& pod = instances[i];
-            if ((pod.DensityAndMaskFlags & 1u) == 0u) continue;
-
-            const glm::vec3 pos(pod.TransformRow0[3], pod.TransformRow1[3], pod.TransformRow2[3]);
-            const float dist = glm::length(pos - camPos);
-            if (dist >= cullDist) continue;
-            if (impStartDist > 0.0f && dist < (impStartDist - halfDither)) continue;
-
-            const float sx = glm::length(glm::vec3(pod.TransformRow0[0], pod.TransformRow1[0], pod.TransformRow2[0]));
-            const float sy = glm::length(glm::vec3(pod.TransformRow0[1], pod.TransformRow1[1], pod.TransformRow2[1]));
-            const float sz = glm::length(glm::vec3(pod.TransformRow0[2], pod.TransformRow1[2], pod.TransformRow2[2]));
-            const float scale = std::max({ sx, sy, sz, 0.05f });
-
-            float fade = 1.0f;
-            if (impStartDist > 0.0f && dist < (impStartDist + halfDither)) {
-                fade = std::clamp((dist - (impStartDist - halfDither)) / (2.0f * halfDither), 0.0f, 1.0f);
-            }
-
-            GPUImpostorInstance gpu{};
-            gpu.WorldPos = pos;
-            gpu.Scale = scale;
-            gpu.GroundTintRGBA8 = pod.GroundColorTintRGBA8;
-            gpu.PerInstanceRandom = ComputeSeedRandom01(pod.Seed);
-            gpu.ImpostorFade = fade;
-            gpu.Flags = pod.DensityAndMaskFlags;
-            m_UploadScratch.push_back(gpu);
-        }
-
-        if (m_UploadScratch.empty()) continue;
-
-        const uint32_t batchCount = static_cast<uint32_t>(m_UploadScratch.size());
-        if (slot.InstanceWriteOffset + batchCount > slot.InstanceCapacity) {
-            break;
-        }
-        if (!slot.InstanceBuffer.UpdateData(
-                m_UploadScratch.data(),
-                static_cast<uint64_t>(batchCount) * sizeof(GPUImpostorInstance),
-                static_cast<uint64_t>(slot.InstanceWriteOffset) * sizeof(GPUImpostorInstance))) {
-            return false;
-        }
-
-        nri::DescriptorSet* set = AllocateOrReuseSet(slot);
-        if (!set) break;
-
-        if (!slot.DescriptorPool.UpdateStructuredBuffer(set, 0u, 0u, slot.InstanceBuffer.GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(set, 1u, 0u, batch.ImpostorAlbedoTexture->GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(set, 2u, 0u, batch.ImpostorNormalTexture->GetSRV()) ||
-            !slot.DescriptorPool.UpdateTexture(set, 3u, 0u, batch.ImpostorDepthTexture->GetSRV()) ||
-            !slot.DescriptorPool.UpdateSampler(set, 4u, 0u, m_LinearSampler.GetNative())) {
-            return false;
-        }
-
-        if (!pipelineBound) {
-            cmd.SetDescriptorPool(slot.DescriptorPool.GetNative());
-            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-            cmd.SetPipeline(pso);
-            pipelineBound = true;
-        }
-
-        const glm::vec3 ext = 0.5f * glm::max(batch.BoundsMax - batch.BoundsMin, glm::vec3(1.0f));
-        const float billboardRadius = std::clamp(glm::length(ext), 1.5f, 12.0f);
         const uint32_t grid = 8u;
-        const uint32_t packed = (slot.InstanceWriteOffset << 8u) | (grid & 0xFFu);
+        const uint32_t packed = (pb.InstanceOffset << 8u) | (grid & 0xFFu);
 
         FoliageImpostorPushConstants push{};
         push.ViewProj = viewProj;
-        push.CameraPosAndPacked = glm::vec4(camPos, PackUintAsFloatBits(packed));
+        push.CameraPos = camPos;
+        push.PackedOffsetAndGrid = packed;
         push.SunDirAndIntensity = glm::vec4(sunDir, dirLight.Intensity);
         push.SunColorAndAmbient = glm::vec4(dirLight.Color, dirLight.AmbientIntensity);
-        push.FadeAndParams = glm::vec4(batch.ScaleToZeroStart, cullDist, batch.DitherTransitionWidth, billboardRadius);
+        push.FadeAndParams = glm::vec4(pb.ScaleToZeroStart, pb.CullDistance, pb.DitherTransitionWidth, pb.BillboardRadius);
 
-        cmd.SetDescriptorSet(nri::BindPoint::GRAPHICS, 0u, set);
+        RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0u, pb.DescriptorSet, nri::BindPoint::GRAPHICS);
         cmd.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::GRAPHICS);
-        cmd.Draw(6u, batchCount, 0u, 0u);
+        cmd.Draw(6u, pb.InstanceCount, 0u, 0u);
 
-        slot.InstanceWriteOffset += batchCount;
         outDrawCalls += 1u;
-        outInstanceCount += batchCount;
+        outInstanceCount += pb.InstanceCount;
     }
 
     return true;

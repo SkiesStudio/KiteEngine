@@ -488,6 +488,13 @@ namespace Kite::Passes {
             fs.OpaqueBatchesPrepared = true;
             ++fs.OpaqueBatchPrepCount;
         }
+        if (m_FoliageImpostorPass && context.World && context.Camera &&
+            m_FoliageImpostorPass->HasEligibleImpostors(*context.World)) {
+            const glm::vec3 camPos3(fs.SceneConstants.CameraPosition);
+            if (!m_FoliageImpostorPass->PrepareImpostors(*context.World, *context.Camera, &camPos3)) {
+                return RenderPassResult::Failed("OpaqueAndSky: foliage impostor preparation failed");
+            }
+        }
         auto& graph = *context.Graph;
         if (!DeclareForwardSceneReads(graph, "OpaqueAndSky", fs)) {
             return RenderPassResult::Failed("OpaqueAndSky: forward resource declaration failed");
