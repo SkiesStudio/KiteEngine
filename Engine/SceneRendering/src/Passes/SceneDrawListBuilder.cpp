@@ -559,8 +559,24 @@ namespace Kite::Passes {
                 glm::length(glm::vec3(worldMat[2]))
             }));
             const float localWpoMargin = std::max(0.0f, meshInst.MaxWPOExtent) / minAxisScale;
-            const glm::vec3 frustumMin = mesh->GetBoundingMin() - glm::vec3(localWpoMargin);
-            const glm::vec3 frustumMax = mesh->GetBoundingMax() + glm::vec3(localWpoMargin);
+            glm::vec3 frustumMin = mesh->GetBoundingMin() - glm::vec3(localWpoMargin);
+            glm::vec3 frustumMax = mesh->GetBoundingMax() + glm::vec3(localWpoMargin);
+            for (const auto& sd : world.SplineDeforms) {
+                if (sd.WorldMeshIndex == static_cast<uint32_t>(meshIdx) && sd.Samples && !sd.Samples->empty()) {
+                    const glm::vec3 halfExt = 0.5f * (mesh->GetBoundingMax() - mesh->GetBoundingMin());
+                    const float pad = std::max({ halfExt.x, halfExt.y, halfExt.z }) +
+                                      std::abs(sd.LateralOffset) + std::abs(sd.VerticalOffset) + localWpoMargin;
+                    glm::vec3 sMin(1e30f), sMax(-1e30f);
+                    for (const auto& smp : *sd.Samples) {
+                        const glm::vec3 p(smp.PositionAndArcLength.x, smp.PositionAndArcLength.y, smp.PositionAndArcLength.z);
+                        sMin = glm::min(sMin, p);
+                        sMax = glm::max(sMax, p);
+                    }
+                    frustumMin = sMin - glm::vec3(pad);
+                    frustumMax = sMax + glm::vec3(pad);
+                    break;
+                }
+            }
             const bool frustumVisible = FrustumIntersectsBounds(frustumVP, worldMat, frustumMin, frustumMax);
             const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
                 ? static_cast<float>(++nextSubsurfaceKey)

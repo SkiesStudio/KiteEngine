@@ -2474,3 +2474,39 @@ add_test(
 )
 set_tests_properties(KiteM44NaniteLandscapeTests_GPU PROPERTIES LABELS "m44;nanite;terrain;gpu" TIMEOUT 180)
 set_tests_properties(KiteM44LiveVPAGAndLWCTests_GPU PROPERTIES LABELS "m44;nanite;lwc;gpu;validation" TIMEOUT 300)
+
+add_executable(KiteM44NaniteFoliageAndSplineTests
+    src/Test_M44NaniteFoliageAndSpline.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+    ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
+)
+target_include_directories(KiteM44NaniteFoliageAndSplineTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+)
+target_link_libraries(KiteM44NaniteFoliageAndSplineTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM44NaniteFoliageAndSplineTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM44NaniteFoliageAndSplineTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM44NaniteFoliageAndSplineTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM44NaniteFoliageAndSplineTests
+    COMMAND KiteM44NaniteFoliageAndSplineTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44NaniteFoliageAndSplineTests PROPERTIES LABELS "m44;nanite;foliage;spline;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM44NaniteFoliageAndSplineTests_GPU
+    COMMAND KiteM44NaniteFoliageAndSplineTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44NaniteFoliageAndSplineTests_GPU PROPERTIES LABELS "m44;nanite;foliage;spline;gpu;validation" TIMEOUT 300)
