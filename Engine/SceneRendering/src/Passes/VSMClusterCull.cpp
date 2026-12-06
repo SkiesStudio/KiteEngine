@@ -87,6 +87,9 @@ namespace Kite::Passes {
 
         m_IndirectArgsBuffer.Shutdown();
         m_FallbackSpace8Buffer.Shutdown();
+        m_DummyVGInstDescBuffer.Shutdown();
+        m_DummyVGUintBuffer.Shutdown();
+        m_DummyVGPageTableBuffer.Shutdown();
         m_DummyVPAGRequestBuffer.Shutdown();
         m_CullCountersBuffer.Shutdown();
         m_HWQueueBuffer.Shutdown();
@@ -133,7 +136,7 @@ namespace Kite::Passes {
             s2Ranges[0] = { 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 3u, uavCount, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
-            nri::DescriptorRangeDesc s8Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 8u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -165,7 +168,7 @@ namespace Kite::Passes {
             return true;
         };
 
-        if (!buildLayout(8u, m_CullLayout) || !buildLayout(7u, m_TraverseLayout)) {
+        if (!buildLayout(9u, m_CullLayout) || !buildLayout(8u, m_TraverseLayout)) {
             return false;
         }
 
@@ -259,6 +262,12 @@ namespace Kite::Passes {
                 8u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMCullCounters")) ||
             !m_DummyVPAGRequestBuffer.Init(RHI::RHIBufferDesc::Structured(
                 4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "VSMDummyVPAGReq")) ||
+            !m_DummyVGPageTableBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUPageTableEntry), false, RHI::RHIMemoryLocation::Device, "VSMDummyVGPageTable")) ||
+            !m_DummyVGUintBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "VSMDummyVGUint")) ||
+            !m_DummyVGInstDescBuffer.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUInstanceStreamingDesc), false, RHI::RHIMemoryLocation::Device, "VSMDummyVGInstDesc")) ||
             !m_FallbackSpace8Buffer.Init(RHI::RHIBufferDesc::Structured(
                 1u, 256u, false, RHI::RHIMemoryLocation::Device, "VSMFallbackSpace8")) ||
             !m_IndirectArgsBuffer.Init(argsDesc)) {
@@ -274,8 +283,8 @@ namespace Kite::Passes {
             auto& slot = m_Slots[i];
             RHI::RHIDescriptorPoolDesc poolDesc{};
             poolDesc.MaxDescriptorSets = 8u;
-            poolDesc.MaxStructuredBuffers = 24u;
-            poolDesc.MaxStorageStructuredBuffers = 24u;
+            poolDesc.MaxStructuredBuffers = 48u;
+            poolDesc.MaxStorageStructuredBuffers = 48u;
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
             poolDesc.DebugName = "VSMClusterCullPool_" + std::to_string(i);
             if (!slot.Pool.Init(poolDesc)) {
@@ -410,14 +419,40 @@ namespace Kite::Passes {
             GetName(), m_Owner->m_IndirectArgsBuffer.AcquireLease(),
             RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::ArgumentBuffer, RenderGraph::Access::Write, false);
 
-        if (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid()) {
+        const bool hasLiveVG = f.VGBindings && f.VGBindings->Active &&
+            f.VGBindings->PageTable && f.VGBindings->PageTable->IsValid() &&
+            f.VGBindings->GroupResidencyMask && f.VGBindings->GroupResidencyMask->IsValid() &&
+            f.VGBindings->ClusterPageMap && f.VGBindings->ClusterPageMap->IsValid() &&
+            f.VGBindings->GroupPageMap && f.VGBindings->GroupPageMap->IsValid() &&
+            f.VGBindings->InstanceStreaming && f.VGBindings->InstanceStreaming->IsValid() &&
+            f.VGBindings->PageReqHashKeys && f.VGBindings->PageReqHashKeys->IsValid() &&
+            f.VGBindings->PageReqHashPriorities && f.VGBindings->PageReqHashPriorities->IsValid();
+
+        if (hasLiveVG) {
+            (void)graph.DeclareBuffer(GetName(), f.VGBindings->PageTable->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), f.VGBindings->GroupResidencyMask->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), f.VGBindings->ClusterPageMap->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), f.VGBindings->GroupPageMap->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), f.VGBindings->InstanceStreaming->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
             (void)graph.DeclareBuffer(
-                GetName(), f.VPAGPageRequestBuffer->AcquireLease(),
-                RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
-        } else {
-            (void)graph.DeclareBuffer(
-                GetName(), m_Owner->m_DummyVPAGRequestBuffer.AcquireLease(),
+                GetName(), f.VGBindings->PageReqHashKeys->AcquireLease(),
                 RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+            (void)graph.DeclareBuffer(
+                GetName(), f.VGBindings->PageReqHashPriorities->AcquireLease(),
+                RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+        } else {
+            (void)graph.DeclareBuffer(GetName(), m_Owner->m_DummyVGPageTableBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), m_Owner->m_DummyVGUintBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            (void)graph.DeclareBuffer(GetName(), m_Owner->m_DummyVGInstDescBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            if (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid()) {
+                (void)graph.DeclareBuffer(
+                    GetName(), f.VPAGPageRequestBuffer->AcquireLease(),
+                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
+            } else {
+                (void)graph.DeclareBuffer(
+                    GetName(), m_Owner->m_DummyVPAGRequestBuffer.AcquireLease(),
+                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+            }
         }
 
         if (f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
@@ -460,25 +495,40 @@ namespace Kite::Passes {
             mgr->GetVirtualPageTableBuffer().GetSRV(),
             mgr->GetDirtyPyramidBuffer().GetSRV()
         };
-        nri::Descriptor* vpagUav = (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid())
-            ? f.VPAGPageRequestBuffer->GetUAV()
+        const bool hasLiveVG = f.VGBindings && f.VGBindings->Active &&
+            f.VGBindings->PageTable && f.VGBindings->PageTable->IsValid() &&
+            f.VGBindings->GroupResidencyMask && f.VGBindings->GroupResidencyMask->IsValid() &&
+            f.VGBindings->ClusterPageMap && f.VGBindings->ClusterPageMap->IsValid() &&
+            f.VGBindings->GroupPageMap && f.VGBindings->GroupPageMap->IsValid() &&
+            f.VGBindings->InstanceStreaming && f.VGBindings->InstanceStreaming->IsValid() &&
+            f.VGBindings->PageReqHashKeys && f.VGBindings->PageReqHashKeys->IsValid() &&
+            f.VGBindings->PageReqHashPriorities && f.VGBindings->PageReqHashPriorities->IsValid();
+
+        nri::Descriptor* vpagKeysUav = hasLiveVG
+            ? f.VGBindings->PageReqHashKeys->GetUAV()
+            : ((f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid())
+                ? f.VPAGPageRequestBuffer->GetUAV()
+                : m_Owner->m_DummyVPAGRequestBuffer.GetUAV());
+        nri::Descriptor* vpagPrioUav = hasLiveVG
+            ? f.VGBindings->PageReqHashPriorities->GetUAV()
             : m_Owner->m_DummyVPAGRequestBuffer.GetUAV();
 
-        const std::array<nri::Descriptor*, 8> s2CullUavs = {
+        const std::array<nri::Descriptor*, 9> s2CullUavs = {
             m_Owner->m_NodeQueueA.GetUAV(),
             m_Owner->m_NodeQueueB.GetUAV(),
             m_Owner->m_SelectedClustersBuffer.GetUAV(),
             m_Owner->m_SWQueueBuffer.GetUAV(),
             m_Owner->m_HWQueueBuffer.GetUAV(),
             m_Owner->m_CullCountersBuffer.GetUAV(),
-            vpagUav,
+            vpagKeysUav,
+            vpagPrioUav,
             m_Owner->m_IndirectArgsBuffer.GetUAV()
         };
-        const std::span<nri::Descriptor* const> s2TravUavs(s2CullUavs.data(), 7u);
+        const std::span<nri::Descriptor* const> s2TravUavs(s2CullUavs.data(), 8u);
 
         if (!s2Srvs[0] || !s2Srvs[1] || !s2Srvs[2] ||
             !s2CullUavs[0] || !s2CullUavs[1] || !s2CullUavs[2] || !s2CullUavs[3] ||
-            !s2CullUavs[4] || !s2CullUavs[5] || !s2CullUavs[6] || !s2CullUavs[7]) {
+            !s2CullUavs[4] || !s2CullUavs[5] || !s2CullUavs[6] || !s2CullUavs[7] || !s2CullUavs[8]) {
             return RenderPassResult::Failed("VSMClusterCull: missing space2 descriptor handles");
         }
         const bool s2SrvDirty = (slot.LastS2SRVs[0] != s2Srvs[0] || slot.LastS2SRVs[1] != s2Srvs[1] || slot.LastS2SRVs[2] != s2Srvs[2]);
@@ -490,7 +540,7 @@ namespace Kite::Passes {
             for (size_t i = 0u; i < 3u; ++i) slot.LastS2SRVs[i] = s2Srvs[i];
         }
         bool s2UavDirty = false;
-        for (size_t i = 0u; i < 8u; ++i) {
+        for (size_t i = 0u; i < 9u; ++i) {
             if (slot.LastS2CullUAVs[i] != s2CullUavs[i]) {
                 s2UavDirty = true;
                 break;
@@ -501,26 +551,42 @@ namespace Kite::Passes {
                 !slot.Pool.UpdateBufferRange(slot.TraverseSpace2Set, 1u, 0u, s2TravUavs)) {
                 return RenderPassResult::Failed("VSMClusterCull: failed updating space2 UAVs");
             }
-            for (size_t i = 0u; i < 8u; ++i) slot.LastS2CullUAVs[i] = s2CullUavs[i];
+            for (size_t i = 0u; i < 9u; ++i) slot.LastS2CullUAVs[i] = s2CullUavs[i];
         }
 
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
         const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
-        const std::array<nri::Descriptor*, 3> s8Srvs = {
+        const std::array<nri::Descriptor*, 8> s8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
-            useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV()
+            useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
+            hasLiveVG ? f.VGBindings->PageTable->GetSRV() : m_Owner->m_DummyVGPageTableBuffer.GetSRV(),
+            hasLiveVG ? f.VGBindings->GroupResidencyMask->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
+            hasLiveVG ? f.VGBindings->ClusterPageMap->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
+            hasLiveVG ? f.VGBindings->GroupPageMap->GetSRV() : m_Owner->m_DummyVGUintBuffer.GetSRV(),
+            hasLiveVG ? f.VGBindings->InstanceStreaming->GetSRV() : m_Owner->m_DummyVGInstDescBuffer.GetSRV()
         };
-        if (!s8Srvs[0] || !s8Srvs[1] || !s8Srvs[2]) {
+        bool s8Missing = false;
+        for (auto* d : s8Srvs) {
+            if (!d) s8Missing = true;
+        }
+        if (s8Missing) {
             return RenderPassResult::Failed("VSMClusterCull: missing space8 descriptor handles");
         }
-        if (slot.LastS8SRVs[0] != s8Srvs[0] || slot.LastS8SRVs[1] != s8Srvs[1] || slot.LastS8SRVs[2] != s8Srvs[2]) {
+        bool s8Dirty = false;
+        for (size_t i = 0u; i < 8u; ++i) {
+            if (slot.LastS8SRVs[i] != s8Srvs[i]) {
+                s8Dirty = true;
+                break;
+            }
+        }
+        if (s8Dirty) {
             if (!slot.Pool.UpdateBufferRange(slot.CullSpace8Set, 0u, 0u, s8Srvs) ||
                 !slot.Pool.UpdateBufferRange(slot.TraverseSpace8Set, 0u, 0u, s8Srvs)) {
                 return RenderPassResult::Failed("VSMClusterCull: failed updating space8 descriptor sets");
             }
-            for (size_t i = 0u; i < 3u; ++i) slot.LastS8SRVs[i] = s8Srvs[i];
+            for (size_t i = 0u; i < 8u; ++i) slot.LastS8SRVs[i] = s8Srvs[i];
         }
         return {};
     }
@@ -556,10 +622,31 @@ namespace Kite::Passes {
         cmd.KeepAlive(m_Owner->m_HWQueueBuffer.AcquireLease());
         cmd.KeepAlive(m_Owner->m_CullCountersBuffer.AcquireLease());
         cmd.KeepAlive(m_Owner->m_IndirectArgsBuffer.AcquireLease());
-        if (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid()) {
-            cmd.KeepAlive(f.VPAGPageRequestBuffer->AcquireLease());
+        const bool hasLiveVG = f.VGBindings && f.VGBindings->Active &&
+            f.VGBindings->PageTable && f.VGBindings->PageTable->IsValid() &&
+            f.VGBindings->GroupResidencyMask && f.VGBindings->GroupResidencyMask->IsValid() &&
+            f.VGBindings->ClusterPageMap && f.VGBindings->ClusterPageMap->IsValid() &&
+            f.VGBindings->GroupPageMap && f.VGBindings->GroupPageMap->IsValid() &&
+            f.VGBindings->InstanceStreaming && f.VGBindings->InstanceStreaming->IsValid() &&
+            f.VGBindings->PageReqHashKeys && f.VGBindings->PageReqHashKeys->IsValid() &&
+            f.VGBindings->PageReqHashPriorities && f.VGBindings->PageReqHashPriorities->IsValid();
+        if (hasLiveVG) {
+            cmd.KeepAlive(f.VGBindings->PageTable->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->GroupResidencyMask->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->ClusterPageMap->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->GroupPageMap->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->InstanceStreaming->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->PageReqHashKeys->AcquireLease());
+            cmd.KeepAlive(f.VGBindings->PageReqHashPriorities->AcquireLease());
         } else {
-            cmd.KeepAlive(m_Owner->m_DummyVPAGRequestBuffer.AcquireLease());
+            cmd.KeepAlive(m_Owner->m_DummyVGPageTableBuffer.AcquireLease());
+            cmd.KeepAlive(m_Owner->m_DummyVGUintBuffer.AcquireLease());
+            cmd.KeepAlive(m_Owner->m_DummyVGInstDescBuffer.AcquireLease());
+            if (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid()) {
+                cmd.KeepAlive(f.VPAGPageRequestBuffer->AcquireLease());
+            } else {
+                cmd.KeepAlive(m_Owner->m_DummyVPAGRequestBuffer.AcquireLease());
+            }
         }
         if (f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
             f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u) {
@@ -575,7 +662,7 @@ namespace Kite::Passes {
         }
 
         const uint32_t viewCount = static_cast<uint32_t>(std::min<size_t>(mgr->GetViews().size(), kVSMMaxTotalViews));
-        const bool hasVPAG = (f.VPAGPageRequestBuffer && f.VPAGPageRequestBuffer->IsValid());
+        const bool hasVPAG = hasLiveVG;
         VSMCullPushConstants pc{};
         pc.InstanceCount = f.InstanceCount;
         pc.ViewCount = viewCount;
@@ -632,7 +719,8 @@ namespace Kite::Passes {
                 addComputeUAVBuffer(b, m_Owner->m_SWQueueBuffer.GetNative());
                 addComputeUAVBuffer(b, m_Owner->m_HWQueueBuffer.GetNative());
                 if (hasVPAG) {
-                    addComputeUAVBuffer(b, f.VPAGPageRequestBuffer->GetNative());
+                    addComputeUAVBuffer(b, f.VGBindings->PageReqHashKeys->GetNative());
+                    addComputeUAVBuffer(b, f.VGBindings->PageReqHashPriorities->GetNative());
                 }
                 cmd.PipelineBarrier(b);
             }
@@ -682,7 +770,8 @@ namespace Kite::Passes {
                         addComputeUAVBuffer(postTraverse, m_Owner->m_SWQueueBuffer.GetNative());
                         addComputeUAVBuffer(postTraverse, m_Owner->m_HWQueueBuffer.GetNative());
                         if (hasVPAG) {
-                            addComputeUAVBuffer(postTraverse, f.VPAGPageRequestBuffer->GetNative());
+                            addComputeUAVBuffer(postTraverse, f.VGBindings->PageReqHashKeys->GetNative());
+                            addComputeUAVBuffer(postTraverse, f.VGBindings->PageReqHashPriorities->GetNative());
                         }
                     }
                     cmd.PipelineBarrier(postTraverse);

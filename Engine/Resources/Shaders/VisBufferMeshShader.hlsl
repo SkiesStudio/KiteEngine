@@ -29,6 +29,7 @@ ByteAddressBuffer                      g_GeometryArena         : register(t2, sp
 StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, space8);
 StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
 ByteAddressBuffer                      g_DeformedArena         : register(t5, space8);
+ByteAddressBuffer                      g_VGPagePool            : register(t6, space8);
 
 #ifdef KITE_VIS_CUTOUT
 struct GPUBindlessMaterialRecord {
@@ -227,58 +228,87 @@ void MSMain(
     uint selectedIdx = (gid.x < p.ClusterCount) ? p.OrigClusterIdx[gid.x] : 0u;
     GPUSelectedCluster sc = g_SelectedClusters[selectedIdx];
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
-    uint triCount = (gid.x < p.ClusterCount) ? min(sc.IndexCount / 3u, KITE_MESH_MAX_TRIS) : 0u;
+    bool isVPAG = ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u) && !isDeformed;
+    uint triCount = 0u;
+    uint uniqueVertCount = 0u;
 
-    uint3 triGlobalVerts = uint3(0u, 0u, 0u);
-    if (gtid < triCount) {
-        uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
-        uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
-        triGlobalVerts = uint3(
-            uint(max(0, sc.BaseVertex + int(triIdx.x))),
-            uint(max(0, sc.BaseVertex + int(triIdx.y))),
-            uint(max(0, sc.BaseVertex + int(triIdx.z))));
-        InsertUniqueVertex(triGlobalVerts.x);
-        InsertUniqueVertex(triGlobalVerts.y);
-        InsertUniqueVertex(triGlobalVerts.z);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (gs_HashKey[gtid] != 0xFFFFFFFFu) {
-        uint localV = 0u;
-        InterlockedAdd(gs_UniqueVertCount, 1u, localV);
-        if (localV < KITE_MESH_MAX_VERTS) {
-            gs_HashVal[gtid] = localV;
-            gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
-        } else {
-            gs_OverflowFallback = 1u;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    uint uniqueVertCount = min(gs_UniqueVertCount, KITE_MESH_MAX_VERTS);
-    if (gtid < triCount) {
-        gs_TriLocalIndices[gtid] = uint3(
-            LookupLocalVertex(triGlobalVerts.x),
-            LookupLocalVertex(triGlobalVerts.y),
-            LookupLocalVertex(triGlobalVerts.z));
-    }
-
-    // Transform each unique vertex in the cluster EXACTLY ONCE
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
-    if (gtid < uniqueVertCount) {
-        uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
-        float3 localPos = isDeformed
-            ? asfloat(g_DeformedArena.Load3(posByte))
-            : asfloat(g_GeometryArena.Load3(posByte));
-        float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
-        gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+    if (isVPAG) {
+        if (gid.x < p.ClusterCount) {
+            KiteVirtualGeometryPageHeader ph = KiteLoadVirtualGeometryPageHeader(g_VGPagePool, sc.FirstIndex);
+            if (ph.Magic == KITE_VPAG_MAGIC && sc.ClusterIndex < ph.ClusterCount) {
+                KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                    g_VGPagePool, sc.FirstIndex, ph.QuantizedHeadersByteOffset, sc.ClusterIndex);
+                triCount = min(qCluster.TriangleCount, KITE_MESH_MAX_TRIS);
+                uniqueVertCount = min(qCluster.VertexCount, KITE_MESH_MAX_VERTS);
+                if (gtid < triCount) {
+                    gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                        g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                }
+                if (gtid < uniqueVertCount) {
+                    KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                        g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                    gs_ClipPos[gtid] = mul(u_ViewProjection, KiteInstanceTransformPoint(inst, qv.Position));
 #ifdef KITE_VIS_CUTOUT
-        gs_TexCoord[gtid] = isDeformed
-            ? asfloat(g_DeformedArena.Load2(posByte + 40u))
-            : asfloat(g_GeometryArena.Load2(posByte + 40u)); // TexCoord at offset 40
+                    gs_TexCoord[gtid] = qv.UV0;
 #endif
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    } else {
+        triCount = (gid.x < p.ClusterCount) ? min(sc.IndexCount / 3u, KITE_MESH_MAX_TRIS) : 0u;
+
+        uint3 triGlobalVerts = uint3(0u, 0u, 0u);
+        if (gtid < triCount) {
+            uint idxByte = (sc.FirstIndex + gtid * 3u) * 4u;
+            uint3 triIdx = isDeformed ? g_DeformedArena.Load3(idxByte) : g_GeometryArena.Load3(idxByte);
+            triGlobalVerts = uint3(
+                uint(max(0, sc.BaseVertex + int(triIdx.x))),
+                uint(max(0, sc.BaseVertex + int(triIdx.y))),
+                uint(max(0, sc.BaseVertex + int(triIdx.z))));
+            InsertUniqueVertex(triGlobalVerts.x);
+            InsertUniqueVertex(triGlobalVerts.y);
+            InsertUniqueVertex(triGlobalVerts.z);
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        if (gs_HashKey[gtid] != 0xFFFFFFFFu) {
+            uint localV = 0u;
+            InterlockedAdd(gs_UniqueVertCount, 1u, localV);
+            if (localV < KITE_MESH_MAX_VERTS) {
+                gs_HashVal[gtid] = localV;
+                gs_UniqueVertGlobalIdx[localV] = gs_HashKey[gtid];
+            } else {
+                gs_OverflowFallback = 1u;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        uniqueVertCount = min(gs_UniqueVertCount, KITE_MESH_MAX_VERTS);
+        if (gtid < triCount) {
+            gs_TriLocalIndices[gtid] = uint3(
+                LookupLocalVertex(triGlobalVerts.x),
+                LookupLocalVertex(triGlobalVerts.y),
+                LookupLocalVertex(triGlobalVerts.z));
+        }
+
+        // Transform each unique vertex in the cluster EXACTLY ONCE
+        if (gtid < uniqueVertCount) {
+            uint posByte = gs_UniqueVertGlobalIdx[gtid] * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
+            float3 localPos = isDeformed
+                ? asfloat(g_DeformedArena.Load3(posByte))
+                : asfloat(g_GeometryArena.Load3(posByte));
+            float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
+            gs_ClipPos[gtid] = mul(u_ViewProjection, worldPos);
+#ifdef KITE_VIS_CUTOUT
+            gs_TexCoord[gtid] = isDeformed
+                ? asfloat(g_DeformedArena.Load2(posByte + 40u))
+                : asfloat(g_GeometryArena.Load2(posByte + 40u)); // TexCoord at offset 40
+#endif
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
-    GroupMemoryBarrierWithGroupSync();
 
     float2 viewportSize = float2(
         float(u_VisRasterPush.PackedViewport & 0xFFFFu),

@@ -17,6 +17,7 @@ add_library(KiteSceneRendering OBJECT
     src/SceneMeshResourceResolver.cpp
     src/MaterialTextureCache.cpp
     src/RHISceneRenderer.cpp
+    src/RHISceneRenderer_VirtualGeometry.cpp
     src/RHISceneRendererAccessors.cpp
     src/RHISceneRendererView.cpp
     src/RHISceneRendererPasses.cpp
@@ -80,6 +81,7 @@ add_library(KiteSceneRendering OBJECT
     src/VirtualGeometryStreamer_Streaming.cpp
     src/VirtualGeometryStreamer_AsyncCopy.cpp
     src/VirtualGeometryStreamer_QueriesAndTest.cpp
+    src/VirtualGeometryStreamer_SceneIntegration.cpp
     src/GPUInstanceStream.cpp
     src/GPUInstanceStream_Delta.cpp
     src/GPUIndirectCuller.cpp
@@ -102,6 +104,7 @@ add_library(KiteSceneRendering OBJECT
     src/Passes/VisibilityBufferScenePass_RasterStages.cpp
     src/Passes/VisibilityBufferScenePass_SWDepthStage1.cpp
     src/Passes/VisibilityBufferScenePass_ResolveAndVisualize.cpp
+    src/Passes/VisibilityBufferScenePass_Streaming.cpp
     src/Passes/DecalBufferPass.cpp
     src/Passes/DecalBufferPass_Stages.cpp
     src/Passes/VSMRenderPass.cpp

@@ -8,6 +8,7 @@
 
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
+#include "VirtualGeometryStreamingCommon.hlsli"
 
 #define VSM_DIRTY_PYRAMID_ENTRIES_PER_VIEW 21845u
 #define VSM_VIEW_FLAG_ACTIVE               0x00000001u
@@ -74,18 +75,24 @@ RWStructuredBuffer<VSMTileBinRecord>   g_VSMSWQueue          : register(u6, spac
 RWStructuredBuffer<VSMTileBinRecord>   g_VSMHWQueue          : register(u7, space2);
 // [0]=qACount, [1]=qBCount, [2]=selectedCount, [3]=swBinCount, [4]=hwBinCount,
 // [5]=culledNodes, [6]=dirtyPyrRejected, [7]=vpagRequests
-RWStructuredBuffer<uint>               g_VSMCullCounters     : register(u8, space2);
-RWStructuredBuffer<uint>               g_VSMVPAGPageRequests : register(u9, space2);
+RWStructuredBuffer<uint>               g_VSMCullCounters         : register(u8, space2);
+RWStructuredBuffer<uint>               g_VGPageReqHashKeys       : register(u9, space2);
+RWStructuredBuffer<uint>               g_VGPageReqHashPriorities : register(u10, space2);
 #if !defined(KITE_VSM_TRAVERSE_PASS)
 // [0..3]=TraverseA(dx,1,1,cnt), [4..7]=TraverseB(dx,1,1,cnt),
 // [8..11]=SWDispatch(swBins,1,1,swBins), [12..15]=HWMesh(hwBins,1,1,hwBins),
 // [16..19]=HWDrawIndirect(vertexCount=378, instanceCount=hwBins, firstVert=0, firstInst=0)
-RWStructuredBuffer<uint>               g_VSMIndirectArgs     : register(u10, space2);
+RWStructuredBuffer<uint>               g_VSMIndirectArgs         : register(u11, space2);
 #endif
 
-StructuredBuffer<GPUInstanceData> g_Instances     : register(t0, space8);
-ByteAddressBuffer                 g_GeometryArena : register(t1, space8);
-ByteAddressBuffer                 g_DeformedArena : register(t2, space8);
+StructuredBuffer<GPUInstanceData>          g_Instances            : register(t0, space8);
+ByteAddressBuffer                          g_GeometryArena        : register(t1, space8);
+ByteAddressBuffer                          g_DeformedArena        : register(t2, space8);
+StructuredBuffer<GPUPageTableEntry>        g_VGPageTable          : register(t3, space8);
+StructuredBuffer<uint>                     g_VGGroupResidencyMask : register(t4, space8);
+StructuredBuffer<uint>                     g_VGClusterPageMap     : register(t5, space8);
+StructuredBuffer<uint>                     g_VGGroupPageMap       : register(t6, space8);
+StructuredBuffer<GPUInstanceStreamingDesc> g_VGInstanceStreaming  : register(t7, space8);
 
 int PositiveMod(int value, int modulus) {
     int m = value % modulus;
@@ -633,6 +640,9 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
     GPUInstanceData inst = g_Instances[qn.InstanceIndex];
     VSMViewDesc view = g_VSMViews[qn.ViewIndex];
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
+    bool hasVPAG = ((u_Cull.FlagsAndSWThresh & VSM_CULL_FLAG_HAS_VPAG_REQUESTS) != 0u) &&
+                   ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u) &&
+                   !isDeformed;
     uint dagRoot = inst.ClusterAndReserved.y;
     KiteClusterBVHHeader cbvh;
     if (isDeformed) {
@@ -679,12 +689,6 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
             continue;
         }
 
-        if ((u_Cull.FlagsAndSWThresh & VSM_CULL_FLAG_HAS_VPAG_REQUESTS) != 0u && (slot.Flags & 0x10u) != 0u) {
-            uint reqIdx = 0u;
-            InterlockedAdd(g_VSMCullCounters[7], 1u, reqIdx);
-            InterlockedOr(g_VSMVPAGPageRequests[0], 1u);
-        }
-
         uint leafCount = min(slot.ChildCount, 64u);
         for (uint ci = 0u; ci < leafCount; ++ci) {
             uint idxAddr = dagRoot + cbvh.ClusterIndicesByteOffset + (slot.ChildOffset + ci) * 4u;
@@ -694,6 +698,63 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
                 cnode = KiteLoadDAGNode(g_DeformedArena, dagRoot, cbvh.DAGNodesByteOffset, clusterNodeIdx);
             } else {
                 cnode = KiteLoadDAGNode(g_GeometryArena, dagRoot, cbvh.DAGNodesByteOffset, clusterNodeIdx);
+            }
+
+            uint vpagPageByteOffset = 0u;
+            uint vpagLocalClusterIdx = 0u;
+            bool vpagCoarserFallback = false;
+            if (hasVPAG) {
+                GPUInstanceStreamingDesc sd = g_VGInstanceStreaming[qn.InstanceIndex];
+                if ((sd.Flags & KITE_VG_INSTANCE_FLAG_RESIDENT_ROOT) == 0u || clusterNodeIdx >= sd.ClusterCount) {
+                    continue;
+                }
+                uint packedOwn = g_VGClusterPageMap[sd.ClusterPageMapOffset + clusterNodeIdx];
+                uint ownPage = KiteUnpackVGPageRefPage(packedOwn);
+                vpagLocalClusterIdx = KiteUnpackVGPageRefAux(packedOwn);
+                if (ownPage == 0xFFFFu) {
+                    continue;
+                }
+                uint childPage = 0xFFFFu;
+                if (cnode.LinksAndFlags.z != KITE_VG_INVALID_GROUP_INDEX && cnode.LinksAndFlags.z < sd.GroupCount) {
+                    childPage = KiteUnpackVGPageRefPage(g_VGGroupPageMap[sd.GroupPageMapOffset + cnode.LinksAndFlags.z]);
+                }
+                float parErr = KiteLoadClusterParentError(g_GeometryArena, dagRoot, cbvh.ParentErrorsByteOffset, clusterNodeIdx);
+
+                GPUStreamingNodeDesc sNode;
+                sNode.ParentGroupIndex = cnode.LinksAndFlags.y;
+                sNode.ChildGroupIndex = cnode.LinksAndFlags.z;
+                sNode.OwnAndChildPage = (ownPage & 0xFFFFu) | ((childPage & 0xFFFFu) << 16u);
+                sNode.LevelAndFlags = cnode.IndexRangeAndMeta.z;
+                sNode.SelfError = max(cnode.ConeAxisAndError.w * instScale, 0.0);
+                sNode.ParentError = (parErr >= 1e29) ? 1e30f : max(parErr * instScale, 0.0);
+                sNode.AssetRuntimeID = sd.AssetRuntimeID;
+                sNode.GroupBitBase = sd.GroupBitOffset;
+
+                uint physSlot = KITE_VG_INVALID_PHYSICAL_SLOT;
+                uint outOwnPage = ownPage;
+                uint cutRes = KiteEvaluateStreamingCutNode(
+                    g_VGPageTable,
+                    g_VGGroupResidencyMask,
+                    g_VGPageReqHashKeys,
+                    g_VGPageReqHashPriorities,
+                    sd.PageTableOffset,
+                    KITE_VG_PAGE_REQ_HASH_CAPACITY - 1u,
+                    sNode,
+                    targetErrWorld,
+                    physSlot,
+                    outOwnPage);
+                if (cutRes == 0u) {
+                    continue;
+                }
+                GPUPageTableEntry ownEntry = g_VGPageTable[sd.PageTableOffset + outOwnPage];
+                if ((ownEntry.PhysicalSlotAndFlags & KITE_VG_PAGE_TABLE_FLAG_RESIDENT) == 0u) {
+                    continue;
+                }
+                vpagPageByteOffset = ownEntry.PageByteOffset;
+                vpagCoarserFallback = (cutRes == 2u);
+                if (vpagCoarserFallback) {
+                    AddCullCounterWave(7u);
+                }
             }
 
             if (IsVSMClusterConeCulled(view, inst, cnode.SelfSphere, cnode.ConeApexAndCutoff, cnode.ConeAxisAndError.xyz)) {
@@ -714,12 +775,19 @@ void CSTraverseBVHLevel(uint3 dtid : SV_DispatchThreadID) {
 
             GPUSelectedCluster sc;
             sc.InstanceIndex = qn.InstanceIndex;
-            sc.ClusterIndex = clusterNodeIdx;
-            if (isDeformed) {
+            if (hasVPAG) {
+                sc.ClusterIndex = vpagLocalClusterIdx;
+                sc.FirstIndex = vpagPageByteOffset;
+                sc.BaseVertex = int(clusterNodeIdx);
+                sc.Flags = KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL |
+                           (vpagCoarserFallback ? KITE_SELECTED_CLUSTER_COARSER_CUT : 0u);
+            } else if (isDeformed) {
+                sc.ClusterIndex = clusterNodeIdx;
                 sc.FirstIndex = ((dagRoot + cbvh.IndicesByteOffset) >> 2u) + cnode.IndexRangeAndMeta.x;
                 sc.BaseVertex = asint(inst.ArenaOffsets.x >> 6u);
                 sc.Flags = KITE_SELECTED_CLUSTER_DEFORMED_ARENA;
             } else {
+                sc.ClusterIndex = clusterNodeIdx;
                 sc.FirstIndex = cnode.IndexRangeAndMeta.x;
                 sc.BaseVertex = int(inst.PrimaryGeometryAndMatGen.z);
                 sc.Flags = ((cnode.LinksAndFlags.w & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u)

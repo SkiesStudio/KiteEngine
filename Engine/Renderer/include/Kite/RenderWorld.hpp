@@ -127,6 +127,7 @@ namespace Kite {
 
     struct RenderMeshRecord {
         std::string MeshURI;
+        std::string StreamingKitebinPath;
         UUID MeshSourceUUID = 0;
         std::shared_ptr<const KiteMeshSource> Source;
         std::optional<BuiltinMeshId> BuiltinId;

@@ -20,10 +20,12 @@
 #define KITE_CBVH_SLOT_STRIDE              64u
 #define KITE_CBVH_SLOT_FLAG_VALID          1u
 #define KITE_CBVH_SLOT_FLAG_LEAF           2u
-#define KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM     1u
-#define KITE_DAG_CUT_FLAG_ENABLE_NORMAL_CONE 2u
-#define KITE_DAG_CUT_FLAG_ENABLE_HIZ         4u
-#define KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE 8u
+#define KITE_DAG_CUT_FLAG_ENABLE_FRUSTUM         1u
+#define KITE_DAG_CUT_FLAG_ENABLE_NORMAL_CONE     2u
+#define KITE_DAG_CUT_FLAG_ENABLE_HIZ             4u
+#define KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE     8u
+#define KITE_DAG_CUT_FLAG_ENABLE_VPAG_STREAMING  16u
+#define KITE_DAG_CUT_FLAG_FORCE_VPAG_SW          32u
 #define KITE_BVH_QUEUE_LEGACY_CDAG_BIT       0x80000000u
 #define KITE_BVH_QUEUE_LEAF_SLOT_BIT         0x40000000u
 #define KITE_BVH_QUEUE_SINGLE_CLUSTER_BIT    0x20000000u
@@ -34,6 +36,7 @@
 #define KITE_VIS_MATERIAL_FLAG_CUTOUT         1024u
 #define KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG 2048u
 #define KITE_VIS_MATERIAL_FLAG_DEFORMED_ARENA 4096u
+#define KITE_VIS_MATERIAL_FLAG_VPAG_PAGE_POOL 8192u
 #define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
 #define KITE_CDAG_MAX_GPU_NODES            4096u
 #define KITE_CDAG_MAX_GPU_GROUPS           2048u
@@ -47,6 +50,9 @@
 #define KITE_SELECTED_CLUSTER_QUANTIZED_CDAG 4u
 #define KITE_SELECTED_CLUSTER_SW_RASTER      8u
 #define KITE_SELECTED_CLUSTER_DEFORMED_ARENA 16u
+#define KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL 32u
+
+#include "VirtualGeometryQuantizedDecode.hlsli"
 
 struct GPUClusterDAGHeader {
     uint Magic;
@@ -235,159 +241,6 @@ float KiteComputeDAGProjectedError(float4 localSphere, float localError, GPUInst
         : (worldError * projScalePixels);
 }
 
-struct KiteQuantizedClusterPayloadHeader {
-    uint Magic;
-    uint Version;
-    uint NodeCount;
-    int  QuantizeStepShift;
-    uint HeadersByteOffset;
-    uint VerticesByteOffset;
-    uint TrianglesByteOffset;
-    uint TotalPayloadBytes;
-};
-
-struct KiteQuantizedClusterHeader {
-    int3   Origin;
-    int    QuantizeStepShift;
-    float2 UVMin;
-    float2 UVRange;
-    uint   VertexByteOffset;
-    uint   TriangleByteOffset;
-    uint   VertexCount;
-    uint   TriangleCount;
-};
-
-struct KiteDecodedClusterVertex {
-    float3 Position;
-    float3 Normal;
-    float4 Tangent;
-    float2 UV0;
-    uint   Flags;
-};
-
-inline KiteQuantizedClusterPayloadHeader KiteLoadQuantizedClusterPayloadHeader(ByteAddressBuffer payload, uint baseOffset) {
-    KiteQuantizedClusterPayloadHeader h;
-    uint4 w0 = payload.Load4(baseOffset + 0u);
-    uint4 w1 = payload.Load4(baseOffset + 16u);
-    h.Magic               = w0.x;
-    h.Version             = w0.y;
-    h.NodeCount           = w0.z;
-    h.QuantizeStepShift   = asint(w0.w);
-    h.HeadersByteOffset   = w1.x;
-    h.VerticesByteOffset  = w1.y;
-    h.TrianglesByteOffset = w1.z;
-    h.TotalPayloadBytes   = w1.w;
-    return h;
-}
-
-inline KiteQuantizedClusterHeader KiteLoadQuantizedClusterHeader(ByteAddressBuffer payload, uint baseOffset, uint headersByteOffset, uint nodeIndex) {
-    KiteQuantizedClusterHeader h;
-    uint addr = baseOffset + headersByteOffset + nodeIndex * KITE_CDGQ_QHEADER_STRIDE;
-    uint4 w0 = payload.Load4(addr + 0u);
-    uint4 w1 = payload.Load4(addr + 16u);
-    uint4 w2 = payload.Load4(addr + 32u);
-    h.Origin            = int3(asint(w0.x), asint(w0.y), asint(w0.z));
-    h.QuantizeStepShift = asint(w0.w);
-    h.UVMin             = float2(asfloat(w1.x), asfloat(w1.y));
-    h.UVRange           = float2(asfloat(w1.z), asfloat(w1.w));
-    h.VertexByteOffset  = w2.x;
-    h.TriangleByteOffset = w2.y;
-    h.VertexCount       = w2.z;
-    h.TriangleCount     = w2.w;
-    return h;
-}
-
-inline float3 KiteDecodeOctNormal16(uint octX8, uint octY8) {
-    float2 f = float2(float(octX8), float(octY8)) * (2.0 / 255.0) - 1.0;
-    float3 n = float3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
-    float t = saturate(-n.z);
-    n.x += (n.x >= 0.0) ? -t : t;
-    n.y += (n.y >= 0.0) ? -t : t;
-    float len2 = dot(n, n);
-    return (len2 > 1e-12) ? (n * rsqrt(len2)) : float3(0.0, 0.0, 1.0);
-}
-
-inline void KiteBuildOrthonormalBasis(float3 n, out float3 b0, out float3 b1) {
-    float s = (n.z >= 0.0) ? 1.0 : -1.0;
-    float a = -1.0 / (s + n.z);
-    float b = n.x * n.y * a;
-    b0 = float3(1.0 + s * n.x * n.x * a, s * b, -s * n.x);
-    b1 = float3(b, s + n.y * n.y * a, -n.y);
-}
-
-inline KiteDecodedClusterVertex KiteDecodeQuantizedClusterVertex(
-    ByteAddressBuffer payload,
-    uint baseOffset,
-    KiteQuantizedClusterHeader ch,
-    uint localVertexIndex)
-{
-    uint addr = baseOffset + ch.VertexByteOffset + localVertexIndex * KITE_CDGQ_QVERT_STRIDE;
-    uint3 w = payload.Load3(addr);
-
-    int3 delta = int3(
-        int(w.x & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
-        int((w.x >> 14u) & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
-        int(w.y & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS);
-
-    float step = exp2(float(ch.QuantizeStepShift));
-    KiteDecodedClusterVertex outV;
-    outV.Position = float3(ch.Origin + delta) * step;
-
-    uint octX = (w.y >> 14u) & 0xFFu;
-    uint octY = (w.y >> 22u) & 0xFFu;
-    outV.Normal = KiteDecodeOctNormal16(octX, octY);
-
-    float3 b0, b1;
-    KiteBuildOrthonormalBasis(outV.Normal, b0, b1);
-    float angle = float(w.z & 0x3FFu) * (6.28318530717958647692 / 1024.0);
-    float tanSign = ((w.y >> 30u) & 1u) != 0u ? -1.0 : 1.0;
-    float3 tangentDir = cos(angle) * b0 + sin(angle) * b1;
-    outV.Tangent = float4(tangentDir, tanSign);
-
-    uint uQ = (w.z >> 10u) & 0x7FFu;
-    uint vQ = (w.z >> 21u) & 0x7FFu;
-    outV.UV0 = ch.UVMin + float2(float(uQ), float(vQ)) * (ch.UVRange / 2047.0);
-    outV.Flags = (w.x >> 28u) & 0xFu;
-    return outV;
-}
-
-inline float3 KiteDecodeQuantizedClusterPosition(
-    ByteAddressBuffer payload,
-    uint baseOffset,
-    KiteQuantizedClusterHeader ch,
-    uint localVertexIndex)
-{
-    uint addr = baseOffset + ch.VertexByteOffset + localVertexIndex * KITE_CDGQ_QVERT_STRIDE;
-    uint2 w = payload.Load2(addr);
-
-    int3 delta = int3(
-        int(w.x & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
-        int((w.x >> 14u) & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS,
-        int(w.y & 0x3FFFu) - KITE_CDGQ_DELTA_BIAS);
-
-    float step = exp2(float(ch.QuantizeStepShift));
-    return float3(ch.Origin + delta) * step;
-}
-
-inline uint3 KiteLoadClusterLocalTriangleIndices(
-    ByteAddressBuffer payload,
-    uint baseOffset,
-    KiteQuantizedClusterHeader ch,
-    uint localTriIndex)
-{
-    uint byteIdx = ch.TriangleByteOffset + localTriIndex * 3u;
-    uint aligned = byteIdx & ~3u;
-    uint shift = byteIdx - aligned;
-    uint w0 = payload.Load(baseOffset + aligned);
-    uint w1 = (shift > 1u) ? payload.Load(baseOffset + aligned + 4u) : 0u;
-    uint i0 = (w0 >> (shift * 8u)) & 0xFFu;
-    uint byte1 = shift + 1u;
-    uint i1 = (byte1 < 4u) ? ((w0 >> (byte1 * 8u)) & 0xFFu) : ((w1 >> ((byte1 - 4u) * 8u)) & 0xFFu);
-    uint byte2 = shift + 2u;
-    uint i2 = (byte2 < 4u) ? ((w0 >> (byte2 * 8u)) & 0xFFu) : ((w1 >> ((byte2 - 4u) * 8u)) & 0xFFu);
-    return uint3(i0, i1, i2);
-}
-
 struct KiteClusterBVHHeader {
     uint Magic;
     uint Version;
@@ -457,7 +310,11 @@ inline float KiteLoadClusterParentError(ByteAddressBuffer buf, uint baseOffset, 
     return asfloat(buf.Load(baseOffset + parentErrorsOffset + dagNodeIndex * 4u));
 }
 
-inline bool KiteClusterBVHSlotMayContainCut(KiteClusterBVHChildSlot slot, GPUInstanceData inst, DAGCutConstants cut) {
+inline bool KiteClusterBVHSlotMayContainCut(
+    KiteClusterBVHChildSlot slot,
+    GPUInstanceData inst,
+    DAGCutConstants cut,
+    bool allowCoarserAncestorFallback = false) {
     if ((slot.Flags & KITE_CBVH_SLOT_FLAG_VALID) == 0u || slot.ChildCount == 0u) {
         return false;
     }
@@ -486,7 +343,7 @@ inline bool KiteClusterBVHSlotMayContainCut(KiteClusterBVHChildSlot slot, GPUIns
     }
 
     float minSelfErr = slot.BoundsMaxAndMinSelfError.w;
-    if (minSelfErr > 0.0) {
+    if (!allowCoarserAncestorFallback && minSelfErr > 0.0) {
         float worldMinErr = max(minSelfErr * axisScale, 0.0);
         float lowerProjSelfErr = isPersp ? (worldMinErr * projScalePixels / distMax) : (worldMinErr * projScalePixels);
         if (!(lowerProjSelfErr <= errThresholdPx)) {

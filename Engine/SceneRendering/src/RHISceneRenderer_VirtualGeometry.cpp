@@ -1,0 +1,353 @@
+#include <Kite/RHISceneRenderer.hpp>
+#include "RHISceneRendererPasses.hpp"
+#include "Passes/PassShaderUtils.hpp"
+
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/VirtualGeometryPage.hpp>
+#include <Kite/VirtualGeometryStreamer.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <string>
+#include <vector>
+
+namespace Kite {
+
+    namespace {
+
+        bool EndsWithCaseInsensitive(std::string_view value, std::string_view suffix) {
+            if (value.size() < suffix.size()) {
+                return false;
+            }
+            const size_t offset = value.size() - suffix.size();
+            for (size_t i = 0u; i < suffix.size(); ++i) {
+                const unsigned char a = static_cast<unsigned char>(value[offset + i]);
+                const unsigned char b = static_cast<unsigned char>(suffix[i]);
+                if (std::tolower(a) != std::tolower(b)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        VirtualGeometryStreamerDesc MakeDefaultVGStreamerDesc(uint32_t budgetMB, uint32_t maxUploadsPerFrame) {
+            const uint64_t clampedMB = static_cast<uint64_t>(std::clamp(budgetMB, 16u, 2048u));
+            const uint64_t budgetBytes = (std::max)(
+                clampedMB * 1024ull * 1024ull,
+                static_cast<uint64_t>(kVGPhysicalSlotBytes) * 64ull);
+
+            VirtualGeometryStreamerDesc desc{};
+            desc.PoolDesc.PoolBudgetBytes = budgetBytes;
+            desc.PoolDesc.SlotSizeBytes = kVGPhysicalSlotBytes;
+            desc.PoolDesc.DebugName = "SceneVGPagePool";
+            desc.MaxPageUploadsPerFrame = std::clamp(maxUploadsPerFrame, 1u, 128u);
+            desc.UseAsyncCopyQueue = false; // Recorded synchronously inside VGUpdatePass
+            desc.DebugName = "SceneVGStreamer";
+            return desc;
+        }
+
+        class VirtualGeometryUpdatePass final : public IRenderPass {
+        public:
+            const char* GetName() const override { return "VGUpdate"; }
+
+            void UpdateFrame(VirtualGeometryStreamer* streamer, uint32_t frameIndex, bool active) {
+                m_Streamer = streamer;
+                m_FrameIndex = frameIndex;
+                m_Active = active;
+            }
+
+            RenderPassResult Configure(const RenderPassContext&) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
+                    return { RenderPassStatus::Disabled, "VGUpdate: streaming inactive" };
+                }
+                return {};
+            }
+
+            void Declare(RenderGraph& graph) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
+                    return;
+                }
+                graph.AddPass(GetName(), {});
+                graph.MarkPassSideEffect(GetName());
+            }
+
+            RenderPassResult Prepare(const RenderPassContext& context) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid() || !context.Graph) {
+                    return RenderPassResult::Failed("VGUpdate: invalid state or graph");
+                }
+                m_Recorder.Reset(&context);
+                auto declareWrite = [&](const RHI::RHIBuffer* buf) -> bool {
+                    if (!buf || !buf->IsValid()) {
+                        return false;
+                    }
+                    return context.Graph->DeclareBuffer(
+                        GetName(), buf->AcquireLease(),
+                        RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, true);
+                };
+                if (!declareWrite(m_Streamer->GetPageTableBuffer()) ||
+                    !declareWrite(m_Streamer->GetGroupResidencyMaskBuffer()) ||
+                    !declareWrite(m_Streamer->GetPagePoolBuffer()) ||
+                    !declareWrite(m_Streamer->GetPageRequestHashKeysBuffer()) ||
+                    !declareWrite(m_Streamer->GetPageRequestHashPrioritiesBuffer())) {
+                    return RenderPassResult::Failed("VGUpdate: DeclareBuffer failed");
+                }
+                return {};
+            }
+
+            RenderPassResult Record(const RenderPassContext& context) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid() || !context.Commands) {
+                    return RenderPassResult::Failed("VGUpdate: missing command buffer");
+                }
+                m_Recorder.SetContext(&context);
+                if (!m_Recorder.BeginPass(GetName())) {
+                    return RenderPassResult::Failed("VGUpdate: BeginPass failed");
+                }
+                if (!m_Streamer->RecordClearPageRequests(*context.Commands, m_FrameIndex) ||
+                    !m_Streamer->RecordPendingPageUploads(*context.Commands) ||
+                    !m_Streamer->RecordApplyPageFixups(*context.Commands)) {
+                    return RenderPassResult::Failed("VGUpdate: stream update record failed: " + m_Streamer->GetDiagnostic());
+                }
+                return {};
+            }
+
+            void Finalize(const RenderPassContext&, const RenderPassResult&) override {
+                m_Recorder.Reset();
+            }
+
+        private:
+            VirtualGeometryStreamer* m_Streamer = nullptr;
+            uint32_t m_FrameIndex = 0u;
+            bool m_Active = false;
+            Passes::PassRecorder m_Recorder;
+        };
+
+        class VirtualGeometryFeedbackPass final : public IRenderPass {
+        public:
+            const char* GetName() const override { return "VGFeedback"; }
+
+            void UpdateFrame(VirtualGeometryStreamer* streamer, uint32_t frameIndex, bool active) {
+                m_Streamer = streamer;
+                m_FrameIndex = frameIndex;
+                m_Active = active;
+            }
+
+            RenderPassResult Configure(const RenderPassContext&) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
+                    return { RenderPassStatus::Disabled, "VGFeedback: streaming inactive" };
+                }
+                return {};
+            }
+
+            void Declare(RenderGraph& graph) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid()) {
+                    return;
+                }
+                graph.AddPass(GetName(), {});
+                graph.MarkPassSideEffect(GetName());
+            }
+
+            RenderPassResult Prepare(const RenderPassContext& context) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid() || !context.Graph) {
+                    return RenderPassResult::Failed("VGFeedback: invalid state or graph");
+                }
+                m_Recorder.Reset(&context);
+                auto declareRead = [&](const RHI::RHIBuffer* buf) -> bool {
+                    if (!buf || !buf->IsValid()) {
+                        return false;
+                    }
+                    return context.Graph->DeclareBuffer(
+                        GetName(), buf->AcquireLease(),
+                        RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Read, true);
+                };
+                if (!declareRead(m_Streamer->GetPageRequestHashKeysBuffer()) ||
+                    !declareRead(m_Streamer->GetPageRequestHashPrioritiesBuffer())) {
+                    return RenderPassResult::Failed("VGFeedback: DeclareBuffer failed");
+                }
+                return {};
+            }
+
+            RenderPassResult Record(const RenderPassContext& context) override {
+                if (!m_Active || !m_Streamer || !m_Streamer->IsValid() || !context.Commands) {
+                    return RenderPassResult::Failed("VGFeedback: missing command buffer");
+                }
+                m_Recorder.SetContext(&context);
+                if (!m_Recorder.BeginPass(GetName())) {
+                    return RenderPassResult::Failed("VGFeedback: BeginPass failed");
+                }
+                if (!m_Streamer->RecordCompactAndReadbackPageRequests(*context.Commands, m_FrameIndex)) {
+                    return RenderPassResult::Failed("VGFeedback: readback record failed: " + m_Streamer->GetDiagnostic());
+                }
+                return {};
+            }
+
+            void Finalize(const RenderPassContext&, const RenderPassResult&) override {
+                m_Recorder.Reset();
+            }
+
+        private:
+            VirtualGeometryStreamer* m_Streamer = nullptr;
+            uint32_t m_FrameIndex = 0u;
+            bool m_Active = false;
+            Passes::PassRecorder m_Recorder;
+        };
+
+    } // namespace
+
+    bool RHISceneRenderer::RegisterVirtualGeometryAsset(const std::filesystem::path& kitebinPath,
+                                                        uint32_t& outAssetID,
+                                                        std::string* outError) {
+        outAssetID = 0u;
+        if (!m_Device || !m_Device->IsInitialized()) {
+            if (outError) *outError = "RHISceneRenderer device not initialized.";
+            return false;
+        }
+        if (!m_VirtualGeometryStreamer) {
+            auto streamer = std::make_unique<VirtualGeometryStreamer>();
+            if (!streamer->Init(MakeDefaultVGStreamerDesc(256u, 16u))) {
+                if (outError) *outError = streamer->GetDiagnostic();
+                return false;
+            }
+            m_VirtualGeometryStreamer = std::move(streamer);
+        }
+        if (!m_VGUpdatePass) {
+            m_VGUpdatePass = std::make_unique<VirtualGeometryUpdatePass>();
+        }
+        if (!m_VGFeedbackPass) {
+            m_VGFeedbackPass = std::make_unique<VirtualGeometryFeedbackPass>();
+        }
+        return m_VirtualGeometryStreamer->RegisterStreamingAsset(kitebinPath, outAssetID, outError);
+    }
+
+    void RHISceneRenderer::ResetVirtualGeometryStreaming() {
+        m_VGUpdatePass.reset();
+        m_VGFeedbackPass.reset();
+        m_VPAGPathCache.clear();
+        if (m_VirtualGeometryStreamer) {
+            m_VirtualGeometryStreamer->Shutdown();
+            m_VirtualGeometryStreamer.reset();
+        }
+        m_VGFrameCounter = 0u;
+    }
+
+    void RHISceneRenderer::SyncVirtualGeometryStreaming(FrameRecordState& s) {
+        s.fs.VGBindings = {};
+        s.fs.VGStreamer = nullptr;
+
+        auto deactivatePasses = [&]() {
+            if (m_VGUpdatePass) {
+                static_cast<VirtualGeometryUpdatePass*>(m_VGUpdatePass.get())->UpdateFrame(nullptr, m_VGFrameCounter, false);
+            }
+            if (m_VGFeedbackPass) {
+                static_cast<VirtualGeometryFeedbackPass*>(m_VGFeedbackPass.get())->UpdateFrame(nullptr, m_VGFrameCounter, false);
+            }
+        };
+
+        const auto& settings = s.viewCtx.GetInput().Settings;
+        if (!settings.EnableVirtualGeometryStreaming || !s.instanceSlice.Valid) {
+            deactivatePasses();
+            return;
+        }
+
+        const auto& world = s.inputs.world;
+        std::vector<uint32_t> meshAssetIDs(world.MeshTable.size(), 0u);
+        for (size_t mi = 0u; mi < world.MeshTable.size(); ++mi) {
+            const auto& rec = world.MeshTable[mi];
+            const std::string candidate = !rec.StreamingKitebinPath.empty()
+                ? rec.StreamingKitebinPath
+                : (EndsWithCaseInsensitive(rec.MeshURI, ".kitebin") ? rec.MeshURI : std::string{});
+            if (candidate.empty()) {
+                continue;
+            }
+            auto cachedIt = m_VPAGPathCache.find(candidate);
+            if (cachedIt != m_VPAGPathCache.end()) {
+                meshAssetIDs[mi] = cachedIt->second;
+                continue;
+            }
+
+            if (!m_VirtualGeometryStreamer) {
+                VirtualGeometryOpenedStream probeStream{};
+                if (!VirtualGeometryPageBuilder::OpenStreamFromFile(candidate, probeStream)) {
+                    m_VPAGPathCache.emplace(candidate, 0u);
+                    continue;
+                }
+                auto streamer = std::make_unique<VirtualGeometryStreamer>();
+                if (!streamer->Init(MakeDefaultVGStreamerDesc(
+                        settings.VirtualGeometryPoolBudgetMB,
+                        settings.VirtualGeometryMaxPageUploadsPerFrame))) {
+                    KITE_CORE_WARN("RHISceneRenderer: VirtualGeometryStreamer init failed: {0}", streamer->GetDiagnostic());
+                    m_VPAGPathCache.emplace(candidate, 0u);
+                    continue;
+                }
+                m_VirtualGeometryStreamer = std::move(streamer);
+            }
+
+            uint32_t registeredID = 0u;
+            std::string regErr;
+            if (RegisterVirtualGeometryAsset(candidate, registeredID, &regErr) && registeredID != 0u) {
+                m_VPAGPathCache.emplace(candidate, registeredID);
+                meshAssetIDs[mi] = registeredID;
+            } else {
+                m_VPAGPathCache.emplace(candidate, 0u);
+            }
+        }
+
+        if (!m_VirtualGeometryStreamer || !m_VirtualGeometryStreamer->IsValid() ||
+            m_VirtualGeometryStreamer->GetStats().RegisteredAssetCount == 0u) {
+            deactivatePasses();
+            return;
+        }
+
+        if (!m_VGUpdatePass) {
+            m_VGUpdatePass = std::make_unique<VirtualGeometryUpdatePass>();
+        }
+        if (!m_VGFeedbackPass) {
+            m_VGFeedbackPass = std::make_unique<VirtualGeometryFeedbackPass>();
+        }
+
+        m_VirtualGeometryStreamer->EnsureDeviceEpoch();
+        m_VirtualGeometryStreamer->PollAndDispatchPageLoads();
+
+        const uint32_t instCount = s.instanceSlice.InstanceCount;
+        std::vector<GPUInstanceStreamingDesc> descs(instCount);
+        std::vector<uint8_t> hasVPAG(instCount, 0u);
+
+        const size_t meshInstCount = std::min(
+            world.Meshes.size(),
+            s.instanceSlice.WorldMeshToInstanceIndex.size());
+        for (size_t i = 0u; i < meshInstCount; ++i) {
+            const uint32_t gpuIdx = s.instanceSlice.WorldMeshToInstanceIndex[i];
+            if (gpuIdx >= instCount) {
+                continue;
+            }
+            const uint32_t meshIdx = world.Meshes[i].MeshIndex;
+            if (meshIdx >= meshAssetIDs.size()) {
+                continue;
+            }
+            const uint32_t assetID = meshAssetIDs[meshIdx];
+            if (assetID == 0u) {
+                continue;
+            }
+            GPUInstanceStreamingDesc desc{};
+            if (m_VirtualGeometryStreamer->GetAssetStreamingDesc(assetID, desc)) {
+                descs[gpuIdx] = desc;
+                hasVPAG[gpuIdx] = 1u;
+            }
+        }
+
+        m_VirtualGeometryStreamer->UploadInstanceStreamingTable(descs);
+        if (m_InstanceStream && instCount > 0u) {
+            m_InstanceStream->PatchStreamingFlags(s.instanceSlice, hasVPAG);
+        }
+
+        s.fs.VGBindings = m_VirtualGeometryStreamer->GetSceneBindings();
+        s.fs.VGStreamer = m_VirtualGeometryStreamer.get();
+        const uint32_t vgFrame = ++m_VGFrameCounter;
+        const bool active = s.fs.VGBindings.Active;
+        static_cast<VirtualGeometryUpdatePass*>(m_VGUpdatePass.get())->UpdateFrame(
+            m_VirtualGeometryStreamer.get(), vgFrame, active);
+        static_cast<VirtualGeometryFeedbackPass*>(m_VGFeedbackPass.get())->UpdateFrame(
+            m_VirtualGeometryStreamer.get(), vgFrame, active);
+    }
+
+} // namespace Kite

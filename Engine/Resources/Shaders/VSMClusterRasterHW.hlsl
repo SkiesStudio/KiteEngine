@@ -65,6 +65,7 @@ StructuredBuffer<GPUInstanceData>    g_Instances                 : register(t0, 
 ByteAddressBuffer                    g_GeometryArena             : register(t1, space8);
 StructuredBuffer<uint>               g_VSMInstanceMaterialIndices : register(t2, space8);
 ByteAddressBuffer                    g_DeformedArena             : register(t3, space8);
+ByteAddressBuffer                    g_VGPagePool                : register(t4, space8);
 
 #ifdef KITE_VSM_HW_USE_SPACE9
 struct GPUBindlessMaterialRecord {
@@ -251,14 +252,15 @@ void MSMain(uint3 gid : SV_GroupID,
     bool hasGraphWPO = false;
     uint matAndFlags = validBin ? VSMResolveMaterialIndexAndFlags(inst, sc, hasGraphWPO) : 0u;
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
-    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
+    bool isVPAG = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u);
+    bool isQuantized = !isDeformed && !isVPAG && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
     bool needsFullDecode = ((matAndFlags & 0x80000000u) != 0u) || ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_WPO) != 0u);
 
     if (gtid == 0u) {
         gs_OutTriCount = 0u;
         gs_Overflow = validBin ? 0u : 1u;
     }
-    if (!isQuantized) {
+    if (!isQuantized && !isVPAG) {
         gs_HashKey[gtid] = 0xFFFFFFFFu;
         gs_HashVal[gtid] = 0u;
         if (gtid == 0u) {
@@ -294,7 +296,46 @@ void MSMain(uint3 gid : SV_GroupID,
     uint triCount = 0u;
     uint vertCount = 0u;
 
-    if (isQuantized) {
+    if (isVPAG) {
+        if (validBin) {
+            KiteVirtualGeometryPageHeader ph =
+                KiteLoadVirtualGeometryPageHeader(g_VGPagePool, sc.FirstIndex);
+            if (ph.Magic == KITE_VPAG_MAGIC &&
+                sc.ClusterIndex < ph.ClusterCount) {
+                KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                    g_VGPagePool, sc.FirstIndex, ph.QuantizedHeadersByteOffset, sc.ClusterIndex);
+                triCount = min(qCluster.TriangleCount, VSM_HW_MAX_TRIS);
+                vertCount = min(qCluster.VertexCount, VSM_HW_MAX_VERTS);
+                if (gtid < triCount) {
+                    gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                        g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                }
+                if (gtid < vertCount) {
+                    float3 localPos;
+                    float3 localNormal = float3(0.0, 1.0, 0.0);
+                    float2 uv = float2(0.0, 0.0);
+                    if (needsFullDecode) {
+                        KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                            g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                        localPos = qv.Position;
+                        localNormal = qv.Normal;
+                        uv = qv.UV0;
+                    } else {
+                        localPos = KiteDecodeQuantizedClusterPosition(
+                            g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                    }
+                    float4 wp = KiteInstanceTransformPoint(inst, localPos);
+                    if (needsFullDecode) {
+                        wp.xyz = VSMApplyOptionalWPO(inst, matAndFlags & 0x00FFFFFFu, localPos, localNormal, uv, float4(1.0, 1.0, 1.0, 1.0), wp.xyz, view.LightPositionOrDir.xyz);
+                    }
+                    float4 cp = mul(view.LightViewProjection, wp);
+                    gs_ClipPos[gtid] = VSMRemapClipToPhysicalTile(cp, dimF, pageX, pageY, tileX, tileY, tilesPerAxis);
+                    gs_TexCoord[gtid] = uv;
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    } else if (isQuantized) {
         if (validBin) {
             KiteQuantizedClusterPayloadHeader qPayload =
                 KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
@@ -500,14 +541,40 @@ HWVertexOut VSFallbackMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     uint triIdx = vid / 3u;
     uint corner = vid - triIdx * 3u;
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
-    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
+    bool isVPAG = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u);
+    bool isQuantized = !isDeformed && !isVPAG && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     float3 localPos = float3(0.0, 0.0, 0.0);
     float3 localNormal = float3(0.0, 1.0, 0.0);
     float2 uv = float2(0.0, 0.0);
     float4 vertColor = float4(1.0, 1.0, 1.0, 1.0);
 
-    if (isQuantized) {
+    if (isVPAG) {
+        KiteVirtualGeometryPageHeader ph =
+            KiteLoadVirtualGeometryPageHeader(g_VGPagePool, sc.FirstIndex);
+        if (ph.Magic != KITE_VPAG_MAGIC ||
+            sc.ClusterIndex >= ph.ClusterCount) {
+            return o;
+        }
+        KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+            g_VGPagePool, sc.FirstIndex, ph.QuantizedHeadersByteOffset, sc.ClusterIndex);
+        uint triCount = min(qCluster.TriangleCount, VSM_HW_MAX_TRIS);
+        if (triIdx >= triCount) {
+            return o;
+        }
+        uint3 l = KiteLoadClusterLocalTriangleIndices(g_VGPagePool, sc.FirstIndex, qCluster, triIdx);
+        uint localVertIdx = (corner == 0u) ? l.x : ((corner == 1u) ? l.y : l.z);
+        if (needsFullDecode) {
+            KiteDecodedClusterVertex qv = KiteDecodeQuantizedClusterVertex(
+                g_VGPagePool, sc.FirstIndex, qCluster, localVertIdx);
+            localPos = qv.Position;
+            localNormal = qv.Normal;
+            uv = qv.UV0;
+        } else {
+            localPos = KiteDecodeQuantizedClusterPosition(
+                g_VGPagePool, sc.FirstIndex, qCluster, localVertIdx);
+        }
+    } else if (isQuantized) {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
         if (qPayload.Magic != KITE_CDGQ_MAGIC ||

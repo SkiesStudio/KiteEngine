@@ -3,6 +3,9 @@
 #include <cstdint>
 
 namespace Kite {
+    namespace RHI {
+        class RHIBuffer;
+    }
 
     inline constexpr uint32_t kVGPhysicalSlotBytes             = 128u * 1024u; // 128 KB fixed physical VRAM slot
     inline constexpr uint64_t kVGDefaultPoolBudgetBytes        = 256ull * 1024ull * 1024ull; // 256 MB default streaming pool
@@ -89,5 +92,37 @@ namespace Kite {
         bool operator==(const GPUStreamingCutOutput&) const = default;
     };
     static_assert(sizeof(GPUStreamingCutOutput) == 16, "GPUStreamingCutOutput must be 16 bytes");
+
+    inline constexpr uint32_t kVGInstanceStreamingFlagResidentRoot = 1u << 0;
+
+    /// Byte-locked 32-byte per-instance VPAG streaming descriptor (`space8` t-binding for BVH & VSM culls).
+    struct alignas(16) GPUInstanceStreamingDesc {
+        uint32_t AssetRuntimeID       = 0u;
+        uint32_t PageTableOffset      = 0u;
+        uint32_t GroupBitOffset       = 0u;
+        uint32_t ClusterPageMapOffset = 0u;
+
+        uint32_t GroupPageMapOffset   = 0u;
+        uint32_t ClusterCount         = 0u;
+        uint32_t GroupCount           = 0u;
+        uint32_t Flags                = 0u;
+
+        bool operator==(const GPUInstanceStreamingDesc&) const = default;
+    };
+    static_assert(sizeof(GPUInstanceStreamingDesc) == 32, "GPUInstanceStreamingDesc must be 32 bytes");
+
+    /// Non-owning frame binding snapshot exposing live VPAG tables and feedback maps to render passes.
+    struct VirtualGeometrySceneBindings {
+        const RHI::RHIBuffer* PagePool              = nullptr;
+        const RHI::RHIBuffer* PageTable             = nullptr;
+        const RHI::RHIBuffer* GroupResidencyMask    = nullptr;
+        const RHI::RHIBuffer* ClusterPageMap        = nullptr;
+        const RHI::RHIBuffer* GroupPageMap          = nullptr;
+        const RHI::RHIBuffer* InstanceStreaming     = nullptr;
+        const RHI::RHIBuffer* PageReqHashKeys       = nullptr;
+        const RHI::RHIBuffer* PageReqHashPriorities = nullptr;
+        uint32_t HashMask                           = kVGPageRequestHashCapacity - 1u;
+        bool Active                                 = false;
+    };
 
 } // namespace Kite

@@ -59,6 +59,7 @@ namespace Kite::Passes {
         swIn.GeometryArena = (fs.GeometryArena && fs.GeometryArena->GetBuffer() && fs.GeometryArena->GetBuffer()->IsValid())
             ? fs.GeometryArena->GetBuffer() : &m_Owner->m_SWRasterDummyBuffer;
         swIn.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        swIn.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         if (runIndirect) {
             swIn.SWClusterQueue = m_Owner->m_DAGSelector.GetSWClusterQueueBuffer();
             swIn.QueueDispatchArgs = m_Owner->m_DAGSelector.GetQueueDispatchArgsBuffer();
@@ -258,6 +259,7 @@ namespace Kite::Passes {
         in.VisBuffer = &viewRes.VisBuffer;
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;
@@ -303,6 +305,7 @@ namespace Kite::Passes {
         in.VisBuffer = &viewRes.VisBuffer;
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.WindCBV = fs.ForwardPass ? fs.ForwardPass->GetWindConstantBuffer().GetCBV() : nullptr;

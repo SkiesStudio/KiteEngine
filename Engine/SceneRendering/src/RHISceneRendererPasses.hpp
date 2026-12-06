@@ -22,6 +22,7 @@
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
 #include <Kite/TemporalService.hpp>
+#include <Kite/VirtualGeometryStreamer.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <chrono>
 #include <cstdint>

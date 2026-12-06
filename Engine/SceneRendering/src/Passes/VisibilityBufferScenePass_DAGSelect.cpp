@@ -178,6 +178,16 @@ namespace Kite::Passes {
         if (!fs.GeometryArena || !fs.GeometryArena->IsValid() || !fs.InstanceSlice.Valid || !fs.InstanceSlice.Buffer) {
             return RenderPassResult::Failed("VisBufferDAGSelect: UnifiedGeometryArena or GPUInstanceStreamSlice unavailable");
         }
+        {
+            const uint32_t instEstimate = static_cast<uint32_t>(
+                std::max<size_t>(fs.DrawList.OpaqueQueue.size(), fs.InstanceSlice.InstanceCount));
+            const uint32_t clusterBudget = (instEstimate > 8192u)
+                ? std::min<uint32_t>(kVisBufferMaxDrawRecords, instEstimate * 16u)
+                : 32768u;
+            if (!m_Owner->EnsureSceneCapacities(instEstimate, clusterBudget)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: EnsureSceneCapacities failed");
+            }
+        }
 
         auto& device = RHIDevice::Get();
         auto& reg = RHIBindlessRegistry::Get();
@@ -719,6 +729,18 @@ namespace Kite::Passes {
             const bool histHiZValid = viewRes.OcclusionHiZ.IsHistoryValid(
                 viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
 
+            const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
+                                  (context.Settings->NaniteSWThresholdPx > 0.0f ||
+                                   (!m_Owner->m_UseMeshShaderForFrame && b.VGBindings.Active));
+            const RHI::RHIBuffer* vgPool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
+            uint32_t cutFlags = kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone | kDAGCutFlagEnableQueueRoute;
+            if (b.VGBindings.Active) {
+                cutFlags |= kDAGCutFlagEnableVPAGStreaming;
+                if (!m_Owner->m_UseMeshShaderForFrame && swActive) {
+                    cutFlags |= kDAGCutFlagForceVPAGToSW;
+                }
+            }
+
             DAGCutConstants cutCB{};
             cutCB.CameraPosAndNear = glm::vec4(context.Camera->GetPosition(), std::max(0.001f, context.Camera->GetNearClip()));
             cutCB.ProjectionParams = glm::vec4(projScalePx, errThresh, static_cast<float>(std::max(1u, b.Height)), isPersp ? 1.0f : 0.0f);
@@ -728,7 +750,7 @@ namespace Kite::Passes {
                 512u,
                 m_Owner->m_DAGSelector.GetMaxOutputClusters());
             cutCB.FlagsAndArena = glm::uvec4(
-                kDAGCutFlagEnableFrustum | kDAGCutFlagEnableNormalCone | kDAGCutFlagEnableQueueRoute,
+                cutFlags,
                 static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()),
                 1u,
                 0u);
@@ -748,8 +770,8 @@ namespace Kite::Passes {
                 context.Settings->NaniteSWThresholdPx,
                 static_cast<float>(std::max(1u, b.Width)));
 
-            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer) ||
-                !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer)) {
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, &viewRes.OcclusionHiZ, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr) ||
+                !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer, fs.DeformedSkinSlice.DeformedArenaBuffer, b.VGBindings.Active ? &b.VGBindings : nullptr)) {
                 return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }
 
@@ -770,8 +792,6 @@ namespace Kite::Passes {
                                    kGPUClusterCullEnableNormalCone |
                                    kGPUClusterCullEnableHiZ |
                                    kGPUClusterCullDAGSelectedMode;
-            const bool swActive = b.EnableSWRasterAndDepthExport && m_Owner->IsSWRasterAvailable() &&
-                                  context.Settings->NaniteSWThresholdPx > 0.0f;
             m_Owner->m_SWRasterActiveForFrame = swActive;
             m_Owner->m_LastSWRasterActive = swActive;
             cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
@@ -807,19 +827,19 @@ namespace Kite::Passes {
                         ? (m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
                                c - 3u, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams) &&
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams, nullptr, vgPool) &&
                            m_Owner->m_Pass.PrepareCutoutMeshIndirectSlot(
                                c, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams))
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams, nullptr, vgPool))
                         : (m_Owner->m_Pass.PrepareMeshIndirectSlot(
                                c, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) &&
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, nullptr, vgPool) &&
                            m_Owner->m_Pass.PrepareMeshIndirectSlot(
                                3u + c, b.ViewProjectionZO, context.Camera->GetPosition(),
                                fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp));
+                               m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, nullptr, vgPool));
                     if (!preparedMeshSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
@@ -849,11 +869,11 @@ namespace Kite::Passes {
                         m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
                             w, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams) &&
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp, b.TimeParams, nullptr, vgPool) &&
                         m_Owner->m_Pass.PrepareWPOMeshIndirectSlot(
                             kMaxActiveWPOPassSlots + w, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams);
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp, b.TimeParams, nullptr, vgPool);
                     if (!preparedWPOSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareWPOMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }
@@ -888,12 +908,12 @@ namespace Kite::Passes {
                             6u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
                             m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp,
-                            fs.DeformedSkinSlice.DeformedArenaBuffer) &&
+                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool) &&
                         m_Owner->m_Pass.PrepareMeshIndirectSlot(
                             9u + d, b.ViewProjectionZO, context.Camera->GetPosition(),
                             fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
                             m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp,
-                            fs.DeformedSkinSlice.DeformedArenaBuffer);
+                            fs.DeformedSkinSlice.DeformedArenaBuffer, vgPool);
                     if (!preparedDeformedSlots) {
                         return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot (Deformed) failed: " + m_Owner->m_Pass.GetDiagnostic());
                     }

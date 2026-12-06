@@ -10,6 +10,7 @@
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VirtualGeometryStreamingData.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
@@ -131,6 +132,7 @@ namespace Kite::Passes {
         RenderGraph::Resource VisualizeTargetRes = UINT32_MAX;
         nri::Descriptor* VisualizeTargetRTV = nullptr;
         nri::Format VisualizeTargetFormat = nri::Format::RGBA8_UNORM;
+        VirtualGeometrySceneBindings VGBindings{};
     };
 
     /**
@@ -437,6 +439,7 @@ namespace Kite::Passes {
         bool EnsureCullerInitialized(uint32_t cullIdx);
         bool EnsureWPOCullerInitialized(uint32_t wpoIdx);
         bool EnsureDeformedCullerInitialized(uint32_t deformIdx);
+        bool EnsureSceneCapacities(uint32_t instanceEstimate, uint32_t clusterBudget);
         VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);

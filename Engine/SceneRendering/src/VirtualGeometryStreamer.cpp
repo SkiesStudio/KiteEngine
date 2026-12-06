@@ -155,6 +155,10 @@ namespace Kite {
         m_AsyncCopyTokens = {};
         m_Initialized = true;
         m_Diagnostic.clear();
+        if (!InitSceneMapBuffers()) {
+            return false;
+        }
+
         return true;
     }
 
@@ -468,6 +472,10 @@ namespace Kite {
             }
         }
 
+        if (!InitSceneMapBuffers()) {
+            return false;
+        }
+
         return true;
     }
 
@@ -486,6 +494,7 @@ namespace Kite {
         m_SyntheticLayout.Shutdown();
         m_ClearLayout.Shutdown();
 
+        ReleaseSceneMapBuffers();
         m_CutCountersBuf.Shutdown();
         m_CutOutputsBuf.Shutdown();
         m_GroupResidencyMaskBuf.Shutdown();
@@ -523,6 +532,13 @@ namespace Kite {
         m_ReadyToUpload.clear();
         m_QueuedRequests.clear();
         m_Assets.clear();
+        m_ClusterPageMapCPU.clear();
+        m_GroupPageMapCPU.clear();
+        m_ClusterMapFreeRanges.clear();
+        m_GroupMapFreeRanges.clear();
+        m_ClusterPageMapCapacity = 0u;
+        m_GroupPageMapCapacity = 0u;
+        m_InstanceStreamingCapacity = 0u;
         if (m_AsyncSink) {
             {
                 std::lock_guard<std::mutex> lock(m_AsyncSink->Mutex);
@@ -645,7 +661,12 @@ namespace Kite {
             }
         }
 
+        SyncSceneMapBuffersAfterReset();
         m_Diagnostic = "VG_STREAMER_DEVICE_RESET: rebuilt streaming resources and requeued pinned root pages.";
+        if (!InitSceneMapBuffers()) {
+            return false;
+        }
+
         return true;
     }
 
@@ -754,8 +775,22 @@ namespace Kite {
             m_ReadyToUpload.push_back(std::move(rootReady));
         }
 
+        if (!RegisterAssetSceneMaps(entry)) {
+            ReleaseFreeRange(m_PageTableFreeRanges, entry.PageTableBase, entry.PageTableCount);
+            ReleaseFreeRange(m_GroupMaskFreeRanges, entry.GroupBitBase, entry.GroupBitCount);
+            if (outError) {
+                *outError = "VG_STREAMER_REGISTER: ClusterPageMap/GroupPageMap allocation failed";
+            }
+            m_Diagnostic = "VG_STREAMER_REGISTER: failed uploading asset scene maps.";
+            return false;
+        }
+
         m_Assets.emplace(assetID, std::move(entry));
         outAssetID = assetID;
+        if (!InitSceneMapBuffers()) {
+            return false;
+        }
+
         return true;
     }
 
@@ -776,6 +811,7 @@ namespace Kite {
         }
         ReleaseFreeRange(m_PageTableFreeRanges, it->second.PageTableBase, it->second.PageTableCount);
         ReleaseFreeRange(m_GroupMaskFreeRanges, it->second.GroupBitBase, it->second.GroupBitCount);
+        UnregisterAssetSceneMaps(it->second);
         m_Assets.erase(it);
 
         auto retireMatchingUploads = [&](std::vector<PendingGPUUpload>& uploads) {
@@ -804,6 +840,10 @@ namespace Kite {
             std::remove_if(m_QueuedRequests.begin(), m_QueuedRequests.end(),
                 [assetID](const GPUPageRequestRecord& r) { return r.AssetRuntimeID == assetID; }),
             m_QueuedRequests.end());
+
+        if (!InitSceneMapBuffers()) {
+            return false;
+        }
 
         return true;
     }

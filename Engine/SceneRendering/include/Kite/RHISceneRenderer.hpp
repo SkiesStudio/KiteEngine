@@ -4,6 +4,7 @@
 #include <Kite/RenderFrameBlackboard.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <map>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -88,6 +89,7 @@ namespace Kite {
     }
 
     class VirtualShadowMapManager;
+    class VirtualGeometryStreamer;
     struct VSMRenderTelemetry;
     struct VSMCullTelemetry;
 
@@ -563,6 +565,10 @@ namespace Kite {
         RHIObjectPicker* GetObjectPicker() const { return m_ObjectPicker.get(); }
         UnifiedGeometryArena* GetGeometryArena() const { return m_GeometryArena.get(); }
         GPUInstanceStream* GetInstanceStream() const { return m_InstanceStream.get(); }
+        VirtualGeometryStreamer* GetVirtualGeometryStreamer() const { return m_VirtualGeometryStreamer.get(); }
+        KITE_API bool RegisterVirtualGeometryAsset(const std::filesystem::path& kitebinPath,
+                                                 uint32_t& outAssetID,
+                                                 std::string* outError = nullptr);
         uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y);
         uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
@@ -592,6 +598,8 @@ namespace Kite {
         bool PlanFrameTransientIntermediates(FrameRecordState& state);
         bool ScheduleTransientLifetimes(FrameRecordState& state, RenderTransientGraph& tgraph);
         bool PrepareFrameSlotsAndSkinning(FrameRecordState& state);
+        void SyncVirtualGeometryStreaming(FrameRecordState& state);
+        void ResetVirtualGeometryStreaming();
         bool BindFramePasses(FrameRecordState& state);
         void PopulateSceneBindings(FrameRecordState& state);
         void BindPostProcessAndFeatures(FrameRecordState& state);
@@ -800,6 +808,11 @@ namespace Kite {
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
         std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
         std::unique_ptr<GPUInstanceStream> m_InstanceStream;
+        std::unique_ptr<VirtualGeometryStreamer> m_VirtualGeometryStreamer;
+        std::unordered_map<std::string, uint32_t> m_VPAGPathCache;
+        std::unique_ptr<IRenderPass> m_VGUpdatePass;
+        std::unique_ptr<IRenderPass> m_VGFeedbackPass;
+        uint32_t m_VGFrameCounter = 0u;
 
         ViewContext m_ViewContext;
         std::array<ViewContext, SecondaryViewCount> m_SecondaryViewContexts;

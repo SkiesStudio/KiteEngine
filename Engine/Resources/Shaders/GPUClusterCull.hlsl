@@ -70,7 +70,7 @@ RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u0, space2)
 RWStructuredBuffer<uint>                g_IndirectCounts  : register(u1, space2); // [0]=Emit, [1]=TotalVis, [2]=ConeRej, [3]=Phase1Def, [4]=FrustumRej, [5]=HiZOcc, [6]=Eval, [7]=Res
 RWStructuredBuffer<uint>                g_InstanceLookup  : register(u2, space2);
 RWStructuredBuffer<uint>                g_VisDecisions    : register(u3, space2);
-RWStructuredBuffer<uint>                g_BlockSums       : register(u4, space2); // [0..255]=Vis, [256..511]=Def
+RWStructuredBuffer<uint>                g_BlockSums       : register(u4, space2); // [0..2047]=Vis, [2048..4095]=Def
 RWStructuredBuffer<GPUClusterCandidate>  g_DeferredOut         : register(u5, space2);
 RWStructuredBuffer<uint>                 g_DefDecisions        : register(u6, space2);
 RWStructuredBuffer<DrawMeshTasksCommand> g_PhaseMeshTaskArg    : register(u7, space2);
@@ -338,8 +338,12 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                 ((modeFlags & KITE_CLUSTER_CULL_SKIP_SW_RASTER) != 0u &&
                  (dagSC.Flags & KITE_SELECTED_CLUSTER_SW_RASTER) != 0u)) {
                 passFilter = false;
-            } else if (dagSC.ClusterIndex != KITE_CDAG_INVALID_INDEX &&
+            } else if ((dagSC.ClusterIndex != KITE_CDAG_INVALID_INDEX ||
+                        (dagSC.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u) &&
                        (flags & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {
+                uint nodeLookupIdx = ((dagSC.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u)
+                    ? uint(dagSC.BaseVertex)
+                    : dagSC.ClusterIndex;
                 uint hierOff = inst.ClusterAndReserved.y;
                 bool isDeformed = (flags & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
                 GPUClusterDAGHeader hdr;
@@ -348,12 +352,12 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                 } else {
                     hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
                 }
-                if (hdr.Magic == KITE_CDAG_MAGIC && dagSC.ClusterIndex < hdr.NodeCount) {
+                if (hdr.Magic == KITE_CDAG_MAGIC && nodeLookupIdx < hdr.NodeCount) {
                     GPUClusterDAGNode node;
                     if (isDeformed) {
-                        node = KiteLoadDAGNode(g_DeformedArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                        node = KiteLoadDAGNode(g_DeformedArena, hierOff, hdr.NodesByteOffset, nodeLookupIdx);
                     } else {
-                        node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                        node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, nodeLookupIdx);
                     }
                     bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                     bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
@@ -370,12 +374,12 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                     } else {
                         bh = KiteLoadClusterBVHHeader(g_GeometryArena, hierOff);
                     }
-                    if (dagSC.ClusterIndex < bh.TotalDAGNodeCount) {
+                    if (nodeLookupIdx < bh.TotalDAGNodeCount) {
                         GPUClusterDAGNode node;
                         if (isDeformed) {
-                            node = KiteLoadDAGNode(g_DeformedArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                            node = KiteLoadDAGNode(g_DeformedArena, hierOff, bh.DAGNodesByteOffset, nodeLookupIdx);
                         } else {
-                            node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, dagSC.ClusterIndex);
+                            node = KiteLoadDAGNode(g_GeometryArena, hierOff, bh.DAGNodesByteOffset, nodeLookupIdx);
                         }
                         bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                         bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
@@ -475,22 +479,34 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         }
     }
 
-    if (localIdx == 255u) {
+    if (localIdx == 255u && blockIdx < 2048u) {
         g_BlockSums[blockIdx] = incV;
-        g_BlockSums[256u + blockIdx] = incD;
+        g_BlockSums[2048u + blockIdx] = incD;
     }
 }
 
 [numthreads(256, 1, 1)]
 void ClusterScanBlockSumsCS(uint3 groupThreadId : SV_GroupThreadID) {
     uint tid = groupThreadId.x;
-    uint n = min(u_MaxBlocks, 256u);
+    uint n = min(u_MaxBlocks, 2048u);
 
-    uint vVal = (tid < n) ? g_BlockSums[tid] : 0u;
-    uint dVal = (tid < n) ? g_BlockSums[256u + tid] : 0u;
+    uint vLocal[8];
+    uint dLocal[8];
+    uint vChunkSum = 0u;
+    uint dChunkSum = 0u;
+    [unroll]
+    for (uint k = 0u; k < 8u; ++k) {
+        uint idx = tid * 8u + k;
+        uint vv = (idx < n) ? g_BlockSums[idx] : 0u;
+        uint dd = (idx < n) ? g_BlockSums[2048u + idx] : 0u;
+        vLocal[k] = vChunkSum;
+        dLocal[k] = dChunkSum;
+        vChunkSum += vv;
+        dChunkSum += dd;
+    }
 
-    gs_VisScan[tid] = vVal;
-    gs_DefScan[tid] = dVal;
+    gs_VisScan[tid] = vChunkSum;
+    gs_DefScan[tid] = dChunkSum;
     GroupMemoryBarrierWithGroupSync();
 
     [unroll]
@@ -503,17 +519,21 @@ void ClusterScanBlockSumsCS(uint3 groupThreadId : SV_GroupThreadID) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    uint vExc = gs_VisScan[tid] - vVal;
-    uint dExc = gs_DefScan[tid] - dVal;
-    if (tid < n) {
-        g_BlockSums[tid] = vExc;
-        g_BlockSums[256u + tid] = dExc;
+    uint vChunkExc = gs_VisScan[tid] - vChunkSum;
+    uint dChunkExc = gs_DefScan[tid] - dChunkSum;
+    [unroll]
+    for (uint k2 = 0u; k2 < 8u; ++k2) {
+        uint idx = tid * 8u + k2;
+        if (idx < n) {
+            g_BlockSums[idx] = vChunkExc + vLocal[k2];
+            g_BlockSums[2048u + idx] = dChunkExc + dLocal[k2];
+        }
     }
 
     if (tid == 0u) {
         GPUClusterCullViewDesc view = g_View[0];
-        uint totalV = gs_VisScan[max(n, 1u) - 1u];
-        uint totalD = gs_DefScan[max(n, 1u) - 1u];
+        uint totalV = gs_VisScan[255u];
+        uint totalD = gs_DefScan[255u];
         g_IndirectCounts[0] = min(totalV, view.RangeParams.y);
         g_IndirectCounts[1] = totalV;
         g_IndirectCounts[2] = 0u;
@@ -606,7 +626,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
         if (u_Phase == 0u) {
             uint defDec = g_DefDecisions[candIdx];
             if ((defDec & 0x80000000u) != 0u) {
-                uint defIdx = g_BlockSums[256u + blockIdx] + (defDec & 0xFFu);
+                uint defIdx = g_BlockSums[2048u + blockIdx] + (defDec & 0xFFu);
                 if (defIdx < defCap) {
                     if (dagMode) {
                         GPUClusterCandidate defCand;

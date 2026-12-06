@@ -734,6 +734,7 @@ namespace Kite {
         s.instanceSliceGuard.Stream = m_InstanceStream.get();
         s.instanceSliceGuard.Slice = instanceSlice;
         s.instanceSliceGuard.Committed = false;
+        SyncVirtualGeometryStreaming(s);
 
         vis.WorldHasAdmittedMeshlets = (fs.DeformedSkinSlice.ActiveSkinCount > 0u);
         if (!vis.WorldHasAdmittedMeshlets && m_GeometryArena && m_GeometryArena->IsValid() && fs.InstanceSlice.Valid) {

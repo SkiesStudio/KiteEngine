@@ -3,6 +3,7 @@
 #include "PassShaderUtils.hpp"
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RenderPass.hpp>
+#include <Kite/VirtualGeometryStreamingData.hpp>
 #include <Kite/VirtualShadowMapData.hpp>
 #include <Kite/VirtualShadowMapManager.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -32,6 +33,7 @@ namespace Kite::Passes {
         float SWThresholdPx = 8.0f;
         uint32_t MaxActiveBVHDepth = kVSMMaxBVHDepth;
         RHI::RHIBuffer* VPAGPageRequestBuffer = nullptr;
+        const VirtualGeometrySceneBindings* VGBindings = nullptr;
         uint32_t* DispatchCount = nullptr;
     };
 
@@ -92,8 +94,8 @@ namespace Kite::Passes {
             nri::DescriptorSet* TraverseSpace2Set = nullptr;
             nri::DescriptorSet* TraverseSpace8Set = nullptr;
             std::array<nri::Descriptor*, 3> LastS2SRVs{};
-            std::array<nri::Descriptor*, 8> LastS2CullUAVs{};
-            std::array<nri::Descriptor*, 3> LastS8SRVs{};
+            std::array<nri::Descriptor*, 9> LastS2CullUAVs{};
+            std::array<nri::Descriptor*, 8> LastS8SRVs{};
             RHI::RHIBuffer CountersReadbackBuffer;
             RHI::RHICompletionToken Completion{};
             bool InFlight = false;
@@ -138,6 +140,9 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_HWQueueBuffer;
         RHI::RHIBuffer m_CullCountersBuffer;
         RHI::RHIBuffer m_DummyVPAGRequestBuffer;
+        RHI::RHIBuffer m_DummyVGPageTableBuffer;
+        RHI::RHIBuffer m_DummyVGUintBuffer;
+        RHI::RHIBuffer m_DummyVGInstDescBuffer;
         RHI::RHIBuffer m_FallbackSpace8Buffer;
         RHI::RHIBuffer m_IndirectArgsBuffer;
 

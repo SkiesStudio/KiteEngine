@@ -56,8 +56,9 @@ namespace Kite {
         const std::array<nri::Descriptor*, 1> space8DecCorrSRVs = {
             (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid()) ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV()
         };
-        const std::array<nri::Descriptor*, 1> space8DeformSRVs = {
-            (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? inputs.DeformedArena->GetSRV() : inputs.GeometryArena->GetSRV()
+        const std::array<nri::Descriptor*, 2> space8DeformSRVs = {
+            (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? inputs.DeformedArena->GetSRV() : inputs.GeometryArena->GetSRV(),
+            (inputs.VGPagePool && inputs.VGPagePool->IsValid()) ? inputs.VGPagePool->GetSRV() : inputs.GeometryArena->GetSRV()
         };
 
         if (!pool.UpdateTextureRange(slot.MatEvalSpace2Set, 0u, 0u, space2UAVs) ||
@@ -81,6 +82,9 @@ namespace Kite {
         commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
         if (inputs.DeformedArena && inputs.DeformedArena->IsValid()) {
             commands.KeepAlive(inputs.DeformedArena->AcquireLease());
+        }
+        if (inputs.VGPagePool && inputs.VGPagePool->IsValid()) {
+            commands.KeepAlive(inputs.VGPagePool->AcquireLease());
         }
         commands.KeepAlive(slot.ResolveCB.AcquireLease());
         if (!inputs.WindCBV) {

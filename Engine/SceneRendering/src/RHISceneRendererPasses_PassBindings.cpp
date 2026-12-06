@@ -241,6 +241,7 @@ namespace Kite {
             vb.VisualizeTargetRes = base.Output;
             vb.VisualizeTargetRTV = inputs.colorRTV;
             vb.VisualizeTargetFormat = base.DisplayColorFormat;
+            vb.VGBindings = fs.VGBindings;
 
             if (vis.VisGBufferTex[0] && vis.VisGBufferTex[1] && vis.VisGBufferTex[2] && vis.VisGBufferTex[3]) {
                 for (size_t gi = 0u; gi < 4u; ++gi) {

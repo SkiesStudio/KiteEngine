@@ -10,9 +10,9 @@ namespace Kite {
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
             5u * (m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube) + 256u,
-            128u);
+            192u);
         ringDesc.PoolDesc.MaxStorageTextures = 48u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 512u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 1024u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
         ringDesc.PoolDesc.MaxSamplers = std::max(160u, 6u * m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
@@ -129,6 +129,34 @@ namespace Kite {
                 return false;
             }
         }
+        return true;
+    }
+
+    bool VisibilityBufferPass::EnsureDrawRecordCapacity(uint32_t requiredDrawRecords) {
+        if (!IsValid()) return false;
+        const uint32_t clampedRecs = std::clamp<uint32_t>(requiredDrawRecords, 1u, kVisBufferMaxDrawRecords);
+        if (clampedRecs <= m_Desc.MaxDrawRecords) return true;
+
+        RHI::RHIDevice::Get().WaitIdle();
+        uint32_t nextCap = std::max(4096u, m_Desc.MaxDrawRecords);
+        while (nextCap < clampedRecs && nextCap < kVisBufferMaxDrawRecords) {
+            nextCap = std::min(nextCap * 2u, kVisBufferMaxDrawRecords);
+        }
+        nextCap = std::max(nextCap, clampedRecs);
+
+        for (size_t i = 0u; i < m_Slots.size(); ++i) {
+            auto& s = m_Slots[i];
+            if (!s.DrawRecordsBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    nextCap, sizeof(VisDrawRecord), false, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_DrawRecords_" + std::to_string(i))) ||
+                !s.MeshClustersBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    nextCap, sizeof(GPUSelectedCluster), false, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_MeshClusters_" + std::to_string(i)))) {
+                m_Diagnostic = "VIS_BUFFER_PASS: failed resizing DrawRecords/MeshClusters buffers.";
+                return false;
+            }
+        }
+        m_Desc.MaxDrawRecords = nextCap;
         return true;
     }
 

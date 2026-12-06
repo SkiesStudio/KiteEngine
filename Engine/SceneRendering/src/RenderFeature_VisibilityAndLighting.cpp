@@ -23,6 +23,7 @@
 #include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/MemoryTelemetry.hpp>
 #include <Kite/VisBufferSWRasterizer.hpp>
+#include <Kite/VirtualGeometryStreamer.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/ViewContext.hpp>
 
@@ -198,6 +199,9 @@ namespace Kite {
                 if (!bs || !vis) return;
 
                 if (phase == RenderFrameSchedulePhase::VisibilityAndSkinning) {
+                    if (bs->VGUpdatePass && bs->SceneFrame && bs->SceneFrame->VGBindings.Active) {
+                        AddPass(scheduler, *bs, *bs->VGUpdatePass);
+                    }
                     if (bs->ComputeSkinningArenaPtr && bs->ComputeSkinningArenaPtr->HasActiveDispatches()) {
                         AddPass(scheduler, *bs, bs->ComputeSkinningArenaPtr->StagePass());
                     }
@@ -235,6 +239,9 @@ namespace Kite {
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->MaterialEvaluateStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->DeferredLightingStage());
                         AddPass(scheduler, *bs, bs->VisibilityBufferScenePass->CompositeStage());
+                    }
+                    if (bs->VGFeedbackPass && bs->SceneFrame && bs->SceneFrame->VGBindings.Active) {
+                        AddPass(scheduler, *bs, *bs->VGFeedbackPass);
                     }
                     return;
                 }
@@ -274,6 +281,13 @@ namespace Kite {
                 naniteDiag.ActiveWPOPassCount = naniteDiag.Active ? bs->VisibilityBufferScenePass->GetLastActiveWPOCount() : 0u;
                 naniteDiag.PagePoolUsedBytes = MemoryTelemetryRegistry::Get().GetDomainStats(MemoryDomain::NaniteFixedSlotPagePool).CurrentBytes;
                 naniteDiag.StreamingActive = (naniteDiag.PagePoolUsedBytes > 0ull);
+                if (bs->SceneFrame && bs->SceneFrame->VGStreamer && bs->SceneFrame->VGStreamer->IsValid()) {
+                    const auto vgStats = bs->SceneFrame->VGStreamer->GetStats();
+                    naniteDiag.TotalPagesRequested = vgStats.TotalPagesRequested;
+                    naniteDiag.TotalPagesUploaded = vgStats.TotalPagesUploaded;
+                    naniteDiag.RegisteredStreamingAssets = vgStats.RegisteredAssetCount;
+                    naniteDiag.StreamingActive = naniteDiag.StreamingActive || (vgStats.RegisteredAssetCount > 0u);
+                }
                 ctx.View->Diagnostics().SetNaniteDiagnostic(std::move(naniteDiag));
 
                 RenderSkeletalNaniteDiagnostic skelDiag{};

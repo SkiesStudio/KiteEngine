@@ -3,6 +3,7 @@
 #include <Kite/Export.hpp>
 #include <Kite/ClusterDAGData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/VirtualGeometryStreamingData.hpp>
 #include <Kite/RenderGraph.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -46,6 +47,7 @@ namespace Kite {
         GPUClusterDAGSelector& operator=(const GPUClusterDAGSelector&) = delete;
 
         KITE_API bool Init(const GPUClusterDAGSelectorDesc& desc = {});
+        KITE_API bool EnsureCapacity(uint32_t requiredInstances, uint32_t requiredOutputClusters);
         KITE_API void Shutdown();
         KITE_API bool IsValid() const;
 
@@ -63,7 +65,8 @@ namespace Kite {
                               const RHI::RHIBuffer& geometryArena,
                               const RHI::RHIBuffer& instancesBuffer,
                               const ConservativeHiZPyramid* hiZPyramid = nullptr,
-                              const RHI::RHIBuffer* deformedArena = nullptr);
+                              const RHI::RHIBuffer* deformedArena = nullptr,
+                              const VirtualGeometrySceneBindings* vgBindings = nullptr);
 
         KITE_API bool DeclareSelectTextures(RenderGraph& graph,
                                             std::string_view passName,
@@ -75,13 +78,15 @@ namespace Kite {
                                         std::string_view passName,
                                         const RHI::RHIBuffer& geometryArena,
                                         const RHI::RHIBuffer& instancesBuffer,
-                                        const RHI::RHIBuffer* deformedArena = nullptr) const;
+                                        const RHI::RHIBuffer* deformedArena = nullptr,
+                                        const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
 
         KITE_API bool DeclareSelectReads(RenderGraph& graph,
                                          std::string_view passName,
                                          const RHI::RHIBuffer& geometryArena,
                                          const RHI::RHIBuffer& instancesBuffer,
-                                         const RHI::RHIBuffer* deformedArena = nullptr) const;
+                                         const RHI::RHIBuffer* deformedArena = nullptr,
+                                         const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectPass(RenderGraph& graph,
                                               std::string_view passName,
@@ -90,13 +95,15 @@ namespace Kite {
                                               std::span<const RenderGraph::Resource> currentHiZResources,
                                               RenderGraph::Resource failOpenHiZResource,
                                               bool useCurrentPyramidLevels = true,
-                                              const RHI::RHIBuffer* deformedArena = nullptr) const;
+                                              const RHI::RHIBuffer* deformedArena = nullptr,
+                                              const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
 
         KITE_API bool DeclarePhase2SelectReads(RenderGraph& graph,
                                                std::string_view passName,
                                                const RHI::RHIBuffer& geometryArena,
                                                const RHI::RHIBuffer& instancesBuffer,
-                                               const RHI::RHIBuffer* deformedArena = nullptr) const;
+                                               const RHI::RHIBuffer* deformedArena = nullptr,
+                                               const VirtualGeometrySceneBindings* vgBindings = nullptr) const;
 
         KITE_API bool RecordSelect(RHI::RHICommandBuffer& commands);
         KITE_API bool RecordSelectPhase2(RHI::RHICommandBuffer& commands);
@@ -187,10 +194,18 @@ namespace Kite {
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotResources> m_Slots;
         RHI::RHITexture m_FailOpenHiZTex;
+        RHI::RHIBuffer m_DummyVGPageTableBuf;
+        RHI::RHIBuffer m_DummyVGUintBuf;
+        RHI::RHIBuffer m_DummyVGInstDescBuf;
+        RHI::RHIBuffer m_DummyVGUAVBuf;
 
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveDeformedArenaLease;
         RHI::RHIResourceLease m_ActiveInstancesLease;
+        std::vector<RHI::RHIResourceLease> m_ActiveVGLeases;
+        std::vector<nri::Buffer*> m_ActiveVGReadNatives;
+        nri::Buffer* m_ActiveVGKeysNative = nullptr;
+        nri::Buffer* m_ActiveVGPrioNative = nullptr;
         std::vector<RHI::RHIResourceLease> m_ActiveHistoryHiZLeases;
         std::vector<RHI::RHIResourceLease> m_ActiveCurrentHiZLeases;
         std::vector<nri::Texture*> m_ActiveHistoryHiZNatives;

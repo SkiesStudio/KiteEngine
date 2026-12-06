@@ -95,6 +95,7 @@ namespace Kite {
                         const uint32_t minDepth = fs->DeformedSkinSlice.DeformedArenaBuffer ? 5u : 1u;
                         cullBind.MaxActiveBVHDepth = std::clamp(std::max(arenaDepth + 1u, minDepth), 1u, kVSMMaxBVHDepth);
                         cullBind.VPAGPageRequestBuffer = nullptr;
+                        cullBind.VGBindings = fs->VGBindings.Active ? &fs->VGBindings : nullptr;
                         cullBind.DispatchCount = &fs->DispatchCount;
                     }
                     bs->VSMClusterCull->SetFrameInputs(cullBind);
@@ -117,6 +118,7 @@ namespace Kite {
                         rastBind.InstanceCount = fs->InstanceSlice.Valid ? fs->InstanceSlice.InstanceCount : 0u;
                         rastBind.TimeSeconds = ctx.World->SceneTime;
                         rastBind.ForceHWIndexedFallback = bs->ForceVSMHWIndexedFallback;
+                        rastBind.VGPagePoolBuffer = fs->VGBindings.Active ? fs->VGBindings.PagePool : nullptr;
                         rastBind.DispatchCount = &fs->DispatchCount;
                     }
                     bs->VSMShadowRaster->SetFrameInputs(rastBind);

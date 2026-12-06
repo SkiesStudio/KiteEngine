@@ -53,6 +53,7 @@ namespace Kite {
         const RHI::RHIBuffer* SelectedClusters = nullptr;
         const RHI::RHIBuffer* GeometryArena = nullptr;
         const RHI::RHIBuffer* DeformedArena = nullptr;
+        const RHI::RHIBuffer* VGPagePool = nullptr;
         const RHI::RHIBuffer* SWClusterQueue = nullptr;     // Required when UseIndirectQueue == true
         const RHI::RHIBuffer* QueueDispatchArgs = nullptr;  // GPUBVHDispatchArg buffer (`u13` in GPUClusterDAGSelector)
         uint64_t QueueDispatchArgsOffsetBytes = 3ull * sizeof(GPUBVHDispatchArg);
@@ -64,6 +65,7 @@ namespace Kite {
         bool UseExplicitCullState = false;
         CullMode ExplicitCull = CullMode::Back;
         bool ExplicitReverseWinding = false;
+        bool DisableEarlyZ = false;
     };
 
     struct VisBufferDepthExportInputs {
@@ -235,6 +237,7 @@ namespace Kite {
         nri::Buffer* m_ActiveSelectedClustersNative = nullptr;
         nri::Buffer* m_ActiveArenaNative = nullptr;
         nri::Buffer* m_ActiveDeformedArenaNative = nullptr;
+        nri::Buffer* m_ActiveVGPagePoolNative = nullptr;
         nri::Buffer* m_ActiveSWQueueNative = nullptr;
         nri::Buffer* m_ActiveDispatchArgsNative = nullptr;
 
@@ -243,6 +246,7 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveSelectedClustersLease;
         RHI::RHIResourceLease m_ActiveArenaLease;
         RHI::RHIResourceLease m_ActiveDeformedArenaLease;
+        RHI::RHIResourceLease m_ActiveVGPagePoolLease;
         RHI::RHIResourceLease m_ActiveSWQueueLease;
         RHI::RHIResourceLease m_ActiveDispatchArgsLease;
     };

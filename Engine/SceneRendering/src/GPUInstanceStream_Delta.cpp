@@ -323,4 +323,58 @@ namespace Kite::Detail {
         return true;
     }
 
+    bool PatchStreamingFlagsDelta(RHI::RHIBuffer& buffer,
+                                  uint32_t instanceCount,
+                                  std::vector<uint32_t>& cachedBucketFlags,
+                                  std::span<const uint8_t> hasVPAGByInstance,
+                                  uint64_t& outMapCalls,
+                                  uint64_t& outUploadedBytes,
+                                  uint32_t maxGap) {
+        const size_t count = hasVPAGByInstance.size();
+        if (count == 0u || instanceCount == 0u) return true;
+        if (count > instanceCount || cachedBucketFlags.size() < instanceCount) {
+            return false;
+        }
+
+        auto computeNext = [](uint32_t curFlags, uint8_t hasVPAG) -> uint32_t {
+            return (hasVPAG != 0u)
+                ? (curFlags | kGPUInstanceFlagHasVPAGStreaming)
+                : (curFlags & ~kGPUInstanceFlagHasVPAGStreaming);
+        };
+
+        size_t i = 0u;
+        while (i < count) {
+            if (computeNext(cachedBucketFlags[i], hasVPAGByInstance[i]) == cachedBucketFlags[i]) {
+                ++i;
+                continue;
+            }
+            const size_t runStart = i;
+            size_t runEnd = i + 1u;
+            size_t j = runEnd;
+            while (j < count && (j - runEnd) <= maxGap) {
+                if (computeNext(cachedBucketFlags[j], hasVPAGByInstance[j]) != cachedBucketFlags[j]) {
+                    runEnd = j + 1u;
+                }
+                ++j;
+            }
+
+            const uint64_t byteOffset = static_cast<uint64_t>(runStart) * sizeof(GPUInstanceData);
+            const uint64_t byteSize = static_cast<uint64_t>(runEnd - runStart) * sizeof(GPUInstanceData);
+            auto* mapped = static_cast<GPUInstanceData*>(buffer.Map(byteOffset, byteSize));
+            if (!mapped) return false;
+            for (size_t k = runStart; k < runEnd; ++k) {
+                const uint32_t nextFlags = computeNext(cachedBucketFlags[k], hasVPAGByInstance[k]);
+                if (nextFlags != cachedBucketFlags[k]) {
+                    mapped[k - runStart].MaterialAndFlags.z = nextFlags;
+                    cachedBucketFlags[k] = nextFlags;
+                }
+            }
+            buffer.Unmap();
+            ++outMapCalls;
+            outUploadedBytes += byteSize;
+            i = runEnd;
+        }
+        return true;
+    }
+
 } // namespace Kite::Detail

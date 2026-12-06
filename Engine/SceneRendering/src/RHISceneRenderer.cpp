@@ -39,6 +39,7 @@
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
 #include <Kite/RHIObjectPicker.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VirtualGeometryStreamer.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/Scene.hpp>
@@ -442,6 +443,7 @@ namespace Kite {
         m_TransientScope.ClearPublished();
         m_TransientCache.Clear();
         m_TransientGenerationByView.fill(0);
+        ResetVirtualGeometryStreaming();
 
         if (m_InstanceStream) {
             m_InstanceStream->Shutdown();

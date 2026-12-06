@@ -20,6 +20,10 @@ add_library(KiteAsset OBJECT
     src/StaticMeshLODBuilder.cpp
     src/StaticMeshletBuilder.cpp
     src/StaticClusterDAGBuilder.cpp
+    src/StaticClusterDAGBuilder_Helpers.cpp
+    src/StaticClusterDAGBuilder_Validate.cpp
+    src/StaticClusterDAGBuilder_Serialize.cpp
+    src/StaticClusterDAGBuilder_Pack.cpp
     src/VirtualGeometryPageBuilder.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )

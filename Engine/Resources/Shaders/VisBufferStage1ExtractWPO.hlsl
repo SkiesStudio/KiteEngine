@@ -35,6 +35,8 @@ Texture2D<uint>                   g_VisBuffer      : register(t0, space8);
 ByteAddressBuffer                 g_GeometryArena  : register(t3, space8);
 StructuredBuffer<GPUInstanceData> g_Instances      : register(t4, space8);
 StructuredBuffer<VisDrawRecord>   g_VisDrawRecords : register(t5, space8);
+ByteAddressBuffer                 g_DeformedArena  : register(t6, space8);
+ByteAddressBuffer                 g_VGPagePool     : register(t7, space8);
 
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -166,7 +168,25 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     Stage1WPOVertex v0;
     Stage1WPOVertex v1;
     Stage1WPOVertex v2;
-    if ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u &&
+    if ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_VPAG_PAGE_POOL) != 0u) {
+        KiteVirtualGeometryPageHeader ph = KiteLoadVirtualGeometryPageHeader(g_VGPagePool, rec.BaseIndex);
+        if (ph.Magic == KITE_VPAG_MAGIC && rec.ClusterIndex < ph.ClusterCount) {
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_VGPagePool, rec.BaseIndex, ph.QuantizedHeadersByteOffset, rec.ClusterIndex);
+            uint safeTri = min(visPrimID, max(qCluster.TriangleCount, 1u) - 1u);
+            uint3 lIdx = KiteLoadClusterLocalTriangleIndices(g_VGPagePool, rec.BaseIndex, qCluster, safeTri);
+            KiteDecodedClusterVertex qv0 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.x);
+            KiteDecodedClusterVertex qv1 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.y);
+            KiteDecodedClusterVertex qv2 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.z);
+            v0.Position = qv0.Position; v0.Normal = qv0.Normal; v0.TexCoord = qv0.UV0; v0.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v1.Position = qv1.Position; v1.Normal = qv1.Normal; v1.TexCoord = qv1.UV0; v1.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v2.Position = qv2.Position; v2.Normal = qv2.Normal; v2.TexCoord = qv2.UV0; v2.Color = float4(1.0, 1.0, 1.0, 1.0);
+        } else {
+            v0 = LoadStage1WPOArenaVertex(rec.BaseVertex);
+            v1 = v0;
+            v2 = v0;
+        }
+    } else if ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u &&
         rec.ClusterIndex != KITE_CDAG_INVALID_INDEX) {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, rec.BaseIndex);

@@ -5,6 +5,7 @@
 #include "ShadowPass.hpp"
 #include <Kite/FroxelShaderConstants.hpp>
 #include <Kite/ComputeSkinningArena.hpp>
+#include <Kite/VirtualGeometryStreamingData.hpp>
 #include <Kite/GPUInstanceStream.hpp>
 #include <Kite/UnifiedGeometryArena.hpp>
 #include <Kite/GIService.hpp>
@@ -27,6 +28,7 @@ namespace Kite {
     class RenderGraph;
     class RenderWorld;
     class ViewContext;
+    class VirtualGeometryStreamer;
     class VirtualShadowMapManager;
     struct GIFrame;
     struct RenderViewOverrides;
@@ -161,6 +163,8 @@ namespace Kite::Passes {
         GPUInstanceStream* InstanceStream = nullptr;
         GPUInstanceStreamSlice InstanceSlice{};
         ComputeSkinningFrameSlice DeformedSkinSlice{};
+        VirtualGeometrySceneBindings VGBindings{};
+        const VirtualGeometryStreamer* VGStreamer = nullptr;
 
         BuiltinMaterialBindContext BuildBuiltinBindContext() const;
         SceneDrawPrepareContext BuildDrawPrepareContext() const;

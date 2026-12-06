@@ -6,6 +6,7 @@
 #include <Kite/TemporalService.hpp>
 #include <Kite/FroxelShaderConstants.hpp>
 #include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VirtualGeometryStreamingData.hpp>
 #include <NRI.h>
 #include <cstdint>
 #include <optional>
@@ -22,6 +23,7 @@ namespace Kite {
     class ReflectionService;
     class RHIPhysicsDebugRenderer;
     class UnifiedGeometryArena;
+    class VirtualGeometryStreamer;
     class VirtualShadowMapManager;
     struct DecalOverflowTelemetry;
     struct EffectiveViewRouteDecision;
@@ -146,6 +148,8 @@ namespace Kite {
         const uint32_t* TimestampQueryCount = nullptr;
         RHI::RHIDevice* TimestampDevice = nullptr;
 
+        IRenderPass* VGUpdatePass = nullptr;
+        IRenderPass* VGFeedbackPass = nullptr;
         uint32_t RegisteredPassCount = 0u;
     };
 

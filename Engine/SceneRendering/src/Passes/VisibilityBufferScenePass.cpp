@@ -27,10 +27,11 @@ namespace Kite::Passes {
 
     bool VisibilityBufferScenePass::EnsureCullerInitialized(uint32_t cullIdx) {
         if (cullIdx >= m_Cullers.size()) return false;
-        if (m_Cullers[cullIdx].IsValid()) return true;
+        const uint32_t cap = std::max(32768u, m_DAGSelector.GetMaxOutputClusters());
+        if (m_Cullers[cullIdx].IsValid()) return m_Cullers[cullIdx].EnsureCapacity(cap, cap);
         GPUClusterCullerDesc cullerDesc{};
-        cullerDesc.MaxCandidates = 32768u;
-        cullerDesc.MaxDrawCount = 32768u;
+        cullerDesc.MaxCandidates = cap;
+        cullerDesc.MaxDrawCount = cap;
         cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
         cullerDesc.FrameSlotCount = 3u;
         cullerDesc.DebugName = "SceneVisClusterCuller_" + std::to_string(cullIdx);
@@ -39,10 +40,11 @@ namespace Kite::Passes {
 
     bool VisibilityBufferScenePass::EnsureWPOCullerInitialized(uint32_t wpoIdx) {
         if (wpoIdx >= m_WPOCullers.size()) return false;
-        if (m_WPOCullers[wpoIdx].IsValid()) return true;
+        const uint32_t cap = std::max(32768u, m_DAGSelector.GetMaxOutputClusters());
+        if (m_WPOCullers[wpoIdx].IsValid()) return m_WPOCullers[wpoIdx].EnsureCapacity(cap, cap);
         GPUClusterCullerDesc cullerDesc{};
-        cullerDesc.MaxCandidates = 32768u;
-        cullerDesc.MaxDrawCount = 32768u;
+        cullerDesc.MaxCandidates = cap;
+        cullerDesc.MaxDrawCount = cap;
         cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
         cullerDesc.FrameSlotCount = 3u;
         cullerDesc.DebugName = "SceneVisWPOCuller_" + std::to_string(wpoIdx);
@@ -51,10 +53,11 @@ namespace Kite::Passes {
 
     bool VisibilityBufferScenePass::EnsureDeformedCullerInitialized(uint32_t deformIdx) {
         if (deformIdx >= m_DeformedCullers.size()) return false;
-        if (m_DeformedCullers[deformIdx].IsValid()) return true;
+        const uint32_t cap = std::max(32768u, m_DAGSelector.GetMaxOutputClusters());
+        if (m_DeformedCullers[deformIdx].IsValid()) return m_DeformedCullers[deformIdx].EnsureCapacity(cap, cap);
         GPUClusterCullerDesc cullerDesc{};
-        cullerDesc.MaxCandidates = 32768u;
-        cullerDesc.MaxDrawCount = 32768u;
+        cullerDesc.MaxCandidates = cap;
+        cullerDesc.MaxDrawCount = cap;
         cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
         cullerDesc.FrameSlotCount = 3u;
         cullerDesc.DebugName = "SceneVisDeformedCuller_" + std::to_string(deformIdx);
@@ -617,6 +620,7 @@ namespace Kite::Passes {
         in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
         in.GeometryArena = fs.GeometryArena->GetBuffer();
         in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DrawRecords = m_HasEligibleDraws ? m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
         in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;

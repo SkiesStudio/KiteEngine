@@ -133,7 +133,8 @@ namespace Kite {
         }
 
         m_Desc = desc;
-        m_Desc.MaxCandidates = std::min<uint32_t>(desc.MaxCandidates, 65536u);
+        m_Desc.MaxCandidates = std::clamp<uint32_t>(desc.MaxCandidates, 1u, 524288u);
+        m_Desc.MaxDrawCount = std::clamp<uint32_t>(desc.MaxDrawCount, 1u, 524288u);
         const uint32_t slots = std::clamp<uint32_t>(desc.FrameSlotCount, 1u, 8u);
 
         RHI::RHIIndirectCommandBatchDesc p1Desc{};
@@ -307,7 +308,7 @@ namespace Kite {
                 !sc.Phase2ViewBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(GPUClusterCullViewDesc), false, RHI::RHIMemoryLocation::HostUpload, "ClusterP2View")) ||
                 !sc.DummyDeferredBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(GPUClusterCandidate), true, RHI::RHIMemoryLocation::Device, "ClusterDummyDef")) ||
                 !sc.DummyCountsBuffer.Init(RHI::RHIBufferDesc::Structured(8u, sizeof(uint32_t), false, RHI::RHIMemoryLocation::Device, "ClusterDummyCnt")) ||
-                !sc.BlockSumsBuffer.Init(RHI::RHIBufferDesc::Structured(512u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "ClusterBlockSums")) ||
+                !sc.BlockSumsBuffer.Init(RHI::RHIBufferDesc::Structured(4096u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device, "ClusterBlockSums")) ||
                 !EnsureSlotCapacity(i, std::min<uint32_t>(m_Desc.MaxCandidates, 1024u))) {
                 Shutdown();
                 return false;
@@ -318,6 +319,27 @@ namespace Kite {
 
         m_DeviceEpoch = device.GetEpoch();
         return true;
+    }
+
+    bool GPUClusterCuller::EnsureCapacity(uint32_t requiredCandidates, uint32_t requiredDrawCount) {
+        const uint32_t clampedCands = std::clamp<uint32_t>(requiredCandidates, 1u, 524288u);
+        const uint32_t clampedDraws = std::clamp<uint32_t>(requiredDrawCount, 1u, 524288u);
+        if (IsValid() && clampedCands <= m_Desc.MaxCandidates && clampedDraws <= m_Desc.MaxDrawCount) {
+            return true;
+        }
+        GPUClusterCullerDesc newDesc = m_Desc;
+        uint32_t nextCands = std::max(32768u, m_Desc.MaxCandidates);
+        while (nextCands < clampedCands && nextCands < 524288u) {
+            nextCands = std::min(nextCands * 2u, 524288u);
+        }
+        uint32_t nextDraws = std::max(32768u, m_Desc.MaxDrawCount);
+        while (nextDraws < clampedDraws && nextDraws < 524288u) {
+            nextDraws = std::min(nextDraws * 2u, 524288u);
+        }
+        newDesc.MaxCandidates = std::max(nextCands, clampedCands);
+        newDesc.MaxDrawCount = std::max(nextDraws, clampedDraws);
+        RHI::RHIDevice::Get().WaitIdle();
+        return Init(newDesc);
     }
 
     void GPUClusterCuller::Shutdown() {

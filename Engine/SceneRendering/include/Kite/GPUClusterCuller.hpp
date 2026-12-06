@@ -162,6 +162,7 @@ namespace Kite {
         GPUClusterCuller& operator=(const GPUClusterCuller&) = delete;
 
         KITE_API bool Init(const GPUClusterCullerDesc& desc = {});
+        KITE_API bool EnsureCapacity(uint32_t requiredCandidates, uint32_t requiredDrawCount);
         KITE_API void Shutdown();
 
         KITE_API bool IsValid() const;

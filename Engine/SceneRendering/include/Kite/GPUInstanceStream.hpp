@@ -109,6 +109,9 @@ namespace Kite {
         KITE_API bool PatchMaterialBuckets(const GPUInstanceStreamSlice& slice,
                                            std::span<const GPUInstanceBucketPatch> patchesByInstance);
 
+        KITE_API bool PatchStreamingFlags(const GPUInstanceStreamSlice& slice,
+                                          std::span<const uint8_t> hasVPAGByInstance);
+
         KITE_API void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
         KITE_API void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
         KITE_API void RetireView(uint64_t viewKey);

@@ -108,6 +108,8 @@ namespace Kite {
         m_ActiveInstancesNative = nullptr;
         m_ActiveSelectedClustersNative = nullptr;
         m_ActiveArenaNative = nullptr;
+        m_ActiveDeformedArenaNative = nullptr;
+        m_ActiveVGPagePoolNative = nullptr;
         m_ActiveSWQueueNative = nullptr;
         m_ActiveDispatchArgsNative = nullptr;
 
@@ -116,6 +118,8 @@ namespace Kite {
         m_ActiveInstancesLease.Reset();
         m_ActiveSelectedClustersLease.Reset();
         m_ActiveArenaLease.Reset();
+        m_ActiveDeformedArenaLease.Reset();
+        m_ActiveVGPagePoolLease.Reset();
         m_ActiveSWQueueLease.Reset();
         m_ActiveDispatchArgsLease.Reset();
 
@@ -192,7 +196,7 @@ namespace Kite {
             s2Ranges[0] = { 0u, 1u, u0Type, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 1u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
-            nri::DescriptorRangeDesc s8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc s8Range{ 0u, 6u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()) };
             sets[1] = { 8u, &s8Range, 1u };
@@ -567,7 +571,8 @@ namespace Kite {
         rasterC.ModeFlags =
             (inputs.UseIndirectQueue ? kVisSWRasterModeIndirectQueue : 0u) |
             (inputs.UseExplicitCullState ? kVisSWRasterModeExplicitCullState : 0u) |
-            (m_Desc.EnableStats ? kVisSWRasterModeEnableStats : 0u);
+            (m_Desc.EnableStats ? kVisSWRasterModeEnableStats : 0u) |
+            (inputs.DisableEarlyZ ? kVisSWRasterModeDisableEarlyZ : 0u);
         rasterC.ExplicitCullState =
             (static_cast<uint32_t>(inputs.ExplicitCull) & 3u) |
             (inputs.ExplicitReverseWinding ? 4u : 0u);
@@ -593,12 +598,16 @@ namespace Kite {
         const RHI::RHIBuffer& defArenaBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid())
             ? *inputs.DeformedArena
             : *inputs.GeometryArena;
-        const std::array<nri::Descriptor*, 5> s8SRVs = {
+        const RHI::RHIBuffer& vgPagePoolBuf = (inputs.VGPagePool && inputs.VGPagePool->IsValid())
+            ? *inputs.VGPagePool
+            : *inputs.GeometryArena;
+        const std::array<nri::Descriptor*, 6> s8SRVs = {
             inputs.Instances->GetSRV(),
             inputs.SelectedClusters->GetSRV(),
             inputs.GeometryArena->GetSRV(),
             queueBuf.GetSRV(),
-            defArenaBuf.GetSRV()
+            defArenaBuf.GetSRV(),
+            vgPagePoolBuf.GetSRV()
         };
         bindOk &= pool->UpdateBufferRange(slot.RasterSpace8Set, 0u, 0u, s8SRVs);
         if (!bindOk) {
@@ -627,6 +636,10 @@ namespace Kite {
                                     inputs.DeformedArena != inputs.GeometryArena;
         m_ActiveDeformedArenaNative = hasDistinctDef ? inputs.DeformedArena->GetNative() : nullptr;
         m_ActiveDeformedArenaLease = hasDistinctDef ? inputs.DeformedArena->AcquireLease() : RHI::RHIResourceLease{};
+        const bool hasDistinctVG = inputs.VGPagePool && inputs.VGPagePool->IsValid() &&
+                                   inputs.VGPagePool != inputs.GeometryArena;
+        m_ActiveVGPagePoolNative = hasDistinctVG ? inputs.VGPagePool->GetNative() : nullptr;
+        m_ActiveVGPagePoolLease = hasDistinctVG ? inputs.VGPagePool->AcquireLease() : RHI::RHIResourceLease{};
         m_ActiveSWQueueNative = queueBuf.GetNative();
         m_ActiveSWQueueLease = queueBuf.AcquireLease();
 
@@ -688,6 +701,12 @@ namespace Kite {
         }
         if (inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena != inputs.GeometryArena) {
             if (!graph.DeclareBuffer(passName, inputs.DeformedArena->AcquireLease(),
+                                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true)) {
+                return false;
+            }
+        }
+        if (inputs.VGPagePool && inputs.VGPagePool->IsValid() && inputs.VGPagePool != inputs.GeometryArena) {
+            if (!graph.DeclareBuffer(passName, inputs.VGPagePool->AcquireLease(),
                                      RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true)) {
                 return false;
             }

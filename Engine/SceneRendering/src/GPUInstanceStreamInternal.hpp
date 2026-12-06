@@ -113,4 +113,12 @@ namespace Kite::Detail {
                                    uint64_t& outUploadedBytes,
                                    uint32_t maxGap = 16u);
 
+    bool PatchStreamingFlagsDelta(RHI::RHIBuffer& buffer,
+                                  uint32_t instanceCount,
+                                  std::vector<uint32_t>& cachedBucketFlags,
+                                  std::span<const uint8_t> hasVPAGByInstance,
+                                  uint64_t& outMapCalls,
+                                  uint64_t& outUploadedBytes,
+                                  uint32_t maxGap = 16u);
+
 } // namespace Kite::Detail

@@ -1,4 +1,4 @@
-﻿#include "VSMShadowRaster.hpp"
+#include "VSMShadowRaster.hpp"
 
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
@@ -383,6 +383,9 @@ namespace Kite::Passes {
                     GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
                     RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
             }
+            if (f.VGPagePoolBuffer && f.VGPagePoolBuffer->IsValid() && f.VGPagePoolBuffer != f.GeometryArenaBuffer) {
+                (void)graph.DeclareBuffer(GetName(), f.VGPagePoolBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
         } else {
             (void)graph.DeclareBuffer(
                 GetName(), m_Owner->m_FallbackSpace8Buffer.AcquireLease(),
@@ -513,26 +516,34 @@ namespace Kite::Passes {
         const bool useLiveGeo = f.GeometryArenaBuffer && f.GeometryArenaBuffer->IsValid() &&
                                 f.InstancesBuffer && f.InstancesBuffer->IsValid() && f.InstanceCount > 0u;
         const bool useLiveDeform = useLiveGeo && f.DeformedArenaBuffer && f.DeformedArenaBuffer->IsValid();
+        const bool useLiveVGPool = useLiveGeo && f.VGPagePoolBuffer && f.VGPagePoolBuffer->IsValid();
         nri::Descriptor* deformSrv = useLiveDeform ? f.DeformedArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV();
-        const std::array<nri::Descriptor*, 3> swS8Srvs = {
+        nri::Descriptor* vgPoolSrv = useLiveVGPool
+            ? f.VGPagePoolBuffer->GetSRV()
+            : (useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV());
+        const std::array<nri::Descriptor*, 4> swS8Srvs = {
             useLiveGeo ? f.InstancesBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
             useLiveGeo ? f.GeometryArenaBuffer->GetSRV() : m_Owner->m_FallbackSpace8Buffer.GetSRV(),
-            deformSrv
+            deformSrv,
+            vgPoolSrv
         };
-        const std::array<nri::Descriptor*, 4> hwS8Srvs = {
+        const std::array<nri::Descriptor*, 5> hwS8Srvs = {
             swS8Srvs[0],
             swS8Srvs[1],
             slot.InstanceMaterialIndexBuffer.GetSRV(),
-            deformSrv
+            deformSrv,
+            vgPoolSrv
         };
-        if (!swS8Srvs[0] || !swS8Srvs[1] || !swS8Srvs[2] || !hwS8Srvs[2] || !hwS8Srvs[3]) {
+        if (!swS8Srvs[0] || !swS8Srvs[1] || !swS8Srvs[2] || !swS8Srvs[3] ||
+            !hwS8Srvs[2] || !hwS8Srvs[3] || !hwS8Srvs[4]) {
             return RenderPassResult::Failed("VSMShadowRaster: missing space8 descriptor handles");
         }
-        if (slot.LastSWS8SRVs[0] != swS8Srvs[0] || slot.LastSWS8SRVs[1] != swS8Srvs[1] || slot.LastSWS8SRVs[2] != swS8Srvs[2]) {
+        if (slot.LastSWS8SRVs[0] != swS8Srvs[0] || slot.LastSWS8SRVs[1] != swS8Srvs[1] ||
+            slot.LastSWS8SRVs[2] != swS8Srvs[2] || slot.LastSWS8SRVs[3] != swS8Srvs[3]) {
             if (!slot.Pool.UpdateBufferRange(slot.SWSpace8Set, 0u, 0u, swS8Srvs)) {
                 return RenderPassResult::Failed("VSMShadowRaster: failed updating SW space8 descriptor set");
             }
-            for (size_t i = 0u; i < 3u; ++i) slot.LastSWS8SRVs[i] = swS8Srvs[i];
+            for (size_t i = 0u; i < 4u; ++i) slot.LastSWS8SRVs[i] = swS8Srvs[i];
         }
 
         const bool useMeshHW = !f.ForceHWIndexedFallback && (m_Owner->m_RasterHWMeshPSO != nullptr) &&
@@ -562,11 +573,12 @@ namespace Kite::Passes {
             for (size_t i = 0u; i < 3u; ++i) slot.LastHWS2SRVs[hwMode][i] = hwS2Srvs[i];
         }
         if (slot.LastHWS8SRVs[hwMode][0] != hwS8Srvs[0] || slot.LastHWS8SRVs[hwMode][1] != hwS8Srvs[1] ||
-            slot.LastHWS8SRVs[hwMode][2] != hwS8Srvs[2] || slot.LastHWS8SRVs[hwMode][3] != hwS8Srvs[3]) {
+            slot.LastHWS8SRVs[hwMode][2] != hwS8Srvs[2] || slot.LastHWS8SRVs[hwMode][3] != hwS8Srvs[3] ||
+            slot.LastHWS8SRVs[hwMode][4] != hwS8Srvs[4]) {
             if (!slot.Pool.UpdateBufferRange(hwS8, 0u, 0u, hwS8Srvs)) {
                 return RenderPassResult::Failed("VSMShadowRaster: failed updating HW space8 descriptor set");
             }
-            for (size_t i = 0u; i < 4u; ++i) slot.LastHWS8SRVs[hwMode][i] = hwS8Srvs[i];
+            for (size_t i = 0u; i < 5u; ++i) slot.LastHWS8SRVs[hwMode][i] = hwS8Srvs[i];
         }
         if (m_Owner->m_HWSpace9Enabled && m_Owner->m_FrameHasSpace9Casters && hwS9 && RHI::RHIBindlessRegistry::Get().IsInitialized()) {
             const auto& reg = RHI::RHIBindlessRegistry::Get();
@@ -636,6 +648,9 @@ namespace Kite::Passes {
                 cmd.KeepAlive(f.DeformedArenaBuffer->AcquireLease());
             } else {
                 cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());
+            }
+            if (f.VGPagePoolBuffer && f.VGPagePoolBuffer->IsValid()) {
+                cmd.KeepAlive(f.VGPagePoolBuffer->AcquireLease());
             }
         } else {
             cmd.KeepAlive(m_Owner->m_FallbackSpace8Buffer.AcquireLease());

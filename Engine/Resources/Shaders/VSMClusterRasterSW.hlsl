@@ -90,6 +90,7 @@ StructuredBuffer<GPUSelectedCluster>  g_VSMSelectedClusters    : register(t3, sp
 StructuredBuffer<GPUInstanceData>     g_Instances              : register(t0, space8);
 ByteAddressBuffer                     g_GeometryArena          : register(t1, space8);
 ByteAddressBuffer                     g_DeformedArena          : register(t2, space8);
+ByteAddressBuffer                     g_VGPagePool             : register(t3, space8);
 
 groupshared uint   gs_HashKey[VSM_SW_HASH_SLOTS];
 groupshared uint   gs_HashVal[VSM_SW_HASH_SLOTS];
@@ -147,12 +148,13 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
     uint triCount = 0u;
     bool isDeformed = (sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u;
-    bool isQuantized = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
+    bool isVPAG = !isDeformed && ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u);
+    bool isQuantized = !isDeformed && !isVPAG && ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u);
 
     if (gtid == 0u) {
         gs_Overflow = 0u;
     }
-    if (!isQuantized) {
+    if (!isQuantized && !isVPAG) {
         gs_HashKey[gtid] = 0xFFFFFFFFu;
         gs_HashVal[gtid] = 0u;
         if (gtid == 0u) {
@@ -161,7 +163,28 @@ void CSRasterSW(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (isQuantized) {
+    if (isVPAG) {
+        KiteVirtualGeometryPageHeader ph =
+            KiteLoadVirtualGeometryPageHeader(g_VGPagePool, sc.FirstIndex);
+        if (ph.Magic == KITE_VPAG_MAGIC &&
+            sc.ClusterIndex < ph.ClusterCount) {
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_VGPagePool, sc.FirstIndex, ph.QuantizedHeadersByteOffset, sc.ClusterIndex);
+            triCount = min(qCluster.TriangleCount, VSM_SW_MAX_TRIS);
+            uint qVertCount = min(qCluster.VertexCount, VSM_SW_MAX_VERTS);
+            if (gtid < triCount) {
+                gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                    g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+            }
+            if (gtid < qVertCount) {
+                float3 qPos = KiteDecodeQuantizedClusterPosition(
+                    g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                float4 wp = KiteInstanceTransformPoint(inst, qPos);
+                gs_ClipPos[gtid] = mul(view.LightViewProjection, wp);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    } else if (isQuantized) {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
         if (qPayload.Magic == KITE_CDGQ_MAGIC &&

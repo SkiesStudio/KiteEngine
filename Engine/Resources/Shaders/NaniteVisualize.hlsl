@@ -73,6 +73,7 @@ ByteAddressBuffer                       g_DeformedArena    : register(t7, space8
 StructuredBuffer<uint>                  g_VSMPageTable     : register(t8, space8);
 StructuredBuffer<NaniteVisVSMViewDesc>  g_VSMViews         : register(t9, space8);
 Texture2D<float>                        g_SceneDepth       : register(t10, space8);
+ByteAddressBuffer                       g_VGPagePool       : register(t11, space8);
 
 struct NaniteVisVSOut
 {
@@ -313,10 +314,15 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
 
     uint dagLevel = 0xFFFFFFFFu;
     uint parentGroup = 0u;
+    const bool isVPAG =
+        ((rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_VPAG_PAGE_POOL) != 0u) ||
+        ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u);
     const uint hierOff = inst.ClusterAndReserved.y;
-    const uint effectiveClusterIdx = (sc.ClusterIndex != KITE_CDAG_INVALID_INDEX)
-        ? sc.ClusterIndex
-        : rec.ClusterIndex;
+    const uint effectiveClusterIdx = isVPAG
+        ? uint(rec.BaseVertex)
+        : ((sc.ClusterIndex != KITE_CDAG_INVALID_INDEX)
+            ? sc.ClusterIndex
+            : rec.ClusterIndex);
     if (effectiveClusterIdx != KITE_CDAG_INVALID_INDEX &&
         hierOff != 0xFFFFFFFFu &&
         (hierOff & 3u) == 0u &&
@@ -473,7 +479,8 @@ float4 PSMain(NaniteVisVSOut input) : SV_Target0
             {
                 rgb = float3(0.98f, 0.55f, 0.08f);
             }
-            else if ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u ||
+            else if (isVPAG ||
+                     (sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u ||
                      (rec.MaterialFlags & KITE_VIS_MATERIAL_FLAG_QUANTIZED_CDAG) != 0u)
             {
                 rgb = float3(0.18f, 0.86f, 0.56f) * pageShade;

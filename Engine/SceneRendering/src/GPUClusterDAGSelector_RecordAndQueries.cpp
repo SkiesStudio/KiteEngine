@@ -20,6 +20,9 @@ namespace Kite {
             commands.KeepAlive(m_ActiveDeformedArenaLease);
         }
         commands.KeepAlive(m_ActiveInstancesLease);
+        for (const auto& vgLease : m_ActiveVGLeases) {
+            commands.KeepAlive(vgLease);
+        }
         commands.KeepAlive(m_FailOpenHiZTex.AcquireLease());
         for (const auto& lease : m_ActiveHistoryHiZLeases) {
             commands.KeepAlive(lease);
@@ -98,6 +101,29 @@ namespace Kite {
         ensureUAVState(slot.HWClusterQueueBuffer);
         ensureUAVState(slot.ProgrammableQueueBuffer);
         ensureUAVState(slot.BVHDispatchArgsBuffer);
+        for (nri::Buffer* vgBuf : m_ActiveVGReadNatives) {
+            if (vgBuf) {
+                commands.TransitionBuffer(vgBuf,
+                                          RHI::RHIAccess::None,
+                                          RHI::RHIAccess::ShaderResourceRead,
+                                          RHI::RHIPipelineStage::None,
+                                          RHI::RHIPipelineStage::ComputeShader);
+            }
+        }
+        if (m_ActiveVGKeysNative) {
+            commands.TransitionBuffer(m_ActiveVGKeysNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
+        if (m_ActiveVGPrioNative) {
+            commands.TransitionBuffer(m_ActiveVGPrioNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
 
         const GPUBVHTraversePushConstants zeroPush{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 0u, 0u, 0u, 0u };
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);
@@ -177,6 +203,9 @@ namespace Kite {
             commands.KeepAlive(m_ActiveDeformedArenaLease);
         }
         commands.KeepAlive(m_ActiveInstancesLease);
+        for (const auto& vgLease : m_ActiveVGLeases) {
+            commands.KeepAlive(vgLease);
+        }
         commands.KeepAlive(m_FailOpenHiZTex.AcquireLease());
         for (const auto& lease : m_ActiveCurrentHiZLeases) {
             commands.KeepAlive(lease);
@@ -255,6 +284,29 @@ namespace Kite {
         ensureUAVState(slot.HWClusterQueueBuffer);
         ensureUAVState(slot.ProgrammableQueueBuffer);
         ensureUAVState(slot.BVHDispatchArgsBuffer);
+        for (nri::Buffer* vgBuf : m_ActiveVGReadNatives) {
+            if (vgBuf) {
+                commands.TransitionBuffer(vgBuf,
+                                          RHI::RHIAccess::None,
+                                          RHI::RHIAccess::ShaderResourceRead,
+                                          RHI::RHIPipelineStage::None,
+                                          RHI::RHIPipelineStage::ComputeShader);
+            }
+        }
+        if (m_ActiveVGKeysNative) {
+            commands.TransitionBuffer(m_ActiveVGKeysNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
+        if (m_ActiveVGPrioNative) {
+            commands.TransitionBuffer(m_ActiveVGPrioNative,
+                                      RHI::RHIAccess::None,
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::None,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
 
         const GPUBVHTraversePushConstants phase2Push{ 0u, 1u, 0u, m_EffectiveMaxQueueNodes, 1u, 0u, 0u, 0u };
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Layout);

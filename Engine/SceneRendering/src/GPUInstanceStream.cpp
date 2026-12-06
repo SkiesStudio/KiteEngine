@@ -788,6 +788,20 @@ namespace Kite {
             m_PatchUploadedBytes);
     }
 
+    bool GPUInstanceStream::PatchStreamingFlags(const GPUInstanceStreamSlice& slice,
+                                                std::span<const uint8_t> hasVPAGByInstance) {
+        if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return false;
+        Slot& slot = m_Slots[slice.SlotIndex];
+        if (!slot.Recording || slot.SliceGeneration != slice.SliceGeneration) return false;
+        return Detail::PatchStreamingFlagsDelta(
+            slot.Buffer,
+            slot.InstanceCount,
+            slot.CachedBucketFlags,
+            hasVPAGByInstance,
+            m_PatchMapCalls,
+            m_PatchUploadedBytes);
+    }
+
     void GPUInstanceStream::CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token) {
         if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return;
         Slot& slot = m_Slots[slice.SlotIndex];

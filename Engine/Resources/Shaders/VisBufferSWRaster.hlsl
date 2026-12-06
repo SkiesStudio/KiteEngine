@@ -8,6 +8,7 @@
 #define KITE_SWRASTER_MODE_INDIRECT_QUEUE     1u
 #define KITE_SWRASTER_MODE_EXPLICIT_CULL      2u
 #define KITE_SWRASTER_MODE_ENABLE_STATS       4u
+#define KITE_SWRASTER_MODE_DISABLE_EARLY_Z    8u
 
 #define KITE_SWRASTER_MAX_VERTS               64u
 #define KITE_SWRASTER_MAX_TRIS                126u
@@ -43,6 +44,7 @@ StructuredBuffer<GPUSelectedCluster> g_SelectedClusters : register(t1, space8);
 ByteAddressBuffer                    g_GeometryArena    : register(t2, space8);
 StructuredBuffer<uint>               g_SWClusterQueue   : register(t3, space8);
 ByteAddressBuffer                    g_DeformedArena    : register(t4, space8);
+ByteAddressBuffer                    g_VGPagePool       : register(t5, space8);
 
 [numthreads(1, 1, 1)]
 void CSClearSWRasterStats()
@@ -114,15 +116,24 @@ int SWEdgeFunc32(int2 a, int2 b, int2 p)
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 }
 
-void SWWritePixel64(uint px, uint py, float depth, uint packedVisID)
+bool SWWritePixel64(uint px, uint py, float depth, uint packedVisID)
 {
     const uint64_t key = KitePackVisBuffer64Key(depth, packedVisID);
 #if defined(KITE_VISBUFFER64_USE_BUFFER_FALLBACK)
     const uint swizzleIdx = KiteVisBuffer64SwizzleIndex(px, py, u_TilesX);
+    if ((u_ModeFlags & KITE_SWRASTER_MODE_DISABLE_EARLY_Z) == 0u && u_VisBuffer64Buf[swizzleIdx] >= key)
+    {
+        return false;
+    }
     InterlockedMax(u_VisBuffer64Buf[swizzleIdx], key);
 #else
+    if ((u_ModeFlags & KITE_SWRASTER_MODE_DISABLE_EARLY_Z) == 0u && u_VisBuffer64[uint2(px, py)] >= key)
+    {
+        return false;
+    }
     InterlockedMax(u_VisBuffer64[uint2(px, py)], key);
 #endif
+    return true;
 }
 
 [numthreads(128, 1, 1)]
@@ -153,11 +164,35 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
     GPUInstanceData inst = g_Instances[sc.InstanceIndex];
     const bool isDeformed = ((sc.Flags & KITE_SELECTED_CLUSTER_DEFORMED_ARENA) != 0u) ||
                             ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
-    const bool useQuantizedCDAG = ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u) && !isDeformed;
+    const bool isVPAG = ((sc.Flags & KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL) != 0u) && !isDeformed;
+    const bool useQuantizedCDAG = ((sc.Flags & KITE_SELECTED_CLUSTER_QUANTIZED_CDAG) != 0u) && !isDeformed && !isVPAG;
     uint triCount = 0u;
     uint3 triGlobalVerts = uint3(0u, 0u, 0u);
 
-    if (useQuantizedCDAG)
+    if (isVPAG)
+    {
+        KiteVirtualGeometryPageHeader ph = KiteLoadVirtualGeometryPageHeader(g_VGPagePool, sc.FirstIndex);
+        if (ph.Magic == KITE_VPAG_MAGIC && sc.ClusterIndex < ph.ClusterCount)
+        {
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_VGPagePool, sc.FirstIndex, ph.QuantizedHeadersByteOffset, sc.ClusterIndex);
+            triCount = min(qCluster.TriangleCount, KITE_SWRASTER_MAX_TRIS);
+            const uint qVertCount = min(qCluster.VertexCount, KITE_SWRASTER_MAX_VERTS);
+            if (gtid < triCount)
+            {
+                gs_TriLocalIndices[gtid] = KiteLoadClusterLocalTriangleIndices(
+                    g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+            }
+            if (gtid < qVertCount)
+            {
+                const float3 localPos = KiteDecodeQuantizedClusterPosition(
+                    g_VGPagePool, sc.FirstIndex, qCluster, gtid);
+                gs_ClipPos[gtid] = mul(u_ViewProjection, KiteInstanceTransformPoint(inst, localPos));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    else if (useQuantizedCDAG)
     {
         KiteQuantizedClusterPayloadHeader qPayload =
             KiteLoadQuantizedClusterPayloadHeader(g_GeometryArena, sc.FirstIndex);
@@ -368,9 +403,11 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
                                 const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
                                 if (depth >= 0.0f && depth <= 1.0f)
                                 {
-                                    SWWritePixel64(uint(minX), uint(minY), depth, packedVisID);
-                                    ++localPixelsWritten;
-                                    triTouchedPixel = true;
+                                    if (SWWritePixel64(uint(minX), uint(minY), depth, packedVisID))
+                                    {
+                                        ++localPixelsWritten;
+                                        triTouchedPixel = true;
+                                    }
                                 }
                             }
                         }
@@ -401,9 +438,11 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
                                         const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
                                         if (depth >= 0.0f && depth <= 1.0f)
                                         {
-                                            SWWritePixel64(uint(px), uint(py), depth, packedVisID);
-                                            ++localPixelsWritten;
-                                            triTouchedPixel = true;
+                                            if (SWWritePixel64(uint(px), uint(py), depth, packedVisID))
+                                            {
+                                                ++localPixelsWritten;
+                                                triTouchedPixel = true;
+                                            }
                                         }
                                     }
                                     e0 += stepX0;
@@ -453,9 +492,11 @@ void CSVisBufferSWRaster(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID)
                                     const float depth = z0 + b1 * (z1 - z0) + b2 * (z2 - z0);
                                     if (depth >= 0.0f && depth <= 1.0f)
                                     {
-                                        SWWritePixel64(uint(px), uint(py), depth, packedVisID);
-                                        ++localPixelsWritten;
-                                        triTouchedPixel = true;
+                                        if (SWWritePixel64(uint(px), uint(py), depth, packedVisID))
+                                        {
+                                            ++localPixelsWritten;
+                                            triTouchedPixel = true;
+                                        }
                                     }
                                 }
                                 e0 += stepX0;

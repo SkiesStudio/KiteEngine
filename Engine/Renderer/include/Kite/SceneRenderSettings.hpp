@@ -172,6 +172,9 @@ namespace Kite {
         float NaniteSWThresholdPx = 4.0f;
         bool ForceNaniteSWBufferFallback = false;
         NaniteVisualizeMode NaniteVisualize = NaniteVisualizeMode::None;
+        bool EnableVirtualGeometryStreaming = true;
+        uint32_t VirtualGeometryPoolBudgetMB = 256u;
+        uint32_t VirtualGeometryMaxPageUploadsPerFrame = 16u;
 
         // M29 Cluster-DAG Virtual Shadow Maps
         bool EnableVirtualShadowMaps = true;

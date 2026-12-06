@@ -77,6 +77,8 @@ namespace Kite {
         m_ActiveInstancesLease.Reset();
         m_ActiveDrawRecordsLease.Reset();
         m_ActiveMeshArenaLease.Reset();
+        m_ActiveMeshDeformedArenaLease.Reset();
+        m_ActiveMeshVGPagePoolLease.Reset();
         m_ActiveMeshClustersLease.Reset();
         m_ActiveMeshTaskArgLease.Reset();
         for (auto& l : m_ActiveMeshVariantArgLeases) l.Reset();
@@ -335,7 +337,7 @@ namespace Kite {
                 nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
             nri::RootConstantDesc rootConst{ 0u, 16u, meshStages };
             nri::RootDescriptorDesc rootCamCB{ 1u, nri::DescriptorType::CONSTANT_BUFFER, meshStages };
-            nri::DescriptorRangeDesc space8Range{ 0u, 6u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc space8Range{ 0u, 7u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
             nri::DescriptorSetDesc space8Set{ 8u, &space8Range, 1u };
 
             nri::PipelineLayoutDesc pl{};
@@ -426,7 +428,7 @@ namespace Kite {
             s8Ranges[0] = { 0u, 3u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s8Ranges[1] = { 3u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             s8Ranges[2] = { 8u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
-            s8Ranges[3] = { 9u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[3] = { 9u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
@@ -602,7 +604,7 @@ namespace Kite {
             nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
             nri::DescriptorRangeDesc s8Ranges[2]{};
             s8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
-            s8Ranges[1] = { 3u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[1] = { 3u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s2Range{ 0u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorSetDesc sets[2]{};
             sets[0] = { 8u, s8Ranges, 2u };

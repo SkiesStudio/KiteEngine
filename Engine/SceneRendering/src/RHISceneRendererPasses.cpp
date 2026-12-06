@@ -198,6 +198,8 @@ namespace Kite {
             bs.TimestampQueryCount = &tsSlot.QueryCount;
             bs.TimestampDevice = m_Device;
         }
+        bs.VGUpdatePass = m_VGUpdatePass.get();
+        bs.VGFeedbackPass = m_VGFeedbackPass.get();
     }
 
     void RHISceneRenderer::BindPostProcessAndFeatures(FrameRecordState& s) {

@@ -90,6 +90,7 @@ namespace Kite {
         const RHI::RHIBuffer*  Instances = nullptr;            // Optional StructuredBuffer<GPUInstanceData>
         const RHI::RHIBuffer*  PageStates = nullptr;           // Optional StructuredBuffer<uint>
         const RHI::RHIBuffer*  DeformedArena = nullptr;        // Optional ByteAddressBuffer (t7, space8)
+        const RHI::RHIBuffer*  VGPagePool = nullptr;           // Optional ByteAddressBuffer (t11, space8)
         const RHI::RHIBuffer*  VSMPageTable = nullptr;         // Optional StructuredBuffer<uint> (t8, space8)
         const RHI::RHIBuffer*  VSMViews = nullptr;             // Optional StructuredBuffer<VSMViewDesc> (t9, space8)
 
@@ -186,6 +187,7 @@ namespace Kite {
         RHI::RHIResourceLease m_ActiveInstancesLease;
         RHI::RHIResourceLease m_ActivePageStatesLease;
         RHI::RHIResourceLease m_ActiveDeformedArenaLease;
+        RHI::RHIResourceLease m_ActiveVGPagePoolLease;
         RHI::RHIResourceLease m_ActiveVSMPageTableLease;
         RHI::RHIResourceLease m_ActiveVSMViewsLease;
     };

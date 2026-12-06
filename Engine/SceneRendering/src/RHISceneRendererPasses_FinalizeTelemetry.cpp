@@ -145,6 +145,9 @@ namespace Kite {
                 }
             }
         }
+        if (m_VirtualGeometryStreamer && m_VirtualGeometryStreamer->IsValid() && fs.VGBindings.Active) {
+            m_VirtualGeometryStreamer->StampFrameCompletion(frameCompletion);
+        }
         if (m_VisibilityBufferScenePass) {
             if (vis.UseVisibilityBuffer) {
                 m_VisibilityBufferScenePass->StampCompletion(frameCompletion);

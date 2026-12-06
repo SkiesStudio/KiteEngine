@@ -164,7 +164,8 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferRaster: frame not prepared");
         }
         m_Recorder.Reset(&context);
-        const auto& fs = *m_Owner->m_Binding->FrameState;
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
         if (!m_Owner->m_HasEligibleDraws ||
             (m_Owner->m_ActiveCullMask == 0u && m_Owner->m_ActiveWPOMask == 0u && m_Owner->m_ActiveDeformedCullMask == 0u)) {
             return {};
@@ -177,7 +178,9 @@ namespace Kite::Passes {
                         *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_Cullers[c].GetActivePhase1MeshTaskArgBuffer(),
-                        m_Owner->m_Cullers[c].GetActivePhase1LookupBuffer())) {
+                        m_Owner->m_Cullers[c].GetActivePhase1LookupBuffer(),
+                        nullptr,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferRaster: Phase 1 mesh read declaration failed");
                 }
             } else {
@@ -196,7 +199,9 @@ namespace Kite::Passes {
                         *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_WPOCullers[w].GetActivePhase1MeshTaskArgBuffer(),
-                        m_Owner->m_WPOCullers[w].GetActivePhase1LookupBuffer())) {
+                        m_Owner->m_WPOCullers[w].GetActivePhase1LookupBuffer(),
+                        nullptr,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferRaster: Phase 1 WPO mesh read declaration failed");
                 }
             } else {
@@ -216,7 +221,8 @@ namespace Kite::Passes {
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_DeformedCullers[d].GetActivePhase1MeshTaskArgBuffer(),
                         m_Owner->m_DeformedCullers[d].GetActivePhase1LookupBuffer(),
-                        fs.DeformedSkinSlice.DeformedArenaBuffer)) {
+                        fs.DeformedSkinSlice.DeformedArenaBuffer,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferRaster: Phase 1 Deformed mesh read declaration failed");
                 }
             } else {
@@ -589,7 +595,8 @@ namespace Kite::Passes {
             return RenderPassResult::Failed("VisBufferPhase2Raster: frame not prepared");
         }
         m_Recorder.Reset(&context);
-        const auto& fs = *m_Owner->m_Binding->FrameState;
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
         if (!m_Owner->m_HasEligibleDraws ||
             (m_Owner->m_ActiveCullMask == 0u && m_Owner->m_ActiveWPOMask == 0u && m_Owner->m_ActiveDeformedCullMask == 0u)) {
             return {};
@@ -602,7 +609,9 @@ namespace Kite::Passes {
                         *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer(),
-                        m_Owner->m_Cullers[c].GetActivePhase2LookupBuffer())) {
+                        m_Owner->m_Cullers[c].GetActivePhase2LookupBuffer(),
+                        nullptr,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 mesh read declaration failed");
                 }
             } else {
@@ -621,7 +630,9 @@ namespace Kite::Passes {
                         *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_WPOCullers[w].GetActivePhase2MeshTaskArgBuffer(),
-                        m_Owner->m_WPOCullers[w].GetActivePhase2LookupBuffer())) {
+                        m_Owner->m_WPOCullers[w].GetActivePhase2LookupBuffer(),
+                        nullptr,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 WPO mesh read declaration failed");
                 }
             } else {
@@ -641,7 +652,8 @@ namespace Kite::Passes {
                         m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
                         m_Owner->m_DeformedCullers[d].GetActivePhase2MeshTaskArgBuffer(),
                         m_Owner->m_DeformedCullers[d].GetActivePhase2LookupBuffer(),
-                        fs.DeformedSkinSlice.DeformedArenaBuffer)) {
+                        fs.DeformedSkinSlice.DeformedArenaBuffer,
+                        b.VGBindings.Active ? b.VGBindings.PagePool : nullptr)) {
                     return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 Deformed mesh read declaration failed");
                 }
             } else {

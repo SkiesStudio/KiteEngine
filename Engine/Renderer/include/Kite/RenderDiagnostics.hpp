@@ -114,6 +114,9 @@ namespace Kite {
         uint32_t ResidentPages = 0;
         uint32_t TotalPagesEvicted = 0;
         uint32_t WaitingDependencyPages = 0;
+        uint64_t TotalPagesRequested = 0;
+        uint64_t TotalPagesUploaded = 0;
+        uint32_t RegisteredStreamingAssets = 0;
     };
 
     struct RenderVSMDiagnostic {

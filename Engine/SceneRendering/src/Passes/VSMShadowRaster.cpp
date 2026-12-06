@@ -1,4 +1,4 @@
-﻿#include "VSMShadowRaster.hpp"
+#include "VSMShadowRaster.hpp"
 
 #include <Kite/CustomMaterialProgram.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
@@ -173,7 +173,7 @@ namespace Kite::Passes {
             std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
             s2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 1u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
-            nri::DescriptorRangeDesc s8Range{ 0u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorSetDesc, 2> sets{};
             sets[0] = { 2u, s2Ranges.data(), static_cast<uint32_t>(s2Ranges.size()), nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
@@ -295,7 +295,7 @@ namespace Kite::Passes {
             std::array<nri::DescriptorRangeDesc, 2> s2Ranges{};
             s2Ranges[0] = { 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::FRAGMENT_SHADER, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
             s2Ranges[1] = { 1u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
-            nri::DescriptorRangeDesc s8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+            nri::DescriptorRangeDesc s8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, stages, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
 
             std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
             std::array<nri::DescriptorSetDesc, 3> sets{};
@@ -495,7 +495,7 @@ namespace Kite::Passes {
                 poolDesc.MaxDescriptorSets = 24u;
             }
             poolDesc.MaxStorageTextures = std::max(poolDesc.MaxStorageTextures, 16u);
-            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 80u);
+            poolDesc.MaxStructuredBuffers = std::max(poolDesc.MaxStructuredBuffers, 128u);
             poolDesc.MaxStorageStructuredBuffers = std::max(poolDesc.MaxStorageStructuredBuffers, 8u);
             poolDesc.Flags = nri::DescriptorPoolBits::ALLOW_UPDATE_AFTER_SET;
             poolDesc.DebugName = "VSMShadowRasterPool_" + std::to_string(i);

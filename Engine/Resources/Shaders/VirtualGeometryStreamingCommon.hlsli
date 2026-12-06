@@ -61,6 +61,32 @@ struct GPUStreamingCutOutput {
     uint OwnPageIndex;
 };
 
+#define KITE_VG_INSTANCE_FLAG_RESIDENT_ROOT 1u
+
+struct GPUInstanceStreamingDesc {
+    uint AssetRuntimeID;
+    uint PageTableOffset;
+    uint GroupBitOffset;
+    uint ClusterPageMapOffset;
+
+    uint GroupPageMapOffset;
+    uint ClusterCount;
+    uint GroupCount;
+    uint Flags;
+};
+
+inline uint KitePackVGPageRef(uint pageIdx, uint auxValue) {
+    return (pageIdx & 0xFFFFu) | ((auxValue & 0xFFFFu) << 16u);
+}
+
+inline uint KiteUnpackVGPageRefPage(uint packedRef) {
+    return packedRef & 0xFFFFu;
+}
+
+inline uint KiteUnpackVGPageRefAux(uint packedRef) {
+    return (packedRef >> 16u) & 0xFFFFu;
+}
+
 // Lock-free open-addressed deduplication accumulator backed by CSCompactPageRequests.
 void KiteRecordPageRequest(
     RWStructuredBuffer<uint> hashKeys,

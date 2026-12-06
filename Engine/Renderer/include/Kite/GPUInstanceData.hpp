@@ -21,6 +21,7 @@ namespace Kite {
     inline constexpr uint32_t kGPUInstanceFlagShadowNearOnly   = 1u << 11;
     inline constexpr uint32_t kGPUInstanceFlagInstancedFoliage = 1u << 12;
     inline constexpr uint32_t kGPUInstanceFlagDeformedArena    = 1u << 13;
+    inline constexpr uint32_t kGPUInstanceFlagHasVPAGStreaming = 1u << 14;
 
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;
@@ -29,7 +30,7 @@ namespace Kite {
     inline constexpr uint32_t kGPUPipelineBucketCutoutCullBack  = 4u;
     inline constexpr uint32_t kGPUPipelineBucketCutoutCullFront = 5u;
     inline constexpr uint32_t kGPUPipelineBucketWPOBase         = 6u;
-    inline constexpr uint32_t kMaxActiveWPOPassSlots            = 4u;
+    inline constexpr uint32_t kMaxActiveWPOPassSlots            = 16u;
     inline constexpr uint32_t kGPUPipelineBucketWildcard        = 0xFFFFFFFEu;
     inline constexpr uint32_t kGPUPipelineBucketFallbackDirect  = 0xFFFFFFFFu;
     inline constexpr uint32_t kDefaultGPUInstanceDecalReceiverMask = 0xFFFFFFFFu;

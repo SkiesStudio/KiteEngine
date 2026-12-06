@@ -56,6 +56,9 @@ namespace Kite {
             commands.KeepAlive(m_ActiveInstancesLease);
             commands.KeepAlive(m_ActiveSelectedClustersLease);
             commands.KeepAlive(m_ActiveArenaLease);
+            if (m_ActiveVGPagePoolLease.IsLive()) {
+                commands.KeepAlive(m_ActiveVGPagePoolLease);
+            }
             commands.KeepAlive(m_ActiveSWQueueLease);
             if (!insideValidatedGraph) {
                 commands.TransitionBuffer(m_ActiveInstancesNative,
@@ -75,6 +78,13 @@ namespace Kite {
                                           RHI::RHIPipelineStage::ComputeShader);
                 if (m_ActiveDeformedArenaNative) {
                     commands.TransitionBuffer(m_ActiveDeformedArenaNative,
+                                              RHI::RHIAccess::None,
+                                              RHI::RHIAccess::ShaderResourceRead,
+                                              RHI::RHIPipelineStage::None,
+                                              RHI::RHIPipelineStage::ComputeShader);
+                }
+                if (m_ActiveVGPagePoolNative) {
+                    commands.TransitionBuffer(m_ActiveVGPagePoolNative,
                                               RHI::RHIAccess::None,
                                               RHI::RHIAccess::ShaderResourceRead,
                                               RHI::RHIPipelineStage::None,
@@ -120,6 +130,9 @@ namespace Kite {
         if (m_ActiveDeformedArenaLease.IsLive()) {
             commands.KeepAlive(m_ActiveDeformedArenaLease);
         }
+        if (m_ActiveVGPagePoolLease.IsLive()) {
+            commands.KeepAlive(m_ActiveVGPagePoolLease);
+        }
         commands.KeepAlive(m_ActiveSWQueueLease);
         if (m_ActiveDispatchArgsNative) {
             commands.KeepAlive(m_ActiveDispatchArgsLease);
@@ -152,6 +165,13 @@ namespace Kite {
                                           RHI::RHIPipelineStage::ComputeShader);
                 if (m_ActiveDeformedArenaNative) {
                     commands.TransitionBuffer(m_ActiveDeformedArenaNative,
+                                              RHI::RHIAccess::None,
+                                              RHI::RHIAccess::ShaderResourceRead,
+                                              RHI::RHIPipelineStage::None,
+                                              RHI::RHIPipelineStage::ComputeShader);
+                }
+                if (m_ActiveVGPagePoolNative) {
+                    commands.TransitionBuffer(m_ActiveVGPagePoolNative,
                                               RHI::RHIAccess::None,
                                               RHI::RHIAccess::ShaderResourceRead,
                                               RHI::RHIPipelineStage::None,

@@ -457,6 +457,7 @@ namespace Kite::Passes {
         in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
         in.Instances = fs.InstanceSlice.Buffer;
         in.DeformedArena = fs.DeformedSkinSlice.DeformedArenaBuffer;
+        in.VGPagePool = b.VGBindings.Active ? b.VGBindings.PagePool : nullptr;
         in.DeformedArenaTotalBytes = (in.DeformedArena && in.DeformedArena->IsValid())
             ? static_cast<uint32_t>(in.DeformedArena->GetSize()) : 0u;
         if (fs.UseVSM && fs.ActiveVSMManager && fs.ActiveVSMManager->IsInitialized()) {

@@ -19,6 +19,7 @@ namespace Kite {
         commands.KeepAlive(m_ActiveDrawRecordsLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
         commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
+        commands.KeepAlive(m_ActiveMeshVGPagePoolLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         if (m_FallbackMeshArgBuf.IsValid()) {
             commands.KeepAlive(m_FallbackMeshArgBuf.AcquireLease());
@@ -87,6 +88,7 @@ namespace Kite {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
         commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
+        commands.KeepAlive(m_ActiveMeshVGPagePoolLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         if (useIndirectList) {
             commands.KeepAlive(m_ActiveMeshVariantArgLeases[space8VariantSlot]);
@@ -145,6 +147,7 @@ namespace Kite {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
         commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
+        commands.KeepAlive(m_ActiveMeshVGPagePoolLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         commands.KeepAlive(m_ActiveCutoutMeshVariantArgLeases[cutoutSpace8VariantSlot]);
         commands.KeepAlive(m_ActiveCutoutMeshVariantVisibleIndicesLeases[cutoutSpace8VariantSlot]);
@@ -187,7 +190,7 @@ namespace Kite {
                                                            uint32_t wpoSpace8VariantSlot,
                                                            const RHI::RHIShaderBytecode& cutoutMeshPS) {
         if (!IsValid() || !m_MeshRasterAvailable || !m_CutoutMeshRasterLayout.IsValid() || (!wpoMS.IsValid() && !cutoutMeshPS.IsValid()) ||
-            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || wpoSpace8VariantSlot >= 8u ||
+            !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() || wpoSpace8VariantSlot >= kMaxActiveWPOPassSlots * 2u ||
             !bindless.IsInitialized()) {
             return false;
         }
@@ -209,6 +212,7 @@ namespace Kite {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
         commands.KeepAlive(m_ActiveMeshDeformedArenaLease);
+        commands.KeepAlive(m_ActiveMeshVGPagePoolLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
         commands.KeepAlive(m_ActiveWPOMeshVariantArgLeases[wpoSpace8VariantSlot]);
         commands.KeepAlive(m_ActiveWPOMeshVariantVisibleIndicesLeases[wpoSpace8VariantSlot]);
@@ -259,6 +263,9 @@ namespace Kite {
                   graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (inputs.DeformedArena && inputs.DeformedArena->IsValid() && inputs.DeformedArena != inputs.GeometryArena) {
             ok = ok && graph.DeclareBuffer(passName, inputs.DeformedArena->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        if (inputs.VGPagePool && inputs.VGPagePool->IsValid() && inputs.VGPagePool != inputs.GeometryArena) {
+            ok = ok && graph.DeclareBuffer(passName, inputs.VGPagePool->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
 
         auto transparentBlack = RHI::RHIMaterial::GetDefaultTransparentBlackTexture();
@@ -391,10 +398,12 @@ namespace Kite {
         const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
         const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
         const auto& deformBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? *inputs.DeformedArena : m_FallbackZeroUIntBuf;
+        const auto& vgPoolBuf = (inputs.VGPagePool && inputs.VGPagePool->IsValid()) ? *inputs.VGPagePool : arenaBuf;
         const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
         bool ok = graph.DeclareBuffer(passName, slot.Stage1ExtractCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
         if (arenaBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, arenaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (deformBuf.IsValid() && &deformBuf != &arenaBuf) ok = ok && graph.DeclareBuffer(passName, deformBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (vgPoolBuf.IsValid() && &vgPoolBuf != &arenaBuf) ok = ok && graph.DeclareBuffer(passName, vgPoolBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (instBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, instBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (recBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         if (!inputs.WPOExtractDispatches.empty()) {
@@ -445,9 +454,10 @@ namespace Kite {
         const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
         const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
         const auto& deformBuf = (inputs.DeformedArena && inputs.DeformedArena->IsValid()) ? *inputs.DeformedArena : m_FallbackZeroUIntBuf;
+        const auto& vgPoolBuf = (inputs.VGPagePool && inputs.VGPagePool->IsValid()) ? *inputs.VGPagePool : arenaBuf;
         const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
         const std::array<nri::Descriptor*, 1> space8TexSRVs = { inputs.VisBuffer->GetSRV() };
-        const std::array<nri::Descriptor*, 4> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV(), deformBuf.GetSRV() };
+        const std::array<nri::Descriptor*, 5> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV(), deformBuf.GetSRV(), vgPoolBuf.GetSRV() };
         const std::array<nri::Descriptor*, 2> space2UAVs = {
             inputs.OutReceiverGeometricNormal->GetUAV(),
             inputs.OutReceiverLayerMask->GetUAV()
@@ -461,6 +471,7 @@ namespace Kite {
         commands.KeepAlive(slot.Stage1ExtractCB.AcquireLease());
         commands.KeepAlive(arenaBuf.AcquireLease());
         commands.KeepAlive(deformBuf.AcquireLease());
+        commands.KeepAlive(vgPoolBuf.AcquireLease());
         commands.KeepAlive(instBuf.AcquireLease());
         commands.KeepAlive(recBuf.AcquireLease());
 

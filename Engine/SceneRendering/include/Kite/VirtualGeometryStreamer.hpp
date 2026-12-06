@@ -169,6 +169,13 @@ namespace Kite {
         const RHI::RHIBuffer* GetPageRequestHashPrioritiesBuffer() const { return IsValid() ? &m_PageReqHashPrioritiesBuf : nullptr; }
         const RHI::RHIBuffer* GetPageTableBuffer() const { return IsValid() ? &m_PageTableBuf : nullptr; }
         const RHI::RHIBuffer* GetGroupResidencyMaskBuffer() const { return IsValid() ? &m_GroupResidencyMaskBuf : nullptr; }
+        KITE_API const RHI::RHIBuffer* GetPagePoolBuffer() const;
+        KITE_API const RHI::RHIBuffer* GetClusterPageMapBuffer() const { return IsValid() ? &m_ClusterPageMapBuf : nullptr; }
+        KITE_API const RHI::RHIBuffer* GetGroupPageMapBuffer() const { return IsValid() ? &m_GroupPageMapBuf : nullptr; }
+        KITE_API const RHI::RHIBuffer* GetActiveInstanceStreamingBuffer() const;
+        KITE_API bool GetAssetStreamingDesc(uint32_t assetID, GPUInstanceStreamingDesc& outDesc) const;
+        KITE_API bool UploadInstanceStreamingTable(std::span<const GPUInstanceStreamingDesc> descs);
+        KITE_API VirtualGeometrySceneBindings GetSceneBindings() const;
 
     private:
         enum class PageResidencyState : uint8_t {
@@ -210,6 +217,10 @@ namespace Kite {
             uint32_t PageTableCount = 0u;
             uint32_t GroupBitBase = 0u;
             uint32_t GroupBitCount = 0u;
+            uint32_t ClusterMapBase = 0u;
+            uint32_t ClusterMapCount = 0u;
+            uint32_t GroupMapBase = 0u;
+            uint32_t GroupMapCount = 0u;
             std::filesystem::path KitebinPath;
             std::shared_ptr<const VirtualGeometryOpenedStream> Stream;
             std::vector<PageResidencyState> PageStates;
@@ -247,6 +258,11 @@ namespace Kite {
         };
 
         bool CreatePipelinesAndBuffers();
+        bool InitSceneMapBuffers();
+        void ReleaseSceneMapBuffers();
+        bool SyncSceneMapBuffersAfterReset();
+        bool RegisterAssetSceneMaps(StreamingAssetEntry& entry);
+        void UnregisterAssetSceneMaps(const StreamingAssetEntry& entry);
         RHI::RHIStreamerDesc MakeUploadStreamerDesc() const;
         void ReleaseGPUResourcesOnly();
         void DrainCompletedAsyncDecodes();
@@ -268,8 +284,11 @@ namespace Kite {
         RHI::RHIBuffer m_PageReqHashPrioritiesBuf;
         RHI::RHIBuffer m_PageTableBuf;
         RHI::RHIBuffer m_GroupResidencyMaskBuf;
+        RHI::RHIBuffer m_ClusterPageMapBuf;
+        RHI::RHIBuffer m_GroupPageMapBuf;
         RHI::RHIBuffer m_CutOutputsBuf;
         RHI::RHIBuffer m_CutCountersBuf;
+        std::array<RHI::RHIBuffer, 4> m_InstanceStreamingBufs;
 
         RHI::RHIPipelineLayout m_ClearLayout;
         RHI::RHIPipelineLayout m_SyntheticLayout;
@@ -304,6 +323,14 @@ namespace Kite {
 
         std::vector<FreeRangeBlock> m_PageTableFreeRanges;
         std::vector<FreeRangeBlock> m_GroupMaskFreeRanges;
+        std::vector<FreeRangeBlock> m_ClusterMapFreeRanges;
+        std::vector<FreeRangeBlock> m_GroupMapFreeRanges;
+        std::vector<uint32_t> m_ClusterPageMapCPU;
+        std::vector<uint32_t> m_GroupPageMapCPU;
+        uint32_t m_ClusterPageMapCapacity = 0u;
+        uint32_t m_GroupPageMapCapacity = 0u;
+        uint32_t m_ActiveInstanceStreamingSlot = 0u;
+        uint32_t m_InstanceStreamingCapacity = 0u;
         std::unordered_map<uint32_t, GPUPageFixupCommand> m_PendingPageTableUpdates;
         std::unordered_map<uint32_t, GPUPageFixupCommand> m_PendingGroupBitUpdates;
         std::vector<uint16_t> m_CurrentFrameRetiredSlots;

@@ -1,6 +1,7 @@
 #include "VisBufferBinningCommon.hlsli"
 #include "VisGBufferCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
+#include "VirtualGeometryQuantizedDecode.hlsli"
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
 
@@ -101,6 +102,7 @@ RWStructuredBuffer<uint> out_WaveTelemetry     : register(u10, space2);
 #define KITE_VIS_MAT_FLAG_HAS_EMISSIVE  256u
 #define KITE_VIS_MAT_FLAG_PACKED_ORM    512u
 #define KITE_VIS_MAT_FLAG_DEFORMED_ARENA 4096u
+#define KITE_VIS_MAT_FLAG_VPAG_PAGE_POOL 8192u
 
 struct VisDrawRecord {
     uint InstanceIndex;
@@ -123,6 +125,7 @@ StructuredBuffer<uint>            g_BinnedTileList          : register(t6, space
 StructuredBuffer<uint>            g_BinTelemetrySRV         : register(t7, space8);
 Texture2D<uint>                   g_DecalCorrespondenceHash : register(t8, space8);
 ByteAddressBuffer                 g_DeformedArena           : register(t9, space8);
+ByteAddressBuffer                 g_VGPagePool              : register(t10, space8);
 
 // =============================================================================
 // space9: Persistent Bindless Resource & Material Heap Tables
@@ -577,12 +580,36 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
     bool isDeformed = ((rec.MaterialFlags & KITE_VIS_MAT_FLAG_DEFORMED_ARENA) != 0u) ||
                       ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u);
+    bool isVPAG = ((rec.MaterialFlags & KITE_VIS_MAT_FLAG_VPAG_PAGE_POOL) != 0u) && !isDeformed;
 
-    uint iByte0 = (rec.BaseIndex + primID * 3u) * 4u;
-    uint3 triIdx = isDeformed ? g_DeformedArena.Load3(iByte0) : g_GeometryArena.Load3(iByte0);
-    ArenaVertex v0 = LoadArenaVertex(rec.BaseVertex + int(triIdx.x), isDeformed);
-    ArenaVertex v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y), isDeformed);
-    ArenaVertex v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z), isDeformed);
+    uint3 triIdx = uint3(0u, 0u, 0u);
+    ArenaVertex v0;
+    ArenaVertex v1;
+    ArenaVertex v2;
+    if (isVPAG) {
+        KiteVirtualGeometryPageHeader ph = KiteLoadVirtualGeometryPageHeader(g_VGPagePool, rec.BaseIndex);
+        if (ph.Magic == KITE_VPAG_MAGIC && rec.ClusterIndex < ph.ClusterCount) {
+            KiteQuantizedClusterHeader qCluster = KiteLoadQuantizedClusterHeader(
+                g_VGPagePool, rec.BaseIndex, ph.QuantizedHeadersByteOffset, rec.ClusterIndex);
+            uint safeTri = min(primID, max(qCluster.TriangleCount, 1u) - 1u);
+            uint3 lIdx = KiteLoadClusterLocalTriangleIndices(g_VGPagePool, rec.BaseIndex, qCluster, safeTri);
+            KiteDecodedClusterVertex qv0 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.x);
+            KiteDecodedClusterVertex qv1 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.y);
+            KiteDecodedClusterVertex qv2 = KiteDecodeQuantizedClusterVertex(g_VGPagePool, rec.BaseIndex, qCluster, lIdx.z);
+            v0.Position = qv0.Position; v0.Normal = qv0.Normal; v0.Tangent = qv0.Tangent; v0.TexCoord = qv0.UV0; v0.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v1.Position = qv1.Position; v1.Normal = qv1.Normal; v1.Tangent = qv1.Tangent; v1.TexCoord = qv1.UV0; v1.Color = float4(1.0, 1.0, 1.0, 1.0);
+            v2.Position = qv2.Position; v2.Normal = qv2.Normal; v2.Tangent = qv2.Tangent; v2.TexCoord = qv2.UV0; v2.Color = float4(1.0, 1.0, 1.0, 1.0);
+        } else {
+            WriteEmptyOrSkippedPixel(px, writeReceivers);
+            return;
+        }
+    } else {
+        uint iByte0 = (rec.BaseIndex + primID * 3u) * 4u;
+        triIdx = isDeformed ? g_DeformedArena.Load3(iByte0) : g_GeometryArena.Load3(iByte0);
+        v0 = LoadArenaVertex(rec.BaseVertex + int(triIdx.x), isDeformed);
+        v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y), isDeformed);
+        v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z), isDeformed);
+    }
 
     float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
     float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);

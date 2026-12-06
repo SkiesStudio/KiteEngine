@@ -84,6 +84,7 @@ namespace Kite {
     inline constexpr uint32_t kVisSWRasterModeIndirectQueue     = 1u << 0;
     inline constexpr uint32_t kVisSWRasterModeExplicitCullState = 1u << 1;
     inline constexpr uint32_t kVisSWRasterModeEnableStats       = 1u << 2;
+    inline constexpr uint32_t kVisSWRasterModeDisableEarlyZ     = 1u << 3;
 
     /// Byte-locked 128-byte compute SW rasterizer constants (`b0, space0` in `VisBufferSWRaster.hlsl`).
     struct alignas(16) VisBufferSWRasterConstants {
@@ -157,6 +158,7 @@ namespace Kite {
     inline constexpr uint32_t kVisMaterialFlagCutout         = 1u << 10;
     inline constexpr uint32_t kVisMaterialFlagQuantizedCDAG  = 1u << 11;
     inline constexpr uint32_t kVisMaterialFlagDeformedArena  = 1u << 12;
+    inline constexpr uint32_t kVisMaterialFlagVPAGPagePool   = 1u << 13;
 
     /// Byte-locked 32-byte per-draw visibility record in `space8` (`g_VisDrawRecords`).
     struct alignas(16) VisDrawRecord {

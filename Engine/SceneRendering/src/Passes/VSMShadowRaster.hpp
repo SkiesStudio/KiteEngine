@@ -44,6 +44,7 @@ namespace Kite::Passes {
         const GPUInstanceStreamSlice* InstanceSlice = nullptr;
         const RHI::RHIBuffer* GeometryArenaBuffer = nullptr;
         const RHI::RHIBuffer* DeformedArenaBuffer = nullptr;
+        const RHI::RHIBuffer* VGPagePoolBuffer = nullptr;
         const RHI::RHIBuffer* InstancesBuffer = nullptr;
         nri::Descriptor* WindCBV = nullptr;
         CustomProgramCache* ProgramCache = nullptr;
@@ -113,11 +114,11 @@ namespace Kite::Passes {
             RHI::RHIBuffer WindCB;
             nri::Descriptor* LastSWPoolUAV = nullptr;
             std::array<nri::Descriptor*, 3> LastSWS2SRVs{};
-            std::array<nri::Descriptor*, 3> LastSWS8SRVs{};
+            std::array<nri::Descriptor*, 4> LastSWS8SRVs{};
             nri::Descriptor* LastFinUAV = nullptr;
             std::array<nri::Descriptor*, 4> LastHWS2PoolUAV{};
             std::array<std::array<nri::Descriptor*, 3>, 4> LastHWS2SRVs{};
-            std::array<std::array<nri::Descriptor*, 4>, 4> LastHWS8SRVs{};
+            std::array<std::array<nri::Descriptor*, 5>, 4> LastHWS8SRVs{};
             std::array<uint64_t, 2> HWSpace9InitGen{};
             std::array<uint64_t, 2> HWSpace9ResGen{};
             RHI::RHICompletionToken Completion{};

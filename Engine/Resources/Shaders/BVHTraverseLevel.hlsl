@@ -1,6 +1,7 @@
 #include "KiteDepthCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
 #include "ClusterDAGCommon.hlsli"
+#include "VirtualGeometryStreamingCommon.hlsli"
 
 struct GPUBVHQueueNode {
     uint InputIndex;
@@ -60,13 +61,20 @@ RWStructuredBuffer<uint>                 g_ProgrammableQueue   : register(u12, s
 #if !defined(KITE_BVH_TRAVERSE_PASS)
 RWStructuredBuffer<GPUBVHDispatchArg>    g_BVHDispatchArgs     : register(u13, space2); // [0]=A,[1]=B,[2]=Phase2Seed,[3]=SW,[4]=HW,[5]=Prog
 #endif
-StructuredBuffer<DAGCutConstants>        g_CutConstants        : register(t14, space2);
-StructuredBuffer<DAGInstanceInput>       g_DAGInputs           : register(t15, space2);
+StructuredBuffer<DAGCutConstants>        g_CutConstants            : register(t14, space2);
+StructuredBuffer<DAGInstanceInput>       g_DAGInputs               : register(t15, space2);
+RWStructuredBuffer<uint>                 g_VGPageReqHashKeys       : register(u16, space2);
+RWStructuredBuffer<uint>                 g_VGPageReqHashPriorities : register(u17, space2);
 
 StructuredBuffer<GPUInstanceData>        g_Instances           : register(t0, space8);
 ByteAddressBuffer                        g_GeometryArena       : register(t1, space8);
 Texture2D<float>                         g_HiZLevels[16]       : register(t2, space8);
 ByteAddressBuffer                        g_DeformedArena       : register(t18, space8);
+StructuredBuffer<GPUPageTableEntry>      g_VGPageTable         : register(t19, space8);
+StructuredBuffer<uint>                   g_VGGroupResidencyMask : register(t20, space8);
+StructuredBuffer<uint>                   g_VGClusterPageMap    : register(t21, space8);
+StructuredBuffer<uint>                   g_VGGroupPageMap      : register(t22, space8);
+StructuredBuffer<GPUInstanceStreamingDesc> g_VGInstanceStreaming : register(t23, space8);
 
 float KiteLoadHiZMip(uint mip, uint2 coord) {
     int3 p = int3(int2(coord), 0);
@@ -255,14 +263,18 @@ uint SelectDiscreteLOD(GPUInstanceData inst, DAGInstanceInput inp, DAGCutConstan
     return chosen;
 }
 
-void EmitSelectedCluster(
+void EmitSelectedClusterVPAG(
     DAGCutConstants cut,
     DAGInstanceInput inp,
     GPUInstanceData inst,
     uint dagNodeIdx,
     GPUClusterDAGNode node,
     uint indicesBaseOffset,
-    bool hasExpandedIndices)
+    bool hasExpandedIndices,
+    bool useVPAG,
+    uint vpagPageByteOffset,
+    uint vpagLocalClusterIdx,
+    bool vpagCoarserFallback)
 {
     uint argCap = GetEffectiveArgCapacity(cut);
     uint slot = 0u;
@@ -272,17 +284,21 @@ void EmitSelectedCluster(
         return;
     }
 
-    uint firstIndex = hasExpandedIndices
-        ? (((inst.ClusterAndReserved.y + indicesBaseOffset) >> 2u) + node.IndexRangeAndMeta.x)
-        : node.IndexRangeAndMeta.x;
+    uint firstIndex = useVPAG
+        ? vpagPageByteOffset
+        : (hasExpandedIndices
+            ? (((inst.ClusterAndReserved.y + indicesBaseOffset) >> 2u) + node.IndexRangeAndMeta.x)
+            : node.IndexRangeAndMeta.x);
     uint idxCount = node.IndexRangeAndMeta.y;
-    int baseVertex = asint(inst.ArenaOffsets.x >> 6u);
+    int baseVertex = useVPAG ? asint(dagNodeIdx) : asint(inst.ArenaOffsets.x >> 6u);
+    uint clusterIdx = useVPAG ? vpagLocalClusterIdx : dagNodeIdx;
     uint gen = KitePackDAGGeometryGeneration(inst.IdentityAndGeneration.w, node.IndexRangeAndMeta.z, dagNodeIdx);
+    bool forceVPAGSW = useVPAG && ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_FORCE_VPAG_SW) != 0u);
 
     if (slot < argCap) {
         DrawIndexedCommand cmd;
-        cmd.indexNum = idxCount;
-        cmd.instanceNum = 1u;
+        cmd.indexNum = forceVPAGSW ? 0u : idxCount;
+        cmd.instanceNum = forceVPAGSW ? 0u : 1u;
         cmd.baseIndex = firstIndex;
         cmd.baseVertex = baseVertex;
         cmd.baseInstance = slot;
@@ -292,28 +308,31 @@ void EmitSelectedCluster(
 
     VisDrawRecord vr;
     vr.InstanceIndex = inp.InstanceIndex;
-    vr.ClusterIndex = dagNodeIdx;
+    vr.ClusterIndex = clusterIdx;
     vr.BaseIndex = firstIndex;
     vr.BaseVertex = baseVertex;
     vr.MaterialIndex = inp.MaterialIndex;
-    vr.MaterialFlags = inp.MaterialFlags;
+    vr.MaterialFlags = inp.MaterialFlags | (useVPAG ? KITE_VIS_MATERIAL_FLAG_VPAG_PAGE_POOL : 0u);
     vr.PartitionID = inp.PartitionBase + slot;
     vr.GeometryGeneration = gen;
     g_OutVisDrawRecords[slot] = vr;
 
-    uint qKind = KiteClassifyClusterQueue(node, inst, inp, cut);
+    uint qKind = forceVPAGSW ? KITE_CLUSTER_QUEUE_SW : KiteClassifyClusterQueue(node, inst, inp, cut);
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
 
     GPUSelectedCluster sc;
     sc.InstanceIndex = inp.InstanceIndex;
-    sc.ClusterIndex = dagNodeIdx;
+    sc.ClusterIndex = clusterIdx;
     sc.FirstIndex = firstIndex;
     sc.IndexCount = idxCount;
     sc.BaseVertex = baseVertex;
     sc.MaterialIndex = inp.MaterialIndex;
-    sc.Flags = (((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW)
+    sc.Flags = (((forceVPAGSW || ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_QUEUE_ROUTE) != 0u && qKind == KITE_CLUSTER_QUEUE_SW))
         ? KITE_SELECTED_CLUSTER_SW_RASTER
-        : 0u) | (isDeformed ? KITE_SELECTED_CLUSTER_DEFORMED_ARENA : 0u);
+        : 0u) |
+        (isDeformed ? KITE_SELECTED_CLUSTER_DEFORMED_ARENA : 0u) |
+        (useVPAG ? KITE_SELECTED_CLUSTER_VPAG_PAGE_POOL : 0u) |
+        (vpagCoarserFallback ? KITE_SELECTED_CLUSTER_COARSER_CUT : 0u));
     sc.GeometryGeneration = gen;
     g_OutSelectedClusters[slot] = sc;
 
@@ -322,6 +341,18 @@ void EmitSelectedCluster(
         InterlockedAdd(g_QueueCounts[13], 1u);
     }
     EnqueueClassifiedCluster(cut, slot, qKind);
+}
+
+void EmitSelectedCluster(
+    DAGCutConstants cut,
+    DAGInstanceInput inp,
+    GPUInstanceData inst,
+    uint dagNodeIdx,
+    GPUClusterDAGNode node,
+    uint indicesBaseOffset,
+    bool hasExpandedIndices)
+{
+    EmitSelectedClusterVPAG(cut, inp, inst, dagNodeIdx, node, indicesBaseOffset, hasExpandedIndices, false, 0u, 0u, false);
 }
 
 #if !defined(KITE_BVH_TRAVERSE_PASS)
@@ -635,6 +666,9 @@ void CSSeedPhase2Queue(uint3 tid : SV_DispatchThreadID) {
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
     uint hierOff = inst.ClusterAndReserved.y;
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
+    bool hasVPAG = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_VPAG_STREAMING) != 0u) &&
+                   ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u) &&
+                   !isDeformed;
     bool enableHiZ = (cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_HIZ) != 0u;
 
     uint tagBits = item.BVHNodeOrTag & KITE_BVH_QUEUE_TAG_MASK;
@@ -695,6 +729,75 @@ void CSSeedPhase2Queue(uint3 tid : SV_DispatchThreadID) {
     PushQueueNode(0u, item.InputIndex, item.BVHNodeOrTag, u_MaxQueueNodes);
 }
 
+bool TryResolveVPAGCluster(
+    DAGCutConstants cut,
+    DAGInstanceInput inp,
+    GPUInstanceData inst,
+    uint dagNodeIdx,
+    GPUClusterDAGNode node,
+    float parentErr,
+    out uint outPageByteOffset,
+    out uint outLocalClusterIdx,
+    out bool outCoarserFallback)
+{
+    outPageByteOffset = 0u;
+    outLocalClusterIdx = 0u;
+    outCoarserFallback = false;
+
+    GPUInstanceStreamingDesc sd = g_VGInstanceStreaming[inp.InstanceIndex];
+    if ((sd.Flags & KITE_VG_INSTANCE_FLAG_RESIDENT_ROOT) == 0u || dagNodeIdx >= sd.ClusterCount) {
+        return false;
+    }
+
+    uint packedOwn = g_VGClusterPageMap[sd.ClusterPageMapOffset + dagNodeIdx];
+    uint ownPage = KiteUnpackVGPageRefPage(packedOwn);
+    outLocalClusterIdx = KiteUnpackVGPageRefAux(packedOwn);
+    if (ownPage == 0xFFFFu) {
+        return false;
+    }
+
+    uint childPage = 0xFFFFu;
+    if (node.LinksAndFlags.z != KITE_VG_INVALID_GROUP_INDEX && node.LinksAndFlags.z < sd.GroupCount) {
+        childPage = KiteUnpackVGPageRefPage(g_VGGroupPageMap[sd.GroupPageMapOffset + node.LinksAndFlags.z]);
+    }
+
+    GPUStreamingNodeDesc sNode;
+    sNode.ParentGroupIndex = node.LinksAndFlags.y;
+    sNode.ChildGroupIndex = node.LinksAndFlags.z;
+    sNode.OwnAndChildPage = (ownPage & 0xFFFFu) | ((childPage & 0xFFFFu) << 16u);
+    sNode.LevelAndFlags = node.IndexRangeAndMeta.z;
+    sNode.SelfError = KiteComputeDAGProjectedError(node.SelfSphere, node.ConeAxisAndError.w, inst, cut);
+    sNode.ParentError = (parentErr >= 1e29)
+        ? 1e30f
+        : KiteComputeDAGProjectedError(node.ParentSphere, parentErr, inst, cut);
+    sNode.AssetRuntimeID = sd.AssetRuntimeID;
+    sNode.GroupBitBase = sd.GroupBitOffset;
+
+    uint physSlot = KITE_VG_INVALID_PHYSICAL_SLOT;
+    uint outOwnPage = ownPage;
+    uint cutRes = KiteEvaluateStreamingCutNode(
+        g_VGPageTable,
+        g_VGGroupResidencyMask,
+        g_VGPageReqHashKeys,
+        g_VGPageReqHashPriorities,
+        sd.PageTableOffset,
+        KITE_VG_PAGE_REQ_HASH_CAPACITY - 1u,
+        sNode,
+        cut.ProjectionParams.y,
+        physSlot,
+        outOwnPage);
+    if (cutRes == 0u) {
+        return false;
+    }
+    GPUPageTableEntry ownEntry = g_VGPageTable[sd.PageTableOffset + outOwnPage];
+    if ((ownEntry.PhysicalSlotAndFlags & KITE_VG_PAGE_TABLE_FLAG_RESIDENT) == 0u) {
+        return false;
+    }
+    outPageByteOffset = ownEntry.PageByteOffset;
+    outCoarserFallback = (cutRes == 2u);
+    return true;
+}
+
 void ProcessLeafCluster(
     DAGCutConstants cut,
     DAGInstanceInput inp,
@@ -707,7 +810,8 @@ void ProcessLeafCluster(
     uint filterSlot,
     bool enableNormalCone,
     bool enableHiZ,
-    bool isDeformed)
+    bool isDeformed,
+    bool hasVPAG)
 {
     if (dagNodeIdx >= bh.TotalDAGNodeCount) {
         return;
@@ -724,9 +828,19 @@ void ProcessLeafCluster(
     float parentErr = isDeformed
         ? KiteLoadClusterParentError(g_DeformedArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx)
         : KiteLoadClusterParentError(g_GeometryArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx);
-    if (!KiteClusterMatchesExactCut(node, parentErr, inst, cut)) {
+
+    uint vpagPageByteOffset = 0u;
+    uint vpagLocalClusterIdx = 0u;
+    bool vpagCoarserFallback = false;
+    if (hasVPAG) {
+        if (!TryResolveVPAGCluster(cut, inp, inst, dagNodeIdx, node, parentErr,
+                                   vpagPageByteOffset, vpagLocalClusterIdx, vpagCoarserFallback)) {
+            return;
+        }
+    } else if (!KiteClusterMatchesExactCut(node, parentErr, inst, cut)) {
         return;
     }
+
     float3 sMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
     float3 sMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
     if (!KiteBVHFrustumTestLocalAABB(cut, inst, sMin, sMax)) {
@@ -748,8 +862,9 @@ void ProcessLeafCluster(
             return;
         }
     }
-    EmitSelectedCluster(
-        cut, inp, inst, dagNodeIdx, node, bh.IndicesByteOffset, (bh.IndicesByteOffset > 0u));
+    EmitSelectedClusterVPAG(
+        cut, inp, inst, dagNodeIdx, node, bh.IndicesByteOffset, (bh.IndicesByteOffset > 0u),
+        hasVPAG, vpagPageByteOffset, vpagLocalClusterIdx, vpagCoarserFallback);
 }
 
 [numthreads(64, 1, 1)]
@@ -775,6 +890,9 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
     GPUInstanceData inst = g_Instances[inp.InstanceIndex];
     uint hierOff = inst.ClusterAndReserved.y;
     bool isDeformed = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_DEFORMED_ARENA) != 0u;
+    bool hasVPAG = ((cut.FlagsAndArena.x & KITE_DAG_CUT_FLAG_ENABLE_VPAG_STREAMING) != 0u) &&
+                   ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_VPAG_STREAMING) != 0u) &&
+                   !isDeformed;
 
     bool filterSubmesh = (inp.Reserved1 & 0x80000000u) != 0u;
     uint filterSlot = inp.Reserved1 & 0x7FFFFFFFu;
@@ -834,8 +952,19 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
                 InterlockedAdd(g_QueueCounts[11], 1u);
                 return;
             }
-            EmitSelectedCluster(
-                cut, inp, inst, dagNodeIdx, node, bh.IndicesByteOffset, (bh.IndicesByteOffset > 0u));
+            uint vpagPageByteOffset = 0u;
+            uint vpagLocalClusterIdx = 0u;
+            bool vpagCoarserFallback = false;
+            if (hasVPAG) {
+                float parentErr = KiteLoadClusterParentError(g_GeometryArena, hierOff, bh.ParentErrorsByteOffset, dagNodeIdx);
+                if (!TryResolveVPAGCluster(cut, inp, inst, dagNodeIdx, node, parentErr,
+                                           vpagPageByteOffset, vpagLocalClusterIdx, vpagCoarserFallback)) {
+                    return;
+                }
+            }
+            EmitSelectedClusterVPAG(
+                cut, inp, inst, dagNodeIdx, node, bh.IndicesByteOffset, (bh.IndicesByteOffset > 0u),
+                hasVPAG, vpagPageByteOffset, vpagLocalClusterIdx, vpagCoarserFallback);
         }
         return;
     }
@@ -863,7 +992,7 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
                     ? g_DeformedArena.Load(hierOff + idxOffset)
                     : g_GeometryArena.Load(hierOff + idxOffset);
                 ProcessLeafCluster(
-                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed);
+                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed, hasVPAG);
             }
         }
         return;
@@ -894,7 +1023,7 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
         if (!KiteBVHFrustumTestLocalAABB(cut, inst, slot.BoundsMinAndMaxParentError.xyz, slot.BoundsMaxAndMinSelfError.xyz)) {
             continue;
         }
-        if (!KiteClusterBVHSlotMayContainCut(slot, inst, cut)) {
+        if (!KiteClusterBVHSlotMayContainCut(slot, inst, cut, hasVPAG)) {
             continue;
         }
 
@@ -920,7 +1049,7 @@ void CSBVHTraverseLevel(uint3 tid : SV_DispatchThreadID) {
                     ? g_DeformedArena.Load(hierOff + idxOffset)
                     : g_GeometryArena.Load(hierOff + idxOffset);
                 ProcessLeafCluster(
-                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed);
+                    cut, inp, item.InputIndex, inst, bh, hierOff, dagNodeIdx, filterSubmesh, filterSlot, enableNormalCone, enableHiZ, isDeformed, hasVPAG);
             }
         } else if (u_LevelPass + 1u < KITE_CBVH_MAX_DEPTH) {
             PushQueueNode(u_DstQueue, item.InputIndex, slot.ChildOffset, u_MaxQueueNodes);
