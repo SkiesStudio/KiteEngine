@@ -1043,7 +1043,10 @@ set_tests_properties(WorldAuthoringGPUParityTests PROPERTIES LABELS "world;gpu" 
 
 if(KITE_BUILD_EDITOR)
     add_library(KiteTestSplineRuntimeDll SHARED
-        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplinePluginRuntime.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeCore.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeBusAndQueries.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeJunctionAndWater.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineRuntimeExports.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineExtruder.cpp
         ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
@@ -1133,6 +1136,46 @@ if(KITE_BUILD_EDITOR)
         COMMAND KiteSplinePluginTests
     )
     set_tests_properties(SplinePluginTests PROPERTIES LABELS "plugins;spline;cpu" TIMEOUT 90)
+
+    add_executable(KiteM42SplineMathAndCacheTests
+        src/Test_M42SplineMathAndCache.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineCurve.cpp
+        ${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/src/SplineMeshDeformer.cpp
+    )
+    add_dependencies(KiteM42SplineMathAndCacheTests
+        KiteTestSplineRuntimeDll
+        KiteRuntimeHost
+    )
+    target_include_directories(KiteM42SplineMathAndCacheTests PRIVATE
+        "${CMAKE_SOURCE_DIR}/Plugins/Spline/Runtime/include"
+    )
+    target_link_libraries(KiteM42SplineMathAndCacheTests PRIVATE
+        Kite::Engine
+        Kite::Cooker
+        Kite::PluginServices
+        Kite::RuntimeHost
+    )
+    target_compile_definitions(KiteM42SplineMathAndCacheTests PRIVATE
+        KITE_TEST_SPLINE_RUNTIME_DLL_PATH="$<TARGET_FILE:KiteTestSplineRuntimeDll>"
+    )
+    if(KITE_BUILD_SHARED_ENGINE)
+        kite_stage_runtime_dlls(KiteM42SplineMathAndCacheTests)
+    endif()
+    add_custom_command(TARGET KiteM42SplineMathAndCacheTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:KiteRuntimeHost>"
+            "$<TARGET_FILE_DIR:KiteM42SplineMathAndCacheTests>"
+        VERBATIM
+    )
+    if(MSVC)
+        target_compile_options(KiteM42SplineMathAndCacheTests PRIVATE /FS)
+    endif()
+
+    add_test(
+        NAME M42SplineMathAndCacheTests
+        COMMAND KiteM42SplineMathAndCacheTests
+    )
+    set_tests_properties(M42SplineMathAndCacheTests PROPERTIES LABELS "plugins;spline;cpu;m42" TIMEOUT 90)
 
     add_library(KiteTestTerrainRuntimeDll SHARED
         ${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/src/TerrainPluginRuntime.cpp

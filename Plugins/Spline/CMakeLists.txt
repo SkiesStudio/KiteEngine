@@ -1,6 +1,9 @@
 if(COMMAND kite_add_plugin_module)
     kite_add_plugin_module(SplineRuntime runtime
-        Runtime/src/SplinePluginRuntime.cpp
+        Runtime/src/SplineRuntimeCore.cpp
+        Runtime/src/SplineRuntimeBusAndQueries.cpp
+        Runtime/src/SplineRuntimeJunctionAndWater.cpp
+        Runtime/src/SplineRuntimeExports.cpp
         Runtime/src/SplineCurve.cpp
         Runtime/src/SplineExtruder.cpp
         Runtime/src/SplineMeshDeformer.cpp

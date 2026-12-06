@@ -385,15 +385,30 @@ bool Test_CurveMathAndParallelTransport() {
     migrated.MaterialPath = "Assets/Materials/Road Surface.kiteasset";
     migrated.ControlPoints[1].RollDeg = 22.5f;
     migrated.ControlPoints[1].SurfaceTagId = 99u;
-    const std::string v2Text = migrated.Write();
-    KiteSpline::NativeSpline decodedV2;
-    ok &= Check(v2Text.rfind("spline-native-v2", 0) == 0 && decodedV2.Read(v2Text) &&
-                decodedV2.Mode == KiteSpline::SplineInterpolationMode::CubicBezier &&
-                decodedV2.ClosedLoop &&
-                decodedV2.MaterialPath == "Assets/Materials/Road Surface.kiteasset" &&
-                std::abs(decodedV2.ControlPoints[1].RollDeg - 22.5f) < 1e-3f &&
-                decodedV2.ControlPoints[1].SurfaceTagId == 99u,
-                "spline-native-v2 must roundtrip all authored fields including spaces in paths");
+    const std::string v3Text = migrated.Write();
+    KiteSpline::NativeSpline decodedV3;
+    ok &= Check(v3Text.rfind("spline-native-v3", 0) == 0 && decodedV3.Read(v3Text) &&
+                decodedV3.Mode == KiteSpline::SplineInterpolationMode::CubicBezier &&
+                decodedV3.ClosedLoop &&
+                decodedV3.MaterialPath == "Assets/Materials/Road Surface.kiteasset" &&
+                std::abs(decodedV3.ControlPoints[1].RollDeg - 22.5f) < 1e-3f &&
+                decodedV3.ControlPoints[1].SurfaceTagId == 99u,
+                "spline-native-v3 must roundtrip all authored fields including spaces in paths");
+
+    const std::string explicitV2 =
+        "spline-native-v2 8 1 2 1 1 0 0.05 4 h:4173736574732f526f6164204d61742e6b697465 1 1 - 0 77 2 0 "
+        "0 0 0 -2 0 0 2 0 0 8 0 0 77 "
+        "10 0 0 -2 0 0 2 0 0 8 15 0 77";
+    KiteSpline::NativeSpline decodedExplicitV2;
+    ok &= Check(decodedExplicitV2.Read(explicitV2) &&
+                decodedExplicitV2.Mode == KiteSpline::SplineInterpolationMode::CubicBezier &&
+                decodedExplicitV2.ClosedLoop &&
+                decodedExplicitV2.MaterialPath == "Assets/Road Mat.kite" &&
+                decodedExplicitV2.DefaultSurfaceTagId == 77u &&
+                decodedExplicitV2.ControlPoints.size() == 2u &&
+                std::abs(decodedExplicitV2.ControlPoints[1].RollDeg - 15.0f) < 1e-3f &&
+                decodedExplicitV2.ControlPoints[0].TangentMode == KiteSpline::SplineKnotTangentMode::Free,
+                "NativeSpline::Read must losslessly migrate legacy spline-native-v2 payloads");
 
     return ok;
 }
