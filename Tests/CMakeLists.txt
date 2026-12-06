@@ -2441,4 +2441,36 @@ add_test(
     COMMAND KiteM44LiveVPAGAndLWCTests --gpu
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
+set_tests_properties(KiteM44LiveVPAGAndLWCTests_GPU PROPERTIES LABELS "m44;nanite;lwc;gpu" TIMEOUT 180)
+
+add_executable(KiteM44NaniteLandscapeTests
+    src/Test_M44NaniteLandscape.cpp
+)
+target_link_libraries(KiteM44NaniteLandscapeTests PRIVATE
+    Kite::Engine
+    Kite::Cooker
+    Kite::PluginServices
+    Kite::RuntimeHost
+)
+target_compile_definitions(KiteM44NaniteLandscapeTests PRIVATE
+    KITE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+if(KITE_BUILD_SHARED_ENGINE)
+    kite_stage_runtime_dlls(KiteM44NaniteLandscapeTests WITH_DXC)
+endif()
+if(MSVC)
+    target_compile_options(KiteM44NaniteLandscapeTests PRIVATE /FS)
+endif()
+add_test(
+    NAME KiteM44NaniteLandscapeTests
+    COMMAND KiteM44NaniteLandscapeTests --cpu-only
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44NaniteLandscapeTests PROPERTIES LABELS "m44;nanite;terrain;cpu" TIMEOUT 120)
+add_test(
+    NAME KiteM44NaniteLandscapeTests_GPU
+    COMMAND KiteM44NaniteLandscapeTests --gpu
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+set_tests_properties(KiteM44NaniteLandscapeTests_GPU PROPERTIES LABELS "m44;nanite;terrain;gpu" TIMEOUT 180)
 set_tests_properties(KiteM44LiveVPAGAndLWCTests_GPU PROPERTIES LABELS "m44;nanite;lwc;gpu;validation" TIMEOUT 300)
